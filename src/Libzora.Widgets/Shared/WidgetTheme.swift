@@ -3,12 +3,53 @@ import CoreText
 import Foundation
 import ImageIO
 import SwiftUI
+import WidgetKit
 
 #if os(iOS)
 import UIKit
 #else
 import AppKit
 #endif
+
+private struct KkUseSystemFontKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var kkUseSystemFont: Bool {
+        get { self[KkUseSystemFontKey.self] }
+        set { self[KkUseSystemFontKey.self] = newValue }
+    }
+}
+
+private struct KkFontModifier: ViewModifier {
+    @Environment(\.kkUseSystemFont) private var useSystemFont
+    let size: CGFloat
+    let style: Font.TextStyle
+    let weight: Font.Weight
+
+    func body(content: Content) -> some View {
+        content.font(KkTheme.font(size, relativeTo: style, weight: weight, useSystemFont: useSystemFont))
+    }
+}
+
+extension View {
+    func kkTitleFont(_ size: CGFloat, relativeTo style: Font.TextStyle = .headline) -> some View {
+        modifier(KkFontModifier(size: size, style: style, weight: .semibold))
+    }
+
+    func kkBodyFont(_ size: CGFloat, relativeTo style: Font.TextStyle = .caption) -> some View {
+        modifier(KkFontModifier(size: size, style: style, weight: .regular))
+    }
+
+    func kkLabelFont(_ size: CGFloat, weight: Font.Weight = .semibold) -> some View {
+        modifier(KkFontModifier(size: size, style: .caption, weight: weight))
+    }
+
+    func kkNumberFont(_ size: CGFloat, weight: Font.Weight = .semibold) -> some View {
+        modifier(KkFontModifier(size: size, style: .title, weight: weight))
+    }
+}
 
 /// Paper, ink and restrained greys keep the hierarchy consistent across widget
 /// sizes. Book covers supply the colour; the surrounding chrome stays neutral.
@@ -49,24 +90,46 @@ enum KkTheme {
         emphasized ? ink(scheme) : ink(scheme).opacity(scheme == .dark ? 0.42 : 0.26)
     }
 
-    static func title(_ size: CGFloat, relativeTo style: Font.TextStyle = .headline) -> Font {
-        font(size, relativeTo: style, weight: .semibold)
+    /// Subtle botanical accents matching the reading tree's muted ink-and-paper palette.
+    static func treeLeafAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.52, green: 0.68, blue: 0.56)
+            : Color(red: 0.32, green: 0.48, blue: 0.37)
     }
 
-    static func body(_ size: CGFloat, relativeTo style: Font.TextStyle = .caption) -> Font {
-        font(size, relativeTo: style)
+    static func treeFruitAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.87, green: 0.45, blue: 0.31)
+            : Color(red: 0.79, green: 0.34, blue: 0.22)
     }
 
-    static func label(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        font(size, relativeTo: .caption, weight: weight)
+    static func treeYellowAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.95, green: 0.75, blue: 0.34)
+            : Color(red: 0.90, green: 0.66, blue: 0.22)
     }
 
-    static func number(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        font(size, relativeTo: .title, weight: weight)
+    static func title(_ size: CGFloat, relativeTo style: Font.TextStyle = .headline, useSystemFont: Bool = false) -> Font {
+        font(size, relativeTo: style, weight: .semibold, useSystemFont: useSystemFont)
     }
 
-    private static func font(_ size: CGFloat, relativeTo style: Font.TextStyle,
-                             weight: Font.Weight = .regular) -> Font {
+    static func body(_ size: CGFloat, relativeTo style: Font.TextStyle = .caption, useSystemFont: Bool = false) -> Font {
+        font(size, relativeTo: style, useSystemFont: useSystemFont)
+    }
+
+    static func label(_ size: CGFloat, weight: Font.Weight = .semibold, useSystemFont: Bool = false) -> Font {
+        font(size, relativeTo: .caption, weight: weight, useSystemFont: useSystemFont)
+    }
+
+    static func number(_ size: CGFloat, weight: Font.Weight = .semibold, useSystemFont: Bool = false) -> Font {
+        font(size, relativeTo: .title, weight: weight, useSystemFont: useSystemFont)
+    }
+
+    static func font(_ size: CGFloat, relativeTo style: Font.TextStyle,
+                     weight: Font.Weight = .regular, useSystemFont: Bool = false) -> Font {
+        if useSystemFont {
+            return .system(size: size, weight: weight)
+        }
         if KkWidgetFonts.available {
             return .custom(KkWidgetFonts.bookFace, size: size, relativeTo: style)
         }
@@ -109,33 +172,59 @@ struct KkCover: View {
     let book: KkBook
     var width: CGFloat
     var height: CGFloat
+    var blankPlaceholder = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var cornerRadius: CGFloat { max(3, width * 0.045) }
+    private var isFullColor: Bool { renderingMode == .fullColor }
 
     private var image: CGImage? {
-        guard let path = KkSnapshotStore.coverURL(book.cover)?.path else { return nil }
+        guard !blankPlaceholder, let path = KkSnapshotStore.coverURL(book.cover)?.path else { return nil }
         return KkCoverCache.shared.image(path: path, pixels: Int(max(width, height) * 3))
+    }
+
+    private var titleInitial: String {
+        let trimmed = book.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "" : String(trimmed.prefix(1))
     }
 
     var body: some View {
         Group {
             if let image {
-                lzImage(image)
-                    .resizable()
-                    .scaledToFill()
+                if #available(iOS 18.0, macOS 15.0, *) {
+                    lzImage(image)
+                        .resizable()
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .scaledToFill()
+                } else {
+                    lzImage(image)
+                        .resizable()
+                        .scaledToFill()
+                }
+            } else if blankPlaceholder {
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(isFullColor ? KkTheme.track(scheme) : Color.primary.opacity(0.12))
+                    Image(systemName: "book.closed")
+                        .font(.system(size: max(12, width * 0.28), weight: .ultraLight))
+                        .foregroundStyle(isFullColor ? KkTheme.faintInk(scheme) : Color.primary.opacity(0.45))
+                }
             } else {
                 ZStack {
-                    KkTheme.track(scheme)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(isFullColor ? KkTheme.track(scheme) : Color.primary.opacity(0.12))
                     VStack(spacing: height * 0.08) {
                         Image(systemName: "book.closed")
                             .font(.system(size: max(10, width * 0.18), weight: .light))
-                        Text(String(book.title.prefix(1)))
-                            .font(KkTheme.title(max(18, width * 0.35)))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(1)
+                        if !titleInitial.isEmpty {
+                            Text(titleInitial)
+                                .kkTitleFont(max(18, width * 0.35))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(1)
+                        }
                     }
-                    .foregroundStyle(KkTheme.secondaryInk(scheme))
+                    .foregroundStyle(isFullColor ? KkTheme.secondaryInk(scheme) : Color.primary.opacity(0.8))
                     .padding(.horizontal, width * 0.12)
                 }
             }
@@ -143,15 +232,18 @@ struct KkCover: View {
         .frame(width: width, height: height)
         .clipped()
         .overlay(alignment: .leading) {
-            LinearGradient(colors: [.black.opacity(0.16), .clear, .white.opacity(0.10)],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(width: max(3, width * 0.06))
+            if isFullColor {
+                LinearGradient(colors: [.black.opacity(0.16), .clear, .white.opacity(0.10)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: max(3, width * 0.06))
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(KkTheme.hairline(scheme), lineWidth: 0.5))
-        .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.14), radius: 5, x: 0, y: 3)
+                .strokeBorder(isFullColor ? KkTheme.hairline(scheme) : Color.primary.opacity(0.24), lineWidth: 0.5))
+        .shadow(color: isFullColor ? Color.black.opacity(scheme == .dark ? 0.28 : 0.14) : .clear,
+                radius: isFullColor ? 5 : 0, x: 0, y: isFullColor ? 3 : 0)
         .accessibilityHidden(true)
     }
 }
@@ -220,25 +312,56 @@ struct KkProgressBar: View {
 struct KkStat: View {
     let value: String
     let label: String
+    var unit: String? = nil
     var inline = false
+    var alignment: HorizontalAlignment = .leading
+    var valueSize: CGFloat? = nil
+    var labelSize: CGFloat = 10
+    var stackSpacing: CGFloat = 4
+    var expand = false
     @Environment(\.colorScheme) private var scheme
+
+    private var frameAlignment: Alignment {
+        switch alignment {
+        case .center: return .center
+        case .trailing: return .trailing
+        default: return .leading
+        }
+    }
 
     var body: some View {
         Group {
             if inline {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    valueText.font(KkTheme.number(13))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     labelText
+                    valueWithUnit
                 }
             } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    valueText.font(KkTheme.number(19))
+                VStack(alignment: alignment, spacing: stackSpacing) {
+                    valueWithUnit
                     labelText
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: expand ? .infinity : nil, alignment: frameAlignment)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var valueWithUnit: some View {
+        if let unit, !unit.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                valueText.kkNumberFont(valueSize ?? 19)
+                Text(unit)
+                    .kkLabelFont(max(9, labelSize - 0.5), weight: .regular)
+                    .foregroundStyle(KkTheme.secondaryInk(scheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        } else {
+            valueText.kkNumberFont(valueSize ?? (inline ? 13 : 19))
+        }
     }
 
     private var valueText: some View {
@@ -251,8 +374,9 @@ struct KkStat: View {
 
     private var labelText: some View {
         Text(label)
-            .font(KkTheme.label(10, weight: .regular))
+            .kkLabelFont(labelSize, weight: .regular)
             .foregroundStyle(KkTheme.secondaryInk(scheme))
             .lineLimit(1)
+            .minimumScaleFactor(0.68)
     }
 }

@@ -35,6 +35,15 @@ public enum TypesetVerticalOrientation
     Sideways,
 }
 
+/// <summary>Publisher `text-transform` applied to the visible text only.</summary>
+public enum TypesetTextCasing
+{
+    None,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+}
+
 public enum HotZoneKind
 {
     Link,
@@ -67,6 +76,27 @@ public readonly record struct TypesetInlineStyle(
     /// default; headings and `<span style="font-size:...">` scale from here.
     /// </summary>
     public float FontSizeFactor { get; init; } = 1f;
+
+    /// <summary>Subscript content sits below the baseline and is scaled down.</summary>
+    public bool Subscript { get; init; }
+
+    /// <summary>Publisher letter-spacing in em; NaN keeps the reader default.</summary>
+    public float LetterSpacingEm { get; init; } = float.NaN;
+
+    /// <summary>Publisher text-transform; display only, the offset stream is unchanged.</summary>
+    public TypesetTextCasing Casing { get; init; }
+
+    /// <summary>Small-caps renders lowercase letters as smaller capitals.</summary>
+    public bool SmallCaps { get; init; }
+
+    /// <summary>Use a monospace typeface for code/preformatted spans.</summary>
+    public bool Monospace { get; init; }
+
+    /// <summary>Preserve spaces and explicit line breaks (preformatted blocks).</summary>
+    public bool PreserveWhitespace { get; init; }
+
+    /// <summary>True for a CSS <c>float: left</c> initial letter (drop cap).</summary>
+    public bool FloatLeft { get; init; }
 }
 
 /// <summary>
@@ -92,6 +122,8 @@ public sealed class InlineItem
     public string? FootnoteHref { get; init; }
     /// <summary>Inline note text for publishers that encode a footnote in an image alt attribute.</summary>
     public string? FootnoteText { get; init; }
+    /// <summary>Original alt/title description carried by a standalone image block.</summary>
+    public string? AltText { get; init; }
     /// <summary>The small pronunciation text rendered above or beside a ruby base.</summary>
     public string? RubyText { get; init; }
     /// <summary>Ghost text is part of the offset stream but never rendered.</summary>
@@ -115,8 +147,14 @@ public sealed class ContentBlock
     public bool AlignRight { get; init; }
     public bool Justify { get; init; }
     public float TextIndentEm { get; init; }
+    /// <summary>True when publisher CSS explicitly specified text-indent on this block.</summary>
+    public bool ExplicitTextIndent { get; init; }
     public float SpaceBeforeLines { get; init; }
     public float SpaceAfterLines { get; init; }
+    /// <summary>Visible marker generated from list-style-type, e.g. "1." or "•".</summary>
+    public string? ListMarker { get; init; }
+    /// <summary>One for a top-level list, increasing for nested lists.</summary>
+    public int ListLevel { get; init; }
     /// <summary>
     /// Publisher `line-height` as a multiple of the body font size. Zero keeps
     /// the reader's own line height, so user settings still win for unstyled
@@ -130,6 +168,18 @@ public sealed class ContentBlock
     public float MarginRightEm { get; init; }
     public float PaddingLeftEm { get; init; }
     public float PaddingRightEm { get; init; }
+    /// <summary>Optional left border width in em (e.g. styled blockquotes).</summary>
+    public float BorderLeftEm { get; init; }
+    /// <summary>Heading level 1..6 for h1..h6 blocks, 0 otherwise.</summary>
+    public int HeadingLevel { get; init; }
+    /// <summary>Force a page break before this block (CSS page-break-before / break-before).</summary>
+    public bool PageBreakBefore { get; init; }
+    /// <summary>Force a page break after this block (CSS page-break-after / break-after).</summary>
+    public bool PageBreakAfter { get; init; }
+    /// <summary>Avoid splitting this block from the start of the following block (headings, figure images, break-after: avoid).</summary>
+    public bool KeepWithNext { get; init; }
+    /// <summary>True for figcaption / caption blocks paired with figures.</summary>
+    public bool IsCaption { get; init; }
     /// <summary>
     /// Structured rows and cells. <see cref="Items"/> still carries the same
     /// text flattened, which vertical typesetting (and any host that does not
@@ -200,21 +250,53 @@ public sealed class TypesetLayoutOptions
     public bool ParagraphSpacingMatchesLineHeight { get; init; }
     public bool OverridePublisherLineHeight { get; init; }
     public bool OverridePublisherParagraphSpacing { get; init; }
-    public bool AvoidWidowsAndOrphans { get; init; } = true;
+    /// <summary>Latin body prose uses a ragged right edge, natural tracking and a calmer line pitch.</summary>
+    public bool NaturalLatinTypography { get; init; }
+    /// <summary>
+    /// Break long English words at syllable boundaries when the whole word
+    /// does not fit, adding a display-only hyphen. Off by default so callers
+    /// that need the raw word grid opt in explicitly.
+    /// </summary>
+    public bool HyphenateEnglish { get; init; }
+    public bool AvoidWidowsAndOrphans { get; init; } = false;
+    /// <summary>Left-align horizontal body prose instead of justifying both edges.</summary>
+    public bool AlignLeft { get; init; }
+    /// <summary>Insert a subtle visual gap between adjacent CJK and Latin/numeric runs.</summary>
+    public bool CjkLatinSpacing { get; init; } = true;
+    /// <summary>Allow eligible closing CJK punctuation to hang slightly into the trailing margin.</summary>
+    public bool HangingPunctuation { get; init; } = true;
+    /// <summary>Edge-to-edge comic/manga image layout.</summary>
+    public bool MangaMode { get; init; }
+    /// <summary>Trim outer white scan margins on comic/manga pages.</summary>
+    public bool MangaAutoCrop { get; init; }
+    /// <summary>Seamless vertical strip stacking (Webtoon) with zero inter-panel gap.</summary>
+    public bool SeamlessImageScroll { get; init; }
+    /// <summary>Continuous vertical scroll layout for horizontal prose without inter-page gaps or page breaks.</summary>
+    public bool ContinuousScroll { get; init; }
     public float ViewportWidth { get; init; } = 800f;
     public float ViewportHeight { get; init; } = 600f;
     public float InsetHorizontal { get; init; } = 24f;
     public float InsetVertical { get; init; } = 24f;
+    /// <summary>Optional bottom-only override; the top inset remains InsetVertical.</summary>
+    public float? InsetBottom { get; init; }
     /// <summary>
     /// Collect per-cell diagnostic frames. Off by default: a vertical chapter
     /// otherwise allocates a debug box for every glyph even though the user
     /// never enabled the overlay.
     /// </summary>
     public bool CollectDebugBoxes { get; init; }
+    /// <summary>
+    /// Optional set of TOC navigation fragment ids for the current spine
+    /// document. When supplied, only headings targeting one of these anchors
+    /// (or carrying an explicit CSS page-break) force a new page; internal ids
+    /// such as Kindle <c>aid-...</c> attributes stay inline as subheadings.
+    /// </summary>
+    public IReadOnlySet<string>? NavigationFragments { get; init; }
 
     public float BodyLineHeight => BaseFontSize * LineHeight;
+    public float EffectiveInsetBottom => InsetBottom ?? InsetVertical;
     public float ContentWidth => Math.Max(1f, ViewportWidth - InsetHorizontal * 2f);
-    public float ContentHeight => Math.Max(1f, ViewportHeight - InsetVertical * 2f);
+    public float ContentHeight => Math.Max(1f, ViewportHeight - (InsetVertical + EffectiveInsetBottom));
 }
 
 public enum DecorationKind
@@ -263,6 +345,8 @@ public sealed class PlacedImage
 {
     public required string Path { get; init; }
     public required SKRect Rect { get; init; }
+    /// <summary>Normalized 0..1 sub-rectangle of the source image when cropped or vertically sliced.</summary>
+    public SKRect? SourceCrop { get; init; }
     /// <summary>Clockwise rotation applied by the painter, used by vertical inline formulas.</summary>
     public float RotationDegrees { get; init; }
     /// <summary>
@@ -335,10 +419,25 @@ public sealed record PlacedRun
     /// runs.
     /// </summary>
     public float CellWidth { get; init; }
+    /// <summary>
+    /// Vertical mode only: horizontal centre of the owning text column and the
+    /// uniform selection band width matching the column's text size rather than
+    /// the full inter-column line pitch.
+    /// </summary>
+    public float SelectionCenterX { get; init; }
+    public float SelectionWidth { get; init; }
+    /// <summary>
+    /// Horizontal mode only: top and bottom Y coordinates unifying selection
+    /// band heights across mixed scripts, styles, superscripts, and lines.
+    /// </summary>
+    public float SelectionTop { get; init; }
+    public float SelectionBottom { get; init; }
     public required int TextStart { get; init; }
     public required int TextLength { get; init; }
     /// <summary>Per-glyph offset from <see cref="TextStart"/> into the chapter text.</summary>
     public int[] Clusters { get; init; } = Array.Empty<int>();
+    /// <summary>This run ends with a synthetic hyphen inserted by English hyphenation.</summary>
+    public bool SyntheticHyphen { get; init; }
     public TypesetInlineStyle Style { get; init; }
 }
 
@@ -370,5 +469,13 @@ public sealed class ChapterLayout
     public required int BodyTextLength { get; init; }
     /// <summary>Element id → page index for fragment navigation.</summary>
     public required IReadOnlyDictionary<string, int> FragmentPages { get; init; }
+    /// <summary>Element id → top within its composed page, in layout pixels.</summary>
+    public IReadOnlyDictionary<string, float> FragmentTops { get; init; } = new Dictionary<string, float>();
     public required TypesetLayoutOptions Options { get; init; }
+    /// <summary>
+    /// False when composition intentionally stopped at an early page so the
+    /// first screen could be shown; the host then completes the chapter in the
+    /// background. Page ranges and fragment maps only cover the composed prefix.
+    /// </summary>
+    public bool IsComplete { get; init; } = true;
 }

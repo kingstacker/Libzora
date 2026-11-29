@@ -1,9 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 using Libzora.Core;
 
 namespace Libzora;
@@ -20,14 +23,51 @@ public partial class MainWindow
     private bool ReaderUsesBookOverride =>
         CanUseReaderBookProfile && _readerBookLayoutProfile?.UseBookOverride == true;
 
-    private ReaderAppearanceSettings CurrentReaderAppearance =>
+    private ReaderAppearanceSettings BaseReaderAppearance =>
         ReaderUsesBookOverride
             ? ReaderAppearanceSettings.Normalize(_readerBookLayoutProfile!.Appearance)
             : ReaderAppearanceSettings.Normalize(_appSettings.ReaderAppearance);
 
+    private Avalonia.Platform.IPlatformSettings? ResolvePlatformSettings() =>
+        this.GetPlatformSettings() ?? Application.Current?.PlatformSettings;
+
+    private bool IsSystemDarkAppearance() =>
+        ResolvePlatformSettings()?.GetColorValues().ThemeVariant == Avalonia.Platform.PlatformThemeVariant.Dark;
+
+    private ReaderAppearanceSettings ResolveEffectiveReaderAppearance(ReaderAppearanceSettings appearance)
+    {
+        if (IsReaderMangaBlackCanvas)
+        {
+            return new ReaderAppearanceSettings
+            {
+                Theme = ReaderTheme.Ink,
+                PaperEnabled = false,
+                FibersEnabled = false,
+                AnnotationDisplayMode = appearance.AnnotationDisplayMode
+            };
+        }
+
+        if (!appearance.FollowSystemAppearance) return appearance;
+        return appearance with
+        {
+            Theme = IsSystemDarkAppearance() ? ReaderTheme.Ink : ReaderTheme.Classic
+        };
+    }
+
+    private ReaderAppearanceSettings CurrentReaderAppearance =>
+        ResolveEffectiveReaderAppearance(BaseReaderAppearance);
+
     private void InitializeReaderAppearance()
     {
         ReaderBookInfoText.LayoutUpdated += (_, _) => UpdateReaderBookTitleToolTip();
+        if (ResolvePlatformSettings() is { } platformSettings)
+        {
+            platformSettings.ColorValuesChanged += (_, _) =>
+            {
+                if (ReaderRoot.IsVisible && !IsReaderMangaBlackCanvas && BaseReaderAppearance.FollowSystemAppearance)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(ApplyReaderAppearance);
+            };
+        }
         ApplyReaderAppearance();
         ReaderRoot.PropertyChanged += (_, e) =>
         {
@@ -73,17 +113,22 @@ public partial class MainWindow
     private void ApplyReaderAppearance()
     {
         var appearance = CurrentReaderAppearance;
-        ReaderAppearanceResources.Populate(Resources, appearance);
+        var pureBlack = IsReaderMangaBlackCanvas;
+        ReaderAppearanceResources.Populate(Resources, appearance, pureBlack);
         ApplyReaderTocFontSize();
-        ReaderAppearanceResources.PopulateControls(ReaderThemeScope.Resources, appearance);
-        ReaderThemeScope.RequestedThemeVariant = ThemeVariant.Light;
+        ReaderAppearanceResources.PopulateControls(ReaderThemeScope.Resources, appearance, pureBlack);
+        ReaderThemeScope.RequestedThemeVariant = (appearance.Theme == ReaderTheme.Ink || pureBlack)
+            ? ThemeVariant.Dark
+            : ThemeVariant.Light;
+        (_readerActiveHost as NativeReaderHost)?.SetPureBlackBackground(pureBlack);
+        (_readerPreloadHost as NativeReaderHost)?.SetPureBlackBackground(pureBlack);
         (_readerActiveHost as IReaderAppearanceHost)?.SetAppearance(appearance);
         (_readerPreloadHost as IReaderAppearanceHost)?.SetAppearance(appearance);
         UpdateReaderTitleAppearance();
         // Updating marker brushes leaves the rail's scroll offset and hover
         // wave intact; rebuilding its ItemsSource would move the chapter map.
         foreach (var item in ReaderTocCompactList.ItemsSource?.OfType<ReaderTocMarker>() ?? [])
-            item.Palette = ReaderPalette.For(appearance.Theme);
+            item.Palette = ReaderPalette.For(appearance.Theme, pureBlack);
         UpdateReaderCompactMarkerWave();
     }
 
@@ -100,14 +145,16 @@ public partial class MainWindow
         _suppressReaderAppearanceChange = true;
         try
         {
-            var appearance = CurrentReaderAppearance;
-            foreach (var option in new[] { ReaderClassicThemeOption, ReaderBeigeThemeOption, ReaderGreenThemeOption })
+            var appearance = BaseReaderAppearance;
+            foreach (var option in new[] { ReaderClassicThemeOption, ReaderBeigeThemeOption, ReaderGreenThemeOption, ReaderInkThemeOption })
                 option.IsChecked = Enum.TryParse<ReaderTheme>(option.Tag?.ToString(), out var theme) && theme == appearance.Theme;
+            ReaderFollowSystemThemeCheck.IsChecked = appearance.FollowSystemAppearance;
+            SelectReaderProgressDisplay(_appSettings.ReaderProgressDisplay);
             ReaderPaperEnabledCheck.IsChecked = appearance.PaperEnabled;
             ReaderPaperStrengthSlider.Value = appearance.PaperStrength * 100;
             ReaderTocFontSizeSlider.Value = _appSettings.ReaderTocFontSize;
             ReaderFibersEnabledCheck.IsChecked = appearance.FibersEnabled;
-            ReaderTextLayoutPanel.IsVisible = !_readerIsPdf;
+            SyncReaderMangaControls();
             ReaderLayoutResetButton.IsVisible = !_readerIsPdf;
             UpdateReaderAppearanceLabels();
         }
@@ -126,7 +173,7 @@ public partial class MainWindow
 
     private void UpdateReaderAppearanceLabels()
     {
-        var appearance = CurrentReaderAppearance;
+        var appearance = BaseReaderAppearance;
         ReaderPaperStrengthValueText.Text = $"{appearance.PaperStrength * 100:0}%";
         ReaderPaperOptions.IsEnabled = appearance.PaperEnabled;
         ReaderTocFontSizeValueText.Text = $"{_appSettings.ReaderTocFontSize:0} px";
@@ -150,13 +197,50 @@ public partial class MainWindow
     {
         if (_suppressReaderAppearanceChange || sender is not RadioButton { IsChecked: true } option
             || !Enum.TryParse<ReaderTheme>(option.Tag?.ToString(), out var theme)) return;
-        ChangeReaderAppearance(CurrentReaderAppearance with { Theme = theme });
+        _suppressReaderAppearanceChange = true;
+        try { ReaderFollowSystemThemeCheck.IsChecked = false; }
+        finally { _suppressReaderAppearanceChange = false; }
+        ChangeReaderAppearance(BaseReaderAppearance with { Theme = theme, FollowSystemAppearance = false });
+    }
+
+    private void ReaderFollowSystemThemeCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_suppressReaderAppearanceChange) return;
+        ChangeReaderAppearance(BaseReaderAppearance with
+        {
+            FollowSystemAppearance = ReaderFollowSystemThemeCheck.IsChecked == true
+        });
+    }
+
+    private void SelectReaderProgressDisplay(ReaderProgressDisplayMode mode)
+    {
+        foreach (var option in new[]
+        {
+            ReaderProgressChaptersOption,
+            ReaderProgressPagesOption,
+            ReaderProgressTimeOption,
+            ReaderProgressOffOption
+        })
+        {
+            option.IsChecked = Enum.TryParse<ReaderProgressDisplayMode>(option.Tag?.ToString(), out var itemMode)
+                && itemMode == mode;
+        }
+    }
+
+    private void ReaderProgressDisplayOption_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_suppressReaderAppearanceChange || sender is not RadioButton { IsChecked: true } option
+            || !Enum.TryParse<ReaderProgressDisplayMode>(option.Tag?.ToString(), out var mode)) return;
+        if (_appSettings.ReaderProgressDisplay == mode) return;
+        _appSettings = _appSettings with { ReaderProgressDisplay = mode };
+        UpdateReaderFooterProgressDisplay();
+        _readerAppearanceSaveTask = SaveReaderAppearanceAsync(globalOnly: true);
     }
 
     private void ReaderPaperCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderAppearanceChange) return;
-        ChangeReaderAppearance(CurrentReaderAppearance with
+        ChangeReaderAppearance(BaseReaderAppearance with
         {
             PaperEnabled = ReaderPaperEnabledCheck.IsChecked == true,
             FibersEnabled = ReaderFibersEnabledCheck.IsChecked == true
@@ -166,13 +250,13 @@ public partial class MainWindow
     private void ReaderPaperStrength_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         if (_suppressReaderAppearanceChange) return;
-        ChangeReaderAppearance(CurrentReaderAppearance with { PaperStrength = ReaderPaperStrengthSlider.Value / 100 });
+        ChangeReaderAppearance(BaseReaderAppearance with { PaperStrength = ReaderPaperStrengthSlider.Value / 100 });
     }
 
     private void ChangeReaderAppearance(ReaderAppearanceSettings appearance)
     {
         appearance = ReaderAppearanceSettings.Normalize(appearance);
-        if (CurrentReaderAppearance == appearance) return;
+        if (BaseReaderAppearance == appearance) return;
         if (ReaderUsesBookOverride)
         {
             _readerBookLayoutProfile = _readerBookLayoutProfile! with { Appearance = appearance };
@@ -259,8 +343,8 @@ public partial class MainWindow
             profile = profile with
             {
                 UseBookOverride = true,
-                Layout = NormalizeReaderLayoutForPlatform(_readerLayout),
-                Appearance = CurrentReaderAppearance
+                Layout = GetBaseReaderLayout(),
+                Appearance = BaseReaderAppearance
             };
         }
         else if (!useBookOverride)
@@ -278,10 +362,11 @@ public partial class MainWindow
         }
 
         _readerBookLayoutProfile = ReaderBookLayoutProfile.Normalize(profile);
-        _readerLayout = ReaderLayoutDefaults.ApplyPreferences(
+        _readerBaseLayout = ReaderLayoutDefaults.ApplyPreferences(
             _readerBookLayoutProfile.Layout,
             globalLayout,
             _readerBookLayoutProfile.UseBookOverride);
+        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
         ApplyReaderAppearance();
         SyncReaderAppearanceControls();
         SyncReaderBookScopeControls();
@@ -294,8 +379,10 @@ public partial class MainWindow
     {
         if (_readerIsPdf) return;
 
-        var layout = NormalizeReaderLayoutForPlatform(_readerLayout);
-        _readerLayout = layout;
+        var layout = GetBaseReaderLayout();
+        _readerBaseLayout = layout;
+        if (!IsReaderMangaMode)
+            _readerLayout = BuildEffectiveProseLayout(layout);
         if (ReaderUsesBookOverride)
         {
             _readerBookLayoutProfile = ReaderBookLayoutProfile.Normalize(

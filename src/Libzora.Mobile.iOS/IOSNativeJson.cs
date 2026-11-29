@@ -9,11 +9,34 @@ using Libzora.Mobile.Views;
 namespace Libzora.iOSHead;
 
 internal sealed record NativeMaterial(string Id, Guid BookId, string BookTitle, string Kind, string Quote,
-    string Note, string LocationText, DateTimeOffset UpdatedAt, ReaderProgressRow Location)
+    string Note, string LocationText, DateTimeOffset UpdatedAt, ReaderProgressRow Location,
+    string? HighlightColor = null, string? UnderlineStyle = null, string? BookCoverPath = null)
 {
     /// <summary>Location written to exports. The list shows the shorter <see cref="LocationText"/>.</summary>
     [JsonIgnore] public string ExportLocation { get; init; } = LocationText;
 }
+
+internal sealed record NativeBookReflection(
+    Guid BookId,
+    string Content,
+    string PreviewMarkdown,
+    string PreviewText,
+    DateTimeOffset? CreatedAt,
+    DateTimeOffset? UpdatedAt,
+    bool HasContent);
+
+internal sealed record NativeReflectionCitation(
+    Guid Id,
+    Guid BookId,
+    string BookTitle,
+    string ChapterLabel,
+    string SelectedText,
+    string Note,
+    DateTimeOffset UpdatedAt,
+    string DisplayText);
+
+internal sealed record NativeBookFile(Guid Id, string Name, string Format, string Size, bool Readable, bool Local);
+internal sealed record NativeBookFilesSnapshot(NativeBookFile[] Files, Guid? PreferredFileId);
 
 internal sealed record ReaderFontOption(
     string Key,
@@ -30,6 +53,39 @@ internal sealed record ReaderFontList(string Current, ReaderFontOption[] Fonts);
 
 internal sealed record ReaderFontInstall(string Key, string Path, string PreviewName);
 
+internal sealed record NativeAiSource(
+    string Id,
+    string Label,
+    string Content,
+    bool IsPdf,
+    int ChapterIndex,
+    int Offset,
+    int PdfPage);
+
+internal sealed record NativeAiResult(
+    string Text,
+    string Reasoning,
+    string Status,
+    NativeAiSource[] Sources);
+
+internal sealed record NativeAiInfo(
+    bool Configured,
+    string Provider,
+    string Model);
+
+internal sealed record NativeStorageCategory(
+    string Key,
+    long Bytes,
+    string SizeText,
+    int FileCount);
+
+internal sealed record NativeStorageBreakdown(
+    long TotalBytes,
+    string TotalText,
+    long ClearableCacheBytes,
+    string ClearableCacheText,
+    NativeStorageCategory[] Categories);
+
 /// <summary>
 /// The native bridge uses an explicit metadata registry. Device AOT builds do
 /// not need reflection to discover anonymous response types or settings fields.
@@ -40,6 +96,7 @@ internal sealed record ReaderFontInstall(string Key, string Path, string Preview
 [JsonSerializable(typeof(Dictionary<string, object?>[]))]
 [JsonSerializable(typeof(object[]))]
 [JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(long))]
@@ -48,6 +105,7 @@ internal sealed record ReaderFontInstall(string Key, string Path, string Preview
 [JsonSerializable(typeof(Guid[]))]
 [JsonSerializable(typeof(DateTimeOffset))]
 [JsonSerializable(typeof(MobilePreferences))]
+[JsonSerializable(typeof(LegalDocumentContent))]
 [JsonSerializable(typeof(ReaderFontList))]
 [JsonSerializable(typeof(ReaderFontInstall))]
 [JsonSerializable(typeof(ReaderProgressRow))]
@@ -57,7 +115,12 @@ internal sealed record ReaderFontInstall(string Key, string Path, string Preview
 [JsonSerializable(typeof(NativeReaderFootnote))]
 [JsonSerializable(typeof(NativeReaderTocItem[]))]
 [JsonSerializable(typeof(NativeReaderSearchItem[]))]
+[JsonSerializable(typeof(NativeReaderSearchBatch))]
 [JsonSerializable(typeof(NativeMaterial[]))]
+[JsonSerializable(typeof(NativeBookReflection))]
+[JsonSerializable(typeof(NativeBookFilesSnapshot))]
+[JsonSerializable(typeof(NativeReflectionCitation))]
+[JsonSerializable(typeof(NativeReflectionCitation[]))]
 [JsonSerializable(typeof(BookCollection))]
 [JsonSerializable(typeof(LibraryFilterOptions))]
 [JsonSerializable(typeof(ReadingDashboard))]
@@ -68,11 +131,19 @@ internal sealed record ReaderFontInstall(string Key, string Path, string Preview
 [JsonSerializable(typeof(S3SyncSettings))]
 [JsonSerializable(typeof(AiConnectionSettings))]
 [JsonSerializable(typeof(List<AiConversationTurn>))]
+[JsonSerializable(typeof(NativeAiSource))]
+[JsonSerializable(typeof(NativeAiSource[]))]
+[JsonSerializable(typeof(NativeAiResult))]
+[JsonSerializable(typeof(NativeAiInfo))]
+[JsonSerializable(typeof(NativeStorageCategory))]
+[JsonSerializable(typeof(NativeStorageCategory[]))]
+[JsonSerializable(typeof(NativeStorageBreakdown))]
 [JsonSerializable(typeof(KindleEmailSettings))]
 [JsonSerializable(typeof(TtsSettings))]
 [JsonSerializable(typeof(TtsVoiceInfo[]))]
 [JsonSerializable(typeof(DictionaryDefinition[]))]
 [JsonSerializable(typeof(DictionaryEntry[]))]
+[JsonSerializable(typeof(DictionaryHtmlPalette))]
 [JsonSerializable(typeof(WikipediaArticle))]
 [JsonSerializable(typeof(WikipediaArticle[]))]
 [JsonSerializable(typeof(TxtImportRules))]

@@ -25,6 +25,45 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
+    func testReaderBackButtonAcceptsTransparentPadding() {
+        // Use an existing local book; this regression needs no reseeded library
+        // and does not change appearance or library preferences.
+        let books = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+        for _ in 0..<8 {
+            if books.allElementsBoundByIndex.contains(where: { $0.isHittable }) { break }
+            app.swipeUp()
+        }
+        guard let book = books.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("Expected a visible local book in the preserved library.")
+            return
+        }
+        book.tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        let search = app.buttons["reader.search"]
+        XCTAssertTrue(toggleReaderChrome(until: search))
+        XCTAssertTrue(waitUntil { search.isHittable })
+        search.tap()
+        let query = app.textFields["reader.search.query"]
+        XCTAssertTrue(query.waitForExistence(timeout: 10))
+        let back = app.buttons["reader.close"]
+        XCTAssertTrue(waitUntil { back.isHittable })
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        attachScreenshot("返回按钮-搜索状态透明留白")
+        // At x=15% the tap lands well outside the centered chevron glyph.
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { !query.exists && !self.app.keyboards.firstMatch.exists })
+        XCTAssertTrue(waitUntil { self.app.buttons["reader.search"].isHittable && back.isHittable },
+                      "The first back tap must close search and keep the reader toolbar visible.")
+        // The underlying library remains in the accessibility tree while the
+        // reader cover is up. Hittability, not existence, proves which is shown.
+        XCTAssertFalse(app.buttons["library.display"].isHittable)
+        // Also cover the empty area below the glyph in ordinary reading.
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap()
+        XCTAssertTrue(waitUntil { self.app.buttons["library.display"].isHittable && !back.isHittable })
+        attachScreenshot("返回按钮-底部留白返回书库")
+    }
+
     func testBookTapReadsDirectlyAndLongPressOpensDetails() {
         showLibrary()
         let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch
@@ -57,7 +96,7 @@ final class NativeFrontendTests: XCTestCase {
     func testLongPressLiftsBookCoverAboveMenuAndTabBar() {
         showLibrary()
         selectLibraryLayout("网格视图")
-        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'")).firstMatch
         for _ in 0..<8 {
             if book.exists && book.isHittable { break }
             app.swipeUp()
@@ -67,8 +106,8 @@ final class NativeFrontendTests: XCTestCase {
         let sourceFrame = book.frame
         book.press(forDuration: 0.9)
         assertEnlargedBookPreview(identifier: identifier, sourceFrame: sourceFrame,
-                                  capture: "书籍-封面书名作者整体放大")
-        XCTAssertEqual(app.staticTexts["book.preview.title"].label, "Native UI EPUB")
+                                  capture: "书籍-菜单下弹贴近书卡", menuAbove: false)
+        XCTAssertFalse(app.staticTexts["book.preview.title"].label.isEmpty)
         app.buttons["书籍详情"].tap()
         XCTAssertTrue(app.buttons["book.read"].waitForExistence(timeout: 10))
     }
@@ -100,7 +139,7 @@ final class NativeFrontendTests: XCTestCase {
             book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.9)
             assertEnlargedBookPreview(identifier: identifier, sourceFrame: sourceFrame,
                                       capture: "书籍-靠近底栏整体放大-\(attempt)",
-                                      assertCentered: attempt == 1)
+                                      assertCentered: attempt == 1, menuAbove: true)
             let myTab = app.tabBars.buttons["我的"]
             XCTAssertFalse(myTab.isHittable, "The tab bar must be behind the preview overlay.")
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.1)).tap()
@@ -185,10 +224,10 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     func testNativeTabsAndNavigation() {
-        for (name, identifier) in [("阅读资料", "page.materials"), ("阅读数据", "page.dashboard"), ("我的", "page.profile")] {
+        for (name, identifier, capture) in [("资料", "page.materials", "阅读资料"), ("统计", "page.dashboard", "阅读数据"), ("我的", "page.profile", "我的")] {
             app.tabBars.buttons[name].tap()
             XCTAssertTrue(app.staticTexts[identifier].waitForExistence(timeout: 15))
-            attachScreenshot(name)
+            attachScreenshot(capture)
         }
         app.tabBars.buttons["书库"].tap()
         showLibrary()
@@ -270,10 +309,9 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(feedback.exists && feedback.isHittable)
         feedback.tap()
         XCTAssertTrue(app.navigationBars["问题反馈"].waitForExistence(timeout: 10))
-        let notice = app.staticTexts["feedback.serviceBoundary"]
-        XCTAssertTrue(notice.waitForExistence(timeout: 10))
-        XCTAssertTrue(notice.label.contains("不接收反馈"))
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.issues").firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.qqGroup").firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["feedback.serviceBoundary"].exists)
         XCTAssertFalse(app.staticTexts["feedback.loginRequired"].exists)
         XCTAssertFalse(app.buttons["feedback.openAccount"].exists)
         XCTAssertFalse(app.buttons["feedback.submit"].exists)
@@ -284,12 +322,12 @@ final class NativeFrontendTests: XCTestCase {
         attachScreenshot("我的-问题反馈说明")
     }
 
-    /// System-hosted segmented controls and tabs keep their native containers
-    /// while their titles use the app's custom font.
+    /// System-hosted menus, segmented controls and tabs keep their native
+    /// containers while their titles use the app's custom font.
     func testCustomFontOnSegmentedControlsAndTabs() {
         app.tabBars.buttons["我的"].tap()
-        XCTAssertTrue(app.segmentedControls["profile.theme"].waitForExistence(timeout: 15))
-        attachScreenshot("字体-外观分段与底部标签")
+        XCTAssertTrue(app.buttons["profile.theme"].waitForExistence(timeout: 15))
+        attachScreenshot("字体-外观菜单与底部标签")
         app.tabBars.buttons["书库"].tap()
         XCTAssertTrue(app.segmentedControls["library.filter"].waitForExistence(timeout: 15))
         attachScreenshot("字体-书库筛选分段")
@@ -429,9 +467,9 @@ final class NativeFrontendTests: XCTestCase {
         app.tabBars.buttons["书库"].tap()
         showLibrary()
         attachScreenshot("炫彩滚动-顶部")
-        app.tabBars.buttons["阅读资料"].tap()
+        app.tabBars.buttons["资料"].tap()
         XCTAssertTrue(app.staticTexts["page.materials"].waitForExistence(timeout: 15))
-        app.tabBars.buttons["阅读数据"].tap()
+        app.tabBars.buttons["统计"].tap()
         XCTAssertTrue(app.staticTexts["page.dashboard"].waitForExistence(timeout: 15))
         app.tabBars.buttons["书库"].tap()
         app.swipeUp()
@@ -445,15 +483,15 @@ final class NativeFrontendTests: XCTestCase {
         // Every tab inherits the new visible-cover palette after scrolling,
         // while the background field positions remain fixed.
         for (tab, page, capture) in [
-            ("阅读资料", "page.materials", "炫彩滚动后-阅读资料"),
-            ("阅读数据", "page.dashboard", "炫彩滚动后-阅读数据")
+            ("资料", "page.materials", "炫彩滚动后-阅读资料"),
+            ("统计", "page.dashboard", "炫彩滚动后-阅读数据")
         ] {
             app.tabBars.buttons[tab].tap()
             XCTAssertTrue(app.staticTexts[page].waitForExistence(timeout: 15))
             attachScreenshot(capture)
         }
         app.tabBars.buttons["我的"].tap()
-        XCTAssertTrue(app.segmentedControls["profile.theme"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["profile.theme"].waitForExistence(timeout: 10))
         attachScreenshot("炫彩滚动后-我的")
         app.tabBars.buttons["书库"].tap()
         attachScreenshot("炫彩滚动后-返回书库")
@@ -469,32 +507,34 @@ final class NativeFrontendTests: XCTestCase {
         app.tabBars.buttons["书库"].tap()
         showLibrary(true)
         attachScreenshot("炫彩-收藏夹")
-        app.tabBars.buttons["阅读资料"].tap()
+        app.tabBars.buttons["资料"].tap()
         XCTAssertTrue(app.staticTexts["page.materials"].waitForExistence(timeout: 15))
         attachScreenshot("炫彩-阅读资料")
-        app.tabBars.buttons["阅读数据"].tap()
+        app.tabBars.buttons["统计"].tap()
         XCTAssertTrue(app.staticTexts["page.dashboard"].waitForExistence(timeout: 15))
         attachScreenshot("炫彩-阅读数据")
         // The dark wash must keep the same even coverage without turning the
         // neutral cards into tinted blocks.
         app.tabBars.buttons["我的"].tap()
-        let theme = app.segmentedControls["profile.theme"]
+        let theme = app.buttons["profile.theme"]
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
-        theme.buttons["深色"].tap()
-        XCTAssertTrue(waitUntil { theme.buttons["深色"].isSelected })
+        guard let originalTheme = theme.value as? String else {
+            XCTFail("The current theme must be known before changing preferences.")
+            return
+        }
+        selectTheme("深色")
         app.tabBars.buttons["书库"].tap()
         showLibrary(true)
         attachScreenshot("炫彩-深色-收藏夹")
-        app.tabBars.buttons["阅读资料"].tap()
+        app.tabBars.buttons["资料"].tap()
         XCTAssertTrue(app.staticTexts["page.materials"].waitForExistence(timeout: 15))
         attachScreenshot("炫彩-深色-阅读资料")
-        app.tabBars.buttons["阅读数据"].tap()
+        app.tabBars.buttons["统计"].tap()
         XCTAssertTrue(app.staticTexts["page.dashboard"].waitForExistence(timeout: 15))
         attachScreenshot("炫彩-深色-阅读数据")
         app.tabBars.buttons["我的"].tap()
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
-        theme.buttons["跟随系统"].tap()
-        XCTAssertTrue(waitUntil { theme.buttons["跟随系统"].isSelected })
+        selectTheme(originalTheme)
         app.tabBars.buttons["书库"].tap()
         showLibrary()
         openLibrarySettings()
@@ -529,10 +569,13 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(colorful.waitForExistence(timeout: 10))
         XCTAssertEqual(colorful.value as? String, "1")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let theme = app.segmentedControls["profile.theme"]
+        let theme = app.buttons["profile.theme"]
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
-        theme.buttons["深色"].tap()
-        XCTAssertTrue(waitUntil { theme.buttons["深色"].isSelected })
+        guard let originalTheme = theme.value as? String else {
+            XCTFail("The current theme must be known before changing preferences.")
+            return
+        }
+        selectTheme("深色")
         openLibrarySettings()
         XCTAssertTrue(colorful.waitForExistence(timeout: 10))
         attachScreenshot("书库设置-深色炫彩模式")
@@ -540,7 +583,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(waitUntil { colorful.value as? String == "0" })
         attachScreenshot("书库设置-炫彩关闭")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        theme.buttons["跟随系统"].tap()
+        selectTheme(originalTheme)
     }
 
     func testLibrarySyncStatusSettingShowsAndPersists() {
@@ -598,6 +641,17 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["library.filters.open"].tap()
         app.buttons["library.filters.clear"].tap()
         app.buttons["library.filters.apply"].tap()
+        XCTAssertTrue(waitUntil { epub.exists && pdf.exists })
+        XCTAssertEqual(app.buttons["library.filters.open"].label, "筛选书籍")
+
+        // Tapping Clear applies the default state immediately, even if dismissed with Back.
+        app.buttons["library.filters.open"].tap()
+        app.buttons["library.filters.option.format.EPUB"].tap()
+        app.buttons["library.filters.apply"].tap()
+        XCTAssertTrue(waitUntil { epub.exists && !pdf.exists })
+        app.buttons["library.filters.open"].tap()
+        app.buttons["library.filters.clear"].tap()
+        app.buttons["library.filters.cancel"].tap()
         XCTAssertTrue(waitUntil { epub.exists && pdf.exists })
         XCTAssertEqual(app.buttons["library.filters.open"].label, "筛选书籍")
     }
@@ -668,7 +722,7 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     func testReadingCalendarPeriodPicker() {
-        app.tabBars.buttons["阅读数据"].tap()
+        app.tabBars.buttons["统计"].tap()
         let picker = app.segmentedControls["dashboard.period"]
         XCTAssertTrue(picker.waitForExistence(timeout: 20))
         XCTAssertFalse(picker.buttons["14 天"].exists)
@@ -680,7 +734,7 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     func testReadingMedalsShowCatalogArtwork() {
-        app.tabBars.buttons["阅读数据"].tap()
+        app.tabBars.buttons["统计"].tap()
         XCTAssertTrue(app.segmentedControls["dashboard.period"].waitForExistence(timeout: 20))
         let showAll = app.buttons["全部"]
         reveal(showAll)
@@ -999,19 +1053,20 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    /// Only S3 and WebDAV are selectable. Both keep user-owned credentials,
-    /// encryption, connection profiles and ordinary settings actions available.
-    func testCustomSyncShowsOnlyS3AndWebDavAndKeepsStorageToolsAvailable() {
+    /// Apple platforms expose iCloud without confusing its wire value (3)
+    /// with the retired official-cloud provider (2). S3/WebDAV keep their tools.
+    func testCustomSyncShowsAppleProvidersAndKeepsStorageToolsAvailable() {
         app.tabBars.buttons["我的"].tap()
         XCTAssertTrue(app.staticTexts["page.profile"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QQ 交流群")).firstMatch.exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "开发者")).firstMatch.exists)
         app.buttons["profile.sync"].tap()
         let providers = app.segmentedControls["sync.provider"]
         XCTAssertTrue(providers.waitForExistence(timeout: 15))
-        XCTAssertEqual(providers.buttons.count, 2)
-        XCTAssertEqual(providers.buttons.element(boundBy: 0).label, "S3")
-        XCTAssertEqual(providers.buttons.element(boundBy: 1).label, "WebDAV")
+        XCTAssertTrue(providers.buttons["iCloud"].waitForExistence(timeout: 15))
+        XCTAssertEqual(providers.buttons.count, 3)
+        XCTAssertEqual(providers.buttons.element(boundBy: 0).label, "iCloud")
+        XCTAssertEqual(providers.buttons.element(boundBy: 1).label, "S3")
+        XCTAssertEqual(providers.buttons.element(boundBy: 2).label, "WebDAV")
         XCTAssertFalse(providers.buttons["账号云同步"].exists)
         providers.buttons["S3"].tap()
         let prefix = app.textFields["目录前缀"]
@@ -1036,6 +1091,57 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["密码"].exists)
         XCTAssertFalse(app.buttons["sync.membership.manage"].exists)
         attachScreenshot("自备同步-WebDAV")
+    }
+
+    func testICloudSyncHidesCredentialsAndPersistsDisabledChoice() {
+        showLibrary()
+        attachScreenshot("iCloud同步-现有书库")
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.sync"].tap()
+        let providers = app.segmentedControls["sync.provider"]
+        XCTAssertTrue(providers.waitForExistence(timeout: 15))
+        XCTAssertTrue(providers.buttons["iCloud"].waitForExistence(timeout: 15))
+        providers.buttons["iCloud"].tap()
+        let enabled = app.switches["启用同步"]
+        if enabled.value as? String == "1" { enabled.tap() }
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sync.icloud.info").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["目录前缀"].exists)
+        for label in ["服务地址", "用户名", "Bucket", "Region", "Access Key", "Endpoint（AWS 可留空）"] {
+            XCTAssertFalse(app.textFields[label].exists, label)
+        }
+        XCTAssertFalse(app.secureTextFields["密码"].exists)
+        XCTAssertFalse(app.secureTextFields["Secret Key"].exists)
+        XCTAssertFalse(app.buttons["导入连接参数"].exists)
+        XCTAssertFalse(app.buttons["导出连接参数"].exists)
+        attachScreenshot("iCloud同步-无需服务器凭据")
+        let advanced = app.buttons["高级选项"]
+        reveal(advanced); advanced.tap()
+        XCTAssertTrue(app.switches["同步时下载书籍文件"].exists)
+        XCTAssertFalse(app.switches["跳过 TLS 验证"].exists)
+        XCTAssertFalse(app.switches["Path Style"].exists)
+        let key = app.secureTextFields["sync.encryptionKey"]
+        reveal(key); XCTAssertTrue(key.exists)
+        let save = app.buttons["sync.save"]
+        reveal(save); save.tap()
+        XCTAssertTrue(app.staticTexts["已保存"].waitForExistence(timeout: 10))
+        app.navigationBars["同步"].buttons.firstMatch.tap()
+        app.buttons["profile.sync"].tap()
+        let iCloud = providers.buttons["iCloud"]
+        // The form is initially disabled with fallback options until the
+        // platform registry/settings request completes. Wait for that payload,
+        // not merely the segmented control's first placeholder snapshot.
+        XCTAssertTrue(iCloud.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitUntil { iCloud.isSelected })
+        XCTAssertEqual(app.switches["启用同步"].value as? String, "0")
+        attachScreenshot("iCloud同步-选择已保存")
+        // This simulator has no provisioned iCloud account. The bridge must
+        // still resolve its static native symbols and report a sign-in prompt,
+        // never a missing-library/entrypoint error or a fake successful sync.
+        let test = app.buttons["测试连接"]
+        reveal(test); test.tap()
+        let status = app.staticTexts["sync.status"]
+        XCTAssertTrue(waitUntil(timeout: 15) { status.label.contains("Apple") && status.label.contains("iCloud") })
+        XCTAssertFalse(status.label.contains("DllNotFound") || status.label.contains("EntryPoint"))
     }
 
     func testSyncKeyboardCanDismissAndRefocusAndSaveDisabledDraft() {
@@ -1200,14 +1306,60 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["typography.done"].tap()
     }
 
+    func testReaderLiveSearchNavigatesMatchesUntilPageTurn() throws {
+        try openBook(containing: "Walden", revealControls: false)
+        let search = app.buttons["reader.search"]
+        XCTAssertTrue(toggleReaderChrome(until: search))
+        XCTAssertTrue(waitUntil { search.isHittable && search.isEnabled })
+        XCTAssertGreaterThanOrEqual(search.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(search.frame.height, 44)
+        // The empty padding around the icon must open search, not reach the page.
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        let input = app.textFields["reader.search.query"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.typeText("pond")
+        let hits = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reader.search.hit.'"))
+        XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 30), "Results should appear without a return key.")
+        XCTAssertTrue(waitUntil { hits.count >= 2 })
+        hits.firstMatch.tap()
+        let position = app.buttons["reader.search.cursor"]
+        XCTAssertTrue(position.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitUntil { !input.exists && !self.app.keyboards.firstMatch.exists })
+        let next = app.buttons["reader.search.next"]
+        let previous = app.buttons["reader.search.previous"]
+        XCTAssertTrue(waitUntil { next.isEnabled && next.isHittable })
+        next.tap()
+        XCTAssertTrue(waitUntil { previous.isEnabled && previous.isHittable && next.isHittable })
+        previous.tap()
+        XCTAssertTrue(waitUntil { next.isHittable && next.isEnabled })
+        attachScreenshot("实时搜索-正文条目导航")
+
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55)))
+        XCTAssertTrue(waitUntil { !position.exists })
+        XCTAssertTrue(toggleReaderChrome(until: search))
+        search.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertEqual(input.value as? String, "pond")
+        XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testReaderSearchExpandsInToolbarAndJumpsToText() throws {
         try openBook(containing: "Native UI EPUB")
         let search = app.buttons["reader.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 40))
         let progress = app.sliders["reader.progress"]
         let initialPosition = progress.value as? String
-        progress.adjust(toNormalizedSliderPosition: 0.85)
-        XCTAssertTrue(waitUntil { progress.value as? String != initialPosition })
+        // The toolbar can appear while its presentation animation is still
+        // running; adjusting before it accepts touches silently does nothing.
+        XCTAssertTrue(waitUntil { progress.isHittable }, "The progress slider must accept a seek.")
+        // A short drag can fall inside the thumb's touch slop and be ignored.
+        // Pick the far half so the target is always a large move.
+        let currentPercent = Double((initialPosition ?? "").replacingOccurrences(of: "%", with: "")) ?? 0
+        progress.adjust(toNormalizedSliderPosition: currentPercent > 50 ? 0.2 : 0.8)
+        XCTAssertTrue(waitUntil { progress.value as? String != initialPosition },
+                      "Seek stayed at \(initialPosition ?? "nil").")
         let beforeSearch = progress.value as? String
         search.tap()
         let input = app.textFields["reader.search.query"]
@@ -1234,16 +1386,19 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertLessThan(result.frame.maxY, app.frame.height * 0.55)
         XCTAssertEqual(app.textFields.count, 1)
         attachScreenshot("阅读搜索结果浮层")
-        result.tap()
+        // Results are ordered by reading position and the first hit can sit on
+        // the current page, where progress would not change. Jump across the
+        // list so this asserts a real navigation.
+        let results = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reader.search.hit.'"))
+        let destination = results.allElementsBoundByIndex.last ?? result
+        destination.tap()
         XCTAssertTrue(waitUntil { !input.exists && !self.app.keyboards.firstMatch.exists })
-        XCTAssertTrue(progress.waitForExistence(timeout: 10))
-        XCTAssertNotEqual(progress.value as? String, beforeSearch)
+        XCTAssertTrue(app.buttons["reader.search.cursor"].waitForExistence(timeout: 10))
         attachScreenshot("搜索结果跳转正文")
 
+        XCTAssertTrue(toggleReaderChrome(until: search))
         let jumpedPosition = progress.value as? String
-        let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-        if !search.exists { center.tap() }
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertNotEqual(jumpedPosition, beforeSearch)
         search.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         XCTAssertEqual(input.value as? String, "田鼠")
@@ -1341,35 +1496,116 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.close"].tap()
     }
 
+    func testProseTypographyPreservesChoicesAndPageNavigation() throws {
+        for (title, language) in [("Walden", "英文"), ("银河系漫游指南", "中文")] {
+            try openBook(containing: title, revealControls: false)
+            let typography = app.buttons["reader.排版"]
+            let footer = app.segmentedControls["typography.progressDisplay"]
+            let direction = app.segmentedControls["typography.direction"]
+            let font = app.buttons["typography.fontFamily"]
+            let scale = app.staticTexts["typography.fontScale"]
+            let position = app.staticTexts["reader.position"]
+            XCTAssertTrue(toggleReaderChrome(until: typography))
+            typography.tap()
+            reveal(footer)
+            let originalFooter = footer.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
+            footer.buttons["关"].tap()
+            reveal(direction)
+            let originalDirection = direction.buttons["竖排"].isSelected ? "竖排" : "横排"
+            direction.buttons["横排"].tap()
+            let originalFont = font.label
+            let originalScale = scale.label
+            app.buttons["typography.done"].tap()
+            XCTAssertTrue(typography.waitForExistence(timeout: 10))
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            XCTAssertTrue(waitUntil { !typography.exists && !position.exists })
+            attachScreenshot(language == "英文" ? "英文正文-适度两端对齐" : "中文正文-舒适排版")
+
+            if language == "英文" {
+                XCTAssertTrue(toggleReaderChrome(until: typography))
+                typography.tap()
+                reveal(footer)
+                footer.buttons["页码"].tap()
+                app.buttons["typography.done"].tap()
+                XCTAssertTrue(toggleReaderChrome(until: position))
+                func pageNumber() -> Int {
+                    Int(position.label.components(separatedBy: "/")[0].trimmingCharacters(in: .whitespaces)) ?? -1
+                }
+                let before = pageNumber()
+                XCTAssertGreaterThan(before, 0)
+                let window = app.windows.firstMatch
+                window.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                XCTAssertTrue(waitUntil { pageNumber() == before + 1 }, "English prose must advance by a complete page.")
+                attachScreenshot("英文正文-连续下一页")
+                window.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+                XCTAssertTrue(waitUntil { pageNumber() == before }, "Returning must keep the same reading location.")
+            }
+
+            XCTAssertTrue(toggleReaderChrome(until: typography))
+            typography.tap()
+            reveal(footer)
+            XCTAssertEqual(font.label, originalFont, "Language-aware typography must not replace the chosen font.")
+            XCTAssertEqual(scale.label, originalScale, "Language-aware typography must not reset the chosen size.")
+            footer.buttons[originalFooter].tap()
+            reveal(direction)
+            direction.buttons[originalDirection].tap()
+            app.buttons["typography.done"].tap()
+            app.buttons["reader.close"].tap()
+            let backToLibrary = app.buttons["book.back"]
+            XCTAssertTrue(backToLibrary.waitForExistence(timeout: 10))
+            XCTAssertTrue(waitUntil {
+                backToLibrary.isHittable && !self.app.descendants(matching: .any)["reader.page"].exists
+            })
+            XCTAssertGreaterThanOrEqual(backToLibrary.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(backToLibrary.frame.height, 44)
+            backToLibrary.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+            // Returning keeps the shelf's scroll position; the header may be offscreen.
+            let library = app.scrollViews["library.ready"]
+            let returnedBook = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'book.' AND label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(waitUntil { !backToLibrary.exists && library.exists && returnedBook.isHittable },
+                          app.debugDescription)
+        }
+    }
+
     func testReaderProgressDisplayModesPersist() throws {
-        try openBook(containing: "银河系漫游指南")
+        try openBook(containing: "Walden", revealControls: false)
         let typography = app.buttons["reader.排版"]
         let picker = app.segmentedControls["typography.progressDisplay"]
         let position = app.staticTexts["reader.position"]
+        let footer = app.otherElements["reader.footer"]
+        XCTAssertTrue(toggleReaderChrome(until: typography))
         typography.tap()
         reveal(picker)
         let original = picker.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
-        for mode in ["页码", "章节", "剩余时间"] {
+        for mode in ["页码", "章节", "剩余时间", "关"] {
             XCTAssertTrue(picker.buttons[mode].isHittable)
             picker.buttons[mode].tap()
             XCTAssertTrue(picker.buttons[mode].isSelected)
             app.buttons["typography.done"].tap()
             XCTAssertTrue(typography.waitForExistence(timeout: 5))
-            XCTAssertTrue(toggleReaderChrome(until: position),
-                          "Chrome must hide over the resumed page.\n\(app.debugDescription)")
-            XCTAssertTrue(waitUntil {
-                let text = position.label
-                guard text.contains("%") else { return false }
-                switch mode {
-                case "章节": return text.hasPrefix("第 ") && text.contains(" 章")
-                // The footer learns the reader's own pace; until enough time
-                // has been recorded it must say so instead of guessing.
-                case "剩余时间":
-                    return text.hasPrefix("剩余约 ") || text.hasPrefix("阅读速度估计中")
-                default: return text.range(of: "^[0-9]+ / [0-9]+", options: .regularExpression) != nil
-                }
-            }, "Footer must apply \(mode) immediately: \(position.label)")
-            XCTAssertGreaterThan(position.frame.minY, app.frame.maxY - 100)
+            if mode == "关" {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+                XCTAssertTrue(waitUntil { !typography.exists && !position.exists && !footer.exists },
+                              "Off must remove the whole footer while leaving the page visible.")
+            } else {
+                XCTAssertTrue(toggleReaderChrome(until: position),
+                              "Chrome must hide over the resumed page.\n\(app.debugDescription)")
+                XCTAssertTrue(footer.exists)
+                XCTAssertTrue(waitUntil {
+                    let text = position.label
+                    guard text.contains("%") else { return false }
+                    switch mode {
+                    case "章节": return text.hasPrefix("第 ") && text.contains(" 章")
+                    // The footer learns the reader's own pace; until enough time
+                    // has been recorded it must say so instead of guessing.
+                    case "剩余时间":
+                        return text.hasPrefix("剩余约 ") || text.hasPrefix("阅读速度估计中")
+                    default: return text.range(of: "^[0-9]+ / [0-9]+", options: .regularExpression) != nil
+                    }
+                }, "Footer must apply \(mode) immediately: \(position.label)")
+                XCTAssertGreaterThan(position.frame.minY, app.frame.maxY - 100)
+            }
             attachScreenshot("底部进度-\(mode)")
             XCTAssertTrue(toggleReaderChrome(until: typography),
                           "Chrome must return after the footer check.\n\(app.debugDescription)")
@@ -1381,12 +1617,52 @@ final class NativeFrontendTests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
-        try openBook(containing: "银河系漫游指南")
+        try openBook(containing: "Walden", revealControls: false)
+        XCTAssertTrue(toggleReaderChrome(until: typography))
         typography.tap()
         reveal(picker)
-        XCTAssertTrue(picker.buttons["剩余时间"].isSelected, "Progress display must survive an app restart.")
+        XCTAssertTrue(picker.buttons["关"].isSelected, "Off must survive an app restart.")
         picker.buttons[original].tap()
         app.buttons["typography.done"].tap()
+        app.buttons["reader.close"].tap()
+    }
+
+    func testPdfFooterCanBeTurnedOffAndRestored() throws {
+        try openBook(containing: "Native UI PDF", revealControls: false)
+        let typography = app.buttons["reader.显示"]
+        let picker = app.segmentedControls["typography.progressDisplay"]
+        let position = app.staticTexts["reader.position"]
+        let footer = app.otherElements["reader.footer"]
+        XCTAssertTrue(toggleReaderChrome(until: typography))
+        typography.tap()
+        reveal(picker)
+        let original = picker.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
+        picker.buttons["页码"].tap()
+        app.buttons["typography.done"].tap()
+        XCTAssertTrue(toggleReaderChrome(until: position))
+        XCTAssertTrue(footer.exists)
+        attachScreenshot("PDF底部进度-开启")
+        XCTAssertTrue(toggleReaderChrome(until: typography))
+        typography.tap()
+        reveal(picker)
+        picker.buttons["关"].tap()
+        XCTAssertTrue(picker.buttons["关"].isSelected)
+        attachScreenshot("底部进度-关闭选项")
+        app.buttons["typography.done"].tap()
+        XCTAssertTrue(typography.waitForExistence(timeout: 5))
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(waitUntil { !typography.exists && !position.exists && !footer.exists })
+        attachScreenshot("PDF底部进度-关")
+        XCTAssertTrue(toggleReaderChrome(until: typography))
+        typography.tap()
+        reveal(picker)
+        picker.buttons[original].tap()
+        app.buttons["typography.done"].tap()
+        if original != "关" {
+            XCTAssertTrue(toggleReaderChrome(until: position))
+            XCTAssertTrue(footer.exists, "Re-enabling the footer must restore its information and reserved space.")
+        }
+        XCTAssertTrue(toggleReaderChrome(until: typography))
         app.buttons["reader.close"].tap()
     }
 
@@ -1571,7 +1847,9 @@ final class NativeFrontendTests: XCTestCase {
     /// with --preserve-data. This checks the real restored UIKit scene session.
     func testLegacyUpgradePreservesLibraryAndPreferences() throws {
         app.tabBars.buttons["我的"].tap()
-        XCTAssertTrue(app.segmentedControls["profile.theme"].buttons["浅色"].isSelected)
+        let theme = app.buttons["profile.theme"]
+        XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        XCTAssertEqual(theme.value as? String, "浅色")
         app.tabBars.buttons["书库"].tap()
         try openBook(containing: "Native UI EPUB")
         let typography = app.buttons["reader.排版"]
@@ -1712,12 +1990,13 @@ final class NativeFrontendTests: XCTestCase {
     /// app's light, colourful paper instead of keeping the reader dark.
     func testReaderFollowAfterInkReturnsToLightPaper() throws {
         app.tabBars.buttons["我的"].tap()
-        let theme = app.segmentedControls["profile.theme"]
+        let theme = app.buttons["profile.theme"]
         XCTAssertTrue(theme.waitForExistence(timeout: 15))
-        let wasTheme = theme.buttons["浅色"].isSelected ? "浅色"
-            : theme.buttons["深色"].isSelected ? "深色" : "跟随系统"
-        theme.buttons["浅色"].tap()
-        XCTAssertTrue(waitUntil { theme.buttons["浅色"].isSelected })
+        guard let wasTheme = theme.value as? String else {
+            XCTFail("The current theme must be known before changing preferences.")
+            return
+        }
+        selectTheme("浅色")
         openLibrarySettings()
         let colorful = app.switches["library.settings.colorful"]
         XCTAssertTrue(colorful.waitForExistence(timeout: 10))
@@ -1762,8 +2041,7 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["book.back"].tap()
         app.tabBars.buttons["我的"].tap()
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
-        theme.buttons[wasTheme].tap()
-        XCTAssertTrue(waitUntil { theme.buttons[wasTheme].isSelected })
+        selectTheme(wasTheme)
         if !wasColorful {
             openLibrarySettings()
             XCTAssertTrue(colorful.waitForExistence(timeout: 10))
@@ -1799,6 +2077,12 @@ final class NativeFrontendTests: XCTestCase {
             XCTAssertGreaterThan(action.frame.midX, previousX)
             previousX = action.frame.midX
         }
+        let palette = app.descendants(matching: .any).matching(identifier: "reader.highlight.palette").firstMatch
+        XCTAssertFalse(palette.exists, "Highlight palette should stay hidden until long-pressing the highlight button.")
+        app.buttons["reader.划线"].press(forDuration: 0.6)
+        XCTAssertTrue(palette.waitForExistence(timeout: 5), "Long-pressing the highlight button should reveal the style and color palette.")
+        let yellow = app.buttons["reader.highlight.color.#FFD54F"]
+        XCTAssertTrue(yellow.exists && yellow.isHittable)
         attachScreenshot("选中文字-桌面顺序与就近浮窗")
         app.buttons["reader.复制"].tap()
         XCTAssertTrue(waitUntil { !bar.exists })
@@ -1851,18 +2135,29 @@ final class NativeFrontendTests: XCTestCase {
 
     func testReaderNoteOpensFloatingEditorForDirectTyping() throws {
         try openBook(containing: "Native UI EPUB")
+        let typography = app.buttons["reader.排版"]
+        XCTAssertTrue(typography.waitForExistence(timeout: 40))
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(waitUntil { !typography.exists })
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         selectText()
         let note = app.buttons["reader.笔记"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         note.tap()
         let editor = app.descendants(matching: .any)["reader.note.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "The note action should open a floating editor.")
-        XCTAssertLessThan(editor.frame.height, 400)
+        XCTAssertLessThan(editor.frame.height, 420)
         XCTAssertLessThan(editor.frame.width, app.frame.width)
         XCTAssertEqual(editor.frame.minX, app.frame.minX + 8, accuracy: 1,
                        "The floating editor should use the reader chrome's 8pt side inset.")
         XCTAssertEqual(editor.frame.maxX, app.frame.maxX - 8, accuracy: 1,
                        "The floating editor should keep the same inset on both sides.")
+        let noteBlue = app.buttons["reader.highlight.color.#64B5F6"]
+        XCTAssertTrue(noteBlue.waitForExistence(timeout: 5))
+        noteBlue.tap()
         let field = app.descendants(matching: .any)["reader.note.text"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil { self.app.keyboards.firstMatch.exists },
@@ -1880,7 +2175,11 @@ final class NativeFrontendTests: XCTestCase {
         try openBook(containing: "Native UI EPUB")
         selectText()
         app.buttons["reader.词典"].tap()
-        XCTAssertTrue(app.navigationBars["词典与维基百科"].waitForExistence(timeout: 10))
+        let card = app.descendants(matching: .any)["reader.dictionary.card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let tabs = app.segmentedControls["reader.dictionary.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+        tabs.buttons["维基百科"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.wikipedia"].waitForExistence(timeout: 10))
         let result = app.descendants(matching: .any)["reader.dictionary.wikipedia.result"]
         let noResult = app.staticTexts.matching(
@@ -1899,6 +2198,8 @@ final class NativeFrontendTests: XCTestCase {
                       "An existing English article must render after Chinese lookup falls back.")
         XCTAssertTrue(app.buttons["在维基百科中打开"].exists)
         attachScreenshot("选中文字-本地词典与维基百科")
+        tabs.buttons["本地词典"].tap()
+        app.buttons["reader.dictionary.close"].tap()
     }
 
     func testReaderTapOutsideSelectionDismissesItWithoutOpeningToolbar() throws {
@@ -1921,7 +2222,7 @@ final class NativeFrontendTests: XCTestCase {
     /// The materials tab was loaded before the reader added the highlight, and an
     /// EPUB highlight shows its date instead of a file path inside the book.
     func testNewHighlightAppearsInMaterialsWithReadableLocation() throws {
-        app.tabBars.buttons["阅读资料"].tap()
+        app.tabBars.buttons["资料"].tap()
         XCTAssertTrue(app.staticTexts["page.materials"].waitForExistence(timeout: 15))
         app.tabBars.buttons["书库"].tap()
         try openBook(containing: "Native UI EPUB")
@@ -1932,8 +2233,11 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(waitUntil { !typography.exists })
         selectText()
         let highlight = app.buttons["reader.划线"]
-        highlight.tap()
-        XCTAssertTrue(waitUntil { !highlight.exists }, "Saving a highlight should close the selection toolbar.")
+        highlight.press(forDuration: 0.6)
+        let yellow = app.buttons["reader.highlight.color.#FFD54F"]
+        XCTAssertTrue(yellow.waitForExistence(timeout: 5))
+        yellow.tap()
+        XCTAssertTrue(waitUntil { !highlight.exists }, "Saving a colored highlight should close the selection toolbar.")
         attachScreenshot("添加划线")
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 10))
@@ -1941,10 +2245,9 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.buttons["book.back"].waitForExistence(timeout: 15))
         app.buttons["book.back"].tap()
 
-        app.tabBars.buttons["阅读资料"].tap()
+        app.tabBars.buttons["资料"].tap()
         let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch
         XCTAssertTrue(book.waitForExistence(timeout: 15), app.debugDescription)
-        book.tap()
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy/MM/dd"
@@ -1955,6 +2258,178 @@ final class NativeFrontendTests: XCTestCase {
         attachScreenshot("阅读资料新划线")
         XCTAssertEqual(entries.matching(NSPredicate(format: "label CONTAINS[c] 'html'")).count, 0,
                        "Material locations must not show EPUB file paths.")
+    }
+
+    func testWidgetBookLinkOpensFromColdLaunchAndSwitchesReaders() throws {
+        guard #available(iOS 16.4, *) else { throw XCTSkip("URL launch requires iOS 16.4.") }
+        showLibrary()
+        var links: [(title: String, url: URL)] = []
+        for title in ["Native UI EPUB", "Native UI PDF"] {
+            let book = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'book.' AND label CONTAINS %@", title)).firstMatch
+            for _ in 0..<12 {
+                if book.exists && book.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(book.exists && book.isHittable)
+            let id = try XCTUnwrap(UUID(uuidString: String(book.identifier.dropFirst("book.".count))))
+            let url = try XCTUnwrap(URL(string: "libzora://read/\(id.uuidString)"))
+            links.append((title, url))
+            for _ in 0..<12 {
+                if app.buttons["library.display"].isHittable { break }
+                app.swipeDown()
+            }
+        }
+        app.terminate()
+        for (title, url) in links {
+            app.open(url)
+            let loading = app.descendants(matching: .any)["reader.loading"]
+            let page = app.descendants(matching: .any)["reader.page"]
+            XCTAssertTrue(waitUntil(timeout: 40) { page.isHittable && !loading.exists })
+            XCTAssertTrue(toggleReaderChrome(until: app.staticTexts[title]))
+            XCTAssertTrue(app.staticTexts[title].isHittable)
+            attachScreenshot("小组件跳转-\(title)")
+        }
+    }
+
+    func testMaterialsBookAndBookmarkOpenAndCloseReader() throws {
+        app.tabBars.buttons["资料"].tap()
+        let bookmarks = app.segmentedControls["materials.filter"].buttons["书签"]
+        XCTAssertTrue(bookmarks.waitForExistence(timeout: 15))
+        bookmarks.tap()
+
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.book.'")).firstMatch
+        try XCTSkipUnless(book.waitForExistence(timeout: 10), "This preview library needs a saved bookmark.")
+        book.tap()
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 40))
+        attachScreenshot("阅读资料打开书籍")
+        let back = app.buttons["reader.close"]
+        XCTAssertTrue(toggleReaderChrome(until: back))
+        back.tap()
+        XCTAssertTrue(waitUntil { book.isHittable && !position.isHittable })
+
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        XCTAssertTrue(position.waitForExistence(timeout: 40))
+        let bookmark = app.buttons["reader.bookmark"]
+        XCTAssertTrue(toggleReaderChrome(until: bookmark))
+        XCTAssertTrue(bookmark.isEnabled)
+        attachScreenshot("阅读资料打开书签位置")
+        back.tap()
+        XCTAssertTrue(waitUntil { entry.isHittable && !position.isHittable })
+        attachScreenshot("关闭书籍返回阅读资料")
+    }
+
+    func testMaterialsSwipeToRevealAndFullSwipeDelete() throws {
+        try openBook(containing: "Native UI EPUB")
+        let typography = app.buttons["reader.排版"]
+        XCTAssertTrue(typography.waitForExistence(timeout: 40))
+
+        // Seed a bookmark and a highlight so we can verify both tap-to-delete and full-swipe delete.
+        let bookmark = app.buttons["reader.bookmark"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
+        if bookmark.value as? String != "1" {
+            bookmark.tap()
+        }
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(waitUntil { !typography.exists })
+        selectText()
+        let highlight = app.buttons["reader.划线"]
+        highlight.tap()
+        XCTAssertTrue(waitUntil { !highlight.exists })
+
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 10))
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(app.buttons["book.back"].waitForExistence(timeout: 15))
+        app.buttons["book.back"].tap()
+
+        app.tabBars.buttons["资料"].tap()
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'"))
+        XCTAssertTrue(waitUntil(timeout: 15) { entries.count >= 2 }, "Expected at least two material entries.\n\(app.debugDescription)")
+
+        // 1. Partial left swipe reveals the delete button, then tapping it deletes the entry.
+        let first = entries.element(boundBy: 0)
+        let firstId = first.identifier.replacingOccurrences(of: "materials.entry.", with: "")
+        let initialCount = entries.count
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.5)))
+        let deleteButton = app.buttons["materials.delete.\(firstId)"]
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Partial left swipe must reveal the delete button.")
+        attachScreenshot("阅读资料左滑显示删除")
+        deleteButton.tap()
+        let confirmMaterialDelete = app.alerts.buttons["删除"]
+        XCTAssertTrue(confirmMaterialDelete.waitForExistence(timeout: 10))
+        confirmMaterialDelete.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            !self.app.buttons["materials.entry.\(firstId)"].exists && entries.count == initialCount - 1
+        }, "Tapping the revealed delete button must remove the entry.")
+
+        // 2. Swiping further left from the revealed state directly deletes the entry.
+        let second = entries.element(boundBy: 0)
+        let secondId = second.identifier.replacingOccurrences(of: "materials.entry.", with: "")
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.5)))
+        XCTAssertTrue(app.buttons["materials.delete.\(secondId)"].waitForExistence(timeout: 5))
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.5)))
+        XCTAssertTrue(confirmMaterialDelete.waitForExistence(timeout: 10))
+        confirmMaterialDelete.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            !self.app.buttons["materials.entry.\(secondId)"].exists && entries.count == initialCount - 2
+        }, "Swiping further left must directly delete the entry.")
+    }
+
+    func testLibraryMultiSelectBatchDeleteMovesBooksToTrash() throws {
+        let displayMenu = app.buttons["library.display"]
+        XCTAssertTrue(displayMenu.waitForExistence(timeout: 20))
+        displayMenu.tap()
+        let selectBooks = app.buttons["library.selectBooks"]
+        XCTAssertTrue(selectBooks.waitForExistence(timeout: 5))
+        selectBooks.tap()
+
+        let done = app.buttons["library.selection.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let toggleAll = app.buttons["library.selection.toggleAll"]
+        XCTAssertTrue(toggleAll.exists)
+        let deleteButton = app.buttons["library.selection.delete"]
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(deleteButton.isEnabled)
+
+        let books = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+        let initialCount = books.count
+        guard initialCount >= 2 else {
+            throw XCTSkip("需要至少两本书用于验证批量删除")
+        }
+        let first = books.element(boundBy: 0)
+        let second = books.element(boundBy: 1)
+        let firstId = first.identifier
+        let secondId = second.identifier
+        first.tap()
+        second.tap()
+        XCTAssertTrue(waitUntil { deleteButton.isEnabled })
+        XCTAssertTrue(app.staticTexts["library.selection.count"].label.contains("2"))
+        attachScreenshot("书库多选-已选两本")
+
+        // Cancelling the confirmation dialog keeps multi-select mode and selection intact.
+        deleteButton.tap()
+        let cancelAlert = app.alerts.buttons["取消"]
+        XCTAssertTrue(cancelAlert.waitForExistence(timeout: 5))
+        cancelAlert.tap()
+        XCTAssertTrue(done.exists)
+        XCTAssertTrue(deleteButton.isEnabled)
+
+        // Confirming moves the selected books to trash and exits multi-select mode.
+        deleteButton.tap()
+        let confirmAlert = app.alerts.buttons["移到回收站"]
+        XCTAssertTrue(confirmAlert.waitForExistence(timeout: 5))
+        confirmAlert.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            !done.exists && !self.app.buttons[firstId].exists && !self.app.buttons[secondId].exists
+        }, "Batch deleting selected books must exit selection mode and remove them from the shelf.")
     }
 
     func testReaderTocGlobalExpandAndCollapse() throws {
@@ -2097,7 +2572,7 @@ final class NativeFrontendTests: XCTestCase {
     private func assertEnlargedBookPreview(identifier: String, sourceFrame: CGRect,
                                            expectsCaptions: Bool = true, capture: String,
                                            assertCentered: Bool = true,
-                                           sourceIsColumn: Bool = true) {
+                                           sourceIsColumn: Bool = true, menuAbove: Bool? = nil) {
         let details = app.buttons["书籍详情"]
         XCTAssertTrue(details.waitForExistence(timeout: 5), app.debugDescription)
         attachScreenshot(capture)
@@ -2130,11 +2605,21 @@ final class NativeFrontendTests: XCTestCase {
                           "The enlarged title and author must be part of the preview.")
             if title.exists && author.exists {
                 XCTAssertFalse(author.label.isEmpty)
-                XCTAssertGreaterThan(title.frame.minY, preview.frame.minY + preview.frame.height * 0.4)
+                if sourceIsColumn {
+                    XCTAssertGreaterThan(title.frame.minY, preview.frame.minY + preview.frame.height * 0.4)
+                } else {
+                    XCTAssertGreaterThanOrEqual(title.frame.minY, preview.frame.minY - 1)
+                }
                 XCTAssertGreaterThanOrEqual(author.frame.minY, title.frame.maxY - 1)
                 XCTAssertLessThanOrEqual(author.frame.maxY, preview.frame.maxY + 1)
                 print("BOOK_PREVIEW_GEOMETRY: card=\(preview.frame); title=\(title.frame); author=\(author.frame)")
             }
+        }
+        if let menuAbove {
+            let menu = app.descendants(matching: .any)["book.preview.menu"].firstMatch
+            XCTAssertTrue(menu.exists)
+            let gap = menuAbove ? preview.frame.minY - menu.frame.maxY : menu.frame.minY - preview.frame.maxY
+            XCTAssertEqual(gap, 6, accuracy: 2, "The menu should sit just outside the enlarged card.")
         }
         // The overlay lives above the tab bar rather than inside the scroll
         // view, so no part of the card is clipped by the bar. The bar must be
@@ -2175,6 +2660,10 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.buttons["book.read"].waitForExistence(timeout: 10))
         attachScreenshot("书籍详情")
         app.buttons["book.read"].tap()
+        let page = app.descendants(matching: .any)["reader.page"]
+        let loading = app.descendants(matching: .any)["reader.loading"]
+        XCTAssertTrue(waitUntil(timeout: 40) { page.exists && !loading.exists },
+                      "The reader must finish opening before interacting with its chrome.\n\(app.debugDescription)")
         if revealControls {
             XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
             let window = app.windows.firstMatch
@@ -2328,9 +2817,49 @@ final class NativeFrontendTests: XCTestCase {
                              "Reader settings must leave at least the upper half of the page visible: \(panel.frame)")
     }
 
-    private func waitUntil(_ predicate: @escaping () -> Bool) -> Bool {
+    private func selectTheme(_ label: String) {
+        let theme = app.buttons["profile.theme"]
+        XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        theme.tap()
+        let option = app.buttons[label]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+        XCTAssertTrue(waitUntil { theme.value as? String == label })
+    }
+
+    func testColdLaunchSplashAndDirectReaderRestore() throws {
+        // Part 1: Cold launch into library shows the icon brand cover and slides left without "正在载入书库…".
+        app.terminate()
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
+        app.launch()
+        XCTAssertFalse(app.staticTexts["launch.slogan"].exists)
+        XCTAssertFalse(app.staticTexts["正在载入书库…"].exists)
+        XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 40))
+        XCTAssertTrue(app.scrollViews["library.ready"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["正在载入书库…"].exists)
+        XCTAssertFalse(app.otherElements["launch.screen"].exists)
+        XCTAssertFalse(app.staticTexts["launch.brand"].exists)
+
+        // Open a book so lastReaderKey is saved, then cold-relaunch to verify icon launch -> slide into reader.
+        try openBook(containing: "Native UI EPUB", revealControls: false)
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 40))
+
+        app.terminate()
+        app.launchArguments = ["--libzora-enable-registration"]
+        app.launch()
+        XCTAssertFalse(app.staticTexts["launch.slogan"].exists)
+        XCTAssertFalse(app.staticTexts["正在载入书库…"].exists)
+        XCTAssertTrue(position.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertFalse(app.otherElements["launch.screen"].exists)
+        XCTAssertFalse(app.staticTexts["launch.brand"].exists)
+        XCTAssertFalse(app.tabBars.buttons["书库"].isHittable)
+        attachScreenshot("直接进入阅读界面")
+    }
+
+    private func waitUntil(timeout: TimeInterval = 10, _ predicate: @escaping () -> Bool) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
-        return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 }
 

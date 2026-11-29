@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -12,7 +13,9 @@ public sealed class DictionaryEntryView : Grid
 {
     private IReadOnlyList<DictionaryEntry> _entries = [];
     private NativeWebViewReaderHost? _host;
-    private readonly TextBlock _fallback = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private readonly Grid _contentHost = new();
+    private readonly ScrollViewer _fallbackScroll;
+    private readonly StackPanel _fallbackPanel = new() { Spacing = 10, Margin = new Thickness(12, 10, 14, 14) };
     private int _renderSequence;
     private bool _loadingHtml;
     public bool UseReaderTheme { get; set; }
@@ -21,7 +24,10 @@ public sealed class DictionaryEntryView : Grid
 
     public DictionaryEntryView()
     {
-        Children.Add(new ScrollViewer { Content = _fallback });
+        _fallbackScroll = new ScrollViewer { Content = _fallbackPanel };
+        _contentHost.Children.Add(_fallbackScroll);
+        Children.Add(_contentHost);
+
         AttachedToVisualTree += (_, _) => RenderEntries();
         DetachedFromVisualTree += (_, _) => ReleaseBrowser();
     }
@@ -30,10 +36,41 @@ public sealed class DictionaryEntryView : Grid
     {
         _entries = entries;
         if (_host is { } previousHost) ((Control)previousHost.View).IsVisible = false;
-        _fallback.Text = entries.Any(e => e.Html is not null) ? UiText.Localize("正在加载词条…") : PlainText();
-        _fallback.IsVisible = true;
+        if (entries.Any(e => e.Html is not null))
+            ShowLoadingFallback();
+        else
+            RenderPlainEntries();
+        _fallbackScroll.IsVisible = true;
         IsVisible = entries.Count > 0;
         RenderEntries();
+    }
+
+    private void ShowLoadingFallback()
+    {
+        _fallbackPanel.Children.Clear();
+        _fallbackPanel.Children.Add(new TextBlock
+        {
+            Text = UiText.Localize("正在加载词条…"),
+            FontSize = 12,
+            Foreground = ResolveBrush("ReaderMutedBrush", "MutedInkBrush", Colors.Gray),
+            TextWrapping = TextWrapping.Wrap
+        });
+    }
+
+    private void RenderPlainEntries()
+    {
+        _fallbackPanel.Children.Clear();
+        if (_entries.Count == 0) return;
+
+        var ink = ResolveBrush("ReaderInkBrush", "InkBrush", Colors.Black);
+        _fallbackPanel.Children.Add(new TextBlock
+        {
+            Text = PlainText(),
+            FontSize = 13.5,
+            LineHeight = 21,
+            Foreground = ink,
+            TextWrapping = TextWrapping.Wrap
+        });
     }
 
     private async void RenderEntries()
@@ -43,6 +80,7 @@ public sealed class DictionaryEntryView : Grid
         if (!_entries.Any(e => e.Html is not null))
         {
             if (_entries.Count > 0) ReleaseBrowser();
+            RenderPlainEntries();
             return;
         }
         NativeWebViewReaderHost? host = null;
@@ -50,7 +88,8 @@ public sealed class DictionaryEntryView : Grid
         {
             if (_host is null)
             {
-                host = new NativeWebViewReaderHost(); _host = host;
+                host = new NativeWebViewReaderHost();
+                _host = host;
                 host.NavigationStarting += (_, e) =>
                 {
                     if (e.Request?.Scheme == "libzora-dictionary")
@@ -69,15 +108,26 @@ public sealed class DictionaryEntryView : Grid
                 {
                     if (!ReferenceEquals(_host, host)) return;
                     _loadingHtml = false;
-                    if (e.IsSuccess) { _fallback.IsVisible = false; ((Control)host.View).IsVisible = true; }
-                    else { ReleaseBrowser(); _fallback.Text = PlainText(); }
+                    if (e.IsSuccess)
+                    {
+                        _fallbackScroll.IsVisible = false;
+                        ((Control)host.View).IsVisible = true;
+                    }
+                    else
+                    {
+                        ReleaseBrowser();
+                        RenderPlainEntries();
+                    }
                 };
-                Children.Add((Control)host.View);
-                }
-            else host = _host;
+                _contentHost.Children.Add((Control)host.View);
+            }
+            else
+            {
+                host = _host;
+            }
             var palette = ReadPalette();
             var entries = _entries;
-            var htmlTask = Task.Run(() => DictionaryHtmlRenderer.Render(entries, palette));
+            var htmlTask = Task.Run(() => DictionaryHtmlRenderer.Render(entries, palette, DictionaryEntryStyleMode.Original));
             // NativeWebView needs an attached adapter before accepting HTML navigation.
             await host.ReadyTask.WaitAsync(TimeSpan.FromSeconds(15));
             var html = await htmlTask;
@@ -90,24 +140,35 @@ public sealed class DictionaryEntryView : Grid
         catch (Exception exception)
         {
             System.Diagnostics.Trace.WriteLine("Dictionary HTML view: " + exception);
-            if (ReferenceEquals(_host, host) && sequence == _renderSequence) { ReleaseBrowser(); _fallback.Text = PlainText(); }
+            if (ReferenceEquals(_host, host) && sequence == _renderSequence)
+            {
+                ReleaseBrowser();
+                RenderPlainEntries();
+            }
         }
     }
 
     private string PlainText() => string.Join("\n\n", _entries.Select(e => $"{e.Term} · {e.DictionaryName}\n{e.Definition}"));
 
+    private IBrush ResolveBrush(string readerKey, string appKey, Color fallback)
+    {
+        if (UseReaderTheme && this.FindResource(readerKey.Replace("Brush", "Color")) is Color readerColor)
+            return new SolidColorBrush(readerColor);
+        return this.FindResource(UseReaderTheme ? readerKey : appKey) as IBrush ?? new SolidColorBrush(fallback);
+    }
+
     private DictionaryHtmlPalette ReadPalette()
     {
-        string Color(string reader, string app, string fallback)
+        string ColorHex(string reader, string app, string fallback)
         {
-            if (UseReaderTheme && this.FindResource(reader.Replace("Brush", "Color")) is Avalonia.Media.Color readerColor)
+            if (UseReaderTheme && this.FindResource(reader.Replace("Brush", "Color")) is Color readerColor)
                 return $"#{readerColor.R:x2}{readerColor.G:x2}{readerColor.B:x2}";
             var brush = this.FindResource(UseReaderTheme ? reader : app) as ISolidColorBrush;
             return brush is null ? fallback : $"#{brush.Color.R:x2}{brush.Color.G:x2}{brush.Color.B:x2}";
         }
-        return new(Color("ReaderPageBrush", "PaperBrush", "#ffffff"), Color("ReaderInkBrush", "InkBrush", "#292d29"),
-            Color("ReaderMutedBrush", "MutedInkBrush", "#606a60"), Color("ReaderHoverBrush", "SoftHoverBrush", "#e8ece6"),
-            Color("ReaderBorderBrush", "HairlineBrush", "#cdd4c9"));
+        return new(ColorHex("ReaderPageBrush", "PaperBrush", "#ffffff"), ColorHex("ReaderInkBrush", "InkBrush", "#292d29"),
+            ColorHex("ReaderMutedBrush", "MutedInkBrush", "#606a60"), ColorHex("ReaderHoverBrush", "SoftHoverBrush", "#e8ece6"),
+            ColorHex("ReaderBorderBrush", "HairlineBrush", "#cdd4c9"));
     }
 
     private void ReleaseBrowser()
@@ -116,6 +177,6 @@ public sealed class DictionaryEntryView : Grid
         _host = null;
         _loadingHtml = false;
         host.Dispose();
-        Children.Remove((Control)host.View);
+        _contentHost.Children.Remove((Control)host.View);
     }
 }

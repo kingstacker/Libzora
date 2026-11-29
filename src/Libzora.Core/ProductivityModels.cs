@@ -46,6 +46,7 @@ public sealed record AppSettings
 
     public string UiLanguage { get; init; } = UiText.DetectSystemLanguage();
     public AppTheme MainTheme { get; init; } = AppTheme.Classic;
+    public AppUiFont MainUiFont { get; init; } = AppUiFont.KingHwaOldSong;
     public bool OnboardingCompleted { get; init; }
     public bool DeferTtsInstallationUntilUse { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -103,11 +104,13 @@ public sealed record AppSettings
     public bool AutoConnectDevice { get; init; } = true;
     public bool CompareKindleLibraryEnabled { get; init; } = true;
     public bool GridGalleryDisplay { get; init; }
+    public bool StackBookSeries { get; init; } = true;
     public bool ShowSyncStatusIcon { get; init; } = true;
     public bool ShowLibraryPresenceIcon { get; init; } = true;
     public bool ShowUnearnedReadingMedals { get; init; }
     public bool ShowReadingMedals { get; init; } = true;
     public bool ReadingMaterialsCollapsedByDefault { get; init; } = true;
+    public bool ReadingMaterialsMergeSources { get; init; } = true;
     // Null is reserved for settings files created before the compact reader
     // toolbar existed. Preserve their old pinned TTS action once, while new
     // profiles start with an uncluttered toolbar.
@@ -123,8 +126,57 @@ public sealed record AppSettings
     public bool? ReaderVerticalDebugBoxesEnabled { get; init; }
     public ReaderLayoutSettings DefaultReaderLayout { get; init; } = new();
     public ReaderAppearanceSettings ReaderAppearance { get; init; } = new();
+    public ReaderProgressDisplayMode ReaderProgressDisplay { get; init; } = ReaderProgressDisplayMode.Chapters;
     // Reader navigation chrome stays global, including with a per-book layout.
     public double ReaderTocFontSize { get; init; } = ReaderTocDefaults.DefaultFontSize;
+    /// <summary>Per-book comic/manga preferences keyed by bookFileId ("N" format).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, MangaBookSettings>? MangaBooks { get; init; }
+
+    public bool TryGetMangaSettings(Guid? bookFileId, out MangaBookSettings settings)
+    {
+        if (bookFileId is { } id && MangaBooks is { Count: > 0 } map
+            && map.TryGetValue(id.ToString("N"), out var saved))
+        {
+            settings = MangaBookSettings.Normalize(saved);
+            return true;
+        }
+
+        settings = new MangaBookSettings();
+        return false;
+    }
+
+    public AppSettings WithMangaSettings(Guid? bookFileId, MangaBookSettings settings)
+    {
+        if (bookFileId is not { } id) return this;
+        var normalized = MangaBookSettings.Normalize(settings);
+        var updated = MangaBooks is not null
+            ? new Dictionary<string, MangaBookSettings>(MangaBooks, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, MangaBookSettings>(StringComparer.OrdinalIgnoreCase);
+        var key = id.ToString("N");
+        updated[key] = normalized;
+        while (updated.Count > 256)
+        {
+            var oldest = updated.Keys.First();
+            updated.Remove(oldest);
+        }
+
+        return this with { MangaBooks = updated };
+    }
+
+    private static Dictionary<string, MangaBookSettings>? NormalizeMangaBooks(
+        Dictionary<string, MangaBookSettings>? books)
+    {
+        if (books is not { Count: > 0 }) return null;
+        var normalized = new Dictionary<string, MangaBookSettings>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in books)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Key) || entry.Value is null) continue;
+            normalized[entry.Key.Trim()] = MangaBookSettings.Normalize(entry.Value);
+            if (normalized.Count >= 256) break;
+        }
+        return normalized.Count > 0 ? normalized : null;
+    }
 
     public static AppSettings Normalize(AppSettings? settings)
     {
@@ -161,6 +213,7 @@ public sealed record AppSettings
         {
             UiLanguage = UiText.NormalizeLanguage(settings.UiLanguage),
             MainTheme = Enum.IsDefined(settings.MainTheme) ? settings.MainTheme : AppTheme.Classic,
+            MainUiFont = Enum.IsDefined(settings.MainUiFont) ? settings.MainUiFont : AppUiFont.KingHwaOldSong,
             ReaderPinnedTools = NormalizeReaderPinnedTools(settings.ReaderPinnedTools, settings.OnboardingCompleted),
             LastKindleSendMethod = NormalizeKindleSendMethod(settings.LastKindleSendMethod),
             ReaderAiServiceProfileId = NormalizeProfileId(settings.ReaderAiServiceProfileId),
@@ -184,7 +237,11 @@ public sealed record AppSettings
             AutoBackupRetention = Math.Clamp(settings.AutoBackupRetention, 1, 30),
             DefaultReaderLayout = ReaderLayoutDefaults.Normalize(settings.DefaultReaderLayout ?? new ReaderLayoutSettings()),
             ReaderAppearance = ReaderAppearanceSettings.Normalize(settings.ReaderAppearance),
+            ReaderProgressDisplay = Enum.IsDefined(settings.ReaderProgressDisplay)
+                ? settings.ReaderProgressDisplay
+                : ReaderProgressDisplayMode.Chapters,
             ReaderTocFontSize = ReaderTocDefaults.NormalizeFontSize(settings.ReaderTocFontSize),
+            MangaBooks = NormalizeMangaBooks(settings.MangaBooks),
             Translation = BookTranslationSettings.Normalize(settings.Translation),
             McpServer = McpServerSettings.Normalize(settings.McpServer)
         };
@@ -312,16 +369,24 @@ public sealed record ReadingDashboard(
     IReadOnlyList<ReadingDashboardBook> RecentBooks,
     IReadOnlyList<ReadingDashboardDay> DailyReading)
 {
+    public long ListeningSeconds { get; init; }
+    public int StreakDays { get; init; }
     public IReadOnlyList<ReadingDashboardBook> Books { get; init; } = RecentBooks;
     public IReadOnlyList<ReadingDashboardBook> MostReadBooks { get; init; } = RecentBooks;
 }
 
 public sealed record ReadingDashboardBook(Guid BookId, Guid BookFileId, double ProgressPercent, long CumulativeSeconds, DateTimeOffset UpdatedAt)
 {
+    public long ListeningSeconds { get; init; }
+    public bool HasFinished { get; init; }
     public string Title { get; init; } = string.Empty;
     public bool IsInLibrary { get; init; }
+    public string? CoverPath { get; init; }
 }
-public sealed record ReadingDashboardDay(DateOnly Date, long ActiveSeconds);
+public sealed record ReadingDashboardDay(DateOnly Date, long ActiveSeconds)
+{
+    public long ListeningSeconds { get; init; }
+}
 
 public enum ReadingMaterialSource { Local, Device, Kindle = Device }
 

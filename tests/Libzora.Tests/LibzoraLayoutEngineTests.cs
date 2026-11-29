@@ -96,6 +96,37 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
     };
 
     [Theory]
+    [InlineData(TypesetWritingMode.HorizontalTb)]
+    [InlineData(TypesetWritingMode.VerticalRl)]
+    public void SmallerBottomInsetFillsTheReleasedSpaceWithoutMovingTheTop(TypesetWritingMode mode)
+    {
+        var text = string.Concat(Enumerable.Repeat("春风吹过山林读书文字", 200));
+        var content = new XhtmlChapterLoader().Load(WriteChapter($"<p style=\"margin:0;text-indent:0\">{text}</p>"));
+        TypesetLayoutOptions OptionsWithBottom(float? bottom) => new()
+        {
+            WritingMode = mode, ViewportWidth = 240, ViewportHeight = 280,
+            InsetHorizontal = 24, InsetVertical = 24, InsetBottom = bottom,
+            BaseFontSize = 16, LineHeight = 1.5f, LetterSpacingEm = 0,
+            ParagraphIndent = false, ParagraphSpacingMatchesLineHeight = true,
+            OverridePublisherLineHeight = true, OverridePublisherParagraphSpacing = true,
+            AvoidWidowsAndOrphans = false,
+        };
+        using var engine = CreateEngine();
+        var ordinary = engine.Compose(content, OptionsWithBottom(null));
+        var expanded = engine.Compose(content, OptionsWithBottom(8));
+        Assert.Equal(16f, expanded.Options.ContentHeight - ordinary.Options.ContentHeight);
+        Assert.Equal(ordinary.Pages[0].Runs[0].OriginY, expanded.Pages[0].Runs[0].OriginY);
+        Assert.True(expanded.Pages[0].TextEndOffset > ordinary.Pages[0].TextEndOffset);
+        Assert.True(expanded.Pages.Count <= ordinary.Pages.Count);
+        Assert.All(expanded.Pages.SelectMany(page => page.Runs), run =>
+            Assert.True(MeasureRunInk(engine.Fonts, run).Bottom <= expanded.Options.ViewportHeight - 8 + 0.5f));
+        static IEnumerable<int> TextOffsets(ChapterLayout layout) => layout.Pages.SelectMany(page => page.Runs)
+            .Where(run => run.TextStart >= 0 && run.TextLength > 0)
+            .SelectMany(run => Enumerable.Range(run.TextStart, run.TextLength));
+        Assert.Equal(TextOffsets(ordinary), TextOffsets(expanded));
+    }
+
+    [Theory]
     [InlineData(TypesetWritingMode.HorizontalTb, false)]
     [InlineData(TypesetWritingMode.HorizontalTb, true)]
     [InlineData(TypesetWritingMode.VerticalRl, false)]
@@ -173,6 +204,73 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.NotEmpty(engine.Compose(content, Options(mode)).Pages);
     }
 
+    [Theory]
+    [InlineData(TypesetWritingMode.HorizontalTb)]
+    [InlineData(TypesetWritingMode.VerticalRl)]
+    public void OpeningCompositionCanStopAfterTheFirstScreen(TypesetWritingMode mode)
+    {
+        var path = WriteChapter(string.Concat(Enumerable.Range(0, 60).Select(index =>
+            $"<p>第{index + 1}段 " + string.Concat(Enumerable.Repeat("春风吹过山林读书应当记住眼前这一行文字", 8)) + "</p>")));
+        var content = new XhtmlChapterLoader(false).Load(path);
+        using var engine = CreateEngine();
+        var options = Options(mode);
+        var full = engine.Compose(content, options);
+        Assert.True(full.IsComplete);
+        Assert.True(full.Pages.Count > 4);
+
+        var stop = full.Pages[full.Pages.Count / 2].TextEndOffset;
+        var partial = engine.Compose(content, options, stopAfterTextOffset: stop);
+
+        Assert.False(partial.IsComplete);
+        Assert.NotEmpty(partial.Pages);
+        Assert.True(partial.Pages.Count < full.Pages.Count);
+        Assert.True(partial.Pages[^1].TextEndOffset >= stop);
+        Assert.False(partial.Pages[^1].EndOfChapter);
+        for (var index = 0; index < partial.Pages.Count; index++)
+        {
+            Assert.Equal(full.Pages[index].TextStartOffset, partial.Pages[index].TextStartOffset);
+            Assert.Equal(full.Pages[index].TextEndOffset, partial.Pages[index].TextEndOffset);
+            Assert.Equal(full.Pages[index].Runs.Count, partial.Pages[index].Runs.Count);
+        }
+    }
+
+    [Theory]
+    [InlineData(TypesetWritingMode.HorizontalTb)]
+    [InlineData(TypesetWritingMode.VerticalRl)]
+    public void OffsetLookupMatchesTheLinearContract(TypesetWritingMode mode)
+    {
+        var content = new XhtmlChapterLoader(false).Load(WriteChapter(
+            "<h1 id=\"start\">开始</h1>"
+            + string.Concat(Enumerable.Range(0, 18).Select(index =>
+                $"<p id=\"p{index}\">" + string.Concat(Enumerable.Repeat("山川湖海与城市街巷中的普通一天", 6)) + "</p>"))
+            + "<p id=\"end\">结束</p>"));
+        using var engine = CreateEngine();
+        var layout = engine.Compose(content, Options(mode, 360, 420));
+
+        static int Linear(ChapterLayout value, int offset)
+        {
+            var firstTextPage = -1;
+            var lastTextPage = -1;
+            for (var index = 0; index < value.Pages.Count; index++)
+            {
+                var page = value.Pages[index];
+                if (page.TextStartOffset < 0) continue;
+                firstTextPage = firstTextPage < 0 ? index : firstTextPage;
+                lastTextPage = index;
+                if (offset < page.TextStartOffset) return index == firstTextPage ? firstTextPage : index;
+                if (page.TextEndOffset < 0 || offset < page.TextEndOffset) return index;
+            }
+            return firstTextPage < 0 ? -1 : lastTextPage;
+        }
+
+        for (var offset = -4; offset <= layout.BodyTextLength + 4; offset += 37)
+        {
+            Assert.Equal(Linear(layout, offset), layout.GetPageIndexOfOffset(offset));
+        }
+        Assert.Equal(Linear(layout, int.MaxValue), layout.GetPageIndexOfOffset(int.MaxValue));
+        Assert.Equal(Linear(layout, int.MinValue), layout.GetPageIndexOfOffset(int.MinValue));
+    }
+
     private sealed class CancelAfterFirstBlock(IReadOnlyList<ContentBlock> blocks, CancellationTokenSource cancellation)
         : IReadOnlyList<ContentBlock>
     {
@@ -211,6 +309,19 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
             "<p>前一段</p><p><br/></p><p><br/></p><p>后一段</p>"));
 
         Assert.Equal(4, content.Blocks.Count);
+    }
+
+    [Fact]
+    public void TrailingEmptyParagraphsDoNotCreateBlankFinalPage()
+    {
+        var trailingBlanks = string.Concat(Enumerable.Repeat("<p><br/></p>", 25));
+        var content = new XhtmlChapterLoader().Load(WriteChapter(
+            "<h1>第一章</h1><p>正文内容。</p>" + trailingBlanks));
+        using var engine = CreateEngine();
+        var layout = engine.Compose(content, Options(TypesetWritingMode.HorizontalTb));
+
+        Assert.Single(layout.Pages);
+        Assert.Contains(layout.Pages[0].Runs, run => run.Glyphs.Length > 0);
     }
 
     [Theory]
@@ -619,6 +730,80 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.InRange(Math.Abs(actualCenterY - expectedCenterY), 0f, 0.75f);
     }
 
+    [Theory]
+    [InlineData("·")]
+    [InlineData("•")]
+    [InlineData("‧")]
+    [InlineData("・")]
+    [InlineData("∙")]
+    public void Vertical_NameConnectorDotsStayUprightAndCentered(string dotChar)
+    {
+        var path = WriteChapter($"<p>列夫{dotChar}托尔斯泰</p>");
+        var content = new XhtmlChapterLoader().Load(path);
+
+        using var engine = CreateEngine();
+        var options = Options(TypesetWritingMode.VerticalRl, width: 220f, height: 220f);
+        var layout = engine.Compose(content, options);
+        var dot = layout.Pages
+            .SelectMany(page => page.Runs)
+            .Single(run => content.BodyText.Substring(run.TextStart, run.TextLength) == dotChar);
+
+        Assert.False(dot.Sideways);
+        using var font = new SKFont(engine.Fonts.GetTypeface(dot.FontPath), dot.FontSize * dot.Scale);
+        _ = font.GetGlyphWidths(dot.Glyphs.AsSpan(), out var bounds, null);
+        Assert.Single(bounds);
+
+        if (bounds[0].Width > 0f && bounds[0].Height > 0f)
+        {
+            var actualCenterX = dot.OriginX
+                + dot.X[0]
+                + (bounds[0].Left + bounds[0].Right) / 2f;
+            var expectedCenterX = dot.OriginX + dot.CellWidth / 2f;
+            Assert.InRange(Math.Abs(actualCenterX - expectedCenterX), 0f, 0.75f);
+        }
+    }
+
+    [Fact]
+    public void Vertical_SelectionBandMatchesTextWidthAndUnifiesMixedRuns()
+    {
+        var path = WriteChapter("<p>甲乙ABC丙26丁—戊</p>");
+        var content = new XhtmlChapterLoader().Load(path);
+
+        using var engine = CreateEngine();
+        var options = Options(TypesetWritingMode.VerticalRl, width: 240f, height: 320f);
+        var layout = engine.Compose(content, options);
+
+        var bands = layout.GetOverlayRects(0, 0, content.BodyText.Length);
+        var band = Assert.Single(bands);
+        var expectedWidth = MathF.Min(options.BodyLineHeight, options.BaseFontSize * 1.12f);
+        Assert.InRange(Math.Abs(band.Width - expectedWidth), 0f, 0.25f);
+        Assert.True(band.Width < options.BodyLineHeight - 1f,
+            "Vertical selection band should hug text width instead of filling the full inter-column line pitch.");
+    }
+
+    [Fact]
+    public void Vertical_ColumnTopOpeningBracketAlignsFlushWithNeighboringColumn()
+    {
+        var path = WriteChapter("<p>曰一二三四五六七〔番阳县〕</p>");
+        var content = new XhtmlChapterLoader().Load(path);
+
+        using var engine = CreateEngine();
+        var options = Options(TypesetWritingMode.VerticalRl, width: 240f, height: 210f);
+        var layout = engine.Compose(content, options);
+        var runs = layout.Pages[0].Runs;
+        var firstHan = runs.First(run => content.BodyText.Substring(run.TextStart, run.TextLength) == "曰");
+        var openBracket = runs.First(run => content.BodyText.Substring(run.TextStart, run.TextLength) == "〔");
+
+        using var hanFont = new SKFont(engine.Fonts.GetTypeface(firstHan.FontPath), firstHan.FontSize * firstHan.Scale);
+        _ = hanFont.GetGlyphWidths(firstHan.Glyphs.AsSpan(), out var hanBounds, null);
+        using var bracketFont = new SKFont(engine.Fonts.GetTypeface(openBracket.FontPath), openBracket.FontSize * openBracket.Scale);
+        _ = bracketFont.GetGlyphWidths(openBracket.Glyphs.AsSpan(), out var bracketBounds, null);
+
+        var hanInkTop = firstHan.OriginY + firstHan.Y[0] + hanBounds[0].Top;
+        var bracketInkTop = openBracket.OriginY + openBracket.Y[0] + bracketBounds[0].Top;
+        Assert.InRange(Math.Abs(bracketInkTop - hanInkTop), 0f, 4.0f);
+    }
+
     [Fact]
     public void Vertical_KinsokuBacktracksWholeClosingCluster()
     {
@@ -802,8 +987,8 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
     public void Vertical_CommonPunctuationMatchesUax50OrientationClasses()
     {
         const string rotated = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-            + "‐‑‒–—―…•";
-        const string upright = "§©®±×÷‖†‡‰‱※‼⁇⁈⁉⁂⁑∞∴∵";
+            + "‐‑‒–—―…";
+        const string upright = "§©®±×÷‖†‡‰‱※‼⁇⁈⁉⁂⁑∞∴∵·•‧∙⋅・･";
         const string transformed = "‘’“”〈〉〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
             + "〝〞〟〜〰゠ー﹙﹚﹛﹜﹝﹞（）：；［］＿｛｝｜～｟｠￣";
 
@@ -1034,6 +1219,16 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.Equal("第一条注释说明。", markers[0].FootnoteText);
         Assert.Equal("[2]", markers[1].Text);
         Assert.Equal("第二条注释说明。", markers[1].FootnoteText);
+        // Plain notes have no element anchor; the synthetic fragment carries
+        // the note's body-text offset so the reader can jump to its definition.
+        foreach (var (marker, definition) in markers.Zip(new[] { "（1）", "[2]" }))
+        {
+            Assert.NotNull(marker.FootnoteHref);
+            Assert.Contains("__libzora-plain-footnote-", marker.FootnoteHref, StringComparison.Ordinal);
+            var offset = int.Parse(marker.FootnoteHref!.Split('-')[^1], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.InRange(offset, 0, content.BodyText.Length - definition.Length);
+            Assert.StartsWith(definition, content.BodyText[offset..]);
+        }
         var firstNoteBlock = Assert.Single(content.Blocks, block =>
             block.Items.Any(item => item.Text == "第一条注释说明。"));
         Assert.Contains(firstNoteBlock.Items, item => item.Text == "（1）");
@@ -1142,6 +1337,113 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
     }
 
     [Fact]
+    public void Loader_ResolvesUnlinkedBracketEndnotesFromCompanionEndnoteChapter()
+    {
+        var epubTextDir = Path.Combine(_tempDir, "companion-endnotes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(epubTextDir);
+
+        var chapter1Path = Path.Combine(epubTextDir, "part0007.xhtml");
+        var chapter5Path = Path.Combine(epubTextDir, "part0012.xhtml");
+        var chapter21Path = Path.Combine(epubTextDir, "part0028.xhtml");
+        var endnotePath = Path.Combine(epubTextDir, "part0029.xhtml");
+
+        File.WriteAllText(
+            chapter1Path,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <head><title>引　子</title></head>
+              <body>
+                <p class="title1">引　子</p>
+                <p>第一段引文<sup>［1］</sup>与译者注<sup><a id="fhzs1" href="part0007.xhtml#zhushi1">〔1〕</a></sup>并存，后接第二处<sup>［2］</sup>。</p>
+                <p class="zy1" id="zhushi1"><a href="part0007.xhtml#fhzs1">〔1〕</a>本章译者注内容。</p>
+              </body>
+            </html>
+            """);
+
+        File.WriteAllText(
+            chapter5Path,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <head><title>第五章　斗争（1927—1935）</title></head>
+              <body>
+                <p class="title1">第五章　斗争（1927—1935）</p>
+                <p>井冈山时期记录<sup>［1］</sup>以及无上标方括号［2］引用。</p>
+              </body>
+            </html>
+            """);
+
+        File.WriteAllText(
+            chapter21Path,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <head><title>二十一章　飞鸣镝将坠（1976）</title></head>
+              <body>
+                <p class="title1">二十一章　飞鸣镝将坠（1976）</p>
+                <p>尾声记录<sup>［1］</sup>。</p>
+              </body>
+            </html>
+            """);
+
+        File.WriteAllText(
+            endnotePath,
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <head><title>注释</title></head>
+              <body>
+                <p class="title1">注　释</p>
+                <p class="normaltext3">引子</p>
+                <p class="normaltext">［1］引子第一条文献出处。</p>
+                <p class="normaltext">［2］引子第二条文献出处。</p>
+                <p class="normaltext3">第五章　斗争（1927—1935）</p>
+                <p class="normaltext">注：毛泽东在这个时期的很多活动，在斯诺的《西行漫记》第四、第五章中有生动叙述，本章注释不再逐一重复这些背景说明。</p>
+                <p class="normaltext">［1］第五章第一条文献出处。</p>
+                <p class="normaltext">［2］第五章第二条文献出处。</p>
+                <p class="normaltext3">第二十一章　飞鸣镝将坠（1976）</p>
+                <p class="normaltext">［1］第二十一章第一条文献出处。</p>
+              </body>
+            </html>
+            """);
+
+        var loader = new XhtmlChapterLoader();
+        var chapter1 = loader.Load(chapter1Path);
+        var chapter1Markers = chapter1.Blocks
+            .SelectMany(block => block.Items)
+            .Where(item => item.Kind == InlineKind.FootnoteMarker)
+            .ToList();
+
+        Assert.Equal(3, chapter1Markers.Count);
+        Assert.Equal("［1］", chapter1Markers[0].Text);
+        Assert.Equal("引子第一条文献出处。", chapter1Markers[0].FootnoteText);
+        Assert.Contains("part0029.xhtml#__libzora-plain-footnote-", chapter1Markers[0].FootnoteHref, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal("〔1〕", chapter1Markers[1].Text);
+        Assert.Contains("part0007.xhtml#zhushi1", chapter1Markers[1].FootnoteHref, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal("［2］", chapter1Markers[2].Text);
+        Assert.Equal("引子第二条文献出处。", chapter1Markers[2].FootnoteText);
+
+        var chapter5 = loader.Load(chapter5Path);
+        var chapter5Markers = chapter5.Blocks
+            .SelectMany(block => block.Items)
+            .Where(item => item.Kind == InlineKind.FootnoteMarker)
+            .ToList();
+
+        Assert.Equal(2, chapter5Markers.Count);
+        Assert.Equal("第五章第一条文献出处。", chapter5Markers[0].FootnoteText);
+        Assert.Equal("第五章第二条文献出处。", chapter5Markers[1].FootnoteText);
+
+        var chapter21 = loader.Load(chapter21Path);
+        var chapter21Marker = Assert.Single(
+            chapter21.Blocks.SelectMany(block => block.Items),
+            item => item.Kind == InlineKind.FootnoteMarker);
+        Assert.Equal("第二十一章第一条文献出处。", chapter21Marker.FootnoteText);
+    }
+
+    [Fact]
     public void Horizontal_FootnoteMarkerRisesAboveTheBaseline()
     {
         var path = Path.Combine(_tempDir, "footnote-baseline.xhtml");
@@ -1184,6 +1486,48 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
 
         var expectedShift = options.BaseFontSize * 0.38f;
         Assert.InRange(body.OriginY - marker.OriginY, expectedShift - 1.5f, expectedShift + 1.5f);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("\n\t")]
+    public void Horizontal_FootnoteMarkerWrapsWithItsPrecedingText(string space)
+    {
+        var path = WriteChapter($"""
+            <p>甲乙丙丁戊{space}<a href="#fn1" role="doc-noteref">注</a>己庚。</p>
+            <aside id="fn1" role="doc-footnote"><p>脚注内容。</p></aside>
+            """);
+        var content = new XhtmlChapterLoader().Load(path);
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions
+        {
+            WritingMode = TypesetWritingMode.HorizontalTb,
+            BaseFontSize = 30f,
+            LineHeight = 1.8f,
+            ViewportWidth = 198f,
+            ViewportHeight = 720f,
+            InsetHorizontal = 24f,
+            InsetVertical = 24f,
+        };
+        var page = engine.Compose(content, options).Pages[0];
+        var precedingOffset = content.BodyText.IndexOf('戊');
+        Assert.True(precedingOffset >= 0);
+        var markerOffset = Assert.Single(content.Blocks.SelectMany(block => block.Items),
+            item => item.Kind == InlineKind.FootnoteMarker).TextStart;
+
+        var preceding = Assert.Single(page.Runs, run => run.TextStart <= precedingOffset
+            && precedingOffset < run.TextStart + run.TextLength);
+        var marker = Assert.Single(page.Runs, run => run.TextStart == markerOffset && run.Style.Superscript);
+        var beginning = Assert.Single(page.Runs, run => run.TextStart == 0);
+        var hotZone = Assert.Single(page.HotZones, zone => zone.Kind == HotZoneKind.FootnoteMarker);
+
+        Assert.True(preceding.OriginY > beginning.OriginY);
+        Assert.Equal(options.BaseFontSize * 0.38f, preceding.OriginY - marker.OriginY, 2);
+        var precedingGlyphX = preceding.OriginX + preceding.X[^1];
+        Assert.InRange(hotZone.Rect.Left - precedingGlyphX, 0.95f * options.BaseFontSize, 1.05f * options.BaseFontSize);
+        Assert.Equal(options.BaseFontSize * 0.55f, marker.FontSize, 2);
+        Assert.EndsWith("#fn1", hotZone.Href);
     }
 
     [Fact]
@@ -1232,6 +1576,134 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
             inkCenter > zone.Rect.Left + zone.Rect.Width / 2f + 2f,
             $"marker ink centre {inkCenter:F2} should sit right of column centre "
             + $"{zone.Rect.Left + zone.Rect.Width / 2f:F2}");
+    }
+
+    [Fact]
+    public void Vertical_OrphanFootnoteBlockAfterHeadingAttachesToHeadingColumn()
+    {
+        var path = Path.Combine(_tempDir, "footnote-vertical-heading-orphan.xhtml");
+        File.WriteAllText(path, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+              <body>
+                <h3>异常精益求精的《奥特Q》</h3>
+                <a href="#fn1" epub:type="noteref">注</a>
+                <p>另一样对我的吸引力不亚于飞碟的东西。</p>
+                <aside id="fn1" epub:type="footnote"><p>《奥特Q》是圆谷制作的特摄剧。</p></aside>
+              </body>
+            </html>
+            """);
+        var content = new XhtmlChapterLoader().Load(path);
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions
+        {
+            WritingMode = TypesetWritingMode.VerticalRl,
+            BaseFontSize = 26f,
+            LineHeight = 1.8f,
+            ViewportWidth = 420f,
+            ViewportHeight = 680f,
+            InsetHorizontal = 24f,
+            InsetVertical = 24f,
+        };
+        var layout = engine.Compose(content, options);
+        var page = layout.Pages[0];
+        var zone = Assert.Single(page.HotZones, hotZone => hotZone.Kind == HotZoneKind.FootnoteMarker);
+        var headingLastCharIndex = content.BodyText.IndexOf('》');
+        var headingLastRun = Assert.Single(page.Runs, run =>
+            run.TextStart <= headingLastCharIndex && headingLastCharIndex < run.TextStart + run.TextLength);
+
+        // The footnote marker must remain in the same vertical column right below
+        // the heading's closing bracket rather than floating alone in a new column.
+        Assert.InRange(zone.Rect.Left, headingLastRun.OriginX - 4f, headingLastRun.OriginX + 4f);
+        Assert.True(zone.Rect.Top >= headingLastRun.OriginY - 12f,
+            $"Footnote marker top {zone.Rect.Top:F1} should sit below heading end {headingLastRun.OriginY:F1}.");
+    }
+
+    [Fact]
+    public void Vertical_FootnoteMarkerNeverStartsNewColumnAlone()
+    {
+        var path = Path.Combine(_tempDir, "footnote-vertical-nowrap.xhtml");
+        File.WriteAllText(path, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+              <body>
+                <p>一二三四五六七八九十<a href="#fn1" epub:type="noteref">注</a>后续正文内容。</p>
+                <aside id="fn1" epub:type="footnote"><p>脚注说明。</p></aside>
+              </body>
+            </html>
+            """);
+        var content = new XhtmlChapterLoader().Load(path);
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions
+        {
+            WritingMode = TypesetWritingMode.VerticalRl,
+            BaseFontSize = 30f,
+            LineHeight = 1.8f,
+            ViewportWidth = 420f,
+            // Fits exactly 10 CJK cells (~300pt) so the 11th cell (注) overflows column 1.
+            ViewportHeight = 368f,
+            InsetHorizontal = 24f,
+            InsetVertical = 24f,
+        };
+        var layout = engine.Compose(content, options);
+        var page = layout.Pages[0];
+        var zone = Assert.Single(page.HotZones, hotZone => hotZone.Kind == HotZoneKind.FootnoteMarker);
+        var tenIndex = content.BodyText.IndexOf('十');
+        var tenRun = Assert.Single(page.Runs, run =>
+            run.TextStart <= tenIndex && tenIndex < run.TextStart + run.TextLength);
+
+        // '十' must wrap together with '注' into column 2 so '注' never sits at column top.
+        Assert.InRange(zone.Rect.Left, tenRun.OriginX - 4f, tenRun.OriginX + 4f);
+        Assert.True(zone.Rect.Top > options.InsetVertical + options.BaseFontSize * 0.5f,
+            $"Footnote marker top {zone.Rect.Top:F1} must not start at the top of a new column.");
+    }
+
+    [Fact]
+    public void Horizontal_ContinuousScrollHasNoInterPageGaps()
+    {
+        var path = Path.Combine(_tempDir, "continuous-scroll.xhtml");
+        var sentence = string.Concat(Enumerable.Repeat("轮滑的有趣之处不单在于速度的比拼，还混杂了职业摔跤的要素。", 18));
+        File.WriteAllText(path, $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <body><p>{sentence}</p></body>
+            </html>
+            """);
+        var content = new XhtmlChapterLoader().Load(path);
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions
+        {
+            WritingMode = TypesetWritingMode.HorizontalTb,
+            ContinuousScroll = true,
+            BaseFontSize = 20f,
+            LineHeight = 1.75f,
+            ViewportWidth = 360f,
+            ViewportHeight = 250f,
+            InsetHorizontal = 24f,
+            InsetVertical = 0f,
+            InsetBottom = 0f,
+        };
+        var layout = engine.Compose(content, options);
+        Assert.True(layout.Pages.Count >= 2, "Expected multiple scroll tiles.");
+
+        var globalLineBaselines = new List<float>();
+        for (var p = 0; p < layout.Pages.Count; p++)
+        {
+            var pageOffset = p * options.ViewportHeight;
+            var pageLines = layout.Pages[p].Runs
+                .GroupBy(run => MathF.Round(run.OriginY, 1))
+                .OrderBy(group => group.Key)
+                .Select(group => pageOffset + group.Key);
+            globalLineBaselines.AddRange(pageLines);
+        }
+
+        var expectedPitch = options.BodyLineHeight;
+        Assert.True(globalLineBaselines.Count >= 10);
+        for (var i = 1; i < globalLineBaselines.Count; i++)
+        {
+            var delta = globalLineBaselines[i] - globalLineBaselines[i - 1];
+            Assert.InRange(delta, expectedPitch - 1.5f, expectedPitch + 1.5f);
+        }
     }
 
     [Fact]
@@ -1449,6 +1921,123 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
             Assert.Equal(firstPage, secondPage);
             Assert.Equal(secondPage, layout.GetPageIndexOfOffset(secondHeadingOffset));
         }
+    }
+
+    [Fact]
+    public void FigureCaptionHeadingDoesNotMergeIntoFollowingSectionHeading()
+    {
+        var imageName = $"fig-{Guid.NewGuid():N}.png";
+        File.WriteAllBytes(Path.Combine(_tempDir, imageName), Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2S0AAAAASUVORK5CYII="));
+        var path = WriteChapter(
+            "<p>前一小节的正文内容需要超过四十个字符以免被自动识别为章首标题，这里继续补充一些示例文字。</p>"
+            + $"<div class=\"chatu\" id=\"aid-wrap\"><img src=\"{imageName}\" alt=\"\" /><h5 id=\"aid-cap\">▲ 图5-3 航拍图</h5></div>"
+            + "<h2 id=\"sigil_toc_id_38\">2. 城市、城市化和全球可持续性</h2>"
+            + "<p>第二节正文。</p>");
+
+        var content = new XhtmlChapterLoader().Load(path);
+        var captionBlock = Assert.Single(content.Blocks, b => b.IsCaption);
+        Assert.Equal(BlockKind.Paragraph, captionBlock.Kind);
+        Assert.Contains("图5-3", string.Concat(captionBlock.Items.Select(i => i.Text)));
+
+        var sectionHeading = Assert.Single(content.Blocks, b => b.Kind == BlockKind.Heading);
+        Assert.Equal("2. 城市、城市化和全球可持续性", string.Concat(sectionHeading.Items.Select(i => i.Text)));
+
+        var imageBlock = Assert.Single(content.Blocks, b => b.Kind == BlockKind.Image);
+        Assert.True(imageBlock.KeepWithNext);
+
+        using var engine = CreateEngine();
+        foreach (var mode in new[] { TypesetWritingMode.HorizontalTb, TypesetWritingMode.VerticalRl })
+        {
+            var layout = engine.Compose(content, Options(mode));
+            var captionPage = layout.GetPageIndexOfFragment("aid-cap");
+            var sectionPage = layout.GetPageIndexOfFragment("sigil_toc_id_38");
+            Assert.True(sectionPage > captionPage, $"Section heading should start on a fresh page after figure caption in {mode}");
+            var sectionOffset = content.BodyText.IndexOf("2. 城市", StringComparison.Ordinal);
+            Assert.Equal(sectionOffset, layout.Pages[sectionPage].TextStartOffset);
+        }
+    }
+
+    [Fact]
+    public void SubordinateHeadingDoesNotMergeIntoHigherLevelHeading()
+    {
+        var path = WriteChapter(
+            "<h5 id=\"sub-label\">附注说明</h5>"
+            + "<h2 id=\"toc-next\">第二章</h2>"
+            + "<p>正文内容。</p>");
+
+        var content = new XhtmlChapterLoader().Load(path);
+        var headings = content.Blocks.Where(b => b.Kind == BlockKind.Heading).ToArray();
+        Assert.Equal(2, headings.Length);
+        Assert.Equal("附注说明", string.Concat(headings[0].Items.Select(i => i.Text)));
+        Assert.Equal("第二章", string.Concat(headings[1].Items.Select(i => i.Text)));
+    }
+
+    [Fact]
+    public void NavigationFragmentsPreventInternalIdSubheadingsFromBreakingPages()
+    {
+        var path = WriteChapter(
+            "<p>第一段正文。</p>"
+            + "<h3 id=\"aid-sub\">空间填充</h3>"
+            + "<p>小节正文。</p>"
+            + "<h2 id=\"sigil_toc_id_38\">2. 下一节</h2>"
+            + "<p>第二节正文。</p>");
+
+        var content = new XhtmlChapterLoader().Load(path);
+        var options = new TypesetLayoutOptions
+        {
+            ViewportWidth = 420f,
+            ViewportHeight = 640f,
+            NavigationFragments = new HashSet<string>(["sigil_toc_id_38"], StringComparer.Ordinal),
+        };
+
+        using var engine = CreateEngine();
+        var layout = engine.Compose(content, options);
+        Assert.Equal(0, layout.GetPageIndexOfFragment("aid-sub"));
+        Assert.Equal(1, layout.GetPageIndexOfFragment("sigil_toc_id_38"));
+    }
+
+    [Fact]
+    public void HeadingToBodySpacingCollapsesPublisherMarginsAndStaysCompact()
+    {
+        var path = Path.Combine(_tempDir, $"chapter-{Guid.NewGuid():N}.xhtml");
+        File.WriteAllText(path, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head>
+              <style>
+                h2.sec { font-size: 1.125em; line-height: 1.2; margin: 2em 0 1em; }
+                p.body { line-height: 1.84; margin: 1em 0 0; }
+              </style>
+            </head>
+            <body>
+              <h2 class="sec" id="toc-1">2. 城市、城市化和全球可持续性</h2>
+              <p class="body">或许，我们最伟大的发明便是城市。</p>
+            </body>
+            </html>
+            """);
+
+        var content = new XhtmlChapterLoader(paragraphIndent: false).Load(path);
+        var options = new TypesetLayoutOptions
+        {
+            BaseFontSize = 20f,
+            LineHeight = 1.75f,
+            ViewportWidth = 600f,
+            ViewportHeight = 800f,
+            InsetHorizontal = 24f,
+            InsetVertical = 24f,
+        };
+
+        using var engine = CreateEngine();
+        var layout = engine.Compose(content, options);
+        var headingOffset = content.BodyText.IndexOf("2. 城市", StringComparison.Ordinal);
+        var bodyOffset = content.BodyText.IndexOf("或许", StringComparison.Ordinal);
+        var headingRect = layout.GetCharRect(0, headingOffset)!.Value;
+        var bodyRect = layout.GetCharRect(0, bodyOffset)!.Value;
+        var visualGap = bodyRect.Top - headingRect.Bottom;
+
+        // Collapsed margin with heading breathing room instead of stacking ~84px.
+        Assert.InRange(visualGap, options.BaseFontSize * 1.0f, options.BaseFontSize * 2.2f);
     }
 
     [Fact]
@@ -1888,6 +2477,186 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
     }
 
     [Fact]
+    public void NaturalLatinProseUsesBalancedWordSpacingAndAComfortableLinePitch()
+    {
+        var text = string.Join(" ", Enumerable.Repeat(
+            "As I sit at my window this summer afternoon, hawks are circling about my clearing.", 12));
+        var justified = new XhtmlChapterLoader().Load(WriteChapter($"<p style=\"text-align:justify\">{text}</p>"));
+        var ragged = new XhtmlChapterLoader().Load(WriteChapter($"<p style=\"text-align:left\">{text}</p>"));
+        TypesetLayoutOptions ProseOptions(bool natural) => new()
+        {
+            BaseFontSize = 20, LineHeight = 1.75f,
+            LetterSpacingEm = natural ? 0.07f : 0,
+            NaturalLatinTypography = true, ParagraphIndent = false,
+            OverridePublisherLineHeight = true, OverridePublisherParagraphSpacing = true,
+            AvoidWidowsAndOrphans = false,
+            ViewportWidth = 400, ViewportHeight = 800, InsetHorizontal = 24, InsetVertical = 24,
+        };
+        using var engine = CreateEngine();
+        var actual = engine.Compose(justified, ProseOptions(true));
+        var expected = engine.Compose(ragged, ProseOptions(false));
+        Assert.Equal(expected.Pages.Select(page => (page.TextStartOffset, page.TextEndOffset)),
+            actual.Pages.Select(page => (page.TextStartOffset, page.TextEndOffset)));
+        var expectedSpaces = CollectSpaceGaps(expected, ragged.BodyText);
+        var actualSpaces = CollectSpaceGaps(actual, justified.BodyText);
+        Assert.True(actualSpaces.Count > 20);
+        foreach (var (offset, gap) in actualSpaces)
+            Assert.InRange(gap, expectedSpaces[offset] - 0.01f, 20f * 0.65f + 0.01f);
+        Assert.Contains(actualSpaces, pair => pair.Value > expectedSpaces[pair.Key] + 0.25f);
+        var actualLines = actual.Pages.SelectMany(page => page.Runs).ToArray();
+        var expectedLines = expected.Pages.SelectMany(page => page.Runs).ToArray();
+        var rightEdge = actual.Options.ViewportWidth - actual.Options.InsetHorizontal;
+        var actualSlack = actualLines.SkipLast(1).Sum(run => Math.Max(0f, rightEdge - run.OriginX - run.FlowAdvance));
+        var raggedSlack = expectedLines.SkipLast(1).Sum(run => Math.Max(0f, rightEdge - run.OriginX - run.FlowAdvance));
+        Assert.True(actualSlack < raggedSlack * 0.5f,
+            $"Balanced English should reclaim the ragged right edge: {actualSlack} vs {raggedSlack}.");
+        Assert.Contains(actualLines.SkipLast(1), run => Math.Abs(rightEdge - run.OriginX - run.FlowAdvance) < 0.05f);
+        Assert.InRange(Math.Abs(actualLines[^1].FlowAdvance - expectedLines[^1].FlowAdvance), 0, 0.01f);
+        var expectedLetters = CollectWordInteriorGaps(expected, ragged.BodyText);
+        foreach (var (offset, gap) in CollectWordInteriorGaps(actual, justified.BodyText))
+            Assert.InRange(gap - expectedLetters[offset], -0.01f, 20f * 0.045f + 0.01f);
+        var baselines = BaselineY(actual);
+        Assert.InRange(Math.Abs(baselines[1] - baselines[0] - 31f), 0, 0.05f);
+        Assert.All(actual.Pages.SelectMany(page => page.Runs), run => Assert.Equal(20f, run.FontSize));
+    }
+
+    [Theory]
+    [InlineData("man’s", 3)]
+    [InlineData("don’t", 3)]
+    [InlineData("l’été", 1)]
+    public void NaturalLatinApostrophesKeepTheirGlyphWithoutAFullWidthGap(string text, int apostropheOffset)
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter(
+            $"<p style=\"margin:0;text-indent:0;text-align:left\">{text}</p>"));
+        TypesetLayoutOptions ProseOptions(bool natural) => new()
+        {
+            BaseFontSize = 20, LineHeight = 1.75f, LetterSpacingEm = 0,
+            NaturalLatinTypography = natural, ParagraphIndent = false,
+            ViewportWidth = 400, ViewportHeight = 600,
+        };
+        using var engine = CreateEngine();
+        var layout = engine.Compose(chapter, ProseOptions(true));
+        var natural = Assert.Single(Assert.Single(layout.Pages).Runs);
+        var ordinary = Assert.Single(Assert.Single(engine.Compose(chapter, ProseOptions(false)).Pages).Runs);
+        Assert.Equal(ordinary.Glyphs, natural.Glyphs);
+        Assert.Equal(ordinary.Clusters, natural.Clusters);
+        Assert.Equal(text, chapter.BodyText.Substring(natural.TextStart, natural.TextLength));
+        var index = Array.IndexOf(natural.Clusters, apostropheOffset);
+        Assert.InRange(index, 0, natural.Glyphs.Length - 2);
+        Assert.InRange(ordinary.X[index + 1] - ordinary.X[index], 19f, 21f);
+        Assert.InRange(natural.X[index + 1] - natural.X[index], 0.1f, 8f);
+        var quoteRect = layout.GetCharRect(0, natural.TextStart + apostropheOffset);
+        Assert.True(quoteRect.HasValue);
+        Assert.InRange(quoteRect.GetValueOrDefault().Width, 0.1f, 8f);
+        using var font = new SKFont(engine.Fonts.GetTypeface(natural.FontPath), natural.FontSize);
+        _ = font.GetGlyphWidths(natural.Glyphs.AsSpan(), out var bounds, null);
+        Assert.True(natural.X[index] + bounds[index].Right <= natural.X[index + 1] + bounds[index + 1].Left,
+            "The apostrophe's original ink must not overlap the following letter.");
+        for (var before = 0; before <= index; before++)
+            Assert.InRange(Math.Abs(natural.X[before] - ordinary.X[before]), 0, 0.01f);
+    }
+
+    [Theory]
+    [InlineData(TypesetWritingMode.HorizontalTb)]
+    [InlineData(TypesetWritingMode.VerticalRl)]
+    public void NaturalLatinPolicyKeepsChineseAndVerticalPageRhythm(TypesetWritingMode mode)
+    {
+        var text = string.Concat(Enumerable.Repeat("春风吹过山林，正文排版应当保持平静清晰。", 40));
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter($"<p>{text}</p><p>{text}</p>"));
+        TypesetLayoutOptions ProseOptions(bool natural) => new()
+        {
+            WritingMode = mode, BaseFontSize = 17, LineHeight = 1.75f,
+            NaturalLatinTypography = natural, ParagraphIndent = false,
+            ParagraphSpacingMatchesLineHeight = true,
+            OverridePublisherLineHeight = true, OverridePublisherParagraphSpacing = true,
+            ViewportWidth = 300, ViewportHeight = 600,
+        };
+        using var engine = CreateEngine();
+        var ordinary = engine.Compose(chapter, ProseOptions(false));
+        var natural = engine.Compose(chapter, ProseOptions(true));
+        Assert.Equal(ordinary.Pages.Select(page => (page.TextStartOffset, page.TextEndOffset)),
+            natural.Pages.Select(page => (page.TextStartOffset, page.TextEndOffset)));
+        Assert.Equal(ordinary.Pages.SelectMany(page => page.Runs).Select(run => (run.OriginX, run.OriginY, run.FontSize)),
+            natural.Pages.SelectMany(page => page.Runs).Select(run => (run.OriginX, run.OriginY, run.FontSize)));
+    }
+
+    [Theory]
+    [InlineData(false, 0f)]
+    [InlineData(false, 0.5f)]
+    [InlineData(false, 1f)]
+    [InlineData(true, 0f)]
+    [InlineData(true, 0.5f)]
+    [InlineData(true, 1f)]
+    public void NaturalEnglishParagraphsStayDistinctAndRespectLargerSpacing(bool indent, float spacing)
+    {
+        var chapter = new XhtmlChapterLoader(indent).Load(WriteChapter(
+            "<p>First line<br/>Second line</p><p>Next paragraph</p>"));
+        using var engine = CreateEngine();
+        var layout = engine.Compose(chapter, new TypesetLayoutOptions
+        {
+            BaseFontSize = 20, LineHeight = 1.75f, NaturalLatinTypography = true,
+            ParagraphIndent = indent, ParagraphSpacingEm = spacing, ParagraphSpacingMatchesLineHeight = spacing == 0,
+            OverridePublisherLineHeight = true, OverridePublisherParagraphSpacing = true,
+            ViewportWidth = 400, ViewportHeight = 800,
+        });
+        var baselines = BaselineY(layout);
+        Assert.Equal(3, baselines.Count);
+        Assert.InRange(Math.Abs(baselines[1] - baselines[0] - 31f), 0, 0.05f);
+        var gap = indent ? spacing : Math.Max(0.35f, spacing);
+        Assert.InRange(Math.Abs(baselines[2] - baselines[1] - 31f - gap * 20), 0, 0.05f);
+    }
+
+    [Fact]
+    public void AccentedLatinWordsAndCombiningMarksStayInTheirSpellingUnits()
+    {
+        const string text = "éclair Café naïve résumé Café coöperate state-of-the-art";
+        var units = TypesetText.Itemize(text, 0, text.Length).Where(unit => unit.Kind != TextUnitKind.Space).ToArray();
+        Assert.All(units, unit => Assert.Equal(TextUnitKind.LatinWord, unit.Kind));
+        Assert.Equal(new[] { "éclair", "Café", "naïve", "résumé", "Café", "coöperate", "state-", "of-", "the-", "art" },
+            units.Select(unit => text.Substring(unit.Start, unit.Length)));
+    }
+
+    [Fact]
+    public void NarrowProseColumnsWrapLongWordsAtWholeGraphemesWithoutDroppingOffsets()
+    {
+        var word = string.Concat(Enumerable.Repeat("Café", 4));
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter(
+            $"<p style=\"margin-left:4em;margin-right:4em\">{word} continued text</p>"));
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions
+        {
+            BaseFontSize = 17, LineHeight = 1.75f, NaturalLatinTypography = true,
+            ParagraphIndent = false, ViewportWidth = 300, ViewportHeight = 600,
+        };
+        var shaper = new GlyphShaper(engine.Fonts);
+        shaper.TryShapeWithFallback(word, 17, false, out _, out var shaped);
+        var columnLeft = options.InsetHorizontal + 4 * options.BaseFontSize;
+        var columnRight = options.ViewportWidth - options.InsetHorizontal - 4 * options.BaseFontSize;
+        Assert.InRange(shaped.TotalAdvance, columnRight - columnLeft + 1, options.ContentWidth);
+        var layout = engine.Compose(chapter, options);
+        var runs = layout.Pages.SelectMany(page => page.Runs).ToArray();
+        Assert.True(runs.Select(run => run.OriginY).Distinct().Count() > 1);
+        Assert.All(runs, run => Assert.True(MeasureRunInk(engine.Fonts, run).Right <= columnRight + 0.5f));
+        var start = chapter.BodyText.IndexOf(word, StringComparison.Ordinal);
+        var offsets = runs.SelectMany(run => Enumerable.Range(run.TextStart, run.TextLength)).ToHashSet();
+        Assert.All(Enumerable.Range(start, word.Length), offset => Assert.Contains(offset, offsets));
+        Assert.DoesNotContain(runs, run => run.TextStart >= 0 && chapter.BodyText[run.TextStart] == '́');
+    }
+
+    [Fact]
+    public void RightAlignedProseKeepsItsPublisherAlignment()
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter(
+            "<p style=\"text-align:right\">Signed by the author.</p>"));
+        Assert.True(Assert.Single(chapter.Blocks).AlignRight);
+        using var engine = CreateEngine();
+        var options = new TypesetLayoutOptions { NaturalLatinTypography = true, ViewportWidth = 400, ViewportHeight = 600 };
+        var layout = engine.Compose(chapter, options);
+        var run = Assert.Single(Assert.Single(layout.Pages).Runs);
+        Assert.InRange(Math.Abs(run.OriginX + run.FlowAdvance - (options.ViewportWidth - options.InsetHorizontal)), 0, 0.02f);
+    }
+
+    [Fact]
     public void JustificationExpandsWordSpacesWithoutStretchingLetters()
     {
         var paragraph = string.Join(
@@ -1916,6 +2685,11 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         // one inter-word gap has to be wider than in the ragged layout.
         var justifiedSpaces = CollectSpaceGaps(justifiedLayout, justified.BodyText);
         var raggedSpaces = CollectSpaceGaps(raggedLayout, ragged.BodyText);
+        foreach (var (offset, gap) in justifiedSpaces)
+        {
+            if (raggedSpaces.TryGetValue(offset, out var original))
+                Assert.InRange(gap - original, -0.01f, options.BaseFontSize * 0.2f + 0.01f);
+        }
         Assert.True(
             justifiedSpaces.Any(pair =>
                 raggedSpaces.TryGetValue(pair.Key, out var raggedGap)
@@ -1948,6 +2722,11 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
                 raggedGaps.TryGetValue(pair.Key, out var raggedGap)
                 && pair.Value > raggedGap + 0.2f),
             "expected a mixed line to widen its inter-character gaps");
+        var justifiedWords = CollectWordInteriorGaps(justifiedLayout, justified.BodyText);
+        var raggedWords = CollectWordInteriorGaps(raggedLayout, ragged.BodyText);
+        Assert.True(justifiedWords.Count > 20);
+        foreach (var (offset, gap) in justifiedWords)
+            Assert.InRange(Math.Abs(gap - raggedWords[offset]), 0, 0.01f);
     }
 
     [Theory]
@@ -2269,6 +3048,17 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.True(rules.Count >= 8, $"expected cell borders, got {rules.Count} rules");
         Assert.Contains(rules, rule => rule.Rect.Height < 2f && rule.Rect.Width > 40f);
         Assert.Contains(rules, rule => rule.Rect.Width < 2f && rule.Rect.Height > 10f);
+
+        // Adjacent bordered columns must share their inner vertical grid line
+        // instead of leaving an empty gap between column boxes.
+        var horizontalBounds = rules
+            .Where(rule => rule.Rect.Height < 2f)
+            .Select(rule => (Left: MathF.Round(rule.Rect.Left, 1), Right: MathF.Round(rule.Rect.Right, 1)))
+            .Distinct()
+            .OrderBy(span => span.Left)
+            .ToArray();
+        Assert.Equal(2, horizontalBounds.Length);
+        Assert.InRange(Math.Abs(horizontalBounds[0].Right - horizontalBounds[1].Left), 0f, 0.5f);
     }
 
     [Fact]
@@ -2752,5 +3542,39 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
             Assert.NotNull(library.GetTypeface(key));
         }
         Assert.Empty(library.LoadedSystemFontKeys);
+    }
+
+    [Fact]
+    public void Horizontal_SelectionBandHasConsistentHeightAcrossScriptsSuperscriptsAndLines()
+    {
+        var path = WriteChapter(
+            "<p>Mixed English 汉字 and superscript<sup>1</sup> on line one.</p>"
+            + "<p>Pure English words only on the second line.</p>");
+        var content = new XhtmlChapterLoader().Load(path);
+
+        using var engine = CreateEngine();
+        var options = Options(TypesetWritingMode.HorizontalTb, width: 520f, height: 600f);
+        var layout = engine.Compose(content, options);
+
+        var line1Start = content.BodyText.IndexOf("Mixed", StringComparison.Ordinal);
+        var line1End = content.BodyText.IndexOf("one.", StringComparison.Ordinal) + "one.".Length;
+        var line1Bands = layout.GetOverlayRects(0, line1Start, line1End - line1Start);
+        var mixedBand = Assert.Single(line1Bands);
+
+        var latinWordStart = content.BodyText.IndexOf("English", line1Start, StringComparison.Ordinal);
+        var cjkWordStart = content.BodyText.IndexOf("汉字", line1Start, StringComparison.Ordinal);
+        var supStart = content.BodyText.IndexOf("1", line1Start, StringComparison.Ordinal);
+        var latinBand = Assert.Single(layout.GetOverlayRects(0, latinWordStart, "English".Length));
+        var cjkBand = Assert.Single(layout.GetOverlayRects(0, cjkWordStart, "汉字".Length));
+        var supBand = Assert.Single(layout.GetOverlayRects(0, supStart, 1));
+
+        Assert.InRange(Math.Abs(latinBand.Height - mixedBand.Height), 0f, 0.05f);
+        Assert.InRange(Math.Abs(cjkBand.Height - mixedBand.Height), 0f, 0.05f);
+        Assert.InRange(Math.Abs(supBand.Height - mixedBand.Height), 0f, 0.05f);
+        Assert.InRange(Math.Abs(supBand.Top - latinBand.Top), 0f, 0.05f);
+
+        var line2Start = content.BodyText.IndexOf("Pure", StringComparison.Ordinal);
+        var line2Band = Assert.Single(layout.GetOverlayRects(0, line2Start, "Pure English".Length));
+        Assert.InRange(Math.Abs(line2Band.Height - mixedBand.Height), 0f, 0.05f);
     }
 }

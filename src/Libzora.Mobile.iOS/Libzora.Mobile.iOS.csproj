@@ -22,18 +22,34 @@
     <Registrar Condition="'$(UseSwiftUIFrontend)' == 'true'">static</Registrar>
     <DefineConstants Condition="'$(UseSwiftUIFrontend)' == 'true'">$(DefineConstants);LIBZORA_SWIFT_UI</DefineConstants>
     <NativeSwiftOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-ui</NativeSwiftOutput>
+    <ICloudNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-icloud</ICloudNativeOutput>
+    <ICloudNativeSourceRoot>$(MSBuildProjectDirectory)/../Libzora.Platform.Common/Apple</ICloudNativeSourceRoot>
     <!-- WidgetKit extensions share an App Group with the phone app. Device
          builds need a provisioning profile that includes
          group.com.kingstacker.libzora; pass -p:EnableWidgets=false to build a
          profile-less diagnostic app instead. -->
     <EnableWidgets Condition="'$(EnableWidgets)' == ''">true</EnableWidgets>
+    <!-- Device profiles must authorize the same iCloud container as macOS.
+         iCloud and widgets can be disabled independently; profile-less
+         diagnostics disable both. -->
+    <EnableICloud Condition="'$(EnableICloud)' == ''">true</EnableICloud>
+    <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>
     <!-- Optional path to the widget extension's provisioning profile. Device
          builds must pass it when the generated extension is signed, otherwise
          the app installs but widget discovery cannot open the extension. -->
     <WidgetProvisioningProfile Condition="'$(WidgetProvisioningProfile)' == ''"></WidgetProvisioningProfile>
     <WidgetSwiftOutput>$(NativeSwiftOutput)-widgets</WidgetSwiftOutput>
-    <CodesignEntitlements Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.plist</CodesignEntitlements>
+    <WidgetGeneratedEntitlements Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(WidgetProvisioningProfile)' != ''">$(WidgetSwiftOutput)/LibzoraWidgets.device.entitlements</WidgetGeneratedEntitlements>
+    <WidgetCodesignEntitlements>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements</WidgetCodesignEntitlements>
+    <WidgetCodesignEntitlements Condition="'$(WidgetGeneratedEntitlements)' != ''">$(WidgetGeneratedEntitlements)</WidgetCodesignEntitlements>
+    <!-- Select only enabled capabilities and prevent the SDK from falling
+         back to Entitlements.plist when both features are disabled. Explicit
+         caller-provided entitlements always take precedence. -->
+    <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableWidgets)' == 'true' And '$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableWidgets)' == 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.Widgets.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableICloud)' == 'true' And '$(EnableWidgets)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.ICloud.plist</CodesignEntitlements>
     <WidgetBuildScript>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/build-ios-widgets.sh</WidgetBuildScript>
     <WidgetSourceRoot>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/Shared</WidgetSourceRoot>
   </PropertyGroup>
@@ -87,6 +103,7 @@
     <BundleResource Include="../Libzora.App/Assets/Icons/Lucide-LICENSE.txt"
                     LogicalName="Assets/Icons/Lucide-LICENSE.txt" />
     <ProjectReference Include="..\Libzora.Mobile\Libzora.Mobile.csproj" />
+    <ProjectReference Include="..\Libzora.Platform.Common\Libzora.Platform.Common.csproj" />
     <PackageReference Include="Avalonia.iOS" Version="12.1.1" />
     <!-- SkiaSharp only pulls its iOS native framework through its
          net10.0-ios26.2 dependency group. Device builds pinned to an older
@@ -108,12 +125,20 @@
     <!-- SwiftUI and C# resolve the same Chinese source keys and mobile overrides. -->
     <BundleResource Include="../Libzora.App/Resources/Strings.zh-CN.axaml" LogicalName="Localization/Shared.zh-CN.axaml" />
     <BundleResource Include="../Libzora.App/Resources/Strings.en-US.axaml" LogicalName="Localization/Shared.en-US.axaml" />
-    <BundleResource Include="../Libzora.Mobile/Localization/*.en-US.json" LogicalName="Localization/%(Filename)%(Extension)" />
+    <BundleResource Include="../Libzora.Mobile/Localization/*.json" LogicalName="Localization/%(Filename)%(Extension)" />
     <BundleResource Include="Localization/en.lproj/InfoPlist.strings" LogicalName="en.lproj/InfoPlist.strings" />
     <BundleResource Include="Localization/zh-Hans.lproj/InfoPlist.strings" LogicalName="zh-Hans.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/zh-Hant.lproj/InfoPlist.strings" LogicalName="zh-Hant.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/ja.lproj/InfoPlist.strings" LogicalName="ja.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/de.lproj/InfoPlist.strings" LogicalName="de.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/fr.lproj/InfoPlist.strings" LogicalName="fr.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/ko.lproj/InfoPlist.strings" LogicalName="ko.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/es.lproj/InfoPlist.strings" LogicalName="es.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/it.lproj/InfoPlist.strings" LogicalName="it.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/pt-BR.lproj/InfoPlist.strings" LogicalName="pt-BR.lproj/InfoPlist.strings" />
     <NativeReference Include="$(NativeSwiftOutput)/libLibzoraNativeUI.a"
                      Kind="Static" ForceLoad="true" SmartLink="false"
-                     Frameworks="SwiftUI UIKit Foundation WidgetKit"
+                     Frameworks="SwiftUI UIKit Foundation WidgetKit WebKit AuthenticationServices"
                      LinkWithSwiftSystemLibraries="true" />
   </ItemGroup>
 
@@ -124,9 +149,22 @@
     <AdditionalAppExtensions Include="$(WidgetSwiftOutput)">
       <BuildOutput>.</BuildOutput>
       <Name>LibzoraWidgets</Name>
-      <CodesignEntitlements>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements</CodesignEntitlements>
+      <CodesignEntitlements>$(WidgetCodesignEntitlements)</CodesignEntitlements>
     </AdditionalAppExtensions>
   </ItemGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <NativeReference Include="$(ICloudNativeOutput)/libLibzoraICloud.a"
+                     Kind="Static" ForceLoad="true" SmartLink="false"
+                     Frameworks="Foundation" />
+  </ItemGroup>
+
+  <Target Name="BuildICloudFoundationHelper" BeforeTargets="_ExpandNativeReferences"
+          Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
+          Inputs="$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
+          Outputs="$(ICloudNativeOutput)/libLibzoraICloud.a">
+    <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot;" />
+  </Target>
 
   <Target Name="BuildSwiftFrontend" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(UseSwiftUIFrontend)' == 'true' And '$(RuntimeIdentifier)' != ''"
@@ -137,9 +175,9 @@
 
   <Target Name="BuildSwiftWidgets" BeforeTargets="_ExtendAppExtensionReferences"
           Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != ''"
-          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);$(WidgetBuildScript)"
-          Outputs="$(WidgetSwiftOutput)/LibzoraWidgets.appex/LibzoraWidgets">
-    <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot;" />
+          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(WidgetProvisioningProfile)"
+          Outputs="$(WidgetSwiftOutput)/LibzoraWidgets.appex/LibzoraWidgets;$(WidgetGeneratedEntitlements)">
+    <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(WidgetProvisioningProfile)&quot;" />
   </Target>
 
   <Target Name="EmbedWidgetProvisioningProfile" DependsOnTargets="BuildSwiftWidgets"

@@ -175,9 +175,13 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
     [InlineData(false, 0)]
     [InlineData(false, 1)]
     [InlineData(false, 2)]
+    [InlineData(false, 3)]
+    [InlineData(false, 4)]
     [InlineData(true, 0)]
     [InlineData(true, 1)]
     [InlineData(true, 2)]
+    [InlineData(true, 3)]
+    [InlineData(true, 4)]
     public Task MobileSettingsKeepThePageStart(bool vertical, int change) => Run(async () =>
     {
         var settings = new ReaderLayoutSettings(FlowMode: 1, VerticalWriting: vertical)
@@ -186,16 +190,33 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
         host.PreservePageStartOnSettingsChange = true;
         MoveToMiddle(host);
         var anchor = Layout(host).Pages[host.CurrentPage].TextStartOffset;
+        var previousOptions = Layout(host).Options;
         var changed = change switch
         {
             0 => settings with { FontScale = 1.45 },
             1 => settings with { ParagraphIndent = true },
-            _ => settings with { ParagraphSpacingMatchesLineHeight = true },
+            2 => settings with { ParagraphSpacingMatchesLineHeight = true },
+            3 => settings with { BodyBottomPadding = 8 },
+            _ => settings with { NaturalLatinTypography = true },
         };
+        if (change is 3 or 4)
+            Assert.Null(host.GetCurrentChapterPageCountFor(changed, previousOptions.ViewportWidth, previousOptions.ViewportHeight));
 
         await host.Configure(changed, 0, null, false, false);
         Assert.Equal(anchor, Layout(host).Pages[host.CurrentPage].TextStartOffset);
         if (change == 2) Assert.True(Layout(host).Options.ParagraphSpacingMatchesLineHeight);
+        if (change == 3)
+        {
+            Assert.Equal(8f, Layout(host).Options.EffectiveInsetBottom);
+            Assert.Equal(previousOptions.InsetVertical, Layout(host).Options.InsetVertical);
+            Assert.True(Layout(host).Options.ContentHeight > previousOptions.ContentHeight);
+        }
+        if (change == 4) Assert.True(Layout(host).Options.NaturalLatinTypography);
+        if (change is 3 or 4)
+        {
+            Assert.NotNull(host.GetCurrentChapterPageCountFor(changed, previousOptions.ViewportWidth, previousOptions.ViewportHeight));
+            Assert.Null(host.GetCurrentChapterPageCountFor(settings, previousOptions.ViewportWidth, previousOptions.ViewportHeight));
+        }
         Assert.True(host.TurnPage(-1));
         Assert.True(Layout(host).Pages[host.CurrentPage].TextEndOffset <= anchor);
         Assert.True(host.TurnPage(1));
@@ -204,9 +225,11 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
     });
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task SettingsReflowKeepsTextVisibleWithoutAddingArtificialPageBreaks(bool vertical) => Run(async () =>
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task SettingsReflowKeepsTextVisibleWithoutAddingArtificialPageBreaks(bool vertical, bool bottomInset) => Run(async () =>
     {
         var settings = new ReaderLayoutSettings(FlowMode: 1, VerticalWriting: vertical)
         {
@@ -216,7 +239,9 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
         };
         using var host = await LoadChapter(settings, inlineAnchors: true);
         var offset = MoveToMiddle(host);
-        await host.Configure(settings with { FontScale = 1.45, LineHeight = 1.75 }, 0, null, false, false);
+        var changed = bottomInset ? settings with { BodyBottomPadding = 8 }
+            : settings with { FontScale = 1.45, LineHeight = 1.75 };
+        await host.Configure(changed, 0, null, false, false);
         AssertTextIsVisible(host, offset);
         var actual = Layout(host);
         var ordinary = Field<TypesetEngine>(host, "_engine").Compose(Content(host), actual.Options);
@@ -566,6 +591,14 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
         await scope.Call<Task>("ToggleReaderBookmarkAsync");
         var bookmark = Assert.Single(scope.Window.ReaderBookmarks);
         Assert.NotNull(bookmark.ContentPosition);
+        if (imageOnly) Assert.Null(bookmark.ContentPosition.AnchorQuote);
+        else
+        {
+            Assert.False(string.IsNullOrWhiteSpace(bookmark.ContentPosition.AnchorQuote));
+            Assert.Equal(expected.AnchorQuote, bookmark.ContentPosition.AnchorQuote);
+            Assert.Equal(expected.AnchorPrefix, bookmark.ContentPosition.AnchorPrefix);
+            Assert.Equal(expected.AnchorSuffix, bookmark.ContentPosition.AnchorSuffix);
+        }
         await scope.Call<Task>("CloseReaderAsync");
 
         var saved = Assert.IsType<ReaderProgressRow>(await new ReaderDataService(scope.Paths).GetProgressAsync(file.Id));
@@ -581,7 +614,9 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
         var reopened = scope.Field<NativeReaderHost>("_readerActiveHost");
         if (imageOnly) Assert.Equal(2, reopened.CurrentPage);
         else AssertTextIsVisible(reopened, expected.TextOffset);
-        Assert.Equal(newMode == 2, reopened.Vertical);
+        // Image-only fixtures use detected manga mode, which intentionally disables prose vertical writing.
+        Assert.Equal(!imageOnly && newMode == 2, reopened.Vertical);
+        if (imageOnly) Assert.True(scope.Field<MangaBookSettings>("_readerMangaSettings").Enabled);
         Assert.True(scope.Get<Control>("ReaderBookmarkCornerMarker").IsVisible);
 
         reopened.SeekToBoundary(false);
@@ -672,6 +707,39 @@ public sealed class ReaderStabilityTests(SettingsUiSession session) : IDisposabl
         Assert.True(host.PageCount > 8);
         return host;
     }
+
+    [Fact]
+    public Task InitialViewportHintAvoidsThrowawayOnePixelComposeAndKeepsPartialLayout() => Run(async () =>
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "giant-single-chapter.xhtml");
+        await File.WriteAllTextAsync(path, "<html><body>" + string.Concat(Enumerable.Repeat(
+            "<p>策略思维单章超大文本首屏渐进排版测试，打开时应当立即使用容器真实尺寸并在首屏后截断。</p>", 600)) + "</body></html>");
+        using var host = new NativeReaderHost();
+        host.SetInitialViewportSize(390, 760);
+        var loaded = NextNavigation(host);
+        host.Navigate(new Uri(path), new ReaderLayoutSettings(), false, composeTextOffset: 0, allowPartialCompose: true);
+        Assert.True(await loaded.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        var initialLayout = Layout(host);
+        Assert.Equal(390f, initialLayout.Options.ViewportWidth, 1);
+        Assert.Equal(760f, initialLayout.Options.ViewportHeight, 1);
+        Assert.False(initialLayout.IsComplete);
+
+        // Arranging the host to the exact hinted dimensions must not trigger a
+        // redundant relayout pass over the full chapter.
+        host.Measure(new Size(390, 760));
+        host.Arrange(new Rect(0, 0, 390, 760));
+        Assert.Same(initialLayout, Layout(host));
+
+        // Even when actual Bounds differs from the initial measure before
+        // navigation completes, completing layout in the background still yields
+        // the full chapter cleanly when requested.
+        host.CompleteLayoutInBackground();
+        await host.EnsureCompleteLayoutAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(Layout(host).IsComplete);
+        Assert.True(Layout(host).Pages.Count > initialLayout.Pages.Count);
+    });
 
     private static async Task<NativeReaderHost> LoadNativeChapter(string path, ReaderLayoutSettings settings)
     {

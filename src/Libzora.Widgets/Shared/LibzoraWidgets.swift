@@ -9,31 +9,41 @@ struct KkProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KkEntry>) -> Void) {
-        let entry = entry()
-        let next = Calendar.current.date(byAdding: .minute, value: 20, to: Date())
-            ?? Date().addingTimeInterval(1_200)
+        let now = Date()
+        let entry = entry(at: now)
+        let calendar = Calendar.current
+        let twentyMinutes = calendar.date(byAdding: .minute, value: 20, to: now)
+            ?? now.addingTimeInterval(1_200)
+        // Also schedule an update right after midnight so seasonal/festival
+        // decorations and daily counters roll over promptly on date change.
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+        let midnightRollover = tomorrow?.addingTimeInterval(2) ?? twentyMinutes
+        let next = min(twentyMinutes, midnightRollover)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 
-    private func entry() -> KkEntry {
+    private func entry(at date: Date = Date()) -> KkEntry {
         let snapshot = KkSnapshotStore.load()
         return KkEntry(
-            date: Date(),
+            date: date,
             snapshot: snapshot,
-            hasData: snapshot != nil)
+            hasData: snapshot != nil,
+            isPlaceholder: false)
     }
 }
 
 struct KkContinueWidget: Widget {
     let kind = "LibzoraContinue"
+    private var lang: WidgetLanguage { WidgetLocalization.current }
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: KkProvider()) { entry in
             KkContinueWidgetView(entry: entry)
+                .environment(\.kkUseSystemFont, entry.snapshot?.useSystemFont ?? false)
                 .lzWidgetBackground()
         }
-        .configurationDisplayName("继续阅读")
-        .description("在读的几本书，点哪一本就从哪一本继续。")
+        .configurationDisplayName(WidgetLocalization.continueTitle(lang))
+        .description(WidgetLocalization.continueDescription(lang))
         .supportedFamilies(families)
         .contentMarginsDisabled()
     }
@@ -49,15 +59,34 @@ struct KkContinueWidget: Widget {
 
 struct KkStatsWidget: Widget {
     let kind = "LibzoraStats"
+    private var lang: WidgetLanguage { WidgetLocalization.current }
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: KkProvider()) { entry in
             KkStatsWidgetView(entry: entry)
+                .environment(\.kkUseSystemFont, entry.snapshot?.useSystemFont ?? false)
                 .lzWidgetBackground()
         }
-        .configurationDisplayName("阅读数据")
-        .description("本周阅读时长、连续天数、读完的书与笔记数量。")
+        .configurationDisplayName(WidgetLocalization.statsTitle(lang))
+        .description(WidgetLocalization.statsDescription(lang))
         .supportedFamilies([.systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+struct KkReadingTreeWidget: Widget {
+    let kind = "LibzoraTree"
+    private var lang: WidgetLanguage { WidgetLocalization.current }
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: KkProvider()) { entry in
+            KkReadingTreeWidgetView(entry: entry)
+                .environment(\.kkUseSystemFont, entry.snapshot?.useSystemFont ?? false)
+                .lzWidgetBackground()
+        }
+        .configurationDisplayName(WidgetLocalization.treeTitle(lang))
+        .description(WidgetLocalization.treeDescription(lang))
+        .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
 }
@@ -68,5 +97,6 @@ struct LibzoraWidgetBundle: WidgetBundle {
     var body: some Widget {
         KkContinueWidget()
         KkStatsWidget()
+        KkReadingTreeWidget()
     }
 }

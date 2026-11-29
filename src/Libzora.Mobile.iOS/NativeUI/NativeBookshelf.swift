@@ -17,8 +17,13 @@ struct NativeLibraryPage: View {
     @State private var creatingFolder = false
     @State private var renamingFolder: LibraryFolder?
     @State private var folderBusy = false
+    @StateObject private var selection = NativeLibrarySelectionState()
+    @State private var batchDeleting = false
+    @StateObject private var bookDestinations = NativeShelfBookDestinations()
     @StateObject private var scrollState = NativeLibraryScrollState()
+    @State private var mastheadHeight: CGFloat = NativeAdaptiveLayout.mastheadTopInset + NativeAdaptiveLayout.mastheadHeight + 4
     @State private var pageVisible = false
+    @State private var viewportSize: CGSize = .zero
     @State private var visibleCovers: [NativeVisibleCover] = []
     @State private var visibleRegions: [NativeAmbientCoverRegion] = []
     @State private var sampledColors: [NativeVisibleCover: NativeAmbientColor] = [:]
@@ -35,7 +40,6 @@ struct NativeLibraryPage: View {
         return filterResult
     }
     private var filterPending: Bool { advancedFilter.count > 0 && currentFilterResult == nil }
-    private var floatingMasthead: Bool { scrollState.showMasthead }
     private var books: [LibraryBook] {
         if filterPending { return [] }
         let matchingIDs = currentFilterResult?.ids
@@ -55,16 +59,32 @@ struct NativeLibraryPage: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: geometry.size.width)
             ScrollView {
                 VStack(spacing: 0) {
                     NativeLibraryScrollReader(state: scrollState)
-                    masthead(floating: false)
-                        .opacity(floatingMasthead ? 0 : 1)
-                        .accessibilityHidden(floatingMasthead)
+                    NativeLibraryInlineMastheadHost(chrome: scrollState.chrome) {
+                        masthead(floating: false)
+                    }
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear {
+                                    mastheadHeight = proxy.size.height
+                                    scrollState.updateMastheadHeight(proxy.size.height)
+                                }
+                                .onChange(of: proxy.size.height) { height in
+                                    mastheadHeight = height
+                                    scrollState.updateMastheadHeight(height)
+                                }
+                        }
+                    }
                     if !store.libraryLoaded, let error = store.libraryLoadError { libraryFailure(error) }
-                    else if store.preferences.collectionsView { foldersView(width: geometry.size.width) }
-                    else { booksView(width: geometry.size.width) }
+                    else if store.preferences.collectionsView { foldersView(width: pageWidth) }
+                    else { booksView(width: pageWidth) }
                 }
+                .frame(width: pageWidth)
+                .frame(maxWidth: .infinity)
                 .background {
                     GeometryReader { content in
                         Color.clear
@@ -78,43 +98,65 @@ struct NativeLibraryPage: View {
                     }
                 }
             }.refreshable { await refresh() }
+                .modifier(NativeLibraryScrollPhaseObserver(state: scrollState))
                 .accessibilityIdentifier(store.libraryLoaded ? "library.ready" : "library.loading")
                 .coordinateSpace(name: NativeLibraryScrollState.space)
-                .onPreferenceChange(NativeCoverPositionKey.self) { positions in
-                    guard isActive, pageVisible, store.readerBook == nil, store.preferences.colorfulMode,
-                          !store.preferences.collectionsView else { return }
-                    let viewport = CGRect(origin: .zero, size: geometry.size)
-                    let regions = positions.filter { $0.frame.intersects(viewport) }
-                        .sorted { left, right in
-                            if abs(left.frame.minY - right.frame.minY) > 1 { return left.frame.minY < right.frame.minY }
-                            return left.frame.minX < right.frame.minX
-                        }.prefix(18).map { position in
-                            let visible = position.frame.intersection(viewport)
-                            let fraction = visible.height / max(1, position.frame.height)
-                            return NativeAmbientCoverRegion(
-                                cover: position.cover,
-                                column: min(2, max(0, Int(position.frame.midX / max(1, viewport.width) * 3))),
-                                row: min(2, max(0, Int(visible.midY / max(1, viewport.height) * 3))),
-                                visibility: max(0.25, (Double(fraction) * 4).rounded() / 4))
-                        }
-                    // Quantise regions, not background positions, to avoid frame-by-frame drift.
-                    let covers = regions.map(\.cover)
-                    if covers != visibleCovers { visibleCovers = covers }
-                    if regions != visibleRegions {
-                        visibleRegions = regions
-                        publishVisibleColors()
+                .onAppear {
+                    viewportSize = geometry.size
+                    scrollState.onScrollBucketChanged = { offset in
+                        updateVisibleAmbientRegions(offset: offset)
                     }
+                    updateVisibleAmbientRegions(offset: scrollState.offset)
+                }
+                .onChange(of: geometry.size) { size in
+                    viewportSize = size
+                    updateVisibleAmbientRegions(offset: scrollState.offset)
                 }
                 .overlay(alignment: .top) {
-                    if floatingMasthead {
+                    NativeLibraryFloatingMastheadHost(chrome: scrollState.chrome, slideDistance: mastheadHeight) {
                         masthead(floating: true)
-                            .zIndex(1)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .frame(width: pageWidth)
+                            .frame(maxWidth: .infinity)
+                            .background {
+                                NativeMastheadGlass(chrome: scrollState.chrome, colors: nil)
+                                    .padding(.bottom, -64)
+                                    .ignoresSafeArea(edges: .top)
+                            }
                     }
+                    .zIndex(1)
                 }
         }.background(NativeAmbientBackground()).navigationBarHidden(true)
         .overlay(alignment: .top) {
-            if !floatingMasthead { NativeLibraryStatusBarGlass(scroll: scrollState) }
+            NativeLibraryStatusBarGlass(chrome: scrollState.chrome)
+        }
+        .overlay(alignment: .bottom) {
+            if selection.active && !store.preferences.collectionsView {
+                NativeLibraryBatchBar(
+                    selectedCount: selection.selectedIds.count,
+                    busy: batchDeleting,
+                    onDelete: deleteSelectedBooks
+                )
+                .frame(maxWidth: NativeAdaptiveLayout.libraryBatchBarMaxWidth)
+                .padding(.horizontal, NativeAdaptiveLayout.pageInset)
+                .padding(.bottom, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onAppear {
+            bookDestinations.onMultiSelect = { bookId in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    selection.enter(initialBookId: bookId)
+                }
+            }
+        }
+        .onChange(of: store.preferences.collectionsView) { collections in
+            if collections && selection.active { selection.exit() }
+        }
+        .onChange(of: store.library.map(\.id)) { ids in
+            selection.prune(validIds: Set(ids))
+        }
+        .onChange(of: isActive) { active in
+            if !active { NativeBookSeriesCenter.shared.dismiss() }
         }
         .sheet(isPresented: $creatingFolder) {
             NativeNameSheet(store: store, title: L("新建收藏夹"), initial: "", button: L("创建")) { name in
@@ -130,30 +172,132 @@ struct NativeLibraryPage: View {
             if let filterOptions {
                 NativeLibraryFilterSheet(options: filterOptions, selection: advancedFilter, quickFilter: filter,
                                          books: store.library, query: query) { selection in
-                    if selection.readingStatus != nil && (filter == 1 || filter == 3) { filter = 0 }
+                    filter = NativeLibraryFilterPolicy.effectiveQuickFilter(filter, readingStatus: selection.readingStatus)
                     advancedFilter = selection
                 }
             }
         }
-        .onAppear { pageVisible = true; publishVisibleColors() }
+        .onAppear {
+            pageVisible = true
+            updateVisibleAmbientRegions(offset: scrollState.offset)
+            publishVisibleColors()
+        }
         .onDisappear { pageVisible = false }
-        .onChange(of: isActive) { active in if active { publishVisibleColors() } }
+        .onChange(of: isActive) { active in
+            if active {
+                updateVisibleAmbientRegions(offset: scrollState.offset)
+                publishVisibleColors()
+            }
+        }
+        .onChange(of: store.preferences.colorfulMode) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onChange(of: store.preferences.listView) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onChange(of: store.preferences.galleryMode) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onChange(of: store.preferences.collectionsView) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onChange(of: store.preferences.stackBookSeries) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onChange(of: books.map(\.id)) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
         .task(id: filterRequest) { await updateFilterResults(for: filterRequest) }
         .task(id: visibleCovers) {
             guard store.preferences.colorfulMode else { return }
+            let missing = visibleCovers.filter {
+                sampledColors[$0] == nil && store.ambient.sampledCoverColors[$0] == nil
+            }
+            guard !missing.isEmpty else {
+                publishVisibleColors()
+                return
+            }
             // Coalesce boundary changes without doing image decoding on each frame.
             do { try await Task.sleep(nanoseconds: 120_000_000) }
             catch { return }
-            let missing = visibleCovers.filter { sampledColors[$0] == nil }
+            let stillMissing = visibleCovers.filter {
+                sampledColors[$0] == nil && store.ambient.sampledCoverColors[$0] == nil
+            }
+            guard !stillMissing.isEmpty else {
+                publishVisibleColors()
+                return
+            }
             let samples = await Task.detached(priority: .utility) {
-                missing.compactMap { cover -> (NativeVisibleCover, NativeAmbientColor)? in
+                stillMissing.compactMap { cover -> (NativeVisibleCover, NativeAmbientColor)? in
                     guard let color = NativeAmbientPalette.extract(paths: [cover.path]).first else { return nil }
                     return (cover, color)
                 }
             }.value
             guard !Task.isCancelled else { return }
-            sampledColors = sampledColors.filter { visibleCovers.contains($0.key) }
-            for (cover, color) in samples { sampledColors[cover] = color }
+            if sampledColors.count > 300 {
+                let keep = Set(visibleCovers)
+                sampledColors = sampledColors.filter { keep.contains($0.key) }
+            }
+            for (cover, color) in samples {
+                sampledColors[cover] = color
+                store.ambient.sampledCoverColors[cover] = color
+            }
+            publishVisibleColors()
+        }
+    }
+    private func updateVisibleAmbientRegions(offset: CGFloat) {
+        guard isActive, pageVisible, store.readerBook == nil, store.preferences.colorfulMode,
+              !store.preferences.collectionsView else { return }
+        let currentBooks = books
+        let stack = store.preferences.stackBookSeries && query.isEmpty && filter == 0 && advancedFilter.count == 0
+        let displayed: [LibraryBook] = stack
+            ? NativeBookSeries.entries(currentBooks).compactMap { entry in
+                switch entry {
+                case .book(let book): return book
+                case .series(let series): return store.frontBook(for: series)
+                }
+            }
+            : currentBooks
+        guard !displayed.isEmpty, viewportSize.height > 0 else { return }
+
+        let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: viewportSize.width)
+        let hasContinue = query.isEmpty && filter <= 1 && store.continueBookId.flatMap { id in
+            currentBooks.first { $0.id == id }
+        } != nil
+        let headerHeight: CGFloat = 124 + (hasContinue ? 92 : 0)
+        let viewportH = max(1, viewportSize.height)
+        let listView = store.preferences.listView
+        let gallery = store.preferences.galleryMode && !listView
+        let cols = listView ? 1 : max(1, NativeBookShelf.columnCount(pageWidth: pageWidth))
+        let coverW = NativeBookShelf.coverWidth(pageWidth: pageWidth)
+        let rowStride: CGFloat = listView
+            ? 86
+            : coverW * 1.45 + (gallery ? 18 : 74)
+        let totalRows = (displayed.count + cols - 1) / cols
+        guard totalRows > 0 else { return }
+
+        let firstRow = max(0, min(totalRows - 1, Int(floor((offset - headerHeight) / rowStride))))
+        let lastRow = max(firstRow, min(totalRows - 1, Int(floor((offset + viewportH - headerHeight) / rowStride))))
+
+        var regions: [NativeAmbientCoverRegion] = []
+        regions.reserveCapacity(9)
+        for rowIdx in firstRow...lastRow {
+            let rowTop = headerHeight + CGFloat(rowIdx) * rowStride
+            let rowBottom = rowTop + rowStride
+            let visibleTop = max(offset, rowTop)
+            let visibleBottom = min(offset + viewportH, rowBottom)
+            let fraction = Double(max(0, visibleBottom - visibleTop)) / Double(max(1, rowStride))
+            let rowCenterY = (visibleTop + visibleBottom) / 2 - offset
+            let bandRow = min(2, max(0, Int(rowCenterY / viewportH * 3)))
+            let visibility = max(0.25, (fraction * 4).rounded() / 4)
+
+            for colIdx in 0..<cols {
+                let idx = rowIdx * cols + colIdx
+                guard idx < displayed.count else { break }
+                guard let path = displayed[idx].coverPath else { continue }
+                let bandCol = listView || cols <= 1 ? 1 : min(2, colIdx * 3 / cols)
+                regions.append(NativeAmbientCoverRegion(
+                    cover: NativeVisibleCover(path: path, version: displayed[idx].updatedAt),
+                    column: bandCol,
+                    row: bandRow,
+                    visibility: visibility))
+                if regions.count == 9 { break }
+            }
+            if regions.count == 9 { break }
+        }
+
+        let covers = regions.map(\.cover)
+        if covers != visibleCovers { visibleCovers = covers }
+        if regions != visibleRegions {
+            visibleRegions = regions
             publishVisibleColors()
         }
     }
@@ -161,54 +305,74 @@ struct NativeLibraryPage: View {
         guard isActive, pageVisible, store.readerBook == nil, store.preferences.colorfulMode,
               !store.preferences.collectionsView else { return }
         let samples = visibleRegions.compactMap { region -> NativeAmbientSample? in
-            guard let color = sampledColors[region.cover] else { return nil }
+            guard let color = sampledColors[region.cover] ?? store.ambient.sampledCoverColors[region.cover] else { return nil }
             return NativeAmbientSample(color: color, column: region.column, row: region.row,
                                        visibility: region.visibility)
         }
         let colors = NativeAmbientPalette.regionalColors(samples)
-        guard !colors.isEmpty, store.visibleAmbientColors != colors else { return }
-        withAnimation(.easeInOut(duration: 0.8)) { store.visibleAmbientColors = colors }
+        guard !colors.isEmpty, store.ambient.visibleColors != colors else { return }
+        // `NativeAmbientBackground` animates color transitions locally so scroll
+        // updates never schedule cross-tree SwiftUI animations on the shelf grid.
+        store.ambient.visibleColors = colors
     }
     private func masthead(floating: Bool) -> some View {
         HStack(spacing: 0) {
-            if searching {
-                NativeSearchField(text: $query, prompt: store.preferences.collectionsView ? L("搜索收藏夹") : L("搜索书名或作者"),
-                                  focused: $searchFocused, identifier: "library.search") { searchFocused = false }
-            } else {
-                Text(store.preferences.collectionsView ? L("收藏夹") : L("书库"))
-                    .font(NativeTheme.pageTitleFont)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("library.view.title")
+            if selection.active && !store.preferences.collectionsView {
+                let visibleIds = books.map(\.id)
+                let allSelected = NativeLibraryBatchPolicy.areAllVisibleSelected(
+                    visibleIds: visibleIds, in: selection.selectedIds)
+                Button(allSelected ? L("取消全选") : L("全选")) {
+                    selection.toggleAll(visibleIds: visibleIds)
+                }
+                .font(NativeTheme.font(15))
+                .buttonStyle(.plain)
+                .disabled(visibleIds.isEmpty || batchDeleting)
+                .accessibilityIdentifier("library.selection.toggleAll")
                 Spacer(minLength: 0)
-            }
-            Button {
-                searching.toggle(); searchFocused = searching
-                if !searching { query = "" }
-            } label: {
-                Image(systemName: searching ? "xmark" : "magnifyingglass").font(.system(size: 20, weight: .regular))
-                    .frame(width: 44, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel(searching ? L("关闭搜索") : L("搜索书库"))
-                .accessibilityIdentifier("library.search.toggle")
-            Button {
-                if store.preferences.collectionsView { creatingFolder = true }
-                else {
-                    importing = true
-                    store.perform { defer { importing = false }; try await store.command("library.import"); try await store.refreshLibrary() }
+                Text(L("已选 {0} 本", selection.selectedIds.count))
+                    .font(NativeTheme.font(15))
+                    .foregroundStyle(NativeTheme.ink)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("library.selection.count")
+                Spacer(minLength: 0)
+                Button(L("完成")) {
+                    withAnimation(.easeOut(duration: 0.18)) { selection.exit() }
                 }
-            } label: {
-                Group { if importing { ProgressView() } else { Image(systemName: "plus").font(.system(size: 21, weight: .regular)) } }
-                    .frame(width: 44, height: 44)
-            }.buttonStyle(.plain).disabled(importing || folderBusy)
-                .accessibilityLabel(store.preferences.collectionsView ? L("新建收藏夹") : L("导入书籍"))
-                .accessibilityIdentifier("library.import")
-        }.padding(.leading, 24).padding(.trailing, 12).padding(.top, 16).padding(.bottom, 4)
-            .background {
-                if floating {
-                    NativeMastheadGlass(scroll: scrollState, colors: nil)
-                        .padding(.bottom, -64)
-                        .ignoresSafeArea(edges: .top)
+                .font(NativeTheme.font(15))
+                .buttonStyle(.plain)
+                .disabled(batchDeleting)
+                .accessibilityIdentifier("library.selection.done")
+            } else {
+                if searching {
+                    NativeSearchField(text: $query, prompt: store.preferences.collectionsView ? L("搜索收藏夹") : L("搜索书名或作者"),
+                                      focused: $searchFocused, identifier: "library.search") { searchFocused = false }
+                } else {
+                    NativePageTitle(title: store.preferences.collectionsView ? L("收藏夹") : L("书库"),
+                                    identifier: "library.view.title")
+                    Spacer(minLength: 0)
                 }
+                Button {
+                    searching.toggle(); searchFocused = searching
+                    if !searching { query = "" }
+                } label: {
+                    Image(systemName: searching ? "xmark" : "magnifyingglass").font(.system(size: 20, weight: .regular))
+                        .frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel(searching ? L("关闭搜索") : L("搜索书库"))
+                    .accessibilityIdentifier("library.search.toggle")
+                Button {
+                    if store.preferences.collectionsView { creatingFolder = true }
+                    else {
+                        importing = true
+                        store.perform { defer { importing = false }; try await store.command("library.import"); try await store.refreshLibrary() }
+                    }
+                } label: {
+                    Group { if importing { ProgressView() } else { Image(systemName: "plus").font(.system(size: 21, weight: .regular)) } }
+                        .frame(width: 44, height: 44)
+                }.buttonStyle(.plain).disabled(importing || folderBusy)
+                    .accessibilityLabel(store.preferences.collectionsView ? L("新建收藏夹") : L("导入书籍"))
+                    .accessibilityIdentifier("library.import")
             }
+        }.modifier(NativePageMasthead())
     }
     private var filters: some View {
         HStack(spacing: 0) {
@@ -217,7 +381,10 @@ struct NativeLibraryPage: View {
                 if value == 1 || value == 3 { advancedFilter.readingStatus = nil }
             })) {
                 Text(L("全部")).tag(0); Text(L("在读")).tag(1); Text(L("收藏")).tag(2); Text(L("读完")).tag(3)
-            }.pickerStyle(.segmented).accessibilityIdentifier("library.filter")
+            }.pickerStyle(.segmented)
+                .frame(maxWidth: NativeAdaptiveLayout.libraryFilterMaxWidth)
+                .accessibilityIdentifier("library.filter")
+            Spacer(minLength: 0)
             Button { openFilters() } label: {
                 ZStack(alignment: .topTrailing) {
                     Group {
@@ -232,14 +399,19 @@ struct NativeLibraryPage: View {
             }.buttonStyle(.plain).foregroundStyle(mutedText).disabled(loadingFilterOptions)
                 .accessibilityLabel(advancedFilter.count == 0 ? L("筛选书籍") : L("筛选书籍，已选 {0} 项", advancedFilter.count))
                 .accessibilityIdentifier("library.filters.open")
-            NativeLibraryDisplayMenu(store: store)
+            NativeLibraryDisplayMenu(
+                store: store,
+                onSelectBooks: selection.active || books.isEmpty ? nil : {
+                    withAnimation(.easeOut(duration: 0.18)) { selection.enter() }
+                }
+            )
         }
     }
     private func booksView(width pageWidth: CGFloat) -> some View {
         // Filtering and sorting the whole library is the costly part of a render.
         let books = self.books
         return VStack(alignment: .leading, spacing: 0) {
-            filters.padding(.horizontal, -12).padding(.bottom, 12)
+            filters.padding(.trailing, -12).padding(.bottom, 12)
             continueCard(books: books)
             if filterPending {
                 ProgressView(L("正在筛选书籍…")).frame(maxWidth: .infinity).padding(.top, 96)
@@ -254,11 +426,30 @@ struct NativeLibraryPage: View {
                     .foregroundStyle(mutedText).padding(.bottom, 14)
                 if books.isEmpty { emptyView }
                 else {
-                    NativeBookShelf(store: store, books: books, pageWidth: pageWidth, tracksVisibleCovers: true) { book in bookActions(book) }
+                    NativeBookShelf(store: store, books: books, pageWidth: pageWidth, tracksVisibleCovers: true,
+                                    stackSeries: store.preferences.stackBookSeries && query.isEmpty
+                                        && filter == 0 && advancedFilter.count == 0,
+                                    selectionMode: selection.active,
+                                    selectedBookIds: selection.selectedIds,
+                                    onToggleSelect: { selection.toggle($0.id) },
+                                    onToggleSeriesSelect: { selection.toggleSeries($0.books.map(\.id)) },
+                                    expandSeries: { id, frame in
+                                        NativeBookSeriesCenter.shared.show(NativeBookSeriesRequest(
+                                            seriesID: id, sourceFrame: frame, selection: selection
+                                        ) { book, previewFrame, width in
+                                            let dismiss = { NativeBookSeriesCenter.shared.dismiss(immediate: true) }
+                                            bookDestinations.showPreview(book, source: .seriesVolume, frame: previewFrame, width: width,
+                                                                         store: store, actions: bookActions(book, beforeReading: dismiss),
+                                                                         beforeNavigation: dismiss)
+                                        })
+                                    },
+                                    destinations: bookDestinations, actions: { bookActions($0) })
+                        .id("\(filter)|\(query)|\(advancedFilter.count)|\(advancedFilter.readingStatus ?? "")|\(store.preferences.sort)|\(store.preferences.listView)|\(store.preferences.stackBookSeries)")
                 }
             }
-        }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 28)
+        }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 2).padding(.bottom, selection.active ? 92 : 28)
     }
+
     private func libraryFailure(_ message: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.circle").font(.system(size: 32, weight: .ultraLight))
@@ -291,10 +482,16 @@ struct NativeLibraryPage: View {
         }.frame(maxWidth: .infinity).padding(.top, 96).padding(.bottom, 40)
     }
     @ViewBuilder private func continueCard(books: [LibraryBook]) -> some View {
-        if query.isEmpty, filter <= 1, let id = store.continueBookId, let book = books.first(where: { $0.id == id }) {
-            Button { store.perform { try await store.openReader(book) } } label: {
+        if !selection.active, query.isEmpty, filter <= 1, let id = store.continueBookId, let book = books.first(where: { $0.id == id }) {
+            let key = "continue:\(book.id)"
+            Button {
+                let frame = NativeBookCoverFrames.get(key)
+                store.perform { try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .continueReading) }
+            } label: {
                 HStack(spacing: 14) {
                     BookCover(book: book, width: 48, height: 68)
+                        .trackBookOpenFrame(key: key)
+                        .opacity(store.isBookCoverHidden(forKey: key) ? 0 : 1)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(L("继续阅读")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
                         Text(book.title).font(NativeTheme.font(16)).lineLimit(1)
@@ -306,12 +503,13 @@ struct NativeLibraryPage: View {
                         }
                     }
                 }.frame(height: 68).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(store.openingReader).accessibilityIdentifier("library.continue")
+            }.buttonStyle(.plain).allowsHitTesting(!store.openingReader).accessibilityIdentifier("library.continue")
                 .padding(.top, 4).padding(.bottom, 20)
         }
     }
     private func foldersView(width: CGFloat) -> some View {
-        let cardWidth = max(1, (width - 48 - 14) / 2)
+        let grid = NativeAdaptiveLayout.collectionGrid(pageWidth: width)
+        let cardWidth = grid.itemWidth
         let folders = store.folders.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -319,7 +517,7 @@ struct NativeLibraryPage: View {
                 Spacer()
                 NativeLibraryDisplayMenu(store: store)
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: grid.spacing), count: grid.columns), spacing: grid.spacing) {
                 ForEach(folders) { folder in
                     NavigationLink { NativeCollectionPage(store: store, folderId: folder.id) } label: {
                         NativeFolderCard(folder: folder, books: store.library.filter { $0.collectionIds.contains(folder.id) }, width: cardWidth)
@@ -345,15 +543,19 @@ struct NativeLibraryPage: View {
                     }.frame(maxWidth: .infinity).frame(height: cardWidth * 1.48)
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(NativeTheme.strong, style: StrokeStyle(lineWidth: 1.4, dash: [3, 3])))
                 }.buttonStyle(.plain).accessibilityIdentifier("collection.create")
-            }
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("collections.grid")
             Text(L("长按收藏夹可重命名、清空、合并或解散。"))
                 .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
-        }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 28).disabled(folderBusy)
+        }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 14).padding(.bottom, 28).disabled(folderBusy)
     }
-    private func bookActions(_ book: LibraryBook) -> [NativeBookMenuItem] {
+    private func bookActions(_ book: LibraryBook, beforeReading: @escaping () -> Void = {}) -> [NativeBookMenuItem] {
         [
-            NativeBookMenuItem(L("阅读")) { store.perform { try await store.openReader(book) } },
-            NativeBookMenuItem(book.favorite ? L("取消收藏") : L("收藏")) {
+            NativeBookMenuItem(L("阅读"), systemImage: "book") {
+                beforeReading()
+                store.perform { try await store.openReader(book, source: .library) }
+            },
+            NativeBookMenuItem(book.favorite ? L("取消收藏") : L("收藏"),
+                               systemImage: book.favorite ? "star.slash" : "star") {
                 store.perform { try await store.command("book.favorite", ["bookId": book.id, "favorite": !book.favorite]); try await store.refreshLibrary() }
             }
         ]
@@ -398,6 +600,23 @@ struct NativeLibraryPage: View {
             filterResult = NativeLibraryFilterResult(request: request, ids: [], error: error.localizedDescription)
         }
     }
+    private func deleteSelectedBooks() {
+        let ids = Array(selection.selectedIds)
+        guard !ids.isEmpty, !batchDeleting else { return }
+        batchDeleting = true
+        store.perform {
+            defer { batchDeleting = false }
+            do {
+                let reply: BatchDeleteReply = try await store.request("book.deleteBatch", ["bookIds": ids])
+                guard !reply.cancelled else { return }
+                withAnimation(.easeOut(duration: 0.18)) { selection.exit() }
+                try await store.refreshLibrary()
+            } catch {
+                try? await store.refreshLibrary()
+                throw error
+            }
+        }
+    }
     private func refresh() async {
         guard !loading else { return }
         loading = true
@@ -411,152 +630,6 @@ struct NativeLibraryPage: View {
                 if store.libraryLoaded { store.failure = error.localizedDescription }
             }
         }
-    }
-}
-
-private struct NativeVisibleCover: Hashable {
-    let path: String
-    let version: String
-}
-
-private struct NativeAmbientCoverRegion: Equatable {
-    let cover: NativeVisibleCover
-    let column: Int
-    let row: Int
-    let visibility: Double
-}
-
-private struct NativeCoverPosition: Equatable {
-    let cover: NativeVisibleCover
-    let frame: CGRect
-}
-
-private struct NativeCoverPositionKey: PreferenceKey {
-    static var defaultValue: [NativeCoverPosition] { [] }
-    static func reduce(value: inout [NativeCoverPosition], nextValue: () -> [NativeCoverPosition]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
-/// Tracks the scroll direction to reveal the shelf actions on a downward drag.
-final class NativeLibraryScrollState: ObservableObject {
-    static let space = "library.scroll"
-    @Published private(set) var offset: CGFloat = 0
-    @Published private(set) var showMasthead = false
-    private var anchor: CGFloat?
-    private var directionAnchor: CGFloat = 0
-    private var maximumOffset: CGFloat = 0
-    private var lastValue: CGFloat?
-    private var lastSample = ProcessInfo.processInfo.systemUptime
-    private var scrollSpeed: CGFloat = 0
-
-    /// Fade the material as the inline header meets the floating header.
-    var glassOpacity: Double { min(1, max(0, offset / 48)) }
-
-    /// Finish the masthead transition in the time it takes the shelf to cover
-    /// its height, so a flick snaps in and a slow drag eases with the finger.
-    private var mastheadDuration: TimeInterval {
-        min(0.26, max(0.05, 64 / Double(max(abs(scrollSpeed), 160))))
-    }
-
-    func updateBounds(contentHeight: CGFloat, viewportHeight: CGFloat) {
-        guard contentHeight.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return }
-        maximumOffset = max(0, contentHeight - viewportHeight)
-        directionAnchor = min(directionAnchor, maximumOffset)
-        if offset > maximumOffset {
-            offset = maximumOffset
-            showMasthead = false
-        }
-    }
-
-    func update(top: CGFloat) {
-        guard top.isFinite else { return }
-        if anchor == nil { anchor = top }
-        guard let anchor else { return }
-        // Rubber-band motion beyond either edge is not a scroll reversal.
-        // In particular, returning from bottom overscroll must not reveal the header.
-        let value = min(maximumOffset, max(0, anchor - top))
-        let now = ProcessInfo.processInfo.systemUptime
-        if let lastValue, now > lastSample {
-            let elapsed = now - lastSample
-            // A pause ends the gesture; the next move should not inherit it.
-            let instantaneous = (value - lastValue) / CGFloat(elapsed)
-            scrollSpeed = elapsed < 0.1 ? instantaneous : 0
-        }
-        lastValue = value
-        lastSample = now
-        if abs(value - offset) > 0.5 {
-            if value <= 0.5 {
-                // Both headers have identical geometry here, so handing back to
-                // the inline header does not make its controls jump or vanish.
-                showMasthead = false
-                directionAnchor = value
-            } else if value > directionAnchor + 12 {
-                if showMasthead { withAnimation(.easeOut(duration: mastheadDuration)) { showMasthead = false } }
-                directionAnchor = value
-            } else if value < directionAnchor - 12 {
-                if value >= 64 && !showMasthead { withAnimation(.easeOut(duration: mastheadDuration)) { showMasthead = true } }
-                directionAnchor = value
-            }
-            offset = value
-        }
-    }
-}
-
-private struct NativeLibraryScrollReader: View {
-    @ObservedObject var state: NativeLibraryScrollState
-    var body: some View {
-        GeometryReader { proxy in
-            Color.clear
-                .onAppear { state.update(top: proxy.frame(in: .named(NativeLibraryScrollState.space)).minY) }
-                .onChange(of: proxy.frame(in: .named(NativeLibraryScrollState.space)).minY) { top in
-                    state.update(top: top)
-                }
-        }.frame(height: 0)
-    }
-}
-
-private struct NativeMastheadGlass: View {
-    @ObservedObject var scroll: NativeLibraryScrollState
-    let colors: [NativeAmbientColor]?
-    @EnvironmentObject private var store: NativeStore
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.regularMaterial)
-            NativeTheme.page.opacity(0.15)
-            if store.preferences.colorfulMode {
-                NativeAmbientWash(colorsOverride: colors).opacity(0.22)
-                    .animation(.easeInOut(duration: 0.6), value: colors)
-            }
-        }
-            // Let the blur dissolve into the shelf instead of ending on a
-            // hard line, like the system's soft scroll-edge treatment.
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.46),
-                    .init(color: .black.opacity(0.88), location: 0.60),
-                    .init(color: .black.opacity(0.5), location: 0.76),
-                    .init(color: .black.opacity(0.14), location: 0.91),
-                    .init(color: .clear, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }
-            .opacity(scroll.glassOpacity)
-    }
-}
-
-private struct NativeLibraryStatusBarGlass: View {
-    @ObservedObject var scroll: NativeLibraryScrollState
-    var body: some View {
-        NativeStatusBarGlass().opacity(scroll.glassOpacity)
-    }
-}
-
-enum NativeBookReadingStatus {
-    static func value(_ book: LibraryBook) -> Int {
-        if book.readingStatus == 2 || book.progress >= 99.5 { return 2 }
-        if book.readingStatus == 1 || book.progress > 0 { return 1 }
-        return 0
     }
 }
 
@@ -581,390 +654,5 @@ enum NativeBookOrder {
             default: return left.updatedAt > right.updatedAt
             }
         }
-    }
-}
-
-/// Menu entries are data so the long-press overlay can render them with the
-/// same glass look as the rest of the native frontend.
-struct NativeBookMenuItem {
-    let title: String
-    let destructive: Bool
-    let identifier: String?
-    let action: () -> Void
-
-    init(_ title: String, destructive: Bool = false, identifier: String? = nil, action: @escaping () -> Void) {
-        self.title = title; self.destructive = destructive
-        self.identifier = identifier; self.action = action
-    }
-}
-
-/// Both the library and an opened collection use the same cover geometry,
-/// text, spacing, navigation and persisted grid/list preference.
-struct NativeBookShelf: View {
-    @ObservedObject var store: NativeStore
-    @ObservedObject private var previewCenter = NativeBookPreviewCenter.shared
-    @State private var detailBookID: String?
-    @State private var showingDetail = false
-    let books: [LibraryBook]
-    let pageWidth: CGFloat
-    let tracksVisibleCovers: Bool
-    private let actions: (LibraryBook) -> [NativeBookMenuItem]
-
-    init(store: NativeStore, books: [LibraryBook], pageWidth: CGFloat, tracksVisibleCovers: Bool = false,
-         actions: @escaping (LibraryBook) -> [NativeBookMenuItem]) {
-        self.store = store; self.books = books; self.pageWidth = pageWidth
-        self.tracksVisibleCovers = tracksVisibleCovers; self.actions = actions
-    }
-    static func columnCount(pageWidth: CGFloat) -> Int { max(3, Int((pageWidth - 32) / 136)) }
-    static func coverWidth(pageWidth: CGFloat) -> CGFloat {
-        let columns = columnCount(pageWidth: pageWidth)
-        return max(1, (pageWidth - 48 - CGFloat(columns - 1) * 16) / CGFloat(columns))
-    }
-    private var columns: Int { Self.columnCount(pageWidth: pageWidth) }
-    private var coverWidth: CGFloat { Self.coverWidth(pageWidth: pageWidth) }
-    private var galleryMode: Bool { store.preferences.galleryMode && !store.preferences.listView }
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-
-    var body: some View {
-        Group {
-            if store.preferences.listView {
-                LazyVStack(spacing: 0) { ForEach(books) { book in bookLink(book) } }
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: columns),
-                          alignment: .leading, spacing: galleryMode ? 18 : 26) {
-                    ForEach(books) { book in bookLink(book) }
-                }
-            }
-        }.accessibilityElement(children: .contain)
-            .accessibilityIdentifier(store.preferences.listView ? "books.list" : "books.grid")
-            .background {
-                NavigationLink(isActive: $showingDetail) {
-                    if let detailBookID { NativeBookDetailPage(store: store, bookId: detailBookID) }
-                } label: { EmptyView() }
-                    .hidden().accessibilityHidden(true)
-            }
-    }
-    private func bookLink(_ book: LibraryBook) -> some View {
-        // The app-owned preview draws its own copy, so the source tile hides
-        // while it is up, exactly like the system lift used to.
-        let lifted = previewCenter.request?.id == book.id
-        return Button { store.perform { try await store.openReader(book) } } label: {
-            Group {
-                if store.preferences.listView { BookRow(book: book, showRating: store.preferences.showBookRating, showSyncStatus: store.preferences.showBookSyncStatus, muted: mutedText) }
-                else { NativeBookTile(book: book, width: coverWidth, muted: mutedText, galleryMode: galleryMode,
-                                      showRating: store.preferences.showBookRating,
-                                      showSyncStatus: store.preferences.showBookSyncStatus) }
-            }.opacity(lifted ? 0 : 1)
-        }.buttonStyle(.plain).disabled(store.openingReader)
-            .overlay {
-                NativeBookLink(enabled: !store.openingReader,
-                               tap: { store.perform { try await store.openReader(book) } },
-                               longPress: { frame in showPreview(book, sourceFrame: frame) })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .accessibilityHint(L("轻点阅读，长按查看更多操作"))
-            .accessibilityIdentifier("book.\(book.id)")
-            .background {
-                if tracksVisibleCovers, store.preferences.colorfulMode, let path = book.coverPath {
-                    GeometryReader { proxy in
-                        let tile = proxy.frame(in: .named(NativeLibraryScrollState.space))
-                        let cover = CGRect(x: tile.minX, y: tile.minY + (store.preferences.listView ? 10 : 0),
-                                           width: store.preferences.listView ? 46 : coverWidth,
-                                           height: store.preferences.listView ? 66 : coverWidth * 1.45)
-                        Color.clear.preference(key: NativeCoverPositionKey.self, value: [
-                            NativeCoverPosition(cover: NativeVisibleCover(path: path, version: book.updatedAt), frame: cover)
-                        ])
-                    }
-                }
-            }
-    }
-
-    /// The preview request carries everything the overlay needs to draw the
-    /// same card, plus the source's window frame so it scales about its own
-    /// centre instead of following UIKit's menu placement.
-    private func showPreview(_ book: LibraryBook, sourceFrame: CGRect) {
-        NativeBookPreviewCenter.shared.show(NativeBookPreviewRequest(
-            book: book,
-            sourceFrame: sourceFrame,
-            coverWidth: coverWidth,
-            muted: mutedText,
-            showRating: store.preferences.showBookRating,
-            showSyncStatus: store.preferences.showBookSyncStatus,
-            actions: actions(book) + [NativeBookMenuItem(L("书籍详情"), identifier: "book.action.details") { detailBookID = book.id; showingDetail = true }]))
-    }
-}
-
-/// A transparent touch layer over the card. A quick tap opens the book; a
-/// long press hands the card's window frame to the app-owned preview overlay,
-/// which draws no system plate, mask or rounded card edge.
-private struct NativeBookLink: UIViewRepresentable {
-    let enabled: Bool
-    let tap: () -> Void
-    let longPress: (CGRect) -> Void
-
-    func makeUIView(context: Context) -> NativeBookLinkView { NativeBookLinkView() }
-
-    func updateUIView(_ view: NativeBookLinkView, context: Context) {
-        view.isEnabled = enabled
-        view.onTap = tap
-        view.onLongPress = longPress
-    }
-}
-
-private final class NativeBookLinkView: UIButton {
-    var onTap: (() -> Void)?
-    var onLongPress: ((CGRect) -> Void)?
-    private var suppressTap = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        // The SwiftUI button underneath stays the accessibility element; this
-        // transparent view only forwards taps and detects the long press.
-        isAccessibilityElement = false
-        backgroundColor = .clear
-        addTarget(self, action: #selector(handleTap), for: .touchUpInside)
-        let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        press.minimumPressDuration = 0.45
-        press.allowableMovement = 14
-        press.cancelsTouchesInView = true
-        addGestureRecognizer(press)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    @objc private func handleTap() {
-        guard !suppressTap else { suppressTap = false; return }
-        onTap?()
-    }
-
-    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            guard isEnabled, let window else { return }
-            suppressTap = true
-            // The overlay positions the card using window coordinates, so it
-            // lands exactly where the pressed card is, whatever the scroll.
-            onLongPress?(convert(bounds, to: window))
-        case .ended, .cancelled, .failed:
-            DispatchQueue.main.async { [weak self] in self?.suppressTap = false }
-        default:
-            break
-        }
-    }
-}
-
-struct NativeLibraryDisplayMenu: View {
-    @ObservedObject var store: NativeStore
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    var body: some View {
-        Menu {
-            Section(L("视图")) {
-                Picker(L("视图"), selection: Binding(get: {
-                    store.preferences.collectionsView ? 2 : store.preferences.listView ? 1 : 0
-                }, set: { view in
-                    var value = store.preferences
-                    value.collectionsView = view == 2
-                    if view != 2 { value.listView = view == 1 }
-                    store.setPreferences(value)
-                })) {
-                    Label(L("网格视图"), systemImage: "square.grid.2x2").tag(0)
-                    Label(L("列表视图"), systemImage: "list.bullet").tag(1)
-                    Label(L("收藏夹视图"), systemImage: "folder").tag(2)
-                }
-            }
-            if !store.preferences.collectionsView {
-                Section(L("排序")) {
-                    Picker(L("排序"), selection: Binding(get: { store.preferences.sort }, set: { sort in
-                        var value = store.preferences; value.sort = sort
-                        store.setPreferences(value)
-                    })) {
-                        Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium)).frame(width: 38, height: 44)
-        }.buttonStyle(.plain).foregroundStyle(mutedText)
-            .accessibilityLabel(L("显示选项")).accessibilityIdentifier("library.display")
-    }
-}
-
-struct NativeBookSortMenu: View {
-    @ObservedObject var store: NativeStore
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    var body: some View {
-        Menu {
-            Picker(L("排序"), selection: Binding(get: { store.preferences.sort }, set: { sort in
-                var value = store.preferences; value.sort = sort
-                store.setPreferences(value)
-            })) {
-                Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
-            }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .regular)).frame(width: 38, height: 44)
-        }.buttonStyle(.plain).foregroundStyle(mutedText).accessibilityLabel(L("书籍排序"))
-    }
-}
-
-struct NativeBookLayoutButton: View {
-    @ObservedObject var store: NativeStore
-    let identifier: String
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    var body: some View {
-        Button {
-            var value = store.preferences; value.listView.toggle()
-            store.setPreferences(value)
-        } label: {
-            Image(systemName: store.preferences.listView ? "square.grid.2x2" : "list.bullet")
-                .font(.system(size: 18, weight: .regular)).frame(width: 38, height: 44)
-        }.buttonStyle(.plain).foregroundStyle(mutedText)
-            .accessibilityLabel(store.preferences.listView ? L("网格视图") : L("列表视图"))
-            .accessibilityIdentifier(identifier)
-    }
-}
-
-struct NativeBookTile: View {
-    @Environment(\.locale) private var uiLocale
-    let book: LibraryBook
-    let width: CGFloat
-    var muted = NativeTheme.muted
-    var galleryMode = false
-    var showRating = false
-    var showSyncStatus = false
-    var previewing = false
-    var body: some View {
-        let _ = uiLocale
-
-        VStack(alignment: .leading, spacing: 0) {
-            BookCover(book: book, width: width)
-                .overlay(alignment: .topLeading) {
-                    if showRating, let rating = book.onlineRating {
-                        NativeBookRatingBadge(rating: rating).padding(5).accessibilityHidden(true)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) {
-                        NativeBookSyncBadge(status: status).padding(5).accessibilityHidden(true)
-                    }
-                }
-            if !galleryMode {
-                previewMetadata(Text(book.title).font(NativeTheme.font(13.5)).lineLimit(2).lineSpacing(3).padding(.top, 8),
-                                "book.preview.title")
-                previewMetadata(Text(book.authors).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(muted)
-                    .lineLimit(1).padding(.top, 2), "book.preview.author")
-            }
-        }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
-            .accessibilityElement(children: previewing ? .contain : .ignore)
-            .accessibilityLabel(book.title
-                + (showRating ? book.onlineRating.map { L("，评分 {0}", NativeBookRatingBadge.text($0)) } ?? "" : "")
-                + (showSyncStatus && NativeBookSyncBadge.isPending(book.syncStatus) ? NativeBookSyncBadge.description(book.syncStatus).map { "，\($0)" } ?? "" : ""))
-    }
-
-    /// Only the menu preview exposes separate title/author elements; the
-    /// shelf tile stays one compact accessibility element.
-    @ViewBuilder private func previewMetadata<Content: View>(_ content: Content, _ identifier: String) -> some View {
-        if previewing { content.accessibilityIdentifier(identifier) } else { content }
-    }
-}
-
-struct NativeFolderCard: View {
-    @Environment(\.locale) private var uiLocale
-    let folder: LibraryFolder
-    let books: [LibraryBook]
-    let width: CGFloat
-    var body: some View {
-        let _ = uiLocale
-
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                let covers = Array(books.sorted { $0.updatedAt > $1.updatedAt }.prefix(3))
-                if covers.isEmpty {
-                    RoundedRectangle(cornerRadius: 6).fill(NativeTheme.strong)
-                        .frame(width: width * 0.46, height: width * 0.67)
-                        .overlay(Image(systemName: "book").font(.system(size: 26, weight: .ultraLight)).foregroundStyle(NativeTheme.muted))
-                } else {
-                    ForEach(Array(covers.enumerated()), id: \.element.id) { index, book in
-                        BookCover(book: book, width: width * 0.46)
-                            .rotationEffect(.degrees(covers.count == 1 ? 0 : Double(index - 1) * 12))
-                            .offset(x: covers.count == 1 ? 0 : CGFloat(index - 1) * width * 0.12,
-                                    y: index == 1 ? -4 : 4)
-                            .zIndex(index == 1 ? 3 : Double(index))
-                    }
-                }
-            }.frame(maxWidth: .infinity).frame(height: width * 1.06)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(folder.name).font(NativeTheme.font(15)).lineLimit(1)
-                Text(L("{0} 本", folder.count)).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
-            }.padding(.horizontal, 16).padding(.bottom, 15)
-        }.frame(maxWidth: .infinity).frame(height: width * 1.48, alignment: .top)
-            .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
-    }
-}
-
-private struct NativeBookRatingBadge: View {
-    @Environment(\.locale) private var uiLocale
-    let rating: Double
-
-    static func text(_ rating: Double) -> String { String(format: "%.1f", rating) }
-
-    var body: some View {
-        let _ = uiLocale
-
-        HStack(spacing: 2) {
-            Image(systemName: "star.fill").font(.system(size: 8.5, weight: .semibold))
-            Text(Self.text(rating)).font(NativeTheme.font(10, relativeTo: .caption2)).monospacedDigit()
-        }.foregroundStyle(NativeTheme.ink)
-            .padding(.horizontal, 5).padding(.vertical, 3)
-            .background(.regularMaterial, in: Capsule())
-            .accessibilityLabel(L("评分 {0}", Self.text(rating)))
-    }
-}
-
-private struct NativeBookSyncBadge: View {
-    @Environment(\.locale) private var uiLocale
-    let status: Int
-
-    /// Settled books stay quiet: only unsynced or cloud-only books need a badge.
-    static func isPending(_ status: Int?) -> Bool { status == 0 || status == 2 }
-
-    static func description(_ status: Int?) -> String? {
-        switch status {
-        case 0: return L("未同步")
-        case 1, 3: return L("已同步")
-        case 2: return L("已同步到云端，尚未下载")
-        default: return nil
-        }
-    }
-
-    var body: some View {
-        let _ = uiLocale
-
-        let symbol = status == 0 ? "icloud.and.arrow.up" : status == 2 ? "icloud.and.arrow.down" : "checkmark.icloud"
-        Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-            .foregroundStyle(NativeTheme.ink).padding(5)
-            .background(.regularMaterial, in: Circle())
-            .accessibilityLabel(Self.description(status) ?? L("同步状态未知"))
-    }
-}
-
-struct BookRow: View {
-    let book: LibraryBook
-    var showRating = false
-    var showSyncStatus = false
-    var muted = NativeTheme.muted
-    var body: some View {
-        HStack(spacing: 16) {
-            BookCover(book: book, width: 46, height: 66)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(book.title).font(NativeTheme.font(15)).lineLimit(1)
-                HStack(spacing: 10) {
-                    Text(book.authors).font(NativeTheme.font(12.5, relativeTo: .caption)).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if showRating, let rating = book.onlineRating { NativeBookRatingBadge(rating: rating) }
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) { NativeBookSyncBadge(status: status) }
-                    Text("\(book.progress, specifier: "%.0f")%").font(NativeTheme.font(12, relativeTo: .caption))
-                }.foregroundStyle(muted)
-            }
-        }.padding(.vertical, 10).contentShape(Rectangle())
     }
 }

@@ -276,6 +276,13 @@ a {
   background: var(--surface);
 }
 
+.shot-caption {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
 /* 4 · Header ============================================================= */
 
 .site-header {
@@ -335,16 +342,23 @@ a {
   font-size: 13px;
 }
 
-.language-toggle {
+.language-select {
+  max-width: 150px;
+  padding: 4px 26px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: transparent;
   color: var(--muted);
-  transition: color var(--ease);
+  font: inherit;
+  transition: color var(--ease), border-color var(--ease);
 }
 
-.language-toggle:hover,
-.language-toggle:focus-visible,
+.language-select:hover,
+.language-select:focus-visible,
 .header-github:hover,
 .header-github:focus-visible {
   color: var(--ink);
+  border-color: var(--ink);
 }
 
 .header-github {
@@ -377,7 +391,7 @@ a {
 }
 
 .hero-copy {
-  max-width: 900px;
+  max-width: 1080px;
 }
 
 .hero h1 {
@@ -395,15 +409,18 @@ a {
 .hero-platforms {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
   margin-top: 30px;
 }
 
 .hero-platform {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
+  min-height: 42px;
   gap: 9px;
   padding: 11px 16px;
+  border-radius: 6px;
   border: 1px solid var(--line-2);
   color: var(--ink-2);
   font-size: 14px;
@@ -448,6 +465,52 @@ a.hero-platform:focus-visible .hero-platform-arrow {
 
 .hero-platform.is-coming strong {
   font-weight: 400;
+}
+
+/* Package menus float below their trigger without changing the button row. */
+.hero-platforms { position: relative; scroll-margin-top: 100px; }
+.platform-download { position: relative; flex: 0 0 auto; }
+.platform-download > summary { cursor: pointer; list-style: none; white-space: nowrap; }
+.platform-download > summary::-webkit-details-marker { display: none; }
+.platform-download > summary:hover,
+.platform-download[open] > summary { border-color: var(--ink); background: #fff; }
+.platform-download > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.platform-download[open] > summary .hero-platform-arrow { transform: rotate(180deg); color: var(--ink); }
+.download-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 10px);
+  left: 0;
+  width: min(380px, calc(100vw - 48px));
+  padding: 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 16px rgb(0 0 0 / 4%), 0 24px 48px rgb(0 0 0 / 8%);
+}
+.download-menu .platform-note { margin: 0 0 16px; min-height: 0; font-size: 12px; line-height: 1.65; }
+.download-menu .asset-list { margin: 0 -8px -8px; }
+.download-menu .asset { padding: 14px 8px; border-color: var(--line); border-radius: 4px; }
+.download-menu .asset:last-child { border-bottom: 0; }
+.download-menu .asset:hover,
+.download-menu .asset:focus-visible { background: var(--bg-sunken); }
+.download-menu .asset-name { font-weight: 500; }
+.download-menu .asset-meta { margin-top: 5px; font-size: 10px; }
+.download-menu .release-bar { margin: 0; padding: 0 0 16px; border-top: 0; gap: 14px; }
+.download-menu #latest-version { font-size: 24px; }
+.download-menu .downloads-foot { margin-top: 16px; gap: 16px; }
+.download-menu .release-files { gap: 14px 20px; }
+.download-menu .release-status { font-size: 11px; line-height: 1.65; }
+@media (max-width: 700px) {
+  .hero-platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-download { position: static; min-width: 0; }
+  .hero-platforms .hero-platform {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start;
+    justify-content: center; gap: 6px; width: 100%; height: 66px; padding: 12px;
+  }
+  .hero-platforms .hero-platform-note { font-size: 10px; }
+  .hero-platforms .hero-platform-arrow { position: absolute; top: 15px; right: 12px; }
+  .download-menu { top: calc(100% + 10px); left: 0; width: min(380px, 100%); }
 }
 
 .hero-facts {
@@ -1106,6 +1169,19 @@ a.hero-platform:focus-visible .hero-platform-arrow {
   margin-top: clamp(28px, 3vw, 40px);
 }
 
+.release-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  font-size: var(--fs-meta);
+}
+
+.downloads-mobile {
+  margin-top: 28px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
 .release-status {
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -1443,4 +1519,101 @@ a.hero-platform:focus-visible .hero-platform-arrow {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* 12 · Legal pages (privacy.html / terms.html) ============================ */
+
+/* Both languages ship in the markup; legal.js picks one. Without JavaScript
+   the Chinese text stays visible and the English one follows it. */
+html[data-legal-lang="zh-CN"] [data-legal]:not([data-legal="zh-CN"]),
+html[data-legal-lang="zh-Hant"] [data-legal]:not([data-legal="zh-Hant"]),
+html[data-legal-lang="en-US"] [data-legal]:not([data-legal="en-US"]),
+html[data-legal-lang="ja-JP"] [data-legal]:not([data-legal="ja-JP"]),
+html[data-legal-lang="de-DE"] [data-legal]:not([data-legal="de-DE"]),
+html[data-legal-lang="fr-FR"] [data-legal]:not([data-legal="fr-FR"]),
+html[data-legal-lang="ko-KR"] [data-legal]:not([data-legal="ko-KR"]),
+html[data-legal-lang="es-ES"] [data-legal]:not([data-legal="es-ES"]),
+html[data-legal-lang="it-IT"] [data-legal]:not([data-legal="it-IT"]),
+html[data-legal-lang="pt-BR"] [data-legal]:not([data-legal="pt-BR"]) {
+  display: none;
+}
+
+.legal {
+  padding-block: clamp(48px, 7vw, 88px) clamp(64px, 8vw, 104px);
+}
+
+.legal article {
+  max-width: 760px;
+}
+
+.legal article + article {
+  margin-top: 72px;
+}
+
+.legal h1 {
+  font-family: var(--serif);
+  font-size: var(--fs-h2);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.legal-meta {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.legal-summary {
+  margin-top: 28px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-body);
+  line-height: 1.75;
+}
+
+.legal h2 {
+  margin-top: 44px;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.legal p,
+.legal li {
+  color: var(--ink-2);
+  font-size: var(--fs-body);
+  line-height: 1.8;
+}
+
+.legal p,
+.legal ul {
+  margin-top: 14px;
+}
+
+.legal ul {
+  padding-left: 1.3em;
+  list-style: disc;
+}
+
+.legal li + li {
+  margin-top: 6px;
+}
+
+.legal strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.legal a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The legal pages have no main nav, so push the language switch to the edge. */
+.site-header .brand + .header-actions {
+  margin-left: auto;
 }

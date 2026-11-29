@@ -5,11 +5,22 @@ struct KkEntry: TimelineEntry {
     let date: Date
     let snapshot: KkSnapshot?
     let hasData: Bool
+    let isPlaceholder: Bool
 
-    static let placeholder = KkEntry(
-        date: Date(),
-        snapshot: .sample,
-        hasData: true)
+    init(date: Date, snapshot: KkSnapshot?, hasData: Bool, isPlaceholder: Bool = false) {
+        self.date = date
+        self.snapshot = snapshot
+        self.hasData = hasData
+        self.isPlaceholder = isPlaceholder
+    }
+
+    static var placeholder: KkEntry {
+        KkEntry(
+            date: Date(),
+            snapshot: .sample,
+            hasData: true,
+            isPlaceholder: true)
+    }
 }
 
 struct KkContinueWidgetView: View {
@@ -17,6 +28,7 @@ struct KkContinueWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
 
+    private var lang: WidgetLanguage { WidgetLocalization.current }
     private var book: KkBook? { entry.snapshot?.continueReading }
     /// In-progress books, newest reading first. Newer snapshots list several;
     /// older ones fall back to the single continueReading book.
@@ -25,7 +37,10 @@ struct KkContinueWidgetView: View {
         return book.map { [$0] } ?? []
     }
     private var url: URL? {
-        guard let id = book?.id else { return nil }
+        guard !entry.isPlaceholder else { return nil }
+        if family == .systemMedium && books.count > 1 { return nil }
+        let displayedBook = family == .systemSmall || family == .systemMedium ? books.first : book
+        guard let id = displayedBook?.id else { return nil }
         return URL(string: "libzora://read/\(id)")
     }
 
@@ -36,9 +51,11 @@ struct KkContinueWidgetView: View {
             case .accessoryRectangular:
                 accessoryRectangular
             case .accessoryInline:
-                Label(book.map { "继续阅读《\($0.title)》" } ?? "打开 Libzora 开始阅读",
-                      systemImage: "book")
-                    .font(KkTheme.body(12))
+                Label(
+                    book.map { WidgetLocalization.continueBook($0.title, lang) }
+                        ?? WidgetLocalization.openToReadShort(lang),
+                    systemImage: "book")
+                    .kkBodyFont(12)
             default:
                 homeContent
             }
@@ -52,7 +69,9 @@ struct KkContinueWidgetView: View {
     @ViewBuilder
     private var homeContent: some View {
         if !entry.hasData {
-            KkEmptyState(title: "继续阅读", message: "打开 Libzora，开始阅读")
+            KkEmptyState(
+                title: WidgetLocalization.continueTitle(lang),
+                message: WidgetLocalization.continueEmptyMessage(lang))
         } else if !books.isEmpty {
             if family == .systemMedium {
                 medium(books)
@@ -60,19 +79,21 @@ struct KkContinueWidgetView: View {
                 small(books[0])
             }
         } else {
-            KkEmptyState(title: "书架还空着", message: "导入一本书，开始阅读")
+            KkEmptyState(
+                title: WidgetLocalization.emptyShelfTitle(lang),
+                message: WidgetLocalization.emptyShelfMessage(lang))
         }
     }
 
     private func small(_ book: KkBook) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             heading
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             HStack(alignment: .center, spacing: 10) {
-                KkCover(book: book, width: 52, height: 74)
+                KkCover(book: book, width: 56, height: 80, blankPlaceholder: entry.isPlaceholder)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(book.title)
-                        .font(KkTheme.title(14))
+                        .kkTitleFont(13)
                         .foregroundStyle(KkTheme.ink(scheme))
                         .lineLimit(3)
                         .minimumScaleFactor(0.85)
@@ -80,45 +101,57 @@ struct KkContinueWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 10)
+            Spacer(minLength: 6)
             progress(book, compact: true)
         }
-        .padding(16)
+        .padding(14)
     }
 
-    /// The medium widget lists the books that are actively being read, so a
-    /// tap anywhere on a row opens that book rather than only the last one.
+    /// The medium widget arranges up to four actively-read books horizontally so
+    /// tapping any cover opens that exact book.
     @ViewBuilder
     private func medium(_ books: [KkBook]) -> some View {
         if books.count == 1, let only = books.first {
             mediumBook(only)
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                heading
-                VStack(spacing: 5) {
-                    ForEach(Array(books.prefix(4))) { item in
-                        bookRow(item)
+            let items = Array(books.prefix(4))
+            GeometryReader { geometry in
+                let horizontalPadding: CGFloat = 16
+                let verticalPadding: CGFloat = 13
+                let spacing: CGFloat = 10
+                let availableWidth = max(120, geometry.size.width - horizontalPadding * 2)
+                let slotWidth = (availableWidth - spacing * 3) / 4
+                let availableHeight = max(80, geometry.size.height - verticalPadding * 2)
+                let maxCoverHeight = max(44, availableHeight - 32)
+                let coverHeight = min(maxCoverHeight, floor(slotWidth / 0.70))
+                let coverWidth = floor(coverHeight * 0.70)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer(minLength: 0)
+                    HStack(alignment: .top, spacing: spacing) {
+                        ForEach(items) { item in
+                            bookColumn(item, slotWidth: slotWidth, coverWidth: coverWidth,
+                                       coverHeight: coverHeight)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 7)
-                Spacer(minLength: 0)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
     }
 
     private func mediumBook(_ book: KkBook) -> some View {
         HStack(alignment: .center, spacing: 18) {
-            KkCover(book: book, width: 86, height: 124)
+            KkCover(book: book, width: 86, height: 124, blankPlaceholder: entry.isPlaceholder)
             VStack(alignment: .leading, spacing: 0) {
-                heading
                 Text(book.title)
-                    .font(KkTheme.title(20))
+                    .kkTitleFont(20)
                     .foregroundStyle(KkTheme.ink(scheme))
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
-                    .padding(.top, 8)
                 authors(book, size: 11)
                     .padding(.top, 5)
                 Spacer(minLength: 8)
@@ -130,69 +163,75 @@ struct KkContinueWidgetView: View {
     }
 
     @ViewBuilder
-    private func bookRow(_ book: KkBook) -> some View {
-        if let destination = URL(string: "libzora://read/\(book.id)") {
-            Link(destination: destination) { bookRowContent(book) }
+    private func bookColumn(_ book: KkBook, slotWidth: CGFloat, coverWidth: CGFloat,
+                            coverHeight: CGFloat) -> some View {
+        if !entry.isPlaceholder, let destination = URL(string: "libzora://read/\(book.id)") {
+            Link(destination: destination) {
+                bookColumnContent(book, slotWidth: slotWidth, coverWidth: coverWidth, coverHeight: coverHeight)
+                    .contentShape(Rectangle())
+            }
         } else {
-            bookRowContent(book)
+            bookColumnContent(book, slotWidth: slotWidth, coverWidth: coverWidth, coverHeight: coverHeight)
         }
     }
 
-    private func bookRowContent(_ book: KkBook) -> some View {
-        HStack(spacing: 9) {
-            KkCover(book: book, width: 19, height: 26)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(KkTheme.title(12))
-                    .foregroundStyle(KkTheme.ink(scheme))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                KkProgressBar(progress: book.progress, height: 2)
-            }
-            Spacer(minLength: 8)
-            Text(KkFormat.percent(book.progress))
-                .font(KkTheme.label(10, weight: .semibold))
+    private func bookColumnContent(_ book: KkBook, slotWidth: CGFloat, coverWidth: CGFloat, coverHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            KkCover(book: book, width: coverWidth, height: coverHeight, blankPlaceholder: entry.isPlaceholder)
+                .frame(maxWidth: .infinity, alignment: .center)
+            Text(book.title)
+                .kkTitleFont(10.5)
+                .foregroundStyle(KkTheme.ink(scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(WidgetLocalization.readPercent(KkFormat.percent(book.progress), lang))
+                .kkLabelFont(9, weight: .medium)
                 .foregroundStyle(KkTheme.secondaryInk(scheme))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: 26)
+        .frame(width: slotWidth, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
     private var heading: some View {
-        Text("继续阅读")
-            .font(KkTheme.label(11, weight: .medium))
+        Text(WidgetLocalization.continueTitle(lang))
+            .kkLabelFont(11, weight: .medium)
             .foregroundStyle(KkTheme.secondaryInk(scheme))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 
     @ViewBuilder
     private func authors(_ book: KkBook, size: CGFloat) -> some View {
         if !book.authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Text(book.authors)
-                .font(KkTheme.body(size))
+                .kkBodyFont(size)
                 .foregroundStyle(KkTheme.secondaryInk(scheme))
                 .lineLimit(1)
         }
     }
 
     private func progress(_ book: KkBook, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 4) {
-                Text("已读")
-                    .font(KkTheme.label(10, weight: .regular))
-                    .foregroundStyle(KkTheme.secondaryInk(scheme))
-                Text(KkFormat.percent(book.progress))
-                    .font(KkTheme.label(11, weight: .semibold))
-                    .foregroundStyle(KkTheme.ink(scheme))
-                    .monospacedDigit()
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: compact ? 10 : 11, weight: .medium))
-                    .foregroundStyle(KkTheme.secondaryInk(scheme))
-                    .accessibilityHidden(true)
-            }
-            KkProgressBar(progress: book.progress, height: 3)
+        HStack(alignment: .center, spacing: 4) {
+            Text(WidgetLocalization.readLabel(lang))
+                .kkLabelFont(10, weight: .regular)
+                .foregroundStyle(KkTheme.secondaryInk(scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(KkFormat.percent(book.progress))
+                .kkLabelFont(11, weight: .semibold)
+                .foregroundStyle(KkTheme.ink(scheme))
+                .monospacedDigit()
+            Spacer(minLength: 4)
+            Image(systemName: "arrow.right")
+                .font(.system(size: compact ? 10 : 11, weight: .medium))
+                .foregroundStyle(KkTheme.secondaryInk(scheme))
+                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
     }
@@ -200,14 +239,14 @@ struct KkContinueWidgetView: View {
     #if os(iOS)
     private var accessoryRectangular: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label("继续阅读", systemImage: "book")
-                .font(KkTheme.label(11))
-            Text(book?.title ?? "打开 Libzora，开始阅读")
-                .font(KkTheme.title(12))
+            Label(WidgetLocalization.continueShort(lang), systemImage: "book")
+                .kkLabelFont(11)
+            Text(book?.title ?? WidgetLocalization.continueEmptyMessage(lang))
+                .kkTitleFont(12)
                 .lineLimit(1)
             if let book {
-                Text("已读 \(KkFormat.percent(book.progress))")
-                    .font(KkTheme.body(10))
+                Text(WidgetLocalization.readPercent(KkFormat.percent(book.progress), lang))
+                    .kkBodyFont(10)
                     .opacity(0.72)
                     .lineLimit(1)
             }
@@ -221,13 +260,27 @@ struct KkStatsWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
 
-    private var reading: KkReading { entry.snapshot?.reading ?? .sample }
+    private var lang: WidgetLanguage { WidgetLocalization.current }
+    private var snapshot: KkSnapshot { entry.snapshot ?? KkSnapshot.sample }
+    private var reading: KkReading { snapshot.reading }
+    private var isLiveSnapshot: Bool { entry.hasData && !entry.isPlaceholder }
+    private var effectiveTodaySeconds: Int64 {
+        isLiveSnapshot ? KkFormat.effectiveTodaySeconds(reading: reading, generatedAt: snapshot.generatedAt, on: entry.date) : reading.todaySeconds
+    }
+    private var effectiveWeekSeconds: Int64 {
+        isLiveSnapshot ? KkFormat.effectiveWeekSeconds(reading: reading, generatedAt: snapshot.generatedAt, on: entry.date) : reading.weekSeconds
+    }
+    private var effectiveStreakDays: Int {
+        isLiveSnapshot ? KkFormat.effectiveStreakDays(reading: reading, generatedAt: snapshot.generatedAt, on: entry.date) : reading.streakDays
+    }
 
     var body: some View {
         Group {
             if !entry.hasData {
-                KkEmptyState(title: "阅读数据", message: "打开 Libzora，记录阅读时光",
-                             systemImage: "chart.bar")
+                KkEmptyState(
+                    title: WidgetLocalization.statsTitle(lang),
+                    message: WidgetLocalization.statsEmptyMessage(lang),
+                    systemImage: "chart.bar")
             } else if family == .systemLarge {
                 large
             } else {
@@ -240,45 +293,57 @@ struct KkStatsWidgetView: View {
     private var medium: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("阅读数据")
-                    .font(KkTheme.title(14))
+                Text(WidgetLocalization.statsTitle(lang))
+                    .kkTitleFont(14)
                     .foregroundStyle(KkTheme.ink(scheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 6)
                 streak
             }
             Spacer(minLength: 8)
-            HStack(alignment: .bottom, spacing: 20) {
+            HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     today(size: 36)
-                    Text("本周 \(KkFormat.duration(reading.weekSeconds))")
-                        .font(KkTheme.label(9, weight: .regular))
+                    Text(WidgetLocalization.weekDuration(KkFormat.duration(effectiveWeekSeconds), lang))
+                        .kkLabelFont(9.5, weight: .regular)
                         .foregroundStyle(KkTheme.secondaryInk(scheme))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.68)
                 }
-                .frame(width: 106, alignment: .leading)
-                KkWeekBars(days: reading.days, maxHeight: 46, barWidth: 12)
+                .frame(minWidth: 84, maxWidth: 108, alignment: .leading)
+                KkWeekBars(days: reading.days, referenceDate: isLiveSnapshot ? entry.date : nil, maxHeight: 48, barWidth: 10)
                     .frame(maxWidth: .infinity)
             }
             Spacer(minLength: 8)
             divider
-            HStack(spacing: 12) {
-                KkStat(value: "\(reading.booksFinished)", label: "读完", inline: true)
-                KkStat(value: "\(reading.bookmarkCount)", label: "书签", inline: true)
-                KkStat(value: "\(reading.annotationCount)", label: "划线", inline: true)
+            HStack(spacing: 4) {
+                KkStat(value: KkFormat.localizedCompactCount(reading.booksFinished, language: lang),
+                       label: WidgetLocalization.finishedLabel(lang),
+                       inline: true, alignment: .leading, valueSize: 13, labelSize: 10)
+                Spacer(minLength: 4)
+                KkStat(value: KkFormat.localizedCompactCount(reading.bookmarkCount, language: lang),
+                       label: WidgetLocalization.bookmarksLabel(lang),
+                       inline: true, alignment: .center, valueSize: 13, labelSize: 10)
+                Spacer(minLength: 4)
+                KkStat(value: KkFormat.localizedCompactCount(reading.annotationCount, language: lang),
+                       label: WidgetLocalization.notesLabel(lang),
+                       inline: true, alignment: .trailing, valueSize: 13, labelSize: 10)
             }
             .padding(.top, 9)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 15)
+        .padding(.vertical, 14)
     }
 
     private var large: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("阅读数据")
-                    .font(KkTheme.title(18))
+                Text(WidgetLocalization.statsTitle(lang))
+                    .kkTitleFont(18)
                     .foregroundStyle(KkTheme.ink(scheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 6)
                 streak
             }
@@ -287,25 +352,28 @@ struct KkStatsWidgetView: View {
                 today(size: 52)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 12) {
-                    durationStat("本周阅读", value: KkFormat.duration(reading.weekSeconds))
-                    durationStat("累计阅读", value: KkFormat.compactHours(reading.totalSeconds))
+                    durationStat(WidgetLocalization.thisWeekReading(lang), value: KkFormat.duration(effectiveWeekSeconds))
+                    durationStat(WidgetLocalization.totalTime(lang), value: KkFormat.localizedCompactHours(reading.totalSeconds, language: lang))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 18)
             VStack(alignment: .leading, spacing: 10) {
-                Text("近 7 天")
-                    .font(KkTheme.label(10, weight: .medium))
+                Text(WidgetLocalization.thisWeekDaily(lang))
+                    .kkLabelFont(10, weight: .medium)
                     .foregroundStyle(KkTheme.secondaryInk(scheme))
-                KkWeekBars(days: reading.days, maxHeight: 92, barWidth: 20)
+                KkWeekBars(days: reading.days, referenceDate: isLiveSnapshot ? entry.date : nil, maxHeight: 92, barWidth: 20)
             }
             Spacer(minLength: 14)
             divider
-            HStack(spacing: 12) {
-                KkStat(value: "\(reading.booksStarted)", label: "开始阅读")
-                KkStat(value: "\(reading.booksFinished)", label: "已读完")
-                KkStat(value: "\(reading.bookmarkCount)", label: "书签")
-                KkStat(value: "\(reading.annotationCount)", label: "划线笔记")
+            HStack(spacing: 4) {
+                KkStat(value: KkFormat.localizedCompactCount(reading.booksStarted, language: lang), label: WidgetLocalization.startedLabel(lang), alignment: .center)
+                Spacer(minLength: 4)
+                KkStat(value: KkFormat.localizedCompactCount(reading.booksFinished, language: lang), label: WidgetLocalization.finishedLabel(lang), alignment: .center)
+                Spacer(minLength: 4)
+                KkStat(value: KkFormat.localizedCompactCount(reading.bookmarkCount, language: lang), label: WidgetLocalization.bookmarksLabel(lang), alignment: .center)
+                Spacer(minLength: 4)
+                KkStat(value: KkFormat.localizedCompactCount(reading.annotationCount, language: lang), label: WidgetLocalization.notesDetailedLabel(lang), alignment: .center)
             }
             .padding(.top, 12)
         }
@@ -314,29 +382,34 @@ struct KkStatsWidgetView: View {
 
     private func today(size: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("今日阅读")
-                .font(KkTheme.label(10, weight: .regular))
+            Text(WidgetLocalization.todayLabel(lang))
+                .kkLabelFont(10, weight: .regular)
                 .foregroundStyle(KkTheme.secondaryInk(scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(max(0, reading.todaySeconds / 60))")
-                    .font(KkTheme.number(size))
+                Text("\(max(0, effectiveTodaySeconds / 60))")
+                    .kkNumberFont(size)
                     .foregroundStyle(KkTheme.ink(scheme))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                Text("分钟")
-                    .font(KkTheme.label(10, weight: .regular))
+                Text(WidgetLocalization.minuteUnit(lang))
+                    .kkLabelFont(10, weight: .regular)
                     .foregroundStyle(KkTheme.secondaryInk(scheme))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
     private var streak: some View {
-        Text("连续 \(max(0, reading.streakDays)) 天")
-            .font(KkTheme.label(10, weight: .medium))
+        Text(WidgetLocalization.streakBadge(effectiveStreakDays, lang))
+            .kkLabelFont(10, weight: .medium)
             .foregroundStyle(KkTheme.secondaryInk(scheme))
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(KkTheme.track(scheme), in: Capsule())
@@ -352,10 +425,10 @@ struct KkStatsWidgetView: View {
     private func durationStat(_ label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(KkTheme.label(10, weight: .regular))
+                .kkLabelFont(10, weight: .regular)
                 .foregroundStyle(KkTheme.secondaryInk(scheme))
             Text(value)
-                .font(KkTheme.label(14, weight: .medium))
+                .kkLabelFont(14, weight: .medium)
                 .foregroundStyle(KkTheme.ink(scheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -366,12 +439,21 @@ struct KkStatsWidgetView: View {
 
 struct KkWeekBars: View {
     let days: [KkDay]
+    var referenceDate: Date? = nil
     var maxHeight: CGFloat
     var barWidth: CGFloat
     @Environment(\.colorScheme) private var scheme
 
-    private var recent: [KkDay] { KkFormat.lastSevenDays(days) }
+    private var recent: [KkDay] { KkFormat.mondayFirstWeekDays(days, referenceDate: referenceDate ?? Date()) }
     private var peak: Int64 { KkFormat.maximumSeconds(recent) }
+    private var highlightedDate: String? {
+        guard let referenceDate else {
+            return recent.last(where: { $0.seconds > 0 })?.date ?? recent.last?.date
+        }
+        let todayIso = KkFormat.isoString(from: referenceDate)
+        if recent.contains(where: { $0.date == todayIso }) { return todayIso }
+        return nil
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -384,22 +466,24 @@ struct KkWeekBars: View {
             }
             .frame(height: maxHeight)
             .accessibilityHidden(true)
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(recent) { day in
-                    VStack(spacing: 7) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(KkTheme.bar(scheme, emphasized: day.date == recent.last?.date))
-                            .frame(width: barWidth, height: barHeight(day))
-                            .frame(height: maxHeight, alignment: .bottom)
-                        Text(KkFormat.weekday(day.date))
-                            .font(KkTheme.label(9, weight: day.date == recent.last?.date ? .semibold : .regular))
-                            .foregroundStyle(day.date == recent.last?.date
-                                             ? KkTheme.ink(scheme) : KkTheme.faintInk(scheme))
-                            .lineLimit(1)
+            if !recent.isEmpty {
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(recent) { day in
+                        VStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(KkTheme.bar(scheme, emphasized: day.date == highlightedDate))
+                                .frame(width: barWidth, height: barHeight(day))
+                                .frame(height: maxHeight, alignment: .bottom)
+                            Text(KkFormat.weekday(day.date))
+                                .kkLabelFont(9, weight: day.date == highlightedDate ? .semibold : .regular)
+                                .foregroundStyle(day.date == highlightedDate
+                                                 ? KkTheme.ink(scheme) : KkTheme.faintInk(scheme))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(KkFormat.weekday(day.date))，\(day.seconds > 0 ? KkFormat.duration(day.seconds) : WidgetLocalization.zeroMinutes())")
                     }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(KkFormat.weekday(day.date))，\(day.seconds > 0 ? KkFormat.duration(day.seconds) : "0 分钟")")
                 }
             }
         }
@@ -431,10 +515,10 @@ struct KkEmptyState: View {
                 .padding(.bottom, 3)
                 .accessibilityHidden(true)
             Text(title)
-                .font(KkTheme.title(14))
+                .kkTitleFont(14)
                 .foregroundStyle(KkTheme.ink(scheme))
             Text(message)
-                .font(KkTheme.body(11))
+                .kkBodyFont(11)
                 .foregroundStyle(KkTheme.secondaryInk(scheme))
                 .lineLimit(2)
         }
@@ -445,7 +529,7 @@ struct KkEmptyState: View {
 }
 
 private extension KkReading {
-    static let sample = KkSnapshot.sample.reading
+    static var sample: KkReading { KkSnapshot.sample.reading }
 }
 
 extension View {
@@ -464,12 +548,13 @@ extension View {
 
     @ViewBuilder
     func lzWidgetBackground() -> some View {
+        let clamped = self.dynamicTypeSize(.small ... .large)
         if #available(iOS 17.0, macOS 14.0, *) {
-            self.containerBackground(for: .widget) {
+            clamped.containerBackground(for: .widget) {
                 KkBackdrop()
             }
         } else {
-            self.background(KkBackdrop())
+            clamped.background(KkBackdrop())
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using SkiaSharp;
 
 namespace Libzora.Layout;
@@ -21,6 +20,8 @@ internal sealed record LayoutCell
     /// </summary>
     public float[]? GlyphInkShiftX { get; init; }
     public required float Advance { get; init; }
+    /// <summary>Publisher tracking after a horizontal cell, omitted at a line's end.</summary>
+    public float TrailingLetterSpacing { get; init; }
     public float Ascent { get; init; }
     public float Descent { get; init; }
     public required string FontPath { get; init; }
@@ -41,7 +42,12 @@ internal sealed record LayoutCell
     public LayoutCell? RubyAnnotation { get; init; }
     /// <summary>Measured base width before reserving room for its annotation.</summary>
     public float RubyBaseAdvance { get; init; }
-    public bool JustifyAsUnit => FootnoteMarker || RubyAnnotation is not null;
+    public float RubyLeadingPadding { get; init; }
+    public bool ContinuesRubyBase { get; init; }
+    public bool IsNonBreakingSpace => Text is "\u00A0" or "\u202F";
+    /// <summary>Latin letters are shaped as a word, never spread apart to justify a mixed line.</summary>
+    public bool IsLatinWord { get; init; }
+    public bool JustifyAsUnit => FootnoteMarker || RubyAnnotation is not null || ContinuesRubyBase || IsLatinWord;
     /// <summary>Resolved raster for an inline image; null for text cells.</summary>
     public string? ImagePath { get; init; }
     /// <summary>Physical width of the unrotated inline image.</summary>
@@ -51,6 +57,8 @@ internal sealed record LayoutCell
     /// <summary>Vertical mode: paint the inline image as a sideways object.</summary>
     public bool ImageSideways { get; init; }
     public bool IsSpace { get; init; }
+    /// <summary>English word split across a line; the trailing hyphen is display-only.</summary>
+    public bool SyntheticHyphen { get; init; }
     public bool IsLineBreak { get; init; }
     /// <summary>Vertical mode: shaped horizontally, painted rotated 90° clockwise.</summary>
     public bool Sideways { get; init; }
@@ -71,6 +79,8 @@ internal sealed record LayoutCell
     public char? Character { get; init; }
     /// <summary>Superscript cells (footnote markers, sup) shift toward the line start edge.</summary>
     public bool Superscript => Style.Superscript;
+    /// <summary>Subscript cells are scaled down and shifted below the baseline.</summary>
+    public bool Subscript => Style.Subscript;
 }
 
 /// <summary>Shared context for the two composers.</summary>
@@ -92,6 +102,19 @@ internal sealed class ComposerContext
 
     public float LetterSpacing => Options.LetterSpacingEm * Options.BaseFontSize;
     public float RubyGap => Math.Max(1f, Options.BaseFontSize * 0.06f);
+
+    public static bool IsHeadingNavigationTarget(ContentBlock block, IReadOnlySet<string>? navigationFragments)
+    {
+        if (navigationFragments is not null)
+        {
+            return (!string.IsNullOrWhiteSpace(block.ElementId) && navigationFragments.Contains(block.ElementId))
+                || block.FragmentIds.Any(id =>
+                    !block.FootnoteReferenceFragmentIds.Contains(id) && navigationFragments.Contains(id));
+        }
+
+        return !string.IsNullOrWhiteSpace(block.ElementId)
+            || block.FragmentIds.Any(id => !block.FootnoteReferenceFragmentIds.Contains(id));
+    }
 }
 
 /// <summary>
@@ -104,6 +127,13 @@ internal sealed class PageBuilder
     private readonly List<LayoutPage> _pages = new();
     private LayoutPage _current;
     private bool _used;
+
+    /// <summary>
+    /// Stops composition once the just-closed page reaches this character
+    /// offset. The reader uses it to paint the first screen of a very large
+    /// chapter without waiting for the whole chapter.
+    /// </summary>
+    public int? StopAfterTextOffset { get; init; }
 
     public PageBuilder(TypesetLayoutOptions options)
     {
@@ -122,19 +152,22 @@ internal sealed class PageBuilder
 
     public Dictionary<string, int> Fragments { get; } = new(StringComparer.Ordinal);
 
-    public void RecordFragment(string? elementId)
+    public Dictionary<string, float> FragmentTops { get; } = new(StringComparer.Ordinal);
+
+    public void RecordFragment(string? elementId, float? top = null)
     {
         if (!string.IsNullOrEmpty(elementId) && !Fragments.ContainsKey(elementId))
         {
             Fragments[elementId] = _current.Index;
+            if (top is { } y) FragmentTops[elementId] = y;
         }
     }
 
-    public void RecordFragments(IEnumerable<string> fragmentIds)
+    public void RecordFragments(IEnumerable<string> fragmentIds, float? top = null)
     {
         foreach (var fragmentId in fragmentIds)
         {
-            RecordFragment(fragmentId);
+            RecordFragment(fragmentId, top);
         }
     }
 
@@ -149,8 +182,13 @@ internal sealed class PageBuilder
     public void Next()
     {
         _pages.Add(_current);
+        var truncated = StopAfterTextOffset is { } stop && _current.TextEndOffset >= stop;
         _current = MakePage();
         _used = false;
+        if (truncated)
+        {
+            throw new CompositionTruncatedException();
+        }
     }
 
     public void Finish(bool endOfChapter)
@@ -159,6 +197,14 @@ internal sealed class PageBuilder
         {
             _pages.Add(_current);
             _used = false;
+        }
+
+        // Trailing empty spacer paragraphs (<p><br/></p>) at the end of a chapter can
+        // spill onto an extra page with no visible glyphs or artwork; drop trailing
+        // blank pages when earlier pages already carry content.
+        while (_pages.Count > 1 && IsVisuallyBlank(_pages[^1]))
+        {
+            _pages.RemoveAt(_pages.Count - 1);
         }
 
         if (_pages.Count > 0)
@@ -212,6 +258,12 @@ internal sealed class PageBuilder
         _current.Decorations.Add(rect);
         _used = true;
     }
+
+    private static bool IsVisuallyBlank(LayoutPage page) =>
+        page.Images.Count == 0
+        && page.Tables.Count == 0
+        && page.Decorations.Count == 0
+        && !page.Runs.Any(run => run.Glyphs.Length > 0);
 
     public void AddDebugBox(TypesetDebugBox box) => _current.DebugBoxes.Add(box);
 
@@ -295,665 +347,11 @@ internal sealed class PageBuilder
     };
 }
 
-/// <summary>
-/// Shapes inline items into layout cells. Font fallback: when the main font
-/// produces a .notdef glyph for a unit, the unit is reshaped with the first
-/// registered fallback that covers it.
-/// </summary>
-internal sealed class CellFactory
+/// <summary>Internal control-flow signal for an intentional partial layout.</summary>
+internal sealed class CompositionTruncatedException : Exception
 {
-    private readonly ComposerContext _context;
-    private readonly Dictionary<(string FontPath, float Size), (float Ascent, float Descent)> _metricsCache = new();
-    // A compose has fixed fonts and spacing. Reuse immutable glyph arrays for
-    // repeated characters/words, while assigning source offsets per occurrence.
-    private readonly Dictionary<(string Text, float Size), LayoutCell> _cellCache = new();
-
-    public CellFactory(ComposerContext context)
+    public CompositionTruncatedException()
+        : base("Composition stopped after the requested text offset.")
     {
-        _context = context;
     }
-
-    public float BodyLineHeight => _context.Options.BodyLineHeight;
-
-    /// <summary>Shapes one already-extracted unit string as an unbreakable cell.</summary>
-    public LayoutCell ShapeCell(
-        string unitText,
-        int globalTextStart,
-        TypesetInlineStyle style,
-        string? linkHref,
-        string? footnoteHref,
-        bool vertical,
-        string? footnoteText = null,
-        bool footnoteMarker = false,
-        float? fontSizeOverride = null)
-    {
-        _context.CancellationToken.ThrowIfCancellationRequested();
-        // Vertical text lives on a fixed 1-em column grid; a publisher font
-        // size would spill into neighbouring columns, so it only scales
-        // horizontal runs.
-        // `default(TypesetInlineStyle)` predates this field and has zero here;
-        // treat non-positive values as the normal size.
-        var styleScale = style.FontSizeFactor > 0f ? style.FontSizeFactor : 1f;
-        var fontSize = fontSizeOverride
-            ?? _context.Options.BaseFontSize
-                * (vertical ? 1f : Math.Clamp(styleScale, 0.5f, 3f));
-        if (fontSizeOverride is null && style.Superscript)
-        {
-            // Footnote references use a compact marker size. Other <sup>
-            // content keeps the slightly larger superscript scale so ordinary
-            // mathematical/text superscripts do not change unexpectedly.
-            fontSize *= footnoteMarker ? 0.70f : 0.75f;
-        }
-
-        var cacheable = unitText.Length <= 64;
-        var key = (unitText, fontSize);
-        if (cacheable && _cellCache.TryGetValue(key, out var cached))
-            return cached with
-            {
-                TextStart = globalTextStart, Style = style, LinkHref = linkHref,
-                FootnoteHref = footnoteHref, FootnoteText = footnoteText, FootnoteMarker = footnoteMarker
-            };
-
-        // HTML collapses ordinary line breaks and runs of whitespace. Keep
-        // the original UTF-16 length for offset mapping, but shape whitespace
-        // as one regular space so a newline never turns into a .notdef box.
-        var shapeText = unitText.All(TypesetText.IsSpace) ? " " : unitText;
-        _ = _context.Shaper.TryShapeWithFallback(
-            shapeText,
-            fontSize,
-            vertical: false,
-            out var fontPath,
-            out var shaped);
-
-        var (ascent, descent) = GetMetrics(fontPath, fontSize);
-        var letterSpacing = _context.LetterSpacing * (fontSize / _context.Options.BaseFontSize);
-
-        var glyphCount = shaped.GlyphIds.Length;
-        var glyphX = new float[glyphCount];
-        var glyphY = new float[glyphCount];
-        float pen = 0f;
-        for (var i = 0; i < glyphCount; i++)
-        {
-            glyphX[i] = pen + shaped.OffsetsX[i];
-            glyphY[i] = shaped.OffsetsY[i];
-            pen += shaped.Advances[i] + letterSpacing;
-        }
-
-        // The trailing letter spacing hangs past the last glyph; exclude it so
-        // line fitting matches the visible ink.
-        var advance = glyphCount > 0 ? pen - letterSpacing : 0f;
-
-        // Most CJK faces (including the bundled Song face) ship no `palt` or
-        // `halt`, so full-width punctuation keeps its empty half-cell. Squeeze
-        // closing marks by their trailing blank and opening marks by their
-        // leading blank, the same half-width result those features produce.
-        // Vertical cells keep their full pitch: the empty half is part of the
-        // column rhythm there.
-        float[]? glyphInkShiftX = null;
-        if (!vertical
-            && fontSizeOverride is null
-            && glyphCount == 1
-            && Math.Abs(advance - fontSize) <= fontSize * 0.03f)
-        {
-            var squeeze = fontSize * 0.5f;
-            if (TypesetText.IsCompressibleClosingPunctuation(unitText))
-            {
-                advance -= squeeze;
-            }
-            else if (TypesetText.IsCompressibleOpeningPunctuation(unitText))
-            {
-                glyphInkShiftX = new float[glyphCount];
-                for (var glyphIndex = 0; glyphIndex < glyphX.Length; glyphIndex++)
-                {
-                    glyphX[glyphIndex] -= squeeze;
-                    glyphInkShiftX[glyphIndex] = squeeze;
-                }
-
-                advance -= squeeze;
-            }
-        }
-
-        var result = new LayoutCell
-        {
-            Glyphs = shaped.GlyphIds,
-            GlyphX = glyphX,
-            GlyphY = glyphY,
-            Advance = advance,
-            Ascent = ascent,
-            Descent = descent,
-            FontPath = fontPath,
-            FontSize = fontSize,
-            TextStart = globalTextStart,
-            TextLength = unitText.Length,
-            Text = unitText,
-            Clusters = shaped.Clusters,
-            GlyphInkShiftX = glyphInkShiftX,
-            Style = style,
-            LinkHref = linkHref,
-            FootnoteHref = footnoteHref,
-            FootnoteText = footnoteText,
-            FootnoteMarker = footnoteMarker,
-            Character = unitText.Length == 1 && !TypesetText.IsSpace(unitText[0]) ? unitText[0] : null,
-        };
-        if (cacheable && _cellCache.Count < 4096) _cellCache.TryAdd(key, result);
-        return result;
-    }
-
-    /// <summary>
-    /// Shapes one breakable horizontal text unit into one or more cells. When
-    /// no single face covers every character, the unit is split at grapheme
-    /// boundaries so each element can use the face that covers it. Without
-    /// this, a Latin word containing an emoji or a rare symbol would fall back
-    /// as a whole and render the entire word as .notdef boxes.
-    /// </summary>
-    public List<LayoutCell> ShapeTextUnit(
-        string unitText,
-        int globalTextStart,
-        TypesetInlineStyle style,
-        string? linkHref,
-        string? footnoteHref)
-    {
-        var whole = ShapeCell(
-            unitText, globalTextStart, style, linkHref, footnoteHref, vertical: false);
-        if (!whole.Glyphs.Contains((ushort)0))
-        {
-            return [whole];
-        }
-
-        var starts = StringInfo.ParseCombiningCharacters(unitText);
-        if (starts.Length <= 1)
-        {
-            return [whole];
-        }
-
-        var cells = new List<LayoutCell>(starts.Length);
-        for (var index = 0; index < starts.Length; index++)
-        {
-            _context.CancellationToken.ThrowIfCancellationRequested();
-            var offset = starts[index];
-            var length = (index + 1 < starts.Length ? starts[index + 1] : unitText.Length) - offset;
-            cells.Add(ShapeCell(
-                unitText.Substring(offset, length),
-                globalTextStart + offset,
-                style,
-                linkHref,
-                footnoteHref,
-                vertical: false));
-        }
-
-        return cells;
-    }
-
-    private LayoutCell ShapeRubyCell(LayoutCell baseCell)
-    {
-        var rubyText = baseCell.RubyText;
-        if (string.IsNullOrWhiteSpace(rubyText))
-        {
-            throw new ArgumentException("The base cell does not contain ruby text.", nameof(baseCell));
-        }
-
-        var style = baseCell.Style with
-        {
-            Bold = false,
-            Italic = false,
-            Underline = false,
-            Strikeout = false,
-            Superscript = false,
-            NoWrap = true,
-        };
-        // Keep equal-size bases' annotations at the same readable font size.
-        // Longer syllables need more layout space, not a smaller font.
-        var fontSize = Math.Clamp(baseCell.FontSize * 0.60f, 8f, 14f);
-        var annotation = ShapeCell(
-            rubyText,
-            globalTextStart: -1,
-            style,
-            linkHref: null,
-            footnoteHref: null,
-            vertical: false,
-            fontSizeOverride: fontSize);
-
-        // Font-wide ascent/descent do not always contain hinted accents or
-        // combining marks. Reserve the actual positioned glyph ink as well,
-        // using the same Skia font settings as the painter on each platform.
-        using var font = new SKFont(_context.Fonts.GetTypeface(annotation.FontPath), fontSize);
-        _ = font.GetGlyphWidths(annotation.Glyphs.AsSpan(), out var bounds, null);
-        var left = 0f;
-        var right = annotation.Advance;
-        var ascent = annotation.Ascent;
-        var descent = annotation.Descent;
-        for (var index = 0; index < bounds.Length; index++)
-        {
-            if (bounds[index].IsEmpty) continue;
-            left = Math.Min(left, annotation.GlyphX[index] + bounds[index].Left);
-            right = Math.Max(right, annotation.GlyphX[index] + bounds[index].Right);
-            ascent = Math.Max(ascent, -annotation.GlyphY[index] - bounds[index].Top);
-            descent = Math.Max(descent, annotation.GlyphY[index] + bounds[index].Bottom);
-        }
-
-        return annotation with
-        {
-            GlyphX = annotation.GlyphX.Select(x => x - left).ToArray(),
-            Advance = right - left,
-            Ascent = ascent,
-            Descent = descent,
-        };
-    }
-
-    /// <summary>
-    /// Builds the cell sequence for one inline item, honoring the vertical
-    /// inline-run policy (single digits upright, two digits combined, Latin
-    /// runs sideways) and splitting horizontal text into per-unit cells.
-    /// </summary>
-    public List<LayoutCell> BuildCells(
-        InlineItem item,
-        bool vertical,
-        float maxWordWidth = float.MaxValue)
-    {
-        var cells = new List<LayoutCell>();
-
-        if (item.Kind == InlineKind.LineBreak)
-        {
-            cells.Add(new LayoutCell
-            {
-                Glyphs = Array.Empty<ushort>(),
-                GlyphX = Array.Empty<float>(),
-                GlyphY = Array.Empty<float>(),
-                Advance = 0f,
-                FontPath = _context.MainFont,
-                FontSize = _context.Options.BaseFontSize,
-                TextStart = item.TextStart,
-                TextLength = 0,
-                Style = item.Style,
-                LinkHref = item.LinkHref,
-                FootnoteHref = item.FootnoteHref,
-                IsLineBreak = true,
-            });
-            return cells;
-        }
-
-        if (item.Kind == InlineKind.Image)
-        {
-            if (item.ImagePath is null || !File.Exists(item.ImagePath))
-            {
-                return cells;
-            }
-
-            using var codec = SKCodec.Create(item.ImagePath);
-            var info = codec?.Info;
-            if (info is null || info.Value.Width <= 0 || info.Value.Height <= 0)
-            {
-                return cells;
-            }
-
-            // Inline formula/glyph images specify a font-relative height.
-            // Preserve that metric instead of treating source pixels as a
-            // block image size. A conservative cap keeps malformed/oversized
-            // assets from escaping the content box in either mode.
-            var hasWidthConstraint = item.ImageWidthFactor is > 0f;
-            var requestedHeight = _context.Options.BaseFontSize
-                * Math.Clamp(item.ImageHeightEm ?? 1.5f, 0.5f, 8f);
-            var scale = hasWidthConstraint
-                ? Math.Min(
-                    _context.Options.ContentWidth * Math.Clamp(item.ImageWidthFactor!.Value, 0.01f, 1f),
-                    item.DecorativeQuote ? _context.Options.BaseFontSize * 5f : float.MaxValue)
-                    / info.Value.Width
-                : requestedHeight / info.Value.Height;
-            var maxWidth = vertical
-                ? _context.Options.ContentHeight
-                : _context.Options.ContentWidth;
-            scale = Math.Min(scale, maxWidth / info.Value.Width);
-            if (!hasWidthConstraint)
-            {
-                scale = Math.Min(scale, 1f);
-            }
-            if (vertical)
-            {
-                // A vertical inline image is rotated like an existing sideways
-                // Latin run. Its unrotated height becomes the cross-column
-                // width, so keep it comfortably within one vertical column.
-                scale = Math.Min(
-                    scale,
-                    (_context.Options.BodyLineHeight * 0.90f) / info.Value.Height);
-            }
-
-            var width = Math.Max(1f, info.Value.Width * scale);
-            var height = Math.Max(1f, info.Value.Height * scale);
-            cells.Add(new LayoutCell
-            {
-                Glyphs = Array.Empty<ushort>(),
-                GlyphX = Array.Empty<float>(),
-                GlyphY = Array.Empty<float>(),
-                Advance = width,
-                Ascent = height * 0.84f,
-                Descent = height * 0.16f,
-                FontPath = _context.MainFont,
-                FontSize = _context.Options.BaseFontSize,
-                TextStart = item.TextStart,
-                TextLength = 0,
-                Style = item.Style,
-                LinkHref = item.LinkHref,
-                FootnoteHref = item.FootnoteHref,
-                FootnoteText = item.FootnoteText,
-                ImagePath = item.ImagePath,
-                ImageWidth = width,
-                ImageHeight = height,
-                ImageSideways = vertical,
-            });
-            return cells;
-        }
-
-        if (item.Kind == InlineKind.FootnoteMarker || item.FootnoteHref is not null)
-        {
-            var marker = item.Text.Length > 0 ? item.Text : "注";
-            var markerStyle = item.Style with
-            {
-                Superscript = true,
-                NoWrap = true,
-            };
-            var cell = ShapeCell(
-                marker,
-                item.TextStart,
-                markerStyle,
-                item.LinkHref,
-                item.FootnoteHref,
-                vertical,
-                item.FootnoteText,
-                footnoteMarker: true);
-            cells.Add(cell with
-            {
-                FootnoteMarker = true,
-                // In vertical writing a reference such as "[3]" is a
-                // tate-chu-yoko unit: one compact horizontal marker centered
-                // in one vertical cell, rather than three separate rows.
-                Combined = vertical,
-            });
-            return cells;
-        }
-
-        var isRuby = item.Kind == InlineKind.Ruby;
-        if (item.Kind is not (InlineKind.Text or InlineKind.Ruby)
-            || item.Text.Length == 0
-            || item.Ghost)
-        {
-            return cells;
-        }
-
-        if (vertical)
-        {
-            AppendVerticalCells(cells, item);
-        }
-        else
-        {
-            var units = TypesetText.Itemize(item.Text, 0, item.Text.Length);
-            foreach (var unit in units)
-            {
-                _context.CancellationToken.ThrowIfCancellationRequested();
-                if (unit.Kind == TextUnitKind.Space && cells.Count > 0 && cells[^1].IsSpace)
-                {
-                    continue; // collapse consecutive whitespace
-                }
-
-                var unitText = item.Text.Substring(unit.Start, unit.Length);
-                var produced = ShapeTextUnit(
-                    unitText,
-                    item.TextStart + unit.Start,
-                    item.Style,
-                    item.LinkHref,
-                    item.FootnoteHref);
-                var wordLimit = Math.Min(_context.Options.ContentWidth, maxWordWidth);
-                if (unit.Kind == TextUnitKind.LatinWord
-                    && unitText.Length > 1
-                    && produced.Count == 1
-                    && produced[0].Advance > wordLimit + 0.01f)
-                {
-                    // A URL or an unspaced Latin token can be wider than the
-                    // entire content box. Keep ordinary words atomic, but split
-                    // this exceptional case into source-preserving glyph units so
-                    // one cell can never force a line past the right edge.
-                    for (var offset = 0; offset < unitText.Length;)
-                    {
-                        var length = char.IsHighSurrogate(unitText[offset])
-                            && offset + 1 < unitText.Length
-                            && char.IsLowSurrogate(unitText[offset + 1])
-                            ? 2
-                            : 1;
-                        cells.Add(ShapeCell(
-                            unitText.Substring(offset, length),
-                            item.TextStart + unit.Start + offset,
-                            item.Style,
-                            item.LinkHref,
-                            item.FootnoteHref,
-                            vertical: false));
-                        offset += length;
-                    }
-                }
-                else
-                {
-                    foreach (var cell in produced)
-                    {
-                        cells.Add(cell with { IsSpace = unit.Kind == TextUnitKind.Space });
-                    }
-                }
-            }
-        }
-
-        if (isRuby && cells.Count > 0 && !string.IsNullOrWhiteSpace(item.RubyText))
-        {
-            var baseCell = cells[0] with { RubyText = item.RubyText };
-            var annotation = ShapeRubyCell(baseCell);
-            cells[0] = baseCell with
-            {
-                RubyAnnotation = annotation,
-                RubyBaseAdvance = baseCell.Advance,
-                // Line fitting must see the full annotation width before it
-                // wraps or justifies the text. Vertical flow reserves height.
-                Advance = vertical
-                    ? baseCell.Advance
-                    : Math.Max(baseCell.Advance, annotation.Advance + 2f * _context.RubyGap),
-            };
-        }
-
-        return cells;
-    }
-
-    /// <summary>
-    /// Collapses whitespace that was split into separate XHTML text nodes by
-    /// inline markup. The retained cell keeps the first source range, while
-    /// later collapsed ranges remain in BodyText for offset compatibility.
-    /// </summary>
-    public static void CollapseWhitespace(List<LayoutCell> cells)
-    {
-        var previousWasSpace = false;
-        var write = 0;
-        for (var read = 0; read < cells.Count; read++)
-        {
-            var cell = cells[read];
-            if (cell.IsSpace && !cell.IsLineBreak && previousWasSpace) continue;
-            previousWasSpace = cell.IsSpace && !cell.IsLineBreak;
-            cells[write++] = cell;
-        }
-        if (write < cells.Count) cells.RemoveRange(write, cells.Count - write);
-    }
-
-    private void AppendVerticalCells(List<LayoutCell> cells, InlineItem item)
-    {
-        var units = VerticalTextUnits.Tokenize(
-            item.Text,
-            item.Style.VerticalTextCombineLimit ?? 2,
-            item.Style.VerticalTextOrientation ?? TypesetVerticalOrientation.Mixed);
-        var previousWasSpace = cells.Count > 0 && cells[^1].IsSpace;
-        var previousWasLineBreak = cells.Count > 0 && cells[^1].IsLineBreak;
-        foreach (var unit in units)
-        {
-            _context.CancellationToken.ThrowIfCancellationRequested();
-            if (unit.IsLineBreak)
-            {
-                cells.Add(new LayoutCell
-                {
-                    Glyphs = Array.Empty<ushort>(),
-                    GlyphX = Array.Empty<float>(),
-                    GlyphY = Array.Empty<float>(),
-                    Advance = 0f,
-                    FontPath = _context.MainFont,
-                    FontSize = _context.Options.BaseFontSize,
-                    TextStart = item.TextStart + unit.Offset,
-                    TextLength = 0,
-                    Style = item.Style,
-                    LinkHref = item.LinkHref,
-                    FootnoteHref = item.FootnoteHref,
-                    FootnoteText = item.FootnoteText,
-                    IsLineBreak = true,
-                });
-                previousWasSpace = false;
-                previousWasLineBreak = true;
-                continue;
-            }
-
-            var unitText = item.Text.Substring(unit.Offset, unit.Length);
-            var isSpace = unitText.All(TypesetText.IsSpace);
-            if (isSpace)
-            {
-                // XHTML source formatting is normally collapsed whitespace.
-                // Do not let indentation/newlines become visible empty cells
-                // at the start of a paragraph or after an explicit break.
-                if (previousWasSpace || previousWasLineBreak)
-                {
-                    previousWasSpace = true;
-                    continue;
-                }
-            }
-
-            var cell = ShapeCell(
-                unitText,
-                item.TextStart + unit.Offset,
-                item.Style,
-                item.LinkHref,
-                item.FootnoteHref,
-                vertical: true,
-                footnoteText: item.FootnoteText);
-            cell = cell with
-            {
-                IsSpace = isSpace,
-                Sideways = unit.IsSidewaysRun,
-                Combined = unit.IsCombined,
-            };
-            if (cell.Sideways && cell.Advance > _context.Options.ContentHeight + 0.01f)
-            {
-                // A publication can contain an unspaced URL, identifier or
-                // formula longer than one vertical column. Split only at text
-                // element boundaries, retaining the original source offsets;
-                // a long run must never be clipped or make pagination stall.
-                cells.AddRange(SplitOversizedSidewaysCell(item, unitText, unit, cell));
-            }
-            else
-            {
-                cells.Add(cell);
-            }
-            previousWasSpace = isSpace;
-            previousWasLineBreak = false;
-        }
-    }
-
-    private List<LayoutCell> SplitOversizedSidewaysCell(
-        InlineItem item,
-        string unitText,
-        VerticalTextUnits.Unit unit,
-        LayoutCell original)
-    {
-        var result = new List<LayoutCell>();
-        var starts = StringInfo.ParseCombiningCharacters(unitText);
-        if (starts.Length == 0)
-        {
-            return [original];
-        }
-
-        var chunkStart = 0;
-        for (var elementIndex = 0; elementIndex < starts.Length; elementIndex++)
-        {
-            var elementStart = starts[elementIndex];
-            var elementEnd = elementIndex + 1 < starts.Length
-                ? starts[elementIndex + 1]
-                : unitText.Length;
-            var candidateText = unitText[chunkStart..elementEnd];
-            var candidate = ShapeCell(
-                candidateText,
-                item.TextStart + unit.Offset + chunkStart,
-                item.Style,
-                item.LinkHref,
-                item.FootnoteHref,
-                vertical: true,
-                footnoteText: item.FootnoteText) with
-            {
-                Sideways = true,
-            };
-
-            if (candidate.Advance > _context.Options.ContentHeight + 0.01f
-                && elementStart > chunkStart)
-            {
-                result.Add(ShapeCell(
-                    unitText[chunkStart..elementStart],
-                    item.TextStart + unit.Offset + chunkStart,
-                    item.Style,
-                    item.LinkHref,
-                    item.FootnoteHref,
-                    vertical: true,
-                    footnoteText: item.FootnoteText) with
-                {
-                    Sideways = true,
-                });
-                chunkStart = elementStart;
-                candidate = ShapeCell(
-                    unitText[chunkStart..elementEnd],
-                    item.TextStart + unit.Offset + chunkStart,
-                    item.Style,
-                    item.LinkHref,
-                    item.FootnoteHref,
-                    vertical: true,
-                    footnoteText: item.FootnoteText) with
-                {
-                    Sideways = true,
-                };
-            }
-
-            if (elementEnd == unitText.Length)
-            {
-                result.Add(candidate);
-                chunkStart = elementEnd;
-            }
-        }
-
-        if (result.Count == 0 || chunkStart < unitText.Length)
-        {
-            result.Add(ShapeCell(
-                unitText[chunkStart..],
-                item.TextStart + unit.Offset + chunkStart,
-                item.Style,
-                item.LinkHref,
-                item.FootnoteHref,
-                vertical: true,
-                footnoteText: item.FootnoteText) with
-            {
-                Sideways = true,
-            });
-        }
-
-        return result;
-    }
-
-    private (float Ascent, float Descent) GetMetrics(string fontPath, float fontSize)
-    {
-        var key = (fontPath, fontSize);
-        if (_metricsCache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        using var font = new SKFont(_context.Fonts.GetTypeface(fontPath), fontSize);
-        var metrics = font.Metrics;
-        var value = (-metrics.Ascent, metrics.Descent);
-        _metricsCache[key] = value;
-        return value;
-    }
-
 }

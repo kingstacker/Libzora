@@ -27,12 +27,13 @@ internal sealed partial class IOSNativeFrontend
     private static readonly NativeRequest Callback = OnRequest;
     private static IOSNativeFrontend? _current;
     private static Uri? _pendingUrl;
+    private static readonly List<string> PendingIncomingFiles = [];
     private readonly MobileShell _shell;
     private readonly WidgetSnapshotCoordinator _widgetSnapshots;
     private readonly AvaloniaView _readerSurface;
     private readonly UIWindow _window;
     private readonly Dictionary<long, CancellationTokenSource> _requests = [];
-    private readonly Dictionary<long, TaskCompletionSource<bool>> _prompts = [];
+    private readonly Dictionary<long, TaskCompletionSource<string>> _prompts = [];
     private readonly List<NSObject> _observers = [];
     private readonly SemaphoreSlim _readerGate = new(1, 1);
     private readonly AsyncLocal<CancellationToken> _requestToken = new();
@@ -41,6 +42,9 @@ internal sealed partial class IOSNativeFrontend
     private ReaderPage? _reader;
     private string? _readerSessionId;
     private CancellationTokenSource? _readerCancellation;
+    private Thickness _nativeSurfaceInsets;
+    private bool _readerSurfaceRenderingPaused;
+    private readonly IOSNowPlayingController _nowPlaying;
 
     internal static bool IsAttached => _current is not null;
 
@@ -50,10 +54,19 @@ internal sealed partial class IOSNativeFrontend
         _readerSurface = readerSurface;
         _readerController = readerController;
         _window = window;
+        _nowPlaying = new IOSNowPlayingController(() => _reader);
+        // Notification callbacks may run as soon as they are registered.
+        // Their snapshot coordinator must already be fully initialized.
+        _widgetSnapshots = new WidgetSnapshotCoordinator(
+            publish: PublishWidgetSnapshotAsync,
+            published: ReloadWidgets);
+        InitializeReaderCacheWarmup();
         shell.NativeToast = message => Publish(Data(("type", "toast"), ("message", message)));
         shell.NativeConfirmation = ConfirmAsync;
         shell.NativeRestartRequired = () => Publish(Data(("type", "restart")));
         shell.NativeLibraryChanged = () => Publish(Data(("type", "libraryChanged")));
+        shell.Preferences.Changed += (_, _) =>
+            Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         shell.Modules.Accounts.Service.DeviceInvalidated += (_, _) => Publish(Data(("type", "accountInvalidated")));
         shell.DeveloperModeChanged += (_, _) => Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         UiText.LanguageChanged += (_, _) =>
@@ -63,12 +76,18 @@ internal sealed partial class IOSNativeFrontend
         };
         _observers.Add(UIApplication.Notifications.ObserveDidBecomeActive((_, _) =>
         {
+            _readerCacheForeground = true;
+            UpdateReaderCacheWarmupState();
             shell.UiLanguage?.Refresh();
+            ResumeReaderSurfaceRendering(_reader);
             _reader?.Resume();
             _ = shell.CheckDevicesIfDueAsync();
         }));
         _observers.Add(UIApplication.Notifications.ObserveWillResignActive((_, _) =>
         {
+            _readerCacheForeground = false;
+            UpdateReaderCacheWarmupState();
+            PauseReaderSurfaceRendering(_reader);
             if (_reader is not { } reader)
             {
                 _widgetSnapshots.Schedule();
@@ -77,10 +96,11 @@ internal sealed partial class IOSNativeFrontend
             if (shell.Services.BackgroundWork is { } background) background.Run(() => PauseReaderAndPublishWidgetsAsync(reader));
             else _ = PauseReaderAndPublishWidgetsAsync(reader);
         }));
+        _observers.Add(UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
+        {
+            PauseReaderSurfaceRendering(_reader);
+        }));
 
-        _widgetSnapshots = new WidgetSnapshotCoordinator(
-            publish: PublishWidgetSnapshotAsync,
-            published: ReloadWidgets);
         shell.Modules.Library.Books.DataChanged += (_, _) => _widgetSnapshots.Schedule();
         shell.Modules.Reader.Data.DataChanged += (_, _) => _widgetSnapshots.Schedule();
         // The shelf is usually initialized after this constructor returns, so
@@ -101,15 +121,21 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
-    private Task PublishWidgetSnapshotAsync(CancellationToken cancellationToken) =>
-        WidgetSnapshotPublisher.PublishAsync(
+    private Task PublishWidgetSnapshotAsync(CancellationToken cancellationToken)
+    {
+        var colorfulMode = _shell.Preferences.Current.ColorfulMode;
+        var themeMode = (int)_shell.Preferences.Current.ThemeMode;
+        var uiFont = (int)_shell.Preferences.Current.UiFont;
+        return Task.Run(() => WidgetSnapshotPublisher.PublishAsync(
             _shell.Modules.Paths,
             _shell.Modules.Library.Books,
             _shell.Modules.Reader.Data,
-            _shell.Preferences.Current.ColorfulMode,
-            (int)_shell.Preferences.Current.ThemeMode,
+            colorfulMode,
+            themeMode,
             IOSWidgetPaths.Resolve(_shell.Modules.Paths),
-            cancellationToken);
+            cancellationToken,
+            uiFont: uiFont), cancellationToken);
+    }
 
     private static void ReloadWidgets()
     {
@@ -127,6 +153,23 @@ internal sealed partial class IOSNativeFrontend
     [DllImport("__Internal")]
     private static extern void lz_ios_reload_widgets();
 
+    /// <summary>Routes a libzora:// deep link or an external book file URL delivered by iOS.</summary>
+    internal static bool HandleIncomingUrl(NSUrl? url)
+    {
+        if (url is null) return false;
+        if (url.IsFileUrl)
+        {
+            var copied = IOSFileImportSource.CopyExternalUrlToCache(url);
+            if (copied is null) return false;
+            if (_current is { } frontend)
+                Dispatcher.UIThread.Post(() => _ = frontend.ImportExternalFilesAsync([copied]));
+            else
+                lock (PendingIncomingFiles) { PendingIncomingFiles.Add(copied); }
+            return true;
+        }
+        return HandleUrl(url.AbsoluteString);
+    }
+
     /// <summary>Routes a libzora:// link delivered by a widget or another app.</summary>
     internal static bool HandleUrl(string? value)
     {
@@ -134,7 +177,10 @@ internal sealed partial class IOSNativeFrontend
             || !string.Equals(url.Scheme, "libzora", StringComparison.OrdinalIgnoreCase))
             return false;
         if (_current is { } frontend)
-            Dispatcher.UIThread.Post(() => frontend.OpenUrl(url));
+        {
+            if (Dispatcher.UIThread.CheckAccess()) frontend.OpenUrl(url);
+            else Dispatcher.UIThread.Post(() => frontend.OpenUrl(url));
+        }
         else
             _pendingUrl = url;
         return true;
@@ -144,10 +190,18 @@ internal sealed partial class IOSNativeFrontend
     {
         switch (url.Host.ToLowerInvariant())
         {
+#if DEBUG
+            case "test-txt-import" when NSBundle.MainBundle.BundleIdentifier == "com.kingstacker.libzora.iossafetycheck":
+                var fixtureDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                var fixtures = new[] { "TXT规则样例.txt", "TXT确认样例.txt" }
+                    .Select(name => Path.Combine(fixtureDirectory, name)).Where(File.Exists).ToArray();
+                if (fixtures.Length > 0) _ = ImportExternalFilesAsync(fixtures);
+                break;
+#endif
             case "read":
                 var id = url.AbsolutePath.Trim('/');
                 if (Guid.TryParse(id, out var bookId))
-                    Publish(Data(("type", "openBook"), ("bookId", bookId.ToString())));
+                    Publish(Data(("type", "openWidgetBook"), ("bookId", bookId.ToString())));
                 break;
             case "dashboard":
                 ShowTab(2);
@@ -188,8 +242,9 @@ internal sealed partial class IOSNativeFrontend
         NativeLibrary.SetDllImportResolver(typeof(IOSNativeFrontend).Assembly, (library, _, _) =>
             library == "__Internal" ? NativeLibrary.GetMainProgramHandle() : IntPtr.Zero);
         _current = frontend;
-        // Set the effective locale before SwiftUI constructs its first frame.
+        // Set the effective locale and interface font before SwiftUI constructs its first frame.
         SetUiLanguage(UiText.CurrentLanguage);
+        SetUiFont((int)shell.Preferences.Current.UiFont);
         var pointer = CreateShell(Marshal.GetFunctionPointerForDelegate(Callback), readerController.Handle);
         if (pointer == IntPtr.Zero)
             throw new InvalidOperationException(UiText.Get("无法创建 SwiftUI 界面。"));
@@ -202,6 +257,7 @@ internal sealed partial class IOSNativeFrontend
         // over the user's existing reading and appearance settings.
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
+        Publish(Data(("type", "syncEntitlements"), ("enabled", AccountAvailability.EnforceSyncEntitlements)));
 #if DEBUG
         Console.WriteLine("Libzora native: SwiftUI root created.");
 #endif
@@ -211,6 +267,17 @@ internal sealed partial class IOSNativeFrontend
             _pendingUrl = null;
             frontend.OpenUrl(pendingUrl);
         }
+        string[]? pendingFiles = null;
+        lock (PendingIncomingFiles)
+        {
+            if (PendingIncomingFiles.Count > 0)
+            {
+                pendingFiles = PendingIncomingFiles.ToArray();
+                PendingIncomingFiles.Clear();
+            }
+        }
+        if (pendingFiles is not null)
+            Dispatcher.UIThread.Post(() => _ = frontend.ImportExternalFilesAsync(pendingFiles));
         shell.StartDeviceChecks();
         lifetime.MainView = null;
         if (MobileDataCoordinator.IsRestartRequired) Publish(Data(("type", "restart")));
@@ -267,7 +334,8 @@ internal sealed partial class IOSNativeFrontend
         if (command == "ui.confirm")
         {
             if (_prompts.Remove(args.GetProperty("id").GetInt64(), out var decision))
-                decision.TrySetResult(args.GetProperty("accepted").GetBoolean());
+                decision.TrySetResult(args.TryGetProperty("choice", out _) ? Text(args, "choice")
+                    : Flag(args, "accepted") ? "confirm" : "cancel");
             return Data();
         }
         if (MobileDataCoordinator.IsRestartRequired)
@@ -292,41 +360,85 @@ internal sealed partial class IOSNativeFrontend
             case "reader.fontDownload":
                 return await InstallReaderFontAsync(Text(args, "id"), token);
             case "preferences.save":
-                var preferences = Read(args.GetProperty("preferences"), _shell.Preferences.Current, IOSNativeJsonContext.Default.MobilePreferences);
                 await _readerGate.WaitAsync(token);
                 try
                 {
                     var previous = _shell.Preferences.Current;
-                    _shell.Preferences.Update(_ => NormalizePreferences(preferences));
+                    var preferences = Read(args.GetProperty("preferences"), previous, IOSNativeJsonContext.Default.MobilePreferences);
+                    _shell.Preferences.UpdateAndSave(_ => NormalizePreferences(preferences));
+                    await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
+                    UpdateReaderCacheWarmupState();
                     _shell.UiLanguage?.Refresh();
                     _shell.ApplyThemeMode();
                     _widgetSnapshots.Schedule();
-                    // Language-only changes refresh chrome through the event;
+                    // Language and interface-font changes refresh chrome through the event;
                     // they must not reflow or reopen the current book.
                     if (_reader is { } currentReader
-                        && (previous with { UiLanguage = _shell.Preferences.Current.UiLanguage }) != _shell.Preferences.Current)
+                        && (previous with
+                        {
+                            UiLanguage = _shell.Preferences.Current.UiLanguage,
+                            UiFont = _shell.Preferences.Current.UiFont,
+                            OnboardingAccepted = _shell.Preferences.Current.OnboardingAccepted,
+                            PrecacheOnImport = _shell.Preferences.Current.PrecacheOnImport
+                        }) != _shell.Preferences.Current)
                         await currentReader.NativeApplySettingsAsync();
                 }
                 finally { _readerGate.Release(); }
                 return _shell.Preferences.Current;
             case "reader.open":
+                RequireOnboardingAcceptance();
                 _readerCancellation?.Cancel();
                 await _readerGate.WaitAsync(token);
+                _readerCacheOpening = true;
                 try
                 {
+                    await _readerCacheWarmup.PauseAsync();
                     await CloseReaderAsync();
                     var book = await _shell.Modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
                         ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
                     var jump = args.TryGetProperty("location", out var location)
                         ? location.Deserialize(IOSNativeJsonContext.Default.ReaderProgressRow) : null;
+                    var preferredFileId = await ResolveReaderFileAsync(book, args, jump, token);
                     _readerCancellation = new CancellationTokenSource();
                     _readerSessionId = Text(args, "sessionId");
-                    _reader = new ReaderPage(book, _shell.Modules, _shell, jump);
-                    _reader.NativeStateChanged += state => Publish(Data(("type", "reader"), ("reader", state)));
-                    _reader.NativeDialogRequested += dialog => Publish(Data(("type", "readerDialog"), ("dialog", dialog)));
-                    _reader.NativeReaderMediaRequested += media => Publish(Data(("type", "readerMedia"), ("media", media)));
-                    _reader.NativeFootnoteRequested += footnote => Publish(Data(("type", "readerFootnote"), ("footnote", footnote)));
+                    _reader = new ReaderPage(book, _shell.Modules, _shell, jump, preferredFileId);
+                    var sessionId = _readerSessionId;
+                    _reader.NativeStateChanged += state =>
+                    {
+                        if (_reader is { } active && string.Equals(_readerSessionId, sessionId, StringComparison.Ordinal))
+                            _nowPlaying.Update(active, state, _shell.Modules.Paths);
+                        Publish(Data(("type", "reader"), ("sessionId", sessionId), ("reader", state)));
+                    };
+                    _reader.NativeDialogRequested += dialog => Publish(Data(("type", "readerDialog"), ("sessionId", sessionId), ("dialog", dialog)));
+                    _reader.NativeReaderMediaRequested += media => Publish(Data(("type", "readerMedia"), ("sessionId", sessionId), ("media", media)));
+                    _reader.NativeFootnoteRequested += footnote => Publish(Data(("type", "readerFootnote"), ("sessionId", sessionId), ("footnote", footnote)));
+                    _reader.NativeSearchBatchChanged += search => Publish(Data(("type", "readerSearch"), ("sessionId", sessionId), ("search", search)));
                     _reader.UseNativeFrontend();
+                    var surfaceBounds = _readerSurface.Bounds.Width >= 2 && _readerSurface.Bounds.Height >= 2
+                        ? _readerSurface.Bounds
+                        : _window.Bounds;
+                    var viewportLeft = 0d;
+                    if (args.TryGetProperty("insets", out var initialInsets) && initialInsets.ValueKind == JsonValueKind.Object)
+                    {
+                        _nativeSurfaceInsets = new Thickness(
+                            ReadDouble(initialInsets, "left"),
+                            ReadDouble(initialInsets, "top"),
+                            ReadDouble(initialInsets, "right"),
+                            ReadDouble(initialInsets, "bottom"));
+                        var hintWidth = ReadDouble(initialInsets, "viewportWidth");
+                        var hintHeight = ReadDouble(initialInsets, "viewportHeight");
+                        viewportLeft = Math.Max(0, ReadDouble(initialInsets, "viewportLeft"));
+                        if (hintWidth >= 2 && hintHeight >= 2)
+                            surfaceBounds = new CoreGraphics.CGRect(0, 0, hintWidth, hintHeight);
+                    }
+                    else if (_nativeSurfaceInsets == default)
+                    {
+                        var safe = _window.SafeAreaInsets;
+                        _nativeSurfaceInsets = new Thickness(safe.Left, safe.Top, safe.Right, safe.Bottom);
+                        viewportLeft = Math.Max(0, safe.Left);
+                    }
+                    _reader.NativeSetViewportHint(surfaceBounds.Width, surfaceBounds.Height);
+                    _reader.NativeSetSurfaceInsets(_nativeSurfaceInsets, surfaceBounds.Width, surfaceBounds.Height, viewportLeft);
                     var darkAppearance = _shell.Preferences.Current.ThemeMode switch
                     {
                         MobileThemeMode.Light => false,
@@ -341,8 +453,20 @@ internal sealed partial class IOSNativeFrontend
                     // text column and leaving a blank band above the footer.
                     TopLevel.SetAutoSafeAreaPadding(_reader, false);
                     _readerSurface.Content = _reader;
+                    if (UIApplication.SharedApplication.ApplicationState == UIApplicationState.Background)
+                        PauseReaderSurfaceRendering(_reader);
+                    else
+                        ResumeReaderSurfaceRendering(_reader);
+                    // The reader lives outside the shell's navigation stack, so
+                    // shell services (automatic sync) need it reported here.
+                    _shell.SetActiveReaderPage(_reader);
                 }
-                finally { _readerGate.Release(); }
+                finally
+                {
+                    _readerCacheOpening = false;
+                    UpdateReaderCacheWarmupState();
+                    _readerGate.Release();
+                }
                 return Data();
             case "reader.appearance":
                 await _readerGate.WaitAsync(token);
@@ -353,6 +477,30 @@ internal sealed partial class IOSNativeFrontend
                 }
                 finally { _readerGate.Release(); }
                 return Data();
+            case "reader.insets":
+                await _readerGate.WaitAsync(token);
+                try
+                {
+                    var insetSession = Text(args, "sessionId");
+                    if (_reader is not null && !string.Equals(_readerSessionId, insetSession, StringComparison.Ordinal))
+                        return Data(("accepted", false), ("revision", 0L));
+                    _nativeSurfaceInsets = new Thickness(
+                        ReadDouble(args, "left"),
+                        ReadDouble(args, "top"),
+                        ReadDouble(args, "right"),
+                        ReadDouble(args, "bottom"));
+                    var viewportWidth = ReadDouble(args, "viewportWidth");
+                    var viewportHeight = ReadDouble(args, "viewportHeight");
+                    var viewportLeft = Math.Max(0, ReadDouble(args, "viewportLeft"));
+                    _reader?.NativeSetSurfaceInsets(
+                        _nativeSurfaceInsets,
+                        viewportWidth >= 2 ? viewportWidth : null,
+                        viewportHeight >= 2 ? viewportHeight : null,
+                        viewportLeft);
+                    return Data(("accepted", _reader is not null),
+                        ("revision", _reader?.NativePresentationFrameRevision ?? 0L));
+                }
+                finally { _readerGate.Release(); }
             case "reader.close":
                 _readerCancellation?.Cancel();
                 await _readerGate.WaitAsync(token);
@@ -365,6 +513,7 @@ internal sealed partial class IOSNativeFrontend
                 if (command.StartsWith("book.", StringComparison.Ordinal)
                     || command.StartsWith("collection.", StringComparison.Ordinal)
                     || command.StartsWith("materials.", StringComparison.Ordinal)
+                    || command.StartsWith("reflection.", StringComparison.Ordinal)
                     || command.StartsWith("trash.", StringComparison.Ordinal)
                     || command.StartsWith("backup.", StringComparison.Ordinal)
                     || command.StartsWith("txt.", StringComparison.Ordinal)
@@ -377,17 +526,53 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
+    private void RequireOnboardingAcceptance()
+    {
+#if DEBUG
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-skip-onboarding")) return;
+#endif
+        if (!_shell.Preferences.Current.OnboardingAccepted)
+            throw new InvalidOperationException(UiText.Get("请先阅读并同意用户协议与隐私政策。"));
+    }
+
+    private void PauseReaderSurfaceRendering(ReaderPage? reader)
+    {
+        if (_readerSurfaceRenderingPaused) return;
+        var target = reader is null ? null : TopLevel.GetTopLevel(reader) as Avalonia.Controls.Embedding.EmbeddableControlRoot;
+        if (target is null) return;
+        target.StopRendering();
+        _readerSurfaceRenderingPaused = true;
+    }
+
+    private void ResumeReaderSurfaceRendering(ReaderPage? reader)
+    {
+        if (reader is null) return;
+        var target = TopLevel.GetTopLevel(reader) as Avalonia.Controls.Embedding.EmbeddableControlRoot;
+        if (target is null) return;
+        if (_readerSurfaceRenderingPaused)
+        {
+            target.StartRendering();
+            _readerSurfaceRenderingPaused = false;
+        }
+        reader.InvalidateVisual();
+    }
+
     private async Task CloseReaderAsync()
     {
+        _nowPlaying.Clear();
         if (_reader is not { } reader) return;
+        reader.NativeCancelSearch();
         await reader.PauseAsync();
+        PauseReaderSurfaceRendering(reader);
         _readerSurface.Content = null;
         _reader = null;
+        _shell.SetActiveReaderPage(null);
         _readerSessionId = null;
         _readerCancellation?.Dispose();
         _readerCancellation = null;
         _shell.RequestAutoSync(MobileShell.AutoSyncGap.AfterReading);
         _widgetSnapshots.Schedule();
+        UpdateReaderCacheWarmupState();
     }
 
     private async Task<object> GetLibraryAsync(CancellationToken token)
@@ -400,22 +585,23 @@ internal sealed partial class IOSNativeFrontend
         var dashboard = await _shell.Modules.Reader.Data.GetReadingDashboardAsync(dayCount: 1, cancellationToken: token);
         var progress = dashboard.Books.GroupBy(item => item.BookId)
             .ToDictionary(group => group.Key, group => group.Max(item => item.ProgressPercent));
-        var continueBookId = dashboard.Books.Where(item => item.IsInLibrary && item.ProgressPercent < 99.5)
+        var readingStates = books.ToDictionary(book => book.Id, book => book.ReadingStatus);
+        var continueBookId = dashboard.Books.Where(item => item.IsInLibrary && item.ProgressPercent < 99.5
+                && readingStates.GetValueOrDefault(item.BookId) != LibraryReadingStatus.Finished
+                && !(readingStates.GetValueOrDefault(item.BookId) == LibraryReadingStatus.Unread
+                    && _shell.Preferences.Current.HasManualReadingStatus(item.BookId, LibraryReadingStatus.Unread)))
             .OrderByDescending(item => item.UpdatedAt).Select(item => (Guid?)item.BookId).FirstOrDefault();
         IReadOnlyDictionary<Guid, BookSyncStatus>? syncStatuses = null;
         if (_shell.Preferences.Current.ShowBookSyncStatus)
         {
-            try
+            syncStatuses = await IOSNativeBookLibraryPolicy.OptionalSyncStatusesAsync(async badgeToken =>
             {
                 var service = _shell.Modules.Sync.Service;
-                var settings = await service.LoadSettingsAsync(token);
-                syncStatuses = await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, token);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException && !token.IsCancellationRequested)
-            {
-                // An unavailable sync baseline must not prevent opening the library.
-            }
+                var settings = await service.LoadSettingsAsync(badgeToken);
+                return await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken);
+            }, token);
         }
+        PlanLibraryReaderWarmup(books, dashboard.Books);
         _widgetSnapshots.Schedule();
         return Data(
             ("books", books.Select(book => BookData(book, progress.GetValueOrDefault(book.Id),
@@ -452,50 +638,70 @@ internal sealed partial class IOSNativeFrontend
         ("coverPath", string.IsNullOrWhiteSpace(book.CoverPath) ? null
             : Path.IsPathRooted(book.CoverPath) ? book.CoverPath : Path.Combine(_shell.Modules.Paths.Data, book.CoverPath)),
         ("progress", progress), ("favorite", book.IsFavorite), ("readingStatus", (int)book.ReadingStatus),
+        ("readingStatusExplicit", _shell.Preferences.Current.HasManualReadingStatus(book.Id, book.ReadingStatus)),
         ("syncStatus", syncStatus is { } status ? (int?)status : null),
         ("collectionIds", book.CollectionIds.ToArray()), ("updatedAt", book.UpdatedAt), ("createdAt", book.CreatedAt),
-        ("description", book.Description), ("series", book.Series), ("publisher", book.Publisher),
+        ("description", book.Description), ("series", book.Series),
+        ("seriesIndex", IOSNativeBookLibraryPolicy.FiniteSeriesIndex(book.SeriesIndex)),
+        ("fileTitles", book.Files.Select(file => Path.GetFileNameWithoutExtension(file.RelativePath)).ToArray()),
+        ("publisher", book.Publisher),
         ("publishDate", book.PublishDate), ("isbn", book.Isbn), ("pageCount", book.PageCount),
         ("binding", book.Binding), ("tags", book.Tags), ("category", book.Category), ("onlineRating", book.OnlineRating));
 
-    private async Task ImportBooksAsync(CancellationToken token)
+    private async Task<ImportConflictResolution> ChooseImportConflictAsync(ImportBookConflict conflict, CancellationToken token)
     {
-        var files = await _shell.Services.ImportSource.PickFilesAsync(token);
+        long id = 0;
+        var decision = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Import runs on a worker. Prompt state and the Swift C ABI belong to
+        // the UI thread, including dismissal after cancellation.
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            id = ++_promptId;
+            _prompts.Add(id, decision);
+            var choices = new List<Dictionary<string, object?>>
+            {
+                Data(("id", "keepSeparate"), ("title", UiText.Get("独立保存")), ("cancel", false))
+            };
+            // Without a per-file reader picker, attaching a second copy of an
+            // already-present format would make it inaccessible on iOS.
+            if (IOSNativeBookLibraryPolicy.CanAddFormat(conflict))
+                choices.Add(Data(("id", "addFormat"), ("title", UiText.Get("添加格式")), ("cancel", false)));
+            choices.Add(Data(("id", "skip"), ("title", UiText.Get("跳过")), ("cancel", true)));
+            Publish(Data(("type", "confirm"), ("prompt", Data(("id", id),
+                ("title", UiText.Get("同名书籍")),
+                ("message", UiText.Get("书库中已有《{0}》（{1}）。请选择此文件的保存方式：{2}",
+                    conflict.Title, conflict.Authors, Path.GetFileName(conflict.SourcePath))),
+                ("confirm", UiText.Get("独立保存")), ("choices", choices.ToArray())))));
+        });
         try
         {
-            if (files.Count == 0) return;
-            var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { ".epub", ".pdf", ".mobi", ".azw3", ".txt" };
-            if (files.Any(path => !supported.Contains(Path.GetExtension(path))))
-                throw new InvalidOperationException(UiText.Get("请选择 EPUB、PDF、MOBI、AZW3 或 TXT 文件。"));
-            var rules = new Dictionary<string, TxtImportRules>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files.Where(path => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase)))
+            var choice = await decision.Task.WaitAsync(token);
+            return choice switch
             {
-                var selected = await ChooseTxtRulesAsync(file, token);
-                if (selected is null) return;
-                rules.Add(file, selected);
-            }
-            using var operation = BeginOperation();
-            await _shell.Modules.Library.Books.InitializeAsync(token);
-            var result = await Task.Run(() => _shell.Modules.Library.Books.ImportAsync(files,
-                cancellationToken: token, txtImportRules: rules), token);
-            _shell.ShowToast(result.FailureCount > 0
-                ? UiText.Get("已导入 {0} 本，{1} 个文件失败", result.AddedCount, result.FailureCount)
-                : result.AddedCount == 0 ? UiText.Get("所选书籍已在书库中") : UiText.Get("已导入 {0} 本", result.AddedCount));
-            if (result.Items.FirstOrDefault(item => !item.Succeeded) is { } failed)
-                throw new InvalidOperationException(failed.Message);
+                "keepSeparate" => ImportConflictResolution.KeepSeparate,
+                "addFormat" when IOSNativeBookLibraryPolicy.CanAddFormat(conflict) => ImportConflictResolution.AddAsFormat,
+                _ => ImportConflictResolution.Skip
+            };
         }
-        finally { _shell.Services.ImportSource.ReleaseFiles(files); }
+        finally
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _prompts.Remove(id);
+                Publish(Data(("type", "confirmDismissed"), ("id", id)));
+            });
+        }
     }
 
     private async Task<bool> ConfirmAsync(string title, string message, string confirm)
     {
         var id = ++_promptId;
-        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _prompts.Add(id, decision);
         Publish(Data(("type", "confirm"), ("prompt", Data(("id", id),
             ("title", UiText.Localize(title)), ("message", UiText.Localize(message)), ("confirm", UiText.Localize(confirm))))));
-        try { return await decision.Task.WaitAsync(_requestToken.Value); }
+        try { return await decision.Task.WaitAsync(_requestToken.Value) == "confirm"; }
         finally
         {
             _prompts.Remove(id);
@@ -513,58 +719,8 @@ internal sealed partial class IOSNativeFrontend
         args.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : fallback;
     private static int Number(JsonElement args, string name, int fallback = 0) =>
         args.TryGetProperty(name, out var value) && value.TryGetInt32(out var number) ? number : fallback;
-    private static MobilePreferences NormalizePreferences(MobilePreferences value) => value with
-    {
-        UiLanguage = MobileUiLanguageService.NormalizePreference(value.UiLanguage),
-        ThemeMode = Enum.IsDefined(value.ThemeMode) ? value.ThemeMode : MobileThemeMode.System,
-        Sort = Enum.IsDefined(value.Sort) ? value.Sort : MobileBookSort.Recent,
-        ReaderTheme = Enum.IsDefined(value.ReaderTheme) ? value.ReaderTheme : ReaderTheme.Classic,
-        ReaderPageAnimation = Enum.IsDefined(value.ReaderPageAnimation) ? value.ReaderPageAnimation : MobilePageAnimation.Fade,
-        ReaderProgressDisplay = MobilePreferences.NormalizeProgressDisplay(value.ReaderProgressDisplay),
-        PdfZoom = double.IsFinite(value.PdfZoom) ? Math.Clamp(value.PdfZoom, 1, 4) : 1,
-        ReaderFontScale = double.IsFinite(value.ReaderFontScale)
-            ? Math.Clamp(value.ReaderFontScale, ReaderLayoutDefaults.MinFontScale, ReaderLayoutDefaults.MaxFontScale) : 1.35,
-        ReaderFontFamily = NormalizeReaderFontFamily(value.ReaderFontFamily),
-        ReaderLineHeight = double.IsFinite(value.ReaderLineHeight) ? Math.Clamp(value.ReaderLineHeight, 1.2, 3) : 1.75,
-        ReaderParagraphSpacing = double.IsFinite(value.ReaderParagraphSpacing)
-            ? Math.Clamp(value.ReaderParagraphSpacing, 0, ReaderLayoutDefaults.MaxParagraphSpacing) : ReaderLayoutDefaults.DefaultParagraphSpacing,
-        ReaderBodyPadding = double.IsFinite(value.ReaderBodyPadding) ? Math.Clamp(value.ReaderBodyPadding, 16, 64) : 24
-    };
-
-    private static string NormalizeReaderFontFamily(string? value)
-    {
-        var family = value?.Trim();
-        if (string.IsNullOrEmpty(family)) return ReaderFontDefaults.DefaultFamily;
-
-        if (string.Equals(family, ReaderFontDefaults.BundledFamily, StringComparison.OrdinalIgnoreCase))
-        {
-            return ReaderFontDefaults.DefaultFamily;
-        }
-
-        if (family.StartsWith(ReaderFontDefaults.SystemFamilyPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            var name = family[ReaderFontDefaults.SystemFamilyPrefix.Length..].Trim();
-            return IsSafeReaderFontName(name)
-                ? ReaderFontDefaults.SystemFamilyPrefix + name
-                : ReaderFontDefaults.DefaultFamily;
-        }
-
-        if (family.StartsWith(ReaderFontDefaults.CatalogFamilyPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            var id = family[ReaderFontDefaults.CatalogFamilyPrefix.Length..].Trim();
-            return ReaderFontCatalog.Find(id) is { } entry
-                ? ReaderFontDefaults.CatalogFamilyPrefix + entry.Id
-                : ReaderFontDefaults.DefaultFamily;
-        }
-
-        return IsSafeReaderFontName(family) ? family : ReaderFontDefaults.DefaultFamily;
-    }
-
-    private static bool IsSafeReaderFontName(string value) =>
-        value.Length is > 0 and <= 160
-        && value.All(character => char.IsLetterOrDigit(character)
-            || character is ' ' or '-' or '.' or '_' or '+' or ',');
-
+    private static double ReadDouble(JsonElement args, string name, double fallback = 0) =>
+        args.TryGetProperty(name, out var value) && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : fallback;
     private static void Publish(object value)
     {
         var json = Serialize(value);
@@ -574,6 +730,8 @@ internal sealed partial class IOSNativeFrontend
 
     [DllImport("__Internal", EntryPoint = "lz_ios_set_ui_language")]
     private static extern void SetUiLanguage([MarshalAs(UnmanagedType.LPUTF8Str)] string language);
+    [DllImport("__Internal", EntryPoint = "lz_ios_set_ui_font")]
+    private static extern void SetUiFont(int font);
     [DllImport("__Internal", EntryPoint = "lz_ios_create_shell")]
     private static extern IntPtr CreateShell(IntPtr handler, IntPtr readerController);
     [DllImport("__Internal", EntryPoint = "lz_ios_release_shell")]

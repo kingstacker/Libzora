@@ -13,6 +13,8 @@ namespace Libzora;
 
 public partial class App : Application
 {
+    public const string BundledUiFontFamilyName = "fonts:Libzora#KingHwaOldSong";
+
     private readonly AppServices? _services;
     private UiLanguageService? _uiLanguageService;
     private MainWindow? _mainWindow;
@@ -39,6 +41,7 @@ public partial class App : Application
     {
         FontManager.Current.AddFontCollection(new BundledAppFontCollection());
         AvaloniaXamlLoader.Load(this);
+        ApplyUiFont(AppUiFont.KingHwaOldSong);
         ApplyTheme(AppTheme.Classic);
         ReaderAppearanceResources.Populate(Resources, new ReaderAppearanceSettings());
         _uiLanguageService = new UiLanguageService(this);
@@ -49,6 +52,17 @@ public partial class App : Application
     }
 
     public void ApplyLanguage(string? language) => _uiLanguageService?.Apply(language);
+
+    public static FontFamily ResolveUiFontFamily(AppUiFont font) => font switch
+    {
+        AppUiFont.SystemDefault => new FontFamily(string.Join(", ", ReaderFontDefaults.GetSystemDefaultFamilies())),
+        _ => new FontFamily(BundledUiFontFamilyName)
+    };
+
+    public void ApplyUiFont(AppUiFont font)
+    {
+        Resources["DefaultAppFontFamily"] = ResolveUiFontFamily(font);
+    }
 
     public void ApplyTheme(AppTheme theme)
     {
@@ -66,9 +80,16 @@ public partial class App : Application
             var startupSettings = modules.StartupSettings;
             ApplyLanguage(startupSettings.UiLanguage);
             ApplyTheme(startupSettings.MainTheme);
+            ApplyUiFont(startupSettings.MainUiFont);
             var window = new MainWindow(modules, _services);
             desktop.MainWindow = window;
             _mainWindow = window;
+            // A second Windows launch forwards files through the instance
+            // activation pipe. Route those into the same import pipeline as a
+            // Finder activation instead of leaving them in the startup queue,
+            // which is only drained once during initialization.
+            ExternalFileOpenQueue.SetHandler(paths =>
+                Dispatcher.UIThread.Post(() => _ = window.OpenExternalFilesAsync(paths)));
             window.InitializeMacMenu();
             // Prepare TTS in the background while the library opens. If the
             // user enters a reader before setup finishes, the reader awaits
@@ -80,7 +101,9 @@ public partial class App : Application
             // the startup arguments (command line) or through activation
             // (Finder). Both paths feed the same import queue.
             var startupFiles = (desktop.Args ?? [])
-                .Where(argument => !argument.StartsWith('-') && File.Exists(argument));
+                .Select(ResolveExistingFileArgument)
+                .Where(path => path is not null)
+                .Select(path => path!);
             var files = startupFiles
                 .Concat(ExternalFileOpenQueue.Drain())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -126,6 +149,28 @@ public partial class App : Application
             _ = window.OpenExternalFilesAsync(paths);
         else
             ExternalFileOpenQueue.Enqueue(paths);
+    }
+
+    /// <summary>
+    /// Resolves a startup argument that names an existing document. Windows
+    /// paths may start with '/' just like a Unix path, so a bare
+    /// <c>StartsWith('-')</c> switch filter would drop valid files; switches
+    /// and other non-file arguments are excluded by the existence check.
+    /// </summary>
+    private static string? ResolveExistingFileArgument(string argument)
+    {
+        if (string.IsNullOrWhiteSpace(argument)) return null;
+        try
+        {
+            var path = Path.GetFullPath(argument);
+            return File.Exists(path) ? path : null;
+        }
+        catch (Exception exception) when (exception is ArgumentException
+            or NotSupportedException
+            or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     internal static bool IsInsideMacAppBundle(string directory) =>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -31,12 +32,12 @@ public partial class ReaderPage
     private long _footnotePreviewId;
     private CancellationTokenSource? _footnotePreviewCancellation;
     private bool _footnoteProgressSuppressed;
+    private ReaderProgressRow? _footnoteBodyProgress;
     private bool _footnoteNavigationInFlight;
     private bool _footnoteReturnHasBaseline;
     private double _footnoteReturnSettledTop;
     private double _footnoteReturnSettledLeft;
     private int _footnoteReturnSettledChapter = -1;
-    private DateTime _footnoteReturnSettledAt;
     private double _lastScrollTop;
     private double _lastScrollLeft;
 
@@ -61,11 +62,13 @@ public partial class ReaderPage
 
         if (!string.IsNullOrWhiteSpace(inlineText))
         {
-            // Synthetic inline/plain notes have no real destination; every
-            // other reference can still be inspected at its original location.
+            // Synthetic inline/plain notes have no real destination; plain
+            // numbered notes carry the definition offset so they can still
+            // scroll to their note inside this chapter.
             var canJump = jumpable
                 && !href.Contains("__libzora-inline-footnote", StringComparison.Ordinal)
-                && !href.Contains("__libzora-plain-footnote", StringComparison.Ordinal);
+                && (!href.Contains(PlainFootnoteFragmentPrefix, StringComparison.Ordinal)
+                    || TryParsePlainFootnoteOffset(target!.Fragment, out _));
             PublishFootnote(new NativeReaderFootnote(
                 id, true, title, href, StripFootnoteLabel(inlineText, marker), false, canJump, anchor, null));
             _activeFootnoteBacklink = null;
@@ -174,7 +177,7 @@ public partial class ReaderPage
     /// <summary>Jumps to the note's definition without moving the reading progress.</summary>
     public async Task NativeJumpFootnoteAsync()
     {
-        if (_isPdf
+        if (!_ready || _isPdf
             || _activeFootnote is not { CanJump: true } footnote
             || _readerHost is not NativeReaderHost host
             || _epubDocument is not { } document)
@@ -183,34 +186,64 @@ public partial class ReaderPage
             || !target.IsFile
             || string.IsNullOrEmpty(target.Fragment))
             return;
+        var generation = BeginReaderNavigation();
+        var originChapter = _chapterIndex;
         var path = Path.GetFullPath(target.LocalPath);
-        var chapter = document.Chapters.ToList().FindIndex(candidate =>
-            string.Equals(Path.GetFullPath(candidate), path, StringComparison.OrdinalIgnoreCase));
+        var chapter = FindEpubChapter(document, path);
         if (chapter < 0) return;
 
         var backlink = _activeFootnoteBacklink;
         var fragment = Uri.UnescapeDataString(target.Fragment.TrimStart('#'));
+        var plainFootnoteOffset = TryParsePlainFootnoteOffset(fragment, out var noteOffset) ? noteOffset : (int?)null;
         var returnPoint = new FootnoteReturnPoint(
             _chapterIndex,
             host.CaptureContentPosition(),
             (int)Math.Clamp(_epubPosition, 0, int.MaxValue),
             _footnoteJumpBacklink);
+        // A detour must start from a durable body position, including a page
+        // turn that the ordinary progress throttle has not saved yet. Nested
+        // note jumps keep the original body baseline.
+        if (!_footnoteProgressSuppressed)
+        {
+            var saved = await SaveProgressSoonAsync(force: true);
+            if (!IsReaderNavigationCurrent(generation, host, document, originChapter)) return;
+            if (!saved || _lastSavedProgress is null)
+            {
+                _shell.ShowToast(UiText.Get("无法保存阅读进度，请稍后重试。"));
+                return;
+            }
+            _footnoteBodyProgress = _lastSavedProgress;
+        }
+        if (!IsReaderNavigationCurrent(generation, host, document, originChapter)) return;
         NativeDismissFootnote();
         _footnoteReturn.Add(returnPoint);
-        if (_footnoteReturn.Count > MaximumFootnoteReturnDepth) _footnoteReturn.RemoveAt(0);
+        // Keep the outermost body return point when limiting nested notes.
+        if (_footnoteReturn.Count > MaximumFootnoteReturnDepth) _footnoteReturn.RemoveAt(1);
         _footnoteProgressSuppressed = true;
         _footnoteJumpBacklink = backlink;
         _tts?.NotifyManualNavigation();
         _footnoteNavigationInFlight = true;
         try
         {
-            var navigated = chapter == _chapterIndex
-                ? await RevealFootnoteInChapterAsync(host, fragment)
-                : await NavigateToChapterAsync(host, chapter, new Uri(target.AbsoluteUri));
+            var navigated = plainFootnoteOffset is { } definitionOffset
+                ? (chapter == _chapterIndex
+                    ? await RevealPlainFootnoteAsync(host, definitionOffset)
+                    : await NavigateToChapterAsync(
+                          host,
+                          chapter,
+                          new Uri(document.Chapters[chapter]),
+                          composeTextOffset: definitionOffset,
+                          allowPartialCompose: false)
+                      && await RevealPlainFootnoteAsync(host, definitionOffset))
+                : chapter == _chapterIndex
+                    ? await RevealFootnoteInChapterAsync(host, fragment)
+                    : await NavigateToChapterAsync(host, chapter, new Uri(new Uri(document.Chapters[chapter]).AbsoluteUri + target.Fragment));
+            if (!ReferenceEquals(_footnoteReturn.LastOrDefault(), returnPoint)) return;
             if (!navigated)
             {
                 _footnoteReturn.RemoveAt(_footnoteReturn.Count - 1);
                 _footnoteProgressSuppressed = _footnoteReturn.Count > 0;
+                if (!_footnoteProgressSuppressed) _footnoteBodyProgress = null;
                 _footnoteJumpBacklink = returnPoint.Backlink;
                 _shell.ShowToast(UiText.Get("无法定位注释"));
                 NotifyNativeState();
@@ -222,15 +255,19 @@ public partial class ReaderPage
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
+            if (!ReferenceEquals(_footnoteReturn.LastOrDefault(), returnPoint)) return;
             _footnoteReturn.RemoveAt(_footnoteReturn.Count - 1);
             _footnoteProgressSuppressed = _footnoteReturn.Count > 0;
+            if (!_footnoteProgressSuppressed) _footnoteBodyProgress = null;
             _footnoteJumpBacklink = returnPoint.Backlink;
             NotifyNativeState();
         }
         catch (Exception exception)
         {
+            if (!ReferenceEquals(_footnoteReturn.LastOrDefault(), returnPoint)) return;
             _footnoteReturn.RemoveAt(_footnoteReturn.Count - 1);
             _footnoteProgressSuppressed = _footnoteReturn.Count > 0;
+            if (!_footnoteProgressSuppressed) _footnoteBodyProgress = null;
             _footnoteJumpBacklink = returnPoint.Backlink;
             _shell.ShowToast(UiText.Localize(exception.Message));
             NotifyNativeState();
@@ -248,6 +285,36 @@ public partial class ReaderPage
         return true;
     }
 
+    /// <summary>
+    /// Plain numbered notes live in the same chapter with no element anchor.
+    /// The layout encodes the definition's body-text offset in the synthetic
+    /// fragment, so the jump can scroll straight to the note paragraph.
+    /// </summary>
+    private static async Task<bool> RevealPlainFootnoteAsync(NativeReaderHost host, int offset)
+    {
+        // A partially composed chapter would clamp the offset to its last
+        // page, so finish the layout before resolving the definition page.
+        await host.EnsureCompleteLayoutAsync();
+        host.ScrollToOffset(offset);
+        return true;
+    }
+
+    private const string PlainFootnoteFragmentPrefix = "__libzora-plain-footnote-";
+
+    private static bool TryParsePlainFootnoteOffset(string? fragment, out int offset)
+    {
+        offset = -1;
+        if (string.IsNullOrWhiteSpace(fragment)) return false;
+        var value = Uri.UnescapeDataString(fragment.TrimStart('#'));
+        if (!value.StartsWith(PlainFootnoteFragmentPrefix, StringComparison.Ordinal)) return false;
+        // Format: <section>-<key>-<definition offset>. Older synthetic
+        // fragments without the offset have only two parts and cannot jump.
+        var parts = value[PlainFootnoteFragmentPrefix.Length..].Split('-');
+        return parts.Length >= 3
+            && int.TryParse(parts[^1], NumberStyles.None, CultureInfo.InvariantCulture, out offset)
+            && offset >= 0;
+    }
+
     /// <summary>Returns from a note jump, exactly restoring the pre-jump view.</summary>
     public async Task NativeReturnFromFootnoteAsync()
     {
@@ -256,20 +323,38 @@ public partial class ReaderPage
             || _readerHost is not NativeReaderHost host
             || _epubDocument is not { } document)
             return;
+        BeginReaderNavigation();
         var point = _footnoteReturn[^1];
         _footnoteReturn.RemoveAt(_footnoteReturn.Count - 1);
         _tts?.NotifyManualNavigation();
         _footnoteNavigationInFlight = true;
         try
         {
-            if (point.ChapterIndex != _chapterIndex)
-                await NavigateToChapterAsync(host, point.ChapterIndex, new Uri(document.Chapters[point.ChapterIndex]));
+            if (point.ChapterIndex != _chapterIndex || host.HasLoadedFootnoteFragment)
+            {
+                if (!await NavigateToChapterAsync(
+                        host,
+                        point.ChapterIndex,
+                        new Uri(document.Chapters[point.ChapterIndex]),
+                        composeTextOffset: point.ContentPosition?.TextOffset,
+                        allowPartialCompose: false))
+                    throw new InvalidOperationException(UiText.Get("无法定位注释"));
+            }
+            else if (!host.IsLayoutComplete)
+            {
+                await host.EnsureCompleteLayoutAsync();
+            }
             var restored = point.ContentPosition is { } contentPosition
                 && host.RestoreContentPosition(contentPosition);
             if (!restored) host.SeekToPixelScroll(point.ScrollPosition);
             UpdateEpubLabels();
             _footnoteJumpBacklink = point.Backlink;
-            if (_footnoteReturn.Count == 0) _footnoteProgressSuppressed = false;
+            if (_footnoteReturn.Count == 0)
+            {
+                _footnoteProgressSuppressed = false;
+                _footnoteBodyProgress = null;
+                _footnoteReturnHasBaseline = false;
+            }
             MarkFootnoteReturnSettled();
             NotifyNativeState();
             if (_footnoteReturn.Count == 0) _ = SaveProgressSoonAsync(force: true);
@@ -295,14 +380,15 @@ public partial class ReaderPage
     /// </summary>
     private bool DismissFootnoteReturnIfReaderMoved(double top, double left)
     {
-        if (_footnoteNavigationInFlight
+        if (_footnoteNavigationInFlight || IsAuxiliaryChapter(_chapterIndex)
             || !_footnoteReturnHasBaseline
             || _footnoteReturn.Count == 0)
         {
             return false;
         }
-        // The jump and restore settle their own scroll messages first.
-        if (DateTime.UtcNow - _footnoteReturnSettledAt < TimeSpan.FromMilliseconds(500)) return false;
+        // Programmatic jump/restore messages are synchronous and protected by
+        // _footnoteNavigationInFlight. Never absorb a real turn into a timed
+        // settling window: the first movement away ends the detour.
         if (_chapterIndex == _footnoteReturnSettledChapter
             && Math.Abs(top - _footnoteReturnSettledTop) <= 2
             && Math.Abs(left - _footnoteReturnSettledLeft) <= 2)
@@ -313,20 +399,66 @@ public partial class ReaderPage
         return true;
     }
 
+    /// <summary>
+    /// Jumps to an in-chapter figure or table target while recording a return
+    /// point so the reader can return to the referring paragraph with one tap.
+    /// </summary>
+    private async Task JumpToInChapterFragmentWithReturnAsync(NativeReaderHost host, string fragment)
+    {
+        if (!_usesNativeFrontend || _epubDocument is not { } document) return;
+        var generation = _readerNavigationGeneration;
+        var originChapter = _chapterIndex;
+        var returnPoint = new FootnoteReturnPoint(
+            _chapterIndex,
+            host.CaptureContentPosition(),
+            (int)Math.Clamp(_epubPosition, 0, int.MaxValue),
+            _footnoteJumpBacklink);
+        if (!_footnoteProgressSuppressed)
+        {
+            var saved = await SaveProgressSoonAsync(force: true);
+            if (!IsReaderNavigationCurrent(generation, host, document, originChapter)) return;
+            if (!saved || _lastSavedProgress is null)
+            {
+                _shell.ShowToast(UiText.Get("无法保存阅读进度，请稍后重试。"));
+                return;
+            }
+            _footnoteBodyProgress = _lastSavedProgress;
+        }
+        if (!IsReaderNavigationCurrent(generation, host, document, originChapter)) return;
+        NativeDismissFootnote();
+        _footnoteReturn.Add(returnPoint);
+        if (_footnoteReturn.Count > MaximumFootnoteReturnDepth) _footnoteReturn.RemoveAt(1);
+        _footnoteProgressSuppressed = _footnoteBodyProgress is not null;
+        _footnoteJumpBacklink = null;
+        _footnoteNavigationInFlight = true;
+        try
+        {
+            host.ScrollToFragment(fragment);
+            UpdateEpubLabels();
+            MarkFootnoteReturnSettled();
+            NotifyNativeState();
+        }
+        finally
+        {
+            _footnoteNavigationInFlight = false;
+        }
+    }
+
     /// <summary>Remembers the note location a reader must leave to end the detour.</summary>
     private void MarkFootnoteReturnSettled()
     {
         if (_footnoteReturn.Count == 0) return;
         _footnoteReturnSettledChapter = _chapterIndex;
-        _footnoteReturnSettledTop = _lastScrollTop;
-        _footnoteReturnSettledLeft = _lastScrollLeft;
-        _footnoteReturnSettledAt = DateTime.UtcNow;
+        var position = (_readerHost as NativeReaderHost)?.GetScrollState().Position;
+        _footnoteReturnSettledTop = _layout.FlowMode == 0 ? position ?? _lastScrollTop : 0;
+        _footnoteReturnSettledLeft = _layout.FlowMode == 0 ? 0 : position ?? _lastScrollLeft;
         _footnoteReturnHasBaseline = true;
     }
 
     /// <summary>Leaves footnote browsing for an explicit TOC, slider or link jump.</summary>
     private void ClearFootnoteNavigation()
     {
+        _footnoteBodyProgress = null;
         if (_footnoteReturn.Count == 0 && !_footnoteProgressSuppressed) return;
         _footnoteReturn.Clear();
         _footnoteJumpBacklink = null;
@@ -372,19 +504,75 @@ public partial class ReaderPage
     private static Uri? TryFootnoteTarget(string href) =>
         Uri.TryCreate(href, UriKind.Absolute, out var target) && target.IsFile ? target : null;
 
-    private static string NormalizeFootnoteHref(string href) =>
-        Uri.TryCreate(href, UriKind.Absolute, out var target)
-            ? EpubFootnoteResolver.NormalizeTargetKey(target.AbsoluteUri)
-            : href;
+    private string NormalizeFootnoteHref(string href)
+    {
+        if (TryResolveChapterHref(href, out var target))
+            return EpubFootnoteResolver.NormalizeTargetKey(target.AbsoluteUri);
+        return href;
+    }
+
+    private bool TryResolveChapterHref(string? href, out Uri target)
+    {
+        target = null!;
+        if (string.IsNullOrWhiteSpace(href)) return false;
+        if (Uri.TryCreate(href, UriKind.Absolute, out var absolute))
+        {
+            target = absolute;
+            return true;
+        }
+        if (_epubDocument is { } document && _chapterIndex >= 0 && _chapterIndex < document.Chapters.Count
+            && Uri.TryCreate(new Uri(document.Chapters[_chapterIndex]), href, out var resolved))
+        {
+            target = resolved;
+            return true;
+        }
+        return false;
+    }
+
+    private bool IsExactFootnoteBacklink(string? href) =>
+        _footnoteReturn.Count > 0
+        && _footnoteJumpBacklink is { } backlink
+        && !string.IsNullOrWhiteSpace(href)
+        && string.Equals(NormalizeFootnoteHref(href), backlink, StringComparison.Ordinal);
+
+    private bool IsReturnLinkToFootnoteOrigin(string? href)
+    {
+        if (IsExactFootnoteBacklink(href)) return true;
+        if (_footnoteReturn.Count == 0 || _epubDocument is not { } document) return false;
+        var point = _footnoteReturn[^1];
+        if (point.ChapterIndex < 0 || point.ChapterIndex >= document.Chapters.Count)
+            return false;
+        if (!TryResolveChapterHref(href, out var target)
+            || !target.IsFile
+            || string.IsNullOrEmpty(target.Fragment))
+            return false;
+        var targetPath = Path.GetFullPath(target.LocalPath);
+        var returnPath = Path.GetFullPath(document.Chapters[point.ChapterIndex]);
+        return string.Equals(targetPath, returnPath, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string FootnoteTitle(string? marker)
     {
         var value = (marker ?? string.Empty).Trim();
-        if (value.Length == 0 || value == "注") return UiText.Get("注释");
-        var trimmed = value.Trim('[', ']', '【', '】', '(', ')', '（', '）').Trim();
+        if (value.Length == 0 || value is "注" or "註") return UiText.Get("注释");
+        var trimmed = FootnoteLabelCore(value, normalizeEnclosedNumber: false);
         if (trimmed.Length == 0) return UiText.Get("注释");
         if (trimmed.Length > 12) trimmed = trimmed[..12];
         return UiText.Get("注 {0}", trimmed);
+    }
+
+    private static string FootnoteLabelCore(string label, bool normalizeEnclosedNumber = true)
+    {
+        var core = label.Trim('[', ']', '［', '］', '〔', '〕', '【', '】', '(', ')', '（', '）').Trim();
+        if (core.Length > 0 && core[0] is '注' or '註') core = core[1..].Trim();
+        if (normalizeEnclosedNumber && core.Length == 1
+            && char.GetUnicodeCategory(core[0]) == UnicodeCategory.OtherNumber)
+        {
+            var number = char.GetNumericValue(core[0]);
+            if (number >= 0 && number <= 50 && number == Math.Truncate(number))
+                core = ((int)number).ToString(CultureInfo.InvariantCulture);
+        }
+        return core;
     }
 
     /// <summary>
@@ -396,47 +584,33 @@ public partial class ReaderPage
     {
         var label = (marker ?? string.Empty).Trim();
         if (label.Length == 0 || text.Length == 0) return text;
-        var core = label.Trim('[', ']', '【', '】', '(', ')', '（', '）').Trim();
-        if (core.StartsWith('注')) core = core[1..].TrimStart(' ', '　');
+        var core = FootnoteLabelCore(label);
         if (core.Length == 0) core = label;
-
-        // A bracketed marker is unambiguous even when the note text follows it
-        // without a space, as in Calibre's "<a>[1]</a>野人：…".
-        if (label.Length > 2
-            && "[(［〔【（".Contains(label[0])
-            && "])］〕】）".Contains(label[^1])
-            && text.StartsWith(label, StringComparison.Ordinal))
-        {
-            var rest = text[label.Length..].TrimStart(
-                ' ', '\t', '　', '：', ':', '、', '。', '，', ',', '.', '．', ')', '）', '】', ']');
-            if (rest.Length > 0) return rest;
-        }
-
         var candidates = new[]
         {
-            label,
-            core,
-            "注" + core,
-            "注 " + core,
-            "[" + core + "]",
-            "【" + core + "】",
+            label, core, "注" + core, "注 " + core, "註" + core, "註 " + core,
+            "[" + core + "]", "［" + core + "］", "〔" + core + "〕", "【" + core + "】",
+            "(" + core + ")", "（" + core + "）",
         };
         foreach (var candidate in candidates.Distinct(StringComparer.Ordinal))
         {
             if (!text.StartsWith(candidate, StringComparison.Ordinal)) continue;
             var rest = text[candidate.Length..];
             if (rest.Length == 0) continue;
+            // Publishers may use a bare "1" in the body and "[1]" in the
+            // definition. Brackets identify the label even without whitespace;
+            // bare digits still require a separator so "1月…" stays intact.
+            var bracketed = candidate.Length > 2 && "[(［〔【（".Contains(candidate[0])
+                && "])］〕】）".Contains(candidate[^1]);
+            var enclosedNumber = candidate.Length == 1
+                && char.GetUnicodeCategory(candidate[0]) == UnicodeCategory.OtherNumber;
             var separator = rest[0];
             var dotSeparator = separator is '.' or '．' or '，' or ','
                 && (rest.Length == 1 || char.IsWhiteSpace(rest[1]));
-            if (!char.IsWhiteSpace(separator)
-                && !"：:、。）)】]".Contains(separator)
-                && !dotSeparator)
-            {
-                continue;
-            }
-            rest = rest.TrimStart(' ', '\t', '　', '：', ':', '、', '。', '，', ',', '.', '．',
-                '）', ')', '】', ']');
+            if (!bracketed && !enclosedNumber && !char.IsWhiteSpace(separator)
+                && !"：:、。）)】]〕］".Contains(separator) && !dotSeparator) continue;
+            rest = rest.TrimStart(' ', '\t', '\r', '\n', '　', '：', ':', '、', '。', '，', ',', '.', '．',
+                '）', ')', '】', ']', '〕', '］');
             if (rest.Length > 0) return rest;
         }
         return text;

@@ -11,7 +11,6 @@ public sealed record WikipediaArticle(string Title, string Extract, Uri Url, str
 public sealed class WikipediaLookupService
 {
     private const int MaximumQueryLength = 120;
-    private const int ExtractCharacterLimit = 420;
     private static readonly HttpClient SharedHttpClient = CreateHttpClient();
     private readonly HttpClient _httpClient;
 
@@ -28,22 +27,35 @@ public sealed class WikipediaLookupService
         var query = NormalizeQuery(term);
         if (query.Length == 0 || query.Length > MaximumQueryLength) return null;
 
-        var primaryLanguage = preferredLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-            ? "zh"
-            : "en";
-        var fallbackLanguage = primaryLanguage == "zh" ? "en" : "zh";
+        var primaryLanguage = ResolveEdition(preferredLanguage);
+        var fallbackLanguage = primaryLanguage == "en" ? "zh" : "en";
 
-        var article = await LookupInLanguageAsync(query, primaryLanguage, cancellationToken)
+        var article = await LookupInLanguageAsync(query, primaryLanguage, preferredLanguage, cancellationToken)
             .ConfigureAwait(false);
         if (article is not null) return article;
 
-        return await LookupInLanguageAsync(query, fallbackLanguage, cancellationToken)
+        return await LookupInLanguageAsync(query, fallbackLanguage, preferredLanguage, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static string ResolveEdition(string preferredLanguage)
+    {
+        var code = (preferredLanguage ?? string.Empty).Trim().Replace('_', '-').ToLowerInvariant();
+        if (code.StartsWith("zh", StringComparison.Ordinal)) return "zh";
+        if (code.StartsWith("ja", StringComparison.Ordinal)) return "ja";
+        if (code.StartsWith("de", StringComparison.Ordinal)) return "de";
+        if (code.StartsWith("fr", StringComparison.Ordinal)) return "fr";
+        if (code.StartsWith("ko", StringComparison.Ordinal)) return "ko";
+        if (code.StartsWith("es", StringComparison.Ordinal)) return "es";
+        if (code.StartsWith("it", StringComparison.Ordinal)) return "it";
+        if (code.StartsWith("pt", StringComparison.Ordinal)) return "pt";
+        return "en";
     }
 
     private async Task<WikipediaArticle?> LookupInLanguageAsync(
         string query,
         string language,
+        string preferredLanguage,
         CancellationToken cancellationToken)
     {
         var parameters = new Dictionary<string, string>
@@ -56,11 +68,15 @@ public sealed class WikipediaLookupService
             ["prop"] = "extracts|info",
             ["exintro"] = "1",
             ["explaintext"] = "1",
-            ["exchars"] = ExtractCharacterLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["inprop"] = "url"
         };
         if (language == "zh")
-            parameters["variant"] = "zh-cn";
+        {
+            var code = (preferredLanguage ?? string.Empty).Trim().Replace('_', '-').ToLowerInvariant();
+            var isHant = code.Contains("hant", StringComparison.Ordinal)
+                || code is "zh-tw" or "zh-hk" or "zh-mo";
+            parameters["variant"] = isHant ? "zh-hant" : "zh-cn";
+        }
 
         var queryString = string.Join(
             "&",
@@ -97,7 +113,7 @@ public sealed class WikipediaLookupService
                 continue;
 
             var title = ReadString(page, "title");
-            var extract = ReadString(page, "extract");
+            var extract = NormalizeExtract(ReadString(page, "extract"));
             var pageUrl = ReadString(page, "fullurl");
             if (title.Length == 0 || extract.Length == 0
                 || !Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri)
@@ -130,5 +146,31 @@ public sealed class WikipediaLookupService
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()?.Trim() ?? string.Empty
             : string.Empty;
+
+    internal static string NormalizeExtract(string extract)
+    {
+        if (string.IsNullOrWhiteSpace(extract)) return string.Empty;
+        var lines = extract.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n');
+        var normalized = new List<string>(lines.Length);
+        var previousBlank = false;
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                if (normalized.Count > 0 && !previousBlank)
+                    normalized.Add(string.Empty);
+                previousBlank = true;
+                continue;
+            }
+            normalized.Add(trimmed);
+            previousBlank = false;
+        }
+        while (normalized.Count > 0 && normalized[^1].Length == 0)
+            normalized.RemoveAt(normalized.Count - 1);
+        return string.Join("\n", normalized);
+    }
 
 }

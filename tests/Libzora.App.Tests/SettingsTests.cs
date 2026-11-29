@@ -65,6 +65,32 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         Assert.False(scope.Get<Grid>("OnboardingDevicePage").IsVisible);
         Assert.Equal("2 / 3", scope.Get<TextBlock>("OnboardingStepText").Text);
 
+        // The first-run disclaimer offers the same offline legal documents as
+        // the About pane, without leaving the setup flow.
+        var termsButton = scope.Get<Button>("OnboardingUserAgreementButton");
+        var privacyButton = scope.Get<Button>("OnboardingPrivacyPolicyButton");
+        Assert.True(termsButton.IsEffectivelyVisible);
+        Assert.True(privacyButton.IsEffectivelyVisible);
+
+        termsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Render();
+        Assert.True(scope.Get<Grid>("LegalOverlay").IsVisible);
+        Capture(scope.Window, "onboarding-legal-terms");
+        var termsTitle = scope.Get<TextBlock>("LegalTitleText").Text;
+        Assert.False(string.IsNullOrWhiteSpace(termsTitle));
+        scope.Get<Button>("LegalCloseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Render();
+        Assert.False(scope.Get<Grid>("LegalOverlay").IsVisible);
+        Assert.True(scope.Get<Grid>("OnboardingDisclaimerPage").IsVisible);
+
+        privacyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Render();
+        Assert.True(scope.Get<Grid>("LegalOverlay").IsVisible);
+        Assert.NotEqual(termsTitle, scope.Get<TextBlock>("LegalTitleText").Text);
+        scope.Get<Button>("LegalCloseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Render();
+        Assert.False(scope.Get<Grid>("LegalOverlay").IsVisible);
+
         scope.Get<Button>("OnboardingNextButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(scope.Get<TextBlock>("OnboardingDisclaimerStatusText").IsVisible);
         Assert.True(scope.Get<Grid>("OnboardingDisclaimerPage").IsVisible);
@@ -204,7 +230,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
     [Fact]
     public Task S3ChangesAreDraftsUntilExplicitSaveAndSurviveNavigationAndRefresh() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialSyncSettings: new S3SyncSettings { EncryptionKey = "test-sync-key" });
         var original = await scope.Sync.LoadSettingsAsync();
         scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
         scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked = true;
@@ -237,7 +263,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
     [Fact]
     public Task WebDavChoicePersistsWithoutLosingS3AndDraftsDoNotChangeSavedProvider() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialSyncSettings: new S3SyncSettings { EncryptionKey = "test-sync-key" });
         scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
         scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked = true;
         scope.Get<ToggleSwitch>("S3AutomaticSyncCheck").IsChecked = false;
@@ -607,6 +633,26 @@ public sealed partial class SettingsTests(SettingsUiSession session)
     });
 
     [Fact]
+    public Task AboutExposesLegalLinks() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(new AppSettings
+        {
+            UiLanguage = "zh-CN", OnboardingCompleted = true, NetworkEnabled = false,
+            AutoUpdateCheckEnabled = false, AutoConnectDevice = false, GridGalleryDisplay = false
+        });
+        scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        scope.Call("ShowSettingsSection", "About");
+        await Render();
+        scope.Get<ScrollViewer>("SettingsScrollViewer").ScrollToEnd();
+        await Render();
+        var terms = scope.Get<Button>("UserAgreementButton");
+        Assert.True(terms.IsEffectivelyVisible);
+        Assert.Equal("用户协议", terms.Content?.ToString());
+        Assert.Equal("隐私政策", scope.Get<Button>("PrivacyPolicyButton").Content?.ToString());
+        Capture(scope.Window, "zh-CN-about-legal");
+    });
+
+    [Fact]
     public Task AdvancedExposesSoftwareLogExport() => Run(async () =>
     {
         await using var scope = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN" });
@@ -786,7 +832,8 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         public void RequestQuit() => Call("RequestApplicationQuit");
 
         public static async Task<TestWindow> Create(AppSettings? settings = null, IBookFormatConverter? formatConverter = null,
-            IReaderHostFactory? readerHostFactory = null, ISyncService? syncService = null)
+            IReaderHostFactory? readerHostFactory = null, ISyncService? syncService = null,
+            SyncProviderRegistry? syncProviders = null, S3SyncSettings? initialSyncSettings = null)
         {
             ((Libzora.App)Application.Current!).ApplyLanguage("zh-CN");
             var directory = Path.Combine(Path.GetTempPath(), "libzora-settings-tests", Guid.NewGuid().ToString("N"));
@@ -800,9 +847,12 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             await new AppSettingsStore(paths).SaveAsync(initial);
             var library = new SqliteBookLibraryService(paths, new BookMetadataService());
             await library.InitializeAsync();
-            var services = readerHostFactory is null && syncService is null ? null
+            if (initialSyncSettings is not null)
+                await new S3SyncSettingsStore(paths, new TestSecretProtector()).SaveAsync(
+                    Guid.NewGuid().ToString("N"), initialSyncSettings);
+            var services = readerHostFactory is null && syncService is null && syncProviders is null ? null
                 : new AppServices(new TestSecretProtector(), _ => null,
-                    FormatReaderHostFactory: readerHostFactory, SyncService: syncService);
+                    FormatReaderHostFactory: readerHostFactory, SyncService: syncService, SyncProviders: syncProviders);
             var window = new MainWindow(paths, library, formatConverter: formatConverter,
                 startupSettings: initial, services: services) { Width = 1294, Height = 818 };
             var scope = new TestWindow(window, paths, directory);

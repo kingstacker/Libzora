@@ -70,6 +70,11 @@ public partial class MainWindow
         }
     }
 
+    private void ConfigureDevicePollingInterval() =>
+        _stage3Timer.Interval = _deviceChangeNotifier is null
+            ? TimeSpan.FromMilliseconds(500)
+            : TimeSpan.FromSeconds(3);
+
     private void InitializeDeviceChangeNotifier(Func<IntPtr, IDeviceChangeNotifier?>? factory)
     {
         if (factory is null || _deviceChangeNotifier is not null || _kindle is null) return;
@@ -91,6 +96,10 @@ public partial class MainWindow
         {
             Debug.WriteLine($"Device change notifications unavailable: {exception}");
         }
+        finally
+        {
+            ConfigureDevicePollingInterval();
+        }
     }
 
     private void DisposeDeviceChangeNotifier()
@@ -106,13 +115,23 @@ public partial class MainWindow
 #if DEBUG
         Console.Error.WriteLine("Device change notification received.");
 #endif
-        // The native callback runs inside the window procedure; defer all work
-        // and coalesce the burst of Windows device-change messages.
+        // The native callback runs inside the window procedure; defer work.
+        // Use a leading-edge delay: restarting it for every USB message could
+        // postpone detection indefinitely during driver enumeration.
         Dispatcher.UIThread.Post(() =>
         {
             if (_lifetimeCancellation.IsCancellationRequested) return;
             _deviceChangePending = true;
-            _deviceChangeDebounceTimer.Stop();
+            _deviceChangeRetryUntil = Environment.TickCount64 + 5_000;
+            if (_deviceBookScanTask is { IsCompleted: false })
+            {
+                // A read-only scan of the old topology must not hold the MTP
+                // gate while the next attachment is trying to connect.
+                _deviceBooksDirty = true;
+                CancelQuietly(_deviceBookScanCancellation);
+            }
+            if (_deviceChangeDebounceTimer.IsEnabled) return;
+            _deviceChangeDebounceTimer.Interval = DeviceChangeCoalescingDelay;
             _deviceChangeDebounceTimer.Start();
         });
     }
@@ -124,12 +143,26 @@ public partial class MainWindow
         if (!_stage3Ready) return;
         if (_isRefreshingDevices || _deviceEjectInProgress)
         {
+            _deviceChangeDebounceTimer.Interval = DeviceChangeRetryDelay;
             _deviceChangeDebounceTimer.Start();
             return;
         }
         _deviceChangePending = false;
         _stage3IdleTicks = 0;
         await RefreshDevicesAsync(scanBooks: DevicePage.IsVisible, _lifetimeCancellation.Token);
+        // USB arrival often precedes a mounted volume or unlocked MTP storage.
+        // A single early empty result must not defer reconnect to the 6s/15s
+        // idle poll. Retry briefly, but never reopen a reader the user stopped
+        // or ignored, and never turn this into permanent aggressive polling.
+        if (!_lifetimeCancellation.IsCancellationRequested && !_deviceChangePending
+            && _kindle is not null && CurrentDevice is null
+            && _manuallyDisconnectedDeviceId is null && _ignoredDeviceId is null
+            && Environment.TickCount64 < _deviceChangeRetryUntil)
+        {
+            _deviceChangePending = true;
+            _deviceChangeDebounceTimer.Interval = DeviceChangeRetryDelay;
+            _deviceChangeDebounceTimer.Start();
+        }
     }
 
     private bool IsCurrentDevice(KindleDevice device) => CurrentDevice is { } current && IsSameDevice(current, device);
@@ -140,11 +173,16 @@ public partial class MainWindow
         && left.RootPath.TrimEnd('/', '\\').Equals(right.RootPath.TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase)
         && left.Profile.BooksDirectory.Equals(right.Profile.BooksDirectory, StringComparison.OrdinalIgnoreCase);
 
-    private async Task EnsureCurrentDeviceAsync(KindleDevice device)
+    private Task EnsureCurrentDeviceAsync(KindleDevice device) =>
+        EnsureCurrentDeviceCancellableAsync(device, _lifetimeCancellation.Token);
+
+    private async Task EnsureCurrentDeviceCancellableAsync(KindleDevice device, CancellationToken cancellationToken)
     {
         var message = T("设备连接已变化，请确认当前设备后重试。");
         if (_kindle is null || !IsCurrentDevice(device)) throw new IOException(message);
-        var detected = await DetectDevicesWithTimeoutAsync(_lifetimeCancellation.Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
+        var detected = await DetectDevicesWithTimeoutAsync(linked.Token);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!IsCurrentDevice(device)) throw new IOException(message);
         if (detected.Count == 1 && IsSameDevice(detected[0], device)) return;
         _acceptedDeviceId = null;
@@ -153,10 +191,10 @@ public partial class MainWindow
         throw new IOException(message);
     }
 
-    private bool CanDeleteReadingMaterial(Stage3ReadingMaterialViewModel item) => item.CanDelete
-        && (item.Source == ReadingMaterialSource.Local || CurrentDevice is { } device
+    private bool CanDeleteReadingMaterial(Stage3ReadingMaterialViewModel item) => item.SourceItems.All(source => source.CanDelete
+        && (source.Source == ReadingMaterialSource.Local || CurrentDevice is { } device
             && device.Profile.CanDeleteNotes
-            && string.Equals(item.SourceDeviceId, device.Identity, StringComparison.OrdinalIgnoreCase));
+            && string.Equals(source.SourceDeviceId, device.Identity, StringComparison.OrdinalIgnoreCase)));
 
     private static string DeviceTransferDescription(KindleDevice device) => device.Profile.UsesKindleThumbnails
         ? Environment.NewLine + Environment.NewLine + T("EPUB/MOBI 会先转换为 Kindle 兼容的 AZW3。")
@@ -182,12 +220,15 @@ public partial class MainWindow
 
     private void ClearDisconnectedDeviceNotes()
     {
-        foreach (var item in _allStage3ReadingMaterials.Where(item => item.Source != ReadingMaterialSource.Local).ToArray())
+        var removed = _allStage3ReadingMaterials.Where(item => item.Source != ReadingMaterialSource.Local).ToArray();
+        foreach (var item in removed)
         {
             _allStage3ReadingMaterials.Remove(item);
             item.Dispose();
         }
         UpdateKindleAnnotationSyncButtonVisibility();
-        if (ReadingMaterialsPage.IsVisible) ApplyReadingMaterialsFilter();
+        // Disconnected polling repeats this cleanup. Rebuilding unchanged local
+        // cards resets pointerover under a stationary mouse and flashes the fill.
+        if (removed.Length > 0 && ReadingMaterialsPage.IsVisible) ApplyReadingMaterialsFilter();
     }
 }

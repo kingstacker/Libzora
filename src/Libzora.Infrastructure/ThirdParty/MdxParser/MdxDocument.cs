@@ -1,8 +1,10 @@
 ﻿using MdxParser.Models;
 using NeoSmart.Hashing.XXHash;
+using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
-using System.Xml.Serialization;
+using System.Xml.Linq;
 
 namespace MdxParser
 {
@@ -49,8 +51,12 @@ namespace MdxParser
                 {
                     if (Version >= 3.0)
                         m_Encoding = Encoding.UTF8;
-                    else if ("GBK".Equals(Header?.Encoding) || "GB2312".Equals(Header?.Encoding))
+                    else if ("GBK".Equals(Header?.Encoding, StringComparison.OrdinalIgnoreCase)
+                             || "GB2312".Equals(Header?.Encoding, StringComparison.OrdinalIgnoreCase))
                         m_Encoding = Encoding.GetEncoding("GB18030");
+                    else if ("UTF-16LE".Equals(Header?.Encoding, StringComparison.OrdinalIgnoreCase)
+                             || "UTF16".Equals(Header?.Encoding, StringComparison.OrdinalIgnoreCase))
+                        m_Encoding = Encoding.GetEncoding("utf-16");
                     else if (!string.IsNullOrEmpty(Header?.Encoding))
                         m_Encoding = Encoding.GetEncoding(Header.Encoding);
                     else
@@ -76,6 +82,7 @@ namespace MdxParser
         #endregion
 
         #region Ctr
+        static MdxDocument() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         public MdxDocument(string path) : this(path, null) { }
         public MdxDocument(string path, Encoding? encoding) : this(File.OpenRead(path), encoding)
         {
@@ -166,11 +173,11 @@ namespace MdxParser
             var headBuf = new byte[headSize];
             readBytes(Stream, headBuf);
 
-            byte[] utf8headBuf = headBuf[(headBuf.Length - 2)..].SequenceEqual(new byte[] { 0, 0 }) ?
+            byte[] utf8headBuf = headBuf.Length >= 2 && headBuf[(headBuf.Length - 2)..].SequenceEqual(new byte[] { 0, 0 }) ?
                 Encoding.Convert(Encoding.GetEncoding("utf-16"), Encoding.UTF8, headBuf) :
                 headBuf;
 
-            var headStr = Encoding.UTF8.GetString(utf8headBuf, 0, utf8headBuf.Length - 1);  // head以字节为x00结尾，此处去除；
+            var headStr = Encoding.UTF8.GetString(utf8headBuf).TrimEnd('\0');  // head以字节为x00结尾，此处去除；
             var adler32 = (uint)readInt32B(Stream);
             var headHash = adler32Compute(headBuf);
             if (headHash != adler32)
@@ -201,31 +208,44 @@ namespace MdxParser
             if (header.StyleSheet != null)
             {
                 var lines = header.StyleSheet.Split('\n');
-                if (lines.Length > 2)
+                for (int i = 0; i + 2 < lines.Length; i += 3)
                 {
-                    for (int i = 0; i < lines.Length; i = i + 3)
-                    {
-                        m_StyleSheet.Add(lines[i], (lines[i + 1], lines[i + 2]));
-                    }
+                    m_StyleSheet[lines[i]] = (lines[i + 1], lines[i + 2]);
                 }
             }
             return header;
         }
         private MdxHeader parseHeader(string headStr)
         {
-            if (headStr.StartsWith("<Dictionary"))
-                headStr = "<ZDB" + headStr.Substring(11);
-            else if (headStr.StartsWith("<Library_Data"))
-            {
-                headStr = "<ZDB" + headStr.Substring(13);
+            headStr = headStr.TrimEnd('\0').Trim();
+            if (headStr.StartsWith("<Library_Data", StringComparison.Ordinal))
                 m_Encoding = Encoding.GetEncoding("utf-16");
-            }
-            // <Dictionary GeneratedByEngineVersion="1.2" RequiredEngineVersion="1.2"
-            // <ZDB GeneratedByEngineVersion = "3.0" RequiredEngineVersion = "3.0"
-            XmlSerializer xmlSerializer = new XmlSerializer(typeof(MdxHeader));
-            TextReader reader = new StringReader(headStr);
 
-            return (MdxHeader)xmlSerializer.Deserialize(reader);
+            // Parse directly with XElement instead of XmlSerializer so iOS AOT
+            // and trimmed builds do not rely on runtime code generation.
+            var element = XElement.Parse(headStr);
+            string? Attr(string name) =>
+                element.Attribute(name)?.Value
+                ?? element.Attributes().FirstOrDefault(a => string.Equals(a.Name.LocalName, name, StringComparison.OrdinalIgnoreCase))?.Value;
+            float FloatAttr(string name) =>
+                float.TryParse(Attr(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0f;
+
+            return new MdxHeader
+            {
+                UUID = Attr("UUID"),
+                GeneratedByEngineVersion = FloatAttr("GeneratedByEngineVersion"),
+                RequiredEngineVersion = FloatAttr("RequiredEngineVersion"),
+                Encrypted = Attr("Encrypted"),
+                Encoding = Attr("Encoding"),
+                Format = Attr("Format"),
+                Compact = Attr("Compact"),
+                Compat = Attr("Compat"),
+                KeyCaseSensitive = Attr("KeyCaseSensitive"),
+                Description = Attr("Description"),
+                Title = Attr("Title"),
+                DataSourceFormat = Attr("DataSourceFormat"),
+                StyleSheet = Attr("StyleSheet")
+            };
         }
         #endregion
         private List<KeyData> m_KeyList;
@@ -236,55 +256,67 @@ namespace MdxParser
             {
                 if (m_KeyList == null)
                 {
-                    m_KeyList = new List<KeyData>();
-                    Blocks[BlockType.KeyData].KeyBlocks.ForEach(kb =>
+                    var keyBlocks = Blocks[BlockType.KeyData].KeyBlocks;
+                    if (keyBlocks.Count > 1)
                     {
-                        m_KeyList.AddRange(splitKeyBlock(kb.getDecompressedData()));
-                    });
-
+                        var perBlock = new List<KeyData>[keyBlocks.Count];
+                        Parallel.For(0, keyBlocks.Count, index =>
+                        {
+                            perBlock[index] = splitKeyBlockList(keyBlocks[index].getDecompressedData());
+                        });
+                        var total = 0;
+                        foreach (var list in perBlock) total += list.Count;
+                        m_KeyList = new List<KeyData>(total);
+                        foreach (var list in perBlock) m_KeyList.AddRange(list);
+                    }
+                    else
+                    {
+                        m_KeyList = new List<KeyData>();
+                        foreach (var kb in keyBlocks)
+                            m_KeyList.AddRange(splitKeyBlockList(kb.getDecompressedData()));
+                    }
                 }
                 return m_KeyList;
             }
         }
-        private IEnumerable<KeyData> splitKeyBlock(byte[] keyData)
+        private List<KeyData> splitKeyBlockList(byte[] keyData)
         {
-            int startIndex = 0, endIndex = 0, width;
-            byte[] delimiter;
-            // key text ends with '\x00'
-            if (Encoding == Encoding.GetEncoding("utf-16"))
+            var result = new List<KeyData>();
+            int startIndex = 0;
+            int numberWidth = NumberWidth;
+            var encoding = Encoding;
+            bool isUtf16 = encoding.CodePage is 1200 or 1201;
+            int width = isUtf16 ? 2 : 1;
+            var span = keyData.AsSpan();
+            while (startIndex + numberWidth <= keyData.Length)
             {
-                delimiter = new byte[] { 0, 0 };
-                width = 2;
-            }
-            else
-            {
-                delimiter = new byte[] { 0 };
-                width = 1;
-            }
-            while (startIndex < keyData.Length)
-            {
-                // the corresponding record's offset in record block
-                var keyId = readNumber(keyData[startIndex..(startIndex + NumberWidth)]);
-                int i = startIndex + NumberWidth;
-                while (i < keyData.Length)
+                var keyId = readNumber(span.Slice(startIndex, numberWidth));
+                int textStart = startIndex + numberWidth;
+                int endIndex = keyData.Length;
+                if (!isUtf16)
                 {
-
-                    if (keyData[i..(i + width)].SequenceEqual(delimiter))
-                    {
-                        endIndex = i;
-                        break;
-                    }
-                    i += width;
+                    int rel = span.Slice(textStart).IndexOf((byte)0);
+                    if (rel >= 0) endIndex = textStart + rel;
                 }
-                if (endIndex < startIndex + NumberWidth)
-                    endIndex = keyData.Length;
-                var keyText = Encoding.GetString(keyData[(startIndex + NumberWidth)..endIndex]);
+                else
+                {
+                    for (int i = textStart; i + 1 < keyData.Length; i += 2)
+                    {
+                        if (keyData[i] == 0 && keyData[i + 1] == 0)
+                        {
+                            endIndex = i;
+                            break;
+                        }
+                    }
+                }
+                var keyText = encoding.GetString(keyData, textStart, endIndex - textStart);
                 var key = KeyData.of(keyId, keyText);
                 key.StartIndex = startIndex;
                 key.Size = endIndex + width - startIndex;
                 startIndex = endIndex + width;
-                yield return key;
+                result.Add(key);
             }
+            return result;
         }
 
         private List<RecordData> m_RecordList;
@@ -295,31 +327,37 @@ namespace MdxParser
             {
                 if (m_RecordList == null)
                 {
-                    m_RecordList = m_RecordList ?? new List<RecordData>();
-                    int offset = 0, i = 0;
-                    Blocks[BlockType.RecordData].KeyBlocks.ForEach(b =>
+                    var keys = KeyDatas;
+                    var encoding = Encoding;
+                    m_RecordList = new List<RecordData>(keys.Count);
+                    long offset = 0;
+                    int i = 0;
+                    foreach (var b in Blocks[BlockType.RecordData].KeyBlocks)
                     {
                         var recordData = b.getDecompressedData();
-                        while (i < KeyDatas.Count)
+                        while (i < keys.Count)
                         {
-                            long endIndex = 0, startIndex = KeyDatas[i].Id;
-                            var key = KeyDatas[i];
-                            if (key.Id - offset >= recordData.Length)
+                            var key = keys[i];
+                            long startIndex = key.Id;
+                            if (startIndex - offset >= recordData.Length)
                                 break;
-                            // record end index
-                            if (i < KeyDatas.Count - 1)
-                                endIndex = KeyDatas[i + 1].Id;
+                            long endIndex = i < keys.Count - 1 ? keys[i + 1].Id : recordData.Length + offset;
+                            int localStart = (int)(startIndex - offset);
+                            int localLength = (int)(endIndex - startIndex);
+                            if (key.Text.StartsWith("\\"))
+                            {
+                                var data = new byte[localLength];
+                                Buffer.BlockCopy(recordData, localStart, data, 0, localLength);
+                                m_RecordList.Add(RecordData.of(key.Text, data));
+                            }
                             else
-                                endIndex = recordData.Length + offset;
-                            var data = recordData[(int)(startIndex - offset)..(int)(endIndex - offset)];
-                            if (KeyDatas[i].Text.StartsWith("\\"))
-                                m_RecordList.Add(RecordData.of(KeyDatas[i].Text, data));
-                            else
-                                m_RecordList.Add(RecordData.of(KeyDatas[i].Text, Encoding.GetString(data)));
+                            {
+                                m_RecordList.Add(RecordData.of(key.Text, encoding.GetString(recordData, localStart, localLength)));
+                            }
                             i++;
                         }
                         offset += recordData.Length;
-                    });
+                    }
                 }
                 return m_RecordList;
             }
@@ -331,12 +369,13 @@ namespace MdxParser
             else
                 return readInt32(stream);
         }
-        public long readNumber(byte[] bytes)
+        public long readNumber(ReadOnlySpan<byte> bytes)
         {
             if (NumberWidth == 8)
-                return BitConverter.ToInt64(Enumerable.Reverse(bytes).ToArray());
+                return BinaryPrimitives.ReadInt64BigEndian(bytes);
             else
-                return BitConverter.ToInt32(Enumerable.Reverse(bytes).ToArray());
+                return BinaryPrimitives.ReadInt32BigEndian(bytes);
         }
+        public long readNumber(byte[] bytes) => readNumber(bytes.AsSpan());
     }
 }

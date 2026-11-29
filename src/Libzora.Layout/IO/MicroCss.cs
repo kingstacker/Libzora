@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Libzora.Layout;
 
 public sealed class CssHints
@@ -11,6 +9,38 @@ public sealed class CssHints
     /// <summary>The publisher asked for ragged-right text (`text-align: left`).</summary>
     public bool NoJustify { get; init; }
     public bool NoWrap { get; init; }
+    /// <summary>Publisher requested preformatted whitespace (`white-space: pre` / `pre-wrap`).</summary>
+    public bool? PreserveWhitespace { get; init; }
+    /// <summary>Publisher requested a monospace family (`font-family: monospace`).</summary>
+    public bool? Monospace { get; init; }
+    /// <summary>Publisher requested `float: left` (commonly used for drop caps).</summary>
+    public bool FloatLeft { get; init; }
+    /// <summary>Publisher requested a forced page break before this element.</summary>
+    public bool PageBreakBefore { get; init; }
+    /// <summary>Publisher requested a forced page break after this element.</summary>
+    public bool PageBreakAfter { get; init; }
+    /// <summary>Publisher requested keeping this element with the following block.</summary>
+    public bool PageBreakAfterAvoid { get; init; }
+    /// <summary>Publisher vertical-align; null leaves the element's default unchanged.</summary>
+    public bool? Superscript { get; init; }
+    public bool? Subscript { get; init; }
+    /// <summary>Publisher display:none; null means unspecified.</summary>
+    public bool? DisplayNone { get; init; }
+    /// <summary>Publisher visibility:hidden/collapse; null means inherited.</summary>
+    public bool? VisibilityHidden { get; init; }
+    /// <summary>Distinguishes explicit visibility:inherit from no declaration.</summary>
+    public bool VisibilitySpecified { get; init; }
+    /// <summary>Whether either independent CSS property hides this element.</summary>
+    public bool Hidden => DisplayNone == true || VisibilityHidden == true;
+    /// <summary>text-decoration; null means unspecified.</summary>
+    public bool? Underline { get; init; }
+    public bool? Strikeout { get; init; }
+    /// <summary>Publisher letter-spacing in em; NaN keeps the reader default.</summary>
+    public float LetterSpacingEm { get; init; } = float.NaN;
+    public TypesetTextCasing? Casing { get; init; }
+    public bool? SmallCaps { get; init; }
+    /// <summary>Resolved list-style-type token, or null when unspecified.</summary>
+    public string? ListStyleType { get; init; }
     /// <summary>-1 means unspecified, 0 means none, positive values limit digits; int.MaxValue means all.</summary>
     public int VerticalTextCombineLimit { get; init; } = -1;
     public TypesetVerticalOrientation? VerticalTextOrientation { get; init; }
@@ -45,7 +75,7 @@ public sealed class CssHints
 /// mirrors publisher stylesheets closely enough for emphasis, centering and
 /// nowrap while staying deterministic.
 /// </summary>
-public sealed class MicroCss
+public sealed partial class MicroCss
 {
     private readonly List<(string Selector, Dictionary<string, string> Declarations)> _rules = new();
 
@@ -58,6 +88,13 @@ public sealed class MicroCss
         }
 
         return css;
+    }
+
+    internal MicroCss Clone()
+    {
+        var copy = new MicroCss();
+        copy._rules.AddRange(_rules);
+        return copy;
     }
 
     public void Append(string? cssText)
@@ -124,6 +161,23 @@ public sealed class MicroCss
         var alignRight = false;
         var noJustify = false;
         var noWrap = false;
+        bool? superscript = null;
+        bool? subscript = null;
+        bool? displayNone = null;
+        bool? visibilityHidden = null;
+        var visibilitySpecified = false;
+        bool? underline = null;
+        bool? strikeout = null;
+        bool? preserveWhitespace = null;
+        bool? monospace = null;
+        var floatLeft = false;
+        var pageBreakBefore = false;
+        var pageBreakAfter = false;
+        var pageBreakAfterAvoid = false;
+        var letterSpacing = float.NaN;
+        TypesetTextCasing? casing = null;
+        bool? smallCaps = null;
+        string? listStyleType = null;
         var verticalTextCombineLimit = -1;
         TypesetVerticalOrientation? verticalTextOrientation = null;
         var indent = float.NaN;
@@ -168,6 +222,103 @@ public sealed class MicroCss
                         break;
                     case "white-space":
                         noWrap = value == "nowrap" || value == "pre";
+                        if (value is "pre" or "pre-wrap" or "break-spaces")
+                        {
+                            preserveWhitespace = true;
+                        }
+                        else if (value is "normal" or "nowrap")
+                        {
+                            preserveWhitespace = false;
+                        }
+                        break;
+                    case "font-family":
+                        if (value.Contains("monospace", StringComparison.OrdinalIgnoreCase)
+                            || value.Contains("courier", StringComparison.OrdinalIgnoreCase)
+                            || value.Contains("menlo", StringComparison.OrdinalIgnoreCase)
+                            || value.Contains("consolas", StringComparison.OrdinalIgnoreCase))
+                        {
+                            monospace = true;
+                        }
+                        break;
+                    case "float":
+                        floatLeft = value == "left";
+                        break;
+                    case "page-break-before":
+                    case "break-before":
+                        if (value is "always" or "page" or "left" or "right")
+                        {
+                            pageBreakBefore = true;
+                        }
+                        break;
+                    case "page-break-after":
+                    case "break-after":
+                        if (value is "always" or "page" or "left" or "right")
+                        {
+                            pageBreakAfter = true;
+                        }
+                        else if (value is "avoid" or "avoid-page")
+                        {
+                            pageBreakAfterAvoid = true;
+                        }
+                        break;
+                    case "vertical-align":
+                        if (value is "super" or "sub" or "baseline")
+                        {
+                            superscript = value == "super";
+                            subscript = value == "sub";
+                        }
+                        break;
+                    case "display":
+                        displayNone = value is "none";
+                        break;
+                    case "visibility":
+                        if (value is "hidden" or "collapse" or "visible" or "initial" or "inherit" or "unset")
+                        {
+                            visibilitySpecified = true;
+                            visibilityHidden = value switch
+                            {
+                                "hidden" or "collapse" => true,
+                                "visible" or "initial" => false,
+                                _ => null,
+                            };
+                        }
+                        break;
+                    case "text-decoration":
+                    case "text-decoration-line":
+                        if (value.Contains("none", StringComparison.Ordinal))
+                        {
+                            underline = false;
+                            strikeout = false;
+                        }
+                        else
+                        {
+                            if (value.Contains("underline", StringComparison.Ordinal)) underline = true;
+                            if (value.Contains("line-through", StringComparison.Ordinal)) strikeout = true;
+                        }
+                        break;
+                    case "letter-spacing":
+                        letterSpacing = value == "normal" ? 0f : ParseLengthEm(value);
+                        break;
+                    case "text-transform":
+                        casing = value switch
+                        {
+                            "uppercase" => TypesetTextCasing.Uppercase,
+                            "lowercase" => TypesetTextCasing.Lowercase,
+                            "capitalize" => TypesetTextCasing.Capitalize,
+                            "none" => TypesetTextCasing.None,
+                            _ => casing,
+                        };
+                        break;
+                    case "font-variant":
+                    case "font-variant-caps":
+                        if (value.Contains("small-caps", StringComparison.Ordinal)) smallCaps = true;
+                        else if (value is "normal" or "none") smallCaps = false;
+                        break;
+                    case "list-style-type":
+                        listStyleType = ParseListStyleType(value) ?? listStyleType;
+                        break;
+                    case "list-style":
+                        listStyleType = ParseListStyleShorthand(value) ?? listStyleType;
                         break;
                     case "text-combine-upright":
                     case "-webkit-text-combine":
@@ -318,6 +469,23 @@ public sealed class MicroCss
                 AlignRight = alignRight,
                 NoJustify = noJustify,
                 NoWrap = noWrap,
+                PreserveWhitespace = preserveWhitespace,
+                Monospace = monospace,
+                FloatLeft = floatLeft,
+                PageBreakBefore = pageBreakBefore,
+                PageBreakAfter = pageBreakAfter,
+                PageBreakAfterAvoid = pageBreakAfterAvoid,
+                Superscript = superscript,
+                Subscript = subscript,
+                DisplayNone = displayNone,
+                VisibilityHidden = visibilityHidden,
+                VisibilitySpecified = visibilitySpecified,
+                Underline = underline,
+                Strikeout = strikeout,
+                LetterSpacingEm = letterSpacing,
+                Casing = casing,
+                SmallCaps = smallCaps,
+                ListStyleType = listStyleType,
                 VerticalTextCombineLimit = verticalTextCombineLimit,
                 VerticalTextOrientation = verticalTextOrientation,
                 TextIndentEm = indent,
@@ -337,528 +505,5 @@ public sealed class MicroCss
                 BorderLeftEm = borderLeft,
             }
             : CssHints.None;
-    }
-
-    private static float ClampBorderWidth(float width) =>
-        float.IsNaN(width) ? float.NaN : Math.Clamp(width, 0f, 0.5f);
-
-    /// <summary>
-    /// Parses `border`/`border-top` shorthand such as `1px solid #000` or
-    /// `none`. Returns the visible width in em, 0 for an explicit none, and
-    /// NaN when the declaration cannot be understood.
-    /// </summary>
-    private static float ParseBorderSide(string value)
-    {
-        var parts = value.Split(
-            (char[]?)null,
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0)
-        {
-            return float.NaN;
-        }
-
-        var hasStyle = false;
-        var hidden = false;
-        var width = float.NaN;
-        foreach (var part in parts)
-        {
-            var token = part.ToLowerInvariant();
-            if (token is "none" or "hidden")
-            {
-                hidden = true;
-            }
-            else if (IsBorderStyle(token))
-            {
-                hasStyle = true;
-            }
-            else if (!IsBorderColor(token))
-            {
-                var parsed = ParseLengthEm(token);
-                if (!float.IsNaN(parsed))
-                {
-                    width = parsed;
-                }
-            }
-        }
-
-        if (hidden)
-        {
-            return 0f;
-        }
-
-        if (!hasStyle && float.IsNaN(width))
-        {
-            // A bare colour or `initial`/`inherit`: CSS keeps style none.
-            return IsBorderColor(value.Trim().ToLowerInvariant()) ? 0f : float.NaN;
-        }
-
-        return ClampBorderWidth(float.IsNaN(width) ? 1f / 16f : width);
-    }
-
-    private static bool IsBorderStyle(string token) =>
-        token is "solid" or "dashed" or "dotted" or "double"
-            or "groove" or "ridge" or "inset" or "outset";
-
-    private static bool IsBorderColor(string token)
-    {
-        if (token.Length == 0)
-        {
-            return false;
-        }
-
-        if (token[0] == '#'
-            || token.StartsWith("rgb", StringComparison.Ordinal)
-            || token.StartsWith("hsl", StringComparison.Ordinal)
-            || token.StartsWith("var(", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        return token is "transparent" or "currentcolor" or "initial" or "inherit"
-            or "unset" or "revert"
-            or "black" or "white" or "gray" or "grey" or "red" or "green" or "blue"
-            or "silver" or "maroon" or "navy" or "olive" or "purple" or "teal"
-            or "yellow" or "aqua" or "fuchsia" or "lime" or "orange";
-    }
-
-    private static void ApplyBorderStyle(
-        string value,
-        ref float top,
-        ref float right,
-        ref float bottom,
-        ref float left)
-    {
-        var parts = value.Split(
-            (char[]?)null,
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is < 1 or > 4)
-        {
-            return;
-        }
-
-        static bool Visible(string token) => !(token is "none" or "hidden");
-
-        var topVisible = Visible(parts[0]);
-        var rightVisible = Visible(parts.Length > 1 ? parts[1] : parts[0]);
-        var bottomVisible = Visible(parts.Length > 2 ? parts[2] : parts[0]);
-        var leftVisible = Visible(parts.Length > 3 ? parts[3] : parts.Length > 1 ? parts[1] : parts[0]);
-
-        top = StyleWidth(top, topVisible);
-        right = StyleWidth(right, rightVisible);
-        bottom = StyleWidth(bottom, bottomVisible);
-        left = StyleWidth(left, leftVisible);
-    }
-
-    private static void ApplyBorderStyleSide(string value, ref float width)
-    {
-        var token = value.Trim().ToLowerInvariant();
-        width = StyleWidth(width, token is not ("none" or "hidden"));
-    }
-
-    private static float StyleWidth(float current, bool visible)
-    {
-        if (!visible)
-        {
-            return 0f;
-        }
-
-        return float.IsNaN(current) || current <= 0f ? 1f / 16f : current;
-    }
-
-    private static int ParseTextCombineLimit(string value)
-    {
-        var parts = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0 || parts[0] == "none")
-        {
-            return 0;
-        }
-
-        if (parts[0] == "all")
-        {
-            return int.MaxValue;
-        }
-
-        if (parts[0] == "digits")
-        {
-            return parts.Length > 1 && int.TryParse(parts[1], out var limit)
-                ? Math.Clamp(limit, 2, 8)
-                : 2;
-        }
-
-        return -1;
-    }
-
-    private static TypesetVerticalOrientation? ParseVerticalOrientation(string value) =>
-        value switch
-        {
-            "upright" => TypesetVerticalOrientation.Upright,
-            "sideways" => TypesetVerticalOrientation.Sideways,
-            "mixed" => TypesetVerticalOrientation.Mixed,
-            _ => null,
-        };
-
-    /// <summary>Parses one inline style="" attribute into hints.</summary>
-    public static CssHints ParseInlineStyle(string? style)
-    {
-        if (string.IsNullOrWhiteSpace(style))
-        {
-            return CssHints.None;
-        }
-
-        var css = new MicroCss();
-        var declarations = ParseDeclarations(style);
-        if (declarations.Count == 0)
-        {
-            return CssHints.None;
-        }
-
-        css._rules.Add(("*", declarations));
-        return css.Resolve("*", Array.Empty<string>(), null);
-    }
-
-    private static bool Matches(
-        string selector,
-        string tag,
-        IReadOnlyCollection<string> classes,
-        string? id,
-        IReadOnlyCollection<string> ancestorClasses)
-    {
-        var parts = selector.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 2)
-        {
-            // The current EPUB uses selectors such as ".yinhao_r img" for
-            // decorative quote assets. The ancestor side is intentionally
-            // class-only; unsupported structural selectors are rejected when
-            // the stylesheet is parsed.
-            if (parts[0].Length < 2 || parts[0][0] != '.'
-                || !ancestorClasses.Contains(parts[0][1..]))
-            {
-                return false;
-            }
-
-            return MatchesCompound(parts[1], tag, classes, id);
-        }
-
-        return parts.Length == 1 && MatchesCompound(parts[0], tag, classes, id);
-    }
-
-    private static bool MatchesCompound(
-        string selector,
-        string tag,
-        IReadOnlyCollection<string> classes,
-        string? id)
-    {
-        foreach (var part in SplitCompound(selector))
-        {
-            switch (part[0])
-            {
-                case '.':
-                    if (!classes.Contains(part[1..]))
-                    {
-                        return false;
-                    }
-
-                    break;
-                case '#':
-                    if (!string.Equals(id, part[1..], StringComparison.Ordinal))
-                    {
-                        return false;
-                    }
-
-                    break;
-                default:
-                    if (!string.Equals(part, tag, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return false;
-                    }
-
-                    break;
-            }
-        }
-
-        return true;
-    }
-
-    private static IEnumerable<string> SplitCompound(string selector)
-    {
-        // "p.calibre5" -> ["p", ".calibre5"]; ".c" -> [".c"]; "b#id.x" -> ["b", "#id", ".x"]
-        var i = 0;
-        while (i < selector.Length)
-        {
-            var start = i;
-            if (selector[i] == '.' || selector[i] == '#')
-            {
-                i++;
-            }
-
-            while (i < selector.Length && selector[i] != '.' && selector[i] != '#')
-            {
-                i++;
-            }
-
-            yield return selector[start..i];
-        }
-    }
-
-    private static bool IsSimpleCompoundSelector(string selector)
-    {
-        var parts = selector.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 2
-            && parts[0].StartsWith('.')
-            && IsCompoundSelector(parts[1]))
-        {
-            return true;
-        }
-
-        return parts.Length == 1 && IsCompoundSelector(parts[0]);
-    }
-
-    private static bool IsCompoundSelector(string selector) =>
-        selector.Length > 0
-        && !selector.Contains('>')
-        && !selector.Contains('+')
-        && !selector.Contains('~')
-        && !selector.Contains('[')
-        && !selector.Contains(':')
-        && !selector.Contains('*');
-
-    private static Dictionary<string, string> ParseDeclarations(string text)
-    {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var declaration in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var colon = declaration.IndexOf(':');
-            if (colon <= 0)
-            {
-                continue;
-            }
-
-            var name = declaration[..colon].Trim().ToLowerInvariant();
-            var value = declaration[(colon + 1)..].Trim();
-            // `!important` is not part of the value. With no cascade beyond
-            // document order here, the flag rarely changes the winner, but
-            // leaving it attached breaks keyword comparisons such as
-            // `font-weight: bold !important`.
-            var bang = value.LastIndexOf('!');
-            if (bang >= 0
-                && value[(bang + 1)..].Trim().Equals("important", StringComparison.OrdinalIgnoreCase))
-            {
-                value = value[..bang].TrimEnd();
-            }
-
-            if (name.Length > 0 && value.Length > 0)
-            {
-                // Later declarations in a rule win, as in CSS (`display:
-                // -webkit-box; display: flex`).
-                result[name] = value;
-            }
-        }
-
-        return result;
-    }
-
-    private static float ParseEm(string value)
-    {
-        value = value.Trim();
-        if (value.EndsWith("em", StringComparison.OrdinalIgnoreCase)
-            && float.TryParse(value[..^2], System.Globalization.CultureInfo.InvariantCulture, out var em))
-        {
-            return em;
-        }
-
-        return 0f;
-    }
-
-    private static float ParseEmOrPercent(string value)
-    {
-        value = value.Trim();
-        if (value.EndsWith("em", StringComparison.OrdinalIgnoreCase)
-            && float.TryParse(value[..^2], System.Globalization.CultureInfo.InvariantCulture, out var em))
-        {
-            return em;
-        }
-
-        if (value.EndsWith('%')
-            && float.TryParse(value[..^1], System.Globalization.CultureInfo.InvariantCulture, out var percent))
-        {
-            return percent / 100f;
-        }
-
-        if (value.EndsWith("px", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^2], 1f / 16f);
-        }
-
-        if (value.EndsWith("pt", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^2], 1f / 12f);
-        }
-
-        return float.NaN;
-    }
-
-    /// <summary>
-    /// Parses a CSS length into em units relative to the body font (1em =
-    /// 16px = 12pt). Unsupported units, `auto` and percentages (whose
-    /// containing block is not known here) become NaN.
-    /// </summary>
-    private static float ParseLengthEm(string value)
-    {
-        value = value.Trim();
-        if (value.Length == 0)
-        {
-            return float.NaN;
-        }
-
-        if (value == "0" || value == "0.0")
-        {
-            return 0f;
-        }
-
-        if (value.EndsWith("rem", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^3], 1f);
-        }
-
-        if (value.EndsWith("em", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^2], 1f);
-        }
-
-        if (value.EndsWith("px", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^2], 1f / 16f);
-        }
-
-        if (value.EndsWith("pt", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseNumber(value[..^2], 1f / 12f);
-        }
-
-        return float.NaN;
-    }
-
-    private static float ParseNumber(string text, float scale)
-    {
-        return float.TryParse(
-            text.Trim(),
-            System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out var number)
-            ? number * scale
-            : float.NaN;
-    }
-
-    private static float ParseLineHeightFactor(string value)
-    {
-        value = value.Trim();
-        if (value.Equals("normal", StringComparison.OrdinalIgnoreCase))
-        {
-            return float.NaN;
-        }
-
-        float factor;
-        if (value.EndsWith('%'))
-        {
-            factor = ParseNumber(value[..^1], 0.01f);
-        }
-        else if (value.EndsWith("rem", StringComparison.OrdinalIgnoreCase))
-        {
-            factor = ParseNumber(value[..^3], 1f);
-        }
-        else if (value.EndsWith("em", StringComparison.OrdinalIgnoreCase))
-        {
-            factor = ParseNumber(value[..^2], 1f);
-        }
-        else if (value.EndsWith("px", StringComparison.OrdinalIgnoreCase))
-        {
-            factor = ParseNumber(value[..^2], 1f / 16f);
-        }
-        else if (value.EndsWith("pt", StringComparison.OrdinalIgnoreCase))
-        {
-            factor = ParseNumber(value[..^2], 1f / 12f);
-        }
-        else
-        {
-            factor = ParseNumber(value, 1f);
-        }
-
-        // Publishers occasionally emit pathological values (0, 40) meant for
-        // another medium. Keep a readable band and treat the rest as absent.
-        return factor is >= 1f and <= 4f ? factor : float.NaN;
-    }
-
-    private readonly record struct BoxEdges(float Top, float Right, float Bottom, float Left)
-    {
-        public static BoxEdges Unspecified { get; } =
-            new(float.NaN, float.NaN, float.NaN, float.NaN);
-    }
-
-    private static BoxEdges ParseBoxShorthand(string value)
-    {
-        var parts = value.Split(
-            (char[]?)null,
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is < 1 or > 4)
-        {
-            return BoxEdges.Unspecified;
-        }
-
-        var lengths = new float[parts.Length];
-        for (var index = 0; index < parts.Length; index++)
-        {
-            lengths[index] = ParseLengthEm(parts[index]);
-            if (float.IsNaN(lengths[index]))
-            {
-                return BoxEdges.Unspecified;
-            }
-        }
-
-        return lengths.Length switch
-        {
-            1 => new BoxEdges(lengths[0], lengths[0], lengths[0], lengths[0]),
-            2 => new BoxEdges(lengths[0], lengths[1], lengths[0], lengths[1]),
-            3 => new BoxEdges(lengths[0], lengths[1], lengths[2], lengths[1]),
-            _ => new BoxEdges(lengths[0], lengths[1], lengths[2], lengths[3]),
-        };
-    }
-
-    private static float ParsePercent(string value)
-    {
-        value = value.Trim();
-        if (value.EndsWith('%')
-            && float.TryParse(value[..^1], System.Globalization.CultureInfo.InvariantCulture, out var percent)
-            && percent > 0f)
-        {
-            return percent / 100f;
-        }
-
-        return float.NaN;
-    }
-
-    private static string StripComments(string css)
-    {
-        var builder = new StringBuilder(css.Length);
-        var index = 0;
-        while (index < css.Length)
-        {
-            var open = css.IndexOf("/*", index, StringComparison.Ordinal);
-            if (open < 0)
-            {
-                builder.Append(css[index..]);
-                break;
-            }
-
-            builder.Append(css[index..open]);
-            var close = css.IndexOf("*/", open + 2, StringComparison.Ordinal);
-            if (close < 0)
-            {
-                break;
-            }
-
-            index = close + 2;
-        }
-
-        return builder.ToString();
     }
 }

@@ -5,6 +5,7 @@ using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -14,7 +15,11 @@ public partial class MainWindow
 {
     private BackgroundTaskCenterService? _backgroundTasks;
     private Flyout? _backgroundTaskFlyout;
+    private Border? _backgroundTaskFlyoutPanel;
+    private Border? _backgroundTaskHeaderBorder;
+    private ScrollViewer? _backgroundTaskScrollViewer;
     private StackPanel? _backgroundTaskRows;
+    private int _lastBackgroundTaskRowCount;
     private Button? _taskHistoryMenuButton;
     private TextBlock? _backgroundTaskCountText;
     private MenuItem? _deleteAllTaskRecordsItem;
@@ -339,18 +344,28 @@ public partial class MainWindow
             menu.Items.Add(_deleteAllTaskRecordsItem);
             menu.Items.Add(_clearCompletedTaskRecordsItem);
 
+            var dotsPath = new Avalonia.Controls.Shapes.Path
+            {
+                Width = 14,
+                Height = 14,
+                Stretch = Avalonia.Media.Stretch.Uniform,
+                Data = Avalonia.Media.Geometry.Parse(
+                    "M 1.5,8 A 1.2,1.2 0 1 0 3.9,8 A 1.2,1.2 0 1 0 1.5,8 " +
+                    "M 6.8,8 A 1.2,1.2 0 1 0 9.2,8 A 1.2,1.2 0 1 0 6.8,8 " +
+                    "M 12.1,8 A 1.2,1.2 0 1 0 14.5,8 A 1.2,1.2 0 1 0 12.1,8"),
+                Fill = AppAppearanceResources.GetBrush("InkBrush"),
+                StrokeThickness = 0,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
             _taskHistoryMenuButton = new Button
             {
                 Classes = { "eject" },
-                Width = 30, MinWidth = 30, Height = 26, MinHeight = 26,
-                Padding = new Thickness(0),
+                Width = 25, MinWidth = 25, Height = 23, MinHeight = 23,
+                Padding = new Thickness(0), Margin = new Thickness(0),
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-                Content = new TextBlock
-                {
-                    Text = "…", FontSize = 18, LineHeight = 14,
-                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
-                }
+                Content = dotsPath
             };
             var menuButton = _taskHistoryMenuButton;
             menuButton.Click += (_, _) => menu.ShowAt(menuButton);
@@ -372,30 +387,31 @@ public partial class MainWindow
                 Spacing = 0,
                 Children =
                 {
-                    new Border
+                    (_backgroundTaskHeaderBorder = new Border
                     {
-                        Padding = new Thickness(16, 9),
+                        Padding = new Thickness(16, 9, 12, 9),
                         BorderThickness = new Thickness(0, 0, 0, 1),
                         BorderBrush = AppAppearanceResources.GetBrush("HairlineBrush"),
                         Child = header
-                    },
-                    new ScrollViewer
+                    }),
+                    (_backgroundTaskScrollViewer = new ScrollViewer
                     {
                         Content = _backgroundTaskRows,
                         MaxHeight = Math.Clamp(Bounds.Height - 200, 160, 460)
-                    }
+                    })
                 }
+            };
+            _backgroundTaskFlyoutPanel = new Border
+            {
+                Width = Math.Clamp(Bounds.Width - 80, 240, 480),
+                Child = content
             };
             _backgroundTaskFlyout = new Flyout
             {
                 Placement = PlacementMode.TopEdgeAlignedLeft,
                 VerticalOffset = 4,
                 FlyoutPresenterClasses = { "backgroundTaskFlyout" },
-                Content = new Border
-                {
-                    Width = Math.Clamp(Bounds.Width - 80, 240, 480),
-                    Child = content
-                }
+                Content = _backgroundTaskFlyoutPanel
             };
         }
     }
@@ -411,6 +427,15 @@ public partial class MainWindow
         RefreshBackgroundTaskRows();
         _backgroundTaskFlyout?.ShowAt(BackgroundTaskHistoryButton);
         _backgroundTaskFlyoutAutoOpened = autoOpened;
+        ScheduleBackgroundTaskHistoryScrollToEnd();
+    }
+
+    private void ScheduleBackgroundTaskHistoryScrollToEnd()
+    {
+        if (_backgroundTaskScrollViewer is null) return;
+        Dispatcher.UIThread.Post(
+            () => _backgroundTaskScrollViewer?.ScrollToEnd(),
+            DispatcherPriority.Loaded);
     }
 
     private void HideBackgroundTaskFlyoutIfAutoOpened()
@@ -427,15 +452,31 @@ public partial class MainWindow
         // now would replace those rows, so defer the refresh until the clear
         // operation has finished and the removals have been persisted.
         if (_activeTaskRowAnimations > 0 || _taskRecordClearRunning) return;
+        var scroll = _backgroundTaskScrollViewer;
+        var wasAtBottom = scroll is null
+            || scroll.Extent.Height <= scroll.Viewport.Height
+            || scroll.Offset.Y + scroll.Viewport.Height >= scroll.Extent.Height - 24;
         _backgroundTaskRows.Children.Clear();
         _backgroundTaskRowById.Clear();
-        var tasks = BackgroundTasks.GetSnapshot();
+        var tasks = BackgroundTasks.GetSnapshot().Reverse().ToArray();
+        var addedTask = tasks.Length > _lastBackgroundTaskRowCount;
+        _lastBackgroundTaskRowCount = tasks.Length;
+        var isEmpty = tasks.Length == 0;
+        if (_backgroundTaskFlyoutPanel is not null)
+        {
+            var availableWidth = Bounds.Width > 0 ? Bounds.Width - 80 : 480;
+            _backgroundTaskFlyoutPanel.Width = Math.Clamp(availableWidth, 240, 480);
+        }
+        if (_backgroundTaskHeaderBorder is not null)
+            _backgroundTaskHeaderBorder.Padding = isEmpty
+                ? new Thickness(16, 7, 12, 7)
+                : new Thickness(16, 9, 12, 9);
         UpdateTaskHistoryHeader();
-        if (tasks.Count == 0) _backgroundTaskRows.Children.Add(new TextBlock
+        if (isEmpty) _backgroundTaskRows.Children.Add(new TextBlock
         {
             Text = T("暂无任务记录。"), FontSize = 13,
             Foreground = AppAppearanceResources.GetBrush("MutedInkBrush"),
-            Margin = new Thickness(16, 24), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
+            Margin = new Thickness(16, 12), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
         });
         foreach (var task in tasks)
         {
@@ -454,7 +495,10 @@ public partial class MainWindow
                 ? string.Join("、", task.BookTitles.Select(title => "《" + title + "》")) : string.Empty;
             var identity = isBatchImport ? T("批量导入") : task.Title + (names.Length > 0 ? " · " + names : string.Empty);
             var result = task.Status == BackgroundTaskStatus.Succeeded
-                ? task.UpdatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm:ss") : string.Empty;
+                ? task.UpdatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm:ss")
+                : task.Status == BackgroundTaskStatus.Canceled
+                    ? T("已取消") + " · " + task.UpdatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm:ss")
+                    : string.Empty;
             var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 8 };
             ToolTip.SetTip(heading, status + " · " + identity + (result.Length > 0 ? " · " + result : string.Empty));
             var statusIcon = CreateTaskHistoryIcon(task.Status switch
@@ -480,9 +524,12 @@ public partial class MainWindow
             Grid.SetColumn(resultText, 2);
             heading.Children.Add(resultText);
             var isTransferTask = task.Id == _transferTaskId;
+            var isKindleFullSyncTask = task.Id == _kindleFullSyncTaskId;
             var canCancel = task.Status is (BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued)
                 && ((isTransferTask && _isTransferring)
-                    || (task.CanCancel && !_displayOnlyTaskIds.Contains(task.Id)));
+                    || (isKindleFullSyncTask && _kindleFullSyncCancelAllowed && !_kindleFullSyncWriteLocked
+                        && !(_kindleFullSyncCancellation?.IsCancellationRequested ?? false))
+                    || (!isKindleFullSyncTask && task.CanCancel && !_displayOnlyTaskIds.Contains(task.Id)));
             if (canCancel || task.Status is not (BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued))
             {
                 var actionLabel = canCancel ? T("取消") : T("删除");
@@ -494,6 +541,7 @@ public partial class MainWindow
                     if (canCancel)
                     {
                         if (isTransferTask) RequestTransferStop();
+                        else if (isKindleFullSyncTask) CancelKindleFullSync();
                         else BackgroundTasks.Cancel(task.Id);
                         return;
                     }
@@ -509,7 +557,7 @@ public partial class MainWindow
                 heading.Children.Add(delete);
             }
             row.Children.Add(heading);
-            var stage = task.Status != BackgroundTaskStatus.Succeeded && task.Stage != task.Title
+            var stage = task.Status is not (BackgroundTaskStatus.Succeeded or BackgroundTaskStatus.Canceled) && task.Stage != task.Title
                 ? task.Stage : null;
             var hasProgress = task.ProgressTotal is > 0
                 && task.Status is BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued;
@@ -547,9 +595,25 @@ public partial class MainWindow
                 Padding = new Thickness(12, 7), BorderThickness = new Thickness(0, 0, 0, 1),
                 BorderBrush = AppAppearanceResources.GetBrush("HairlineBrush"), Child = row
             };
+            if (isKindleFullSyncTask
+                && _kindleFullSyncMinimized
+                && task.Status is BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued)
+            {
+                rowBorder.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+                ToolTip.SetTip(rowBorder, T("点击展开同步进度窗口"));
+                rowBorder.PointerPressed += (_, args) =>
+                {
+                    if (args.Source is Avalonia.Visual source && source.GetVisualAncestors().OfType<Button>().Any())
+                        return;
+                    DismissBackgroundTaskFlyout();
+                    RestoreMinimizedKindleSyncOverlay();
+                };
+            }
             _backgroundTaskRowById[task.Id] = rowBorder;
             _backgroundTaskRows.Children.Add(rowBorder);
         }
+        if (_backgroundTaskFlyout?.IsOpen == true && (wasAtBottom || addedTask))
+            ScheduleBackgroundTaskHistoryScrollToEnd();
     }
 
     private void UpdateTaskHistoryHeader()
@@ -575,6 +639,7 @@ public partial class MainWindow
         }
         if (_taskHistoryMenuButton is not null)
         {
+            _taskHistoryMenuButton.IsVisible = tasks.Count > 0;
             _taskHistoryMenuButton.IsEnabled = !_taskRecordClearRunning;
             ToolTip.SetTip(_taskHistoryMenuButton, T("更多"));
             Avalonia.Automation.AutomationProperties.SetName(_taskHistoryMenuButton, T("更多"));
@@ -591,6 +656,7 @@ public partial class MainWindow
     {
         if (_taskRecordClearRunning) return;
         var targets = BackgroundTasks.GetSnapshot()
+            .Reverse()
             .Where(task => task.Status is not (BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued)
                 && (!onlyCompleted || task.Status == BackgroundTaskStatus.Succeeded))
             .ToArray();

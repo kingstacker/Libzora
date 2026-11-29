@@ -70,6 +70,7 @@ public sealed class S3SyncSettingsStore
                 WebDavEndpoint = persisted.WebDavEndpoint ?? string.Empty,
                 WebDavUsername = Unprotect(persisted.ProtectedWebDavUsername),
                 WebDavPassword = Unprotect(persisted.ProtectedWebDavPassword),
+                ICloudAccountIdentity = persisted.ICloudAccountIdentity ?? string.Empty,
                 Bucket = persisted.Bucket ?? string.Empty,
                 Region = persisted.Region ?? "us-east-1",
                 PathStyle = persisted.PathStyle,
@@ -80,13 +81,16 @@ public sealed class S3SyncSettingsStore
                 AccountRegion = persisted.AccountRegion,
                 AccountServerUrl = persisted.AccountServerUrl ?? string.Empty,
                 AccountUserId = persisted.AccountUserId,
-                EncryptionKey = Unprotect(persisted.ProtectedEncryptionKey)
+                EncryptionKey = Unprotect(persisted.ProtectedEncryptionKey),
+                CustomProviderId = persisted.CustomProviderId ?? string.Empty,
+                ProviderOptions = persisted.ProviderOptions,
+                ProviderSecrets = UnprotectBag(persisted.ProtectedProviderSecrets)
             });
 
             // Older settings files predate the explicit-choice flag. Preserve
             // their custom connection; a removed official-cloud choice needs user review.
             if (persisted.ProviderChosenByUser is null && persisted.Provider != SyncProvider.AccountServer
-                && (settings.Provider == SyncProvider.WebDav
+                && (settings.Provider is SyncProvider.WebDav or SyncProvider.ICloud
                     || !string.IsNullOrWhiteSpace(settings.Endpoint)
                     || !string.IsNullOrWhiteSpace(settings.AccessKey)
                     || !string.IsNullOrWhiteSpace(settings.SecretKey)
@@ -130,6 +134,7 @@ public sealed class S3SyncSettingsStore
         S3SyncSettings settings,
         CancellationToken cancellationToken = default)
     {
+        DataRootMigrationState.ThrowIfActive(_paths);
         SecretStoreGuard.ThrowIfUnreadable(SettingsPath);
         using var lease = await SettingsWriteLock.AcquireAsync(_paths, cancellationToken);
         _paths.EnsureDirectories();
@@ -149,6 +154,7 @@ public sealed class S3SyncSettingsStore
             WebDavEndpoint = normalized.WebDavEndpoint,
             ProtectedWebDavUsername = Protect(normalized.WebDavUsername),
             ProtectedWebDavPassword = Protect(normalized.WebDavPassword),
+            ICloudAccountIdentity = normalized.ICloudAccountIdentity,
             Bucket = normalized.Bucket,
             Region = normalized.Region,
             PathStyle = normalized.PathStyle,
@@ -159,7 +165,12 @@ public sealed class S3SyncSettingsStore
             AccountRegion = normalized.AccountRegion,
             AccountServerUrl = normalized.AccountServerUrl,
             AccountUserId = normalized.AccountUserId,
-            ProtectedEncryptionKey = Protect(normalized.EncryptionKey)
+            ProtectedEncryptionKey = Protect(normalized.EncryptionKey),
+            CustomProviderId = string.IsNullOrEmpty(normalized.CustomProviderId) ? null : normalized.CustomProviderId,
+            ProviderOptions = normalized.ProviderOptions is { Count: > 0 }
+                ? new Dictionary<string, string>(normalized.ProviderOptions, StringComparer.Ordinal)
+                : null,
+            ProtectedProviderSecrets = ProtectBag(normalized.ProviderSecrets)
         };
 
         var temporaryPath = SettingsPath + ".tmp";
@@ -216,6 +227,7 @@ public sealed class S3SyncSettingsStore
         public string? WebDavEndpoint { get; set; }
         public string? ProtectedWebDavUsername { get; set; }
         public string? ProtectedWebDavPassword { get; set; }
+        public string? ICloudAccountIdentity { get; set; }
         public string? Bucket { get; set; }
         public string? Region { get; set; }
         public bool PathStyle { get; set; }
@@ -227,6 +239,34 @@ public sealed class S3SyncSettingsStore
         public string? AccountServerUrl { get; set; }
         public Guid AccountUserId { get; set; }
         public string? ProtectedEncryptionKey { get; set; }
+        public string? CustomProviderId { get; set; }
+        public Dictionary<string, string>? ProviderOptions { get; set; }
+        public Dictionary<string, string>? ProtectedProviderSecrets { get; set; }
+    }
+
+    private Dictionary<string, string>? ProtectBag(IReadOnlyDictionary<string, string>? values)
+    {
+        if (values is null || values.Count == 0) return null;
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in values)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrEmpty(value)) continue;
+            result[key] = Protect(value);
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    private Dictionary<string, string>? UnprotectBag(Dictionary<string, string>? protectedValues)
+    {
+        if (protectedValues is null || protectedValues.Count == 0) return null;
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in protectedValues)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var plain = Unprotect(value);
+            if (!string.IsNullOrEmpty(plain)) result[key] = plain;
+        }
+        return result.Count > 0 ? result : null;
     }
 }
 

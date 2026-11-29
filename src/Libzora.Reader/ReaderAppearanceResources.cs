@@ -6,9 +6,9 @@ namespace Libzora;
 
 internal static class ReaderAppearanceResources
 {
-    public static void Populate(IResourceDictionary resources, ReaderAppearanceSettings appearance)
+    public static void Populate(IResourceDictionary resources, ReaderAppearanceSettings appearance, bool pureBlack = false)
     {
-        var palette = ReaderPalette.For(appearance.Theme);
+        var palette = ReaderPalette.For(appearance.Theme, pureBlack);
         Set("Page", palette.Page);
         Set("Chrome", palette.Chrome);
         Set("Sidebar", palette.Sidebar);
@@ -23,6 +23,9 @@ internal static class ReaderAppearanceResources
         Set("Input", palette.Page);
         var pageBrush = ReaderPaperTexture.CreateBrush(palette.Page, appearance);
         resources["ReaderPageBrush"] = pageBrush;
+        // Glyph and selection foregrounds need an opaque solid color: a tiled
+        // paper texture cannot be painted through text and renders invisible.
+        resources["ReaderPageSolidBrush"] = new SolidColorBrush(palette.Page);
         // Structural reader panes are transparent and reveal the single paper
         // surface painted by ReaderRoot. Keep these aliases for standalone
         // controls and popups that still need an opaque reader background.
@@ -37,9 +40,9 @@ internal static class ReaderAppearanceResources
     }
 
     // Fluent resources live inside the reader scope, never in the library.
-    public static void PopulateControls(IResourceDictionary resources, ReaderAppearanceSettings appearance)
+    public static void PopulateControls(IResourceDictionary resources, ReaderAppearanceSettings appearance, bool pureBlack = false)
     {
-        var palette = ReaderPalette.For(appearance.Theme);
+        var palette = ReaderPalette.For(appearance.Theme, pureBlack);
         AppAppearanceResources.Populate(resources, AppPalette.FromReader(palette));
         foreach (var key in new[] { "SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2",
                      "SystemAccentColorLight3", "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3" })

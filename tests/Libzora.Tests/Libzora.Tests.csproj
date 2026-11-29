@@ -8,7 +8,6 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/Libzora.Mobile/ReadingActivityClock.cs" Link="ReadingActivityClock.cs" />
     <Compile Include="../Fixtures/PdfFixture.cs" Link="Fixtures/PdfFixture.cs" />
     <Compile Include="../Fixtures/ActivatedDeviceFeatures.cs" Link="Fixtures/ActivatedDeviceFeatures.cs" />
     <Compile Include="../Fixtures/MembershipHttpHandler.cs" Link="Fixtures/MembershipHttpHandler.cs" />
@@ -25,6 +24,7 @@
     <Compile Include="..\..\src\Libzora.App\ReaderLinuxVerticalPagingPolicy.cs" Link="ReaderLinuxVerticalPagingPolicy.cs" />
     <Compile Include="..\..\src\Libzora.App\ReaderLinuxVerticalTextUnits.cs" Link="ReaderLinuxVerticalTextUnits.cs" />
     <Compile Include="..\..\src\Libzora.App\LibraryDropImportPolicy.cs" Link="LibraryDropImportPolicy.cs" />
+    <Compile Include="..\..\src\Libzora.App\AutoBackupRetentionPolicy.cs" Link="AutoBackupRetentionPolicy.cs" />
     <Compile Include="..\..\src\Libzora.App\ReadingMaterialCoverMatcher.cs" Link="ReadingMaterialCoverMatcher.cs" />
     <PackageReference Include="Avalonia" Version="12.1.1" />
     <Compile Include="..\..\src\Libzora.App\ReaderFeatureViewModels.cs" Link="ReaderFeatureViewModels.cs" />

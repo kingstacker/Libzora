@@ -27,11 +27,56 @@ final class NativeLocalizationTests: XCTestCase {
         settle()
     }
 
+    func testLanguageMenuIsAnchoredToTheRight() throws {
+        let before = try currentChoice()
+        let language = app.buttons["profile.language"]
+        let midpoint = language.frame.midX
+        language.tap()
+        let english = app.buttons["English"]
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(english.frame.midX, midpoint + 20)
+        capture("language-menu-right")
+        // UIKit prevents accessibility interaction with the underlying page
+        // while the menu is open. Tap a window coordinate outside the menu.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.14)).tap()
+        XCTAssertTrue(waitUntil { !english.exists })
+        XCTAssertEqual(try currentChoice(), before)
+        select(before == "en-US" ? "zh-CN" : "en-US")
+    }
+
+    func testAppearanceMenuIsAnchoredToTheRightAndApplies() throws {
+        let theme = app.buttons["profile.theme"]
+        XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        let original = try XCTUnwrap(theme.value as? String)
+        let chinese = app.staticTexts["page.profile"].label == "我的"
+        defer {
+            if theme.value as? String != original {
+                theme.tap()
+                app.buttons[original].tap()
+            }
+        }
+        capture("appearance-row-before-menu")
+        let midpoint = theme.frame.midX
+        theme.tap()
+        let dark = chinese ? "深色" : "Dark"
+        XCTAssertTrue(app.buttons[dark].waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(app.buttons[dark].frame.midX, midpoint + 20)
+        capture("appearance-menu-right")
+        app.buttons[dark].tap()
+        XCTAssertTrue(waitUntil { theme.value as? String == dark && !self.app.buttons[dark].exists })
+        capture("appearance-row-dark")
+        let light = chinese ? "浅色" : "Light"
+        theme.tap()
+        app.buttons[light].tap()
+        XCTAssertTrue(waitUntil { theme.value as? String == light })
+        capture("appearance-row-light")
+    }
+
     func testManualLanguageRefreshesNativePagesAndPersists() {
         select("en-US")
         XCTAssertEqual(app.staticTexts["page.profile"].label, "Profile")
         XCTAssertTrue(app.staticTexts["Reading & Appearance"].exists)
-        XCTAssertTrue(app.segmentedControls["profile.theme"].buttons["System"].exists)
+        XCTAssertTrue(app.buttons["profile.theme"].exists)
         XCTAssertTrue(waitUntil { self.app.staticTexts["Off"].exists
             && self.app.staticTexts.matching(NSPredicate(format: "label == 'Not Set'")).count == 2 })
         capture("language-english-profile")
@@ -113,6 +158,10 @@ final class NativeLocalizationTests: XCTestCase {
         XCTAssertTrue(waitUntil { self.app.staticTexts["page.profile"].label == "我的" })
 
         launch(system: "fr", locale: "fr_FR")
+        XCTAssertEqual(app.staticTexts["page.profile"].label, "Profil")
+        XCTAssertEqual(try? currentChoice(), "auto")
+
+        launch(system: "ru", locale: "ru_RU")
         XCTAssertEqual(app.staticTexts["page.profile"].label, "Profile")
         XCTAssertEqual(try? currentChoice(), "auto")
         capture("language-system-fallback-english")
@@ -196,9 +245,24 @@ final class NativeLocalizationTests: XCTestCase {
     private func currentChoice() throws -> String {
         let picker = app.buttons["profile.language"]
         let value = picker.value as? String ?? picker.label
-        if value == "English" { return "en-US" }
-        if value == "简体中文" { return "zh-CN" }
-        if ["Follow System", "跟随系统"].contains(value) { return "auto" }
+        let languageMap: [String: String] = [
+            "English": "en-US",
+            "简体中文": "zh-CN",
+            "繁體中文": "zh-Hant",
+            "日本語": "ja-JP",
+            "Deutsch": "de-DE",
+            "Français": "fr-FR",
+            "한국어": "ko-KR",
+            "Español": "es-ES",
+            "Italiano": "it-IT",
+            "Português (Brasil)": "pt-BR"
+        ]
+        if let code = languageMap[value] { return code }
+        let autoLabels = [
+            "Follow System", "跟随系统", "跟隨系統", "システムに従う", "Systemstandard",
+            "Suivre le système", "시스템 설정 따르기", "Seguir al sistema", "Segui sistema", "Seguir sistema"
+        ]
+        if autoLabels.contains(value) { return "auto" }
         throw NSError(domain: "NativeLocalizationTests", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "Unknown language choice: \(value)"])
     }
@@ -208,7 +272,23 @@ final class NativeLocalizationTests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         if (try? currentChoice()) == choice { return }
         picker.tap()
-        let labels = choice == "en-US" ? ["English"] : choice == "zh-CN" ? ["简体中文"] : ["Follow System", "跟随系统"]
+        let autoLabels = [
+            "Follow System", "跟随系统", "跟隨系統", "システムに従う", "Systemstandard",
+            "Suivre le système", "시스템 설정 따르기", "Seguir al sistema", "Segui sistema", "Seguir sistema"
+        ]
+        let displayNames: [String: String] = [
+            "en-US": "English",
+            "zh-CN": "简体中文",
+            "zh-Hant": "繁體中文",
+            "ja-JP": "日本語",
+            "de-DE": "Deutsch",
+            "fr-FR": "Français",
+            "ko-KR": "한국어",
+            "es-ES": "Español",
+            "it-IT": "Italiano",
+            "pt-BR": "Português (Brasil)"
+        ]
+        let labels = choice == "auto" ? autoLabels : [displayNames[choice] ?? choice]
         let option = app.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         option.tap()

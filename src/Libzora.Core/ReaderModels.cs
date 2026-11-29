@@ -59,6 +59,15 @@ public sealed record BookContentChunkDraft(
     int EndOffset,
     string Content);
 
+/// <summary>
+/// Which chapters of one EPUB file already have indexed text, plus whether
+/// the whole file is complete. Progressive search uses the chapter set to
+/// resume an interrupted build and to avoid re-extracting known chapters.
+/// </summary>
+public sealed record BookContentIndexSnapshot(
+    bool IsComplete,
+    IReadOnlySet<int> IndexedChapters);
+
 // ------------------------------------------------------------------
 // Reader persistence: progress restore, bookmarks, per-format layout rows,
 // book-level layout/appearance scope and cumulative reading stats. Layout
@@ -76,6 +85,26 @@ public sealed record ReaderProgressRow(
     double ProgressPercent,
     int FlowMode,
     DateTimeOffset UpdatedAt)
+{
+    public ReaderContentPosition? ContentPosition { get; init; }
+}
+
+/// <summary>
+/// Local-only record of a reading position synced from another device so the
+/// reader highlights the resume location on the first page shown until the
+/// user turns or leaves the page.
+/// </summary>
+public sealed record ReaderSyncedPositionMarker(
+    Guid BookId,
+    Guid BookFileId,
+    string ChapterPath,
+    string? Fragment,
+    int ChapterIndex,
+    int ScrollPosition,
+    double ProgressPercent,
+    int FlowMode,
+    string SourceDeviceId,
+    DateTimeOffset SyncedAt)
 {
     public ReaderContentPosition? ContentPosition { get; init; }
 }
@@ -109,6 +138,29 @@ public static class ReaderFontDefaults
     public const string SystemFamilyPrefix = "system:";
     /// <summary>Prefix for a font installed from the downloadable reader catalog.</summary>
     public const string CatalogFamilyPrefix = "catalog:";
+    /// <summary>
+    /// Persisted marker for the platform's own default reading font. The
+    /// concrete family is resolved at render time so a synced preference uses
+    /// each device's system font instead of a family that only exists on the
+    /// machine that saved it.
+    /// </summary>
+    public const string SystemDefaultFamily = "system-default";
+
+    /// <summary>
+    /// Platform default reading families in preference order. PingFang SC is
+    /// Apple's default Simplified Chinese face; Microsoft YaHei UI is the
+    /// Windows default; Noto/Source Han fill that role on Linux and Android.
+    /// </summary>
+    public static IReadOnlyList<string> GetSystemDefaultFamilies()
+    {
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst())
+            return ["PingFang SC", "Heiti SC", "Songti SC"];
+        if (OperatingSystem.IsWindows())
+            return ["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"];
+        if (OperatingSystem.IsAndroid())
+            return ["Noto Sans CJK SC", "Noto Serif CJK SC", "Roboto"];
+        return ["Noto Sans CJK SC", "Source Han Sans SC", "Noto Serif CJK SC", "DejaVu Sans"];
+    }
 }
 
 public sealed record ReaderLayoutSettings(
@@ -128,6 +180,9 @@ public sealed record ReaderLayoutSettings(
     // constructor parameter. Older JSON settings do not contain the field;
     // the initializer therefore gives new settings the current default.
     public bool ParagraphIndent { get; init; } = false;
+    /// <summary>Host-only bottom inset override; null keeps the normal symmetric body margins.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? BodyBottomPadding { get; init; }
     /// <summary>Extra gap after body paragraphs, in multiples of the body font size.</summary>
     public double ParagraphSpacing { get; init; } = ReaderLayoutDefaults.DefaultParagraphSpacing;
     /// <summary>Keep consecutive paragraph lines at the normal line pitch.</summary>
@@ -139,9 +194,72 @@ public sealed record ReaderLayoutSettings(
     /// <summary>Use the reader's paragraph gap instead of adjacent paragraph CSS margins.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool OverridePublisherParagraphSpacing { get; init; }
-    /// <summary>Keep at least two lines together at paragraph page boundaries.</summary>
+    /// <summary>Use natural word spacing and language-aware rhythm for horizontal Latin prose.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool AvoidWidowsAndOrphans { get; init; } = true;
+    public bool NaturalLatinTypography { get; init; }
+    /// <summary>
+    /// Break long English words at syllable boundaries with a display-only
+    /// hyphen instead of leaving a wide gap at the line end.
+    /// </summary>
+    public bool HyphenateEnglish { get; init; } = true;
+    /// <summary>Keep at least two lines together at paragraph page boundaries.</summary>
+    public bool AvoidWidowsAndOrphans { get; init; } = false;
+    /// <summary>Optional paired Latin reading font (<c>system:Georgia</c>, etc.); null follows <see cref="FontFamily"/>.</summary>
+    public string? LatinFontFamily { get; init; }
+    /// <summary>Left-align body prose instead of justifying both edges.</summary>
+    public bool AlignLeft { get; init; }
+    /// <summary>Insert a subtle visual gap between adjacent CJK and Latin/numeric runs.</summary>
+    public bool CjkLatinSpacing { get; init; } = true;
+    /// <summary>Edge-to-edge full-bleed comic/manga image layout.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaMode { get; init; }
+    /// <summary>Trim outer white scan borders on manga pages automatically.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaAutoCrop { get; init; }
+    /// <summary>Right-to-left page order for manga two-page spreads and navigation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaRightToLeft { get; init; }
+}
+
+/// <summary>Reading direction when reading comic/manga books.</summary>
+public enum MangaReadingDirection
+{
+    /// <summary>Right-to-left pagination (standard Japanese manga).</summary>
+    RightToLeft = 0,
+    /// <summary>Left-to-right pagination (Western/Chinese comics).</summary>
+    LeftToRight = 1,
+    /// <summary>Vertical seamless webtoon scroll.</summary>
+    VerticalScroll = 2
+}
+
+/// <summary>Per-book comic/manga reading preferences.</summary>
+public sealed record MangaBookSettings
+{
+    public bool Enabled { get; init; }
+    public MangaReadingDirection Direction { get; init; } = MangaReadingDirection.RightToLeft;
+    public bool AutoCrop { get; init; }
+    public bool BlackBackground { get; init; }
+    public bool TwoPageSpread { get; init; }
+    public MangaReadingDirection? LastPaginatedDirection { get; init; }
+
+    public static MangaBookSettings Normalize(MangaBookSettings? settings)
+    {
+        settings ??= new MangaBookSettings();
+        var direction = Enum.IsDefined(settings.Direction)
+            ? settings.Direction
+            : MangaReadingDirection.RightToLeft;
+        var lastPaginated = settings.LastPaginatedDirection is { } last
+            && last is MangaReadingDirection.RightToLeft or MangaReadingDirection.LeftToRight
+            ? last
+            : direction is MangaReadingDirection.RightToLeft or MangaReadingDirection.LeftToRight
+                ? direction
+                : MangaReadingDirection.RightToLeft;
+        return settings with
+        {
+            Direction = direction,
+            LastPaginatedDirection = lastPaginated
+        };
+    }
 }
 
 /// <summary>
@@ -218,24 +336,34 @@ public static class ReaderLayoutDefaults
         var maxWidth = double.IsFinite(settings.MaxWidth)
             ? Math.Clamp(settings.MaxWidth, MinMaxWidth, MaxMaxWidth)
             : DefaultMaxWidth;
-        var bodyPadding = double.IsFinite(settings.BodyPadding)
-            ? Math.Clamp(settings.BodyPadding, MinBodyPadding, MaxBodyPadding)
-            : DefaultBodyPadding;
+        var bodyPadding = settings.MangaMode
+            ? 0
+            : double.IsFinite(settings.BodyPadding)
+                ? Math.Clamp(settings.BodyPadding, MinBodyPadding, MaxBodyPadding)
+                : DefaultBodyPadding;
         var paragraphSpacing = double.IsFinite(settings.ParagraphSpacing)
             ? Math.Clamp(settings.ParagraphSpacing, 0, MaxParagraphSpacing)
             : DefaultParagraphSpacing;
         var fontFamily = string.IsNullOrWhiteSpace(settings.FontFamily)
             ? ReaderFontDefaults.DefaultFamily
             : settings.FontFamily.Trim();
-        var verticalWriting = settings.VerticalWriting;
+        var latinFontFamily = string.IsNullOrWhiteSpace(settings.LatinFontFamily)
+            || string.Equals(settings.LatinFontFamily.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : settings.LatinFontFamily.Trim();
+        var verticalWriting = !settings.MangaMode && settings.VerticalWriting;
         return settings with
         {
             FontScale = fontScale,
             LineHeight = lineHeight,
             MaxWidth = maxWidth,
             BodyPadding = bodyPadding,
+            BodyBottomPadding = settings.BodyBottomPadding is { } bottom && double.IsFinite(bottom)
+                ? Math.Clamp(bottom, 0, MaxBodyPadding)
+                : null,
             ParagraphSpacing = paragraphSpacing,
             FontFamily = fontFamily,
+            LatinFontFamily = latinFontFamily,
             // Vertical text is deliberately a single-page-only layout. Keep
             // the invariant here rather than relying on individual controls:
             // persisted legacy rows and programmatic callers must not be able
@@ -252,6 +380,8 @@ public sealed class ReaderReadingStats
     public Guid BookId { get; set; }
     public Guid BookFileId { get; set; }
     public long CumulativeSeconds { get; set; }
+    public long ListeningSeconds { get; set; }
+    public bool HasFinished { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public double ProgressPercent { get; set; }
     public int CompletedChapters { get; set; }

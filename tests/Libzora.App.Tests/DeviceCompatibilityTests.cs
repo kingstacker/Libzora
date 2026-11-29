@@ -281,6 +281,8 @@ public sealed partial class SettingsTests
         scope.Get<Button>("ConfirmationCancelButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await cancelled;
         Assert.True(scope.Get<Border>("DeviceBookSelectionBar").IsVisible);
+        Assert.Contains("multiSelectDelete", scope.Get<Button>("DeleteSelectedDeviceBooksButton").Classes);
+        Assert.Contains("multiSelectCancel", scope.Get<Button>("ClearDeviceBookSelectionButton").Classes);
         Assert.All(cards, card => Assert.True(card.IsSelected));
 
         var exporting = scope.Call<Task>("ExportSelectedDeviceBooksAsync");
@@ -297,7 +299,77 @@ public sealed partial class SettingsTests
         scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await exporting.WaitAsync(TimeSpan.FromSeconds(20));
         Assert.True(scope.Get<Border>("DeviceBookSelectionBar").IsVisible);
+        Assert.Contains("multiSelectDelete", scope.Get<Button>("DeleteSelectedDeviceBooksButton").Classes);
+        Assert.Contains("multiSelectCancel", scope.Get<Button>("ClearDeviceBookSelectionButton").Classes);
         Assert.All(cards, card => Assert.True(card.IsSelected));
+    });
+
+    [Fact]
+    public Task MultiSelectionSuppressesDeviceBookTooltips() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "TOOLTIP-SUPPRESS", ReaderDeviceProfiles.Kindle);
+        var books = new[]
+        {
+            new KindleBook { RelativePath = "documents/one.azw3", Title = "One", Authors = "Author 1", Format = "azw3" },
+            new KindleBook { RelativePath = "documents/two.azw3", Title = "Two", Authors = "Author 2", Format = "azw3" }
+        };
+        await UseReaderServiceAsync(scope, new ReaderService
+        {
+            Devices = [device],
+            BooksReader = _ => Task.FromResult<IReadOnlyList<KindleBook>>(books)
+        });
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        await scope.Field<Task>("_deviceWarmTask");
+        await scope.Call<Task>("OpenKindlePageAsync");
+        await Until(() => scope.Window.DeviceBooks.Count == 2);
+        await Render();
+
+        var cards = scope.Window.DeviceBooks.ToArray();
+        Assert.All(cards, card => Assert.True(card.IsTooltipEnabled));
+
+        var covers = scope.Get<ItemsControl>("DeviceBookGridItems")
+            .GetVisualDescendants()
+            .OfType<Border>()
+            .Where(border => border.Classes.Contains("bookCover"))
+            .ToArray();
+        Assert.Equal(2, covers.Length);
+        Assert.All(covers, cover => Assert.True(ToolTip.GetServiceEnabled(cover)));
+
+        // Single selection keeps tooltips enabled.
+        cards[0].IsSelected = true;
+        scope.Call("UpdateDeviceBookSelectionUi");
+        await Render();
+        Assert.All(cards, card => Assert.True(card.IsTooltipEnabled));
+        Assert.All(covers, cover => Assert.True(ToolTip.GetServiceEnabled(cover)));
+
+        // Selecting a second book disables tooltips and closes any open tooltip.
+        ToolTip.SetIsOpen(covers[0], true);
+        cards[1].IsSelected = true;
+        scope.Call("UpdateDeviceBookSelectionUi");
+        await Render();
+        Assert.All(cards, card => Assert.False(card.IsTooltipEnabled));
+        Assert.All(covers, cover =>
+        {
+            Assert.False(ToolTip.GetServiceEnabled(cover));
+            Assert.False(ToolTip.GetIsOpen(cover));
+        });
+
+        // Clearing back to 0/1 restores tooltips.
+        scope.Call("ClearDeviceBookSelection");
+        await Render();
+        Assert.All(cards, card => Assert.True(card.IsTooltipEnabled));
+        Assert.All(covers, cover => Assert.True(ToolTip.GetServiceEnabled(cover)));
+
+        // Rubber-band drag suppresses tooltips even before two cards are hit.
+        scope.Set("_deviceRubberBandSelecting", true);
+        scope.Call("UpdateDeviceBookSelectionUi");
+        await Render();
+        Assert.All(cards, card => Assert.False(card.IsTooltipEnabled));
+        scope.Set("_deviceRubberBandSelecting", false);
+        scope.Call("UpdateDeviceBookSelectionUi");
+        await Render();
+        Assert.All(cards, card => Assert.True(card.IsTooltipEnabled));
     });
 
     [Fact]
@@ -633,6 +705,61 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
+    public Task EarlyUsbArrivalRetriesWithoutAnotherNotification() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        // Isolate the notification path from periodic fallback detection.
+        scope.Field<Avalonia.Threading.DispatcherTimer>("_stage3Timer").Stop();
+        var device = Reader(scope, "READY-LATER", ReaderDeviceProfiles.Kindle);
+        var service = new ReaderService
+        {
+            DetectionReader = count => Task.FromResult<IReadOnlyList<KindleDevice>>(count < 3 ? [] : [device])
+        };
+        await UseReaderServiceAsync(scope, service);
+        scope.Call("DeviceChangeNotifier_DeviceChanged", null, EventArgs.Empty);
+        await Until(() => scope.Field<IReadOnlyList<KindleDevice>>("_devices").Count == 1);
+        Assert.Equal(3, service.DetectionRequests);
+        Assert.Equal(device.Identity, Assert.Single(scope.Field<IReadOnlyList<KindleDevice>>("_devices")).Identity);
+    });
+
+    [Fact]
+    public Task SlowBookScanDoesNotBlockUsbDisconnectDetection() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Field<Avalonia.Threading.DispatcherTimer>("_stage3Timer").Stop();
+        var device = Reader(scope, "SCANNING", ReaderDeviceProfiles.Kindle);
+        var books = new TaskCompletionSource<IReadOnlyList<KindleBook>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new ReaderService { Devices = [device], ProgressiveBooksReader = _ => books.Task };
+        await UseReaderServiceAsync(scope, service);
+        scope.Call("ShowStage3Page", scope.Get<Grid>("DevicePage"), null);
+        var refresh = scope.Call<Task>("RefreshDevicesAsync", true, CancellationToken.None);
+        await Until(() => service.ScanRequests == 1);
+        Assert.False(refresh.IsCompleted);
+        Assert.False(scope.Field<bool>("_isRefreshingDevices"));
+        service.Devices = [];
+        scope.Call("DeviceChangeNotifier_DeviceChanged", null, EventArgs.Empty);
+        await Until(() => scope.Field<IReadOnlyList<KindleDevice>>("_devices").Count == 0);
+        books.SetResult([]);
+        await refresh;
+        Assert.Empty(scope.Field<IReadOnlyList<KindleDevice>>("_devices"));
+    });
+
+    [Fact]
+    public Task HotplugRetriesStopAfterTheReadinessWindow() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Field<Avalonia.Threading.DispatcherTimer>("_stage3Timer").Stop();
+        var service = new ReaderService();
+        await UseReaderServiceAsync(scope, service);
+        scope.Set("_deviceChangePending", true);
+        scope.Set("_deviceChangeRetryUntil", Environment.TickCount64 - 1);
+        scope.Call("DeviceChangeDebounceTimer_Tick", null, EventArgs.Empty);
+        await Until(() => service.DetectionRequests == 1 && !scope.Field<bool>("_isRefreshingDevices"));
+        Assert.False(scope.Field<bool>("_deviceChangePending"));
+        Assert.False(scope.Field<Avalonia.Threading.DispatcherTimer>("_deviceChangeDebounceTimer").IsEnabled);
+    });
+
+    [Fact]
     public Task DeviceChangeDuringDetectionRunsAnotherPass() => Run(async () =>
     {
         await using var scope = await TestWindow.Create();
@@ -667,6 +794,7 @@ public sealed partial class SettingsTests
         Assert.Empty(scope.Field<IReadOnlyList<KindleDevice>>("_devices"));
         Assert.Equal(0, service.DetectionRequests);
         Assert.True(service.AttachmentProbes >= 1);
+        Assert.Equal(device.Identity, service.LastProbedIdentity);
     });
 
     [Fact]
@@ -680,6 +808,7 @@ public sealed partial class SettingsTests
         scope.Call("DeviceChangeNotifier_DeviceChanged", null, EventArgs.Empty);
         await Until(() => scope.Field<string?>("_manuallyDisconnectedDeviceId") is null);
         Assert.True(service.AttachmentProbes >= 1);
+        Assert.Equal(device.Identity, service.LastProbedIdentity);
         await Until(() => !scope.Field<bool>("_deviceChangePending") && service.DetectionRequests >= 1);
         Assert.Empty(scope.Field<IReadOnlyList<KindleDevice>>("_devices"));
 
@@ -710,14 +839,17 @@ public sealed partial class SettingsTests
     {
         public bool IsAttached { get; set; } = true;
         public int AttachmentProbes { get; private set; }
+        public string? LastProbedIdentity { get; private set; }
         public IReadOnlyList<KindleDevice> Devices { get; set; } = [];
         public IReadOnlyList<KindleBook> CachedBooks { get; init; } = [];
         public IReadOnlyList<KindleClipping> Notes { get; init; } = [];
+        public Func<CancellationToken, Task<IReadOnlyList<KindleClipping>>>? NotesReader { get; set; }
         public Func<KindleDevice, Task<IReadOnlyList<KindleBook>>>? BooksReader { get; init; }
         public Func<IProgress<KindleScanProgress>?, Task<IReadOnlyList<KindleBook>>>? ProgressiveBooksReader { get; init; }
         public Func<int, Task<IReadOnlyList<KindleDevice>>>? DetectionReader { get; init; }
         public Func<BookFile, Task>? SendHandler { get; init; }
-        public Func<KindleBook, Task<string>>? ExportHandler { get; init; }
+        public Func<KindleBook, Task<string>>? ExportHandler { get; set; }
+        public int ExportRequests { get; private set; }
         public KindleAnnotationSnapshot? AnnotationSnapshot { get; set; }
         public Func<CancellationToken, Task<KindleAnnotationSnapshot?>>? AnnotationSnapshotReader { get; init; }
         public Func<KindleAnnotationSnapshot, IReadOnlyList<KindleAnnotationMutation>, CancellationToken, Task<KindleAnnotationWriteResult>>? AnnotationWriter { get; init; }
@@ -739,6 +871,12 @@ public sealed partial class SettingsTests
             AttachmentProbes++;
             return Task.FromResult(IsAttached);
         }
+        public Task<bool> IsDeviceAttachedAsync(string? deviceIdentity, CancellationToken cancellationToken = default)
+        {
+            AttachmentProbes++;
+            LastProbedIdentity = deviceIdentity;
+            return Task.FromResult(IsAttached);
+        }
         public Task<IReadOnlyList<KindleBook>> ScanBooksAsync(KindleDevice device, CancellationToken cancellationToken = default)
         { ContentRequests++; ScanRequests++; return BooksReader?.Invoke(device) ?? Task.FromResult<IReadOnlyList<KindleBook>>([]); }
         public Task<IReadOnlyList<KindleBook>> ScanBooksProgressivelyAsync(KindleDevice device, IProgress<KindleScanProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -753,11 +891,15 @@ public sealed partial class SettingsTests
         public Task<IReadOnlyList<KindleDeviceResource>> ScanResourcesAsync(KindleDevice device, KindleResourceKind kind, CancellationToken cancellationToken = default)
         { ContentRequests++; ResourceRequests++; return Task.FromResult<IReadOnlyList<KindleDeviceResource>>([]); }
         public Task<IReadOnlyList<KindleClipping>> ReadClippingsAsync(KindleDevice device, CancellationToken cancellationToken = default, int maxItems = int.MaxValue)
-        { ContentRequests++; NotesRequests++; return Task.FromResult(Notes); }
+        { ContentRequests++; NotesRequests++; return NotesReader?.Invoke(cancellationToken) ?? Task.FromResult(Notes); }
         public Task SendBookAsync(KindleDevice device, BookFile bookFile, string sourcePath, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default, string? coverOverridePath = null) => SendHandler?.Invoke(bookFile) ?? throw new NotSupportedException();
         public Task RemoveBookAsync(KindleDevice device, KindleBook book, CancellationToken cancellationToken = default)
         { RemovedBooks++; return Task.CompletedTask; }
-        public Task<string> ExportBookAsync(KindleDevice device, KindleBook book, string destinationDirectory, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default) => ExportHandler?.Invoke(book) ?? throw new NotSupportedException();
+        public Task<string> ExportBookAsync(KindleDevice device, KindleBook book, string destinationDirectory, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default)
+        {
+            ExportRequests++;
+            return ExportHandler?.Invoke(book).WaitAsync(cancellationToken) ?? throw new NotSupportedException();
+        }
         public Task SendResourceAsync(KindleDevice device, KindleResourceKind kind, string sourcePath, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task ExportResourceAsync(KindleDevice device, KindleDeviceResource resource, string destinationPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task RemoveResourceAsync(KindleDevice device, KindleDeviceResource resource, CancellationToken cancellationToken = default) => throw new NotSupportedException();

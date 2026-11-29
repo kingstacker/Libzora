@@ -40,7 +40,8 @@ public sealed class TypesetEngine : IDisposable
         ChapterContent content,
         TypesetLayoutOptions options,
         CancellationToken cancellationToken = default,
-        int? pageStartTextOffset = null)
+        int? pageStartTextOffset = null,
+        int? stopAfterTextOffset = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var composition = _fonts.BeginComposition();
@@ -54,25 +55,39 @@ public sealed class TypesetEngine : IDisposable
                 ? pageStartTextOffset : null,
         };
         var cells = new CellFactory(context);
-        var pages = new PageBuilder(options);
-
-        if (options.WritingMode == TypesetWritingMode.VerticalRl)
+        var pages = new PageBuilder(options)
         {
-            new VerticalComposer(context, cells, pages).Compose(content);
-        }
-        else
-        {
-            new HorizontalComposer(context, cells, pages).Compose(content);
-        }
+            StopAfterTextOffset = stopAfterTextOffset is > 0 ? stopAfterTextOffset : null,
+        };
 
-        pages.Finish(endOfChapter: true);
+        var truncated = false;
+        try
+        {
+            if (options.WritingMode == TypesetWritingMode.VerticalRl)
+            {
+                new VerticalComposer(context, cells, pages).Compose(content);
+            }
+            else
+            {
+                new HorizontalComposer(context, cells, pages).Compose(content);
+            }
+
+            pages.Finish(endOfChapter: true);
+        }
+        catch (CompositionTruncatedException)
+        {
+            truncated = true;
+            pages.Finish(endOfChapter: false);
+        }
 
         var layout = new ChapterLayout
         {
             Pages = pages.Pages,
             BodyTextLength = content.BodyText.Length,
             FragmentPages = pages.Fragments,
+            FragmentTops = pages.FragmentTops,
             Options = options,
+            IsComplete = !truncated,
         };
 
         // Block-level fragment ids are recorded when a block first enters a
@@ -80,12 +95,27 @@ public sealed class TypesetEngine : IDisposable
         // can occur after a long paragraph has already crossed a page break;
         // their source offsets are authoritative and must replace that coarse
         // first-page mapping.
+        var composedTextEnd = truncated
+            ? layout.Pages.LastOrDefault(page => page.TextEndOffset >= 0)?.TextEndOffset ?? 0
+            : int.MaxValue;
         foreach (var (fragmentId, offset) in content.FragmentTextOffsets)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A partial layout cannot locate anchors after its prefix; leaving
+            // the coarse block mapping untouched is less misleading than
+            // mapping every future anchor to the last composed page.
+            if (offset < 0 || offset >= composedTextEnd) continue;
             var fragmentPage = layout.GetPageIndexOfOffset(offset);
             if (fragmentPage >= 0)
             {
+                if (options.ContinuousScroll)
+                {
+                    // Text anchors can land inside a block. Keep the recorded
+                    // geometry for structural anchors without an exact glyph.
+                    if (layout.GetCharRect(fragmentPage, offset) is { } rect)
+                        pages.FragmentTops[fragmentId] = rect.Top;
+                    else if (pages.Fragments.ContainsKey(fragmentId)) continue;
+                }
                 pages.Fragments[fragmentId] = fragmentPage;
             }
         }
@@ -111,39 +141,49 @@ public readonly record struct PageOverlay(int Start, int Length, OverlayKind Kin
 /// </summary>
 public static class ChapterLayoutInteraction
 {
+    private sealed class TextPageLookup(int[] pageIndexes, int[] endOffsets)
+    {
+        public int[] PageIndexes { get; } = pageIndexes;
+        public int[] EndOffsets { get; } = endOffsets;
+    }
+
+    private static readonly ConditionalWeakTable<ChapterLayout, TextPageLookup> TextPageLookups = new();
+
     public static int GetPageIndexOfOffset(this ChapterLayout layout, int offset)
     {
-        var firstTextPage = -1;
-        var lastTextPage = -1;
-        for (var i = 0; i < layout.Pages.Count; i++)
+        var lookup = TextPageLookups.GetValue(layout, static value => BuildTextPageLookup(value));
+        if (lookup.PageIndexes.Length == 0) return -1;
+
+        // Pages are built in reading order and their end offsets are
+        // non-decreasing. The first page whose exclusive end is beyond the
+        // offset is the page the linear scan used to find.
+        var low = 0;
+        var high = lookup.EndOffsets.Length;
+        while (low < high)
         {
-            var page = layout.Pages[i];
-            if (page.TextStartOffset < 0)
-            {
-                continue;
-            }
-
-            firstTextPage = firstTextPage < 0 ? i : firstTextPage;
-            lastTextPage = i;
-            if (offset < page.TextStartOffset)
-            {
-                return i == firstTextPage ? firstTextPage : i;
-            }
-
-            if (page.TextEndOffset < 0 || offset < page.TextEndOffset)
-            {
-                return i;
-            }
-        }
-
-        if (firstTextPage < 0)
-        {
-            return -1;
+            var middle = low + (high - low) / 2;
+            if (offset < lookup.EndOffsets[middle]) high = middle;
+            else low = middle + 1;
         }
 
         // Offsets after the final visible run belong to the final page. This
         // is also where trailing whitespace safely restores.
-        return lastTextPage;
+        return lookup.PageIndexes[Math.Min(low, lookup.PageIndexes.Length - 1)];
+    }
+
+    private static TextPageLookup BuildTextPageLookup(ChapterLayout layout)
+    {
+        var indexes = new List<int>(layout.Pages.Count);
+        var ends = new List<int>(layout.Pages.Count);
+        for (var index = 0; index < layout.Pages.Count; index++)
+        {
+            var page = layout.Pages[index];
+            if (page.TextStartOffset < 0) continue;
+            indexes.Add(index);
+            ends.Add(page.TextEndOffset < 0 ? int.MaxValue : page.TextEndOffset);
+        }
+
+        return new TextPageLookup(indexes.ToArray(), ends.ToArray());
     }
 
     public static int GetPageIndexOfFragment(this ChapterLayout layout, string fragmentId) =>
@@ -176,7 +216,22 @@ public static class ChapterLayoutInteraction
             return null;
         }
 
-        return GetGlyphRect(page, run, glyphIndex);
+        var matchedCluster = glyphIndex < run.Clusters.Length ? run.Clusters[glyphIndex] : -1;
+        var bounds = GetGlyphRect(page, run, glyphIndex);
+        if (matchedCluster >= 0)
+        {
+            var glyphCount = Math.Min(run.Glyphs.Length, Math.Min(run.X.Length, run.Clusters.Length));
+            for (var index = glyphIndex - 1; index >= 0 && run.Clusters[index] == matchedCluster; index--)
+            {
+                bounds = Union(bounds, GetGlyphRect(page, run, index));
+            }
+            for (var index = glyphIndex + 1; index < glyphCount && run.Clusters[index] == matchedCluster; index++)
+            {
+                bounds = Union(bounds, GetGlyphRect(page, run, index));
+            }
+        }
+
+        return bounds;
     }
 
     /// <summary>
@@ -232,6 +287,22 @@ public static class ChapterLayoutInteraction
                 return run;
         }
         return null;
+    }
+
+    /// <summary>Whether a scroll slice paints interactive content at this exact point.</summary>
+    public static bool ContainsScrollContentAt(this ChapterLayout layout, int pageIndex, SKPoint point)
+    {
+        var page = layout.Pages[pageIndex];
+        if (page.HotZones.Any(zone => zone.Rect.Contains(point.X, point.Y))
+            || layout.GetBlockImageAt(pageIndex, point) is not null
+            || layout.GetTableAt(pageIndex, point) is not null) return true;
+
+        var index = HitIndexes.GetValue(page, static candidate => new PageHitIndex(candidate));
+        foreach (var (_, _, rect) in index.Near(point, 0f))
+        {
+            if (rect.Contains(point.X, point.Y)) return true;
+        }
+        return false;
     }
 
     /// <summary>Returns the interactive zone under a page point, if any.</summary>
@@ -537,10 +608,16 @@ public static class ChapterLayoutInteraction
                 ? run.X[nextIndex] - run.X[glyphIndex]
                 : Math.Max(size * 0.5f, run.FlowAdvance - run.X[glyphIndex]);
             var top = run.OriginY + run.X[glyphIndex];
+            var left = run.SelectionWidth > 0f
+                ? run.SelectionCenterX - run.SelectionWidth / 2f
+                : run.OriginX - size * 0.25f;
+            var right = run.SelectionWidth > 0f
+                ? run.SelectionCenterX + run.SelectionWidth / 2f
+                : run.OriginX + size * 0.9f;
             return new SKRect(
-                run.OriginX - size * 0.25f,
+                left,
                 top,
-                run.OriginX + size * 0.9f,
+                right,
                 top + Math.Max(2f, advance));
         }
 
@@ -552,8 +629,26 @@ public static class ChapterLayoutInteraction
         var y0 = run.OriginY + (glyphIndex < run.Y.Length ? run.Y[glyphIndex] : 0f);
         if (page.WritingMode == TypesetWritingMode.VerticalRl)
         {
-            var left = run.CellWidth > 0f ? run.OriginX : x0;
-            var right = run.CellWidth > 0f ? left + run.CellWidth : x0 + size;
+            float left;
+            float right;
+            if (run.SelectionWidth > 0f)
+            {
+                left = run.SelectionCenterX - run.SelectionWidth / 2f;
+                right = run.SelectionCenterX + run.SelectionWidth / 2f;
+            }
+            else if (run.CellWidth > 0f)
+            {
+                var center = run.OriginX + run.CellWidth / 2f;
+                var bandWidth = MathF.Min(run.CellWidth, size * 1.12f);
+                left = center - bandWidth / 2f;
+                right = center + bandWidth / 2f;
+            }
+            else
+            {
+                left = x0;
+                right = x0 + size;
+            }
+
             return new SKRect(
                 left,
                 y0 - size * 0.88f,
@@ -565,14 +660,18 @@ public static class ChapterLayoutInteraction
             && nextIndex < nextShifts.Length
             ? nextShifts[nextIndex]
             : 0f;
+        var firstShift = run.InkShiftX is { Length: > 0 } firstShifts ? firstShifts[0] : 0f;
         var width = nextIndex < run.X.Length
             ? run.X[nextIndex] + nextShift - localX
-            : Math.Max(2f, run.FlowAdvance - localX);
-        // Use the run's real ascent/descent when available so selection bands
-        // cover the painted glyphs; fall back to the old size ratios for runs
-        // produced before metrics were stored (for example PDF hosts).
-        var inkTop = run.OriginY - (run.Ascent > 0f ? run.Ascent : size * 0.9f);
-        var inkBottom = run.OriginY + (run.Descent > 0f ? run.Descent : size * 0.24f);
+            : Math.Max(2f, firstShift + run.FlowAdvance - localX);
+        // Prefer unified line selection bounds in horizontal mode so mixed
+        // fonts, superscripts, and adjacent body lines keep a consistent height.
+        var inkTop = run.SelectionBottom > run.SelectionTop
+            ? run.SelectionTop
+            : run.OriginY - (run.Ascent > 0f ? run.Ascent : size * 0.9f);
+        var inkBottom = run.SelectionBottom > run.SelectionTop
+            ? run.SelectionBottom
+            : run.OriginY + (run.Descent > 0f ? run.Descent : size * 0.24f);
         return new SKRect(x0, inkTop, x0 + Math.Max(2f, width), inkBottom);
     }
 

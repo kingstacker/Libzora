@@ -62,6 +62,43 @@ public sealed record KindleAnnotationWriteResult(
     string? LocalBackupPath,
     string? DeviceBackupPath);
 
+public sealed record KindleAnnotationBackupEntry(
+    string LocalBackupPath,
+    string DatabaseRelativePath,
+    string Sha256,
+    DateTimeOffset CreatedAt,
+    string DeviceName,
+    long FileSizeBytes,
+    string? DeviceBackupPath = null,
+    string? Reason = null);
+
+public sealed record KindleAnnotationRestoreResult(
+    string RestoredFromPath,
+    string RestoredSha256,
+    string PreviousSha256,
+    string? PreRestoreLocalBackupPath,
+    string? PreRestoreDeviceBackupPath);
+
+public enum KindleSyncDiffDirection
+{
+    ToComputer,
+    ToDevice
+}
+
+public enum KindleSyncDiffItemKind
+{
+    Highlight,
+    Note,
+    Bookmark
+}
+
+public sealed record KindleAnnotationSyncDiffDetail(
+    KindleSyncDiffDirection Direction,
+    KindleSyncDiffItemKind ItemKind,
+    string Excerpt,
+    string? Note = null,
+    bool IsNoteUpdate = false);
+
 public sealed record KindleAnnotationSyncBookSummary(
     Guid LocalBookId,
     string LocalTitle,
@@ -71,16 +108,37 @@ public sealed record KindleAnnotationSyncBookSummary(
     int DeviceCount,
     int ChangesToComputer,
     int ChangesToDevice,
-    int UnsupportedCount);
+    int UnsupportedCount,
+    int LocalBookmarkCount = 0,
+    int DeviceBookmarkCount = 0,
+    int BookmarksToComputer = 0,
+    int BookmarksToDevice = 0,
+    IReadOnlyList<KindleAnnotationSyncDiffDetail>? DiffDetails = null);
+
+public sealed record KindleAnnotationSkippedBook(string Title, bool IsPdf = false);
+
+/// <summary>A proven display-only correspondence; neither underlying record is changed.</summary>
+public sealed record KindleReadingMaterialMatch(
+    Guid LocalBookId, Guid LocalRecordId, KindleClippingType Type, string DeviceClippingId);
+
+public enum KindleClippingTextFailure
+{
+    None,
+    MissingEdition,
+    BookUnreadable,
+    InvalidPosition
+}
 
 public sealed record KindleAnnotationSyncPreview(
     bool HasChanges,
     string Signature,
     IReadOnlyList<KindleAnnotationSyncBookSummary> Books,
     int ComparedBookCount = 0,
-    int SkippedBookCount = 0)
+    int SkippedBookCount = 0,
+    IReadOnlyList<KindleAnnotationSkippedBook>? SkippedBooks = null)
 {
     public int DifferenceCount => Books.Sum(book => book.ChangesToComputer + book.ChangesToDevice);
+    public int BookmarkDifferenceCount => Books.Sum(book => book.BookmarksToComputer + book.BookmarksToDevice);
     public int BookCount => Books.Count(book => book.ChangesToComputer + book.ChangesToDevice > 0);
     public int UnsupportedCount => Books.Sum(book => book.UnsupportedCount);
 }
@@ -92,7 +150,10 @@ public sealed record KindleAnnotationSyncResult(
     int UnsupportedCount,
     string? LocalBackupPath,
     string? DeviceBackupPath,
-    int SkippedBookCount = 0);
+    int SkippedBookCount = 0,
+    int BookmarksToComputer = 0,
+    int BookmarksToDevice = 0,
+    IReadOnlyList<KindleAnnotationSkippedBook>? SkippedBooks = null);
 
 /// <summary>A failed union sync can still have committed computer-side changes.</summary>
 public sealed class KindleAnnotationSyncException(int changesToComputer, Exception innerException)

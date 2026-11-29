@@ -269,7 +269,7 @@ public sealed class SyncSettingsPageTests(MobileUiSession session)
             shell.OpenBook(new Book { Title = "测试书籍", Description = new string('文', 150) });
             var page = Assert.IsType<BookDetailPage>(shell.CurrentPage);
             await Until(() => items is not null &&
-                page.GetVisualDescendants().OfType<NativeActionButton>().Count() == 5 &&
+                page.GetVisualDescendants().OfType<NativeActionButton>().Count() == 6 &&
                 page.GetVisualDescendants().OfType<NativeActionButton>().All(group => group.Content is Grid));
             Assert.Equal(5, items!.Count);
             var expand = page.FindControl<Button>("ExpandButton")!;
@@ -438,7 +438,13 @@ public sealed class SyncSettingsPageTests(MobileUiSession session)
     private static async Task Until(Func<bool> condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while (!condition()) await Task.Delay(10, timeout.Token);
+        while (!condition())
+        {
+            // Headless animations need an explicit frame clock; sleeping alone
+            // leaves sheet bounds frozen at the first layout on some hosts.
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            await Task.Delay(10, timeout.Token);
+        }
     }
 
     private sealed class TestProtector : ISecretProtector

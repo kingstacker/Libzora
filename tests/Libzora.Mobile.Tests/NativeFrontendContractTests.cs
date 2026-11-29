@@ -40,6 +40,8 @@ public sealed class NativeFrontendContractTests
         Assert.Equal("京华老宋体", preferences.RootElement.GetProperty("readerFontFamily").GetString());
         Assert.Equal(0, preferences.RootElement.GetProperty("readerParagraphSpacing").GetDouble());
         Assert.Equal(0, preferences.RootElement.GetProperty("readerProgressDisplay").GetInt32());
+        Assert.Equal(1, preferences.RootElement.GetProperty("readerFlowMode").GetInt32());
+        Assert.True(preferences.RootElement.GetProperty("readerTwoPageInLandscape").GetBoolean());
         Assert.True(preferences.RootElement.GetProperty("galleryMode").GetBoolean());
         Assert.True(preferences.RootElement.GetProperty("colorfulMode").GetBoolean());
         Assert.True(preferences.RootElement.GetProperty("showBookSyncStatus").GetBoolean());
@@ -85,6 +87,27 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void NativeSeriesAndImportChoicesSerializeWithOnlyGeneratedMetadata()
+    {
+        var book = Data(("id", Guid.NewGuid()), ("series", "Library Series"),
+            ("seriesIndex", IOSNativeBookLibraryPolicy.FiniteSeriesIndex(double.PositiveInfinity)),
+            ("fileTitles", new[] { "Library Series Volume 1", "Library Series Volume 1 PDF" }));
+        var prompt = Data(("id", 1L), ("title", "Same title"), ("message", "Choose an import action"),
+            ("confirm", "Keep Separate"), ("choices", new[]
+            {
+                Data(("id", "keepSeparate"), ("title", "Keep Separate"), ("cancel", false)),
+                Data(("id", "skip"), ("title", "Skip"), ("cancel", true))
+            }));
+        using var document = JsonDocument.Parse(Serialize(Data(("books", new[] { book }), ("prompt", prompt))));
+        var encoded = document.RootElement.GetProperty("books")[0];
+        Assert.Equal(JsonValueKind.Null, encoded.GetProperty("seriesIndex").ValueKind);
+        Assert.Equal("Library Series Volume 1", encoded.GetProperty("fileTitles")[0].GetString());
+        var choices = document.RootElement.GetProperty("prompt").GetProperty("choices");
+        Assert.Equal("keepSeparate", choices[0].GetProperty("id").GetString());
+        Assert.True(choices[1].GetProperty("cancel").GetBoolean());
+    }
+
+    [Fact]
     public void SwiftSettingsFormsKeepMissingServiceDefaults()
     {
         const string sync = """{"provider":1,"enabled":false,"webDavEndpoint":"https://example.invalid/libzora","webDavUsername":"test","webDavPassword":"","prefix":"test"}""";
@@ -100,6 +123,7 @@ public sealed class NativeFrontendContractTests
         var choice = Read(preferencesDocument.RootElement, new MobilePreferences(), IOSNativeJsonContext.Default.MobilePreferences);
         Assert.Equal(ReaderTheme.Ink, choice.ReaderTheme);
         Assert.True(choice.ReaderParagraphIndent);
+        Assert.True(choice.ReaderHyphenation);
         Assert.True(choice.ReaderVerticalWriting);
         Assert.Equal(1.45, choice.ReaderFontScale);
         Assert.Equal(ReaderFontDefaults.DefaultFamily, choice.ReaderFontFamily);
@@ -122,12 +146,22 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(MobileReaderProgressDisplay.BookTimeRemaining, timed.ReaderProgressDisplay);
         Assert.Equal(spaced.ReaderParagraphSpacing, timed.ReaderParagraphSpacing);
         Assert.True(timed.GalleryMode);
+
+        using var offDocument = JsonDocument.Parse("""{"readerProgressDisplay":4}""");
+        var hidden = Read(offDocument.RootElement, timed, IOSNativeJsonContext.Default.MobilePreferences);
+        Assert.Equal(MobileReaderProgressDisplay.Off, hidden.ReaderProgressDisplay);
+        Assert.Equal(hidden.ReaderProgressDisplay, MobilePreferences.NormalizeProgressDisplay(hidden.ReaderProgressDisplay));
+        Assert.Equal(timed.ReaderParagraphSpacing, hidden.ReaderParagraphSpacing);
+        Assert.True(hidden.GalleryMode);
+        using var encoded = JsonDocument.Parse(Serialize(hidden));
+        Assert.Equal(4, encoded.RootElement.GetProperty("readerProgressDisplay").GetInt32());
     }
 
     [Theory]
     [InlineData(MobileReaderProgressDisplay.Pages)]
     [InlineData(MobileReaderProgressDisplay.Chapters)]
     [InlineData(MobileReaderProgressDisplay.BookTimeRemaining)]
+    [InlineData(MobileReaderProgressDisplay.Off)]
     public void ProgressDisplaySurvivesRestartWithoutChangingOtherPreferences(MobileReaderProgressDisplay display)
     {
         var root = Path.Combine(Path.GetTempPath(), "libzora-progress-preferences", Guid.NewGuid().ToString("N"));
@@ -144,6 +178,28 @@ public sealed class NativeFrontendContractTests
             Assert.True(restored.Current.ReaderVerticalWriting);
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(24)]
+    [InlineData(36)]
+    public void FooterOffReclaimsTheBottomMarginWithoutChangingOtherLayoutSettings(double padding)
+    {
+        var preferences = new MobilePreferences { ReaderBodyPadding = padding, ReaderFontScale = 1.45 };
+        var build = typeof(ReaderPage).GetMethod("BuildLayout",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        ReaderLayoutSettings Layout(MobilePreferences value) =>
+            (ReaderLayoutSettings)build.Invoke(null, [value])!;
+        var visible = Layout(preferences);
+        var hidden = Layout(preferences with { ReaderProgressDisplay = MobileReaderProgressDisplay.Off });
+        Assert.True(visible.NaturalLatinTypography);
+        Assert.True(hidden.NaturalLatinTypography);
+        Assert.Null(visible.BodyBottomPadding);
+        Assert.Equal(8d, hidden.BodyBottomPadding);
+        Assert.Equal(padding, hidden.BodyPadding);
+        Assert.Equal(visible with { BodyBottomPadding = 8 }, hidden);
+        Assert.Equal(visible, Layout(preferences));
     }
 
     [Fact]
@@ -207,6 +263,7 @@ public sealed class NativeFrontendContractTests
             Data(("settings", new TtsSettings()), ("voices", new TtsVoiceInfo[] { new("voice", "中文", "zh-CN") })),
             new DictionaryDefinition[] { new("dictionary", "测试词典", "dict.json", 1, now) },
             new DictionaryEntry[] { new("word", "释义", "测试词典") },
+            new DictionaryHtmlPalette("#ffffff", "#1c1c1c", "#767676", "#f5f5f5", "#efefef"),
             new WikipediaArticle[] { new("量子纠缠", "量子力学中的一种现象。",
                 new Uri("https://zh.wikipedia.org/wiki/%E9%87%8F%E5%AD%90%E7%BA%A0%E7%BC%A0"), "zh") },
             Array.Empty<WikipediaArticle>(),
@@ -317,5 +374,147 @@ public sealed class NativeFrontendContractTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void HighlightStyleAndColorPreferencesNormalizeInvalidValues()
+    {
+        Assert.Equal("solid", MobilePreferences.NormalizeReaderHighlightStyle(null));
+        Assert.Equal("marker", MobilePreferences.NormalizeReaderHighlightStyle("  MARKER "));
+        Assert.Equal("wavy", MobilePreferences.NormalizeReaderHighlightStyle("wavy"));
+        Assert.Equal("solid", MobilePreferences.NormalizeReaderHighlightStyle("unknown"));
+        Assert.Equal("#000000", MobilePreferences.NormalizeReaderHighlightColor(null));
+        Assert.Equal("#FFD54F", MobilePreferences.NormalizeReaderHighlightColor(" #ffd54f "));
+        Assert.Equal("#000000", MobilePreferences.NormalizeReaderHighlightColor("yellow"));
+
+        var preferences = Read(
+            JsonDocument.Parse("""{"ReaderHighlightStyle":"marker","ReaderHighlightColor":"#64B5F6"}""").RootElement,
+            new MobilePreferences(),
+            IOSNativeJsonContext.Default.MobilePreferences);
+        Assert.True(new MobilePreferences().StackBookSeries);
+        Assert.Equal("marker", preferences.ReaderHighlightStyle);
+        Assert.Equal("#64B5F6", preferences.ReaderHighlightColor);
+    }
+
+    [Fact]
+    public void UiFontPreferenceRoundTripsAndNormalizesInvalidValues()
+    {
+        Assert.Equal(AppUiFont.KingHwaOldSong, new MobilePreferences().UiFont);
+
+        var serialized = Serialize(new MobilePreferences { UiFont = AppUiFont.SystemDefault });
+        using var document = JsonDocument.Parse(serialized);
+        Assert.Equal((int)AppUiFont.SystemDefault, document.RootElement.GetProperty("uiFont").GetInt32());
+
+        var restored = Read(
+            document.RootElement,
+            new MobilePreferences(),
+            IOSNativeJsonContext.Default.MobilePreferences);
+        Assert.Equal(AppUiFont.SystemDefault, restored.UiFont);
+
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-uifont-test", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var paths = new AppPaths(root);
+            var store = new MobilePreferencesStore(paths);
+            store.UpdateAndSave(p => p with { UiFont = AppUiFont.SystemDefault });
+
+            var reloaded = new MobilePreferencesStore(paths);
+            reloaded.Load();
+            Assert.Equal(AppUiFont.SystemDefault, reloaded.Current.UiFont);
+
+            File.WriteAllText(Path.Combine(root, "mobile-preferences.json"), """{"UiFont":999,"ReaderPageAnimation":2,"ReaderFlowMode":9}""");
+            var normalized = new MobilePreferencesStore(paths);
+            normalized.Load();
+            Assert.Equal(AppUiFont.KingHwaOldSong, normalized.Current.UiFont);
+            Assert.Equal(MobilePageAnimation.Push, normalized.Current.ReaderPageAnimation);
+            Assert.Equal(1, normalized.Current.ReaderFlowMode);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AiContractsSerializeWithSourceGeneratedContext()
+    {
+        var sources = new[]
+        {
+            new Libzora.iOSHead.NativeAiSource("S1", "第一章", "原文内容", false, 2, 120, 0)
+        };
+        var resultJson = Serialize(new Libzora.iOSHead.NativeAiResult("回答 [S1]", "思考过程", "全书关键词检索 · 1 个原文片段", sources));
+        using var resultDoc = JsonDocument.Parse(resultJson);
+        Assert.Equal("回答 [S1]", resultDoc.RootElement.GetProperty("text").GetString());
+        Assert.Equal("思考过程", resultDoc.RootElement.GetProperty("reasoning").GetString());
+        Assert.Equal("S1", resultDoc.RootElement.GetProperty("sources")[0].GetProperty("id").GetString());
+
+        var eventJson = Serialize(Data(
+            ("type", "aiText"),
+            ("sessionId", "s1"),
+            ("text", "partial"),
+            ("reasoning", "step"),
+            ("status", "retrieving"),
+            ("sources", sources)));
+        using var eventDoc = JsonDocument.Parse(eventJson);
+        Assert.Equal("aiText", eventDoc.RootElement.GetProperty("type").GetString());
+        Assert.Equal(2, eventDoc.RootElement.GetProperty("sources")[0].GetProperty("chapterIndex").GetInt32());
+
+        var infoJson = Serialize(new Libzora.iOSHead.NativeAiInfo(true, "deepseek", "deepseek-chat"));
+        using var infoDoc = JsonDocument.Parse(infoJson);
+        Assert.True(infoDoc.RootElement.GetProperty("configured").GetBoolean());
+        Assert.Equal("deepseek", infoDoc.RootElement.GetProperty("provider").GetString());
+    }
+
+    [Fact]
+    public void BookReflectionContractsSerializeWithSourceGeneratedContext()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var bookId = Guid.NewGuid();
+        var reflection = new Libzora.iOSHead.NativeBookReflection(
+            bookId,
+            "# 感悟\n\n**核心句**",
+            "# 感悟\n\n**核心句**",
+            "感悟\n\n核心句",
+            now.AddMinutes(-10),
+            now,
+            true);
+        using var reflectionDoc = JsonDocument.Parse(Serialize(reflection));
+        Assert.Equal(bookId.ToString(), reflectionDoc.RootElement.GetProperty("bookId").GetString());
+        Assert.True(reflectionDoc.RootElement.GetProperty("hasContent").GetBoolean());
+        Assert.Equal("感悟\n\n核心句", reflectionDoc.RootElement.GetProperty("previewText").GetString());
+
+        var citations = new[]
+        {
+            new Libzora.iOSHead.NativeReflectionCitation(
+                Guid.NewGuid(),
+                bookId,
+                "测试书",
+                "第一章",
+                "被选中的句子",
+                "我的批注",
+                now,
+                "被选中的句子")
+        };
+        using var citationDoc = JsonDocument.Parse(Serialize(citations));
+        Assert.Equal("测试书", citationDoc.RootElement[0].GetProperty("bookTitle").GetString());
+        Assert.Equal("被选中的句子", citationDoc.RootElement[0].GetProperty("displayText").GetString());
+
+        var material = new Libzora.iOSHead.NativeMaterial(
+            $"reflection:{bookId:D}",
+            bookId,
+            "测试书",
+            "reflection",
+            string.Empty,
+            "# 感悟",
+            "2026/11/23",
+            now,
+            new ReaderProgressRow(bookId, Guid.Empty, string.Empty, null, 0, 0, 0, 1, now))
+        {
+            ExportLocation = "书籍级"
+        };
+        using var materialDoc = JsonDocument.Parse(Serialize(new[] { material }));
+        Assert.Equal("reflection", materialDoc.RootElement[0].GetProperty("kind").GetString());
+        Assert.Equal($"reflection:{bookId:D}", materialDoc.RootElement[0].GetProperty("id").GetString());
     }
 }

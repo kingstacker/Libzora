@@ -1,3 +1,4 @@
+using Avalonia;
 using Libzora.Core;
 using Libzora.Layout;
 using SkiaSharp;
@@ -45,12 +46,26 @@ public sealed partial class NativeReaderHost
         }
     }
 
+    private bool IsBlockImageAt(int page, SKPoint point) =>
+        _layout?.GetBlockImageAt(page, point) is { } image && File.Exists(image.Path);
+
+    private bool TryEmitImageZoom(int page, SKPoint point)
+    {
+        if (_layout?.GetBlockImageAt(page, point) is { } image && File.Exists(image.Path))
+        {
+            Emit(new { type = "imageZoom", path = image.Path });
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Emits the tap target under a page point. Images win over tables, and a
     /// table's painted segment wins over its text range; the text range keeps
     /// fallback tables (very wide or vertical) reachable on phones.
     /// </summary>
-    private bool TryEmitReaderObject(int page, SKPoint point)
+    private bool TryEmitReaderObject(int page, SKPoint point, double surfaceX, double surfaceY)
     {
         if (!ReaderObjectsEnabled || _layout is null || _content is null)
         {
@@ -59,9 +74,27 @@ public sealed partial class NativeReaderHost
 
         if (_layout.GetBlockImageAt(page, point) is { } image && File.Exists(image.Path))
         {
-            Emit(new { type = "readerObject", kind = "image", path = image.Path });
+            var now = DateTimeOffset.UtcNow;
+            var isDoubleTap = _pointerClickCount >= 2
+                || ((now - _lastImageTapAt).TotalMilliseconds <= 320
+                    && Math.Abs(surfaceX - _lastImageTapPosition.X) <= 36
+                    && Math.Abs(surfaceY - _lastImageTapPosition.Y) <= 36);
+            if (isDoubleTap)
+            {
+                _lastImageTapAt = DateTimeOffset.MinValue;
+                Emit(new { type = "readerObject", kind = "image", path = image.Path });
+            }
+            else
+            {
+                _lastImageTapAt = now;
+                _lastImageTapPosition = new Point(surfaceX, surfaceY);
+                var ratio = surfaceX / Math.Max(1, Bounds.Width);
+                Emit(new { type = "readerObject", kind = "imageTap", ratio });
+            }
             return true;
         }
+
+        _lastImageTapAt = DateTimeOffset.MinValue;
 
         if (_layout.GetTableAt(page, point) is { } table
             && TryGetBlockIndex(table.Block, out var rectIndex))
@@ -148,5 +181,138 @@ public sealed partial class NativeReaderHost
             () => ReaderTablePreviewRenderer.Render(
                 block, settings, width, theme, fonts, ResolveImage, cancellationToken),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves a fragment ID to its target page and any associated standalone
+    /// figure image or table block, allowing the caller to jump when the target
+    /// is on another page or open the media preview when already visible.
+    /// </summary>
+    public bool TryGetFragmentMediaTarget(
+        string? fragmentId,
+        out int targetPage,
+        out bool isOnVisiblePage,
+        out string? imagePath,
+        out int tableBlockIndex)
+    {
+        targetPage = -1;
+        isOnVisiblePage = false;
+        imagePath = null;
+        tableBlockIndex = -1;
+
+        if (string.IsNullOrWhiteSpace(fragmentId) || _layout is null || _content is null)
+        {
+            return false;
+        }
+
+        var normalized = NormalizeFragment(fragmentId);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return false;
+        }
+
+        targetPage = _layout.GetPageIndexOfFragment(normalized);
+        if (targetPage >= 0)
+        {
+            if (IsScroll)
+            {
+                var targetScroll = Math.Max(0, targetPage) * Math.Max(1, Bounds.Height);
+                isOnVisiblePage = Math.Abs(targetScroll - _scrollOffset) < 4;
+            }
+            else if (IsSpread)
+            {
+                var spreadStart = _pageIndex - (_pageIndex % 2);
+                isOnVisiblePage = targetPage == spreadStart || targetPage == spreadStart + 1;
+            }
+            else
+            {
+                isOnVisiblePage = targetPage == _pageIndex;
+            }
+        }
+
+        for (var i = 0; i < _content.Blocks.Count; i++)
+        {
+            var block = _content.Blocks[i];
+            if (!string.Equals(block.ElementId, normalized, StringComparison.Ordinal)
+                && !block.FragmentIds.Contains(normalized, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            if (TryExtractBlockMedia(i, out imagePath, out tableBlockIndex))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryExtractBlockMedia(int blockIndex, out string? imagePath, out int tableBlockIndex)
+    {
+        imagePath = null;
+        tableBlockIndex = -1;
+        if (_content is null || blockIndex < 0 || blockIndex >= _content.Blocks.Count)
+        {
+            return false;
+        }
+
+        var block = _content.Blocks[blockIndex];
+        if (block.Kind == BlockKind.Image)
+        {
+            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image)?.ImagePath;
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                imagePath = path;
+                return true;
+            }
+        }
+        else if (block.Kind == BlockKind.Table && block.Table is { Rows.Count: > 0 })
+        {
+            tableBlockIndex = blockIndex;
+            return true;
+        }
+        else if (block.IsCaption)
+        {
+            if (blockIndex > 0 && TryExtractDirectBlockMedia(blockIndex - 1, out imagePath, out tableBlockIndex))
+            {
+                return true;
+            }
+
+            if (blockIndex + 1 < _content.Blocks.Count && TryExtractDirectBlockMedia(blockIndex + 1, out imagePath, out tableBlockIndex))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryExtractDirectBlockMedia(int blockIndex, out string? imagePath, out int tableBlockIndex)
+    {
+        imagePath = null;
+        tableBlockIndex = -1;
+        if (_content is null || blockIndex < 0 || blockIndex >= _content.Blocks.Count)
+        {
+            return false;
+        }
+
+        var block = _content.Blocks[blockIndex];
+        if (block.Kind == BlockKind.Image)
+        {
+            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image)?.ImagePath;
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                imagePath = path;
+                return true;
+            }
+        }
+        else if (block.Kind == BlockKind.Table && block.Table is { Rows.Count: > 0 })
+        {
+            tableBlockIndex = blockIndex;
+            return true;
+        }
+
+        return false;
     }
 }

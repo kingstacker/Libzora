@@ -1,5 +1,6 @@
 using Libzora.Core;
 using Libzora.Platform.Common;
+using Libzora.Platform.MacOS.Mtp;
 
 namespace Libzora.Platform.MacOS;
 
@@ -23,8 +24,13 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
 
     public async Task<IReadOnlyList<KindleDevice>> DetectDevicesAsync(CancellationToken cancellationToken = default)
     {
-        var massStorage = await _massStorage.DetectDevicesAsync(cancellationToken).ConfigureAwait(false);
-        var mtp = await _mtp.DetectDevicesAsync(cancellationToken).ConfigureAwait(false);
+        // Mounted-volume enumeration and MTP discovery are independent. Do not
+        // make a ready MTP reader wait for filesystem/volume metadata first.
+        var massStorageTask = _massStorage.DetectDevicesAsync(cancellationToken);
+        var mtpTask = _mtp.DetectDevicesAsync(cancellationToken);
+        await Task.WhenAll(massStorageTask, mtpTask).ConfigureAwait(false);
+        var massStorage = await massStorageTask.ConfigureAwait(false);
+        var mtp = await mtpTask.ConfigureAwait(false);
         if (mtp.Count == 0) return massStorage;
         return [.. massStorage, .. mtp];
     }
@@ -34,11 +40,32 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
     /// storage detection only enumerates mounted volumes, and the MTP probe
     /// only enumerates USB devices, so neither opens a session on the reader.
     /// </summary>
-    public async Task<bool> IsDeviceAttachedAsync(CancellationToken cancellationToken = default)
+    public Task<bool> IsDeviceAttachedAsync(CancellationToken cancellationToken = default) =>
+        IsDeviceAttachedAsync(null, cancellationToken);
+
+    public async Task<bool> IsDeviceAttachedAsync(
+        string? deviceIdentity,
+        CancellationToken cancellationToken = default)
     {
         var massStorage = await _massStorage.DetectDevicesAsync(cancellationToken).ConfigureAwait(false);
-        if (massStorage.Count > 0) return true;
-        return await _mtp.IsDeviceAttachedAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(deviceIdentity))
+        {
+            // The broad probe is only used when no stopped device needs to be
+            // distinguished; keep the previous "any reader" behavior.
+            if (massStorage.Count > 0) return true;
+            return await _mtp.IsDeviceAttachedAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        // MTP identities are matched against raw USB topology so probing never
+        // opens a session on the reader the user just stopped.
+        if (MtpDeviceIdentity.IsMtpIdentity(deviceIdentity))
+            return await _mtp.IsDeviceAttachedAsync(deviceIdentity, cancellationToken).ConfigureAwait(false);
+
+        // A mass-storage identity only matches the same mounted volume. Falling
+        // back to "any Kindle" would keep the latch while a different reader is
+        // attached.
+        return massStorage.Any(device =>
+            string.Equals(device.Identity, deviceIdentity, StringComparison.OrdinalIgnoreCase));
     }
 
     public Task<IReadOnlyList<KindleBook>> GetCachedBooksAsync(KindleDevice device, CancellationToken cancellationToken = default) =>
@@ -64,6 +91,13 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
 
     public Task RemoveBookAsync(KindleDevice device, KindleBook book, CancellationToken cancellationToken = default) =>
         Service(device).RemoveBookAsync(device, book, cancellationToken);
+
+    public Task<KindleBookRemovalResult> RemoveBooksAsync(
+        KindleDevice device,
+        IReadOnlyList<KindleBook> books,
+        IProgress<TransferProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        Service(device).RemoveBooksAsync(device, books, progress, cancellationToken);
 
     public Task<string> ExportBookAsync(
         KindleDevice device,
@@ -134,6 +168,13 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
         CancellationToken cancellationToken,
         IProgress<KindleAnnotationSyncProgress>? progress) =>
         Service(device).ApplyAnnotationMutationsAsync(device, snapshot, mutations, cancellationToken, progress);
+
+    public Task<KindleAnnotationRestoreResult> RestoreAnnotationDatabaseAsync(
+        KindleDevice device,
+        KindleAnnotationBackupEntry backup,
+        CancellationToken cancellationToken = default,
+        IProgress<KindleAnnotationSyncProgress>? progress = null) =>
+        Service(device).RestoreAnnotationDatabaseAsync(device, backup, cancellationToken, progress);
 
     public Task EjectAsync(KindleDevice device, CancellationToken cancellationToken = default) =>
         Service(device).EjectAsync(device, cancellationToken);

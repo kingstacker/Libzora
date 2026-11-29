@@ -62,9 +62,16 @@ public static class TypesetText
     /// whole, mirroring the inline-run policy the sanitizer and the previous
     /// vertical tokenizer used.
     /// </summary>
+    // Latin-1/Extended A+B, Extended Additional and combining accents. Keep
+    // café, naïve and decomposed accents in the same unbroken spelling unit.
+    private const string LatinWordCharacters =
+        @"A-Za-z0-9\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF\u0300-\u036F";
     private static readonly Regex LatinWordPattern = new(
-        """[A-Za-z0-9]+(?:['’&.,:/+\-–—][A-Za-z0-9]+|%|°[CF])*""",
+        $"""[{LatinWordCharacters}]+(?:['’&.,:/+\-–—][{LatinWordCharacters}]+|%|°[CF])*""",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static bool IsLatinLetter(char c) => char.IsAsciiLetter(c)
+        || ((c is >= 'À' and <= 'ɏ' or >= 'Ḁ' and <= 'ỿ') && char.IsLetter(c));
 
     public static bool IsProhibitedAtLineStart(char c) => ProhibitedAtLineStart.IndexOf(c) >= 0;
 
@@ -144,14 +151,22 @@ public static class TypesetText
     }
 
     /// <summary>
-    /// U+00B7 is punctuation in Unicode, but Chinese publishing uses it as a
-    /// centered interpunct between name parts and in copyright notices. It
-    /// must use the centre of its actual mark rather than sentence-punctuation
-    /// hanging placement.
+    /// Middle-dot interpuncts used between foreign/translated name parts and in
+    /// copyright notices. They must stay upright and use the centre of their
+    /// actual painted ink rather than sentence-punctuation or rotated placement.
     /// </summary>
     public static bool IsVerticallyCenteredMark(string text) =>
         TryGetFirstScalar(text, out var scalar)
-        && scalar == 0x00B7;
+        && IsVerticallyCenteredMarkScalar(scalar);
+
+    private static bool IsVerticallyCenteredMarkScalar(int scalar) =>
+        scalar is 0x00B7 // · MIDDLE DOT
+            or 0x2022    // • BULLET
+            or 0x2027    // ‧ HYPHENATION POINT
+            or 0x2219    // ∙ BULLET OPERATOR
+            or 0x22C5    // ⋅ DOT OPERATOR
+            or 0x30FB    // ・ KATAKANA MIDDLE DOT
+            or 0xFF65;   // ･ HALFWIDTH KATAKANA MIDDLE DOT
 
     /// <summary>
     /// Keeps common Chinese numeric expressions intact at a column boundary,
@@ -166,6 +181,14 @@ public static class TypesetText
         }
 
         if (IsCombiningMark(right) || IsWordJoiner(left) || IsWordJoiner(right))
+        {
+            return true;
+        }
+
+        // Keep two-character Chinese ellipses (……) and dashes (——) indivisible.
+        if (left.Length == 1 && right.Length == 1
+            && left[0] == right[0]
+            && left[0] is '…' or '—' or '―' or '‥')
         {
             return true;
         }
@@ -269,7 +292,7 @@ public static class TypesetText
         + "﹙﹚﹛﹜﹝﹞"
         + "（）：；［］＿｛｝｜～｟｠￣");
 
-    public static bool IsSpace(char c) => c is ' ' or '\t' or '\r' or '\n' or '\f' or '\u00A0' or '\u3000';
+    public static bool IsSpace(char c) => c is ' ' or '\t' or '\r' or '\n' or '\f' or '\u3000';
 
     public static bool IsVerticalTransformed(char c) => VerticalTransformedCharacters.Contains(c);
 
@@ -309,6 +332,11 @@ public static class TypesetText
         if (c is '\uFE53' or '\uFE67')
         {
             return false; // Reserved/compatibility forms with U in UAX #50.
+        }
+
+        if (IsVerticallyCenteredMarkScalar(c))
+        {
+            return false; // Name-separator middle dots stay upright and ink-centered.
         }
 
         if (c is >= '\uFF61' and <= '\uFFEE')
@@ -416,7 +444,7 @@ public static class TypesetText
                 continue;
             }
 
-            if (char.IsAsciiLetterOrDigit(c))
+            if (IsLatinLetter(c) || char.IsAsciiDigit(c))
             {
                 var match = LatinWordPattern.Match(text, i);
                 var wordEnd = match.Success && match.Index == i

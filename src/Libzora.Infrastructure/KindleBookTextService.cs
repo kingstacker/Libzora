@@ -152,6 +152,92 @@ internal sealed partial record KindleRawBookText(
     }
 
     /// <summary>
+    /// Extracts a visible text anchor starting at (or immediately after) a
+    /// Kindle byte position so point-based records like bookmarks can be mapped
+    /// into another format's text stream.
+    /// </summary>
+    public bool ExtractAnchorAt(
+        long position,
+        out string quote,
+        out string prefix,
+        out string suffix,
+        int quoteLength = 32,
+        int contextLength = 24)
+    {
+        quote = string.Empty;
+        prefix = string.Empty;
+        suffix = string.Empty;
+        if (position < 0 || position >= Text.LongLength) return false;
+
+        var visible = GetVisibleIndex();
+        if (visible is not null && visible.Text.Length > 0)
+        {
+            var index = FindFirstVisibleAtOrAfter(visible.Starts, position);
+            if (index >= visible.Text.Length)
+                index = Math.Max(0, visible.Text.Length - Math.Min(quoteLength, visible.Text.Length));
+            var length = Math.Min(quoteLength, visible.Text.Length - index);
+            if (length <= 0) return false;
+            quote = visible.Text.Substring(index, length);
+            var prefixStart = Math.Max(0, index - contextLength);
+            prefix = visible.Text.Substring(prefixStart, index - prefixStart);
+            var suffixStart = index + length;
+            var suffixLength = Math.Min(contextLength, visible.Text.Length - suffixStart);
+            suffix = suffixLength > 0 ? visible.Text.Substring(suffixStart, suffixLength) : string.Empty;
+            return true;
+        }
+
+        var fallback = ExtractRange(position, Math.Min(Text.LongLength, position + 256));
+        if (string.IsNullOrWhiteSpace(fallback)) return false;
+        quote = fallback.Length > quoteLength ? fallback[..quoteLength] : fallback;
+        return quote.Length > 0;
+    }
+
+    /// <summary>
+    /// Resolves a bookmark anchor quote (plus optional surrounding context) to a
+    /// Kindle byte offset. Falls back to shorter leading slices when trailing
+    /// punctuation or whitespace differs across editions.
+    /// </summary>
+    public bool TryFindAnchorPosition(
+        string? quote,
+        string? prefix,
+        string? suffix,
+        out long position)
+    {
+        position = 0;
+        var trimmed = (quote ?? string.Empty).Trim();
+        if (trimmed.Length == 0) return false;
+        if (TryFindRange(trimmed, prefix, suffix, out var start, out _))
+        {
+            position = start;
+            return true;
+        }
+        foreach (var sliceLength in new[] { 40, 24, 16 })
+        {
+            if (trimmed.Length <= sliceLength) continue;
+            var slice = trimmed[..sliceLength];
+            if (TryFindRange(slice, prefix, null, out start, out _))
+            {
+                position = start;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int FindFirstVisibleAtOrAfter(int[] starts, long position)
+    {
+        var low = 0;
+        var high = starts.Length;
+        while (low < high)
+        {
+            var mid = low + ((high - low) / 2);
+            if (starts[mid] < position) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    /// <summary>
     /// The reader's context can differ slightly from the book markup, so shorter
     /// context is tried when nothing matches. More than one survivor is ambiguous;
     /// shorter context could only add candidates, so the search stops there.
@@ -241,10 +327,26 @@ internal sealed partial record KindleRawBookText(
         var visible = new StringBuilder();
         var starts = new List<int>();
         var ends = new List<int>();
+        var blocks = new List<VisibleTextBlock>();
+        var blockRanges = new Dictionary<HtmlNode, (int Start, int End)>();
+        HtmlNode? previousBlock = null;
+        (int Start, int End) SourceRange(HtmlNode node)
+        {
+            var start = Math.Clamp(node.StreamPosition, 0, source.Length);
+            var end = node == document.DocumentNode ? source.Length : Math.Min(source.Length, start + node.OuterHtml.Length);
+            return (byteOffsets[start], byteOffsets[end]);
+        }
+        var images = document.DocumentNode.Descendants()
+            .Where(node => node.Name is "img" or "svg" or "object")
+            .Select(SourceRange).ToArray();
+        var separators = images.Concat(document.DocumentNode.Descendants()
+            .Where(node => node.Name is "mbp:pagebreak" or "mbp:page-break" or "hr")
+            .Select(SourceRange)).OrderBy(range => range.Start).ToArray();
         foreach (var node in document.DocumentNode.Descendants().OfType<HtmlTextNode>())
         {
             if (node.Ancestors().Any(parent => parent.Name is "head" or "style" or "script" or "title")) continue;
             var text = node.Text;
+            var visibleStart = visible.Length;
             for (var index = 0; index < text.Length;)
             {
                 var units = char.IsHighSurrogate(text[index]) && index + 1 < text.Length
@@ -270,11 +372,27 @@ internal sealed partial record KindleRawBookText(
                 }
                 index += units;
             }
+            if (visible.Length == visibleStart) continue;
+            var block = node.Ancestors().FirstOrDefault(IsBookmarkBlock) ?? document.DocumentNode;
+            if (!blockRanges.TryGetValue(block, out var range)) blockRanges[block] = range = SourceRange(block);
+            var separator = visibleStart > 0 ? separators.LastOrDefault(separator =>
+                ends[visibleStart - 1] <= separator.Start && separator.End <= starts[visibleStart]) : default;
+            var separated = separator.End > separator.Start;
+            if (!separated && ReferenceEquals(previousBlock, block) && blocks.Count > 0 && blocks[^1].End == visibleStart)
+                blocks[^1] = blocks[^1] with { End = visible.Length };
+            else blocks.Add(new(separated ? Math.Max(range.Start, separator.End) : range.Start, range.End, visibleStart, visible.Length));
+            previousBlock = block;
         }
-        return new VisibleTextIndex(Text, visible.ToString(), starts.ToArray(), ends.ToArray());
+        return new VisibleTextIndex(Text, visible.ToString(), starts.ToArray(), ends.ToArray(), blocks.ToArray(), images);
     }
 
-    private sealed record VisibleTextIndex(byte[] Source, string Text, int[] Starts, int[] Ends);
+    private static bool IsBookmarkBlock(HtmlNode node) => node.Name is
+        "p" or "div" or "section" or "article" or "li" or "td" or "blockquote"
+        or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "body";
+
+    private sealed record VisibleTextBlock(int SourceStart, int SourceEnd, int Start, int End);
+    private sealed record VisibleTextIndex(byte[] Source, string Text, int[] Starts, int[] Ends,
+        VisibleTextBlock[] Blocks, (int Start, int End)[] Images);
 
     private static string StripWhitespace(string value)
     {
@@ -357,7 +475,10 @@ internal static class KindleBookTextService
             start = -1;
             for (var index = 1; index < recordCount - 1; index++)
             {
-                if (!Magic(Record(index), "BOUNDARY") || !IsKf8(Record(index + 1))) continue;
+                var offset = offsets[index];
+                if (offsets[index + 1] - offset < 8
+                    || !data.AsSpan(offset, 8).SequenceEqual("BOUNDARY"u8)
+                    || !IsKf8(Record(index + 1))) continue;
                 start = index + 1;
                 break;
             }

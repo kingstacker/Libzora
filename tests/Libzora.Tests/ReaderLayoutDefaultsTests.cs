@@ -17,6 +17,9 @@ public sealed class ReaderLayoutDefaultsTests
         Assert.False(defaults.VerticalWriting);
         Assert.False(defaults.TwoPageMode);
         Assert.False(defaults.ParagraphIndent);
+        Assert.True(defaults.HyphenateEnglish);
+        Assert.False(defaults.AvoidWidowsAndOrphans);
+        Assert.False(new Libzora.Layout.TypesetLayoutOptions().AvoidWidowsAndOrphans);
         Assert.Equal(0, defaults.ParagraphSpacing);
     }
 
@@ -62,6 +65,28 @@ public sealed class ReaderLayoutDefaultsTests
         Assert.Equal(ReaderLayoutDefaults.DefaultMaxWidth, normalized.MaxWidth);
         Assert.Equal(ReaderLayoutDefaults.DefaultBodyPadding, normalized.BodyPadding);
         Assert.Equal(ReaderLayoutDefaults.DefaultParagraphSpacing, normalized.ParagraphSpacing);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(8d, 8d)]
+    [InlineData(-1d, 0d)]
+    [InlineData(1000d, 160d)]
+    [InlineData(double.NaN, null)]
+    [InlineData(double.PositiveInfinity, null)]
+    public void BottomInsetOverrideIsNormalizedButNeverStored(double? padding, double? expected)
+    {
+        var settings = new ReaderLayoutSettings { BodyBottomPadding = padding, NaturalLatinTypography = true, AvoidWidowsAndOrphans = true };
+        var normalized = ReaderLayoutDefaults.Normalize(settings);
+        Assert.True(normalized.NaturalLatinTypography);
+        Assert.True(normalized.AvoidWidowsAndOrphans);
+        Assert.Equal(expected, normalized.BodyBottomPadding);
+        Assert.Equal(24, normalized.BodyPadding);
+        var json = System.Text.Json.JsonSerializer.Serialize(settings);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<ReaderLayoutSettings>(json)!;
+        Assert.Null(restored.BodyBottomPadding);
+        Assert.False(restored.NaturalLatinTypography);
+        Assert.True(restored.AvoidWidowsAndOrphans);
     }
 
     [Fact]

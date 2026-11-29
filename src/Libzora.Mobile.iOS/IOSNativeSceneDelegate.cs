@@ -19,21 +19,20 @@ public sealed class IOSNativeSceneDelegate : UIResponder, IUIWindowSceneDelegate
 #endif
         if (scene is not UIWindowScene windowScene || session.Role != UIWindowSceneSessionRole.Application) return;
         Window = new UIWindow(windowScene);
-        IOSNativeFrontend.Attach(Window);
-        Window.MakeKeyAndVisible();
-
         if (options.UrlContexts is { } urls) OpenUrlContexts(scene, urls);
         if (options.UserActivities is { } activities)
             foreach (var activity in activities) ContinueUserActivity(scene, activity);
+        IOSNativeFrontend.Attach(Window);
+        Window.MakeKeyAndVisible();
     }
 
     [Export("scene:openURLContexts:")]
     public void OpenUrlContexts(UIScene scene, NSSet<UIOpenUrlContext> contexts)
     {
         // Do not route through AvaloniaAppDelegate.OpenUrl: that method is not
-        // virtual, so it would bypass Libzora's widget deep-link handling.
+        // virtual, so it would bypass Libzora's widget deep-link and file-import handling.
         foreach (var context in contexts)
-            IOSNativeFrontend.HandleUrl(context.Url.AbsoluteString);
+            IOSNativeFrontend.HandleIncomingUrl(context.Url);
     }
 
     [Export("scene:continueUserActivity:")]

@@ -40,11 +40,12 @@ public partial class ReaderSettingsSheet : UserControl
         PaperInk.Classes.Set("on", !current.ReaderThemeFollowsAppearance && current.ReaderTheme == ReaderTheme.Ink);
         AnimationNone.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.None);
         AnimationFade.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.Fade);
-        AnimationSlide.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.Slide);
-        AnimationWave.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.Wave);
+        AnimationPush.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.Push);
+        AnimationCurl.Classes.Set("on", current.ReaderPageAnimation == MobilePageAnimation.Curl);
         ProgressPages.Classes.Set("on", current.ReaderProgressDisplay == MobileReaderProgressDisplay.Pages);
         ProgressChapters.Classes.Set("on", current.ReaderProgressDisplay == MobileReaderProgressDisplay.Chapters);
         ProgressBookTime.Classes.Set("on", current.ReaderProgressDisplay == MobileReaderProgressDisplay.BookTimeRemaining);
+        ProgressOff.Classes.Set("on", current.ReaderProgressDisplay == MobileReaderProgressDisplay.Off);
         ZoomPage.Classes.Set("on", current.PdfZoom <= 1);
         ZoomMedium.Classes.Set("on", current.PdfZoom is > 1 and < 2);
         ZoomLarge.Classes.Set("on", current.PdfZoom >= 2);
@@ -62,6 +63,8 @@ public partial class ReaderSettingsSheet : UserControl
         MarginWide.Classes.Set("on", current.ReaderBodyPadding >= WideMargin);
         IndentOff.Classes.Set("on", !current.ReaderParagraphIndent);
         IndentOn.Classes.Set("on", current.ReaderParagraphIndent);
+        HyphenationOff.Classes.Set("on", !current.ReaderHyphenation);
+        HyphenationOn.Classes.Set("on", current.ReaderHyphenation);
     }
 
     private void Change(Func<MobilePreferences, MobilePreferences> change)
@@ -116,9 +119,9 @@ public partial class ReaderSettingsSheet : UserControl
         var animation = sender switch
         {
             Button { Name: nameof(AnimationNone) } => MobilePageAnimation.None,
-            Button { Name: nameof(AnimationSlide) } => MobilePageAnimation.Slide,
-            Button { Name: nameof(AnimationWave) } => MobilePageAnimation.Wave,
-            _ => MobilePageAnimation.Fade
+            Button { Name: nameof(AnimationFade) } => MobilePageAnimation.Fade,
+            Button { Name: nameof(AnimationCurl) } => MobilePageAnimation.Curl,
+            _ => MobilePageAnimation.Push
         };
         Change(value => value with { ReaderPageAnimation = animation });
     }
@@ -129,6 +132,7 @@ public partial class ReaderSettingsSheet : UserControl
         {
             Button { Name: nameof(ProgressChapters) } => MobileReaderProgressDisplay.Chapters,
             Button { Name: nameof(ProgressBookTime) } => MobileReaderProgressDisplay.BookTimeRemaining,
+            Button { Name: nameof(ProgressOff) } => MobileReaderProgressDisplay.Off,
             _ => MobileReaderProgressDisplay.Pages
         };
         Change(value => value with { ReaderProgressDisplay = display });
@@ -155,6 +159,12 @@ public partial class ReaderSettingsSheet : UserControl
     {
         var indent = sender is Button { Name: nameof(IndentOn) };
         Change(value => value with { ReaderParagraphIndent = indent });
+    }
+
+    private void OnHyphenationClick(object? sender, RoutedEventArgs e)
+    {
+        var hyphenation = sender is Button { Name: nameof(HyphenationOn) };
+        Change(value => value with { ReaderHyphenation = hyphenation });
     }
 
     private void OnLineClick(object? sender, RoutedEventArgs e)

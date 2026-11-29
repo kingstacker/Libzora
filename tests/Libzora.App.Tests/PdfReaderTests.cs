@@ -101,8 +101,10 @@ public sealed class PdfReaderTests(SettingsUiSession session)
         AssertCurrent(scope, "Scanned page");
     });
 
-    [Fact]
-    public Task DraggingDiagramLabelsKeepsCopiedTextAndSavedAnnotationWithinOneColumn() => Run(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task DraggingDiagramLabelsKeepsCopiedTextAndSavedAnnotationWithinOneColumn(bool partialWords) => Run(async () =>
     {
         await using var scope = await ReaderTestWindow.Create();
         using var card = await Open(scope, path: PdfFixture.WriteDiagramLabels(scope.Paths.ReaderCache));
@@ -116,8 +118,8 @@ public sealed class PdfReaderTests(SettingsUiSession session)
             scope.Call("HideReaderSelectionPopup");
             pdf.ClearSelection();
             await ReaderTests.Render();
-            var top = pdf.GetRangeBounds(labelOffsets[column], labelOffsets[column] + 4).Single();
-            var bottom = pdf.GetRangeBounds(airOffsets[column], airOffsets[column] + 3).Single();
+            var top = pdf.GetRangeBounds(labelOffsets[column] + (partialWords ? 1 : 0), labelOffsets[column] + 4).Single();
+            var bottom = pdf.GetRangeBounds(airOffsets[column], airOffsets[column] + (partialWords ? 2 : 3)).Single();
             var first = pdf.TranslatePoint(new Point(top.Left + 0.1, top.Center.Y), scope.Window)!.Value;
             var last = pdf.TranslatePoint(new Point(bottom.Right - 0.1, bottom.Center.Y), scope.Window)!.Value;
             scope.Window.MouseDown(reverse ? last : first, MouseButton.Left);
@@ -548,7 +550,7 @@ public sealed class PdfReaderTests(SettingsUiSession session)
         pdf.SelectRange(first.StartOffset, first.EndOffset);
         await ReaderTests.Render();
         var stylesButton = scope.Get<Button>("ReaderSelectionHighlightMenuButton");
-        stylesButton.Flyout!.ShowAt(stylesButton);
+        FlyoutBase.GetAttachedFlyout(stylesButton)!.ShowAt(stylesButton);
         await ReaderTests.Render();
         Assert.Equal(Avalonia.Media.Color.Parse("#FFD54F"),
             Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(

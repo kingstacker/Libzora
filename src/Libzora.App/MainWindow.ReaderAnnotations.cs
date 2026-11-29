@@ -168,6 +168,14 @@ public partial class MainWindow
                 ?? T("PDF 第 {0} 页 · 页面批注", _readerPdfPage)
             : _readerPendingSelection;
         ReaderAnnotationInputBox.Text = _selectedReaderAnnotation?.Note ?? string.Empty;
+        _readerAnnotationInputStyle = NormalizeReaderAnnotationStyle(
+            _selectedReaderAnnotation?.UnderlineStyle ?? _readerLastHighlightStyle);
+        _readerAnnotationInputColor = NormalizeReaderAnnotationColor(
+            _selectedReaderAnnotation?.Color
+            ?? (_readerAnnotationInputStyle == "marker" ? _readerLastMarkerColor : "#000000"));
+        ReaderAnnotationInputDeleteButton.IsVisible = _selectedReaderAnnotation is not null;
+        RefreshReaderAnnotationInputStyleControls();
+
         var placedOutsidePdfPage = _readerIsPdf
             && CurrentReaderHost is IPdfAnnotationVisualHost pdf
             && TryShowReaderPdfAnnotationCallout(
@@ -175,7 +183,7 @@ public partial class MainWindow
                 pdf,
                 _selectedReaderAnnotation,
                 _readerLastSelectionPopupAnchor,
-                new Size(264, 152),
+                new Size(312, 260),
                 requireVisibleBounds: true);
         if (!placedOutsidePdfPage)
         {
@@ -188,8 +196,8 @@ public partial class MainWindow
             ShowReaderPopupNearSelection(
                 ReaderAnnotationInputPopup,
                 ReaderAnnotationInputPanel,
-                fallbackWidth: 264,
-                fallbackHeight: 152,
+                fallbackWidth: 312,
+                fallbackHeight: 260,
                 _readerLastSelectionPopupAnchor,
                 _readerLastSelectionPopupBottom);
         }
@@ -290,8 +298,24 @@ public partial class MainWindow
     private void ReaderAnnotationInputCancelButton_Click(object? sender, RoutedEventArgs e)
         => CloseReaderAnnotationInputPopup();
 
+    private async void ReaderAnnotationInputDeleteButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedReaderAnnotation is not { } annotation) return;
+        await DeleteReaderAnnotationAsync(annotation);
+    }
+
     private async void ReaderAnnotationInputSaveButton_Click(object? sender, RoutedEventArgs e)
-        => await SaveReaderAnnotationAsync(ReaderAnnotationInputBox.Text ?? string.Empty);
+    {
+        var style = NormalizeReaderAnnotationStyle(_readerAnnotationInputStyle);
+        var color = style == "marker" || !string.Equals(_readerAnnotationInputColor, "#000000", StringComparison.OrdinalIgnoreCase)
+            ? NormalizeReaderAnnotationColor(_readerAnnotationInputColor)
+            : "#000000";
+        _readerLastHighlightStyle = style;
+        if (style == "marker")
+            _readerLastMarkerColor = color;
+        RefreshReaderSelectionHighlightButton();
+        await SaveReaderAnnotationAsync(ReaderAnnotationInputBox.Text ?? string.Empty, style, color);
+    }
 
     private void ReaderAnnotationInputBox_KeyDown(object? sender, KeyEventArgs e)
     {
@@ -337,6 +361,50 @@ public partial class MainWindow
         await NavigateToReaderAnnotationAsync(annotation);
     }
 
+    private static void ScrollPdfHostToAnnotation(
+        IPdfReadingHost host,
+        int page,
+        ReaderAnnotation annotation)
+    {
+        if (host is not IPdfNavigationHost pdf || pdf.PageNumber != page) return;
+        if (ReaderPdfPointAnchor.TryParse(annotation.Fragment, out var x, out var y))
+        {
+            pdf.ScrollToPdfPoint(x, y);
+        }
+        else
+        {
+            (pdf as IPdfTextHost)?.ScrollToOffset(annotation.StartOffset);
+        }
+    }
+
+    private static bool TryResolveReaderAnnotationTarget(
+        EpubReaderDocument document,
+        ReaderAnnotation annotation,
+        out int chapterIndex,
+        out Uri targetUri)
+    {
+        chapterIndex = document.Chapters
+            .Select((path, index) => (path, index))
+            .Where(item => string.Equals(
+                Path.GetRelativePath(document.RootPath, item.path).Replace('\\', '/'),
+                annotation.ChapterPath,
+                StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.index)
+            .DefaultIfEmpty(-1)
+            .First();
+        if (chapterIndex < 0 || chapterIndex >= document.Chapters.Count)
+        {
+            targetUri = null!;
+            return false;
+        }
+
+        targetUri = new Uri(document.Chapters[chapterIndex]);
+        var fragment = DecodeReaderFragment(annotation.Fragment);
+        if (!string.IsNullOrWhiteSpace(fragment))
+            targetUri = new Uri(targetUri.AbsoluteUri + "#" + Uri.EscapeDataString(fragment));
+        return true;
+    }
+
     private async Task NavigateToReaderAnnotationAsync(ReaderAnnotation annotation)
     {
         if (_readerIsPdf)
@@ -344,36 +412,15 @@ public partial class MainWindow
             if (TryGetReaderPdfPage(annotation.ChapterPath, out var page))
             {
                 await NavigatePdfPageAsync(page, ReaderToken);
-                if (CurrentReaderHost is IPdfNavigationHost pdf && pdf.PageNumber == page)
-                {
-                    if (ReaderPdfPointAnchor.TryParse(annotation.Fragment, out var x, out var y))
-                    {
-                        pdf.ScrollToPdfPoint(x, y);
-                    }
-                    else
-                    {
-                        (pdf as IPdfTextHost)?.ScrollToOffset(annotation.StartOffset);
-                    }
-                }
+                if (CurrentReaderHost is IPdfReadingHost pdfHost)
+                    ScrollPdfHostToAnnotation(pdfHost, page, annotation);
             }
             return;
         }
         if (_readerDocument is null) return;
-        var chapterIndex = _readerDocument.Chapters
-            .Select((path, index) => (path, index))
-            .Where(item => string.Equals(
-                Path.GetRelativePath(_readerDocument.RootPath, item.path).Replace('\\', '/'),
-                annotation.ChapterPath,
-                StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.index)
-            .DefaultIfEmpty(-1)
-            .First();
-        if (chapterIndex < 0 || chapterIndex >= _readerDocument.Chapters.Count) return;
+        if (!TryResolveReaderAnnotationTarget(_readerDocument, annotation, out var chapterIndex, out var chapterUri))
+            return;
         _readerPendingAnnotation = annotation;
-        var chapterUri = new Uri(_readerDocument.Chapters[chapterIndex]);
-        var fragment = DecodeReaderFragment(annotation.Fragment);
-        if (!string.IsNullOrWhiteSpace(fragment))
-            chapterUri = new Uri(chapterUri.AbsoluteUri + "#" + Uri.EscapeDataString(fragment));
         try
         {
             await NavigateToReaderItemAsync(
@@ -481,6 +528,7 @@ public partial class MainWindow
             _readerLastMarkerColor = NormalizeReaderAnnotationColor(color ?? _readerLastMarkerColor);
             color = _readerLastMarkerColor;
         }
+        RefreshReaderSelectionHighlightButton();
         await SaveReaderAnnotationAsync(
             null,
             underlineStyle: _readerLastHighlightStyle,
@@ -571,7 +619,9 @@ public partial class MainWindow
         _readerPendingSelectionEndOffset = annotation.EndOffset;
         _readerPendingSelectionPrefix = annotation.Prefix;
         _readerPendingSelectionSuffix = annotation.Suffix;
-        _readerLastHighlightStyle = annotation.UnderlineStyle;
+        _readerLastHighlightStyle = NormalizeReaderAnnotationStyle(annotation.UnderlineStyle);
+        _readerLastMarkerColor = NormalizeReaderAnnotationColor(annotation.Color);
+        RefreshReaderSelectionHighlightButton();
         _readerLastSelectionPopupAnchor = null;
         _readerLastSelectionPopupBottom = null;
         if (CurrentReaderHost is IPdfAnnotationVisualHost pdf && pdf.View is Control pdfView)

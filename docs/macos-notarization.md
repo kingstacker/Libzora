@@ -50,6 +50,7 @@ security find-identity -v -p codesigning
 | `APPLE_NOTARY_KEY_BASE64` | `AuthKey_<KEYID>.p8` 的 Base64 |
 | `APPLE_NOTARY_KEY_ID` | API Key 的 Key ID |
 | `APPLE_NOTARY_ISSUER` | App Store Connect 的 Issuer ID |
+| `APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64` | Developer ID 描述文件的 Base64；须授权 `io.github.kingstacker.libzora`、共享容器 `iCloud.com.kingstacker.libzora` 和 CloudDocuments |
 | `APPLE_SIGNING_IDENTITY` | 可选，例如 `Developer ID Application: Your Name (TEAMID)`；不填则自动从证书中查找 |
 | `APPLE_KEYCHAIN_PASSWORD` | 可选，临时 keychain 密码；不填则自动生成 |
 
@@ -75,17 +76,20 @@ xcrun notarytool store-credentials "libzora-notary" \
 
 APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_NOTARY_PROFILE=libzora-notary \
+APPLE_ICLOUD_PROVISIONING_PROFILE="/absolute/path/Libzora.provisionprofile" \
+APPLE_REQUIRE_ICLOUD=1 \
   bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
 ```
 
 脚本会：
 
 1. 用 hardened runtime + entitlements 签名所有 Mach-O；
-2. 生成并签名 `.app`；
-3. 公证并 staple `.app`；
-4. 生成带 `Applications` 符号链接的 DMG；
-5. 签名、公证并 staple DMG；
-6. 对 app 执行 `codesign --verify --deep --strict`。
+2. 生成并签名 `Libzora.app`；
+3. 公证并 staple `Libzora.app`；
+4. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`，并公证、staple 它；
+5. 生成只包含居中 `Install Libzora.app` 图标的 DMG；
+6. 签名、公证并 staple DMG；
+7. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
 
 ## 6. 验证结果
 
@@ -98,7 +102,7 @@ spctl -a -vvv -t open --context context:primary-signature Libzora-1.1.3-osx-arm6
 xcrun stapler validate Libzora-1.1.3-osx-arm64.dmg
 ```
 
-在未安装过 Libzora 的干净 Mac 上首次双击 DMG 并拖入“应用程序”，应该不再出现
+在未安装过 Libzora 的干净 Mac 上首次双击 DMG 并双击中间的安装图标自动安装到“应用程序”，应该不再出现
 “无法验证开发者”的提示。
 
 ## 7. 常见失败原因

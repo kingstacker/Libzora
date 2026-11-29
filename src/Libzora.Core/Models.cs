@@ -360,6 +360,9 @@ public sealed class KindleClipping
     public long? EndPosition { get; set; }
     public bool IsTextResolved { get; set; }
     public int TextResolutionVersion { get; set; }
+    public KindleClippingTextFailure TextResolutionFailure { get; set; }
+    /// <summary>Exact book version for resolved text, or library version for a conclusive lookup failure.</summary>
+    public string? TextResolutionStamp { get; set; }
     /// <summary>Used by the reading-materials view when a Kindle note belongs to this highlight.</summary>
     public KindleClipping? PairedNote { get; set; }
     public string TypeLabel => Type switch
@@ -468,3 +471,9 @@ public sealed record FormatConversionProgress(double Percentage, string Message)
 }
 
 public sealed record FormatConversionMetadata(string Title, string Authors, string? CoverPath = null);
+
+public sealed record BookBatchDeleteFailure(Guid BookId, string Title, string ErrorMessage);
+
+public sealed record BookBatchDeleteResult(
+    IReadOnlyList<Guid> DeletedIds,
+    IReadOnlyList<BookBatchDeleteFailure> Failures);

@@ -36,11 +36,15 @@ public interface IBookLibraryService
         Func<ImportBookConflict, Task<ImportConflictResolution>>? conflictResolver = null,
         IReadOnlyDictionary<string, TxtImportRules>? txtImportRules = null);
     Task<BookFile> AddFileToBookAsync(Guid bookId, string sourcePath, CancellationToken cancellationToken = default);
+    Task RenameFileAsync(Guid bookId, Guid bookFileId, string fileName, CancellationToken cancellationToken = default);
     Task RenameBookAsync(Guid bookId, string title, CancellationToken cancellationToken = default);
     Task UpdateMetadataAsync(Book book, CancellationToken cancellationToken = default);
     Task<string?> EnsurePdfCoverAsync(Guid bookId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
     Task DeleteFileAsync(Guid bookId, Guid bookFileId, CancellationToken cancellationToken = default);
     Task DeleteAsync(Guid bookId, CancellationToken cancellationToken = default);
+    Task<BookBatchDeleteResult> DeleteBatchAsync(
+        IReadOnlyList<Guid> bookIds,
+        CancellationToken cancellationToken = default);
     Task RemoveFromLibraryKeepFilesAsync(Guid bookId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<LibraryTrashItem>> GetTrashItemsAsync(CancellationToken cancellationToken = default);
     Task RestoreTrashItemAsync(Guid trashItemId, CancellationToken cancellationToken = default);
@@ -104,6 +108,17 @@ public interface IEpubTranslationService : IDisposable
         BookTranslationResumeMode resumeMode = BookTranslationResumeMode.Restart);
 }
 
+public sealed record KindleBookRemovalResult(
+    IReadOnlyList<KindleBook> Removed,
+    IReadOnlyDictionary<KindleBook, string> Failures);
+
+/// <summary>Preserves already committed removals when a batch cannot finish.</summary>
+public sealed class KindleBookRemovalException(KindleBookRemovalResult result, Exception innerException)
+    : Exception(innerException.Message, innerException)
+{
+    public KindleBookRemovalResult Result { get; } = result;
+}
+
 public interface IMetadataService
 {
     Task<BookMetadata> ReadMetadataAsync(string path, CancellationToken cancellationToken = default);
@@ -121,6 +136,40 @@ public interface IKindleDeviceService
         CancellationToken cancellationToken = default);
     Task SendBookAsync(KindleDevice device, BookFile bookFile, string sourcePath, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default, string? coverOverridePath = null);
     Task RemoveBookAsync(KindleDevice device, KindleBook book, CancellationToken cancellationToken = default);
+    async Task<KindleBookRemovalResult> RemoveBooksAsync(
+        KindleDevice device,
+        IReadOnlyList<KindleBook> books,
+        IProgress<TransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var removed = new List<KindleBook>(books.Count);
+        var failures = new Dictionary<KindleBook, string>();
+        try
+        {
+            for (var index = 0; index < books.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var book = books[index];
+                try
+                {
+                    await RemoveBookAsync(device, book, cancellationToken).ConfigureAwait(false);
+                    removed.Add(book);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    failures[book] = exception.Message;
+                }
+                progress?.Report(new TransferProgress(index + 1, books.Count, book.Title));
+            }
+        }
+        catch (Exception exception) when (removed.Count > 0)
+        {
+            foreach (var book in books.Where(book => !removed.Contains(book) && !failures.ContainsKey(book)))
+                failures[book] = exception.Message;
+            throw new KindleBookRemovalException(new(removed, failures), exception);
+        }
+        return new KindleBookRemovalResult(removed, failures);
+    }
     Task<string> ExportBookAsync(KindleDevice device, KindleBook book, string destinationDirectory, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<KindleDeviceResource>> ScanResourcesAsync(KindleDevice device, KindleResourceKind kind, CancellationToken cancellationToken = default);
     Task SendResourceAsync(KindleDevice device, KindleResourceKind kind, string sourcePath, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default);
@@ -146,6 +195,12 @@ public interface IKindleDeviceService
         IReadOnlyList<KindleAnnotationMutation> mutations, CancellationToken cancellationToken,
         IProgress<KindleAnnotationSyncProgress>? progress) =>
         ApplyAnnotationMutationsAsync(device, snapshot, mutations, cancellationToken);
+    Task<KindleAnnotationRestoreResult> RestoreAnnotationDatabaseAsync(
+        KindleDevice device,
+        KindleAnnotationBackupEntry backup,
+        CancellationToken cancellationToken = default,
+        IProgress<KindleAnnotationSyncProgress>? progress = null) =>
+        throw new NotSupportedException(UiText.Get("当前设备暂不支持回退 Kindle 批注备份。"));
     Task EjectAsync(KindleDevice device, CancellationToken cancellationToken = default);
 }
 

@@ -26,7 +26,9 @@ struct NativeNameSheet: View {
                     .accessibilityIdentifier("name.input")
                 if let error { Text(error).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted) }
                 Spacer()
-            }.padding(24).background(NativeAmbientBackground())
+            }.padding(24)
+                .frame(maxWidth: .infinity)
+                .background(NativeAmbientBackground())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
                 .modifier(NativeKeyboardDone())
                 .toolbar {
@@ -49,67 +51,74 @@ struct NativeBookDetailPage: View {
     @State private var editor = false
     @State private var folders = false
     @State private var rename = false
+    @State private var reflectionEditor = false
+    @State private var reflection: BookReflectionRecord?
+    @State private var reflectionLoaded = false
+    @State private var exportingBook = false
+    @State private var statusPicker = false
     @State private var busy = false
     @State private var expanded = false
     private var book: LibraryBook? { store.library.first { $0.id == bookId } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    .buttonStyle(.plain).accessibilityLabel(L("返回书库")).accessibilityIdentifier("book.back")
-                Spacer()
-                if let book {
-                    Button { action("favorite", ["favorite": !book.favorite]) } label: {
-                        Image(systemName: book.favorite ? "star.fill" : "star").frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).disabled(busy).accessibilityLabel(book.favorite ? L("取消收藏") : L("收藏"))
-                    Menu {
-                        Button(L("编辑书籍信息")) { editor = true }; Button(L("加入收藏夹")) { folders = true }
-                        Button(L("重命名")) { rename = true }; Button(L("发送到 Kindle")) { action("kindle") }
-                        Button(L("移到回收站"), role: .destructive) { action("delete") }
-                    } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
-                        .buttonStyle(.plain).disabled(busy).accessibilityLabel(L("书籍选项"))
-                }
-            }.font(.system(size: 20, weight: .regular)).padding(.horizontal, 8).padding(.top, 6)
-            ScrollView {
-                if let book {
-                    VStack(alignment: .leading, spacing: 0) {
-                        BookCover(book: book, width: 148, height: 214).frame(maxWidth: .infinity)
-                        Text(book.title).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(3).lineSpacing(5)
-                            .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 28)
-                        Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
-                            .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 6)
-                        Text(L("{0} · {1} · 已读 {2}%", book.formats, book.size, String(format: "%.0f", locale: NativeLocalization.locale, book.progress)))
-                            .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
-                            .frame(maxWidth: .infinity).padding(.top, 8)
-                        if let description = book.description, !description.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(description).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
-                                    .lineLimit(expanded ? nil : 5).lineSpacing(7).textSelection(.enabled)
-                                Button(expanded ? L("收起") : L("展开全部")) { expanded.toggle() }
-                                    .font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
-                            }.padding(.top, 32)
+        GeometryReader { geometry in
+            let wide = NativeAdaptiveLayout.isWideBookDetail(viewportSize: geometry.size)
+            let coverWidth: CGFloat = geometry.size.width >= 700 ? 168 : 148
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                        .buttonStyle(.plain).accessibilityLabel(L("返回书库")).accessibilityIdentifier("book.back")
+                    Spacer()
+                    if let book {
+                        Button { action("favorite", ["favorite": !book.favorite]) } label: {
+                            Image(systemName: book.favorite ? "star.fill" : "star").frame(width: 44, height: 44)
+                        }.buttonStyle(.plain).disabled(busy).accessibilityLabel(book.favorite ? L("取消收藏") : L("收藏"))
+                        Menu {
+                            Button(L("加入收藏夹")) { folders = true }
+                            Button(L("重命名")) { rename = true }; Button(L("发送到 Kindle")) { action("kindle") }
+                            Button(L("导出原书")) { exportingBook = true }
+                            Button(L("移到回收站"), role: .destructive) { action("delete") }
+                        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                            .buttonStyle(.plain).disabled(busy).accessibilityLabel(L("书籍选项"))
+                    }
+                }.font(.system(size: 20, weight: .regular)).padding(.horizontal, 8).padding(.top, 6)
+                ScrollView {
+                    if let book {
+                        Group {
+                            if wide {
+                                HStack(alignment: .top, spacing: 36) {
+                                    bookHeader(book, coverWidth: 196).frame(width: 240)
+                                    bookInformation(book, wide: true)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    bookHeader(book, coverWidth: coverWidth)
+                                    bookInformation(book, wide: false)
+                                }
+                                .frame(maxWidth: 640)
+                                .frame(maxWidth: .infinity)
+                            }
                         }
-                        HStack {
-                            Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                            Spacer()
-                            Button(L("编辑")) { editor = true }.font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
-                        }.padding(.top, 24).padding(.bottom, 4)
-                        VStack(spacing: 14) {
-                            fact(L("评分"), book.onlineRating.map { String(format: "%.1f", $0) })
-                            fact(L("丛书"), book.series); fact(L("出版社"), book.publisher); fact(L("出版日期"), book.publishDate)
-                            fact("ISBN", book.isbn); fact(L("页数"), book.pageCount); fact(L("装帧"), book.binding)
-                            fact(L("标签"), book.tags); fact(L("分类"), book.category); fact(L("文件"), book.formats)
-                            fact(L("添加时间"), String(book.createdAt.prefix(10)).replacingOccurrences(of: "-", with: "/"))
-                        }.font(NativeTheme.font(14)).padding(.top, 7)
-                    }.padding(.horizontal, 28).padding(.top, 12).padding(.bottom, 24)
+                        .padding(.horizontal, NativeAdaptiveLayout.pageInset)
+                        .padding(.top, wide ? 32 : 12).padding(.bottom, 24)
+                        .accessibilityElement(children: .contain).accessibilityIdentifier("book.detail.content")
+                        .frame(maxWidth: .infinity)
+                    }
                 }
-            }
-            if let book {
-                Button { store.perform { try await store.openReader(book) } } label: {
-                    Text(book.progress > 0 ? L("继续阅读 · {0}%", String(format: "%.0f", locale: NativeLocalization.locale, book.progress)) : L("开始阅读"))
-                }.buttonStyle(NativeLiquidGlassButtonStyle()).disabled(store.openingReader).accessibilityIdentifier("book.read")
-                    .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14)
+                if let book {
+                    Button {
+                        let key = "detail:\(book.id)"
+                        let frame = NativeBookCoverFrames.get(key)
+                        store.perform { try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .library) }
+                    } label: {
+                        Text(book.progress > 0 ? L("继续阅读 · {0}%", String(format: "%.0f", locale: NativeLocalization.locale, book.progress)) : L("开始阅读"))
+                    }.buttonStyle(NativeLiquidGlassButtonStyle()).disabled(store.openingReader).accessibilityIdentifier("book.read")
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 8).padding(.bottom, 14)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }.background(NativeAmbientBackground()).navigationBarHidden(true).modifier(NativeHideTabBar())
             .sheet(isPresented: $editor) { if let book { NativeBookEditor(store: store, book: book) } }
@@ -119,15 +128,148 @@ struct NativeBookDetailPage: View {
                     try await store.command("book.rename", ["bookId": bookId, "title": title]); try await store.refreshLibrary()
                 }
             }
+            .sheet(isPresented: $reflectionEditor) {
+                if let book {
+                    NativeBookReflectionEditor(store: store, bookId: bookId, bookTitle: book.title) { updated in
+                        reflection = updated
+                        reflectionLoaded = true
+                    }
+                }
+            }
+            .sheet(isPresented: $exportingBook) {
+                NativeBookFilePicker(store: store, bookId: bookId)
+            }
+            .sheet(isPresented: $statusPicker) { NativeBookReadingStatusPicker(store: store, bookId: bookId) }
+            .task(id: bookId) { await loadReflection() }
+    }
+
+    private func bookHeader(_ book: LibraryBook, coverWidth: CGFloat) -> some View {
+        let key = "detail:\(book.id)"
+        return VStack(alignment: .leading, spacing: 0) {
+            BookCover(book: book, width: coverWidth, height: coverWidth * 214 / 148)
+                .trackBookOpenFrame(key: key)
+                .opacity(store.isBookCoverHidden(forKey: key) ? 0 : 1)
+                .frame(maxWidth: .infinity)
+            Text(book.title).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(3).lineSpacing(5)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 28)
+            Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 6)
+            Text(L("{0} · {1} · 已读 {2}%", book.formats, book.size, String(format: "%.0f", locale: NativeLocalization.locale, book.progress)))
+                .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
+                .frame(maxWidth: .infinity).padding(.top, 8)
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("book.detail.header")
+    }
+
+    private func bookInformation(_ book: LibraryBook, wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let description = book.description, !description.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(description).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+                        .lineLimit(expanded ? nil : 5).lineSpacing(7).textSelection(.enabled)
+                    Button(expanded ? L("收起") : L("展开全部")) { expanded.toggle() }
+                        .font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
+                }.padding(.top, wide ? 0 : 32)
+            }
+            reflectionSection(wide: wide && (book.description?.isEmpty ?? true))
+            HStack {
+                Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+                Spacer()
+                Button(L("编辑")) { editor = true }.font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
+            }.padding(.top, 24).padding(.bottom, 4)
+            VStack(spacing: 14) {
+                HStack {
+                    Text(L("阅读状态")).foregroundStyle(NativeTheme.muted)
+                    Spacer()
+                    Button {
+                        statusPicker = true
+                    } label: {
+                        Text([L("待读"), L("在读"), L("读完")][NativeBookReadingStatus.value(book)])
+                    }.buttonStyle(.plain).accessibilityIdentifier("book.readingStatus")
+                }
+                fact(L("评分"), book.onlineRating.map { String(format: "%.1f", $0) })
+                fact(L("丛书"), book.series); fact(L("出版社"), book.publisher); fact(L("出版日期"), book.publishDate)
+                fact("ISBN", book.isbn); fact(L("页数"), book.pageCount); fact(L("装帧"), book.binding)
+                fact(L("标签"), book.tags); fact(L("分类"), book.category); fact(L("文件"), book.formats)
+                fact(L("添加时间"), String(book.createdAt.prefix(10)).replacingOccurrences(of: "-", with: "/"))
+            }.font(NativeTheme.font(14)).padding(.top, 7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("book.detail.information")
     }
     @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {
             HStack(alignment: .top, spacing: 8) {
-                Text(name).foregroundStyle(NativeTheme.muted).frame(width: 88, alignment: .leading)
+                Text(name).foregroundStyle(NativeTheme.muted)
+                    .frame(minWidth: 88, maxWidth: 136, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(value).foregroundStyle(NativeTheme.secondary).frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
             }
         }
     }
+    @ViewBuilder private func reflectionSection(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+                Spacer()
+                Button(reflection?.hasContent == true ? L("编辑") : L("写读后思考")) {
+                    reflectionEditor = true
+                }
+                .font(NativeTheme.font(14))
+                .foregroundStyle(NativeTheme.muted)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("book.reflection.edit")
+            }
+            Button { reflectionEditor = true } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !reflectionLoaded {
+                        Text(L("正在读取读后思考…"))
+                            .font(NativeTheme.font(13.5))
+                            .foregroundStyle(NativeTheme.muted)
+                    } else if let reflection, reflection.hasContent {
+                        if !reflection.previewMarkdown.isEmpty {
+                            NativeMarkdownView(reflection.previewMarkdown, fontSize: 13.5, muted: true)
+                                .frame(maxHeight: 150, alignment: .topLeading)
+                                .clipped()
+                        } else {
+                            Text(L("（包含图片内容，轻点查看或编辑）"))
+                                .font(NativeTheme.font(13.5))
+                                .foregroundStyle(NativeTheme.secondary)
+                        }
+                        if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
+                            Text(L("更新时间：{0}", updated))
+                                .font(NativeTheme.font(11.5, relativeTo: .caption))
+                                .foregroundStyle(NativeTheme.muted)
+                        }
+                    } else {
+                        Text(L("还没有写下读后思考。"))
+                            .font(NativeTheme.font(13.5))
+                            .foregroundStyle(NativeTheme.muted)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("book.reflection.card")
+        }
+        .padding(.top, wide ? 0 : 24)
+    }
+
+    private func loadReflection() async {
+        do {
+            let loaded: BookReflectionRecord = try await store.request("reflection.get", ["bookId": bookId])
+            if !Task.isCancelled {
+                reflection = loaded
+                reflectionLoaded = true
+            }
+        } catch {
+            if !Task.isCancelled { reflectionLoaded = true }
+        }
+    }
+
     private func action(_ operation: String, _ args: [String: Any] = [:]) {
         busy = true; var payload = args; payload["bookId"] = bookId
         store.perform {
@@ -147,6 +289,7 @@ struct NativeBookEditor: View {
     init(store: NativeStore, book: LibraryBook) {
         self.store = store; self.book = book
         _fields = State(initialValue: ["title": book.title, "authors": book.authors, "series": book.series ?? "",
+            "seriesIndex": book.seriesIndex.flatMap { $0.isFinite ? String($0) : nil } ?? "",
             "publisher": book.publisher ?? "", "publishDate": book.publishDate ?? "", "isbn": book.isbn ?? "",
             "pageCount": book.pageCount ?? "", "binding": book.binding ?? "", "tags": book.tags, "category": book.category,
             "description": book.description ?? "", "onlineRating": book.onlineRating.map { String($0) } ?? ""])
@@ -175,6 +318,7 @@ struct NativeBookEditor: View {
                             NativeTextField(title: L("书名"), text: field("title")); NativeTextField(title: L("作者"), text: field("authors"))
                             NativeTextField(title: L("评分（0–10）"), text: field("onlineRating")).keyboardType(.decimalPad); NativeTextField(title: L("标签"), text: field("tags"))
                             NativeTextField(title: L("分类"), text: field("category")); NativeTextField(title: L("丛书"), text: field("series"))
+                            NativeTextField(title: L("系列序号"), text: field("seriesIndex")).keyboardType(.decimalPad)
                             NativeTextField(title: L("出版社"), text: field("publisher")); NativeTextField(title: L("出版日期"), text: field("publishDate"))
                             NativeTextField(title: "ISBN", text: field("isbn")); NativeTextField(title: L("页数"), text: field("pageCount"))
                             NativeTextField(title: L("装帧"), text: field("binding"))
@@ -185,6 +329,7 @@ struct NativeBookEditor: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                 }.padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 32).disabled(busy)
+                    .frame(maxWidth: .infinity)
             }
             .modifier(NativeScrollDismissesKeyboard())
             .background(NativeAmbientBackground())
@@ -197,6 +342,11 @@ struct NativeBookEditor: View {
                     }.disabled(busy || (fields["title"] ?? "").isEmpty) }
                 }
         }.navigationViewStyle(.stack).interactiveDismissDisabled(busy)
+            .onChange(of: fields["series"]) { value in
+                let name = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let original = (book.series ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.caseInsensitiveCompare(original) != .orderedSame { fields["seriesIndex"] = "" }
+            }
     }
 
     /// The cover and the live title/author preview fill the header so the sheet
@@ -320,6 +470,7 @@ struct NativeCollectionPage: View {
                 }
             }.font(.system(size: 20, weight: .regular)).buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 16)
             GeometryReader { geometry in
+                let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: geometry.size.width)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 0) {
@@ -337,15 +488,16 @@ struct NativeCollectionPage: View {
                                 }
                             }.frame(maxWidth: .infinity).padding(.top, 96)
                         } else {
-                            NativeBookShelf(store: store, books: books, pageWidth: geometry.size.width) { book in
+                            NativeBookShelf(store: store, books: books, pageWidth: pageWidth) { book in
                                 var items = [
-                                    NativeBookMenuItem(L("阅读")) { store.perform { try await store.openReader(book) } },
-                                    NativeBookMenuItem(book.favorite ? L("取消收藏") : L("收藏")) {
+                                    NativeBookMenuItem(L("阅读"), systemImage: "book") { store.perform { try await store.openReader(book, source: .library) } },
+                                    NativeBookMenuItem(book.favorite ? L("取消收藏") : L("收藏"),
+                                                       systemImage: book.favorite ? "star.slash" : "star") {
                                         store.perform { try await store.command("book.favorite", ["bookId": book.id, "favorite": !book.favorite]); try await store.refreshLibrary() }
                                     }
                                 ]
                                 if folder?.automatic == false {
-                                    items.append(NativeBookMenuItem(L("移出收藏夹"), destructive: true) {
+                                    items.append(NativeBookMenuItem(L("移出收藏夹"), destructive: true, systemImage: "folder.badge.minus") {
                                         run("membership", ["bookId": book.id, "member": false])
                                     })
                                 }
@@ -353,6 +505,8 @@ struct NativeCollectionPage: View {
                             }
                         }
                     }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 28)
+                        .frame(width: pageWidth)
+                        .frame(maxWidth: .infinity)
                 }.refreshable {
                     do { try await store.refreshLibrary() }
                     catch { if !Task.isCancelled { store.failure = error.localizedDescription } }

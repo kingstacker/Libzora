@@ -1,6 +1,6 @@
 import Foundation
 
-enum JSONValue: Codable {
+enum JSONValue: Codable, Equatable {
     case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -40,8 +40,49 @@ func requestObject<Value: Encodable>(_ value: Value) throws -> Any {
 
 struct CreatedFolder: Decodable { let id: String; let name: String }
 struct CoverResult: Decodable { let cover: String? }
+struct PickedImageData: Decodable { let dataUrl: String? }
+struct BookReflectionRecord: Decodable, Equatable {
+    let bookId: String
+    let content: String
+    let previewMarkdown: String
+    let previewText: String
+    let createdAt: String?
+    let updatedAt: String?
+    let hasContent: Bool
+}
+struct ReflectionCitation: Decodable, Identifiable, Equatable {
+    let id: String
+    let bookId: String
+    let bookTitle: String
+    let chapterLabel: String
+    let selectedText: String
+    let note: String
+    let updatedAt: String
+    let displayText: String
+}
 struct MessageResult: Decodable { let message: String; let warning: String? }
 struct TextResult: Decodable { let text: String }
+struct AiSource: Decodable, Identifiable, Equatable {
+    let id: String
+    let label: String
+    let content: String
+    let isPdf: Bool
+    let chapterIndex: Int
+    let offset: Int
+    let pdfPage: Int
+}
+struct AiResult: Decodable {
+    let text: String
+    let reasoning: String
+    let status: String
+    let sources: [AiSource]
+}
+struct AiInfo: Decodable, Equatable {
+    let configured: Bool
+    let provider: String
+    let model: String
+}
+struct AiJumpResult: Decodable { let jumped: Bool }
 struct ReaderFontOption: Decodable, Identifiable, Equatable {
     let key: String
     let name: String
@@ -58,7 +99,7 @@ struct ReaderFontOption: Decodable, Identifiable, Equatable {
 struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption] }
 struct ReaderFontInstall: Decodable { let key: String; let path: String; let previewName: String }
 struct ProfileSummary: Decodable { let version: String; let sync: String; let ai: String; let kindle: String; let storage: String; let account: AccountStatus }
-struct AccountUser: Decodable { let id: String; let username: String; let email: String?; let emailVerified: Bool? }
+struct AccountUser: Decodable { let id: String; let username: String; let email: String?; let emailVerified: Bool?; let appleLinked: Bool? }
 struct AccountStatus: Decodable {
     let serverUrl: String; let user: AccountUser?; let expiresAt: String?; let isLoggedIn: Bool
     let region: Int; let requiresDataRestart: Bool
@@ -165,7 +206,16 @@ struct SyncForm: Codable {
     var accountServerUrl = ""
     var accountUserId = "00000000-0000-0000-0000-000000000000"
 }
-struct SyncFormSnapshot: Decodable { let settings: SyncForm; let summary: String }
+struct NativeSyncProviderOption: Decodable, Identifiable {
+    let provider: Int
+    let displayName: String
+    var id: Int { provider }
+}
+struct SyncFormSnapshot: Decodable {
+    let settings: SyncForm
+    let summary: String
+    let providers: [NativeSyncProviderOption]?
+}
 
 struct AiForm: Codable {
     var provider = "deepseek"
@@ -174,6 +224,7 @@ struct AiForm: Codable {
     var apiKey = ""
 }
 struct AiDefaults: Decodable { let baseUrl: String; let model: String }
+struct AiModelListResult: Decodable { let models: [String] }
 
 struct EmailForm: Codable {
     var kindleEmailAddress = ""
@@ -185,7 +236,7 @@ struct EmailForm: Codable {
     var enableSsl = true
 }
 
-struct MaterialRecord: Decodable, Identifiable {
+struct MaterialRecord: Decodable, Identifiable, Equatable {
     let id: String
     let bookId: String
     let bookTitle: String
@@ -195,7 +246,17 @@ struct MaterialRecord: Decodable, Identifiable {
     let locationText: String
     let updatedAt: String
     let location: JSONValue
-    var kindLabel: String { kind == "note" ? L("笔记") : kind == "bookmark" ? L("书签") : L("划线") }
+    let highlightColor: String?
+    let underlineStyle: String?
+    let bookCoverPath: String?
+    var kindLabel: String {
+        switch kind {
+        case "note": return L("笔记")
+        case "bookmark": return L("书签")
+        case "reflection": return L("读后思考")
+        default: return L("划线")
+        }
+    }
 }
 
 struct DashboardBook: Decodable, Identifiable {
@@ -203,14 +264,25 @@ struct DashboardBook: Decodable, Identifiable {
     let title: String
     let progressPercent: Double
     let cumulativeSeconds: Int64
+    let listeningSeconds: Int64?
+    let hasFinished: Bool?
+    var isFinished: Bool { hasFinished ?? (progressPercent >= 99.5) }
     let isInLibrary: Bool
+    let coverPath: String?
+    let updatedAt: String?
     var id: String { bookId }
 }
-struct ReadingDay: Decodable, Identifiable { let date: String; let activeSeconds: Int64; var id: String { date } }
+struct ReadingDay: Decodable, Identifiable {
+    let date: String
+    let activeSeconds: Int64
+    let listeningSeconds: Int64?
+    var id: String { date }
+}
 struct ReadingDashboard: Decodable {
     let booksStarted: Int
     let booksFinished: Int
     let totalSeconds: Int64
+    let listeningSeconds: Int64?
     let averageProgress: Double
     let bookmarkCount: Int
     let annotationCount: Int
@@ -239,14 +311,36 @@ struct DashboardSnapshot: Decodable {
 struct TrashRecord: Decodable, Identifiable { let id: String; let title: String; let detail: String; let deletedAt: String }
 
 struct ReaderToc: Decodable, Identifiable { let id: Int; let title: String; let level: Int; let selected: Bool }
-struct ReaderSearchHit: Decodable, Identifiable { let id: Int; let title: String; let excerpt: String }
-struct ReaderDialog: Decodable, Equatable { let kind: String; let title: String; let text: String; let annotationId: String?; let note: String? }
+struct ReaderDialog: Decodable, Equatable {
+    let kind: String; let title: String; let text: String
+    let annotationId: String?; let note: String?
+    let underlineStyle: String?; let color: String?
+}
 struct ReaderMedia: Decodable, Identifiable, Equatable { let id: String; let kind: String; let title: String; let path: String }
-struct SpeechVoice: Decodable, Identifiable { let id: String; let name: String; let culture: String? }
+struct SpeechVoice: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let culture: String?
+    let qualityTier: Int?
+
+    var displayLabel: String {
+        var label = name
+        if (qualityTier ?? 0) >= 2 {
+            label += " · \(L("超清"))"
+        } else if (qualityTier ?? 0) == 1 {
+            label += " · \(L("高品质"))"
+        }
+        if let culture, !culture.isEmpty {
+            label += " · \(culture)"
+        }
+        return label
+    }
+}
 struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool }
-struct SpeechSnapshot: Decodable { let settings: SpeechForm; let voices: [SpeechVoice] }
-struct DictionaryRecord: Decodable, Identifiable { let id: String; let name: String; let entryCount: Int; let enabled: Bool }
+struct SpeechSnapshot: Decodable { let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String? }
+struct DictionaryRecord: Decodable, Identifiable { let id: String; let name: String; let entryCount: Int; let enabled: Bool; let sourceFormat: String? }
 struct DictionaryEntry: Decodable { let term: String; let definition: String; let dictionaryName: String }
+struct DictionaryLookupPayload: Decodable { let entries: [DictionaryEntry]; let renderedHtml: String?; let entryCount: Int? }
 struct WikipediaArticle: Decodable { let title: String; let extract: String; let url: URL; let language: String }
 struct TxtReview: Decodable, Identifiable { let id: Int64; let name: String }
 struct TxtRules: Codable, Equatable { var encoding = 0; var headingPreset = 0; var customHeadingPattern = ""; var recognizeVolumes = true }

@@ -48,8 +48,20 @@ public partial class ReaderPage
         // with the chapters listed in the TOC sheet.
         if (_tocEntries.Count > 0 && selected >= 0)
             return UiText.Get("第 {0} / {1} 章", selected + 1, _tocEntries.Count);
-        return _epubDocument is { } document
-            ? UiText.Get("第 {0} / {1} 章", _chapterIndex + 1, document.Chapters.Count) : pages;
+        if (_epubDocument is { } document)
+        {
+            var readingChapters = 0;
+            var ordinal = 0;
+            for (var index = 0; index < document.Chapters.Count; index++)
+            {
+                if (IsAuxiliaryChapter(index)) continue;
+                readingChapters++;
+                if (index <= _chapterIndex) ordinal++;
+            }
+            if (readingChapters > 0)
+                return UiText.Get("第 {0} / {1} 章", Math.Max(1, ordinal), readingChapters);
+        }
+        return pages;
     }
 
     /// <summary>
@@ -61,13 +73,18 @@ public partial class ReaderPage
     {
         EnsureReadingStatsLoaded();
         var progress = Math.Clamp(_overallProgress * 100, 0, 100);
-        if (_readingStats is not { CumulativeSeconds: >= PaceLearningSeconds } stats
+        if (_readingStats is not { } stats
             || !double.IsFinite(stats.ProgressPercent)
             || stats.ProgressPercent < PaceLearningProgress)
             return UiText.Get("阅读速度估计中");
 
+        var visualSeconds = Math.Max(0, stats.CumulativeSeconds - stats.ListeningSeconds);
+        var paceSeconds = visualSeconds >= PaceLearningSeconds ? visualSeconds : stats.CumulativeSeconds;
+        if (paceSeconds < PaceLearningSeconds)
+            return UiText.Get("阅读速度估计中");
+
         var measured = Math.Clamp(stats.ProgressPercent, PaceLearningProgress, 100);
-        var secondsPerPercent = stats.CumulativeSeconds / measured;
+        var secondsPerPercent = paceSeconds / measured;
         var seconds = secondsPerPercent * Math.Max(0, 100 - progress);
         return UiText.Get("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds));
     }
@@ -115,7 +132,7 @@ public partial class ReaderPage
 
     private void StartReadingStatsTimer()
     {
-        if (_readingStatsTimer is not null || _disposed) return;
+        if (_readingStatsTimer is not null || _disposed || IsPowerSavingActive) return;
         var timer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = PaceRefreshInterval
@@ -138,6 +155,19 @@ public partial class ReaderPage
     {
         _readingStatsTimer?.Stop();
         _readingStatsTimer = null;
+    }
+
+    /// <summary>
+    /// Restarts the remaining-time refresh that power saving stopped. The load
+    /// callback owns the actual start so a pace that is already learned does
+    /// not bring the timer back.
+    /// </summary>
+    private void ResumeReadingStatsTimer()
+    {
+        if (_disposed || IsPowerSavingActive) return;
+        if (_shell.Preferences.Current.ReaderProgressDisplay != MobileReaderProgressDisplay.BookTimeRemaining) return;
+        if (_readingStats is { } stats && HasLearnedReadingPace(stats)) return;
+        EnsureReadingStatsLoaded(force: true);
     }
 
     private void RefreshPositionLabels()

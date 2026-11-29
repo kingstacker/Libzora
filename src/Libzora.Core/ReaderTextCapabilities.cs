@@ -22,7 +22,7 @@ public interface IReaderPositionHost : IReaderHost
     (double Position, double Ratio, double ScrollWidth, double ScrollHeight,
         double ClientWidth, double ClientHeight) GetScrollState();
     string? GetCurrentNavigationFragment();
-    string? GetCurrentPageQuote(int maxLength = 72);
+    string? GetCurrentPageQuote(int maxLength = ReaderBookmarkPolicy.DefaultQuoteLength);
 }
 
 /// <summary>Text stream and search capabilities provided by a reader surface.</summary>
@@ -77,6 +77,33 @@ public interface IReaderPaginationHost : IReaderHost
 public interface IReaderAnnotationHost : IReaderHost
 {
     void SetAnnotations(IReadOnlyList<ReaderAnnotation> annotations);
+}
+
+/// <summary>
+/// Body-text location indicator for a reading position synced from another
+/// device, shown until the user turns or leaves the restored page.
+/// </summary>
+public sealed record ReaderResumeMarker(
+    int ChapterIndex,
+    int ScrollPosition,
+    string? Fragment,
+    ReaderContentPosition? ContentPosition);
+
+/// <summary>Renders an ephemeral resume-reading marker inside the page body.</summary>
+public interface IReaderResumeMarkerHost : IReaderHost
+{
+    void SetResumeMarker(ReaderResumeMarker? marker);
+}
+
+/// <summary>
+/// Optional notification that a requested, current-viewport page was drawn.
+/// This is a drawing notification, not a guarantee that the display compositor
+/// has presented the frame. Native shells must finish their own display handoff.
+/// </summary>
+public interface IReaderPresentationFrameHost : IReaderHost
+{
+    event Action<long>? PresentationFrameRendered;
+    void RequestPresentationFrame(long revision);
 }
 
 /// <summary>Optional renderer-specific estimates for a whole book.</summary>

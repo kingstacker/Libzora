@@ -26,6 +26,11 @@ public sealed class TypesetPaintTheme
     public SKColor Rule { get; init; }
 }
 
+public sealed record TypesetResumeMarker(
+    SKRect AnchorRect,
+    IReadOnlyList<SKRect>? HighlightBands = null,
+    bool IsImage = false);
+
 /// <summary>
 /// One painted page: overlay bands (selection/annotations/search), structural
 /// decorations, images and finally glyph runs. Glyph ids come straight from
@@ -53,7 +58,12 @@ public sealed class TypesetPainter
             if (RunBlobCache.TryGetValue(run, out var cached)) return cached;
         }
 
-        using var font = new SKFont(typeface, run.FontSize * run.Scale);
+        using var font = new SKFont(typeface, run.FontSize * run.Scale)
+        {
+            Subpixel = true,
+            Edging = SKFontEdging.Antialias,
+            Hinting = SKFontHinting.Slight,
+        };
         using var builder = new SKTextBlobBuilder();
         var buffer = builder.AllocatePositionedRun(font, glyphCount);
         buffer.SetGlyphs(run.Glyphs.AsSpan(0, glyphCount));
@@ -104,12 +114,18 @@ public sealed class TypesetPainter
         IReadOnlyList<TypesetAnnotationOverlay>? annotationOverlays = null,
         bool showVerticalDebugBoxes = false,
         IReadOnlyList<SKRect>? focusedSearchBands = null,
-        bool paintBackground = true)
+        bool paintBackground = true,
+        TypesetResumeMarker? resumeMarker = null)
     {
         if (paintBackground)
         {
             using var background = new SKPaint { Color = _theme.Background, Style = SKPaintStyle.Fill };
             canvas.DrawRect(0, 0, page.Width, page.Height, background);
+        }
+
+        if (resumeMarker is not null)
+        {
+            TypesetResumeMarkerPainter.PaintTint(canvas, resumeMarker, _theme.Background);
         }
 
         if (highlightBands is not null)
@@ -171,7 +187,7 @@ public sealed class TypesetPainter
             var skImage = _imageResolver?.Invoke(image.Path);
             if (skImage is not null)
             {
-                DrawPlacedImage(canvas, skImage, image);
+                DrawPlacedImage(canvas, skImage, image, IsDarkBackground(_theme.Background));
             }
             else
             {
@@ -250,15 +266,23 @@ public sealed class TypesetPainter
                 continue;
             }
 
-            var syntheticBold = run.SyntheticBold || run.Style.Bold;
-            DrawPlacedBlob(canvas, run, blob, textFill, syntheticBold, run.FontSize * run.Scale);
+            var hasRealBold = typeface.FontWeight >= 600;
+            var hasRealItalic = typeface.FontSlant != SKFontStyleSlant.Upright;
+            var syntheticBold = run.SyntheticBold || (run.Style.Bold && !hasRealBold);
+            var syntheticItalic = run.Style.Italic && !hasRealItalic;
+            DrawPlacedBlob(canvas, run, blob, textFill, syntheticBold, syntheticItalic, run.FontSize * run.Scale);
 
             // Paint only selected or marker-covered glyphs in the inverted
             // color. The old implementation inverted every run on a page as
             // soon as a selection existed, making unrelated text unreadable.
             if (inversionBands is not null)
             {
-                using var glyphFont = new SKFont(typeface, run.FontSize * run.Scale);
+                using var glyphFont = new SKFont(typeface, run.FontSize * run.Scale)
+                {
+                    Subpixel = true,
+                    Edging = SKFontEdging.Antialias,
+                    Hinting = SKFontHinting.Slight,
+                };
                 for (var glyphIndex = 0; glyphIndex < glyphCount; glyphIndex++)
                 {
                     var glyphRect = ChapterLayoutInteraction.GetGlyphRect(page, run, glyphIndex);
@@ -279,7 +303,7 @@ public sealed class TypesetPainter
                     using var glyphBlob = glyphBuilder.Build();
                     if (glyphBlob is not null)
                     {
-                        DrawPlacedBlob(canvas, run, glyphBlob, textInverted, syntheticBold, run.FontSize * run.Scale);
+                        DrawPlacedBlob(canvas, run, glyphBlob, textInverted, syntheticBold, syntheticItalic, run.FontSize * run.Scale);
                     }
                 }
             }
@@ -289,6 +313,10 @@ public sealed class TypesetPainter
         // pre-glyph line can be completely hidden by a descender when the
         // font's ink extends beyond the approximate character rectangle.
         PaintAnnotationUnderlines(canvas, page, annotationOverlays);
+        if (resumeMarker is not null)
+        {
+            TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background);
+        }
 
         if (showVerticalDebugBoxes && page.WritingMode == TypesetWritingMode.VerticalRl)
         {
@@ -602,8 +630,36 @@ public sealed class TypesetPainter
             _ => "solid",
         };
 
-    private static void DrawPlacedImage(SKCanvas canvas, SKImage image, PlacedImage placed)
+    private static bool IsDarkBackground(SKColor color)
     {
+        var luminance = (0.2126f * color.Red + 0.7152f * color.Green + 0.0722f * color.Blue) / 255f;
+        return luminance < 0.25f;
+    }
+
+    private static readonly float[] DarkModeImageDimMatrix =
+    [
+        0.84f, 0f,    0f,    0f, 0f,
+        0f,    0.84f, 0f,    0f, 0f,
+        0f,    0f,    0.84f, 0f, 0f,
+        0f,    0f,    0f,    1f, 0f,
+    ];
+
+    private static void DrawPlacedImage(SKCanvas canvas, SKImage image, PlacedImage placed, bool darkBackground)
+    {
+        using var paint = darkBackground
+            ? new SKPaint
+            {
+                IsAntialias = true,
+                ColorFilter = SKColorFilter.CreateColorMatrix(DarkModeImageDimMatrix),
+            }
+            : null;
+        var srcRect = placed.SourceCrop is { } crop
+            ? new SKRect(
+                crop.Left * image.Width,
+                crop.Top * image.Height,
+                crop.Right * image.Width,
+                crop.Bottom * image.Height)
+            : new SKRect(0f, 0f, image.Width, image.Height);
         if (Math.Abs(placed.RotationDegrees - 90f) < 0.01f)
         {
             // Rect is the final, rotated bounding box. Draw the source image
@@ -615,12 +671,14 @@ public sealed class TypesetPainter
             canvas.RotateDegrees(90f);
             canvas.DrawImage(
                 image,
-                new SKRect(0f, 0f, placed.Rect.Height, placed.Rect.Width));
+                srcRect,
+                new SKRect(0f, 0f, placed.Rect.Height, placed.Rect.Width),
+                paint);
             canvas.Restore();
             return;
         }
 
-        canvas.DrawImage(image, placed.Rect);
+        canvas.DrawImage(image, srcRect, placed.Rect, paint);
     }
 
     private static void DrawPlacedBlob(
@@ -629,6 +687,7 @@ public sealed class TypesetPainter
         SKTextBlob blob,
         SKPaint fill,
         bool syntheticBold,
+        bool syntheticItalic,
         float fontSize)
     {
         if (run.Sideways)
@@ -636,7 +695,7 @@ public sealed class TypesetPainter
             canvas.Save();
             canvas.Translate(run.OriginX, run.OriginY);
             canvas.RotateDegrees(90);
-            if (run.Style.Italic)
+            if (syntheticItalic)
             {
                 canvas.Skew(-0.22f, 0f);
             }
@@ -650,7 +709,7 @@ public sealed class TypesetPainter
         {
             canvas.Save();
             canvas.Translate(run.OriginX, run.OriginY);
-            if (run.Style.Italic)
+            if (syntheticItalic)
             {
                 canvas.Skew(-0.22f, 0f);
             }
@@ -660,7 +719,7 @@ public sealed class TypesetPainter
             return;
         }
 
-        if (run.Style.Italic)
+        if (syntheticItalic)
         {
             canvas.Save();
             canvas.Skew(-0.22f, 0f);

@@ -34,6 +34,7 @@ public sealed partial class KindleAnnotationSyncService
         _library = library;
         _readerData = readerData;
         _bookContent = bookContent;
+        _deviceBookText = new(KindleAnnotationBookTextCache.GetCacheDirectory(paths));
     }
 
     public async Task<KindleAnnotationSyncPreview> AnalyzeAsync(
@@ -53,6 +54,8 @@ public sealed partial class KindleAnnotationSyncService
         var summaries = contexts
             .Where(context => context.ChangesToComputer.Count > 0
                 || context.ChangesToDevice.Count > 0
+                || context.BookmarksToComputer.Count > 0
+                || context.BookmarksToDevice.Count > 0
                 || context.LocalRepairs.Count > 0 || context.AnchorRepairs.Count > 0
                 || context.UnsupportedCount > 0)
             .Select(context => new KindleAnnotationSyncBookSummary(
@@ -64,15 +67,22 @@ public sealed partial class KindleAnnotationSyncService
                 context.DeviceAnnotations.Count + context.DeviceUnsupportedCount,
                 context.ComputerChangeCount,
                 context.DeviceChangeCount,
-                context.UnsupportedCount))
+                context.UnsupportedCount,
+                context.LocalBookmarks.Count,
+                context.DeviceBookmarks.Count,
+                context.BookmarksToComputer.Count,
+                context.BookmarksToDevice.Count,
+                BuildDiffDetails(context)))
             .ToArray();
         var summarySignature = string.Join(
             '\n',
             summaries.Select(summary =>
-                $"{summary.LocalBookId:N}|{summary.DeviceRelativePath}|{summary.LocalCount}|{summary.DeviceCount}|{summary.ChangesToComputer}|{summary.ChangesToDevice}|{summary.UnsupportedCount}"));
+                $"{summary.LocalBookId:N}|{summary.DeviceRelativePath}|{summary.LocalCount}|{summary.DeviceCount}|{summary.ChangesToComputer}|{summary.ChangesToDevice}|{summary.UnsupportedCount}|{summary.LocalBookmarkCount}|{summary.DeviceBookmarkCount}|{summary.BookmarksToComputer}|{summary.BookmarksToDevice}"));
         var signatureSource = summarySignature + "\n" + string.Join('\n', contexts.SelectMany(context =>
             context.LocalAnnotations.OrderBy(annotation => annotation.Id)
                 .Select(annotation => $"{annotation.Id:N}|{annotation.UpdatedAt:O}|{annotation.ChapterPath}|{annotation.StartOffset}|{annotation.EndOffset}|{annotation.Note}")
+                .Concat(context.LocalBookmarks.OrderBy(bookmark => bookmark.Id)
+                    .Select(bookmark => $"B|{bookmark.Id:N}|{bookmark.CreatedAt:O}|{bookmark.ChapterPath}|{bookmark.ContentPosition?.TextOffset}|{bookmark.Quote}|{bookmark.ContentPosition?.AnchorQuote}|{bookmark.ContentPosition?.AnchorPrefix}|{bookmark.ContentPosition?.AnchorSuffix}"))
                 .Concat(context.DeviceRecords.OrderBy(record => record.AnnotationId, StringComparer.Ordinal)
                     .Select(record => $"{record.Book.BookId}|{record.AnnotationId}|{record.SerializedPayload}"))));
         var signature = Convert.ToHexString(
@@ -83,7 +93,8 @@ public sealed partial class KindleAnnotationSyncService
             signature,
             summaries,
             prepared.ComparedBookCount,
-            prepared.SkippedBookCount);
+            prepared.SkippedBooks.Count,
+            prepared.SkippedBooks);
     }
 
     public async Task<KindleAnnotationSyncResult> SynchronizeAsync(
@@ -102,7 +113,10 @@ public sealed partial class KindleAnnotationSyncService
         var contexts = prepared.Contexts;
         var changedContexts = contexts
             .Where(context => context.ChangesToComputer.Count > 0
-                || context.ChangesToDevice.Count > 0 || context.LocalRepairs.Count > 0 || context.AnchorRepairs.Count > 0)
+                || context.ChangesToDevice.Count > 0
+                || context.BookmarksToComputer.Count > 0
+                || context.BookmarksToDevice.Count > 0
+                || context.LocalRepairs.Count > 0 || context.AnchorRepairs.Count > 0)
             .ToArray();
         if (changedContexts.Length == 0)
         {
@@ -112,10 +126,12 @@ public sealed partial class KindleAnnotationSyncService
                 contexts.Sum(context => context.UnsupportedCount),
                 null,
                 null,
-                prepared.SkippedBookCount);
+                prepared.SkippedBooks.Count,
+                SkippedBooks: prepared.SkippedBooks);
         }
 
         var imported = 0;
+        var bookmarksImported = 0;
         var totalImports = changedContexts.Sum(context => context.ComputerChangeCount);
         var processedImports = 0;
         try
@@ -149,13 +165,21 @@ public sealed partial class KindleAnnotationSyncService
                     await _readerData.SaveAnnotationAsync(change.PreparedImport!, cancellationToken);
                     imported++;
                 }
+                foreach (var bookmark in context.BookmarksToComputer)
+                {
+                    progress?.Report(new(KindleAnnotationSyncStage.ImportingToComputer,
+                        processedImports++, totalImports, context.LocalBook.Title));
+                    await _readerData.SaveBookmarkAsync(bookmark, cancellationToken);
+                    imported++;
+                    bookmarksImported++;
+                }
             }
 
             if (totalImports > 0)
                 progress?.Report(new(KindleAnnotationSyncStage.ImportingToComputer, totalImports, totalImports));
 
             progress?.Report(new(KindleAnnotationSyncStage.PreparingWrite));
-            var (mutations, deviceChanges) = BuildDeviceMutations(contexts);
+            var (mutations, deviceChanges, bookmarksToDevice) = BuildDeviceMutations(contexts);
             KindleAnnotationWriteResult? writeResult = null;
             if (mutations.Count > 0)
             {
@@ -175,7 +199,10 @@ public sealed partial class KindleAnnotationSyncService
                 contexts.Sum(context => context.UnsupportedCount),
                 writeResult?.LocalBackupPath,
                 writeResult?.DeviceBackupPath,
-                prepared.SkippedBookCount);
+                prepared.SkippedBooks.Count,
+                bookmarksImported,
+                bookmarksToDevice,
+                prepared.SkippedBooks);
         }
         catch (Exception exception) when (imported > 0 && exception is not OperationCanceledException)
         {
@@ -196,18 +223,23 @@ public sealed partial class KindleAnnotationSyncService
         var snapshot = await kindle.ReadAnnotationSnapshotAsync(device, cancellationToken);
         if (snapshot is null)
             throw new NotSupportedException(UiText.Get("未找到可同步的 Kindle 批注数据库。当前设备的笔记仍可查看和导出。"));
-        if (deviceBooks.Count == 0) return new([], 0, 0);
+        if (deviceBooks.Count == 0) return new([], 0, []);
         progress?.Report(new(KindleAnnotationSyncStage.MatchingBooks));
         var localMatches = await _library.GetLibraryMatchRecordsAsync(cancellationToken);
         var comparison = BookLibraryComparer.Compare(localMatches, deviceBooks);
-        var pairs = BuildUnambiguousPairs(comparison.Matches ?? []);
+        var matches = comparison.Matches ?? [];
+        var pairs = BuildUnambiguousPairs(matches);
         var deviceByPath = deviceBooks.ToDictionary(
             book => NormalizeDevicePath(book.RelativePath),
             StringComparer.OrdinalIgnoreCase);
         var result = new List<BookContext>();
         var compared = 0;
-        var skipped = (comparison.Matches ?? []).Select(pair => NormalizeDevicePath(pair.DeviceRelativePath))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Count() - pairs.Count;
+        var skippedBooks = matches.Select(pair => NormalizeDevicePath(pair.DeviceRelativePath))
+            .Except(pairs.Select(pair => NormalizeDevicePath(pair.DeviceRelativePath)), StringComparer.OrdinalIgnoreCase)
+            .Select(path => deviceByPath.TryGetValue(path, out var book)
+                ? DescribeSkippedBook(book)
+                : new KindleAnnotationSkippedBook(Path.GetFileNameWithoutExtension(path)))
+            .ToList();
         var processed = 0;
         foreach (var pair in pairs)
         {
@@ -215,19 +247,21 @@ public sealed partial class KindleAnnotationSyncService
             cancellationToken.ThrowIfCancellationRequested();
             if (!deviceByPath.TryGetValue(NormalizeDevicePath(pair.DeviceRelativePath), out var deviceBook))
             {
-                skipped++;
+                skippedBooks.Add(new(Path.GetFileNameWithoutExtension(NormalizeDevicePath(pair.DeviceRelativePath))));
                 continue;
             }
+            var skippedBook = DescribeSkippedBook(deviceBook);
             var localBook = await _library.GetBookAsync(pair.LocalBookId, cancellationToken);
-            if (localBook is null) { skipped++; continue; }
+            if (localBook is null || skippedBook.IsPdf) { skippedBooks.Add(skippedBook); continue; }
             var localAnnotations = await ReadLocalAnnotationsAsync(localBook, cancellationToken);
-            var stamp = DeviceBookStamp(device, deviceBook);
-            if (localAnnotations.Count == 0)
+            var localBookmarks = await ReadLocalBookmarksAsync(localBook, cancellationToken);
+            var stamp = KindleAnnotationBookTextCache.Stamp(device, deviceBook);
+            if (localAnnotations.Count == 0 && localBookmarks.Count == 0)
             {
-                // Without local annotations a book only matters when the device
+                // Without local annotations or bookmarks a book only matters when the device
                 // database has records for it; skip the copy when that is known.
                 if (snapshot.Records.Count == 0) { compared++; continue; }
-                if (TryGetCachedIdentity(stamp, out var identity)
+                if (_deviceBookText.TryGetIdentity(stamp, out var identity)
                     && !snapshot.Records.Any(record => IsSameDeviceBook(record.Book, identity)))
                 {
                     compared++;
@@ -237,32 +271,34 @@ public sealed partial class KindleAnnotationSyncService
             progress?.Report(new(KindleAnnotationSyncStage.ProcessingBooks,
                 processed - 1, pairs.Count, localBook.Title));
             var rawText = await ReadDeviceBookTextAsync(
-                device, deviceBook, kindle, stamp,
+                device, deviceBook, kindle,
                 allowCachedText: !buildApplyPlan,
-                cancellationToken, progress);
-            if (rawText is null) { skipped++; continue; }
+                cancellationToken, progress,
+                localFallbackPath: buildApplyPlan ? null : ResolveMatchingLocalKindleFile(localBook, deviceBook));
+            if (rawText is null) { skippedBooks.Add(skippedBook); continue; }
             var records = snapshot.Records
                 .Where(record => IsSameDeviceBook(record.Book, rawText)).ToArray();
             // Multiple database identities for a file need explicit resolution;
             // a display title must never select a write target.
             if (records.Select(record => record.Book.BookId).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
             {
-                skipped++;
+                skippedBooks.Add(skippedBook);
                 continue;
             }
             if (records.Length == 0 && string.IsNullOrWhiteSpace(rawText.CreateBookId()))
             {
-                skipped++;
+                skippedBooks.Add(skippedBook);
                 continue;
             }
             compared++;
-            if (records.Length == 0 && localAnnotations.Count == 0) continue;
+            if (records.Length == 0 && localAnnotations.Count == 0 && localBookmarks.Count == 0) continue;
 
             var context = new BookContext(
                 snapshot,
                 localBook,
                 deviceBook,
                 localAnnotations,
+                localBookmarks,
                 rawText,
                 records);
             PrepareDeviceGroups(context);
@@ -282,13 +318,17 @@ public sealed partial class KindleAnnotationSyncService
                 else context.ChangesToComputer[index] = change with { PreparedImport = import };
             }
             await PrepareAnchorRepairsAsync(context, cancellationToken);
+            await PrepareBookmarksAsync(context, cancellationToken);
             result.Add(context);
         }
         progress?.Report(new(KindleAnnotationSyncStage.ProcessingBooks, pairs.Count, pairs.Count));
-        return new(result, compared, skipped);
+        return new(result, compared, skippedBooks);
     }
 
-    private sealed record PreparedContexts(IReadOnlyList<BookContext> Contexts, int ComparedBookCount, int SkippedBookCount);
+    private static KindleAnnotationSkippedBook DescribeSkippedBook(KindleBook book) =>
+        new(book.Title, BookFormatConversionPolicy.Normalize(book.Format) == "pdf");
+
+    private sealed record PreparedContexts(IReadOnlyList<BookContext> Contexts, int ComparedBookCount, IReadOnlyList<KindleAnnotationSkippedBook> SkippedBooks);
 
     private static IReadOnlyList<BookLibraryMatchPair> BuildUnambiguousPairs(
         IReadOnlyList<BookLibraryMatchPair> pairs)
@@ -321,51 +361,34 @@ public sealed partial class KindleAnnotationSyncService
         return annotations;
     }
 
+    private string? ResolveMatchingLocalKindleFile(Book localBook, KindleBook deviceBook)
+    {
+        if (string.IsNullOrWhiteSpace(deviceBook.Sha256)
+            || deviceBook.Sha256.Length != 64
+            || !KindleAnnotationBookTextCache.IsSupported(deviceBook))
+            return null;
+        foreach (var file in localBook.Files)
+        {
+            if (!string.Equals(file.Sha256, deviceBook.Sha256, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var path = _library.GetAbsoluteFilePath(file);
+            if (!File.Exists(path)) continue;
+            // Actual size and hash are checked by the guarded local-read path.
+            return path;
+        }
+        return null;
+    }
+
     private async Task<KindleRawBookText?> ReadDeviceBookTextAsync(
         KindleDevice device,
         KindleBook book,
         IKindleDeviceService kindle,
-        string? stamp,
         bool allowCachedText,
         CancellationToken cancellationToken,
-        IProgress<KindleAnnotationSyncProgress>? progress = null)
-    {
-        if (book.Format is not ("azw3" or "mobi" or "azw" or "prc")) return null;
-        if (allowCachedText && TryGetCachedDeviceText(stamp, out var cached)) return cached;
-        var directory = Path.Combine(
-            Path.GetTempPath(),
-            "Libzora",
-            "annotation-sync-book",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var path = await kindle.ExportBookAsync(
-                device,
-                book,
-                directory,
-                progress: progress is null ? null : new KindleAnnotationTransferProgress(
-                    progress, KindleAnnotationSyncStage.ReadingBook, book.Title),
-                cancellationToken: cancellationToken);
-            var text = await KindleBookTextService.ReadAsync(path, cancellationToken);
-            StoreDeviceText(stamp, text);
-            return text;
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or InvalidDataException
-            or NotSupportedException
-            or TimeoutException)
-        {
-            return null;
-        }
-        finally
-        {
-            try { Directory.Delete(directory, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
+        IProgress<KindleAnnotationSyncProgress>? progress = null,
+        string? localFallbackPath = null) =>
+        (await _deviceBookText.ReadAsync(
+            device, book, kindle, allowCachedText, cancellationToken, progress, localFallbackPath)).Text;
 
     private static void PrepareDeviceGroups(BookContext context)
     {
@@ -553,6 +576,7 @@ public sealed partial class KindleAnnotationSyncService
         Book localBook,
         KindleBook deviceBook,
         IReadOnlyList<ReaderAnnotation> localAnnotations,
+        IReadOnlyList<ReaderBookmark> localBookmarks,
         KindleRawBookText? rawText,
         IReadOnlyList<KindleAnnotationRecord> deviceRecords)
     {
@@ -560,21 +584,27 @@ public sealed partial class KindleAnnotationSyncService
         public Book LocalBook { get; } = localBook;
         public KindleBook DeviceBook { get; } = deviceBook;
         public IReadOnlyList<ReaderAnnotation> LocalAnnotations { get; } = localAnnotations;
+        public IReadOnlyList<ReaderBookmark> LocalBookmarks { get; } = localBookmarks;
         public KindleRawBookText? RawText { get; } = rawText;
         public IReadOnlyList<KindleAnnotationRecord> DeviceRecords { get; } = deviceRecords;
         public List<DeviceAnnotationPair> DeviceAnnotations { get; } = [];
+        public List<KindleAnnotationRecord> DeviceBookmarks { get; } = [];
         public HashSet<Guid> BlockedLocalAnnotations { get; } = [];
         public List<ComputerChange> ChangesToComputer { get; } = [];
         public List<DeviceChange> ChangesToDevice { get; } = [];
+        public List<ReaderBookmark> BookmarksToComputer { get; } = [];
+        public Dictionary<Guid, int> BookmarkComputerIndexes { get; } = [];
+        public List<DeviceBookmarkChange> BookmarksToDevice { get; } = [];
         public Dictionary<Guid, IReadOnlyList<BookContentChunk>> ReaderChapters { get; } = [];
         public Dictionary<Guid, ReaderAnnotation> LocalRepairs { get; } = [];
         public List<(ReaderAnnotation Local, DeviceAnnotationPair Device)> MatchedAnnotations { get; } = [];
         public List<DeviceAnchorRepair> AnchorRepairs { get; } = [];
-        public int ComputerChangeCount => ChangesToComputer.Count + LocalRepairs.Keys.Count(id =>
+        public int ComputerChangeCount => ChangesToComputer.Count + BookmarksToComputer.Count + LocalRepairs.Keys.Count(id =>
             !ChangesToComputer.Any(change => change.ExistingLocal?.Id == id));
-        // One user-visible change per annotation, however many rows it needs.
+        // One user-visible change per annotation or bookmark, however many rows it needs.
         public int DeviceChangeCount => ChangesToDevice.Select(change => change.Local.Id)
-            .Concat(AnchorRepairs.Select(repair => repair.LocalId)).Distinct().Count();
+            .Concat(AnchorRepairs.Select(repair => repair.LocalId)).Distinct().Count()
+            + BookmarksToDevice.Count;
         public int UnsupportedCount { get; set; }
         // Kindle records that exist but cannot be paired; local-side problems
         // must not inflate the number of annotations shown for the Kindle.
@@ -607,6 +637,62 @@ public sealed partial class KindleAnnotationSyncService
 
     /// <summary>Start and End are the highlight's corrected closed device range.</summary>
     private sealed record DeviceAnchorRepair(DeviceAnnotationPair Device, Guid LocalId, long Start, long End, bool NoteOnly = false);
+
+    private static IReadOnlyList<KindleAnnotationSyncDiffDetail> BuildDiffDetails(BookContext context)
+    {
+        var items = new List<KindleAnnotationSyncDiffDetail>();
+        foreach (var change in context.ChangesToComputer)
+        {
+            if (change.ExistingLocal is { } existing)
+            {
+                if (NotesEqual(existing.Note, change.Device.NoteText)) continue;
+                var excerpt = string.IsNullOrWhiteSpace(existing.SelectedText)
+                    ? change.Device.Quote
+                    : existing.SelectedText;
+                items.Add(new(
+                    KindleSyncDiffDirection.ToComputer,
+                    KindleSyncDiffItemKind.Note,
+                    excerpt,
+                    change.Device.NoteText,
+                    IsNoteUpdate: true));
+                continue;
+            }
+            items.Add(new(
+                KindleSyncDiffDirection.ToComputer,
+                string.IsNullOrWhiteSpace(change.Device.NoteText)
+                    ? KindleSyncDiffItemKind.Highlight
+                    : KindleSyncDiffItemKind.Note,
+                change.Device.Quote,
+                string.IsNullOrWhiteSpace(change.Device.NoteText) ? null : change.Device.NoteText));
+        }
+
+        foreach (var change in context.ChangesToDevice)
+        {
+            items.Add(new(
+                KindleSyncDiffDirection.ToDevice,
+                string.IsNullOrWhiteSpace(change.Local.Note)
+                    ? KindleSyncDiffItemKind.Highlight
+                    : KindleSyncDiffItemKind.Note,
+                change.Local.SelectedText,
+                string.IsNullOrWhiteSpace(change.Local.Note) ? null : change.Local.Note,
+                IsNoteUpdate: change.ExistingDevice is not null));
+        }
+
+        foreach (var bookmark in context.BookmarksToComputer)
+        {
+            var summary = string.IsNullOrWhiteSpace(bookmark.Quote) ? bookmark.Title : bookmark.Quote;
+            items.Add(new(KindleSyncDiffDirection.ToComputer, KindleSyncDiffItemKind.Bookmark, summary));
+        }
+
+        foreach (var change in context.BookmarksToDevice)
+        {
+            var summary = string.IsNullOrWhiteSpace(change.Local.Quote)
+                ? change.Local.Title
+                : change.Local.Quote;
+            items.Add(new(KindleSyncDiffDirection.ToDevice, KindleSyncDiffItemKind.Bookmark, summary));
+        }
+        return items;
+    }
 
     private static ReaderAnnotation CloneAnnotation(ReaderAnnotation source) => new()
     {

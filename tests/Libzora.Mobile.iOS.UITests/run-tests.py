@@ -62,6 +62,21 @@ def main() -> int:
         # Media rotation uses a separate fixture bundle and must be selected
         # explicitly after prepare-reader-media-preview.py.
         command.append("-skip-testing:NativeFrontendUITests/ReaderMediaTests")
+        # Footnote compatibility also uses a separate, explicitly prepared bundle.
+        command.append("-skip-testing:NativeFrontendUITests/ReaderFootnoteTests")
+        # User-provided book animation checks need their independent fixture.
+        command.append("-skip-testing:NativeFrontendUITests/ActualBookOpenTests")
+        # Layout compatibility uses its own isolated bundle as well.
+        command.append("-skip-testing:NativeFrontendUITests/ReaderLayoutTests")
+        # Review regressions need the fictional AI/dictionary/PDF-zoom fixture
+        # described in the class doc comment; select them with --only.
+        command.append("-skip-testing:NativeFrontendUITests/NativeReviewRegressionTests")
+        # Statistics/entry captures require their own covered-book demo bundle.
+        command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
+        command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
+        # Home-screen widgets require explicitly installed preview widgets and
+        # prepared pages, so do not run this visual suite with app-only fixtures.
+        command.append("-skip-testing:NativeFrontendUITests/WidgetHomeScreenTests")
         # Upgrade setup deliberately uses another preview installation and is
         # run separately after the host has installed the legacy then native UI.
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testLegacyUpgradePreservesLibraryAndPreferences")
@@ -89,7 +104,7 @@ def main() -> int:
                                         capture_output=True, text=True)
                 captures.append({"name": name, "file": filename, "captured": result.returncode == 0})
                 print(f"Visual checkpoint: {name}; captured={result.returncode == 0}", flush=True)
-            elif "Test Case '" in line or "error:" in line or "** TEST" in line or "LIBZORA_NATIVE_UI_REVIEW_" in line:
+            elif "Test Case '" in line or "error:" in line or "** TEST" in line or "LIBZORA_NATIVE_UI_REVIEW_" in line or "LIBZORA_READER_OPEN_UI" in line or "LIBZORA_SCROLL_GEOMETRY" in line:
                 print(line.strip(), flush=True)
         status = process.wait()
     # The SwiftUI paper above and below the page must match the page drawn by

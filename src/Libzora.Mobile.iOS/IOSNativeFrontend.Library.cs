@@ -27,6 +27,13 @@ internal sealed partial class IOSNativeFrontend
         await _shell.EnsureReaderDataAsync();
         switch (command)
         {
+            case "book.files":
+                return await GetBookFilesAsync(args, token);
+            case "book.export":
+                return await ExportBookFileAsync(args, token);
+            case "book.readingStatus":
+                await SetBookReadingStatusAsync(args, token);
+                break;
             case "book.favorite":
                 var favoriteBook = await GetBookAsync(args, token);
                 favoriteBook.IsFavorite = Flag(args, "favorite");
@@ -45,6 +52,8 @@ internal sealed partial class IOSNativeFrontend
                 if (await ConfirmAsync(UiText.Get("删除这本书"), UiText.Get("《{0}》将移到回收站。", deleteBook.Title), UiText.Get("移到回收站")))
                     await library.DeleteAsync(deleteBook.Id, token);
                 break;
+            case "book.deleteBatch":
+                return await DeleteBooksBatchAsync(args, token);
             case "book.kindle":
                 await SendToKindleAsync(await GetBookAsync(args, token), token);
                 break;
@@ -74,14 +83,27 @@ internal sealed partial class IOSNativeFrontend
             case "materials.export":
                 await ExportMaterialsAsync(args, token);
                 break;
+            case "materials.delete":
+                return await DeleteMaterialAsync(args, token);
+            case "reflection.get":
+                return await GetBookReflectionAsync(args, token);
+            case "reflection.save":
+                return await SaveBookReflectionAsync(args, token);
+            case "reflection.delete":
+                return await DeleteBookReflectionAsync(args, token);
+            case "reflection.citations":
+                return await GetReflectionCitationsAsync(args, token);
+            case "reflection.pickImage":
+                return await PickReflectionImageAsync(token);
             case "dashboard.get":
                 var period = (ReadingPeriod)Number(args, "period");
                 if (!Enum.IsDefined(period)) throw new InvalidOperationException(UiText.Get("无效的阅读周期。"));
                 var today = DateOnly.FromDateTime(DateTime.UtcNow);
                 var range = ReadingPeriodRange.Create(period, today);
-                var dashboard = await _shell.Modules.Reader.Data.GetReadingDashboardAsync(100, token, 366, today);
+                var dashboard = ResolveDashboardCovers(
+                    await _shell.Modules.Reader.Data.GetReadingDashboardAsync(100, token, 366, today));
                 return Data(("dashboard", dashboard), ("medals", ReadingMedalCatalog.Build(dashboard).ToArray()),
-                    ("streak", ReadingMedalCatalog.ComputeStreakDays(dashboard.DailyReading)),
+                    ("streak", Math.Max(dashboard.StreakDays, ReadingMedalCatalog.ComputeStreakDays(dashboard.DailyReading))),
                     ("period", (int)period), ("today", today.ToString("yyyy-MM-dd")),
                     ("buckets", range.BuildBuckets(dashboard.DailyReading, today).ToArray()));
             case "trash.get":
@@ -95,6 +117,21 @@ internal sealed partial class IOSNativeFrontend
                 if (await ConfirmAsync(UiText.Get("永久删除"), UiText.Get("永久删除后无法从回收站恢复。"), UiText.Get("永久删除")))
                     await library.PurgeTrashItemAsync(Id(args, "id"), token);
                 break;
+            case "trash.empty":
+            {
+                var trashItems = await library.GetTrashItemsAsync(token);
+                if (trashItems.Count == 0) break;
+                if (await ConfirmAsync(
+                    UiText.Get("清空回收站"),
+                    UiText.Get("回收站中的 {0} 个项目将被永久删除，之后无法恢复。继续吗？", trashItems.Count),
+                    UiText.Get("全部永久删除")))
+                {
+                    foreach (var item in trashItems)
+                        await library.PurgeTrashItemAsync(item.Id, token);
+                    _shell.ShowToast(UiText.Get("已清空回收站，共永久清理 {0} 项。", trashItems.Count));
+                }
+                break;
+            }
             default: throw new InvalidOperationException(UiText.Get("未知书库操作：{0}", command));
         }
         return Data();
@@ -103,6 +140,56 @@ internal sealed partial class IOSNativeFrontend
     private async Task<Book> GetBookAsync(JsonElement args, CancellationToken token) =>
         await _shell.Modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
         ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
+
+    private async Task<object> DeleteBooksBatchAsync(JsonElement args, CancellationToken token)
+    {
+        if (_reader is not null)
+            throw new InvalidOperationException(UiText.Get("当前正在阅读书籍，请先关闭阅读器。"));
+        if (!args.TryGetProperty("bookIds", out var rawIds) || rawIds.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException(UiText.Get("请先选择要删除的书籍。"));
+
+        var ids = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        foreach (var element in rawIds.EnumerateArray())
+        {
+            if (element.ValueKind == JsonValueKind.String
+                && Guid.TryParse(element.GetString(), out var id)
+                && seen.Add(id))
+            {
+                ids.Add(id);
+            }
+        }
+        if (ids.Count == 0)
+            return Data(("cancelled", false), ("deletedCount", 0), ("failedCount", 0));
+
+        var message = ids.Count == 1
+            ? UiText.Get("选中的这本书将移到回收站。")
+            : UiText.Get("选中的 {0} 本书将移到回收站。", ids.Count);
+        if (!await ConfirmAsync(UiText.Get("删除所选书籍"), message, UiText.Get("移到回收站")))
+            return Data(("cancelled", true), ("deletedCount", 0), ("failedCount", 0));
+
+        var showBusy = ids.Count > 5;
+        if (showBusy) Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在删除所选书籍…"))));
+        try
+        {
+            var result = await _shell.Modules.Library.Books.DeleteBatchAsync(ids, token);
+            if (result.DeletedIds.Count > 0 && result.Failures.Count == 0)
+                _shell.ShowToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
+            else if (result.Failures.Count > 0)
+            {
+                var error = UiText.Localize(result.Failures[0].ErrorMessage);
+                var failureMessage = result.DeletedIds.Count > 0
+                    ? UiText.Get("已将 {0} 本书移入回收站，剩余书籍未删除：{1}", result.DeletedIds.Count, error)
+                    : error;
+                throw new InvalidOperationException(failureMessage);
+            }
+            return Data(("cancelled", false), ("deletedCount", result.DeletedIds.Count), ("failedCount", result.Failures.Count));
+        }
+        finally
+        {
+            if (showBusy) Publish(Data(("type", "dataBusy"), ("busy", false)));
+        }
+    }
 
     private async Task SaveBookAsync(JsonElement args, CancellationToken token)
     {
@@ -117,7 +204,9 @@ internal sealed partial class IOSNativeFrontend
         string? Optional(string key) => Text(fields, key).Trim() is { Length: > 0 } text ? text : null;
         book.Title = title;
         book.Authors = Optional("authors") ?? "未知作者";
-        book.Series = Optional("series"); book.Publisher = Optional("publisher");
+        IOSNativeBookLibraryPolicy.ApplySeries(book, Optional("series"), Optional("seriesIndex"),
+            fields.TryGetProperty("seriesIndex", out _));
+        book.Publisher = Optional("publisher");
         book.PublishDate = Optional("publishDate"); book.Isbn = Optional("isbn");
         book.PageCount = Optional("pageCount"); book.Binding = Optional("binding");
         book.Tags = Text(fields, "tags").Trim(); book.Category = Text(fields, "category").Trim();
@@ -166,10 +255,67 @@ internal sealed partial class IOSNativeFrontend
         _shell.ShowToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
     }
 
+    private string? ResolveExistingCoverPath(string? coverPath)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath)) return null;
+        var fullPath = Path.IsPathRooted(coverPath)
+            ? coverPath
+            : Path.Combine(_shell.Modules.Paths.Data, coverPath);
+        return File.Exists(fullPath) ? fullPath : null;
+    }
+
+    private ReadingDashboard ResolveDashboardCovers(ReadingDashboard dashboard)
+    {
+        ReadingDashboardBook[] Map(IReadOnlyList<ReadingDashboardBook> items) =>
+            items.Select(item => item with { CoverPath = ResolveExistingCoverPath(item.CoverPath) }).ToArray();
+        return dashboard with
+        {
+            RecentBooks = Map(dashboard.RecentBooks),
+            Books = Map(dashboard.Books),
+            MostReadBooks = Map(dashboard.MostReadBooks)
+        };
+    }
+
     private async Task<object> GetMaterialsAsync(CancellationToken token)
     {
         var entries = new List<NativeMaterial>();
-        foreach (var book in await _shell.Modules.Library.Books.SearchAsync(cancellationToken: token))
+        var books = await _shell.Modules.Library.Books.SearchAsync(cancellationToken: token);
+        var booksById = books.ToDictionary(book => book.Id);
+        var reflections = (await _shell.Modules.Reader.Reflections.GetAllAsync(token))
+            .Where(reflection => !string.IsNullOrWhiteSpace(reflection.Content))
+            .ToArray();
+        var missingIds = reflections
+            .Select(reflection => reflection.BookId)
+            .Where(id => !booksById.ContainsKey(id))
+            .Distinct()
+            .ToArray();
+        var retainedInfos = missingIds.Length > 0
+            ? await _shell.Modules.Library.Books.GetBookDisplayInfosAsync(missingIds, token)
+            : null;
+        foreach (var reflection in reflections)
+        {
+            var normalized = BookReflectionMarkdown.NormalizeMarkdown(reflection.Content);
+            if (string.IsNullOrWhiteSpace(normalized)) continue;
+            var book = booksById.GetValueOrDefault(reflection.BookId);
+            var retained = book is null ? retainedInfos?.GetValueOrDefault(reflection.BookId) : null;
+            var title = book?.Title
+                ?? (!string.IsNullOrWhiteSpace(retained?.Title) ? retained!.Title : UiText.Get("已删除的本地书籍"));
+            var coverPath = ResolveExistingCoverPath(book?.CoverPath ?? retained?.CoverPath);
+            var fileId = book?.Files.FirstOrDefault()?.Id ?? Guid.Empty;
+            entries.Add(new NativeMaterial(
+                $"reflection:{reflection.BookId:D}",
+                reflection.BookId,
+                title,
+                "reflection",
+                string.Empty,
+                normalized,
+                $"{reflection.UpdatedAt.LocalDateTime:yyyy/MM/dd}",
+                reflection.UpdatedAt,
+                new ReaderProgressRow(reflection.BookId, fileId, string.Empty, null, 0, 0, 0, 1, reflection.UpdatedAt),
+                BookCoverPath: coverPath)
+            { ExportLocation = UiText.Get("书籍级") });
+        }
+        foreach (var book in books)
         foreach (var file in book.Files)
         {
             foreach (var mark in await _shell.Modules.Reader.Data.GetBookmarksAsync(file.Id, token))
@@ -189,7 +335,8 @@ internal sealed partial class IOSNativeFrontend
                     string.IsNullOrWhiteSpace(note.Note) ? "highlight" : "note", note.DisplayQuote, note.Note,
                     chapter >= 0 ? location : $"{note.UpdatedAt.LocalDateTime:yyyy/MM/dd}", note.UpdatedAt,
                     new ReaderProgressRow(book.Id, file.Id, note.ChapterPath, null, chapter, 0, 0, 1, note.UpdatedAt)
-                    { ContentPosition = new ReaderContentPosition { TextOffset = note.StartOffset } })
+                    { ContentPosition = new ReaderContentPosition { TextOffset = note.StartOffset } },
+                    note.Color, note.UnderlineStyle)
                 { ExportLocation = location });
             }
         }
@@ -203,8 +350,14 @@ internal sealed partial class IOSNativeFrontend
         var entries = args.GetProperty("ids").EnumerateArray()
             .Select(id => _materials.GetValueOrDefault(id.GetString() ?? string.Empty)).OfType<NativeMaterial>().ToArray();
         var records = entries.Select(entry => new ReadingMaterialRecord(ReadingMaterialSource.Local, entry.BookTitle,
-            entry.Kind switch { "note" => UiText.Get("笔记"), "bookmark" => UiText.Get("书签"), _ => UiText.Get("划线") }, entry.ExportLocation,
-            entry.Quote, entry.Note, entry.UpdatedAt)).ToArray();
+            entry.Kind switch
+            {
+                "note" => UiText.Get("笔记"),
+                "bookmark" => UiText.Get("书签"),
+                "reflection" => UiText.Get("读后思考"),
+                _ => UiText.Get("划线")
+            },
+            entry.ExportLocation, entry.Quote, entry.Note, entry.UpdatedAt)).ToArray();
         var markdown = Flag(args, "markdown", true);
         await using var output = new MemoryStream();
         if (markdown) await ReadingMaterialsExport.WriteMarkdownAsync(output, records, token);
@@ -214,10 +367,124 @@ internal sealed partial class IOSNativeFrontend
             _shell.ShowToast(UiText.Get("已分享 {0} 条阅读资料", entries.Length));
     }
 
+    private async Task<object> DeleteMaterialAsync(JsonElement args, CancellationToken token)
+    {
+        if (!await ConfirmAsync(UiText.Get("删除阅读资料"),
+            UiText.Get("删除后无法恢复，确定删除这条阅读资料吗？"), UiText.Get("删除")))
+            return Data(("deleted", false));
+        token.ThrowIfCancellationRequested();
+        var key = Text(args, "id");
+        var kind = _materials.TryGetValue(key, out var cached)
+            ? cached.Kind
+            : OptionalText(args, "kind");
+        if (string.Equals(kind, "reflection", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("reflection:", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawBookId = key.StartsWith("reflection:", StringComparison.OrdinalIgnoreCase)
+                ? key["reflection:".Length..]
+                : key;
+            if (!Guid.TryParse(rawBookId, out var bookId))
+                throw new InvalidOperationException(UiText.Get("未知阅读资料类型。"));
+            await _shell.Modules.Reader.Reflections.DeleteAsync(bookId, token);
+            _materials.Remove(key);
+            return Data(("deleted", true));
+        }
+        if (!Guid.TryParse(key, out var id))
+            throw new InvalidOperationException(UiText.Get("未知阅读资料类型。"));
+        if (string.Equals(kind, "bookmark", StringComparison.OrdinalIgnoreCase))
+            await _shell.Modules.Reader.Data.DeleteBookmarkAsync(id, token);
+        else if (string.Equals(kind, "highlight", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "note", StringComparison.OrdinalIgnoreCase))
+            await _shell.Modules.Reader.Data.DeleteAnnotationAsync(id, token);
+        else
+            throw new InvalidOperationException(UiText.Get("未知阅读资料类型。"));
+        _materials.Remove(key);
+        return Data(("deleted", true));
+    }
+
+    private async Task<NativeBookReflection> GetBookReflectionAsync(JsonElement args, CancellationToken token)
+    {
+        var bookId = Id(args, "bookId");
+        var reflection = await _shell.Modules.Reader.Reflections.GetAsync(bookId, token);
+        return ToNativeReflection(bookId, reflection);
+    }
+
+    private async Task<NativeBookReflection> SaveBookReflectionAsync(JsonElement args, CancellationToken token)
+    {
+        var bookId = Id(args, "bookId");
+        var content = Text(args, "content");
+        var saved = await _shell.Modules.Reader.Reflections.SaveAsync(bookId, content, token);
+        _shell.ShowToast(string.IsNullOrWhiteSpace(saved.Content)
+            ? UiText.Get("读后思考已清空。")
+            : UiText.Get("读后思考已保存。"));
+        return ToNativeReflection(bookId, saved);
+    }
+
+    private async Task<object> DeleteBookReflectionAsync(JsonElement args, CancellationToken token)
+    {
+        var bookId = Id(args, "bookId");
+        if (!await ConfirmAsync(UiText.Get("删除读后思考"),
+            UiText.Get("删除后无法恢复，确定删除这篇读后思考吗？"), UiText.Get("删除")))
+            return Data(("deleted", false));
+        await _shell.Modules.Reader.Reflections.DeleteAsync(bookId, token);
+        _shell.ShowToast(UiText.Get("读后思考已清空。"));
+        return Data(("deleted", true));
+    }
+
+    private async Task<NativeReflectionCitation[]> GetReflectionCitationsAsync(JsonElement args, CancellationToken token)
+    {
+        var bookTitle = OptionalText(args, "bookTitle");
+        var citations = await _shell.Modules.Reader.Reflections.LoadCitationsAsync(bookTitle, token);
+        return citations
+            .Select(citation => new NativeReflectionCitation(
+                citation.Id,
+                citation.BookId,
+                citation.BookTitle,
+                citation.ChapterLabel,
+                citation.SelectedText,
+                citation.Note,
+                citation.UpdatedAt,
+                citation.DisplayText))
+            .ToArray();
+    }
+
+    private async Task<object> PickReflectionImageAsync(CancellationToken token)
+    {
+        var files = await _shell.Services.ImportSource.PickFilesAsync(token);
+        try
+        {
+            if (files.Count == 0) return Data(("dataUrl", null));
+            var bytes = await File.ReadAllBytesAsync(files[0], token);
+            using var input = new MemoryStream(bytes);
+            using var image = new Bitmap(input);
+            using var output = new MemoryStream();
+            image.Save(output, PngBitmapEncoderOptions.Default);
+            return Data(("dataUrl", "data:image/png;base64," + Convert.ToBase64String(output.ToArray())));
+        }
+        finally { _shell.Services.ImportSource.ReleaseFiles(files); }
+    }
+
+    private static NativeBookReflection ToNativeReflection(Guid bookId, ReaderBookReflection? reflection)
+    {
+        var content = reflection is null
+            ? string.Empty
+            : BookReflectionMarkdown.NormalizeMarkdown(reflection.Content);
+        var hasContent = !string.IsNullOrWhiteSpace(content);
+        return new NativeBookReflection(
+            bookId,
+            content,
+            hasContent ? BookReflectionMarkdown.BuildPreviewMarkdown(content) : string.Empty,
+            hasContent ? BookReflectionMarkdown.GetPlainPreviewText(content) : string.Empty,
+            reflection?.CreatedAt,
+            reflection?.UpdatedAt,
+            hasContent);
+    }
+
     private async Task BackupAsync(bool restore, CancellationToken token)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
+        await PauseReaderCacheMaintenanceAsync();
         try
         {
             await _shell.EnsureBackupEncryptionAsync(token);
@@ -246,6 +513,7 @@ internal sealed partial class IOSNativeFrontend
         {
             Publish(Data(("type", "dataBusy"), ("busy", false)));
             _shell.Services.ImportSource.ReleaseFiles(files);
+            await ResumeReaderCacheMaintenanceAsync();
             if (directory is not null)
             {
                 try { Directory.Delete(directory, recursive: true); }
@@ -255,23 +523,19 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
-    private async Task<TxtImportRules?> ChooseTxtRulesAsync(string path, CancellationToken token)
-    {
-        var id = ++_promptId;
-        var decision = new TaskCompletionSource<TxtImportRules?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _txtImports.Add(id, (path, decision));
-        Publish(Data(("type", "txtImport"), ("txtImport", Data(("id", id), ("name", Path.GetFileName(path))))));
-        try { return await decision.Task.WaitAsync(token); }
-        finally { _txtImports.Remove(id); }
-    }
-
     private async Task<object> DispatchTxtAsync(string command, JsonElement args, CancellationToken token)
     {
         var id = args.GetProperty("id").GetInt64();
         if (!_txtImports.TryGetValue(id, out var pending)) return Data();
         if (command == "txt.cancel") { pending.Decision.TrySetResult(null); return Data(); }
         var rules = Read(args.GetProperty("rules"), TxtImportRules.Default, IOSNativeJsonContext.Default.TxtImportRules);
-        if (command == "txt.complete") { pending.Decision.TrySetResult(rules); return Data(); }
+        if (command == "txt.complete")
+        {
+            // Revalidate the submitted snapshot, not a possibly superseded native preview.
+            await TxtToEpubService.PreviewAsync(pending.Path, rules, 0, 1, token);
+            pending.Decision.TrySetResult(rules);
+            return Data();
+        }
         var preview = await TxtToEpubService.PreviewAsync(pending.Path, rules, Number(args, "page"), 20, token);
         return Data(("chapterCount", preview.ChapterCount), ("detectedEncoding", preview.DetectedEncoding.ToString()),
             ("chapters", preview.Chapters.ToArray()), ("hasPreviousPage", preview.HasPreviousPage), ("hasNextPage", preview.HasNextPage));

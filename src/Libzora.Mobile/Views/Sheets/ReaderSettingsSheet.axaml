@@ -22,8 +22,8 @@
         <Grid ColumnDefinitions="*,*,*,*">
           <Button Grid.Column="0" Name="AnimationNone" Classes="seg" Content="无" Click="OnAnimationClick" />
           <Button Grid.Column="1" Name="AnimationFade" Classes="seg" Content="淡入" Click="OnAnimationClick" />
-          <Button Grid.Column="2" Name="AnimationSlide" Classes="seg" Content="滑动" Click="OnAnimationClick" />
-          <Button Grid.Column="3" Name="AnimationWave" Classes="seg" Content="墨水" Click="OnAnimationClick" />
+          <Button Grid.Column="2" Name="AnimationPush" Classes="seg" Content="平移" Click="OnAnimationClick" />
+          <Button Grid.Column="3" Name="AnimationCurl" Classes="seg" Content="仿真" Click="OnAnimationClick" />
         </Grid>
       </Border>
     </c:NativeSegmentGroup>
@@ -31,10 +31,11 @@
     <TextBlock Classes="label" Text="底部进度" Margin="0,14,0,0" />
     <c:NativeSegmentGroup>
       <Border Classes="segments">
-        <Grid ColumnDefinitions="*,*,*">
+        <Grid ColumnDefinitions="*,*,*,*">
           <Button Grid.Column="0" Name="ProgressPages" Classes="seg" Content="页码" Click="OnProgressClick" />
           <Button Grid.Column="1" Name="ProgressChapters" Classes="seg" Content="章节" Click="OnProgressClick" />
           <Button Grid.Column="2" Name="ProgressBookTime" Classes="seg" Content="剩余时间" Click="OnProgressClick" />
+          <Button Grid.Column="3" Name="ProgressOff" Classes="seg" Content="关" Click="OnProgressClick" />
         </Grid>
       </Border>
     </c:NativeSegmentGroup>
@@ -102,6 +103,16 @@
           <Grid ColumnDefinitions="*,*">
             <Button Grid.Column="0" Name="IndentOff" Classes="seg" Content="关" Click="OnIndentClick" />
             <Button Grid.Column="1" Name="IndentOn" Classes="seg" Content="开" Click="OnIndentClick" />
+          </Grid>
+        </Border>
+      </c:NativeSegmentGroup>
+
+      <TextBlock Classes="label" Text="英文断词" Margin="0,14,0,0" />
+      <c:NativeSegmentGroup>
+        <Border Classes="segments">
+          <Grid ColumnDefinitions="*,*">
+            <Button Grid.Column="0" Name="HyphenationOff" Classes="seg" Content="关" Click="OnHyphenationClick" />
+            <Button Grid.Column="1" Name="HyphenationOn" Classes="seg" Content="开" Click="OnHyphenationClick" />
           </Grid>
         </Border>
       </c:NativeSegmentGroup>

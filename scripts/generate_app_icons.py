@@ -32,11 +32,22 @@ CANVAS = 1024
 SUPERSAMPLE = 4
 Point = tuple[float, float]
 
-# Desktop rounded-square plate geometry inside the 1024x1024 canvas.
+# Desktop & macOS rounded-square plate geometry inside the 1024x1024 canvas.
+# macOS follows Apple's App Icon Grid (824x824 squircle centered in 1024, r=185);
+# desktop/web flat icons fill the 948x948 canvas plate while keeping the same 22.5% corner ratio.
 PLATE_ORIGIN = 38.0
 PLATE_SIZE = 948.0
-PLATE_RADIUS = 220.0
+PLATE_RADIUS = 213.0
 PLATE_SCALE = PLATE_SIZE / CANVAS
+
+MACOS_PLATE_ORIGIN = 100.0
+MACOS_PLATE_SIZE = 824.0
+MACOS_PLATE_RADIUS = 185.0
+MACOS_PLATE_SCALE = MACOS_PLATE_SIZE / CANVAS
+
+# Apple HIG safe-area framing inside the full-bleed 1024 canvas (~75.7% mark inside 80% safe zone).
+MARK_SCALE = 1.25
+MARK_OFFSET: Point = (-16.0, 10.0)
 
 # Flat minimalist palette calibrated to the reference icon.
 INK = (13, 13, 13)
@@ -162,14 +173,21 @@ def line_intersect(p1: Point, p2: Point, q1: Point, q2: Point) -> Point:
     return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
 
 
+def transform_point(point: Point, scale: float = 1.0, offset: Point = (0.0, 0.0)) -> Point:
+    """Scale and translate a 1024-canvas point around the canvas center."""
+    half_canvas = CANVAS / 2.0
+    return (
+        half_canvas + offset[0] + (point[0] - half_canvas) * scale,
+        half_canvas + offset[1] + (point[1] - half_canvas) * scale,
+    )
+
+
 def build_contours(scale: float = 1.0, offset: Point = (0.0, 0.0)) -> tuple[Contour, Contour, Contour]:
     """Return the three genus-2 contours: (outer_cw, back_hole_ccw, front_hole_ccw)."""
-    half_canvas = CANVAS / 2.0
-    ox, oy = offset
     half_stroke = HALF_STROKE * scale
 
     def pt(x: float, y: float) -> Point:
-        return (half_canvas + ox + (x - half_canvas) * scale, half_canvas + oy + (y - half_canvas) * scale)
+        return transform_point((x, y), scale, offset)
 
     v_btl = pt(BACK_LEFT_X, BACK_TL_Y)
     v_btr = pt(BACK_RIGHT_X, BACK_TR_Y)
@@ -275,7 +293,8 @@ def contour_to_polygon(contour: Contour, pixel_scale: float = 1.0, steps_per_arc
 
 def mark_svg_document() -> str:
     """Return the canonical 1024x1024 Icon Composer SVG source for the mark."""
-    path_d = " ".join(contour_to_svg_d(contour) for contour in build_contours(scale=1.0))
+    contours = build_contours(scale=MARK_SCALE, offset=MARK_OFFSET)
+    path_d = " ".join(contour_to_svg_d(contour) for contour in contours)
     return "\n".join((
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {CANVAS} {CANVAS}" width="{CANVAS}" height="{CANVAS}">',
@@ -285,9 +304,9 @@ def mark_svg_document() -> str:
     ))
 
 
-def rasterize_mark(scale: float, size: int) -> Image.Image:
+def rasterize_mark(scale: float, size: int, offset: Point = (0.0, 0.0)) -> Image.Image:
     """Rasterize the genus-2 mark contours cleanly into an L-mode alpha mask at `size`."""
-    outer, back_hole, front_hole = build_contours(scale=scale)
+    outer, back_hole, front_hole = build_contours(scale=scale, offset=offset)
     mask = Image.new("L", (size, size), 0)
     draw = ImageDraw.Draw(mask)
     pixel_scale = size / CANVAS
@@ -305,21 +324,18 @@ def mask_to_colored_rgba(mask: Image.Image, rgb: tuple[int, int, int]) -> Image.
     return image
 
 
-@lru_cache(maxsize=1)
-def masters() -> dict[str, Image.Image]:
-    """Rasterize shared 4x masters once; resize/pad these for each platform."""
-    size = CANVAS * SUPERSAMPLE
-
+def _render_plated_master(origin: float, plate_size: float, plate_radius: float, size: int) -> Image.Image:
+    """Render a flat white rounded-square plate with the mark scaled into its interior."""
     plate_mask = Image.new("L", (size, size), 0)
     plate_bounds = (
-        round(PLATE_ORIGIN * SUPERSAMPLE),
-        round(PLATE_ORIGIN * SUPERSAMPLE),
-        round((PLATE_ORIGIN + PLATE_SIZE) * SUPERSAMPLE),
-        round((PLATE_ORIGIN + PLATE_SIZE) * SUPERSAMPLE),
+        round(origin * SUPERSAMPLE),
+        round(origin * SUPERSAMPLE),
+        round((origin + plate_size) * SUPERSAMPLE),
+        round((origin + plate_size) * SUPERSAMPLE),
     )
     ImageDraw.Draw(plate_mask).rounded_rectangle(
         plate_bounds,
-        radius=round(PLATE_RADIUS * SUPERSAMPLE),
+        radius=round(plate_radius * SUPERSAMPLE),
         fill=255,
     )
     plate = Image.new("RGBA", (size, size), (*PLATE_RGB, 255))
@@ -330,21 +346,32 @@ def masters() -> dict[str, Image.Image]:
     rim = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     ImageDraw.Draw(rim).rounded_rectangle(
         plate_bounds,
-        radius=round(PLATE_RADIUS * SUPERSAMPLE),
+        radius=round(plate_radius * SUPERSAMPLE),
         outline=(0, 0, 0, 14),
         width=round(1.5 * SUPERSAMPLE),
     )
     rim.putalpha(ImageChops.multiply(rim.getchannel("A"), plate_mask))
     plate = Image.alpha_composite(plate, rim)
 
-    desktop_mask = rasterize_mark(PLATE_SCALE, size)
-    desktop_ink = mask_to_colored_rgba(desktop_mask, INK)
-    flat = Image.alpha_composite(plate, desktop_ink)
+    plate_scale = plate_size / CANVAS
+    mark_mask = rasterize_mark(
+        plate_scale * MARK_SCALE,
+        size,
+        offset=(MARK_OFFSET[0] * plate_scale, MARK_OFFSET[1] * plate_scale),
+    )
+    return Image.alpha_composite(plate, mask_to_colored_rgba(mark_mask, INK))
 
-    fullbleed_mask = rasterize_mark(1.0, size)
+
+@lru_cache(maxsize=1)
+def masters() -> dict[str, Image.Image]:
+    """Rasterize shared 4x masters once; resize/pad these for each platform."""
+    size = CANVAS * SUPERSAMPLE
+    flat = _render_plated_master(PLATE_ORIGIN, PLATE_SIZE, PLATE_RADIUS, size)
+    macos = _render_plated_master(MACOS_PLATE_ORIGIN, MACOS_PLATE_SIZE, MACOS_PLATE_RADIUS, size)
+    fullbleed_mask = rasterize_mark(MARK_SCALE, size, offset=MARK_OFFSET)
     mark = mask_to_colored_rgba(fullbleed_mask, INK)
     stencil = mask_to_colored_rgba(fullbleed_mask, (0, 0, 0))
-    return {"flat": flat, "mark": mark, "stencil": stencil}
+    return {"flat": flat, "macos": macos, "mark": mark, "stencil": stencil}
 
 
 @dataclass(frozen=True)
@@ -364,11 +391,11 @@ COMPOSER_ASSETS = "scripts/macos/Libzora.icon/Assets"
 MARK_SVG = f"{COMPOSER_ASSETS}/Mark.svg"
 TEMPLATES = (
     IconTemplate(DESKTOP_ICON, 256),
-    IconTemplate("src/Libzora.App/Assets/Icons/libzora-dock.png", 1024, scale=0.865),
+    IconTemplate("src/Libzora.App/Assets/Icons/libzora-dock.png", 1024, "macos"),
     IconTemplate("src/Libzora.App/Assets/Icons/tray.png", 128, "stencil"),
     IconTemplate("src/Libzora.Mobile.iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png", 1024, "mark", opaque=True),
     IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon.png", 256),
-    IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon_foreground.png", 256, "mark", 0.80),
+    IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon_foreground.png", 256, "mark", 0.64),
     IconTemplate(WEBSITE_ICON, 256),
     IconTemplate(TOUCH_ICON, 180, "mark", opaque=True),
 )

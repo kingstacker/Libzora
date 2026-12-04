@@ -19,24 +19,31 @@ API = runpy.run_path(str(Path(__file__).with_name("generate_app_icons.py")))
 ROOT = API["ROOT"]
 CANVAS = API["CANVAS"]
 IOS = next(t for t in API["TEMPLATES"] if t.path.endswith("AppIcon.png"))
+DOCK = next(t for t in API["TEMPLATES"] if t.path.endswith("libzora-dock.png"))
 TOUCH = next(t for t in API["TEMPLATES"] if t.path == API["TOUCH_ICON"])
 TRAY = next(t for t in API["TEMPLATES"] if t.kind == "stencil")
 ANDROID_FG = next(t for t in API["TEMPLATES"] if t.path.endswith("app_icon_foreground.png"))
 
-STROKE_SAMPLES = (
+
+def _to_mark_coords(point):
+    return API["transform_point"](point, API["MARK_SCALE"], API["MARK_OFFSET"])
+
+
+STROKE_SAMPLES = tuple(_to_mark_coords(pt) for pt in (
     (244.5, 550.0),  # back-page left vertical stroke
     (517.7, 280.0),  # back-page right vertical stroke
     (380.0, 620.0),  # shared center spine stroke
     (667.8, 520.0),  # front-page right vertical stroke
     (580.0, 792.0),  # shared horizontal bottom stroke
     (760.0, 635.2),  # L-foot top horizontal stroke
-)
-WINDOW_AND_MARGIN_SAMPLES = (
+))
+WINDOW_AND_MARGIN_SAMPLES = tuple(_to_mark_coords(pt) for pt in (
     (312.0, 550.0),  # back-page interior window
     (520.0, 620.0),  # front-page interior window
     (760.0, 710.0),  # inside L-foot toe
-    (100.0, 100.0),  # top-left outer whitespace
-    (924.0, 924.0),  # bottom-right outer whitespace
+)) + (
+    (40.0, 40.0),    # top-left outer whitespace
+    (984.0, 984.0),  # bottom-right outer whitespace
 )
 
 
@@ -100,16 +107,54 @@ class AppIconGenerationTests(unittest.TestCase):
         self.assertIsNotNone(box)
         width_ratio = (box[2] - box[0]) / mark.width
         height_ratio = (box[3] - box[1]) / mark.height
-        self.assertGreater(width_ratio, 0.55)
-        self.assertLess(width_ratio, 0.66)
-        self.assertGreater(height_ratio, 0.55)
-        self.assertLess(height_ratio, 0.66)
+        self.assertGreaterEqual(width_ratio, 0.72)
+        self.assertLessEqual(width_ratio, 0.80)
+        self.assertGreaterEqual(height_ratio, 0.72)
+        self.assertLessEqual(height_ratio, 0.80)
+        margins = (
+            box[0] / mark.width,
+            (mark.width - box[2]) / mark.width,
+            box[1] / mark.height,
+            (mark.height - box[3]) / mark.height,
+        )
+        for margin in margins:
+            self.assertGreaterEqual(margin, 0.10)
 
         ios = API["render_icon"](IOS)
         for point in STROKE_SAMPLES:
             self.assertEqual(pixel_at(ios, point), API["INK"])
         for point in WINDOW_AND_MARGIN_SAMPLES:
             self.assertEqual(pixel_at(ios, point), API["PLATE_RGB"])
+
+    def test_macos_dock_icon_follows_apple_824_grid(self):
+        dock = API["render_icon"](DOCK)
+        self.assertEqual((dock.size, dock.mode), ((1024, 1024), "RGBA"))
+        plate_box = dock.getchannel("A").point(lambda v: 255 if v >= 128 else 0).getbbox()
+        self.assertEqual(plate_box, (100, 100, 924, 924))
+        plate_w = plate_box[2] - plate_box[0]
+        plate_h = plate_box[3] - plate_box[1]
+        for point in ((100, 100), (924, 100), (924, 924), (100, 924)):
+            self.assertEqual(dock.getpixel(point)[3], 0)
+        self.assertEqual(dock.getpixel((512, 112)), (*API["PLATE_RGB"], 255))
+
+        ink_coords = [
+            (x, y)
+            for y in range(dock.height)
+            for x in range(dock.width)
+            if dock.getpixel((x, y))[3] > 200 and max(dock.getpixel((x, y))[:3]) < 128
+        ]
+        ix0 = min(x for x, _ in ink_coords)
+        ix1 = max(x for x, _ in ink_coords) + 1
+        iy0 = min(y for _, y in ink_coords)
+        iy1 = max(y for _, y in ink_coords) + 1
+        tile_margins = (
+            (ix0 - plate_box[0]) / plate_w,
+            (plate_box[2] - ix1) / plate_w,
+            (iy0 - plate_box[1]) / plate_h,
+            (plate_box[3] - iy1) / plate_h,
+        )
+        for margin in tile_margins:
+            self.assertGreaterEqual(margin, 0.10)
 
     def test_mark_svg_is_valid_three_contour_evenodd_vector(self):
         svg_text = (ROOT / API["MARK_SVG"]).read_text(encoding="utf-8")

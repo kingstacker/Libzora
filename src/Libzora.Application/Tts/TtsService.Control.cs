@@ -14,13 +14,15 @@ public sealed partial class TtsService : IDisposable
         ArgumentNullException.ThrowIfNull(settings);
         var normalized = TtsSettings.Normalize(settings);
         var restartActiveSegment = false;
+        var optionsChanged = false;
         lock (_gate)
         {
             if (_disposed) return;
             var previousOptions = BuildOptions(_settings);
             var nextOptions = BuildOptions(normalized);
             _settings = normalized;
-            if (!Equals(previousOptions, nextOptions)
+            optionsChanged = !Equals(previousOptions, nextOptions);
+            if (optionsChanged
                 && _loopTask is { IsCompleted: false }
                 && _currentSegments is { Count: > 0 }
                 && _currentSegmentIndex >= 0)
@@ -40,6 +42,8 @@ public sealed partial class TtsService : IDisposable
             }
         }
 
+        if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
+            _queue?.CancelPrefetch();
         if (restartActiveSegment)
         {
             CancelPendingNavigation();
@@ -69,7 +73,11 @@ public sealed partial class TtsService : IDisposable
             segmentIndex = _segmentIndex;
             segmentCount = _segmentCount;
         }
-        if (paused) CancelPendingNavigation();
+        if (paused)
+        {
+            CancelPendingNavigation();
+            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+        }
         SetState(nextState, null, segmentIndex, segmentCount);
     }
 
@@ -82,6 +90,7 @@ public sealed partial class TtsService : IDisposable
         if (state == TtsPlaybackState.Playing)
         {
             _player.Pause();
+            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
             CancelPendingNavigation();
             SetState(
                 TtsPlaybackState.Paused,
@@ -149,8 +158,9 @@ public sealed partial class TtsService : IDisposable
         }
 
         CancelPendingNavigation();
-        // Stop only the audio. The session token stays alive so the loop can
-        // continue with the requested segment and prefetching is preserved.
+        // The session stays alive while speculative Fish Audio requests are
+        // discarded; the requested segment will start its own look-ahead.
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
         _player.Stop();
         return Task.CompletedTask;
     }
@@ -236,6 +246,7 @@ public sealed partial class TtsService : IDisposable
     {
         Interlocked.Increment(ref _navigationVersion);
         CancelPendingNavigation();
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
     }
 
     private void CancelPendingNavigation()

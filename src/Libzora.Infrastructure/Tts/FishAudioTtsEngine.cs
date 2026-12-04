@@ -22,6 +22,9 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     private readonly bool _ownsClient;
     private readonly TimeSpan _timeout;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    // Covers both playback and preview, including retries. Keep below paid-tier
+    // limits and let the existing backoff handle stricter free-tier limits.
+    private readonly SemaphoreSlim _requestSlots = new(2, 2);
     private bool _disposed;
 
     public FishAudioTtsEngine(Func<string?> key, HttpClient? client = null,
@@ -58,10 +61,13 @@ public sealed class FishAudioTtsEngine : ITtsEngine
         var normalized = TtsOptions.Normalize(options);
         if (normalized.AudioFormat != "mp3") return TtsResult.Failure("Fish Audio 仅支持 MP3 格式。");
         string? path = null;
+        var acquired = false;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_timeout);
+            await _requestSlots.WaitAsync(timeout.Token).ConfigureAwait(false);
+            acquired = true;
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.fish.audio/v1/tts");
@@ -100,6 +106,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine
         catch (OperationCanceledException) { if (path is not null) File.Delete(path); return TtsResult.Failure("Fish Audio 请求超时，请稍后再试。"); }
         catch (HttpRequestException) { return TtsResult.Failure("无法连接 Fish Audio，请检查网络后重试。"); }
         catch (IOException) { if (path is not null) File.Delete(path); return TtsResult.Failure("保存 Fish Audio 临时音频失败。"); }
+        finally { if (acquired) _requestSlots.Release(); }
     }
 
     public void Dispose() { _disposed = true; if (_ownsClient) _client.Dispose(); }

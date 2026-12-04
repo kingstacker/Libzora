@@ -6493,7 +6493,12 @@
                                        FontSize="11"
                                        Foreground="{DynamicResource ReaderMutedBrush}"
                                        TextWrapping="Wrap" />
-                            <StackPanel Spacing="4">
+                            <TextBlock x:Name="ReaderTtsStatusText"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource ReaderMutedBrush}"
+                                       TextWrapping="Wrap" />
+                            <StackPanel Spacing="10" Margin="0,6,0,0">
+                            <StackPanel Spacing="6">
                                 <TextBlock x:Name="ReaderTtsProviderLabelText"
                                            Text="语音引擎"
                                            FontSize="11" />
@@ -6512,23 +6517,21 @@
                                            Foreground="{DynamicResource ReaderMutedBrush}"
                                            TextWrapping="Wrap" />
                             </StackPanel>
+                            </StackPanel>
 
-                            <StackPanel x:Name="ReaderTtsVoicePanel" Spacing="4">
+                            <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,16,0,0" Margin="0,6,0,0">
+                            <StackPanel x:Name="ReaderTtsVoicePanel" Spacing="8">
                                 <TextBlock x:Name="ReaderTtsVoiceLabelText"
                                            Text="声音"
                                            FontSize="11" />
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <ComboBox x:Name="ReaderTtsVoiceBox"
                                               Classes="readerTtsVoice"
                                               PlaceholderText="选择语音"
                                               SelectionChanged="ReaderTtsVoiceBox_SelectionChanged" />
-                                    <Button x:Name="ReaderTtsPreviewButton"
-                                            Grid.Column="1"
-                                            Classes="quiet"
-                                            Content="试听"
-                                            Click="ReaderTtsPreviewButton_Click" />
                                     <Button x:Name="ReaderTtsRefreshVoicesButton"
-                                            Grid.Column="2"
+                                            Grid.Column="1"
                                             Classes="quiet"
                                             Content="刷新语音"
                                             Click="ReaderTtsRefreshVoicesButton_Click" />
@@ -6553,12 +6556,25 @@
                                           FontSize="11"
                                           IsVisible="False"
                                           Click="ReaderTtsShowAllVoicesCheck_Click" />
-                                <TextBlock x:Name="ReaderTtsPreviewSampleText"
-                                           Text="试听内容：你好，这是声音试听。"
-                                           FontSize="11"
-                                           Foreground="{DynamicResource ReaderMutedBrush}"
-                                           TextWrapping="Wrap" />
+                                <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                        BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,4,0,0">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="5" VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource Ui.Auto.7F0A0FDA741C6220}" FontSize="11" />
+                                            <TextBlock x:Name="ReaderTtsPreviewSampleText"
+                                                       Text="试听内容：你好，这是声音试听。"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource ReaderMutedBrush}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button x:Name="ReaderTtsPreviewButton"
+                                                Grid.Column="1" Classes="quiet" Content="试听"
+                                                VerticalAlignment="Center"
+                                                Click="ReaderTtsPreviewButton_Click" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
+                            </Border>
 
                             <StackPanel x:Name="ReaderTtsModelPanel" Spacing="4">
                                 <TextBlock x:Name="ReaderTtsModelLabelText"
@@ -6600,6 +6616,9 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
 
+                            <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,16,0,0" Margin="0,6,0,0">
+                            <StackPanel Spacing="10">
                             <StackPanel Spacing="4">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock x:Name="ReaderTtsSpeedLabelText"
@@ -6654,15 +6673,13 @@
                                         Value="0"
                                         ValueChanged="ReaderTtsPitchSlider_ValueChanged" />
                             </StackPanel>
+                            </StackPanel>
+                            </Border>
                             <CheckBox x:Name="ReaderTtsAutoAdvanceCheck"
                                       Classes="readerTtsCheck"
                                       Content="自动朗读下一章"
                                       IsChecked="True"
                                       FontSize="12" />
-                            <TextBlock x:Name="ReaderTtsStatusText"
-                                       FontSize="10"
-                                       Foreground="{DynamicResource ReaderMutedBrush}"
-                                       TextWrapping="Wrap" />
                             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
                                   ColumnSpacing="8"
                                   HorizontalAlignment="Center">

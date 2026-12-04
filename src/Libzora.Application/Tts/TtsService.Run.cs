@@ -96,9 +96,16 @@ public sealed partial class TtsService : IDisposable
                     var livePlayer = _player as ITtsLiveSpeechPlayer;
                     if (livePlayer is null)
                     {
-                        var audioTask = _queue!.GetOrCreateAsync(
+                        using var generationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        lock (_gate)
+                        {
+                            if (_disposed || generation != _generation) return;
+                            if (_requestedSegmentIndex >= 0) generationCancellation.Cancel();
+                            else _playbackCancellation = generationCancellation;
+                        }
+                        var audioTask = _queue!.GetOrCreateForPlaybackAsync(
                             item,
-                            cancellationToken);
+                            generationCancellation.Token);
                         _queue.Prefetch(
                             segments
                                 .Skip(index + 1)
@@ -117,6 +124,7 @@ public sealed partial class TtsService : IDisposable
                         if (!nextChapterPrefetchStarted
                             && selection is null
                             && settings.PrefetchCount > 0
+                            && _engine?.Id != FishAudioTtsEngine.ProviderId
                             && _prefetchDocumentAccessor is not null)
                         {
                             nextChapterPrefetchStarted = true;
@@ -126,7 +134,21 @@ public sealed partial class TtsService : IDisposable
                                 cancellationToken);
                         }
 
-                        result = await audioTask.ConfigureAwait(false);
+                        try
+                        {
+                            result = await audioTask.ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                            && TryTakeRequestedSegment(generation, out var target))
+                        {
+                            index = target - 1;
+                            continue;
+                        }
+                        finally
+                        {
+                            lock (_gate)
+                                if (ReferenceEquals(_playbackCancellation, generationCancellation)) _playbackCancellation = null;
+                        }
                         if (!IsGenerationCurrent(generation)) return;
                         if (!result.IsSuccess || string.IsNullOrWhiteSpace(result.AudioPath))
                         {
@@ -209,6 +231,7 @@ public sealed partial class TtsService : IDisposable
 
                 if (documentChanged)
                 {
+                    if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
                     if (selection is not null) break;
                     continue;
                 }

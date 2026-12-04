@@ -27,6 +27,7 @@ public partial class MainWindow
         {
             return;
         }
+        var voiceChanged = !string.Equals(_readerTtsSettings.Voice, voiceId, StringComparison.OrdinalIgnoreCase);
         _readerTtsSettings.Voice = voiceId;
         _readerTtsSettings.VoiceCulture = _readerTtsLastVoices
             .FirstOrDefault(voice => string.Equals(
@@ -39,6 +40,8 @@ public partial class MainWindow
             TtsService.GetPreviewText(
                 _readerTtsSettings.Voice,
                 _readerTtsSettings.VoiceCulture));
+        if (voiceChanged && _desktopTtsEngine?.FishSelected == true && IsReaderTtsActiveState(_readerTts.State))
+            _readerTts.UpdateSettings(_readerTtsSettings.Clone());
     }
 
     private async void ReaderTtsPreviewButton_Click(
@@ -287,7 +290,7 @@ public partial class MainWindow
             if (!_fishSettingsLoaded) await InitializeReaderTtsAsync(cancellation.Token);
             if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
             var settings = _readerTtsSettings.Clone();
-            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 0;
+            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 1;
             if (_readerTts.EngineId != LocalSystemTtsEngine.ProviderId && _readerTts.EngineId != FishAudioTtsEngine.ProviderId)
                 settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);
             _readerTtsNotice = null;
@@ -353,7 +356,7 @@ public partial class MainWindow
             _readerTtsFloatingRequested = true;
             ShowReaderTtsFloatingPanelTemporarily();
             var settings = _readerTtsSettings.Clone();
-            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 0;
+            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 1;
             await _readerTts.StartAsync(settings, ReaderToken);
             LogTtsDebug("start.done", "StartAsync returned");
             UpdateReaderTtsUi();

@@ -6,9 +6,11 @@ Instructions for human contributors and AI coding agents (Claude Code, Codex, Cu
 
 - Read [`docs/code-map.md`](docs/code-map.md) to locate the files relevant to your task and consult its task-specific invariants and cross-platform validation guidance.
 - Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the branch model and PR expectations:
-  - **`dev`** is the integration branch. All PRs target `dev`.
-  - **Always start feature or bug-fix work on a new branch created from `dev`** (for example, `git checkout -b feat/<topic> dev` or `fix/<topic>`) — never develop or edit directly on `dev` or `master`.
-  - **`master`** is the protected release branch (triggers `.github/workflows/release.yml`). Never push or PR directly to `master`.
+  - **`dev`** is the integration and default branch. Development PRs target `dev`.
+  - Personal, low-risk changes (such as copy, comments, small styling changes, or a single small bug fix) may be committed and pushed directly to `dev`.
+  - Features, larger changes or refactors, any changes to CI workflows, dependencies (`*.csproj`, `Directory.Build.*`, `nuget.config`, or lockfiles), signing, or releases, and all agent- or bot-generated changes must start on a branch created from `dev` and be merged into `dev` through a PR.
+  - Batch related small requests on one branch and in one PR instead of opening a separate PR for each request.
+  - **`master`** is the protected release branch (triggers `.github/workflows/release.yml`). Only merge `dev` into `master` when preparing a release.
 
 ## 2. Architecture & layer rules
 

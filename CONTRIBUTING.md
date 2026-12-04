@@ -7,13 +7,13 @@ model, review flow, and expectations for pull requests.
 
 | Branch | Purpose |
 | --- | --- |
-| `dev` | Integration branch. **All pull requests target `dev`.** Day-to-day work lands here first. |
-| `master` | Release branch. Only the maintainer merges `dev` into it when preparing a release. |
+| `dev` | Integration and default branch. **Development pull requests target `dev`.** Day-to-day work lands here first. |
+| `master` | Protected release branch. Only the maintainer merges `dev` into it when preparing a release. |
 
 `dev` is the repository's default branch, so clones, forks, and new pull
-requests point at it automatically. If you opened a pull request against
-`master` by mistake, **switch its base branch to `dev`** before requesting
-review.
+requests point at it automatically. If you opened a development pull request
+against `master` by mistake, **switch its base branch to `dev`** before
+requesting review.
 
 Releases are produced from `master` by `.github/workflows/release.yml` (on a
 push to `master` or a `v*` tag). Changes merged directly into `master` skip
@@ -21,7 +21,19 @@ integration testing and can trigger a release, so `master` is protected.
 
 ## Workflow
 
-1. Fork the repository and create a topic branch from `dev`:
+Personal, low-risk changes such as copy, comments, small styling changes, or a
+single small bug fix may be committed and pushed directly to `dev` by someone
+with push access.
+
+Features, larger changes or refactors, any changes to CI workflows, dependencies
+(`*.csproj`, `Directory.Build.*`, `nuget.config`, or lockfiles), signing, or
+releases, and all agent- or bot-generated changes must use a branch created from
+`dev` and a pull request into `dev`. Batch related small requests on one branch
+and in one pull request instead of opening a separate pull request for each.
+
+For changes that use a pull request:
+
+1. Fork the repository if needed and create a topic branch from `dev`:
 
    ```bash
    git fetch origin
@@ -29,7 +41,8 @@ integration testing and can trigger a release, so `master` is protected.
    ```
 
 2. Make a focused change. Add or update tests when behavior changes.
-3. Build the app and run the relevant tests locally (see below).
+3. Build the relevant app and run the relevant tests locally (see below).
+   Documentation-only changes do not require an application build.
 4. Open a pull request with **`dev` as the base branch**. Fill in the template,
    including what changed and how you verified it.
 5. A maintainer reviews the change. If adaptation is needed, the maintainer may
@@ -95,13 +108,16 @@ repository's license.
 
 ## 简体中文约定
 
-- **所有功能修改与缺陷修复都必须从 `dev` 拉取新分支启动**（例如 `git checkout -b feat/<topic> dev`），不要直接在 `dev` 或 `master` 分支上开发修改。
-- **所有 PR 的目标分支是 `dev`**（仓库默认分支，GitHub 会自动选中）。如果误开到了
-  `master`，提交审查前把 base 改为 `dev`。
-- `master` 是发布分支，只由维护者在发版时从 `dev` 合并；直接向 `master` 推送会
+- `dev` 是集成分支和默认分支。有推送权限的人可以将个人低风险小改动（例如文案、注释、
+  小样式调整或单个小缺陷修复）直接提交并推送到 `dev`。
+- 功能开发、较大改动或重构、涉及 CI 工作流、依赖（`*.csproj`、`Directory.Build.*`、
+  `nuget.config`、lockfile）、签名或发布的任何改动，以及所有 agent/bot 产生的改动，
+  都必须从 `dev` 拉取分支并通过 PR 合入 `dev`。相关的小需求应放在同一分支和 PR 中，
+  不必为每个需求单独开 PR。
+- **开发 PR 的目标分支是 `dev`**。如果误开到了 `master`，提交审查前把 base 改为 `dev`。
+- `master` 是受保护的发布分支，只由维护者在发版时从 `dev` 合并；直接向 `master` 推送会
   触发发布工作流。
-- PR 请保持改动聚焦，行为变化要补测试；本地跑通 `dotnet build` 和相关
-  `dotnet test` 后再提交。
+- PR 请保持改动聚焦，行为变化要补测试；本地运行相关构建和测试。纯文档改动无需构建应用。
 - 需要适配时，维护者会直接向你的 PR 分支补提交（请保持 **Allow edits by
   maintainers** 开启），然后通过 GitHub 合并，保留作者署名和 PR 关联。
 - 提交信息使用英文、Conventional Commits 风格，例如

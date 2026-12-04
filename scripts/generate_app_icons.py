@@ -33,7 +33,7 @@ SUPERSAMPLE = 4
 Point = tuple[float, float]
 
 # Desktop & macOS rounded-square plate geometry inside the 1024x1024 canvas.
-# macOS follows Apple's App Icon Grid (824x824 squircle centered in 1024, r=185);
+# macOS uses an 824x824 rounded-square plate centered in 1024 (100px margin, r=185);
 # desktop/web flat icons fill the 948x948 canvas plate while keeping the same 22.5% corner ratio.
 PLATE_ORIGIN = 38.0
 PLATE_SIZE = 948.0
@@ -45,8 +45,8 @@ MACOS_PLATE_SIZE = 824.0
 MACOS_PLATE_RADIUS = 185.0
 MACOS_PLATE_SCALE = MACOS_PLATE_SIZE / CANVAS
 
-# Apple HIG safe-area framing inside the full-bleed 1024 canvas (~75.7% mark inside 80% safe zone).
-MARK_SCALE = 1.25
+# Balanced optical framing inside the 1024x1024 canvas (~60.5% ink bbox; L 20.7% / R 18.8% / T 19.5% / B 20.1% margins).
+MARK_SCALE = 1.0
 MARK_OFFSET: Point = (-16.0, 10.0)
 
 # Flat minimalist palette calibrated to the reference icon.

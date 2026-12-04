@@ -196,6 +196,7 @@ pymobiledevice3 springboard state get --userspace \
 `CFBundleIconName` 应为 `Libzora`，`Assets.car` 应包含 `IconImageStack`、`IconGroup`
 及 `Mark` 图层；只检查 PNG 存在不能证明 iOS 26 的液态玻璃图标已经接入。
 `icon.json` 通过 `fill-specializations` 为 `Mark.svg` 配置浅色、深色与着色外观。
+1024×1024 画布内线稿采用 `MARK_SCALE=1.0`、`MARK_OFFSET=(-16, 10)`，iOS 实测墨迹包围盒约占 60.5%×60.4%（边距约左 20.7% / 右 18.8% / 上 19.5% / 下 20.1%），圆角遮罩下 0 像素裁切；macOS 静态图标保留居中的 824×824 圆角板（四周 100 px 边距、r=185），板内图形比例与 iOS 一致。
 
 可直接获取真机实际渲染的图标，检查各外观渲染效果，而不只验证包内资源：
 

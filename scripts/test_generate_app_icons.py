@@ -107,10 +107,10 @@ class AppIconGenerationTests(unittest.TestCase):
         self.assertIsNotNone(box)
         width_ratio = (box[2] - box[0]) / mark.width
         height_ratio = (box[3] - box[1]) / mark.height
-        self.assertGreaterEqual(width_ratio, 0.72)
-        self.assertLessEqual(width_ratio, 0.80)
-        self.assertGreaterEqual(height_ratio, 0.72)
-        self.assertLessEqual(height_ratio, 0.80)
+        self.assertGreaterEqual(width_ratio, 0.58)
+        self.assertLessEqual(width_ratio, 0.63)
+        self.assertGreaterEqual(height_ratio, 0.58)
+        self.assertLessEqual(height_ratio, 0.63)
         margins = (
             box[0] / mark.width,
             (mark.width - box[2]) / mark.width,
@@ -118,7 +118,8 @@ class AppIconGenerationTests(unittest.TestCase):
             (mark.height - box[3]) / mark.height,
         )
         for margin in margins:
-            self.assertGreaterEqual(margin, 0.10)
+            self.assertGreaterEqual(margin, 0.18)
+            self.assertLessEqual(margin, 0.22)
 
         ios = API["render_icon"](IOS)
         for point in STROKE_SAMPLES:
@@ -126,7 +127,37 @@ class AppIconGenerationTests(unittest.TestCase):
         for point in WINDOW_AND_MARGIN_SAMPLES:
             self.assertEqual(pixel_at(ios, point), API["PLATE_RGB"])
 
-    def test_macos_dock_icon_follows_apple_824_grid(self):
+    def test_ios_icon_has_zero_clipped_pixels_under_rounded_mask(self):
+        ios = API["render_icon"](IOS)
+        width, height = ios.size
+        corner_radius = 0.225 * width
+        half_w = width / 2.0
+        half_h = height / 2.0
+        pixels = ios.load()
+        clipped_circular = 0
+        clipped_super5 = 0
+        clipped_super4 = 0
+        for y in range(height):
+            for x in range(width):
+                if min(pixels[x, y]) >= 255:
+                    continue
+                cx = x + 0.5
+                cy = y + 0.5
+                dx = max(0.0, corner_radius - cx, cx - (width - corner_radius))
+                dy = max(0.0, corner_radius - cy, cy - (height - corner_radius))
+                if math.hypot(dx, dy) > corner_radius:
+                    clipped_circular += 1
+                nx = abs(cx - half_w) / half_w
+                ny = abs(cy - half_h) / half_h
+                if nx ** 5 + ny ** 5 > 1.0:
+                    clipped_super5 += 1
+                if nx ** 4 + ny ** 4 > 1.0:
+                    clipped_super4 += 1
+        self.assertEqual(clipped_circular, 0)
+        self.assertEqual(clipped_super5, 0)
+        self.assertEqual(clipped_super4, 0)
+
+    def test_macos_dock_icon_uses_824_plate_and_margins(self):
         dock = API["render_icon"](DOCK)
         self.assertEqual((dock.size, dock.mode), ((1024, 1024), "RGBA"))
         plate_box = dock.getchannel("A").point(lambda v: 255 if v >= 128 else 0).getbbox()
@@ -147,6 +178,10 @@ class AppIconGenerationTests(unittest.TestCase):
         ix1 = max(x for x, _ in ink_coords) + 1
         iy0 = min(y for _, y in ink_coords)
         iy1 = max(y for _, y in ink_coords) + 1
+        self.assertGreaterEqual((ix1 - ix0) / plate_w, 0.58)
+        self.assertLessEqual((ix1 - ix0) / plate_w, 0.63)
+        self.assertGreaterEqual((iy1 - iy0) / plate_h, 0.58)
+        self.assertLessEqual((iy1 - iy0) / plate_h, 0.63)
         tile_margins = (
             (ix0 - plate_box[0]) / plate_w,
             (plate_box[2] - ix1) / plate_w,
@@ -154,7 +189,8 @@ class AppIconGenerationTests(unittest.TestCase):
             (plate_box[3] - iy1) / plate_h,
         )
         for margin in tile_margins:
-            self.assertGreaterEqual(margin, 0.10)
+            self.assertGreaterEqual(margin, 0.18)
+            self.assertLessEqual(margin, 0.22)
 
     def test_mark_svg_is_valid_three_contour_evenodd_vector(self):
         svg_text = (ROOT / API["MARK_SVG"]).read_text(encoding="utf-8")

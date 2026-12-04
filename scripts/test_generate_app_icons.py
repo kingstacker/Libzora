@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for the continuous L, page perspective and icon exports.
+"""Regression checks for Libzora's analytical open-book icon and all exports.
 
 Requires Pillow. Run: python3 scripts/test_generate_app_icons.py
 """
@@ -11,53 +11,53 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 from PIL import Image
 
 API = runpy.run_path(str(Path(__file__).with_name("generate_app_icons.py")))
 ROOT = API["ROOT"]
-PAGE = next(template for template in API["TEMPLATES"] if template.kind == "page")
-IOS = next(template for template in API["TEMPLATES"] if template.opaque)
+CANVAS = API["CANVAS"]
+IOS = next(t for t in API["TEMPLATES"] if t.path.endswith("AppIcon.png"))
+DOCK = next(t for t in API["TEMPLATES"] if t.path.endswith("libzora-dock.png"))
+TOUCH = next(t for t in API["TEMPLATES"] if t.path == API["TOUCH_ICON"])
+TRAY = next(t for t in API["TEMPLATES"] if t.kind == "stencil")
+ANDROID_FG = next(t for t in API["TEMPLATES"] if t.path.endswith("app_icon_foreground.png"))
 
 
-def ink_samples():
-    left, top = API["LETTER_ORIGIN"]
-    width, height = API["LETTER_SIZE"]
-    stroke = API["STROKE"]
-    return [API["project"]((left + x, top + y)) for x, y in (
-        (stroke / 2, stroke / 2), (stroke / 2, height / 2),
-        (stroke / 2, height - stroke / 2), (width - stroke / 2, height - stroke / 2),
-    )]
+def _to_mark_coords(point):
+    return API["transform_point"](point, API["MARK_SCALE"], API["MARK_OFFSET"])
 
 
-def paper_samples():
-    left, top = API["LETTER_ORIGIN"]
-    width, height = API["LETTER_SIZE"]
-    stroke = API["STROKE"]
-    return [API["project"](point) for point in (
-        (left - 25, top + height / 2),  # Fold-side whitespace.
-        (left + stroke + 20, top + height - stroke - 20),
-        (left + width - stroke / 2, top + height / 2),
-        (left + width / 2, top + height + 24),
-    )]
-
-
-def glyph_box(size=1024, padding=0):
-    points = API["letter_points"]()
-    return (math.floor(min(x for x, _ in points) * size / 1024) - padding,
-            math.floor(min(y for _, y in points) * size / 1024) - padding,
-            math.ceil(max(x for x, _ in points) * size / 1024) + padding,
-            math.ceil(max(y for _, y in points) * size / 1024) + padding)
+STROKE_SAMPLES = tuple(_to_mark_coords(pt) for pt in (
+    (244.5, 550.0),  # back-page left vertical stroke
+    (517.7, 280.0),  # back-page right vertical stroke
+    (380.0, 620.0),  # shared center spine stroke
+    (667.8, 520.0),  # front-page right vertical stroke
+    (580.0, 792.0),  # shared horizontal bottom stroke
+    (760.0, 635.2),  # L-foot top horizontal stroke
+))
+WINDOW_AND_MARGIN_SAMPLES = tuple(_to_mark_coords(pt) for pt in (
+    (312.0, 550.0),  # back-page interior window
+    (520.0, 620.0),  # front-page interior window
+    (760.0, 710.0),  # inside L-foot toe
+)) + (
+    (40.0, 40.0),    # top-left outer whitespace
+    (984.0, 984.0),  # bottom-right outer whitespace
+)
 
 
 def pixel_at(image, point):
-    return image.getpixel(tuple(round(value * image.width / 1024) for value in point))
+    return image.getpixel(tuple(round(value * image.width / CANVAS) for value in point))
 
 
 def ink_components(image):
-    image = image.crop(glyph_box(image.width))
-    remaining = {(x, y) for y in range(image.height) for x in range(image.width)
-                 if max(image.getpixel((x, y))[:3]) < 96}
+    remaining = {
+        (x, y)
+        for y in range(image.height)
+        for x in range(image.width)
+        if image.getpixel((x, y))[3] > 200 and max(image.getpixel((x, y))[:3]) < 160
+    }
     components = []
     while remaining:
         queue = [remaining.pop()]
@@ -65,124 +65,182 @@ def ink_components(image):
         while queue:
             x, y = queue.pop()
             count += 1
-            for neighbour in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                if neighbour in remaining:
-                    remaining.remove(neighbour)
-                    queue.append(neighbour)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    if dx or dy:
+                        neighbour = (x + dx, y + dy)
+                        if neighbour in remaining:
+                            remaining.remove(neighbour)
+                            queue.append(neighbour)
         components.append(count)
     return components
 
 
 class AppIconGenerationTests(unittest.TestCase):
-    def test_projection_maps_all_page_corners(self):
-        for name in ("FRONT", "BACK"):
-            width, height = API[f"{name}_SIZE"]
-            for point, expected in zip(((0, 0), (width, 0), (width, height), (0, height)), API[f"{name}_CORNERS"]):
-                actual = API["project"](point, API[f"{name}_PROJECTION"])
-                for a, b in zip(actual, expected):
-                    self.assertAlmostEqual(a, b, places=7)
+    def test_fillets_are_tangent_continuous_and_offset_radii_stay_positive(self):
+        half_stroke = API["HALF_STROKE"]
+        radii = (
+            API["R_BACK_TL"], API["R_BACK_TR"], API["R_BACK_BL"], API["R_SPINE_BOT"],
+            API["R_FRONT_TL"], API["R_FRONT_TR"], API["R_L_ELBOW"], API["R_L_TIP"], API["R_L_BR"],
+        )
+        for radius in radii:
+            self.assertGreater(radius - half_stroke, 2.0)
 
-    def test_l_is_one_outline_with_equal_page_space_strokes(self):
-        width, height = API["LETTER_SIZE"]
-        stroke = API["STROKE"]
-        expected = ((0, 0), (stroke, 0), (stroke, height - stroke),
-                    (width, height - stroke), (width, height), (0, height))
-        self.assertEqual(API["LETTER_OUTLINE"], expected)
-        left, top = API["LETTER_ORIGIN"]
-        self.assertEqual(API["letter_points"](), [API["project"]((left + x, top + y)) for x, y in expected])
-        self.assertGreater(stroke, 0)
-        self.assertLess(stroke, min(width, height))
+        contours = API["build_contours"](scale=1.0)
+        self.assertEqual(len(contours), 3)
+        for contour in contours:
+            arcs = [data for kind, data in contour if kind == "arc"]
+            self.assertTrue(arcs)
+            for arc in arcs:
+                self.assertGreater(arc.radius, 2.0)
+                cx, cy = arc.center
+                end_angle = arc.start_angle + arc.sweep_angle
+                expected_start = (cx + arc.radius * math.cos(arc.start_angle), cy + arc.radius * math.sin(arc.start_angle))
+                expected_end = (cx + arc.radius * math.cos(end_angle), cy + arc.radius * math.sin(end_angle))
+                for actual, expected in ((arc.start, expected_start), (arc.end, expected_end)):
+                    self.assertAlmostEqual(actual[0], expected[0], places=6)
+                    self.assertAlmostEqual(actual[1], expected[1], places=6)
 
-    def test_ink_mass_is_centred_with_generous_fold_side_whitespace(self):
-        left, top = API["LETTER_ORIGIN"]
-        width, height = API["LETTER_SIZE"]
-        stroke = API["STROKE"]
-        page_width, page_height = API["FRONT_SIZE"]
-        area = stroke * height + stroke * width - stroke * stroke
-        centroid_x = (stroke * height * stroke / 2 + stroke * width * width / 2
-                      - stroke * stroke * stroke / 2) / area
-        self.assertLess(abs(left + centroid_x - page_width / 2), 1)
-        self.assertGreaterEqual(left / page_width, 0.30)
-        self.assertGreaterEqual((page_width - left - width) / page_width, 0.10)
-        self.assertGreater(top, 0)
-        self.assertLess(top + height, page_height)
+    def test_mark_proportions_and_clean_white_windows(self):
+        mark = API["masters"]()["mark"]
+        box = mark.getchannel("A").getbbox()
+        self.assertIsNotNone(box)
+        width_ratio = (box[2] - box[0]) / mark.width
+        height_ratio = (box[3] - box[1]) / mark.height
+        self.assertGreaterEqual(width_ratio, 0.72)
+        self.assertLessEqual(width_ratio, 0.80)
+        self.assertGreaterEqual(height_ratio, 0.72)
+        self.assertLessEqual(height_ratio, 0.80)
+        margins = (
+            box[0] / mark.width,
+            (mark.width - box[2]) / mark.width,
+            box[1] / mark.height,
+            (mark.height - box[3]) / mark.height,
+        )
+        for margin in margins:
+            self.assertGreaterEqual(margin, 0.10)
 
-    def test_foot_and_stem_follow_the_front_page_rulings(self):
-        points = API["letter_points"]()
-        for a, b in ((0, 5), (1, 2), (3, 4)):
-            self.assertAlmostEqual(points[a][0], points[b][0], places=7)
-        left, top = API["LETTER_ORIGIN"]
-        _, height = API["LETTER_SIZE"]
-        for indices, y in (((2, 3), top + height - API["STROKE"]), ((5, 4), top + height)):
-            a = API["project"]((0, y))
-            b = API["project"]((API["FRONT_SIZE"][0], y))
-            for index in indices:
-                point = points[index]
-                cross = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
-                self.assertAlmostEqual(cross, 0, places=6)
-            self.assertLess(b[1], a[1])
+        ios = API["render_icon"](IOS)
+        for point in STROKE_SAMPLES:
+            self.assertEqual(pixel_at(ios, point), API["INK"])
+        for point in WINDOW_AND_MARGIN_SAMPLES:
+            self.assertEqual(pixel_at(ios, point), API["PLATE_RGB"])
 
-    def test_letter_horizontal_edges_share_cover_vanishing_point(self):
-        def line(a, b):
-            return (a[1] - b[1], b[0] - a[0], a[0] * b[1] - b[0] * a[1])
+    def test_macos_dock_icon_follows_apple_824_grid(self):
+        dock = API["render_icon"](DOCK)
+        self.assertEqual((dock.size, dock.mode), ((1024, 1024), "RGBA"))
+        plate_box = dock.getchannel("A").point(lambda v: 255 if v >= 128 else 0).getbbox()
+        self.assertEqual(plate_box, (100, 100, 924, 924))
+        plate_w = plate_box[2] - plate_box[0]
+        plate_h = plate_box[3] - plate_box[1]
+        for point in ((100, 100), (924, 100), (924, 924), (100, 924)):
+            self.assertEqual(dock.getpixel(point)[3], 0)
+        self.assertEqual(dock.getpixel((512, 112)), (*API["PLATE_RGB"], 255))
 
-        def intersection(a, b):
-            return (a[1] * b[2] - a[2] * b[1],
-                    a[2] * b[0] - a[0] * b[2],
-                    a[0] * b[1] - a[1] * b[0])
+        ink_coords = [
+            (x, y)
+            for y in range(dock.height)
+            for x in range(dock.width)
+            if dock.getpixel((x, y))[3] > 200 and max(dock.getpixel((x, y))[:3]) < 128
+        ]
+        ix0 = min(x for x, _ in ink_coords)
+        ix1 = max(x for x, _ in ink_coords) + 1
+        iy0 = min(y for _, y in ink_coords)
+        iy1 = max(y for _, y in ink_coords) + 1
+        tile_margins = (
+            (ix0 - plate_box[0]) / plate_w,
+            (plate_box[2] - ix1) / plate_w,
+            (iy0 - plate_box[1]) / plate_h,
+            (plate_box[3] - iy1) / plate_h,
+        )
+        for margin in tile_margins:
+            self.assertGreaterEqual(margin, 0.10)
 
-        corners = API["FRONT_CORNERS"]
-        vanishing = intersection(line(corners[0], corners[1]), line(corners[3], corners[2]))
-        self.assertNotEqual(vanishing[2], 0)
-        vx, vy = vanishing[0] / vanishing[2], vanishing[1] / vanishing[2]
-        points = API["letter_points"]()
-        for start, end in ((0, 1), (2, 3), (5, 4)):
-            a, b, c = line(points[start], points[end])
-            distance = abs(a * vx + b * vy + c) / math.hypot(a, b)
-            self.assertLess(distance, 1e-7)
+    def test_mark_svg_is_valid_three_contour_evenodd_vector(self):
+        svg_text = (ROOT / API["MARK_SVG"]).read_text(encoding="utf-8")
+        self.assertEqual(svg_text, API["mark_svg_document"]())
+        root = ET.fromstring(svg_text)
+        self.assertEqual(root.attrib["viewBox"], "0 0 1024 1024")
+        paths = [child for child in root if child.tag.endswith("path")]
+        self.assertEqual(len(paths), 1)
+        path = paths[0]
+        self.assertEqual(path.attrib["fill"], API["INK_HEX"])
+        self.assertEqual(path.attrib["fill-rule"], "evenodd")
+        self.assertEqual(path.attrib["d"].count("Z"), 3)
 
-    def test_composer_letter_is_transparent_and_surrounding_paper_opaque(self):
-        result = API["render_icon"](PAGE)
-        self.assertEqual(result.mode, "RGBA")
-        for point in ink_samples():
-            self.assertEqual(pixel_at(result, point), (0, 0, 0, 0), "Glass icons need a hole, not opaque ink.")
-        for point in paper_samples():
-            self.assertEqual(pixel_at(result, point)[3], 255)
-            self.assertGreaterEqual(min(pixel_at(result, point)[:3]), 220)
+    def test_composer_config_handles_light_dark_and_tinted_appearances(self):
+        config = json.loads((ROOT / API["COMPOSER_CONFIG"]).read_text(encoding="utf-8"))
+        self.assertEqual(config, API["composer_config"]())
+        fill_apps = {entry.get("appearance", "light"): entry["value"]["solid"] for entry in config["fill-specializations"]}
+        self.assertIn("light", fill_apps)
+        self.assertIn("dark", fill_apps)
+        self.assertTrue(fill_apps["light"].startswith("srgb:1.000000,1.000000,1.000000"))
 
-    def test_cutout_edges_do_not_have_dark_rgb_halos(self):
-        result = API["render_icon"](PAGE)
-        edges = [pixel for pixel in result.crop(glyph_box(padding=2)).getdata() if 0 < pixel[3] < 255]
-        self.assertTrue(edges)
-        self.assertTrue(all(min(pixel[:3]) >= 220 for pixel in edges))
+        group = config["groups"][0]
+        self.assertEqual(group["shadow"], {"kind": "neutral", "opacity": 0.0})
+        self.assertFalse(group["specular"])
+        self.assertEqual(group["translucency"], {"enabled": False, "value": 0.0})
 
-    def test_flat_ios_icon_is_rgb_with_opaque_ink(self):
-        result = API["render_icon"](IOS)
-        self.assertEqual((result.size, result.mode), ((1024, 1024), "RGB"))
-        for point in ink_samples():
-            self.assertEqual(pixel_at(result, point), API["INK"])
-        for point in paper_samples():
-            self.assertGreaterEqual(min(pixel_at(result, point)), 220)
+        layers = group["layers"]
+        self.assertEqual(len(layers), 1)
+        layer = layers[0]
+        self.assertEqual(layer["image-name"], "Mark.svg")
+        self.assertEqual(layer["position"], {"scale": 1, "translation-in-points": [0, 0]})
+        layer_apps = {entry.get("appearance", "light"): entry["value"]["solid"] for entry in layer["fill-specializations"]}
+        self.assertEqual(set(layer_apps), {"light", "dark", "tinted"})
 
-    def test_tray_is_a_black_template_with_a_transparent_l(self):
-        tray = next(template for template in API["TEMPLATES"] if template.kind == "stencil")
-        result = API["render_icon"](tray)
+    def test_ios_and_touch_icons_are_opaque_rgb_on_pure_white(self):
+        for template, size in ((IOS, 1024), (TOUCH, 180)):
+            with self.subTest(path=template.path):
+                result = API["render_icon"](template)
+                self.assertEqual((result.size, result.mode), ((size, size), "RGB"))
+                for point in STROKE_SAMPLES:
+                    pixel = pixel_at(result, point)
+                    if size == 1024:
+                        self.assertEqual(pixel, API["INK"])
+                    else:
+                        for actual, expected in zip(pixel, API["INK"]):
+                            self.assertLessEqual(abs(actual - expected), 8)
+                for point in WINDOW_AND_MARGIN_SAMPLES:
+                    self.assertEqual(pixel_at(result, point), API["PLATE_RGB"])
+
+    def test_tray_is_a_black_stencil_with_transparent_windows(self):
+        result = API["render_icon"](TRAY)
         self.assertEqual((result.size, result.mode), ((128, 128), "RGBA"))
         self.assertTrue(all(pixel[:3] == (0, 0, 0) for pixel in result.getdata()))
-        for point in ink_samples():
-            self.assertEqual(pixel_at(result, point)[3], 0)
-        for point in paper_samples():
+        for point in STROKE_SAMPLES:
             self.assertGreater(pixel_at(result, point)[3], 240)
+        for point in WINDOW_AND_MARGIN_SAMPLES:
+            self.assertEqual(pixel_at(result, point)[3], 0)
 
-    def test_letter_stays_connected_at_small_launcher_sizes(self):
+    def test_android_adaptive_foreground_stays_inside_safe_zone_on_white_background(self):
+        result = API["render_icon"](ANDROID_FG)
+        self.assertEqual((result.size, result.mode), ((256, 256), "RGBA"))
+        alpha = result.getchannel("A")
+        max_radius = max(
+            math.hypot(x + 0.5 - result.width / 2.0, y + 0.5 - result.height / 2.0)
+            for y in range(result.height)
+            for x in range(result.width)
+            if alpha.getpixel((x, y)) > 0
+        )
+        self.assertLessEqual(max_radius, 33.0 / 108.0 * result.width)
+        colors_xml = (ROOT / "src/Libzora.Mobile.Android/Resources/values/colors.xml").read_text(encoding="utf-8")
+        self.assertIn("#FFFFFFFF", colors_xml)
+
+    def test_stroke_stays_connected_at_small_launcher_sizes(self):
         for size in (32, 64, 128, 256):
             with self.subTest(size=size):
                 result = API["render_icon"](API["IconTemplate"]("test", size))
                 components = ink_components(result)
                 self.assertEqual(len(components), 1)
-                self.assertGreater(components[0], 3)
+                self.assertGreater(components[0], 10)
 
-    def test_platform_padding_and_sizes_are_preserved(self):
+    def test_plate_corners_and_platform_padding_are_preserved(self):
+        desktop = API["render_icon"](API["IconTemplate"]("test", 1024))
+        for point in ((38, 38), (986, 38), (986, 986), (38, 986)):
+            self.assertEqual(desktop.getpixel(point)[3], 0)
+        self.assertEqual(desktop.getpixel((512, 50)), (*API["PLATE_RGB"], 255))
+
         for template in API["TEMPLATES"]:
             with self.subTest(path=template.path):
                 result = API["render_icon"](template)
@@ -192,28 +250,6 @@ class AppIconGenerationTests(unittest.TestCase):
                     bounds = result.getchannel("A").getbbox()
                     self.assertGreater(bounds[0], 0)
                     self.assertLess(bounds[2], template.size)
-
-    def test_plate_and_book_pages_have_rounded_outer_corners(self):
-        desktop = API["render_icon"](API["IconTemplate"]("test", 1024))
-        for point in ((38, 38), (986, 38), (986, 986), (38, 986)):
-            self.assertEqual(desktop.getpixel(point)[3], 0)
-        self.assertEqual(desktop.getpixel((512, 50))[3], 255)
-        for kind, corners in (("page", API["FRONT_CORNERS"]), ("spine", API["BACK_CORNERS"])):
-            page = API["render_icon"](API["IconTemplate"]("test", 1024, kind))
-            for point in corners:
-                self.assertEqual(pixel_at(page, point)[3], 0, "A page corner must not become a square vertex.")
-
-    def test_composer_layers_use_the_new_canvas_without_double_scaling(self):
-        config = json.loads((ROOT / "scripts/macos/Libzora.icon/icon.json").read_text())
-        layers = config["groups"][0]["layers"]
-        self.assertEqual([layer["image-name"] for layer in layers], ["Page.png", "Spine.png"])
-        for layer in layers:
-            self.assertEqual(layer["position"]["scale"], 1)
-            self.assertEqual(layer["position"]["translation-in-points"], [0, 0])
-        rgba = [float(value) for value in config["fill"]["solid"].removeprefix("srgb:").split(",")]
-        for actual, expected in zip(rgba[:3], API["INK"]):
-            self.assertLess(abs(actual * 255 - expected), 1)
-        self.assertEqual(rgba[3], 1)
 
     def test_ico_exports_keep_every_existing_frame(self):
         for path, _, sizes in API["ICO_VARIANTS"]:
@@ -229,6 +265,7 @@ class AppIconGenerationTests(unittest.TestCase):
             after = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
             self.assertEqual(before, after)
             self.assertEqual(API["generate"](root, check=True), [])
+
             target = root / API["DESKTOP_ICON"]
             with Image.open(target) as icon:
                 changed = icon.copy()
@@ -236,22 +273,39 @@ class AppIconGenerationTests(unittest.TestCase):
             changed.save(target)
             self.assertEqual(API["generate"](root, check=True), [API["DESKTOP_ICON"]])
 
-    def test_checker_reports_missing_exports(self):
-        with tempfile.TemporaryDirectory(prefix="libzora-icon-test-") as directory:
-            missing = API["generate"](Path(directory), check=True)
-            self.assertEqual(set(missing), {template.path for template in API["TEMPLATES"]}
-                             | {path for path, _, _ in API["ICO_VARIANTS"]} | {API["COMPOSER_CONFIG"]})
+    def test_checker_reports_missing_and_stale_exports(self):
+        with tempfile.TemporaryDirectory(prefix="libzora-icon-test-") as directory, contextlib.redirect_stdout(StringIO()):
+            root = Path(directory)
+            missing = API["generate"](root, check=True)
+            self.assertEqual(
+                set(missing),
+                {template.path for template in API["TEMPLATES"]}
+                | {path for path, _, _ in API["ICO_VARIANTS"]}
+                | {API["MARK_SVG"], API["COMPOSER_CONFIG"]},
+            )
+            API["generate"](root)
+            obsolete = root / API["COMPOSER_ASSETS"] / "Page.png"
+            obsolete.write_bytes(b"stale")
+            self.assertEqual(API["generate"](root, check=True), [f"{API['COMPOSER_ASSETS']}/Page.png"])
+            API["generate"](root)
+            self.assertFalse(obsolete.exists())
 
-    def test_checker_reports_composer_settings_drift(self):
+    def test_checker_reports_svg_and_composer_config_drift(self):
         with tempfile.TemporaryDirectory(prefix="libzora-icon-config-test-") as directory, contextlib.redirect_stdout(StringIO()):
             root = Path(directory)
             API["generate"](root)
-            path = root / API["COMPOSER_CONFIG"]
-            config = json.loads(path.read_text())
+
+            svg_path = root / API["MARK_SVG"]
+            svg_path.write_text("<svg/>", encoding="utf-8")
+            self.assertEqual(API["generate"](root, check=True), [API["MARK_SVG"]])
+            API["generate"](root)
+
+            config_path = root / API["COMPOSER_CONFIG"]
+            config = json.loads(config_path.read_text(encoding="utf-8"))
             config["groups"][0]["layers"][0]["position"]["scale"] = 1.2
-            path.write_text(json.dumps(config))
+            config_path.write_text(json.dumps(config), encoding="utf-8")
             self.assertEqual(API["generate"](root, check=True), [API["COMPOSER_CONFIG"]])
-            path.write_text("invalid json")
+            config_path.write_text("invalid json", encoding="utf-8")
             self.assertEqual(API["generate"](root, check=True), [API["COMPOSER_CONFIG"]])
 
     def test_all_checked_in_exports_match_the_generator(self):

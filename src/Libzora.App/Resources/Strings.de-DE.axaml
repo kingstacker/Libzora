@@ -3791,4 +3791,15 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">Pflaumenblüte</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">Birke</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">Affenbrotbaum</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio unterstützt derzeit keine Anpassung der Tonhöhe.</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">Sprach-Engine konnte nicht gewechselt werden: {0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">Gespeichert; leer lassen, um den Schlüssel zu behalten</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">Eigene Stimmen</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">Stimmenname</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">Stimmen-ID</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">Stimme hinzufügen</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">Stimmenname und Stimmen-ID eingeben.</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Diese Stimmen-ID ist bereits in den Vorgaben.</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">Stimme gespeichert.</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Stimme konnte nicht gespeichert werden: {0}</x:String>
 </ResourceDictionary>

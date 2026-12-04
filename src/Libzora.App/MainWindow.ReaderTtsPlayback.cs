@@ -50,6 +50,7 @@ public partial class MainWindow
         try
         {
             CaptureReaderTtsSettingsFromControls();
+            await SaveFishAudioSettingsAsync(ReaderToken);
             if (IsReaderTtsActiveState(_readerTts.State))
             {
                 // Auditioning a different voice should always work, even when
@@ -97,7 +98,9 @@ public partial class MainWindow
         UpdateReaderTtsUi();
         try
         {
-            var voices = await _readerTts.GetVoicesAsync(ReaderToken);
+            var voices = _desktopTtsEngine?.FishSelected == true
+                ? FishAudioTtsEngine.PresetVoices.Concat(_fishCustomVoices).ToArray()
+                : await _readerTts.GetVoicesAsync(ReaderToken);
             if (request != _readerTtsVoicesRequest) return;
             _readerTtsLastVoices = voices;
             var localEngine = _readerTts.EngineId == LocalSystemTtsEngine.ProviderId;
@@ -106,13 +109,15 @@ public partial class MainWindow
                     voices,
                     _readerTtsSettings.ShowAllVoices,
                     _readerTtsSettings.Voice)
-                : voices
-                    .Where(voice => TtsSelectionVoicePolicy.IsSupportedVoice(voice))
-                    .ToArray();
+                : _desktopTtsEngine?.FishSelected == true
+                    ? voices
+                    : voices.Where(voice => TtsSelectionVoicePolicy.IsSupportedVoice(voice)).ToArray();
             var items = supportedVoices
                 .Select(voice => new ComboBoxItem
                 {
-                    Content = string.IsNullOrWhiteSpace(voice.Culture)
+                    Content = _desktopTtsEngine?.FishSelected == true
+                        ? $"{voice.Name} · {voice.Id}"
+                        : string.IsNullOrWhiteSpace(voice.Culture)
                         ? voice.Name
                         : $"{voice.Name} · {voice.Culture}",
                     Tag = voice.Id
@@ -139,6 +144,15 @@ public partial class MainWindow
             }
             ReaderTtsVoiceBox.SelectedItem = selected;
             ReaderTtsVoiceBox.Text = _readerTtsSettings.Voice;
+            if (_desktopTtsEngine?.FishSelected == true)
+            {
+                var fishItems = voices.Select(voice => new ListBoxItem
+                {
+                    Content = $"{voice.Name} · {voice.Id}", Tag = voice.Id
+                }).ToArray();
+                ReaderFishAudioVoiceList.ItemsSource = fishItems;
+                ReaderFishAudioVoiceList.SelectedItem = fishItems.FirstOrDefault(item => (string?)item.Tag == _readerTtsSettings.Voice);
+            }
             _readerTtsSettings.VoiceCulture = voices
                 .FirstOrDefault(voice => string.Equals(
                     voice.Id,
@@ -154,7 +168,8 @@ public partial class MainWindow
             {
                 SetReaderTtsNotice(items.Length == 0
                     ? "未找到可用语音，请检查系统语音设置。"
-                    : null);
+                    : _desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey)
+                        ? FishAudioTtsEngine.MissingKeyMessage : null);
             }
             UpdateReaderTtsUi();
         }
@@ -164,6 +179,7 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
+            if (request != _readerTtsVoicesRequest) return;
             _readerTtsNotice = T(
                 "加载语音失败：{0}",
                 UiText.Localize(exception.Message));
@@ -171,7 +187,7 @@ public partial class MainWindow
         }
         finally
         {
-            _readerTtsVoicesLoading = false;
+            if (request == _readerTtsVoicesRequest) _readerTtsVoicesLoading = false;
         }
     }
 
@@ -189,8 +205,10 @@ public partial class MainWindow
                 await _readerTts.StopAsync();
             }
 
+            await SaveFishAudioSettingsAsync(ReaderToken);
             await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
-            _readerTtsNotice = T("设置已保存。");
+            _readerTtsNotice = _desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey)
+                ? FishAudioTtsEngine.MissingKeyMessage : T("设置已保存。");
             UpdateReaderTtsUi();
         }
         catch (OperationCanceledException)
@@ -220,6 +238,7 @@ public partial class MainWindow
             }
 
             CaptureReaderTtsSettingsFromControls();
+            await SaveFishAudioSettingsAsync(ReaderToken);
             await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
             await StartReaderTtsWithSavedSettingsAsync("启动听书失败：{0}");
         }
@@ -265,8 +284,11 @@ public partial class MainWindow
                 () => { },
                 BookKey: document.BookKey,
                 ChapterKey: document.ChapterKey);
+            if (!_fishSettingsLoaded) await InitializeReaderTtsAsync(cancellation.Token);
+            if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
             var settings = _readerTtsSettings.Clone();
-            if (_readerTts.EngineId != LocalSystemTtsEngine.ProviderId)
+            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 0;
+            if (_readerTts.EngineId != LocalSystemTtsEngine.ProviderId && _readerTts.EngineId != FishAudioTtsEngine.ProviderId)
                 settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);
             _readerTtsNotice = null;
             _readerTtsFloatingRequested = true;
@@ -323,13 +345,16 @@ public partial class MainWindow
     {
         try
         {
+            if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
             LogTtsDebug("start.begin", $"isNavigationResume={isNavigationResume}");
             if (!isNavigationResume)
                 CancelReaderTtsContinuation();
             _readerTtsNotice = null;
             _readerTtsFloatingRequested = true;
             ShowReaderTtsFloatingPanelTemporarily();
-            await _readerTts.StartAsync(_readerTtsSettings, ReaderToken);
+            var settings = _readerTtsSettings.Clone();
+            if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId) settings.PrefetchCount = 0;
+            await _readerTts.StartAsync(settings, ReaderToken);
             LogTtsDebug("start.done", "StartAsync returned");
             UpdateReaderTtsUi();
             return true;

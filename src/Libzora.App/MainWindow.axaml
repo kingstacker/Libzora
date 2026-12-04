@@ -6497,9 +6497,20 @@
                                 <TextBlock x:Name="ReaderTtsProviderLabelText"
                                            Text="语音引擎"
                                            FontSize="11" />
-                                <TextBlock x:Name="ReaderTtsEngineText"
-                                           Text="系统语音"
-                                           FontSize="13" />
+                                <ComboBox x:Name="ReaderTtsEngineBox"
+                                          Classes="readerTtsVoice"
+                                          AutomationProperties.Name="语音引擎"
+                                          SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="ReaderFishAudioKeyPanel" Spacing="4" IsVisible="False">
+                                <TextBlock Text="Fish Audio API Key" FontSize="11" />
+                                <TextBox x:Name="ReaderFishAudioKeyBox"
+                                         PasswordChar="●"
+                                         AutomationProperties.Name="Fish Audio API Key"
+                                         PlaceholderText="输入 API Key，留空保留已保存的密钥" />
+                                <TextBlock x:Name="ReaderFishAudioOptionsNote" FontSize="11"
+                                           Foreground="{DynamicResource ReaderMutedBrush}"
+                                           TextWrapping="Wrap" />
                             </StackPanel>
 
                             <StackPanel x:Name="ReaderTtsVoicePanel" Spacing="4">
@@ -6522,6 +6533,20 @@
                                             Content="刷新语音"
                                             Click="ReaderTtsRefreshVoicesButton_Click" />
                                 </Grid>
+                                <ListBox x:Name="ReaderFishAudioVoiceList"
+                                         IsVisible="False"
+                                         MaxHeight="150"
+                                         AutomationProperties.Name="声音"
+                                         SelectionChanged="ReaderFishAudioVoiceList_SelectionChanged" />
+                                <StackPanel x:Name="ReaderFishAudioCustomPanel" Spacing="4" IsVisible="False">
+                                    <TextBlock x:Name="ReaderFishAudioCustomLabel" FontSize="11" />
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                        <TextBox x:Name="ReaderFishAudioCustomName" />
+                                        <TextBox x:Name="ReaderFishAudioCustomId" Grid.Column="1" />
+                                    </Grid>
+                                    <Button x:Name="ReaderFishAudioCustomSave" Classes="quiet"
+                                            HorizontalAlignment="Left" Click="ReaderFishAudioCustomSave_Click" />
+                                </StackPanel>
                                 <CheckBox x:Name="ReaderTtsShowAllVoicesCheck"
                                           Classes="readerTtsCheck"
                                           Content="显示全部声音"

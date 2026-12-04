@@ -94,7 +94,7 @@ pattern: `MainWindow.<Area><Aspect>.cs`.
 | `MainWindow.axaml` (reader settings Popup), `MainWindow.ReaderFeaturesLayout.cs`, `ReaderAppearanceStyles.axaml` | Fixed top-right close and bottom reset; frequent typography first, always-created advanced typography in a collapsed expander. Preserve the shared prose/PDF/manga visibility boundary and preference autosave. UI regressions: `tests/Libzora.App.Tests/ReaderSettingsPanelTests.cs` (Slow). |
 | `MainWindow.ReaderManga.cs` | Desktop manga mode detection, per-book preferences, direction/spread/crop/black-canvas controls. |
 | `MainWindow.ReaderAi*.cs` | Embedding models, assistant panel, provider settings, chat and context building. |
-| `MainWindow.ReaderTts*.cs` | TTS navigation, controls, floating panel, model management and playback. |
+| `MainWindow.ReaderTts*.cs`, `DesktopTtsEngine.cs` | TTS navigation, controls, floating panel, model management, desktop engine selection and playback. Fish Audio uses protected credentials via `FishAudioSettingsStore` and `FishAudioTtsEngine` in Infrastructure. |
 | `MainWindow.KreaderValidation*.cs` | Debug-only Kreader validation and layout diagnostics. |
 | `MainWindow.ReaderLinuxTextFallback*.cs`, `ReaderLinuxTextFallbackVerticalPage*.cs` | Linux plain-text fallback surface (render, paging, content, vertical page, input). |
 | `MainWindow.ReaderNavigation.cs` | Return-to-library navigation and native menus. |

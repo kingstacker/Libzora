@@ -3791,4 +3791,15 @@
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">매화나무</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">자작나무</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">바오밥나무</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio는 아직 음높이 조절을 지원하지 않습니다.</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">음성 엔진을 전환하지 못했습니다: {0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">저장됨. 기존 키를 유지하려면 비워 두세요</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">사용자 지정 음성</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">음성 이름</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">음성 ID</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">음성 추가</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">음성 이름과 음성 ID를 입력하세요.</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">이 음성 ID는 이미 기본 목록에 있습니다.</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">음성을 저장했습니다.</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">음성을 저장하지 못했습니다: {0}</x:String>
 </ResourceDictionary>

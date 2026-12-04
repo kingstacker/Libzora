@@ -87,6 +87,7 @@ public partial class MainWindow
         try
         {
             _readerTtsSettings = await _ttsSettingsStore.LoadAsync(cancellationToken);
+            await InitializeFishAudioAsync(cancellationToken);
             ApplyReaderTtsSettingsToControls();
             if (!_readerTtsEnvironmentChecked)
             {
@@ -143,6 +144,10 @@ public partial class MainWindow
         _readerTtsSettings.Pitch = (int)Math.Round(ReaderTtsPitchSlider.Value);
         _readerTtsSettings.AutoAdvance = ReaderTtsAutoAdvanceCheck.IsChecked == true;
         _readerTtsSettings.ShowAllVoices = ReaderTtsShowAllVoicesCheck.IsChecked == true;
+        if (_desktopTtsEngine?.FishSelected == true)
+        {
+            _readerTtsSettings.AudioFormat = "mp3";
+        }
         if (ReaderTtsModelBox?.SelectedItem is ComboBoxItem selectedModel
             && selectedModel.Tag is string modelId)
         {
@@ -216,9 +221,7 @@ public partial class MainWindow
                 ? T("使用本机离线语音（系统语音或已下载语音包），朗读无需联网，正文不会上传。")
                 : T("在线语音需要联网，朗读文本将发送给语音服务商。"));
         ReaderTtsProviderLabelText.Text = T("语音引擎");
-        ReaderTtsEngineText.Text = _readerTts.EngineId == LocalSystemTtsEngine.ProviderId
-            ? T("本机离线语音") : _readerTts.EngineId;
-        ReaderTtsPitchSlider.IsEnabled = _readerTts.EngineId != LocalSystemTtsEngine.ProviderId;
+        UpdateFishAudioControls();
         ReaderTtsVoiceLabelText.Text = T("声音");
         ReaderTtsVoiceBox.PlaceholderText = T("选择语音");
         if (ReaderTtsShowAllVoicesCheck is not null)

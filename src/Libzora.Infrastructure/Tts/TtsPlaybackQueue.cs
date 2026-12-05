@@ -172,6 +172,39 @@ public sealed class TtsPlaybackQueue : IDisposable
         previous.Dispose();
     }
 
+    /// <summary>
+    /// Cheap probe for a remote engine's look-ahead buffer: true when the
+    /// segment is already in the cache or a request for it is pending.
+    /// </summary>
+    public bool IsBufferedOrPending(TtsQueueItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var options = TtsOptions.Normalize(item.Options);
+        var cachePath = _cache.GetCachePath(
+            item.BookKey,
+            item.ChapterKey,
+            item.Segment.Text,
+            options);
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (_inflight.ContainsKey(cachePath)) return true;
+        }
+        try
+        {
+            var info = new FileInfo(cachePath);
+            return info.Exists && info.Length > 0;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private async Task<TtsResult> GenerateAsync(
         TtsQueueItem item,
         CancellationToken cancellationToken)

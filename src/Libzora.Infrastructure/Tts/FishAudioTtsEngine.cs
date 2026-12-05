@@ -10,9 +10,12 @@ public sealed class FishAudioTtsEngine : ITtsEngine
 {
     public const string ProviderId = "fish-audio";
     public const string MissingKeyMessage = "请先在听书设置中填写 Fish Audio API Key。";
-    // Remote synthesis usually outlasts one short sentence. Keep a wider
-    // look-ahead so playback does not run out of cached audio mid-chapter.
-    public const int RecommendedPrefetchCount = 3;
+    // Remote synthesis usually outlasts one short sentence. Short sentences
+    // are merged up to this size, and the look-ahead refills when fewer than
+    // BufferLowWaterSegments are cached or pending.
+    public const int MergeTargetCharacters = 300;
+    public const int BufferLowWaterSegments = 3;
+    public const int BufferTargetSegments = 6;
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),

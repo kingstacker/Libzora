@@ -291,7 +291,7 @@ public partial class MainWindow
             if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
             var settings = _readerTtsSettings.Clone();
             if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId)
-                settings.PrefetchCount = FishAudioTtsEngine.RecommendedPrefetchCount;
+                settings.PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments;
             if (_readerTts.EngineId != LocalSystemTtsEngine.ProviderId && _readerTts.EngineId != FishAudioTtsEngine.ProviderId)
                 settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);
             _readerTtsNotice = null;
@@ -350,7 +350,7 @@ public partial class MainWindow
             ShowReaderTtsFloatingPanelTemporarily();
             var settings = _readerTtsSettings.Clone();
             if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId)
-                settings.PrefetchCount = FishAudioTtsEngine.RecommendedPrefetchCount;
+                settings.PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments;
             await _readerTts.StartAsync(settings, ReaderToken);
             LogTtsDebug("start.done", "StartAsync returned");
             UpdateReaderTtsUi();

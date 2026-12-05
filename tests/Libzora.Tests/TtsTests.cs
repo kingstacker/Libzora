@@ -550,6 +550,21 @@ public sealed class TtsTests
     }
 
     [Fact]
+    public void ShortSentenceSegmentsMergeUpToTheTargetSize()
+    {
+        const string source = "第一句。第二句。第三句。第四句。";
+        var segments = TtsTextSegmenter.SplitSentences(source, maxCharacters: 120);
+
+        var merged = TtsTextSegmenter.MergeAdjacentSegments(source, segments, 8);
+
+        Assert.Equal(
+            ["第一句。第二句。", "第三句。第四句。"],
+            merged.Select(segment => segment.Text).ToArray());
+        Assert.Equal(0, merged[0].Start);
+        Assert.Equal(source.IndexOf("第三", StringComparison.Ordinal), merged[1].Start);
+    }
+
+    [Fact]
     public void SentenceSegmenterKeepsCrossPageSentenceTogether()
     {
         const string source = "本页末尾，下一页继续说完。";
@@ -721,6 +736,67 @@ public sealed class TtsTests
     }
 
     [Fact]
+    public async Task FishAudioMergesShortSentencesIntoOneRequest()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine { EngineId = FishAudioTtsEngine.ProviderId };
+            var player = new FakePlayer();
+            var document = new ReaderTtsDocument(
+                "book:chapter",
+                "第一句。第二句。第三句。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "chapter");
+            var stopped = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document);
+            service.StateChanged += (_, args) =>
+            {
+                if (args.State == TtsPlaybackState.Stopped)
+                    stopped.TrySetResult(true);
+            };
+
+            await service.StartAsync(new TtsSettings
+            {
+                AutoAdvance = false,
+                PrefetchCount = 0,
+            });
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var request = Assert.Single(engine.Requests);
+            Assert.Equal("第一句。第二句。第三句。", request.Text);
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    [Fact]
+    public async Task PlaybackQueueReportsBufferedOrPendingItems()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+            Assert.False(queue.IsBufferedOrPending(QueueItem("缓存探测")));
+            await queue.GetOrCreateAsync(QueueItem("缓存探测"));
+            Assert.True(queue.IsBufferedOrPending(QueueItem("缓存探测")));
+            Assert.False(queue.IsBufferedOrPending(QueueItem("另一段")));
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
     public async Task FishAudioPrefetchesNextChapterNearTheEnd()
     {
         var root = CreateTemporaryDirectory();
@@ -762,7 +838,7 @@ public sealed class TtsTests
             await service.StartAsync(new TtsSettings
             {
                 AutoAdvance = false,
-                PrefetchCount = FishAudioTtsEngine.RecommendedPrefetchCount,
+                PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments,
             });
             await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(150);

@@ -45,9 +45,9 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
-                var segments = TtsTextSegmenter.SplitPlainTextSentences(
+                var segments = BuildSegments(
                     document.Text,
-                    settings.MaxCharactersPerRequest,
+                    settings,
                     preserveLongSentences: _player is ITtsLiveSpeechPlayer);
                 if (segments.Count == 0)
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
@@ -106,16 +106,28 @@ public sealed partial class TtsService : IDisposable
                         var audioTask = _queue!.GetOrCreateForPlaybackAsync(
                             item,
                             generationCancellation.Token);
-                        _queue.Prefetch(
-                            segments
-                                .Skip(index + 1)
-                                .Take(settings.PrefetchCount)
-                                .Select(next => new TtsQueueItem(
-                                    document.BookKey ?? document.Key,
-                                    document.ChapterKey ?? document.Key,
-                                    next,
-                                    options)),
-                            cancellationToken);
+                        if (_engine?.Id == FishAudioTtsEngine.ProviderId)
+                        {
+                            EnsureFishAudioBuffer(
+                                segments,
+                                index,
+                                document,
+                                options,
+                                cancellationToken);
+                        }
+                        else
+                        {
+                            _queue.Prefetch(
+                                segments
+                                    .Skip(index + 1)
+                                    .Take(settings.PrefetchCount)
+                                    .Select(next => new TtsQueueItem(
+                                        document.BookKey ?? document.Key,
+                                        document.ChapterKey ?? document.Key,
+                                        next,
+                                        options)),
+                                cancellationToken);
+                        }
 
                         // Start the next-chapter request after the current item
                         // and its local look-ahead have entered the queue. This

@@ -6529,6 +6529,19 @@
                         Background="{DynamicResource ReaderPageBrush}"
                         BorderBrush="{DynamicResource ReaderBorderBrush}"
                         BorderThickness="1">
+                    <Border.Styles>
+                        <!-- Match the compact grips used by the reader
+                             typography settings so both panels read alike. -->
+                        <Style Selector="Slider /template/ Thumb">
+                            <Setter Property="Width" Value="12" />
+                            <Setter Property="Height" Value="12" />
+                            <Setter Property="MinWidth" Value="12" />
+                            <Setter Property="MinHeight" Value="12" />
+                            <Setter Property="MaxWidth" Value="12" />
+                            <Setter Property="MaxHeight" Value="12" />
+                            <Setter Property="CornerRadius" Value="0" />
+                        </Style>
+                    </Border.Styles>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="10"
                                     Margin="20,18,20,14">

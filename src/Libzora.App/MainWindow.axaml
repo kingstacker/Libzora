@@ -2971,6 +2971,59 @@
                                     </Grid>
                                 </Border>
                                 <ToggleSwitch x:Name="ReadingMaterialsCollapsedByDefaultCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.737AC585CF7AD245}" AutomationProperties.Name="{DynamicResource Ui.Auto.737AC585CF7AD245}" IsVisible="False" />
+                                <Expander x:Name="SettingsTtsExpander" Classes="settingsExpander"
+                                          Header="{DynamicResource Ui.Tts.Settings}"
+                                          Tag="Fish Audio"
+                                          AutomationProperties.Name="{DynamicResource Ui.Tts.Settings}"
+                                          Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
+                                    <StackPanel Spacing="14">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="Fish Audio API Key" FontSize="12" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
+                                                         PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
+                                                         AutomationProperties.Name="Fish Audio API Key"
+                                                         TextChanged="ReaderFishAudioKeyBox_TextChanged" />
+                                                <Button x:Name="SettingsFishAudioSaveButton" Grid.Column="1"
+                                                        Classes="settingsActionSave"
+                                                        Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
+                                                        Click="SettingsFishAudioSaveButton_Click" />
+                                            </Grid>
+                                        </StackPanel>
+                                        <StackPanel Spacing="6">
+                                            <TextBlock x:Name="ReaderFishAudioCustomLabel"
+                                                       Text="{DynamicResource Ui.Auto.8DCD5FE48AF91235}" FontSize="12" />
+                                            <ItemsControl x:Name="SettingsFishCustomVoiceList" IsVisible="False">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="core:TtsVoiceInfo">
+                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,2">
+                                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11"
+                                                                       Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                            <Button Grid.Column="2" Classes="quiet" Padding="10,3"
+                                                                    MinHeight="0" FontSize="11"
+                                                                    Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                    AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                    Click="SettingsFishVoiceDeleteButton_Click" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                                                <TextBox x:Name="ReaderFishAudioCustomName"
+                                                         PlaceholderText="{DynamicResource Ui.Auto.A5BD8F0C25FD508B}"
+                                                         AutomationProperties.Name="{DynamicResource Ui.Auto.A5BD8F0C25FD508B}" />
+                                                <TextBox x:Name="ReaderFishAudioCustomId" Grid.Column="1"
+                                                         PlaceholderText="{DynamicResource Ui.Auto.F32BD1F97D29B622}"
+                                                         AutomationProperties.Name="{DynamicResource Ui.Auto.F32BD1F97D29B622}" />
+                                                <Button x:Name="ReaderFishAudioCustomSave" Grid.Column="2"
+                                                        Classes="quiet" Content="{DynamicResource Ui.Auto.B1A4321BA6C9CAB4}"
+                                                        Click="ReaderFishAudioCustomSave_Click" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Expander>
                                 <Expander x:Name="SettingsLocalResourcesExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.CB3794787648BF83}" Tag="{DynamicResource Ui.Auto.ECFAB6DAC176937A}" AutomationProperties.Name="{DynamicResource Ui.Auto.CB3794787648BF83}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="16">
                                         <Border x:Name="LocalResourcesSettingsSection" Padding="0">
@@ -6479,11 +6532,23 @@
                         MaxHeight="640"
                         Background="{DynamicResource ReaderPageBrush}"
                         BorderBrush="{DynamicResource ReaderBorderBrush}"
-                        BorderThickness="1"
-                        Padding="18">
+                        BorderThickness="1">
+                    <Border.Styles>
+                        <!-- Match the compact grips used by the reader
+                             typography settings so both panels read alike. -->
+                        <Style Selector="Slider /template/ Thumb">
+                            <Setter Property="Width" Value="12" />
+                            <Setter Property="Height" Value="12" />
+                            <Setter Property="MinWidth" Value="12" />
+                            <Setter Property="MinHeight" Value="12" />
+                            <Setter Property="MaxWidth" Value="12" />
+                            <Setter Property="MaxHeight" Value="12" />
+                            <Setter Property="CornerRadius" Value="0" />
+                        </Style>
+                    </Border.Styles>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="10"
-                                    Margin="0,0,18,0">
+                                    Margin="20,18,20,14">
                             <TextBlock x:Name="ReaderTtsTitleText"
                                        Text="听书"
                                        FontSize="18"
@@ -6493,47 +6558,54 @@
                                        FontSize="11"
                                        Foreground="{DynamicResource ReaderMutedBrush}"
                                        TextWrapping="Wrap" />
-                            <StackPanel Spacing="4">
+                            <TextBlock x:Name="ReaderTtsStatusText"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource ReaderMutedBrush}"
+                                       TextWrapping="Wrap" />
+                            <StackPanel Spacing="6" Margin="0,4,0,0">
                                 <TextBlock x:Name="ReaderTtsProviderLabelText"
-                                           Text="语音引擎"
-                                           FontSize="11" />
-                                <TextBlock x:Name="ReaderTtsEngineText"
-                                           Text="系统语音"
-                                           FontSize="13" />
+                                           Text="语音引擎" FontSize="12" />
+                                <ComboBox x:Name="ReaderTtsEngineBox"
+                                          Classes="readerTtsVoice"
+                                          HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="语音引擎"
+                                          SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
                             </StackPanel>
 
-                            <StackPanel x:Name="ReaderTtsVoicePanel" Spacing="4">
-                                <TextBlock x:Name="ReaderTtsVoiceLabelText"
-                                           Text="声音"
-                                           FontSize="11" />
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                            <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,4,0,0">
+                                <StackPanel x:Name="ReaderTtsVoicePanel" Spacing="8">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                        <TextBlock x:Name="ReaderTtsVoiceLabelText" Text="声音"
+                                                   FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button x:Name="ReaderTtsRefreshVoicesButton"
+                                                Grid.Column="1" Classes="readerTtsAction readerTtsCompact"
+                                                Content="刷新语音" Click="ReaderTtsRefreshVoicesButton_Click" />
+                                        <Button x:Name="ReaderTtsPreviewButton"
+                                                Grid.Column="2" Classes="readerTtsAction readerTtsCompact"
+                                                Content="试听" Click="ReaderTtsPreviewButton_Click" />
+                                    </Grid>
                                     <ComboBox x:Name="ReaderTtsVoiceBox"
-                                              Classes="readerTtsVoice"
+                                              Classes="readerTtsVoice" HorizontalAlignment="Stretch"
                                               PlaceholderText="选择语音"
                                               SelectionChanged="ReaderTtsVoiceBox_SelectionChanged" />
-                                    <Button x:Name="ReaderTtsPreviewButton"
-                                            Grid.Column="1"
-                                            Classes="quiet"
-                                            Content="试听"
-                                            Click="ReaderTtsPreviewButton_Click" />
-                                    <Button x:Name="ReaderTtsRefreshVoicesButton"
-                                            Grid.Column="2"
-                                            Classes="quiet"
-                                            Content="刷新语音"
-                                            Click="ReaderTtsRefreshVoicesButton_Click" />
-                                </Grid>
-                                <CheckBox x:Name="ReaderTtsShowAllVoicesCheck"
-                                          Classes="readerTtsCheck"
-                                          Content="显示全部声音"
-                                          FontSize="11"
-                                          IsVisible="False"
-                                          Click="ReaderTtsShowAllVoicesCheck_Click" />
-                                <TextBlock x:Name="ReaderTtsPreviewSampleText"
-                                           Text="试听内容：你好，这是声音试听。"
-                                           FontSize="11"
-                                           Foreground="{DynamicResource ReaderMutedBrush}"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
+                                    <Border x:Name="ReaderFishAudioVoiceFrame" IsVisible="False"
+                                            BorderBrush="{DynamicResource ReaderBorderBrush}" BorderThickness="1">
+                                        <ListBox x:Name="ReaderFishAudioVoiceList"
+                                                 Classes="fishVoiceList" MaxHeight="150"
+                                                 AutomationProperties.Name="声音"
+                                                 SelectionChanged="ReaderFishAudioVoiceList_SelectionChanged" />
+                                    </Border>
+                                    <CheckBox x:Name="ReaderTtsShowAllVoicesCheck"
+                                              Classes="readerTtsCheck" Content="显示全部声音"
+                                              FontSize="11" IsVisible="False"
+                                              Click="ReaderTtsShowAllVoicesCheck_Click" />
+                                    <TextBlock x:Name="ReaderTtsPreviewSampleText"
+                                               Text="试听内容：你好，这是声音试听。" FontSize="11"
+                                               Foreground="{DynamicResource ReaderMutedBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
 
                             <StackPanel x:Name="ReaderTtsModelPanel" Spacing="4">
                                 <TextBlock x:Name="ReaderTtsModelLabelText"
@@ -6575,6 +6647,9 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
 
+                            <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,4,0,0">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
                             <StackPanel Spacing="4">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock x:Name="ReaderTtsSpeedLabelText"
@@ -6593,7 +6668,7 @@
                                         Value="1"
                                         ValueChanged="ReaderTtsSpeedSlider_ValueChanged" />
                             </StackPanel>
-                            <StackPanel Spacing="4">
+                            <StackPanel Grid.Column="1" Spacing="4">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock x:Name="ReaderTtsVolumeLabelText"
                                                Text="音量"
@@ -6611,65 +6686,14 @@
                                         Value="100"
                                         ValueChanged="ReaderTtsVolumeSlider_ValueChanged" />
                             </StackPanel>
-                            <StackPanel Spacing="4">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                    <TextBlock x:Name="ReaderTtsPitchLabelText"
-                                               Text="音调"
-                                               FontSize="11" />
-                                    <TextBlock x:Name="ReaderTtsPitchValueText"
-                                               Grid.Column="1"
-                                               FontSize="11"
-                                               Foreground="{DynamicResource ReaderMutedBrush}" />
-                                </Grid>
-                                <Slider x:Name="ReaderTtsPitchSlider"
-                                        Minimum="-100"
-                                        Maximum="100"
-                                        TickFrequency="10"
-                                        IsSnapToTickEnabled="True"
-                                        Value="0"
-                                        ValueChanged="ReaderTtsPitchSlider_ValueChanged" />
-                            </StackPanel>
+                            </Grid>
+                            </Border>
                             <CheckBox x:Name="ReaderTtsAutoAdvanceCheck"
                                       Classes="readerTtsCheck"
                                       Content="自动朗读下一章"
                                       IsChecked="True"
-                                      FontSize="12" />
-                            <TextBlock x:Name="ReaderTtsStatusText"
-                                       FontSize="10"
-                                       Foreground="{DynamicResource ReaderMutedBrush}"
-                                       TextWrapping="Wrap" />
-                            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
-                                  ColumnSpacing="8"
-                                  HorizontalAlignment="Center">
-                                <Button x:Name="ReaderTtsApplyButton"
-                                        Classes="readerTtsAction"
-                                        Content="应用设置"
-                                        Click="ReaderTtsApplyButton_Click" />
-                                <Button x:Name="ReaderTtsPlayButton"
-                                        Grid.Column="1"
-                                        Classes="readerTtsAction primary"
-                                        Background="{DynamicResource ReaderPageBrush}"
-                                        Foreground="{DynamicResource ReaderInkBrush}"
-                                        BorderBrush="{DynamicResource ReaderInkBrush}"
-                                        ContentTemplate="{StaticResource ReaderTtsButtonTextTemplate}"
-                                        Content="播放"
-                                        Click="ReaderTtsPlayButton_Click" />
-                                <Button x:Name="ReaderTtsPreviousSegmentButton"
-                                        Grid.Column="2"
-                                        Classes="readerTtsAction"
-                                        Content="上一段"
-                                        Click="ReaderTtsPreviousSegmentButton_Click" />
-                                <Button x:Name="ReaderTtsNextSegmentButton"
-                                        Grid.Column="3"
-                                        Classes="readerTtsAction"
-                                        Content="下一段"
-                                        Click="ReaderTtsNextSegmentButton_Click" />
-                                <Button x:Name="ReaderTtsStopButton"
-                                        Grid.Column="4"
-                                        Classes="readerTtsAction"
-                                        Content="停止"
-                                        Click="ReaderTtsStopButton_Click" />
-                            </Grid>
+                                      FontSize="12"
+                                      Click="ReaderTtsAutoAdvanceCheck_Click" />
                         </StackPanel>
                     </ScrollViewer>
                 </Border>

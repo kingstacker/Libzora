@@ -45,10 +45,11 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
-                var segments = TtsTextSegmenter.SplitPlainTextSentences(
+                var segments = BuildSegments(
                     document.Text,
-                    settings.MaxCharactersPerRequest,
-                    preserveLongSentences: _player is ITtsLiveSpeechPlayer);
+                    settings,
+                    preserveLongSentences: _player is ITtsLiveSpeechPlayer,
+                    startOffset: document.StartOffset);
                 if (segments.Count == 0)
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
 
@@ -96,27 +97,55 @@ public sealed partial class TtsService : IDisposable
                     var livePlayer = _player as ITtsLiveSpeechPlayer;
                     if (livePlayer is null)
                     {
-                        var audioTask = _queue!.GetOrCreateAsync(
+                        using var generationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        lock (_gate)
+                        {
+                            if (_disposed || generation != _generation) return;
+                            if (_requestedSegmentIndex >= 0) generationCancellation.Cancel();
+                            else _playbackCancellation = generationCancellation;
+                        }
+                        var audioTask = _queue!.GetOrCreateForPlaybackAsync(
                             item,
-                            cancellationToken);
-                        _queue.Prefetch(
-                            segments
-                                .Skip(index + 1)
-                                .Take(settings.PrefetchCount)
-                                .Select(next => new TtsQueueItem(
-                                    document.BookKey ?? document.Key,
-                                    document.ChapterKey ?? document.Key,
-                                    next,
-                                    options)),
-                            cancellationToken);
+                            generationCancellation.Token);
+                        if (_engine?.Id == FishAudioTtsEngine.ProviderId)
+                        {
+                            if (settings.PrefetchCount > 0)
+                            {
+                                EnsureFishAudioBuffer(
+                                    segments,
+                                    index,
+                                    document,
+                                    options,
+                                    cancellationToken);
+                            }
+                        }
+                        else
+                        {
+                            _queue.Prefetch(
+                                segments
+                                    .Skip(index + 1)
+                                    .Take(settings.PrefetchCount)
+                                    .Select(next => new TtsQueueItem(
+                                        document.BookKey ?? document.Key,
+                                        document.ChapterKey ?? document.Key,
+                                        next,
+                                        options)),
+                                cancellationToken);
+                        }
 
                         // Start the next-chapter request after the current item
                         // and its local look-ahead have entered the queue. This
                         // preserves first-sentence latency while allowing the
                         // next chapter to be ready when the transition arrives.
+                        // A remote engine queues the next-chapter window only
+                        // near the end so it cannot starve current audio.
+                        var nextChapterPrefetchDue =
+                            _engine?.Id != FishAudioTtsEngine.ProviderId
+                            || index + settings.PrefetchCount >= segments.Count;
                         if (!nextChapterPrefetchStarted
                             && selection is null
                             && settings.PrefetchCount > 0
+                            && nextChapterPrefetchDue
                             && _prefetchDocumentAccessor is not null)
                         {
                             nextChapterPrefetchStarted = true;
@@ -126,7 +155,21 @@ public sealed partial class TtsService : IDisposable
                                 cancellationToken);
                         }
 
-                        result = await audioTask.ConfigureAwait(false);
+                        try
+                        {
+                            result = await audioTask.ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                            && TryTakeRequestedSegment(generation, out var target))
+                        {
+                            index = target - 1;
+                            continue;
+                        }
+                        finally
+                        {
+                            lock (_gate)
+                                if (ReferenceEquals(_playbackCancellation, generationCancellation)) _playbackCancellation = null;
+                        }
                         if (!IsGenerationCurrent(generation)) return;
                         if (!result.IsSuccess || string.IsNullOrWhiteSpace(result.AudioPath))
                         {
@@ -153,14 +196,22 @@ public sealed partial class TtsService : IDisposable
 
                     if (!IsGenerationCurrent(generation)) return;
                     var highlightDocument = selection ?? current;
-                    var highlight = highlightDocument.MapHighlight?.Invoke(
-                        segment.Start,
-                        segment.Length)
-                        ?? (segment.Start, segment.Length);
-                    await highlightDocument.Highlight(
-                            highlight.Start,
-                            highlight.Length)
-                        .ConfigureAwait(false);
+                    var timingMarkers = result?.TimingMarkers;
+                    var useTimingHighlights = _engine?.Id == FishAudioTtsEngine.ProviderId
+                        && livePlayer is null
+                        && timingMarkers is { Count: > 1 }
+                        && IsUsableTimingMarkers(segment, timingMarkers);
+                    if (!useTimingHighlights)
+                    {
+                        var highlight = highlightDocument.MapHighlight?.Invoke(
+                            segment.Start,
+                            segment.Length)
+                            ?? (segment.Start, segment.Length);
+                        await highlightDocument.Highlight(
+                                highlight.Start,
+                                highlight.Length)
+                            .ConfigureAwait(false);
+                    }
 
                     using var playbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     lock (_gate)
@@ -177,7 +228,15 @@ public sealed partial class TtsService : IDisposable
                         generation);
                     using var positionCancellation = CancellationTokenSource.CreateLinkedTokenSource(playbackCancellation.Token);
                     var positionTask = FollowSpeechPositionAsync(
-                        highlightDocument, segment, result?.TimingMarkers, generation, navigationVersion, positionCancellation.Token);
+                        highlightDocument, segment, timingMarkers, generation, navigationVersion, positionCancellation.Token);
+                    var timingTask = useTimingHighlights
+                        ? FollowTimingHighlightsAsync(
+                            highlightDocument,
+                            segment,
+                            timingMarkers!,
+                            generation,
+                            positionCancellation.Token)
+                        : Task.CompletedTask;
                     try
                     {
                         if (livePlayer is not null)
@@ -199,6 +258,8 @@ public sealed partial class TtsService : IDisposable
                             if (ReferenceEquals(_playbackCancellation, playbackCancellation)) _playbackCancellation = null;
                         try { await positionTask.ConfigureAwait(false); }
                         catch (OperationCanceledException) { }
+                        try { await timingTask.ConfigureAwait(false); }
+                        catch (OperationCanceledException) { }
                     }
 
                     if (TryTakeRequestedSegment(generation, out requestedIndex))
@@ -209,6 +270,7 @@ public sealed partial class TtsService : IDisposable
 
                 if (documentChanged)
                 {
+                    if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
                     if (selection is not null) break;
                     continue;
                 }

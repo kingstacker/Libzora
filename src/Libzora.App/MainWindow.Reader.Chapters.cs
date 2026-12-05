@@ -16,7 +16,11 @@ public partial class MainWindow
         bool positionAtStart = false)
     {
         if (!_readerTtsAutoNavigation)
+        {
+            LogTtsDebug("chapter.stop",
+                $"state={_readerTts.State} pendingResume={_readerTtsResumePendingAfterUserNavigation}");
             await _readerTts.StopAsync();
+        }
         var chapterTiming = Stopwatch.StartNew();
         await ResetReaderInPageSearchForNavigationAsync();
         ClearReaderBookmarkPendingLocation();

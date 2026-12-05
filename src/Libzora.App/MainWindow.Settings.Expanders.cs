@@ -34,6 +34,8 @@ public partial class MainWindow
         {
             if (ReferenceEquals(sender, SettingsAiExpander))
                 await EnsureMainReaderAiSettingsLoadedAsync();
+            else if (ReferenceEquals(sender, SettingsTtsExpander))
+                await EnsureFishAudioSettingsLoadedAsync();
             else if (ReferenceEquals(sender, SettingsTrashExpander))
                 await RefreshTrashItemsAsync();
             else if (ReferenceEquals(sender, SettingsDiagnosticsExpander))

@@ -3791,4 +3791,22 @@
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">梅樹</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">白樺</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">猴麵包樹</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio 暫不支援調整音調。</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">切換語音引擎失敗：{0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">已儲存，留空保留原金鑰</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">自訂音色</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">音色名稱</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">音色 ID</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">新增音色</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">請輸入音色名稱和音色 ID。</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">此音色 ID 已在預設清單中。</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">音色已儲存。</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">儲存音色失敗：{0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">聽書設定</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">切換位置後啟動聽書失敗：{0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">讀取聽書設定失敗，請重新開啟應用程式後再試。</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">刪除自訂音色</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">將從清單中移除「{0}」，不會刪除 Fish Audio 帳號中的音色。</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">音色已刪除。</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">刪除音色失敗：{0}</x:String>
 </ResourceDictionary>

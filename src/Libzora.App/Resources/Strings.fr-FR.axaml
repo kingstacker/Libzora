@@ -3791,4 +3791,22 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">Prunier en fleurs</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">Bouleau</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">Baobab</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio ne permet pas encore de régler la hauteur.</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">Impossible de changer de moteur vocal : {0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">Enregistrée ; laisser vide pour conserver la clé</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">Voix personnalisées</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">Nom de la voix</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">ID de la voix</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">Ajouter une voix</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">Saisissez le nom et l’ID de la voix.</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Cet ID figure déjà dans les voix prédéfinies.</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voix enregistrée.</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossible d’enregistrer la voix : {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossible de démarrer la lecture après le changement de position : {0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Supprimer la voix personnalisée</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">« {0} » sera retiré de la liste. La voix reste dans votre compte Fish Audio.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voix supprimée.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Impossible de supprimer la voix : {0}</x:String>
 </ResourceDictionary>

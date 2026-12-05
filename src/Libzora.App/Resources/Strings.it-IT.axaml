@@ -3791,4 +3791,22 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">Susino in fiore</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">Betulla</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">Baobab</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio non supporta ancora la regolazione del tono.</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">Impossibile cambiare il motore vocale: {0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">Salvata; lascia vuoto per mantenere la chiave</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">Voci personalizzate</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">Nome voce</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">ID voce</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">Aggiungi voce</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">Inserisci il nome e l’ID della voce.</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Questo ID è già tra le voci predefinite.</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voce salvata.</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossibile salvare la voce: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Impostazioni lettura ad alta voce</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossibile avviare la lettura dopo lo spostamento: {0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossibile leggere le impostazioni di lettura ad alta voce. Riapri l’app e riprova.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Elimina voce personalizzata</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">«{0}» verrà rimosso dall’elenco. La voce resta nel tuo account Fish Audio.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voce eliminata.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Impossibile eliminare la voce: {0}</x:String>
 </ResourceDictionary>

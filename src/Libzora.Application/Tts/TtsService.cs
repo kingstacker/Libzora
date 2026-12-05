@@ -134,6 +134,68 @@ public sealed partial class TtsService : IDisposable
         };
     }
 
+    /// <summary>
+    /// Sentence segments; Fish Audio merges adjacent short sentences into one
+    /// request, except around <paramref name="startOffset"/>: the first spoken
+    /// chunk stays sentence-sized so audio starts sooner. Sentence timing
+    /// markers keep the highlight sentence-sized.
+    /// </summary>
+    private IReadOnlyList<TtsTextSegment> BuildSegments(
+        string text,
+        TtsSettings settings,
+        bool preserveLongSentences,
+        int startOffset)
+    {
+        var sentences = TtsTextSegmenter.SplitPlainTextSentences(
+            text,
+            settings.MaxCharactersPerRequest,
+            preserveLongSentences);
+        return _engine?.Id == FishAudioTtsEngine.ProviderId && sentences.Count > 1
+            ? TtsTextSegmenter.MergeAdjacentSegments(
+                text,
+                sentences,
+                Math.Min(
+                    FishAudioTtsEngine.MergeTargetCharacters,
+                    settings.MaxCharactersPerRequest),
+                startOffset)
+            : sentences;
+    }
+
+    /// <summary>
+    /// Keeps a remote engine's look-ahead filled: request the missing segments
+    /// only when fewer than the low-water mark are cached or pending.
+    /// </summary>
+    private void EnsureFishAudioBuffer(
+        IReadOnlyList<TtsTextSegment> segments,
+        int index,
+        ReaderTtsDocument document,
+        TtsOptions options,
+        CancellationToken cancellationToken)
+    {
+        if (_queue is null) return;
+        var buffered = 0;
+        var pending = new List<TtsQueueItem>();
+        for (var next = index + 1;
+             next < segments.Count
+                && buffered + pending.Count < FishAudioTtsEngine.BufferTargetSegments;
+             next++)
+        {
+            var item = new TtsQueueItem(
+                document.BookKey ?? document.Key,
+                document.ChapterKey ?? document.Key,
+                segments[next],
+                options);
+            if (_queue.IsBufferedOrPending(item))
+                buffered++;
+            else
+                pending.Add(item);
+        }
+
+        if (buffered >= FishAudioTtsEngine.BufferLowWaterSegments || pending.Count == 0)
+            return;
+        _queue.Prefetch(pending, cancellationToken);
+    }
+
     /// <summary>Keep settings accessible even when system voices are missing.</summary>
     public bool CanOpen => !_disposed && _player is not null;
 

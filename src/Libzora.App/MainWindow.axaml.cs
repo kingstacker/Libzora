@@ -251,13 +251,22 @@ public partial class MainWindow : Window
         _queryRewriteService = modules.Ai.QueryRewrite;
         _ttsSettingsStore = modules.Reader.TtsSettings;
         _ttsCacheManager = modules.Reader.TtsCache;
+        _fishAudioSettingsStore = new FishAudioSettingsStore(_paths, _secretProtector);
+        _fishAudioEngine = services?.TtsEngine is null
+            ? null
+            : new FishAudioTtsEngine(() => _fishAudioApiKey);
+        _desktopTtsEngine = services?.TtsEngine is { } platformEngine
+            ? new DesktopTtsEngine(platformEngine, _fishAudioEngine!)
+            : null;
         _readerTts = new TtsService(
-            services?.TtsEngine,
+            _desktopTtsEngine,
             _ttsCacheManager,
             services?.TtsAudioPlayer,
             GetCurrentReaderTtsDocument,
             AdvanceReaderForTtsAsync,
-            services?.TtsEnvironmentSetup,
+            _desktopTtsEngine is not null && services?.TtsEnvironmentSetup is { } platformSetup
+                ? new DesktopTtsEnvironment(_desktopTtsEngine, platformSetup)
+                : services?.TtsEnvironmentSetup,
             GetNextReaderTtsDocumentAsync);
         _readerTts.StateChanged += ReaderTts_StateChanged;
         _readerTts.EnvironmentChanged += ReaderTts_EnvironmentChanged;

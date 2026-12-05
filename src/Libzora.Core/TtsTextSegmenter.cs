@@ -265,6 +265,58 @@ public static class TtsTextSegmenter
     }
 
     /// <summary>
+    /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>;
+    /// the group containing <paramref name="unmergedOffset"/> stays
+    /// sentence-sized so playback can start with a shorter request.
+    /// Offsets still refer to the original <paramref name="text"/>.
+    /// </summary>
+    public static IReadOnlyList<TtsTextSegment> MergeAdjacentSegments(
+        string? text,
+        IReadOnlyList<TtsTextSegment> segments,
+        int targetCharacters,
+        int unmergedOffset = -1)
+    {
+        ArgumentNullException.ThrowIfNull(segments);
+        if (string.IsNullOrEmpty(text) || segments.Count <= 1)
+            return segments;
+
+        targetCharacters = Math.Max(1, targetCharacters);
+        var merged = new List<TtsTextSegment>(segments.Count);
+        var index = 0;
+        while (index < segments.Count)
+        {
+            var first = segments[index];
+            var end = first.End;
+            var next = index + 1;
+            while (next < segments.Count
+                && segments[next].Start >= first.Start
+                && segments[next].End - first.Start <= targetCharacters)
+            {
+                end = segments[next].End;
+                next++;
+            }
+
+            var containsStart = unmergedOffset >= first.Start && unmergedOffset < end;
+            if (next == index + 1 || containsStart || end <= first.Start || end > text.Length)
+            {
+                for (var sentenceIndex = index; sentenceIndex < next; sentenceIndex++)
+                    merged.Add(segments[sentenceIndex]);
+            }
+            else
+            {
+                var start = first.Start;
+                merged.Add(new TtsTextSegment(
+                    start,
+                    end - start,
+                    text.Substring(start, end - start)));
+            }
+            index = next;
+        }
+
+        return merged;
+    }
+
+    /// <summary>
     /// Keeps the historical page-aware entry point for callers that already
     /// provide layout offsets, but never treats a visual page boundary as a
     /// speech boundary. A sentence that crosses pages must stay in one audio

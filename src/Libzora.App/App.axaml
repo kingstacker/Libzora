@@ -84,14 +84,6 @@
             </Border>
         </ControlTemplate>
 
-        <DataTemplate x:Key="ReaderTtsButtonTextTemplate">
-            <TextBlock Text="{Binding}"
-                       Foreground="{Binding $parent[Button].Foreground}"
-                       FontSize="{Binding $parent[Button].FontSize}"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center" />
-        </DataTemplate>
-
         <DataTemplate x:Key="ReaderTtsFloatingGlyphTemplate">
             <TextBlock Text="{Binding}"
                        Foreground="{Binding $parent[Button].Foreground}"
@@ -2831,6 +2823,12 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
         </Style>
+        <Style Selector="Button.readerTtsAction.readerTtsCompact">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ReaderBorderBrush}" />
+        </Style>
         <Style Selector="Button.readerTtsAction.primary">
             <Setter Property="Background" Value="{DynamicResource ReaderPageBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
@@ -3173,6 +3171,34 @@
         <Style Selector="ListBoxItem:selected:pointerover">
             <Setter Property="Background" Value="{DynamicResource InkBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+        </Style>
+
+        <!-- Keep speech voices readable in both reader themes, with a quiet
+             selected row and a narrow marker instead of the global black fill. -->
+        <Style Selector="ListBox.fishVoiceList ListBoxItem">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:pointerover,
+                         ListBox.fishVoiceList ListBoxItem:selected,
+                         ListBox.fishVoiceList ListBoxItem:selected:pointerover">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem Border.fishVoiceRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:pointerover Border.fishVoiceRow">
+            <Setter Property="Background" Value="{DynamicResource ReaderHoverBrush}" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:selected Border.fishVoiceRow,
+                         ListBox.fishVoiceList ListBoxItem:selected:pointerover Border.fishVoiceRow">
+            <Setter Property="Background" Value="{DynamicResource ReaderSelectedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ReaderInkBrush}" />
         </Style>
 
         <!-- The citation picker keeps hover and selection quiet and distinct.

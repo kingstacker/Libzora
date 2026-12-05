@@ -2320,7 +2320,7 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    func testMaterialsBookAndBookmarkOpenAndCloseReader() throws {
+    func testMaterialsBookTogglesChildrenAndBookmarkStillOpensReader() throws {
         app.tabBars.buttons["资料"].tap()
         let bookmarks = app.segmentedControls["materials.filter"].buttons["书签"]
         XCTAssertTrue(bookmarks.waitForExistence(timeout: 15))
@@ -2328,25 +2328,28 @@ final class NativeFrontendTests: XCTestCase {
 
         let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.book.'")).firstMatch
         try XCTSkipUnless(book.waitForExistence(timeout: 10), "This preview library needs a saved bookmark.")
-        book.tap()
-        let position = app.staticTexts["reader.position"]
-        XCTAssertTrue(position.waitForExistence(timeout: 40))
-        attachScreenshot("阅读资料打开书籍")
-        let back = app.buttons["reader.close"]
-        XCTAssertTrue(toggleReaderChrome(until: back))
-        back.tap()
-        XCTAssertTrue(waitUntil { book.isHittable && !position.isHittable })
-
         let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
+        let entryId = entry.identifier
+        let position = app.staticTexts["reader.position"]
+        // Real touches in both the cover and the title area only fold children.
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { !self.app.buttons[entryId].exists })
+        XCTAssertFalse(position.exists)
+        attachScreenshot("阅读资料-封面行收起")
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons[entryId].waitForExistence(timeout: 10))
+        XCTAssertFalse(position.exists)
+        attachScreenshot("阅读资料-封面行展开")
+
+        app.buttons[entryId].tap()
         XCTAssertTrue(position.waitForExistence(timeout: 40))
         let bookmark = app.buttons["reader.bookmark"]
         XCTAssertTrue(toggleReaderChrome(until: bookmark))
         XCTAssertTrue(bookmark.isEnabled)
         attachScreenshot("阅读资料打开书签位置")
-        back.tap()
-        XCTAssertTrue(waitUntil { entry.isHittable && !position.isHittable })
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(waitUntil { self.app.buttons[entryId].isHittable && !position.isHittable })
         attachScreenshot("关闭书籍返回阅读资料")
     }
 

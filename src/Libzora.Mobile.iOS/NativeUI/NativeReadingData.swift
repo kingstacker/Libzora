@@ -8,6 +8,8 @@ struct NativeMaterials: View {
     @State private var loading = true
     @State private var exporting = false
     @State private var openedEntryId: String?
+    @State private var collapsedBookIds: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDeletes = NativePendingMaterialDeletes()
     @State private var editingReflection: (bookId: String, title: String)?
     private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
@@ -100,44 +102,43 @@ struct NativeMaterials: View {
                         let book = books[id]
                         let bookTitle = book?.title ?? records.first?.bookTitle ?? L("未知书名")
                         let coverKey = "materials:\(id)"
-                        if let book {
-                            Button {
-                                store.perform {
-                                    try await store.openReader(book, sourceKey: coverKey, source: .materials)
-                                }
-                            } label: {
-                                HStack(spacing: 14) {
+                        let collapsed = collapsedBookIds.contains(id)
+                        Button {
+                            openedEntryId = nil
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                if collapsed { collapsedBookIds.remove(id) }
+                                else { collapsedBookIds.insert(id) }
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                if let book {
                                     BookCover(book: book, width: 48, height: 68)
                                         .trackBookOpenFrame(key: coverKey)
-                                        .opacity(store.isBookCoverHidden(forKey: coverKey) ? 0 : 1)
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(bookTitle).font(NativeTheme.font(15)).lineLimit(2)
-                                        Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
-                                            .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.padding(.vertical, 12).contentShape(Rectangle())
-                            }.id(id).buttonStyle(.plain).allowsHitTesting(!store.openingReader).accessibilityIdentifier("materials.book.\(id)")
-                        } else {
-                            HStack(spacing: 14) {
-                                BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath, updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                                } else {
+                                    BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath,
+                                              updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                                }
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(bookTitle + L("（已移出书库）")).font(NativeTheme.font(15)).lineLimit(2)
+                                    Text(bookTitle + (book == nil ? L("（已移出书库）") : ""))
+                                        .font(NativeTheme.font(15)).lineLimit(2)
                                     Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
                                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.vertical, 12)
-                            .id(id)
-                            .accessibilityElement(children: .combine)
+                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
+                            }.padding(.vertical, 12).contentShape(Rectangle())
+                        }.id(id).buttonStyle(.plain).allowsHitTesting(!store.openingReader)
+                            .accessibilityValue(collapsed ? L("展开") : L("收起"))
                             .accessibilityIdentifier("materials.book.\(id)")
-                        }
 
-                        VStack(spacing: 6) {
-                            ForEach(records) { item in
-                                materialEntry(item, book: book, coverKey: coverKey)
+                        if !collapsed {
+                            VStack(spacing: 6) {
+                                ForEach(records) { item in
+                                    materialEntry(item, book: book, coverKey: coverKey)
+                                }
                             }
+                            .padding(.bottom, 14)
                         }
-                        .padding(.bottom, 14)
                     }
                 }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 4).padding(.bottom, 28)
             }
@@ -278,6 +279,7 @@ struct NativeReadingDashboard: View {
     @State private var period = 0
     @State private var picked: String?
     @State private var allMedals = false
+    @State private var loadRevision = 0
     private var dashboard: ReadingDashboard? { value?.dashboard }
     private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var secondaryText: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
@@ -317,33 +319,7 @@ struct NativeReadingDashboard: View {
                     dailyChart(value)
                     Text(L("最近在读")).font(NativeTheme.font(16, relativeTo: .headline))
                     if value.dashboard.recentBooks.isEmpty { Text(L("还没有阅读记录")).foregroundStyle(secondaryText) }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(value.dashboard.recentBooks.prefix(10)) { item in
-                                if let book = store.library.first(where: { $0.id == item.bookId }) {
-                                    let coverKey = "dashboardRecent:\(book.id)"
-                                    Button {
-                                        let frame = NativeBookCoverFrames.get(coverKey)
-                                        store.perform {
-                                            try await store.openReader(book, sourceFrame: frame, sourceKey: coverKey, source: .dashboard)
-                                        }
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            BookCover(book: book, width: 96, height: 138)
-                                                .trackBookOpenFrame(key: coverKey)
-                                                .opacity(store.isBookCoverHidden(forKey: coverKey) ? 0 : 1)
-                                            Text(book.title).font(NativeTheme.font(13)).lineLimit(1)
-                                            HStack(spacing: 6) {
-                                                NativeThinProgress(value: item.progressPercent)
-                                                Text("\(item.progressPercent, specifier: "%.0f")%").font(NativeTheme.font(11, relativeTo: .caption2)).foregroundStyle(mutedText)
-                                            }
-                                        }.frame(width: 96).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).allowsHitTesting(!store.openingReader)
-                                        .accessibilityIdentifier("dashboard.recent.\(book.id)")
-                                }
-                            }
-                        }.padding(.vertical, 4)
-                    }
+                    NativeRecentReadingBooks(store: store, items: Array(value.dashboard.recentBooks.prefix(10)))
                     Text(L("读得最久")).font(NativeTheme.font(16, relativeTo: .headline))
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(value.dashboard.mostReadBooks.filter { $0.cumulativeSeconds > 0 }.prefix(5)) { item in dashboardBook(item, detail: readingDuration(item.cumulativeSeconds)) }
@@ -371,17 +347,9 @@ struct NativeReadingDashboard: View {
             }.refreshable { await load() }
                 .background(NativeAmbientBackground()).navigationBarHidden(true)
                 .overlay(alignment: .top) { NativeStatusBarGlass() }
-                .task(id: "\(period):\(store.uiLanguage):\(store.readerCloseRevision)") { await load() }
+                .task(id: "\(period):\(store.uiLanguage):\(store.readerCloseRevision):\(store.closingReader):\(store.readerBook == nil)") { await load() }
                 .onChange(of: store.activeTab) { tab in
                     if tab == 2 { Task { await load() } }
-                }
-                .onChange(of: store.readerBook == nil) { closed in
-                    guard closed, store.activeTab == 2 else { return }
-                    Task {
-                        try? await Task.sleep(nanoseconds: UInt64((NativeBookOpenTransitionPolicy.closeToCoverCleanupDelay + 0.08) * 1_000_000_000))
-                        guard store.readerBook == nil else { return }
-                        await load()
-                    }
                 }
         }
     }
@@ -555,15 +523,25 @@ struct NativeReadingDashboard: View {
         }.padding(16).background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
     }
     private func load() async {
-        defer { if !Task.isCancelled { store.readyWidgetTabs.insert(2) } }
+        // Do not consume a reorder underneath the reader or while its closing
+        // cover is still flying to the old slot. Close completion saves the
+        // reading record before triggering the next visible refresh. An initial
+        // load is allowed during widget handoff: it must mark the destination
+        // ready before backend teardown, and has no existing cards to reorder.
+        guard store.activeTab == 2, store.readerBook == nil,
+              !store.closingReader || value == nil else { return }
+        loadRevision += 1
+        let revision = loadRevision
+        defer { if !Task.isCancelled && revision == loadRevision { store.readyWidgetTabs.insert(2) } }
         do {
             let result: DashboardSnapshot = try await store.request("dashboard.get", ["period": period])
-            if !Task.isCancelled {
+            if !Task.isCancelled && revision == loadRevision && store.activeTab == 2
+                && store.readerBook == nil && (!store.closingReader || value == nil) {
                 if !result.buckets.contains(where: { $0.id == picked }) { picked = nil }
                 value = result
             }
         }
-        catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
+        catch { if !Task.isCancelled && revision == loadRevision { store.failure = error.localizedDescription } }
     }
 }
 

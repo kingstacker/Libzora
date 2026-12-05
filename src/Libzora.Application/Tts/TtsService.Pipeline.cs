@@ -66,13 +66,18 @@ public sealed partial class TtsService : IDisposable
                 return;
             }
 
-            var nextSegments = TtsTextSegmenter.SplitPlainTextSentences(
+            var nextSegments = BuildSegments(
                 nextDocument.Text,
-                settings.MaxCharactersPerRequest);
+                settings,
+                preserveLongSentences: _player is ITtsLiveSpeechPlayer,
+                startOffset: nextDocument.StartOffset);
             var options = BuildOptions(settings);
+            var prefetchLimit = _engine?.Id == FishAudioTtsEngine.ProviderId
+                ? FishAudioTtsEngine.BufferTargetSegments
+                : settings.PrefetchCount;
             _queue?.Prefetch(
                 nextSegments
-                    .Take(settings.PrefetchCount)
+                    .Take(prefetchLimit)
                     .Select(segment => new TtsQueueItem(
                         nextDocument.BookKey ?? nextDocument.Key,
                         nextDocument.ChapterKey ?? nextDocument.Key,

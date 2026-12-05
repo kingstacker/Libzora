@@ -14,13 +14,15 @@ public sealed partial class TtsService : IDisposable
         ArgumentNullException.ThrowIfNull(settings);
         var normalized = TtsSettings.Normalize(settings);
         var restartActiveSegment = false;
+        var optionsChanged = false;
         lock (_gate)
         {
             if (_disposed) return;
             var previousOptions = BuildOptions(_settings);
             var nextOptions = BuildOptions(normalized);
             _settings = normalized;
-            if (!Equals(previousOptions, nextOptions)
+            optionsChanged = !Equals(previousOptions, nextOptions);
+            if (optionsChanged
                 && _loopTask is { IsCompleted: false }
                 && _currentSegments is { Count: > 0 }
                 && _currentSegmentIndex >= 0)
@@ -40,6 +42,8 @@ public sealed partial class TtsService : IDisposable
             }
         }
 
+        if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
+            _queue?.CancelPrefetch();
         if (restartActiveSegment)
         {
             CancelPendingNavigation();
@@ -69,7 +73,11 @@ public sealed partial class TtsService : IDisposable
             segmentIndex = _segmentIndex;
             segmentCount = _segmentCount;
         }
-        if (paused) CancelPendingNavigation();
+        if (paused)
+        {
+            CancelPendingNavigation();
+            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+        }
         SetState(nextState, null, segmentIndex, segmentCount);
     }
 
@@ -82,6 +90,7 @@ public sealed partial class TtsService : IDisposable
         if (state == TtsPlaybackState.Playing)
         {
             _player.Pause();
+            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
             CancelPendingNavigation();
             SetState(
                 TtsPlaybackState.Paused,
@@ -149,8 +158,9 @@ public sealed partial class TtsService : IDisposable
         }
 
         CancelPendingNavigation();
-        // Stop only the audio. The session token stays alive so the loop can
-        // continue with the requested segment and prefetching is preserved.
+        // The session stays alive while speculative Fish Audio requests are
+        // discarded; the requested segment will start its own look-ahead.
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
         _player.Stop();
         return Task.CompletedTask;
     }
@@ -236,6 +246,7 @@ public sealed partial class TtsService : IDisposable
     {
         Interlocked.Increment(ref _navigationVersion);
         CancelPendingNavigation();
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
     }
 
     private void CancelPendingNavigation()
@@ -244,6 +255,92 @@ public sealed partial class TtsService : IDisposable
         {
             try { _navigationCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
+        }
+    }
+
+    private static bool IsUsableTimingMarkers(
+        TtsTextSegment segment,
+        IReadOnlyList<TtsTimingMarker>? markers)
+    {
+        if (markers is not { Count: > 0 }) return false;
+        var previousStart = -1;
+        var previousTime = -1d;
+        foreach (var marker in markers)
+        {
+            if (marker.Start < previousStart
+                || marker.Start < 0
+                || marker.Length <= 0
+                || (long)marker.Start + marker.Length > segment.Text.Length
+                || !double.IsFinite(marker.Seconds)
+                || marker.Seconds < previousTime
+                || marker.Seconds < 0)
+            {
+                return false;
+            }
+            previousStart = marker.Start;
+            previousTime = marker.Seconds;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Highlights each sentence of one merged request as its timestamp arrives.
+    /// Uses the platform playback clock when available; otherwise a monotonic
+    /// clock adjusted for pauses is close enough for sentence-sized ranges.
+    /// </summary>
+    private async Task FollowTimingHighlightsAsync(
+        ReaderTtsDocument document,
+        TtsTextSegment segment,
+        IReadOnlyList<TtsTimingMarker> markers,
+        int generation,
+        CancellationToken token)
+    {
+        var clock = _player as ITtsPlaybackClock;
+        var stopwatch = Stopwatch.StartNew();
+        var pausedTotal = TimeSpan.Zero;
+        TimeSpan? pauseStarted = null;
+
+        double ElapsedSeconds()
+        {
+            var elapsed = stopwatch.Elapsed;
+            var paused = pausedTotal
+                + (pauseStarted is { } started ? elapsed - started : TimeSpan.Zero);
+            return Math.Max(0, (elapsed - paused).TotalSeconds);
+        }
+
+        foreach (var marker in markers)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsGenerationCurrent(generation)
+                    || HasPendingSegmentRequest(generation)
+                    || _state is not TtsPlaybackState.Playing)
+                {
+                    return;
+                }
+
+                var position = clock is not null && clock.TryGetPosition(out var measured)
+                    ? measured.TotalSeconds
+                    : ElapsedSeconds();
+                if (position >= marker.Seconds) break;
+
+                var paused = _player?.IsPaused == true;
+                if (paused && pauseStarted is null)
+                    pauseStarted = stopwatch.Elapsed;
+                else if (!paused && pauseStarted is { } started)
+                {
+                    pausedTotal += stopwatch.Elapsed - started;
+                    pauseStarted = null;
+                }
+                await Task.Delay(50, token).ConfigureAwait(false);
+            }
+
+            var mapped = document.MapHighlight?.Invoke(
+                segment.Start + marker.Start,
+                marker.Length)
+                ?? (segment.Start + marker.Start, marker.Length);
+            await document.Highlight(mapped.Item1, mapped.Item2).ConfigureAwait(false);
         }
     }
 

@@ -235,6 +235,7 @@ public partial class MainWindow
 
     private async Task MoveReaderChapterFromScrollAsync(int direction)
     {
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
         try
         {
             await MoveReaderChapterAsync(direction);
@@ -242,6 +243,8 @@ public partial class MainWindow
         finally
         {
             _readerScrollPollRunning = false;
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 
@@ -449,36 +452,50 @@ public partial class MainWindow
         direction = Math.Sign(direction);
         if (direction == 0) return;
 
+        // Turning a page while listening re-reads from the new visible page
+        // once the user stops paging for a moment.
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        if (!_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
+
         var navigation = direction * (chapterOnly ? 2 : 1);
         Interlocked.Exchange(ref _readerPendingKeyboardNavigation, navigation);
-        while (true)
+        try
         {
-            // Park until the gate is free instead of dropping the request: a
-            // click or wheel notch that arrives while a page-turn animation
-            // is still playing must still turn once the animation settles,
-            // exactly like the user expects from rapid paging.
-            await _readerPageTurnGate.WaitAsync(ReaderToken);
-            try
+            while (true)
             {
-                while ((navigation = Interlocked.Exchange(
-                           ref _readerPendingKeyboardNavigation,
-                           0)) != 0)
+                // Park until the gate is free instead of dropping the request: a
+                // click or wheel notch that arrives while a page-turn animation
+                // is still playing must still turn once the animation settles,
+                // exactly like the user expects from rapid paging.
+                await _readerPageTurnGate.WaitAsync(ReaderToken);
+                try
                 {
-                    await TurnReaderPageCoreAsync(
-                        Math.Sign(navigation),
-                        chapterOnly: Math.Abs(navigation) == 2);
+                    while ((navigation = Interlocked.Exchange(
+                               ref _readerPendingKeyboardNavigation,
+                               0)) != 0)
+                    {
+                        await TurnReaderPageCoreAsync(
+                            Math.Sign(navigation),
+                            chapterOnly: Math.Abs(navigation) == 2);
+                    }
                 }
-            }
-            finally
-            {
-                _readerPageTurnGate.Release();
-            }
+                finally
+                {
+                    _readerPageTurnGate.Release();
+                }
 
-            // A newer input may have parked while this drain ran. Reacquire
-            // and honor it; the shared pending slot bounds the backlog to one
-            // latest direction.
-            if (Volatile.Read(ref _readerPendingKeyboardNavigation) == 0)
-                return;
+                // A newer input may have parked while this drain ran. Reacquire
+                // and honor it; the shared pending slot bounds the backlog to one
+                // latest direction.
+                if (Volatile.Read(ref _readerPendingKeyboardNavigation) == 0)
+                    return;
+            }
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 

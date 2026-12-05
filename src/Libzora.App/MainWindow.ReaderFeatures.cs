@@ -499,11 +499,22 @@ public partial class MainWindow
         return false;
     }
 
-    private Task NavigatePdfPageAsync(
+    private async Task NavigatePdfPageAsync(
         int page,
         CancellationToken cancellationToken,
-        bool saveProgress = true) =>
-        IgnorePdfPageNavigationResultAsync(page, cancellationToken, saveProgress);
+        bool saveProgress = true)
+    {
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        try
+        {
+            await IgnorePdfPageNavigationResultAsync(page, cancellationToken, saveProgress);
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
 
     private async Task IgnorePdfPageNavigationResultAsync(
         int page,

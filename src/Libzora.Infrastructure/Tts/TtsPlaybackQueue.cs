@@ -22,6 +22,7 @@ public sealed class TtsPlaybackQueue : IDisposable
     private readonly HashSet<Task<TtsResult>> _activeTasks = [];
     private readonly object _gate = new();
     private CancellationTokenSource _sessionCancellation = new();
+    private CancellationTokenSource _prefetchCancellation = new();
     private bool _disposed;
 
     public TtsPlaybackQueue(
@@ -70,6 +71,30 @@ public sealed class TtsPlaybackQueue : IDisposable
     public Task<TtsResult> GetOrCreateAsync(
         TtsQueueItem item,
         CancellationToken cancellationToken = default)
+        => GetOrCreateCore(item, cancellationToken, out _);
+
+    /// <summary>Adopt pending speculative work, retrying if that work failed or was canceled.</summary>
+    public async Task<TtsResult> GetOrCreateForPlaybackAsync(
+        TtsQueueItem item,
+        CancellationToken cancellationToken = default)
+    {
+        var task = GetOrCreateCore(item, cancellationToken, out var shared);
+        try
+        {
+            var result = await task.ConfigureAwait(false);
+            if (!shared || result.IsSuccess) return result;
+        }
+        catch (OperationCanceledException) when (shared && !cancellationToken.IsCancellationRequested)
+        {
+            // The speculative request was canceled before the player adopted it.
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return await GetOrCreateCore(item, cancellationToken, out _).ConfigureAwait(false);
+    }
+
+    private Task<TtsResult> GetOrCreateCore(
+        TtsQueueItem item, CancellationToken cancellationToken, out bool shared)
     {
         ArgumentNullException.ThrowIfNull(item);
         var options = TtsOptions.Normalize(item.Options);
@@ -98,6 +123,7 @@ public sealed class TtsPlaybackQueue : IDisposable
                 RemoveIfCurrent(cachePath, previous);
             }
             actual = _inflight.GetOrAdd(cachePath, lazy);
+            shared = !ReferenceEquals(actual, lazy);
             task = actual.Value;
             _activeTasks.Add(task);
         }
@@ -114,16 +140,68 @@ public sealed class TtsPlaybackQueue : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(items);
-        foreach (var item in items)
+        CancellationToken prefetchToken;
+        lock (_gate)
         {
-            try
-            {
-                _ = ObserveAsync(GetOrCreateAsync(item, cancellationToken));
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
+            if (_disposed) return;
+            prefetchToken = _prefetchCancellation.Token;
+        }
+        foreach (var item in items)
+            _ = ObservePrefetchAsync(item, cancellationToken, prefetchToken);
+    }
+
+    private async Task ObservePrefetchAsync(TtsQueueItem item, CancellationToken sessionToken, CancellationToken prefetchToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, prefetchToken);
+        try { await GetOrCreateAsync(item, linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>Cancel speculative work without interrupting the current playback session.</summary>
+    public void CancelPrefetch()
+    {
+        CancellationTokenSource previous;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            previous = _prefetchCancellation;
+            _prefetchCancellation = new CancellationTokenSource();
+        }
+        previous.Cancel();
+        previous.Dispose();
+    }
+
+    /// <summary>
+    /// Cheap probe for a remote engine's look-ahead buffer: true when the
+    /// segment is already in the cache or a request for it is pending.
+    /// </summary>
+    public bool IsBufferedOrPending(TtsQueueItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var options = TtsOptions.Normalize(item.Options);
+        var cachePath = _cache.GetCachePath(
+            item.BookKey,
+            item.ChapterKey,
+            item.Segment.Text,
+            options);
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (_inflight.ContainsKey(cachePath)) return true;
+        }
+        try
+        {
+            var info = new FileInfo(cachePath);
+            return info.Exists && info.Length > 0;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -222,6 +300,7 @@ public sealed class TtsPlaybackQueue : IDisposable
         }
         try { cancellation.Cancel(); }
         catch (ObjectDisposedException) { }
+        CancelPrefetch();
 
         var tasks = pending
             .Select(pair => pair.Value.Value)

@@ -3796,4 +3796,22 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.295BDA1C3CAD2123">Plum blossom</x:String>
     <x:String x:Key="Ui.Auto.187BBCAC3D5C3AF7">Birch</x:String>
     <x:String x:Key="Ui.Auto.1EC087A5D0B20D92">Baobab</x:String>
+    <x:String x:Key="Ui.Auto.7E3E2E0716C69423">Fish Audio does not yet support adjusting pitch.</x:String>
+    <x:String x:Key="Ui.Auto.E18C5B1CA69D2670">Could not switch speech engines: {0}</x:String>
+    <x:String x:Key="Ui.Auto.04499BB24C42D4E9">Saved; leave blank to keep the existing key</x:String>
+    <x:String x:Key="Ui.Auto.8DCD5FE48AF91235">Custom voices</x:String>
+    <x:String x:Key="Ui.Auto.A5BD8F0C25FD508B">Voice name</x:String>
+    <x:String x:Key="Ui.Auto.F32BD1F97D29B622">Voice ID</x:String>
+    <x:String x:Key="Ui.Auto.B1A4321BA6C9CAB4">Add voice</x:String>
+    <x:String x:Key="Ui.Auto.A3E4AD5F136CA0F6">Enter a voice name and voice ID.</x:String>
+    <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">This voice ID is already in the presets.</x:String>
+    <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voice saved.</x:String>
+    <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Could not save voice: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Read Aloud Settings</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Could not start reading after moving to the new position: {0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">Could not read read-aloud settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Delete custom voice</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">This removes “{0}” from the list. The voice stays in your Fish Audio account.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voice deleted.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Could not delete voice: {0}</x:String>
 </ResourceDictionary>

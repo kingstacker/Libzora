@@ -7664,7 +7664,6 @@
                    IsHitTestVisible="False">
                 <Border x:Name="ReaderFootnotePopup"
                         Width="360"
-                        MaxHeight="260"
                         Padding="14,12"
                         Background="{DynamicResource ReaderPageBrush}"
                         BorderBrush="{DynamicResource ReaderBorderBrush}"
@@ -7673,7 +7672,7 @@
                         BoxShadow="0 6 20 0 #1C000000"
                         IsHitTestVisible="False"
                         IsVisible="False">
-                    <ScrollViewer MaxHeight="236"
+                    <ScrollViewer x:Name="ReaderFootnoteScroll"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
                         <TextBlock x:Name="ReaderFootnoteText"

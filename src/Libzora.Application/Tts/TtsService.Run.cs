@@ -48,7 +48,8 @@ public sealed partial class TtsService : IDisposable
                 var segments = BuildSegments(
                     document.Text,
                     settings,
-                    preserveLongSentences: _player is ITtsLiveSpeechPlayer);
+                    preserveLongSentences: _player is ITtsLiveSpeechPlayer,
+                    startOffset: document.StartOffset);
                 if (segments.Count == 0)
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
 

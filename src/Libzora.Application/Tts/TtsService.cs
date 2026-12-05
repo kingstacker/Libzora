@@ -136,25 +136,29 @@ public sealed partial class TtsService : IDisposable
 
     /// <summary>
     /// Sentence segments; Fish Audio merges adjacent short sentences into one
-    /// request. Sentence timing markers keep the highlight sentence-sized.
+    /// request, except around <paramref name="startOffset"/>: the first spoken
+    /// chunk stays sentence-sized so audio starts sooner. Sentence timing
+    /// markers keep the highlight sentence-sized.
     /// </summary>
     private IReadOnlyList<TtsTextSegment> BuildSegments(
         string text,
         TtsSettings settings,
-        bool preserveLongSentences)
+        bool preserveLongSentences,
+        int startOffset)
     {
-        var segments = TtsTextSegmenter.SplitPlainTextSentences(
+        var sentences = TtsTextSegmenter.SplitPlainTextSentences(
             text,
             settings.MaxCharactersPerRequest,
             preserveLongSentences);
-        return _engine?.Id == FishAudioTtsEngine.ProviderId && segments.Count > 1
+        return _engine?.Id == FishAudioTtsEngine.ProviderId && sentences.Count > 1
             ? TtsTextSegmenter.MergeAdjacentSegments(
                 text,
-                segments,
+                sentences,
                 Math.Min(
                     FishAudioTtsEngine.MergeTargetCharacters,
-                    settings.MaxCharactersPerRequest))
-            : segments;
+                    settings.MaxCharactersPerRequest),
+                startOffset)
+            : sentences;
     }
 
     /// <summary>

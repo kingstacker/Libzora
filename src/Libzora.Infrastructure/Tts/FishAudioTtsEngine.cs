@@ -61,6 +61,31 @@ public sealed class FishAudioTtsEngine : ITtsEngine
         return Task.FromResult(PresetVoices);
     }
 
+    /// <summary>
+    /// Establishes the TLS connection ahead of the first synthesis so the
+    /// click-to-audio delay is mostly generation time. Failures are ignored.
+    /// </summary>
+    public async Task WarmConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        var key = _key()?.Trim();
+        if (_disposed || string.IsNullOrWhiteSpace(key)) return;
+        try
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                "https://api.fish.audio/model");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var response = await _client.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (HttpRequestException) { }
+        catch (IOException) { }
+    }
+
     public async Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

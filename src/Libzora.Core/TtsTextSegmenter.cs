@@ -265,14 +265,16 @@ public static class TtsTextSegmenter
     }
 
     /// <summary>
-    /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>
-    /// so a remote engine synthesises a whole short paragraph in one request.
+    /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>;
+    /// the group containing <paramref name="unmergedOffset"/> stays
+    /// sentence-sized so playback can start with a shorter request.
     /// Offsets still refer to the original <paramref name="text"/>.
     /// </summary>
     public static IReadOnlyList<TtsTextSegment> MergeAdjacentSegments(
         string? text,
         IReadOnlyList<TtsTextSegment> segments,
-        int targetCharacters)
+        int targetCharacters,
+        int unmergedOffset = -1)
     {
         ArgumentNullException.ThrowIfNull(segments);
         if (string.IsNullOrEmpty(text) || segments.Count <= 1)
@@ -294,9 +296,11 @@ public static class TtsTextSegmenter
                 next++;
             }
 
-            if (next == index + 1 || end <= first.Start || end > text.Length)
+            var containsStart = unmergedOffset >= first.Start && unmergedOffset < end;
+            if (next == index + 1 || containsStart || end <= first.Start || end > text.Length)
             {
-                merged.Add(first);
+                for (var sentenceIndex = index; sentenceIndex < next; sentenceIndex++)
+                    merged.Add(segments[sentenceIndex]);
             }
             else
             {

@@ -252,8 +252,11 @@ public partial class MainWindow : Window
         _ttsSettingsStore = modules.Reader.TtsSettings;
         _ttsCacheManager = modules.Reader.TtsCache;
         _fishAudioSettingsStore = new FishAudioSettingsStore(_paths, _secretProtector);
+        _fishAudioEngine = services?.TtsEngine is null
+            ? null
+            : new FishAudioTtsEngine(() => _fishAudioApiKey);
         _desktopTtsEngine = services?.TtsEngine is { } platformEngine
-            ? new DesktopTtsEngine(platformEngine, new FishAudioTtsEngine(() => _fishAudioApiKey))
+            ? new DesktopTtsEngine(platformEngine, _fishAudioEngine!)
             : null;
         _readerTts = new TtsService(
             _desktopTtsEngine,

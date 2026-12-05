@@ -76,6 +76,28 @@ public sealed class FishAudioTtsTests
             "text/event-stream");
     }
 
+    [Fact]
+    public async Task WarmConnectionUsesModelEndpointAndIgnoresNetworkFailure()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var handler = new Handler(request =>
+        {
+            Assert.Equal("https://api.fish.audio/model", request.RequestUri!.ToString());
+            Assert.Equal(token, request.Headers.Authorization!.Parameter);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        using (var client = new HttpClient(handler))
+        using (var engine = new FishAudioTtsEngine(() => token, client))
+        {
+            await engine.WarmConnectionAsync();
+            Assert.Equal(1, handler.Count);
+        }
+
+        using var failingClient = new HttpClient(new Handler(_ => throw new HttpRequestException()));
+        using var failingEngine = new FishAudioTtsEngine(() => token, failingClient);
+        await failingEngine.WarmConnectionAsync();
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]

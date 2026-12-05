@@ -9,7 +9,9 @@ namespace Libzora;
 public partial class MainWindow
 {
     private readonly FishAudioSettingsStore _fishAudioSettingsStore;
+    private readonly FishAudioTtsEngine? _fishAudioEngine;
     private readonly DesktopTtsEngine? _desktopTtsEngine;
+    private bool _fishAudioWarmed;
     private string _fishAudioApiKey = string.Empty;
     private string _fishAudioVoice = FishAudioTtsEngine.PresetVoices[0].Id;
     private readonly List<TtsVoiceInfo> _fishCustomVoices = [];
@@ -43,6 +45,16 @@ public partial class MainWindow
         ReaderTtsEngineBox.SelectedIndex = saved.Selected ? 1 : 0;
         _updatingTtsEngine = false;
         UpdateFishAudioControls();
+        if (saved.Selected
+            && !_fishAudioWarmed
+            && !string.IsNullOrWhiteSpace(_fishAudioApiKey)
+            && _fishAudioEngine is not null)
+        {
+            // Opening a book is a good moment to establish TLS so the first
+            // play click does not pay connection setup on top of synthesis.
+            _fishAudioWarmed = true;
+            _ = _fishAudioEngine.WarmConnectionAsync(_lifetimeCancellation.Token);
+        }
     }
 
     private async void ReaderTtsEngineBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)

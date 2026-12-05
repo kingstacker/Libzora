@@ -232,6 +232,7 @@ public partial class MainWindow
         if (!shouldResume) return false;
         _readerTtsResumePendingAfterUserNavigation = true;
         _readerTtsResumeAfterUserNavigationTimer?.Stop();
+        LogTtsDebug("userNavigation.capture", $"state={_readerTts.State} floating={_readerTtsFloatingRequested}");
         return true;
     }
 
@@ -252,6 +253,7 @@ public partial class MainWindow
         }
         timer.Stop();
         timer.Start();
+        LogTtsDebug("userNavigation.schedule", $"pending={_readerTtsResumePendingAfterUserNavigation}");
     }
 
     private async void ReaderTtsResumeAfterUserNavigationTimer_Tick(
@@ -260,13 +262,22 @@ public partial class MainWindow
     {
         _readerTtsResumeAfterUserNavigationTimer?.Stop();
         if (!_readerTtsResumePendingAfterUserNavigation) return;
+        LogTtsDebug("userNavigation.tick",
+            $"visible={ReaderRoot.IsVisible} state={_readerTts.State} auto={_readerTtsAutoNavigation}");
         if (_lifetimeCancellation.IsCancellationRequested || !ReaderRoot.IsVisible)
         {
             _readerTtsResumePendingAfterUserNavigation = false;
             return;
         }
+        // An automatic chapter advance owns the page for a moment; try again
+        // instead of discarding the user's reading request.
+        if (_readerTtsAutoNavigation)
+        {
+            _readerTtsResumeAfterUserNavigationTimer?.Start();
+            return;
+        }
         // A later manual start or auto-advance owns playback now.
-        if (_readerTtsAutoNavigation || IsReaderTtsActiveState(_readerTts.State))
+        if (IsReaderTtsActiveState(_readerTts.State))
         {
             _readerTtsResumePendingAfterUserNavigation = false;
             return;

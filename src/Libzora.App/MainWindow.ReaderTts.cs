@@ -64,6 +64,11 @@ public partial class MainWindow
     // again must not count as a fresh entry and immediately reopen the wheel.
     private bool _readerTtsFloatingEdgeActivationArmed = true;
     private bool _readerTtsResumeAfterNavigation;
+    // User-driven chapter/page navigation stops the active session. After the
+    // page settles, reading restarts from the new visible position.
+    private const int ReaderTtsResumeAfterUserNavigationDelayMs = 1200;
+    private bool _readerTtsResumePendingAfterUserNavigation;
+    private DispatcherTimer? _readerTtsResumeAfterUserNavigationTimer;
     private long _readerTtsNavigationRequestVersion;
     private bool _readerTtsEnvironmentChecked;
     private bool _readerTtsPreviewInProgress;
@@ -208,8 +213,76 @@ public partial class MainWindow
         _readerSelectionTtsCancellation?.Dispose();
         _readerSelectionTtsCancellation = null;
         _readerTtsResumeAfterNavigation = false;
+        _readerTtsResumePendingAfterUserNavigation = false;
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
         Interlocked.Increment(ref _readerTtsNavigationRequestVersion);
         _readerTtsFloatingRequested = false;
+    }
+
+    /// <summary>
+    /// Remembers that the user was listening before a manual chapter or page
+    /// navigation, so reading can restart from the new position afterwards.
+    /// </summary>
+    private bool CaptureReaderTtsForUserNavigation()
+    {
+        if (_readerTtsAutoNavigation) return false;
+        var shouldResume = _readerTtsFloatingRequested
+            || _readerTtsResumeAfterNavigation
+            || IsReaderTtsActiveState(_readerTts.State);
+        if (!shouldResume) return false;
+        _readerTtsResumePendingAfterUserNavigation = true;
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
+        return true;
+    }
+
+    private void ScheduleReaderTtsResumeAfterUserNavigation()
+    {
+        if (!_readerTtsResumePendingAfterUserNavigation || _readerTtsAutoNavigation)
+            return;
+        var timer = _readerTtsResumeAfterUserNavigationTimer;
+        if (timer is null)
+        {
+            timer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(
+                    ReaderTtsResumeAfterUserNavigationDelayMs)
+            };
+            timer.Tick += ReaderTtsResumeAfterUserNavigationTimer_Tick;
+            _readerTtsResumeAfterUserNavigationTimer = timer;
+        }
+        timer.Stop();
+        timer.Start();
+    }
+
+    private async void ReaderTtsResumeAfterUserNavigationTimer_Tick(
+        object? sender,
+        EventArgs e)
+    {
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
+        if (!_readerTtsResumePendingAfterUserNavigation) return;
+        if (_lifetimeCancellation.IsCancellationRequested || !ReaderRoot.IsVisible)
+        {
+            _readerTtsResumePendingAfterUserNavigation = false;
+            return;
+        }
+        // A later manual start or auto-advance owns playback now.
+        if (_readerTtsAutoNavigation || IsReaderTtsActiveState(_readerTts.State))
+        {
+            _readerTtsResumePendingAfterUserNavigation = false;
+            return;
+        }
+        _readerTtsResumePendingAfterUserNavigation = false;
+        try
+        {
+            await StartReaderTtsWithSavedSettingsAsync(
+                "切换位置后启动听书失败：{0}",
+                isNavigationResume: true);
+        }
+        catch (Exception exception)
+        {
+            // This timer owns no caller; never surface an async-void failure.
+            LogTtsDebug("resumeAfterNavigation.exception", exception.ToString());
+        }
     }
 
     private ReaderTtsDocument? GetCurrentReaderTtsDocument()

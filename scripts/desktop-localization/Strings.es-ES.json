@@ -1,4 +1,6 @@
 {
+  "切换位置后启动听书失败：{0}": "No se pudo iniciar la lectura tras cambiar de posición: {0}",
+  "读取听书设置失败，请重新打开应用后重试。": "No se pudieron leer los ajustes de lectura en voz alta. Vuelve a abrir la aplicación e inténtalo de nuevo.",
   "听书设置": "Ajustes de lectura en voz alta",
   "自定义音色": "Voces personalizadas",
   "音色名称": "Nombre de voz",

@@ -3803,4 +3803,6 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voz salva.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Não foi possível salvar a voz: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Configurações de leitura em voz alta</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Não foi possível iniciar a leitura após mudar de posição: {0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">Não foi possível ler as configurações de leitura em voz alta. Abra o app novamente e tente de novo.</x:String>
 </ResourceDictionary>

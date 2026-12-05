@@ -3803,4 +3803,6 @@
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">音色已儲存。</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">儲存音色失敗：{0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">聽書設定</x:String>
+    <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">切換位置後啟動聽書失敗：{0}</x:String>
+    <x:String x:Key="Ui.Auto.7CC3BD450972B333">讀取聽書設定失敗，請重新開啟應用程式後再試。</x:String>
 </ResourceDictionary>

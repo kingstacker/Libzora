@@ -43,6 +43,112 @@ final class NativeReadingStatsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
     }
 
+    func testMaterialsCoverOnlyFoldsChildrenAndEntryStillReads() {
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        let bookId = String(book.identifier.dropFirst("book.".count))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        revealReaderChrome()
+        let bookmark = app.buttons["reader.bookmark"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10))
+        if bookmark.value as? String != "1" { bookmark.tap() }
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(waitUntil { self.app.buttons["library.display"].isHittable })
+        app.tabBars.buttons["资料"].tap()
+        let filter = app.segmentedControls["materials.filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 15))
+        filter.buttons["书签"].tap()
+        let header = app.buttons["materials.book.\(bookId)"]
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        let entryId = entry.identifier
+        capture("阅读资料-封面行与书签展开")
+        header.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { !self.app.buttons[entryId].exists })
+        XCTAssertFalse(app.staticTexts["reader.position"].exists)
+        capture("阅读资料-点击封面只收起子项")
+        filter.buttons["全部"].tap()
+        XCTAssertFalse(app.buttons[entryId].exists, "Filtering must preserve the book's folded state")
+        header.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons[entryId].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["reader.position"].exists)
+        app.buttons[entryId].tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        revealReaderChrome()
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(waitUntil { self.app.buttons[entryId].isHittable })
+        capture("阅读资料-书签定位返回后仍展开")
+    }
+
+    func testRecentBooksPromoteAfterReadingAndReturnStripToFront() {
+        app.tabBars.buttons["统计"].tap()
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dashboard.recent.'"))
+        XCTAssertTrue(waitUntil(timeout: 20) { cards.count >= 3 })
+        for _ in 0..<6 {
+            if cards.element(boundBy: 1).isHittable { break }
+            app.swipeUp()
+        }
+        let originalFirst = cards.element(boundBy: 0).identifier
+        let secondId = cards.element(boundBy: 1).identifier
+        for id in [secondId, originalFirst] {
+            let card = app.buttons[id]
+            XCTAssertTrue(card.isHittable)
+            let previousX = card.frame.minX
+            capture("最近在读-切换前-\(id == secondId ? 1 : 2)")
+            card.tap()
+            XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+            revealReaderChrome()
+            print("LIBZORA_RECENT_REORDER_CLOSE:\(Date().timeIntervalSince1970)")
+            app.buttons["reader.close"].tap()
+            XCTAssertTrue(waitUntil(timeout: 20) { cards.element(boundBy: 0).identifier == id && card.isHittable })
+            XCTAssertLessThan(card.frame.minX, previousX - 40, "The same book card must move to the leading slot")
+            capture("最近在读-当前书移到最前-\(id == secondId ? 1 : 2)")
+        }
+        // Open a book after scrolling past the first slot, then return from
+        // reading: the promoted book must be visible at the strip's front.
+        let strip = app.scrollViews["dashboard.recentBooks"]
+        XCTAssertTrue(strip.exists)
+        strip.swipeLeft()
+        let candidate = cards.allElementsBoundByIndex.last { $0.isHittable }
+        guard let candidate else { XCTFail("Expected another visible recent book"); return }
+        let promotedId = candidate.identifier
+        candidate.tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        revealReaderChrome()
+        app.buttons["reader.close"].tap()
+        let promoted = app.buttons[promotedId]
+        XCTAssertTrue(waitUntil(timeout: 20) { cards.element(boundBy: 0).identifier == promotedId && promoted.isHittable })
+        XCTAssertEqual(promoted.frame.minX, strip.frame.minX, accuracy: 3)
+        capture("最近在读-横向滚动后回到最前")
+    }
+
+    func testFirstDashboardWidgetHandoffDoesNotWaitForReaderTeardown() throws {
+        guard #available(iOS 16.4, *) else { throw XCTSkip("URL launch requires iOS 16.4") }
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        let start = Date()
+        app.open(try XCTUnwrap(URL(string: "libzora://dashboard")))
+        XCTAssertTrue(waitUntil(timeout: 8) {
+            self.app.staticTexts["page.dashboard"].isHittable && !self.app.staticTexts["reader.position"].isHittable
+        }, "The first dashboard load must not deadlock with the widget's presentation-before-save handoff")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+        capture("阅读数据-首次小组件跳转无需等待关闭超时")
+    }
+
+    private func revealReaderChrome() {
+        let close = app.buttons["reader.close"]
+        for _ in 0..<4 {
+            if close.exists && close.isHittable { return }
+            app.staticTexts["reader.position"].tap()
+            if close.waitForExistence(timeout: 2) && close.isHittable { return }
+        }
+        XCTAssertTrue(close.exists && close.isHittable)
+    }
+
     private func openBreakdown() {
         app.tabBars.buttons["统计"].tap()
         let heading = app.staticTexts["读得最久"]

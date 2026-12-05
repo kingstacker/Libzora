@@ -49,6 +49,11 @@ public partial class MainWindow
     private TtsSettings _readerTtsSettings = new();
     private bool _readerTtsVoicesLoading;
     private int _readerTtsVoicesRequest;
+    private bool _readerTtsApplyingControls;
+    private bool _readerTtsFishSettingsDirty;
+    private long _readerTtsFishSettingsVersion;
+    private DispatcherTimer? _readerTtsOptionsTimer;
+    private readonly SemaphoreSlim _readerTtsSettingsSaveGate = new(1, 1);
     private IReadOnlyList<TtsVoiceInfo> _readerTtsLastVoices = [];
     private bool _readerTtsAutoNavigation;
     private bool _readerTtsFloatingRequested;

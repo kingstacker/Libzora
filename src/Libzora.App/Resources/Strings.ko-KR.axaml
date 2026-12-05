@@ -3802,4 +3802,5 @@
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">이 음성 ID는 이미 기본 목록에 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">음성을 저장했습니다.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">음성을 저장하지 못했습니다: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">소리 내어 읽기 설정</x:String>
 </ResourceDictionary>

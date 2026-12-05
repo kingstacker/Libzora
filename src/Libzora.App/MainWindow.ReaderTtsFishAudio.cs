@@ -16,6 +16,7 @@ public partial class MainWindow
     private string _platformTtsVoice = string.Empty;
     private bool _updatingTtsEngine;
     private bool _fishSettingsLoaded;
+    private Task? _fishAudioSettingsLoadTask;
 
     private async Task InitializeFishAudioAsync(CancellationToken cancellationToken)
     {
@@ -55,6 +56,7 @@ public partial class MainWindow
             if (_desktopTtsEngine.FishSelected) _fishAudioVoice = _readerTtsSettings.Voice;
             else _platformTtsVoice = _readerTtsSettings.Voice;
             _desktopTtsEngine.FishSelected = fish;
+            MarkReaderTtsFishSettingsDirty();
             ++_readerTtsVoicesRequest;
             _readerTtsVoicesLoading = false;
             _readerTtsSettings.Voice = fish ? _fishAudioVoice : _platformTtsVoice;
@@ -62,6 +64,7 @@ public partial class MainWindow
             _readerTtsNotice = fish && string.IsNullOrWhiteSpace(_fishAudioApiKey) ? FishAudioTtsEngine.MissingKeyMessage : null;
             UpdateFishAudioControls();
             await RefreshReaderTtsVoicesAsync();
+            QueueReaderTtsOptionsUpdate();
         }
         catch (Exception exception) { _readerTtsNotice = T("切换语音引擎失败：{0}", exception.Message); UpdateReaderTtsUi(); }
     }
@@ -69,10 +72,9 @@ public partial class MainWindow
     private void UpdateFishAudioControls()
     {
         var fish = _desktopTtsEngine?.FishSelected == true;
-        ReaderFishAudioKeyPanel.IsVisible = fish;
-        ReaderFishAudioVoiceList.IsVisible = fish;
-        ReaderFishAudioCustomPanel.IsVisible = fish;
+        ReaderFishAudioVoiceFrame.IsVisible = fish;
         ReaderTtsVoiceBox.IsVisible = !fish;
+        ReaderTtsRefreshVoicesButton.IsVisible = !fish;
         ReaderFishAudioCustomLabel.Text = T("自定义音色");
         ReaderFishAudioCustomName.PlaceholderText = T("音色名称");
         ReaderFishAudioCustomId.PlaceholderText = T("音色 ID");
@@ -81,11 +83,63 @@ public partial class MainWindow
         AutomationProperties.SetName(ReaderFishAudioCustomId, T("音色 ID"));
         ReaderFishAudioKeyBox.PlaceholderText = string.IsNullOrWhiteSpace(_fishAudioApiKey)
             ? T("输入 API Key") : T("已保存，留空保留原密钥");
-        ReaderFishAudioOptionsNote.Text = T("Fish Audio 暂不支持调节音调。");
         AutomationProperties.SetName(ReaderTtsEngineBox, T("语音引擎"));
-        ReaderTtsSpeedSlider.IsEnabled = true;
-        ReaderTtsVolumeSlider.IsEnabled = true;
-        ReaderTtsPitchSlider.IsEnabled = !fish && _readerTts.EngineId != LocalSystemTtsEngine.ProviderId;
+    }
+
+    private async Task EnsureFishAudioSettingsLoadedAsync()
+    {
+        if (!_fishSettingsLoaded)
+        {
+            if (_fishAudioSettingsLoadTask is not { IsCompleted: false })
+                _fishAudioSettingsLoadTask = LoadFishAudioSettingsPageAsync();
+            await _fishAudioSettingsLoadTask;
+        }
+        RefreshSettingsFishVoices();
+        UpdateFishAudioControls();
+    }
+
+    private async Task LoadFishAudioSettingsPageAsync()
+    {
+        _readerTtsSettings = await _ttsSettingsStore.LoadAsync(_lifetimeCancellation.Token);
+        await InitializeFishAudioAsync(_lifetimeCancellation.Token);
+    }
+
+    private void RefreshSettingsFishVoices()
+    {
+        SettingsFishCustomVoiceList.ItemsSource = _fishCustomVoices.ToArray();
+        SettingsFishCustomVoiceList.IsVisible = _fishCustomVoices.Count > 0;
+    }
+
+    private async void SettingsFishAudioSaveButton_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await EnsureFishAudioSettingsLoadedAsync();
+            if (_readerTtsFishSettingsDirty || !string.IsNullOrWhiteSpace(ReaderFishAudioKeyBox.Text))
+            {
+                await _readerTtsSettingsSaveGate.WaitAsync(_lifetimeCancellation.Token);
+                try { await SaveFishAudioSettingsAsync(_lifetimeCancellation.Token); }
+                finally { _readerTtsSettingsSaveGate.Release(); }
+            }
+            SettingsFishAudioStatusText.Text = T("设置已保存。");
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            SettingsFishAudioStatusText.Text = T("保存听书设置失败：{0}", UiText.Localize(exception.Message));
+        }
+    }
+
+    private void MarkReaderTtsFishSettingsDirty()
+    {
+        _readerTtsFishSettingsDirty = true;
+        _readerTtsFishSettingsVersion++;
+    }
+
+    private void ReaderFishAudioKeyBox_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_fishSettingsLoaded && !_readerTtsApplyingControls && SettingsTtsExpander?.IsExpanded == true)
+            MarkReaderTtsFishSettingsDirty();
     }
 
     private void ReaderFishAudioVoiceList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -101,46 +155,58 @@ public partial class MainWindow
         var id = ReaderFishAudioCustomId.Text?.Trim();
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id))
         {
-            SetReaderTtsNotice("请输入音色名称和音色 ID。");
-            UpdateReaderTtsUi();
+            SettingsFishAudioStatusText.Text = T("请输入音色名称和音色 ID。");
             return;
         }
         if (FishAudioTtsEngine.PresetVoices.Any(voice => string.Equals(voice.Id, id, StringComparison.OrdinalIgnoreCase)))
         {
-            SetReaderTtsNotice("该音色 ID 已在预设列表中。");
-            UpdateReaderTtsUi();
+            SettingsFishAudioStatusText.Text = T("该音色 ID 已在预设列表中。");
             return;
         }
         try
         {
+            await EnsureFishAudioSettingsLoadedAsync();
             var old = _fishCustomVoices.FindIndex(voice => string.Equals(voice.Id, id, StringComparison.OrdinalIgnoreCase));
             var custom = new TtsVoiceInfo(id, name);
             if (old < 0) _fishCustomVoices.Add(custom); else _fishCustomVoices[old] = custom;
-            _readerTtsSettings.Voice = id;
-            await SaveFishAudioSettingsAsync(ReaderToken);
-            await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
+            MarkReaderTtsFishSettingsDirty();
+            _fishAudioVoice = id;
+            if (_desktopTtsEngine?.FishSelected == true) _readerTtsSettings.Voice = id;
+            await _readerTtsSettingsSaveGate.WaitAsync(_lifetimeCancellation.Token);
+            try { await SaveFishAudioSettingsAsync(_lifetimeCancellation.Token); }
+            finally { _readerTtsSettingsSaveGate.Release(); }
             ReaderFishAudioCustomName.Text = string.Empty;
             ReaderFishAudioCustomId.Text = string.Empty;
-            await RefreshReaderTtsVoicesAsync();
-            SetReaderTtsNotice("音色已保存。");
-            UpdateReaderTtsUi();
+            RefreshSettingsFishVoices();
+            SettingsFishAudioStatusText.Text = T("音色已保存。");
         }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            _readerTtsNotice = T("保存音色失败：{0}", exception.Message);
-            UpdateReaderTtsUi();
+            SettingsFishAudioStatusText.Text = T("保存音色失败：{0}", UiText.Localize(exception.Message));
         }
     }
 
     private async Task SaveFishAudioSettingsAsync(CancellationToken cancellationToken)
     {
         if (!_fishSettingsLoaded) throw new InvalidOperationException("Fish Audio 设置读取失败，请重新打开应用后重试。");
+        var version = _readerTtsFishSettingsVersion;
         var entered = ReaderFishAudioKeyBox.Text?.Trim();
         var key = string.IsNullOrEmpty(entered) ? _fishAudioApiKey : entered;
         if (_desktopTtsEngine?.FishSelected == true) _fishAudioVoice = _readerTtsSettings.Voice;
-        await _fishAudioSettingsStore.SaveAsync(_desktopTtsEngine?.FishSelected == true, _fishAudioVoice, key, _fishCustomVoices, cancellationToken);
+        var selected = _desktopTtsEngine?.FishSelected == true;
+        var voice = _fishAudioVoice;
+        var customVoices = _fishCustomVoices.ToArray();
+        await _fishAudioSettingsStore.SaveAsync(selected, voice, key, customVoices, cancellationToken);
         _fishAudioApiKey = key;
-        ReaderFishAudioKeyBox.Text = string.Empty;
+        if (version == _readerTtsFishSettingsVersion
+            && string.Equals(ReaderFishAudioKeyBox.Text?.Trim(), entered, StringComparison.Ordinal))
+        {
+            _readerTtsApplyingControls = true;
+            try { ReaderFishAudioKeyBox.Text = string.Empty; }
+            finally { _readerTtsApplyingControls = false; }
+            _readerTtsFishSettingsDirty = false;
+        }
         UpdateFishAudioControls();
     }
 }

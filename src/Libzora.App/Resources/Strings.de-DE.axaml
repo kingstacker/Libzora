@@ -3802,4 +3802,5 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Diese Stimmen-ID ist bereits in den Vorgaben.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Stimme gespeichert.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Stimme konnte nicht gespeichert werden: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Vorleseeinstellungen</x:String>
 </ResourceDictionary>

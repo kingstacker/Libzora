@@ -3802,4 +3802,5 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Este ID ya está en las voces predefinidas.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voz guardada.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">No se pudo guardar la voz: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Ajustes de lectura en voz alta</x:String>
 </ResourceDictionary>

@@ -3802,4 +3802,5 @@
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">此音色 ID 已在預設清單中。</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">音色已儲存。</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">儲存音色失敗：{0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">聽書設定</x:String>
 </ResourceDictionary>

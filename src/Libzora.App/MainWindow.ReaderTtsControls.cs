@@ -116,14 +116,19 @@ public partial class MainWindow
         if (ReaderTtsVoiceBox is null) return;
 
         _readerTtsSettings = TtsSettings.Normalize(_readerTtsSettings);
-        ReaderTtsVoiceBox.Text = _readerTtsSettings.Voice;
-        ReaderTtsSpeedSlider.Value = _readerTtsSettings.Speed;
-        ReaderTtsVolumeSlider.Value = _readerTtsSettings.Volume;
-        ReaderTtsPitchSlider.Value = _readerTtsSettings.Pitch;
-        ReaderTtsAutoAdvanceCheck.IsChecked = _readerTtsSettings.AutoAdvance;
-        ReaderTtsShowAllVoicesCheck.IsChecked = _readerTtsSettings.ShowAllVoices;
-        UpdateReaderTtsValueLabels();
-        RefreshReaderTtsModels();
+        _readerTtsSettings.Pitch = 0;
+        _readerTtsApplyingControls = true;
+        try
+        {
+            ReaderTtsVoiceBox.Text = _readerTtsSettings.Voice;
+            ReaderTtsSpeedSlider.Value = _readerTtsSettings.Speed;
+            ReaderTtsVolumeSlider.Value = _readerTtsSettings.Volume;
+            ReaderTtsAutoAdvanceCheck.IsChecked = _readerTtsSettings.AutoAdvance;
+            ReaderTtsShowAllVoicesCheck.IsChecked = _readerTtsSettings.ShowAllVoices;
+            UpdateReaderTtsValueLabels();
+            RefreshReaderTtsModels();
+        }
+        finally { _readerTtsApplyingControls = false; }
     }
 
     private void CaptureReaderTtsSettingsFromControls()
@@ -141,7 +146,7 @@ public partial class MainWindow
             ?.Culture ?? string.Empty;
         _readerTtsSettings.Speed = ReaderTtsSpeedSlider.Value;
         _readerTtsSettings.Volume = (int)Math.Round(ReaderTtsVolumeSlider.Value);
-        _readerTtsSettings.Pitch = (int)Math.Round(ReaderTtsPitchSlider.Value);
+        _readerTtsSettings.Pitch = 0;
         _readerTtsSettings.AutoAdvance = ReaderTtsAutoAdvanceCheck.IsChecked == true;
         _readerTtsSettings.ShowAllVoices = ReaderTtsShowAllVoicesCheck.IsChecked == true;
         if (_desktopTtsEngine?.FishSelected == true)
@@ -173,24 +178,77 @@ public partial class MainWindow
 
         if (ReaderTtsVolumeValueText is not null && ReaderTtsVolumeSlider is not null)
             ReaderTtsVolumeValueText.Text = $"{ReaderTtsVolumeSlider.Value:0}%";
-        if (ReaderTtsPitchValueText is not null && ReaderTtsPitchSlider is not null)
-            ReaderTtsPitchValueText.Text = $"{ReaderTtsPitchSlider.Value:+0;-0;0} Hz";
     }
 
     private void ReaderTtsSpeedSlider_ValueChanged(
         object? sender,
         RangeBaseValueChangedEventArgs e)
-        => UpdateReaderTtsValueLabels();
+    {
+        UpdateReaderTtsValueLabels();
+        QueueReaderTtsOptionsUpdate();
+    }
 
     private void ReaderTtsVolumeSlider_ValueChanged(
         object? sender,
         RangeBaseValueChangedEventArgs e)
-        => UpdateReaderTtsValueLabels();
+    {
+        UpdateReaderTtsValueLabels();
+        QueueReaderTtsOptionsUpdate();
+    }
 
-    private void ReaderTtsPitchSlider_ValueChanged(
-        object? sender,
-        RangeBaseValueChangedEventArgs e)
-        => UpdateReaderTtsValueLabels();
+    private void ReaderTtsAutoAdvanceCheck_Click(object? sender, RoutedEventArgs e)
+        => QueueReaderTtsOptionsUpdate();
+
+    private void QueueReaderTtsOptionsUpdate()
+    {
+        if (!_fishSettingsLoaded || _readerTtsApplyingControls || ReaderTtsPopup?.IsOpen != true
+            || ReaderTtsSpeedSlider is null || ReaderTtsVolumeSlider is null)
+            return;
+
+        _readerTtsSettings.Speed = ReaderTtsSpeedSlider.Value;
+        _readerTtsSettings.Volume = (int)Math.Round(ReaderTtsVolumeSlider.Value);
+        _readerTtsSettings.Pitch = 0;
+        _readerTtsSettings.AutoAdvance = ReaderTtsAutoAdvanceCheck.IsChecked == true;
+        _readerTtsOptionsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _readerTtsOptionsTimer.Tick -= ReaderTtsOptionsTimer_Tick;
+        _readerTtsOptionsTimer.Tick += ReaderTtsOptionsTimer_Tick;
+        _readerTtsOptionsTimer.Stop();
+        _readerTtsOptionsTimer.Start();
+    }
+
+    private async void ReaderTtsOptionsTimer_Tick(object? sender, EventArgs e)
+    {
+        _readerTtsOptionsTimer?.Stop();
+        var settings = _readerTtsSettings.Clone();
+        _readerTts.UpdateSettings(settings);
+        await SaveReaderTtsSettingsAsync(settings, saveFishSettings: false);
+    }
+
+    private async Task SaveReaderTtsSettingsAsync(TtsSettings settings, bool saveFishSettings)
+    {
+        try
+        {
+            await PersistReaderTtsSettingsAsync(settings, saveFishSettings, _lifetimeCancellation.Token);
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _readerTtsNotice = T("保存听书设置失败：{0}", UiText.Localize(exception.Message));
+            UpdateReaderTtsUi();
+        }
+    }
+
+    private async Task PersistReaderTtsSettingsAsync(TtsSettings settings, bool saveFishSettings, CancellationToken cancellationToken)
+    {
+        await _readerTtsSettingsSaveGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (saveFishSettings && _readerTtsFishSettingsDirty)
+                await SaveFishAudioSettingsAsync(cancellationToken);
+            await _ttsSettingsStore.SaveAsync(settings, cancellationToken);
+        }
+        finally { _readerTtsSettingsSaveGate.Release(); }
+    }
 
     private void UpdateReaderTtsUi()
     {
@@ -243,12 +301,7 @@ public partial class MainWindow
         ReaderTtsSpeedLabelText.Text = T("语速");
         ReaderTtsVolumeLabelText.Text = T("音量");
         ReaderTtsVolumeSlider.Maximum = _readerTts.EngineId == LocalSystemTtsEngine.ProviderId ? 100 : 200;
-        ReaderTtsPitchLabelText.Text = T("音调");
         ReaderTtsAutoAdvanceCheck.Content = T("自动朗读下一章");
-        ReaderTtsApplyButton.Content = T("应用设置");
-        ReaderTtsPreviousSegmentButton.Content = T("上一段");
-        ReaderTtsNextSegmentButton.Content = T("下一段");
-        ReaderTtsStopButton.Content = T("停止");
 
         if (ReaderTtsModelPanel is not null)
         {
@@ -257,26 +310,9 @@ public partial class MainWindow
         }
         UpdateReaderTtsModelUi();
 
-        ReaderTtsPlayButton.Content = state switch
-        {
-            TtsPlaybackState.Playing => T("暂停"),
-            TtsPlaybackState.Paused => T("继续"),
-            TtsPlaybackState.Generating
-                or TtsPlaybackState.AdvancingChapter => T("处理中…"),
-            _ => T("播放")
-        };
-        ReaderTtsPlayButton.IsEnabled = _readerTts.CanOpen
-            && documentAvailable
-            && !_readerTtsPreviewInProgress
-            && !_readerTts.EnvironmentSetupInProgress
-            && state is not TtsPlaybackState.Generating
-                and not TtsPlaybackState.AdvancingChapter;
         ReaderTtsPreviewButton.IsEnabled = _readerTts.CanOpen
             && !_readerTtsPreviewInProgress
             && !_readerTts.EnvironmentSetupInProgress;
-        ReaderTtsStopButton.IsEnabled = state is not TtsPlaybackState.Stopped;
-        ReaderTtsPreviousSegmentButton.IsEnabled = _readerTts.CanSkipPrevious;
-        ReaderTtsNextSegmentButton.IsEnabled = _readerTts.CanSkipNext;
         UpdateReaderTtsFloatingUi(state);
     }
 

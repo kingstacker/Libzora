@@ -3802,4 +3802,5 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Este ID já está nas vozes predefinidas.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voz salva.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Não foi possível salvar a voz: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Configurações de leitura em voz alta</x:String>
 </ResourceDictionary>

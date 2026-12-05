@@ -3802,4 +3802,5 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Cet ID figure déjà dans les voix prédéfinies.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voix enregistrée.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossible d’enregistrer la voix : {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
 </ResourceDictionary>

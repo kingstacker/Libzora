@@ -418,6 +418,14 @@ public partial class MainWindow
 
     private void ReaderTtsPopup_Closed(object? sender, EventArgs e)
     {
+        _readerTtsOptionsTimer?.Stop();
+        if (_fishSettingsLoaded && !_readerTtsApplyingControls)
+        {
+            CaptureReaderTtsSettingsFromControls();
+            var settings = _readerTtsSettings.Clone();
+            _readerTts.UpdateSettings(settings);
+            _ = SaveReaderTtsSettingsAsync(settings, saveFishSettings: true);
+        }
         if (_readerTtsFloatingStartupShowing)
             StartReaderTtsFloatingAutoHideTimer();
         else

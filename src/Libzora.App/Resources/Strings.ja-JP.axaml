@@ -3802,4 +3802,5 @@
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">この音声 ID はプリセットにあります。</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">音声を保存しました。</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">音声を保存できませんでした：{0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">読み上げ設定</x:String>
 </ResourceDictionary>

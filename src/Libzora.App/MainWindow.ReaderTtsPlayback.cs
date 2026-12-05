@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Libzora.Core;
@@ -40,8 +42,13 @@ public partial class MainWindow
             TtsService.GetPreviewText(
                 _readerTtsSettings.Voice,
                 _readerTtsSettings.VoiceCulture));
-        if (voiceChanged && _desktopTtsEngine?.FishSelected == true && IsReaderTtsActiveState(_readerTts.State))
-            _readerTts.UpdateSettings(_readerTtsSettings.Clone());
+        if (voiceChanged && !_readerTtsApplyingControls && ReaderTtsPopup?.IsOpen == true)
+        {
+            if (_desktopTtsEngine?.FishSelected == true) MarkReaderTtsFishSettingsDirty();
+            if (IsReaderTtsActiveState(_readerTts.State))
+                _readerTts.UpdateSettings(_readerTtsSettings.Clone());
+            QueueReaderTtsOptionsUpdate();
+        }
     }
 
     private async void ReaderTtsPreviewButton_Click(
@@ -53,7 +60,7 @@ public partial class MainWindow
         try
         {
             CaptureReaderTtsSettingsFromControls();
-            await SaveFishAudioSettingsAsync(ReaderToken);
+            await PersistReaderTtsSettingsAsync(_readerTtsSettings.Clone(), saveFishSettings: true, ReaderToken);
             if (IsReaderTtsActiveState(_readerTts.State))
             {
                 // Auditioning a different voice should always work, even when
@@ -149,10 +156,7 @@ public partial class MainWindow
             ReaderTtsVoiceBox.Text = _readerTtsSettings.Voice;
             if (_desktopTtsEngine?.FishSelected == true)
             {
-                var fishItems = voices.Select(voice => new ListBoxItem
-                {
-                    Content = $"{voice.Name} · {voice.Id}", Tag = voice.Id
-                }).ToArray();
+                var fishItems = voices.Select(CreateFishAudioVoiceItem).ToArray();
                 ReaderFishAudioVoiceList.ItemsSource = fishItems;
                 ReaderFishAudioVoiceList.SelectedItem = fishItems.FirstOrDefault(item => (string?)item.Tag == _readerTtsSettings.Voice);
             }
@@ -194,37 +198,34 @@ public partial class MainWindow
         }
     }
 
-    private async void ReaderTtsApplyButton_Click(
-        object? sender,
-        RoutedEventArgs e)
+    private static ListBoxItem CreateFishAudioVoiceItem(TtsVoiceInfo voice)
     {
-        try
+        var name = new TextBlock
         {
-            CaptureReaderTtsSettingsFromControls();
-            if (_readerTts.State is not TtsPlaybackState.Stopped
-                and not TtsPlaybackState.Error)
-            {
-                CancelReaderTtsContinuation();
-                await _readerTts.StopAsync();
-            }
-
-            await SaveFishAudioSettingsAsync(ReaderToken);
-            await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
-            _readerTtsNotice = _desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey)
-                ? FishAudioTtsEngine.MissingKeyMessage : T("设置已保存。");
-            UpdateReaderTtsUi();
-        }
-        catch (OperationCanceledException)
-            when (ReaderToken.IsCancellationRequested)
+            Text = voice.Name,
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var id = new TextBlock
         {
-        }
-        catch (Exception exception)
-        {
-            _readerTtsNotice = T(
-                "保存听书设置失败：{0}",
-                UiText.Localize(exception.Message));
-            UpdateReaderTtsUi();
-        }
+            Text = voice.Id,
+            FontSize = 10,
+            MaxWidth = 210,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        id.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("ReaderMutedBrush"));
+        ToolTip.SetTip(id, voice.Id);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 };
+        Grid.SetColumn(id, 1);
+        row.Children.Add(name);
+        row.Children.Add(id);
+        var border = new Border { Padding = new Thickness(10, 7), Child = row };
+        border.Classes.Add("fishVoiceRow");
+        var item = new ListBoxItem { Content = border, Tag = voice.Id };
+        AutomationProperties.SetName(item, $"{voice.Name} · {voice.Id}");
+        return item;
     }
 
     private async void ReaderTtsPlayButton_Click(
@@ -241,8 +242,7 @@ public partial class MainWindow
             }
 
             CaptureReaderTtsSettingsFromControls();
-            await SaveFishAudioSettingsAsync(ReaderToken);
-            await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
+            await PersistReaderTtsSettingsAsync(_readerTtsSettings.Clone(), saveFishSettings: true, ReaderToken);
             await StartReaderTtsWithSavedSettingsAsync("启动听书失败：{0}");
         }
         catch (OperationCanceledException)
@@ -308,14 +308,6 @@ public partial class MainWindow
             ReaderStatusText.Text = _readerTtsNotice;
             UpdateReaderTtsUi();
         }
-    }
-
-    private async void ReaderTtsStopButton_Click(
-        object? sender,
-        RoutedEventArgs e)
-    {
-        CancelReaderTtsContinuation();
-        await _readerTts.StopAsync();
     }
 
     private void ReaderTtsFloatingToggleButton_Click(
@@ -392,16 +384,6 @@ public partial class MainWindow
             "切换章节后启动听书失败：{0}",
             isNavigationResume: true);
     }
-
-    private async void ReaderTtsPreviousSegmentButton_Click(
-        object? sender,
-        RoutedEventArgs e)
-        => await _readerTts.SkipSegmentAsync(-1);
-
-    private async void ReaderTtsNextSegmentButton_Click(
-        object? sender,
-        RoutedEventArgs e)
-        => await _readerTts.SkipSegmentAsync(1);
 
     private async void ReaderTtsFloatingPreviousButton_Click(
         object? sender,

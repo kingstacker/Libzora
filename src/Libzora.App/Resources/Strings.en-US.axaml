@@ -3807,4 +3807,5 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">This voice ID is already in the presets.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voice saved.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Could not save voice: {0}</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Read Aloud Settings</x:String>
 </ResourceDictionary>

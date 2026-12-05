@@ -59,6 +59,9 @@ def main() -> int:
         for method in args.only:
             command.append(f"-only-testing:NativeFrontendUITests/{args.suite}/{method}")
     else:
+        # Fish Audio is an opt-in live-service check with locally provisioned
+        # Keychain credentials, not a default fixture or network dependency.
+        command.append("-skip-testing:NativeFrontendUITests/NativeFishAudioTests")
         # Media rotation uses a separate fixture bundle and must be selected
         # explicitly after prepare-reader-media-preview.py.
         command.append("-skip-testing:NativeFrontendUITests/ReaderMediaTests")

@@ -348,7 +348,7 @@ public sealed partial class TtsService : IDisposable
         ReaderTtsDocument document, TtsTextSegment segment,
         IReadOnlyList<TtsTimingMarker>? markers, int generation, long navigationVersion, CancellationToken token)
     {
-        var livePlayer = _player as ITtsLiveSpeechPlayer;
+        var livePlayer = LiveSpeechPlayer;
         var clock = _player as ITtsPlaybackClock;
         if (document.NavigateToSpeechOffset is null
             || document.PageBreakOffsets is not { Count: > 0 } breaks

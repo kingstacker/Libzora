@@ -726,9 +726,15 @@ public partial class ReaderPage
         return Task.CompletedTask;
     }
 
-    public async Task NativeReloadSpeechSettingsAsync()
+    public async Task NativeReloadSpeechSettingsAsync(bool recreateEngine = false)
     {
         if (_disposed) return;
+        if (recreateEngine)
+        {
+            await NativeStopSpeechAsync();
+            _tts?.Dispose();
+            _tts = null;
+        }
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
         _speechSpeed = settings.Speed;
         _tts?.UpdateSettings(settings);

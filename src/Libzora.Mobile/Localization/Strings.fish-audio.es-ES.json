@@ -1,0 +1,23 @@
+{
+  "朗读引擎": "Motor de lectura en voz alta",
+  "已保存，留空保持不变": "Guardada; dejar en blanco para conservar",
+  "API Key 仅保存在本机安全存储中，不会显示已保存的密钥。": "La clave API permanece en el almacenamiento seguro de este dispositivo. Las claves guardadas nunca se muestran.",
+  "请先填写 Fish Audio API Key，未配置时无法朗读，不会切换到系统语音。": "Introduzca primero una clave API de Fish Audio. Sin ella, la lectura no comienza ni cambia a la voz del sistema.",
+  "使用 Fish Audio 时，朗读的文本会发送至 Fish Audio 生成语音，需要网络连接。": "Fish Audio envía el texto leído a Fish Audio para generar la voz. Se requiere conexión a Internet.",
+  "切换引擎后请重新开始朗读；语音和语速从下一句起生效，支持锁屏和后台听书。": "Reinicie la lectura tras cambiar de motor. La voz y la velocidad se aplican desde la siguiente frase. Se admite reproducción en segundo plano y con la pantalla bloqueada.",
+  "温柔动听女声": "Voz femenina suave",
+  "央视配音": "Narración CCTV",
+  "嘉岚3.0": "Jialan 3.0",
+  "暂时无法读取 Fish Audio 安全凭据，请解锁设备后重试。": "Las credenciales de Fish Audio no están disponibles temporalmente. Desbloquee el dispositivo e inténtelo de nuevo.",
+  "无法保存 Fish Audio 安全凭据，请解锁设备后重试。": "No se pudieron guardar las credenciales de Fish Audio. Desbloquee el dispositivo e inténtelo de nuevo.",
+  "自定义音色": "Voces personalizadas",
+  "音色名称": "Nombre de la voz",
+  "音色 ID": "ID de voz",
+  "添加音色": "Añadir voz",
+  "删除自定义音色": "Eliminar voz personalizada",
+  "将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。": "Se quitará «{0}» de la lista sin eliminar la voz de su cuenta de Fish Audio.",
+  "音色 ID 应为 32 位十六进制字符。": "El ID de voz debe contener 32 caracteres hexadecimales.",
+  "请输入音色名称和音色 ID。": "Introduzca un nombre y un ID de voz.",
+  "该音色 ID 已在预设列表中。": "Este ID de voz ya está en la lista predefinida.",
+  "确认删除": "Confirmar eliminación"
+}

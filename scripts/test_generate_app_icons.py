@@ -21,7 +21,7 @@ CANVAS = API["CANVAS"]
 IOS = next(t for t in API["TEMPLATES"] if t.path.endswith("AppIcon.png"))
 DOCK = next(t for t in API["TEMPLATES"] if t.path.endswith("libzora-dock.png"))
 TOUCH = next(t for t in API["TEMPLATES"] if t.path == API["TOUCH_ICON"])
-TRAY = next(t for t in API["TEMPLATES"] if t.kind == "stencil")
+TRAY = next(t for t in API["TEMPLATES"] if t.kind == "solid-stencil")
 ANDROID_FG = next(t for t in API["TEMPLATES"] if t.path.endswith("app_icon_foreground.png"))
 
 
@@ -240,13 +240,15 @@ class AppIconGenerationTests(unittest.TestCase):
                 for point in WINDOW_AND_MARGIN_SAMPLES:
                     self.assertEqual(pixel_at(result, point), API["PLATE_RGB"])
 
-    def test_tray_is_a_black_stencil_with_transparent_windows(self):
+    def test_tray_is_a_solid_black_silhouette_with_clear_margins(self):
         result = API["render_icon"](TRAY)
         self.assertEqual((result.size, result.mode), ((128, 128), "RGBA"))
         self.assertTrue(all(pixel[:3] == (0, 0, 0) for pixel in result.getdata()))
         for point in STROKE_SAMPLES:
             self.assertGreater(pixel_at(result, point)[3], 240)
-        for point in WINDOW_AND_MARGIN_SAMPLES:
+        for point in WINDOW_AND_MARGIN_SAMPLES[:-2]:
+            self.assertGreater(pixel_at(result, point)[3], 240)
+        for point in WINDOW_AND_MARGIN_SAMPLES[-2:]:
             self.assertEqual(pixel_at(result, point)[3], 0)
 
     def test_android_adaptive_foreground_stays_inside_safe_zone_on_white_background(self):

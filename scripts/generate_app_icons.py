@@ -316,6 +316,15 @@ def rasterize_mark(scale: float, size: int, offset: Point = (0.0, 0.0)) -> Image
     return mask
 
 
+def rasterize_mark_solid(scale: float, size: int, offset: Point = (0.0, 0.0)) -> Image.Image:
+    """Rasterize the mark as a solid silhouette, filling the page windows for menu-bar glyphs."""
+    outer, _back_hole, _front_hole = build_contours(scale=scale, offset=offset)
+    mask = Image.new("L", (size, size), 0)
+    pixel_scale = size / CANVAS
+    ImageDraw.Draw(mask).polygon(contour_to_polygon(outer, pixel_scale), fill=255)
+    return mask
+
+
 def mask_to_colored_rgba(mask: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
     """Apply `rgb` only where `mask` > 0 and keep zero RGB where fully transparent."""
     image = Image.new("RGBA", mask.size, (*rgb, 255))
@@ -371,7 +380,8 @@ def masters() -> dict[str, Image.Image]:
     fullbleed_mask = rasterize_mark(MARK_SCALE, size, offset=MARK_OFFSET)
     mark = mask_to_colored_rgba(fullbleed_mask, INK)
     stencil = mask_to_colored_rgba(fullbleed_mask, (0, 0, 0))
-    return {"flat": flat, "macos": macos, "mark": mark, "stencil": stencil}
+    solid_stencil = mask_to_colored_rgba(rasterize_mark_solid(MARK_SCALE, size, offset=MARK_OFFSET), (0, 0, 0))
+    return {"flat": flat, "macos": macos, "mark": mark, "stencil": stencil, "solid-stencil": solid_stencil}
 
 
 @dataclass(frozen=True)
@@ -392,7 +402,7 @@ MARK_SVG = f"{COMPOSER_ASSETS}/Mark.svg"
 TEMPLATES = (
     IconTemplate(DESKTOP_ICON, 256),
     IconTemplate("src/Libzora.App/Assets/Icons/libzora-dock.png", 1024, "macos"),
-    IconTemplate("src/Libzora.App/Assets/Icons/tray.png", 128, "stencil"),
+    IconTemplate("src/Libzora.App/Assets/Icons/tray.png", 128, "solid-stencil"),
     IconTemplate("src/Libzora.Mobile.iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png", 1024, "mark", opaque=True),
     IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon.png", 256),
     IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon_foreground.png", 256, "mark", 0.64),
@@ -408,13 +418,13 @@ ICO_VARIANTS = (
 def render_icon(template: IconTemplate) -> Image.Image:
     original = masters()[template.kind]
     length = round(template.size * template.scale)
-    if template.kind in ("mark", "stencil"):
+    if template.kind in ("mark", "stencil", "solid-stencil"):
         # Resample alpha separately so constant RGB edges never pick up dark halos.
         alpha = original.getchannel("A").resize((length, length), Image.Resampling.LANCZOS)
         if template.kind == "stencil":
             # Remove very faint (up to 3/255) ringing in empty/full template areas.
             alpha = alpha.point(lambda value: 0 if value <= 3 else 255 if value >= 252 else value)
-        rgb = (0, 0, 0) if template.kind == "stencil" else INK
+        rgb = (0, 0, 0) if template.kind in ("stencil", "solid-stencil") else INK
         image = mask_to_colored_rgba(alpha, rgb)
     else:
         image = original.resize((length, length), Image.Resampling.LANCZOS)

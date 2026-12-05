@@ -7903,12 +7903,21 @@
                                            FontWeight="Bold"
                                            LetterSpacing="1.08" />
                             </StackPanel>
-                            <Image Grid.Column="1"
-                                   Width="34"
-                                   Height="34"
-                                   Source="avares://Libzora.App/Assets/Icons/libzora.png"
-                                   Stretch="Uniform"
-                                   AutomationProperties.Name="Libzora" />
+                            <Border Grid.Column="1"
+                                    Width="34"
+                                    Height="34"
+                                    CornerRadius="8"
+                                    Background="#FFFFFF"
+                                    BorderBrush="{DynamicResource HairlineBrush}"
+                                    BorderThickness="1"
+                                    ClipToBounds="True"
+                                    BoxShadow="0 1 3 0 #26000000">
+                                <Image Width="34"
+                                       Height="34"
+                                       Source="avares://Libzora.App/Assets/Icons/libzora.png"
+                                       Stretch="Uniform"
+                                       AutomationProperties.Name="Libzora" />
+                            </Border>
                         </Grid>
                     </Border>
 

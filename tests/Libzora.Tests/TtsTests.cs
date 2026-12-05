@@ -721,6 +721,61 @@ public sealed class TtsTests
     }
 
     [Fact]
+    public async Task FishAudioPrefetchesNextChapterNearTheEnd()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine { EngineId = FishAudioTtsEngine.ProviderId };
+            var player = new FakePlayer();
+            var document = new ReaderTtsDocument(
+                "book:chapter",
+                "第一句。第二句。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "chapter");
+            var nextDocument = new ReaderTtsDocument(
+                "book:chapter2",
+                "下一章甲。下一章乙。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "chapter2");
+            var stopped = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document,
+                _ => Task.FromResult(true),
+                prefetchDocumentAccessor: _ => Task.FromResult<ReaderTtsDocument?>(nextDocument));
+            service.StateChanged += (_, args) =>
+            {
+                if (args.State == TtsPlaybackState.Stopped)
+                    stopped.TrySetResult(true);
+            };
+
+            await service.StartAsync(new TtsSettings
+            {
+                AutoAdvance = false,
+                PrefetchCount = FishAudioTtsEngine.RecommendedPrefetchCount,
+            });
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(150);
+
+            Assert.Contains(engine.Requests, request => request.Text.StartsWith("下一章"));
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    [Fact]
     public async Task ServicePrefetchesAndPlaysEverySegment()
     {
         var root = CreateTemporaryDirectory();

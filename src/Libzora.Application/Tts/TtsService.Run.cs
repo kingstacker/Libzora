@@ -121,10 +121,15 @@ public sealed partial class TtsService : IDisposable
                         // and its local look-ahead have entered the queue. This
                         // preserves first-sentence latency while allowing the
                         // next chapter to be ready when the transition arrives.
+                        // A remote engine queues the next-chapter window only
+                        // near the end so it cannot starve current audio.
+                        var nextChapterPrefetchDue =
+                            _engine?.Id != FishAudioTtsEngine.ProviderId
+                            || index + settings.PrefetchCount >= segments.Count;
                         if (!nextChapterPrefetchStarted
                             && selection is null
                             && settings.PrefetchCount > 0
-                            && _engine?.Id != FishAudioTtsEngine.ProviderId
+                            && nextChapterPrefetchDue
                             && _prefetchDocumentAccessor is not null)
                         {
                             nextChapterPrefetchStarted = true;

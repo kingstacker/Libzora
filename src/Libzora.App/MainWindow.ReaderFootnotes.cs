@@ -301,6 +301,7 @@ public partial class MainWindow
         var placementTarget = IsLinuxReaderTextFallbackActive()
             ? ReaderWebViewHost
             : CurrentReaderHost?.View as Control;
+        FitReaderFootnotePopupToView(placementTarget);
         if (placementTarget is { } view
             && _readerFootnotePlacementPoint is { } anchor)
         {
@@ -325,6 +326,37 @@ public partial class MainWindow
         ReaderFootnoteHostPopup.HorizontalOffset = 12;
         ReaderFootnoteHostPopup.VerticalOffset = 14;
         ReaderFootnoteHostPopup.IsOpen = true;
+    }
+
+    /// <summary>
+    /// Long footnotes used to overflow the reading window because the popup kept
+    /// its fixed 360x260 size. Size the card to the note, clamped only to the
+    /// visible host so the whole note is readable in one glance.
+    /// </summary>
+    private void FitReaderFootnotePopupToView(Control? view)
+    {
+        const double preferredWidth = 360;
+        const double maxWidth = 420;
+        const double minWidth = 220;
+        const double horizontalMargin = 24;
+        const double verticalMargin = 16;
+
+        if (view is null || view.Bounds.Width <= 0 || view.Bounds.Height <= 0)
+        {
+            ReaderFootnotePopup.Width = preferredWidth;
+            ReaderFootnotePopup.MaxHeight = double.PositiveInfinity;
+            ReaderFootnoteScroll.MaxHeight = double.PositiveInfinity;
+            return;
+        }
+
+        var width = Math.Clamp(view.Bounds.Width - horizontalMargin * 2, minWidth,
+            Math.Min(maxWidth, view.Bounds.Width - horizontalMargin));
+        var maxHeight = Math.Max(160, view.Bounds.Height - verticalMargin * 2);
+        ReaderFootnotePopup.Width = width;
+        ReaderFootnotePopup.MaxHeight = maxHeight;
+        // Border padding is 12+12; leave everything else to the text so short
+        // notes stay compact and long notes use the full visible height first.
+        ReaderFootnoteScroll.MaxHeight = maxHeight - 24;
     }
 
     private void RegisterReaderFootnoteHoverMiss()

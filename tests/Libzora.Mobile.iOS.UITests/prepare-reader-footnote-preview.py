@@ -90,6 +90,7 @@ def main():
     parser.add_argument("--covers-from", type=Path, default=Path(__file__).resolve().parents[2] / "公版书")
     parser.add_argument("--page-animation", type=int, choices=(0, 1, 3), default=0)
     parser.add_argument("--bundle-id", default=BUNDLE, help="Optional independent fixture bundle identifier")
+    parser.add_argument("--international", action="store_true", help="Seed the isolated International-region library, not the legacy China root")
     args = parser.parse_args()
     BUNDLE = args.bundle_id
     source = args.app.resolve(strict=True)
@@ -118,6 +119,8 @@ def main():
     run("xcrun", "simctl", "install", args.simulator, str(preview))
     container = Path(run("xcrun", "simctl", "get_app_container", args.simulator, BUNDLE, "data"))
     app_root = container / "Documents/Libzora"
+    if args.international:
+        app_root = app_root / "regions/international"
     data = app_root / "data"
     data.mkdir(parents=True, exist_ok=True)
     (data / "covers").mkdir(exist_ok=True)

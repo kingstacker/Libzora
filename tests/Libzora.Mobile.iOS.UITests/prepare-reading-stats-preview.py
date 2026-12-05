@@ -16,14 +16,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--simulator", required=True)
+    parser.add_argument("--covers-from", type=Path, help="Public-domain EPUB folder with at least five JPEG covers")
     args = parser.parse_args()
     here = Path(__file__).resolve().parent
-    covers = here.parents[1] / "公版书"
+    covers = args.covers_from or here.parents[1] / "公版书"
     subprocess.run(["python3", "-I", str(here / "prepare-reader-footnote-preview.py"),
                     "--app", str(args.app), "--simulator", args.simulator,
-                    "--covers-from", str(covers), "--page-animation", "3", "--bundle-id", BUNDLE], check=True)
+                    "--covers-from", str(covers), "--page-animation", "3", "--bundle-id", BUNDLE,
+                    "--international"], check=True)
     container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", args.simulator, BUNDLE, "data"], text=True).strip())
-    root = container / "Documents/Libzora"
+    # No region fallback or copying: this fixture only seeds the default,
+    # isolated International library used by a fresh app without an account.
+    root = container / "Documents/Libzora/regions/international"
     titles = []
     for path in sorted(covers.glob("*.epub")):
         with zipfile.ZipFile(path) as epub:
@@ -54,9 +58,13 @@ def main():
             progress = [100, 35, 65, 25, 10][index]
             db.execute("UPDATE Books SET Title=?,Authors=?,ReadingStatus=?,UpdatedAt=? WHERE Id=?",
                        (titles[index], "公版阅读样例", 2 if index < 2 else 1, now, book))
-            db.execute("INSERT OR REPLACE INTO ReaderReadingStats VALUES (?,?,?,?,?,?,?,?,?)",
+            db.execute("""INSERT OR REPLACE INTO ReaderReadingStats
+                       (BookFileId,BookId,CumulativeSeconds,ListeningSeconds,HasFinished,
+                        ProgressPercent,CompletedChapters,TotalChapters,UpdatedAt)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
                        (file, book, total, listening, int(index < 2), progress, 0, 2, now))
-            db.execute("INSERT OR REPLACE INTO S3SyncReadingDayCounters VALUES (?,?,?,?,?)",
+            db.execute("""INSERT OR REPLACE INTO S3SyncReadingDayCounters
+                       (BookFileId,ReadingDate,DeviceId,Seconds,ListeningSeconds) VALUES (?,?,?,?,?)""",
                        (file, day, "legacy", total, listening))
     preferences = root / "mobile-preferences.json"
     values = json.loads(preferences.read_text())

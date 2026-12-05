@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Libzora.Core;
@@ -110,11 +109,24 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 request.Headers.Add("model", "s3-pro-free");
                 var volume = normalized.VolumePercent == -100
                     ? -60.0 : 20 * Math.Log10((100.0 + normalized.VolumePercent) / 100.0);
-                request.Content = JsonContent.Create(new
+                // Explicit JSON keeps this shared request usable under iOS AOT;
+                // anonymous-type serialization would require reflection metadata.
+                using var body = new MemoryStream();
+                using (var json = new Utf8JsonWriter(body))
                 {
-                    text, reference_id = normalized.Voice, format = "mp3", model = "s3-pro-free",
-                    prosody = new { speed = 1.0 + normalized.RatePercent / 100.0, volume }
-                });
+                    json.WriteStartObject();
+                    json.WriteString("text", text);
+                    json.WriteString("reference_id", normalized.Voice);
+                    json.WriteString("format", "mp3");
+                    json.WriteString("model", "s3-pro-free");
+                    json.WriteStartObject("prosody");
+                    json.WriteNumber("speed", 1.0 + normalized.RatePercent / 100.0);
+                    json.WriteNumber("volume", volume);
+                    json.WriteEndObject();
+                    json.WriteEndObject();
+                }
+                request.Content = new ByteArrayContent(body.ToArray());
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < 2)
                 {

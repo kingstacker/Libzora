@@ -194,6 +194,16 @@ public sealed class FishAudioTtsTests
         finally { TestHelpers.TryDelete(root); }
     }
 
+    [Fact]
+    public async Task CallerCancellationCancelsTheHttpRequestInsteadOfReturningAnError()
+    {
+        using var client = new HttpClient(new TimeoutHandler());
+        using var engine = new FishAudioTtsEngine(() => Guid.NewGuid().ToString("N"), client);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            engine.SynthesizeAsync("取消这段朗读。", new TtsOptions(), cancellation.Token));
+    }
+
     private sealed class TimeoutHandler : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

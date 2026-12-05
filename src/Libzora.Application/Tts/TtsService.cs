@@ -124,13 +124,22 @@ public sealed partial class TtsService : IDisposable
     /// <summary>The active platform engine, independent of legacy saved provider settings.</summary>
     public string? EngineId => _engine?.Id;
 
+    // AVSpeech's live shortcut must never bypass the selected cloud engine.
+    private ITtsLiveSpeechPlayer? LiveSpeechPlayer => _engine?.Id == FishAudioTtsEngine.ProviderId
+        ? null : _player as ITtsLiveSpeechPlayer;
+
     private TtsOptions BuildOptions(TtsSettings settings)
     {
         var options = settings.ToOptions();
         return options with
         {
             Provider = _engine?.Id ?? options.Provider,
-            AudioFormat = _engine?.Id == "local-system-tts" ? "wav" : options.AudioFormat
+            AudioFormat = _engine?.Id switch
+            {
+                "local-system-tts" => "wav",
+                FishAudioTtsEngine.ProviderId => "mp3",
+                _ => options.AudioFormat
+            }
         };
     }
 

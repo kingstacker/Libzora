@@ -233,19 +233,54 @@ internal sealed partial class IOSNativeFrontend
                 break;
             case "settings.speech.get":
                 var detectedLanguage = _reader?.NativeGetSpeechLanguage() ?? "zh";
-                using (var engine = _shell.Services.CreateTtsEngine?.Invoke())
-                    return Data(("settings", await modules.Reader.TtsSettings.LoadAsync(token)),
-                        ("voices", engine is null ? Array.Empty<TtsVoiceInfo>() : (await engine.GetVoicesAsync(token)).ToArray()),
-                        ("detectedLanguage", detectedLanguage));
+                var savedSpeech = await modules.Reader.TtsSettings.LoadAsync(token);
+                using (var engine = new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts")))
+                    return Data(("settings", savedSpeech),
+                        ("voices", (await engine.GetVoicesAsync(token)).ToArray()),
+                        ("detectedLanguage", detectedLanguage),
+                        ("provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider),
+                        ("fishVoices", FishAudioTtsEngine.PresetVoices.ToArray()),
+                        ("fishVoice", IOSFishAudioSettings.FishVoice),
+                        ("customVoices", IOSFishAudioSettings.CustomVoices),
+                        ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
+                        ("hasApiKey", !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
             case "settings.speech.save":
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
+                var selectFish = Text(args, "provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
+                    == FishAudioTtsEngine.ProviderId;
+                var apiKey = Text(args, "apiKey", "");
+                var recreateEngine = selectFish != IOSFishAudioSettings.Selected || !string.IsNullOrWhiteSpace(apiKey);
+                var previousSystemVoice = IOSFishAudioSettings.Selected ? null : speech.Voice;
+                IOSFishAudioSettings.SaveKey(apiKey);
                 speech.Voice = Text(args, "voice", speech.Voice);
                 speech.Speed = args.GetProperty("speed").GetDouble();
                 speech.AutoAdvance = Flag(args, "autoAdvance", speech.AutoAdvance);
                 await modules.Reader.TtsSettings.SaveAsync(speech, token);
+                IOSFishAudioSettings.SaveSelection(selectFish, speech.Voice, previousSystemVoice);
                 if (_reader is { } activeReader)
-                    await activeReader.NativeReloadSpeechSettingsAsync();
+                    await activeReader.NativeReloadSpeechSettingsAsync(recreateEngine);
                 break;
+            case "settings.speech.custom.add":
+                var customVoices = FishAudioCustomVoiceCatalog.AddOrUpdate(IOSFishAudioSettings.CustomVoices,
+                    Text(args, "name", ""), Text(args, "id", ""));
+                IOSFishAudioSettings.SaveCustomVoices(customVoices);
+                return Data(("customVoices", customVoices));
+            case "settings.speech.custom.delete":
+                var deleteId = Text(args, "id", "");
+                var remainingCustomVoices = FishAudioCustomVoiceCatalog.Remove(IOSFishAudioSettings.CustomVoices, deleteId);
+                IOSFishAudioSettings.SaveCustomVoices(remainingCustomVoices);
+                if (string.Equals(IOSFishAudioSettings.FishVoice, deleteId, StringComparison.OrdinalIgnoreCase))
+                {
+                    IOSFishAudioSettings.ResetFishVoice();
+                    if (IOSFishAudioSettings.Selected)
+                    {
+                        var afterDelete = await modules.Reader.TtsSettings.LoadAsync(token);
+                        afterDelete.Voice = IOSFishAudioSettings.FishVoice;
+                        await modules.Reader.TtsSettings.SaveAsync(afterDelete, token);
+                        if (_reader is { } readerAfterDelete) await readerAfterDelete.NativeReloadSpeechSettingsAsync();
+                    }
+                }
+                return Data(("customVoices", remainingCustomVoices));
             case "settings.speech.voice":
                 var speechForVoice = await modules.Reader.TtsSettings.LoadAsync(token);
                 speechForVoice.Voice = Text(args, "voice", speechForVoice.Voice);

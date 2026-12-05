@@ -17,6 +17,9 @@ internal static class IOSMobileHost
             "Libzora");
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
+#if DEBUG
+        IOSFishAudioSettings.ImportPreviewCredential();
+#endif
 
         return new MobileServices(
             paths,
@@ -26,7 +29,7 @@ internal static class IOSMobileHost
             // until replaced by an in-process converter.
             new UnavailableBookFormatConverter(),
             new IOSFileImportSource(),
-            CreateTtsEngine: () => new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts")),
+            CreateTtsEngine: IOSFishAudioSettings.CreateEngine,
             CreateTtsPlayer: () => new IOSTtsAudioPlayer(),
             TabBar: tabBar,
             BackgroundWork: new IOSBackgroundWork(),

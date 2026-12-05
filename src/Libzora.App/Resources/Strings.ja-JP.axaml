@@ -3803,6 +3803,7 @@
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">音声を保存しました。</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">音声を保存できませんでした：{0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">読み上げ設定</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">読み上げるテキストは Fish Audio のクラウドで合成されます。</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">位置を移動した後に読み上げを開始できませんでした：{0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">読み上げ設定を読み込めませんでした。アプリを開き直してから再試行してください。</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">カスタム音声を削除</x:String>

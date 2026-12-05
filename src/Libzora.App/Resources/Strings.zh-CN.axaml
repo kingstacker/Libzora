@@ -3797,6 +3797,7 @@
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">音色已保存。</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">保存音色失败：{0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">听书设置</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">朗读文本会发送到 Fish Audio 云端合成。</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">切换位置后启动听书失败：{0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">读取听书设置失败，请重新打开应用后重试。</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">删除自定义音色</x:String>

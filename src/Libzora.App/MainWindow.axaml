@@ -2990,6 +2990,10 @@
                                                         Click="SettingsFishAudioSaveButton_Click" />
                                             </Grid>
                                         </StackPanel>
+                                        <TextBlock Text="{DynamicResource Ui.Tts.CloudNotice}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource MutedInkBrush}"
+                                                   TextWrapping="Wrap" />
                                         <StackPanel Spacing="6">
                                             <TextBlock x:Name="ReaderFishAudioCustomLabel"
                                                        Text="{DynamicResource Ui.Auto.8DCD5FE48AF91235}" FontSize="12" />

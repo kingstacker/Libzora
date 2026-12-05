@@ -3803,6 +3803,7 @@
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">음성을 저장했습니다.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">음성을 저장하지 못했습니다: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">소리 내어 읽기 설정</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">읽기 텍스트는 Fish Audio 클라우드에서 합성됩니다.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">위치를 이동한 후 읽기를 시작하지 못했습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">읽기 설정을 읽지 못했습니다. 앱을 다시 연 후 재시도하세요.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">사용자 지정 음성 삭제</x:String>

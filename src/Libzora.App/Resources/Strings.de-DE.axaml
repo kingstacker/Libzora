@@ -3803,6 +3803,7 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Stimme gespeichert.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Stimme konnte nicht gespeichert werden: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Vorleseeinstellungen</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">Der Vorlesetext wird zur Synthese an die Fish-Audio-Cloud gesendet.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Vorlesen konnte nach dem Positionswechsel nicht gestartet werden: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Vorleseeinstellungen konnten nicht gelesen werden. Öffne die App erneut und versuche es noch einmal.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">Eigene Stimme löschen</x:String>

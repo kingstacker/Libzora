@@ -3808,6 +3808,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voice saved.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Could not save voice: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Read Aloud Settings</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">Read-aloud text is sent to the Fish Audio cloud for synthesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Could not start reading after moving to the new position: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Could not read read-aloud settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">Delete custom voice</x:String>

@@ -3803,6 +3803,7 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voix enregistrée.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossible d’enregistrer la voix : {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">Le texte lu est envoyé au cloud Fish Audio pour la synthèse.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossible de démarrer la lecture après le changement de position : {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">Supprimer la voix personnalisée</x:String>

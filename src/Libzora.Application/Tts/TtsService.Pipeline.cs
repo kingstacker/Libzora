@@ -66,10 +66,9 @@ public sealed partial class TtsService : IDisposable
                 return;
             }
 
-            var nextSegments = BuildSegments(
+            var nextSegments = TtsTextSegmenter.SplitPlainTextSentences(
                 nextDocument.Text,
-                settings,
-                preserveLongSentences: _player is ITtsLiveSpeechPlayer);
+                settings.MaxCharactersPerRequest);
             var options = BuildOptions(settings);
             var prefetchLimit = _engine?.Id == FishAudioTtsEngine.ProviderId
                 ? FishAudioTtsEngine.BufferTargetSegments

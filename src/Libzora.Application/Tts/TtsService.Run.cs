@@ -45,9 +45,9 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
-                var segments = BuildSegments(
+                var segments = TtsTextSegmenter.SplitPlainTextSentences(
                     document.Text,
-                    settings,
+                    settings.MaxCharactersPerRequest,
                     preserveLongSentences: _player is ITtsLiveSpeechPlayer);
                 if (segments.Count == 0)
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
@@ -108,12 +108,15 @@ public sealed partial class TtsService : IDisposable
                             generationCancellation.Token);
                         if (_engine?.Id == FishAudioTtsEngine.ProviderId)
                         {
-                            EnsureFishAudioBuffer(
-                                segments,
-                                index,
-                                document,
-                                options,
-                                cancellationToken);
+                            if (settings.PrefetchCount > 0)
+                            {
+                                EnsureFishAudioBuffer(
+                                    segments,
+                                    index,
+                                    document,
+                                    options,
+                                    cancellationToken);
+                            }
                         }
                         else
                         {

@@ -135,29 +135,6 @@ public sealed partial class TtsService : IDisposable
     }
 
     /// <summary>
-    /// Sentence segments, merged for slow remote engines so short sentences do
-    /// not each pay a network round trip.
-    /// </summary>
-    private IReadOnlyList<TtsTextSegment> BuildSegments(
-        string text,
-        TtsSettings settings,
-        bool preserveLongSentences)
-    {
-        var segments = TtsTextSegmenter.SplitPlainTextSentences(
-            text,
-            settings.MaxCharactersPerRequest,
-            preserveLongSentences);
-        return _engine?.Id == FishAudioTtsEngine.ProviderId && segments.Count > 1
-            ? TtsTextSegmenter.MergeAdjacentSegments(
-                text,
-                segments,
-                Math.Min(
-                    FishAudioTtsEngine.MergeTargetCharacters,
-                    settings.MaxCharactersPerRequest))
-            : segments;
-    }
-
-    /// <summary>
     /// Keeps a remote engine's look-ahead filled: request the missing segments
     /// only when fewer than the low-water mark are cached or pending.
     /// </summary>

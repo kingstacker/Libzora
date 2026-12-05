@@ -3805,4 +3805,8 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Tts.Settings">Configurações de leitura em voz alta</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Não foi possível iniciar a leitura após mudar de posição: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Não foi possível ler as configurações de leitura em voz alta. Abra o app novamente e tente de novo.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Excluir voz personalizada</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">“{0}” será removida da lista. A voz permanece na sua conta do Fish Audio.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voz excluída.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Não foi possível excluir a voz: {0}</x:String>
 </ResourceDictionary>

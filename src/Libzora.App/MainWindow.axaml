@@ -2996,10 +2996,16 @@
                                             <ItemsControl x:Name="SettingsFishCustomVoiceList" IsVisible="False">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="core:TtsVoiceInfo">
-                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,2">
-                                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,2">
+                                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11"
-                                                                       Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis" />
+                                                                       Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                            <Button Grid.Column="2" Classes="quiet" Padding="10,3"
+                                                                    MinHeight="0" FontSize="11"
+                                                                    Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                    AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                    Click="SettingsFishVoiceDeleteButton_Click" />
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
@@ -3016,8 +3022,6 @@
                                                         Click="ReaderFishAudioCustomSave_Click" />
                                             </Grid>
                                         </StackPanel>
-                                        <TextBlock x:Name="SettingsFishAudioStatusText" FontSize="12"
-                                                   Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Expander>
                                 <Expander x:Name="SettingsLocalResourcesExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.CB3794787648BF83}" Tag="{DynamicResource Ui.Auto.ECFAB6DAC176937A}" AutomationProperties.Name="{DynamicResource Ui.Auto.CB3794787648BF83}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">

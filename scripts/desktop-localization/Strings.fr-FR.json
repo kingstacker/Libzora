@@ -1,4 +1,8 @@
 {
+  "删除自定义音色": "Supprimer la voix personnalisée",
+  "将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。": "« {0} » sera retiré de la liste. La voix reste dans votre compte Fish Audio.",
+  "音色已删除。": "Voix supprimée.",
+  "删除音色失败：{0}": "Impossible de supprimer la voix : {0}",
   "切换位置后启动听书失败：{0}": "Impossible de démarrer la lecture après le changement de position : {0}",
   "读取听书设置失败，请重新打开应用后重试。": "Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.",
   "听书设置": "Paramètres de lecture audio",

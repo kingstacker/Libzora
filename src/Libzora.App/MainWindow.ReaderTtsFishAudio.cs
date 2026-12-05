@@ -121,12 +121,14 @@ public partial class MainWindow
                 try { await SaveFishAudioSettingsAsync(_lifetimeCancellation.Token); }
                 finally { _readerTtsSettingsSaveGate.Release(); }
             }
-            SettingsFishAudioStatusText.Text = T("设置已保存。");
+            ShowSettingsCapsule(T("设置已保存。"), 2200, success: true);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            SettingsFishAudioStatusText.Text = T("保存听书设置失败：{0}", UiText.Localize(exception.Message));
+            ShowSettingsCapsule(
+                T("保存听书设置失败：{0}", UiText.Localize(exception.Message)),
+                4000);
         }
     }
 
@@ -155,12 +157,12 @@ public partial class MainWindow
         var id = ReaderFishAudioCustomId.Text?.Trim();
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id))
         {
-            SettingsFishAudioStatusText.Text = T("请输入音色名称和音色 ID。");
+            ShowSettingsCapsule(T("请输入音色名称和音色 ID。"), 3000);
             return;
         }
         if (FishAudioTtsEngine.PresetVoices.Any(voice => string.Equals(voice.Id, id, StringComparison.OrdinalIgnoreCase)))
         {
-            SettingsFishAudioStatusText.Text = T("该音色 ID 已在预设列表中。");
+            ShowSettingsCapsule(T("该音色 ID 已在预设列表中。"), 3000);
             return;
         }
         try
@@ -178,12 +180,53 @@ public partial class MainWindow
             ReaderFishAudioCustomName.Text = string.Empty;
             ReaderFishAudioCustomId.Text = string.Empty;
             RefreshSettingsFishVoices();
-            SettingsFishAudioStatusText.Text = T("音色已保存。");
+            ShowSettingsCapsule(T("音色已保存。"), 2200, success: true);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            SettingsFishAudioStatusText.Text = T("保存音色失败：{0}", UiText.Localize(exception.Message));
+            ShowSettingsCapsule(
+                T("保存音色失败：{0}", UiText.Localize(exception.Message)),
+                4000);
+        }
+    }
+
+    private async void SettingsFishVoiceDeleteButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TtsVoiceInfo voice }) return;
+        var confirmed = await ConfirmCoreAsync(
+            T("删除自定义音色"),
+            T("将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。", voice.Name),
+            T("确认删除"),
+            _lifetimeCancellation.Token,
+            destructive: true);
+        if (!confirmed) return;
+        try
+        {
+            await EnsureFishAudioSettingsLoadedAsync();
+            var index = _fishCustomVoices.FindIndex(item =>
+                string.Equals(item.Id, voice.Id, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return;
+            _fishCustomVoices.RemoveAt(index);
+            if (string.Equals(_fishAudioVoice, voice.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _fishAudioVoice = FishAudioTtsEngine.PresetVoices[0].Id;
+                if (_desktopTtsEngine?.FishSelected == true)
+                    _readerTtsSettings.Voice = _fishAudioVoice;
+            }
+            MarkReaderTtsFishSettingsDirty();
+            await _readerTtsSettingsSaveGate.WaitAsync(_lifetimeCancellation.Token);
+            try { await SaveFishAudioSettingsAsync(_lifetimeCancellation.Token); }
+            finally { _readerTtsSettingsSaveGate.Release(); }
+            RefreshSettingsFishVoices();
+            ShowSettingsCapsule(T("音色已删除。"), 2200, success: true);
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ShowSettingsCapsule(
+                T("删除音色失败：{0}", UiText.Localize(exception.Message)),
+                4000);
         }
     }
 

@@ -3805,4 +3805,8 @@
     <x:String x:Key="Ui.Tts.Settings">読み上げ設定</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">位置を移動した後に読み上げを開始できませんでした：{0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">読み上げ設定を読み込めませんでした。アプリを開き直してから再試行してください。</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">カスタム音声を削除</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">「{0}」をリストから削除します。Fish Audio アカウントの音声は削除されません。</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">音声を削除しました。</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">音声を削除できませんでした：{0}</x:String>
 </ResourceDictionary>

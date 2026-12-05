@@ -3805,4 +3805,8 @@
     <x:String x:Key="Ui.Tts.Settings">소리 내어 읽기 설정</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">위치를 이동한 후 읽기를 시작하지 못했습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">읽기 설정을 읽지 못했습니다. 앱을 다시 연 후 재시도하세요.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">사용자 지정 음성 삭제</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">“{0}”을(를) 목록에서 제거합니다. Fish Audio 계정의 음성은 삭제되지 않습니다.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">음성을 삭제했습니다.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">음성을 삭제하지 못했습니다: {0}</x:String>
 </ResourceDictionary>

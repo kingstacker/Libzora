@@ -3805,4 +3805,8 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossible de démarrer la lecture après le changement de position : {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Supprimer la voix personnalisée</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">« {0} » sera retiré de la liste. La voix reste dans votre compte Fish Audio.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voix supprimée.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Impossible de supprimer la voix : {0}</x:String>
 </ResourceDictionary>

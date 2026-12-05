@@ -3805,4 +3805,8 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Tts.Settings">Impostazioni lettura ad alta voce</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossibile avviare la lettura dopo lo spostamento: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossibile leggere le impostazioni di lettura ad alta voce. Riapri l’app e riprova.</x:String>
+    <x:String x:Key="Ui.Auto.3FF193B24535918D">Elimina voce personalizzata</x:String>
+    <x:String x:Key="Ui.Auto.3553F2CEE686005C">«{0}» verrà rimosso dall’elenco. La voce resta nel tuo account Fish Audio.</x:String>
+    <x:String x:Key="Ui.Auto.BA2F27D68595888D">Voce eliminata.</x:String>
+    <x:String x:Key="Ui.Auto.197AC3A4972A4B83">Impossibile eliminare la voce: {0}</x:String>
 </ResourceDictionary>

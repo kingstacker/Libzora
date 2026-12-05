@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
 using Libzora.ApplicationServices.Tts;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -103,6 +104,18 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
             await Task.Delay(700);
             await ReaderTests.Render();
             Assert.Contains((await store.LoadAsync()).CustomVoices, voice => voice.Id == "voice-test" && voice.Name == "测试声音");
+            Assert.True(scope.Get<Control>("SettingsSavedCapsule").IsVisible);
+            Assert.Contains("音色已保存", scope.Get<TextBlock>("SettingsSavedCapsuleText").Text);
+
+            var deleteButton = new Button { DataContext = new TtsVoiceInfo("voice-test", "测试声音") };
+            scope.Call("SettingsFishVoiceDeleteButton_Click", deleteButton, new RoutedEventArgs());
+            await ReaderTests.Render();
+            Assert.Contains("destructive", scope.Get<Button>("ConfirmationOkButton").Classes);
+            scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(700);
+            await ReaderTests.Render();
+            Assert.DoesNotContain((await store.LoadAsync()).CustomVoices, voice => voice.Id == "voice-test");
+            Assert.False(scope.Get<ItemsControl>("SettingsFishCustomVoiceList").IsVisible);
             return true;
         }, CancellationToken.None);
 

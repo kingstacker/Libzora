@@ -3803,6 +3803,7 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voce salvata.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossibile salvare la voce: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Impostazioni lettura ad alta voce</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">Il testo da leggere viene inviato al cloud di Fish Audio per la sintesi.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossibile avviare la lettura dopo lo spostamento: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossibile leggere le impostazioni di lettura ad alta voce. Riapri l’app e riprova.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">Elimina voce personalizzata</x:String>

@@ -74,8 +74,9 @@ struct NativeSpeechSettings: View {
                     }
                 } header: { Text(L("语音")) }
                 footer: {
-                    Text(L("使用 Fish Audio 时，朗读的文本会发送至 Fish Audio 生成语音，需要网络连接。"))
+                    Text(L("朗读文本会发送到 Fish Audio 云端合成。"))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("speech.fish.cloudNotice")
                 }
                 customVoiceSection
             } else {

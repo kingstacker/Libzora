@@ -65,6 +65,27 @@ final class NativeFishAudioTests: XCTestCase {
         XCTAssertTrue(wait(10) { !pause.exists && !dock.exists })
     }
 
+    func testCloudSynthesisNoticeIsOnlyShownForFishAudio() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora")
+        app.launchArguments = ["--libzora-disable-restore"]
+        app.launch()
+        openSpeechSettings(app)
+        let provider = app.segmentedControls["speech.provider"]
+        let notice = app.staticTexts["speech.fish.cloudNotice"]
+        provider.buttons["系统语音"].tap()
+        XCTAssertTrue(wait(5) { !notice.exists })
+        provider.buttons["Fish Audio"].tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "朗读文本会发送到 Fish Audio 云端合成。")
+        for _ in 0..<3 {
+            if notice.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(notice.isHittable)
+        capture("Fish-Audio-云端合成提示", app: app)
+    }
+
     func testCustomVoicePersistsAndDeleteRequiresConfirmation() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora")

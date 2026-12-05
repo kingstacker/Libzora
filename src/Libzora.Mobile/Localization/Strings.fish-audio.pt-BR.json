@@ -3,7 +3,7 @@
   "已保存，留空保持不变": "Salva; deixe em branco para manter",
   "API Key 仅保存在本机安全存储中，不会显示已保存的密钥。": "A chave API fica no armazenamento seguro deste dispositivo. As chaves salvas nunca são exibidas.",
   "请先填写 Fish Audio API Key，未配置时无法朗读，不会切换到系统语音。": "Insira primeiro uma chave API do Fish Audio. Sem ela, a leitura não começa nem muda para a voz do sistema.",
-  "使用 Fish Audio 时，朗读的文本会发送至 Fish Audio 生成语音，需要网络连接。": "O Fish Audio envia o texto lido ao Fish Audio para gerar a voz. É necessária uma conexão com a Internet.",
+  "朗读文本会发送到 Fish Audio 云端合成。": "O texto lido é enviado à nuvem do Fish Audio para síntese de voz.",
   "切换引擎后请重新开始朗读；语音和语速从下一句起生效，支持锁屏和后台听书。": "Reinicie a leitura após mudar o motor. Voz e velocidade passam a valer na próxima frase. A reprodução em segundo plano e com a tela bloqueada é compatível.",
   "温柔动听女声": "Voz feminina suave",
   "央视配音": "Narração CCTV",

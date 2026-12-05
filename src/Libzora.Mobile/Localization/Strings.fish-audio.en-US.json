@@ -1,0 +1,23 @@
+{
+  "朗读引擎": "Read-aloud engine",
+  "已保存，留空保持不变": "Saved; leave blank to keep",
+  "API Key 仅保存在本机安全存储中，不会显示已保存的密钥。": "Your API key stays in secure storage on this device. Saved keys are never displayed.",
+  "请先填写 Fish Audio API Key，未配置时无法朗读，不会切换到系统语音。": "Enter a Fish Audio API key first. Reading cannot start without it and will not fall back to system speech.",
+  "朗读文本会发送到 Fish Audio 云端合成。": "Read-aloud text is sent to the Fish Audio cloud for synthesis.",
+  "切换引擎后请重新开始朗读；语音和语速从下一句起生效，支持锁屏和后台听书。": "Restart reading after switching engines. Voice and speed changes apply from the next sentence. Lock-screen and background playback are supported.",
+  "温柔动听女声": "Gentle female voice",
+  "央视配音": "CCTV narration",
+  "嘉岚3.0": "Jialan 3.0",
+  "暂时无法读取 Fish Audio 安全凭据，请解锁设备后重试。": "Fish Audio credentials are temporarily unavailable. Unlock your device and try again.",
+  "无法保存 Fish Audio 安全凭据，请解锁设备后重试。": "Unable to save Fish Audio credentials. Unlock your device and try again.",
+  "自定义音色": "Custom voices",
+  "音色名称": "Voice name",
+  "音色 ID": "Voice ID",
+  "添加音色": "Add voice",
+  "删除自定义音色": "Delete custom voice",
+  "将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。": "Remove “{0}” from this list? This will not delete the voice from your Fish Audio account.",
+  "音色 ID 应为 32 位十六进制字符。": "The voice ID must contain 32 hexadecimal characters.",
+  "请输入音色名称和音色 ID。": "Enter a voice name and voice ID.",
+  "该音色 ID 已在预设列表中。": "This voice ID is already in the preset list.",
+  "确认删除": "Confirm deletion"
+}

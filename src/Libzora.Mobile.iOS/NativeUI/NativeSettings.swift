@@ -80,6 +80,10 @@ struct NativeProfilePage: View {
                     profileRow(title: L("书库设置"))
                 }.accessibilityIdentifier("profile.librarySettings")
                 cardDivider()
+                NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
+                    profileRow(title: L("朗读设置"))
+                }.accessibilityIdentifier("profile.speech")
+                cardDivider()
                 NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
                     profileRow(title: L("本地词典"))
                 }.accessibilityIdentifier("profile.dictionary")

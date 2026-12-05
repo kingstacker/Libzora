@@ -14,7 +14,7 @@ public sealed class FishAudioTtsTests
         var handler = new Handler(async request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("https://api.fish.audio/v1/tts", request.RequestUri!.ToString());
+            Assert.Equal("https://api.fish.audio/v1/tts/stream/with-timestamp", request.RequestUri!.ToString());
             Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
             Assert.Equal(token, request.Headers.Authorization.Parameter);
             Assert.Equal("s3-pro-free", Assert.Single(request.Headers.GetValues("model")));
@@ -25,7 +25,12 @@ public sealed class FishAudioTtsTests
             Assert.Equal("s3-pro-free", body.RootElement.GetProperty("model").GetString());
             Assert.Equal(1.25, body.RootElement.GetProperty("prosody").GetProperty("speed").GetDouble());
             Assert.Equal(20 * Math.Log10(0.5), body.RootElement.GetProperty("prosody").GetProperty("volume").GetDouble(), 8);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = SseContent(
+                    "AQID",
+                    [("测试", 0d), ("文本", 0.4d)])
+            };
         });
         using var client = new HttpClient(handler);
         using var engine = new FishAudioTtsEngine(() => token, client);
@@ -33,6 +38,42 @@ public sealed class FishAudioTtsTests
         Assert.True(result.IsSuccess);
         Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(result.AudioPath!));
         File.Delete(result.AudioPath!);
+    }
+
+    [Fact]
+    public async Task TimestampStreamProducesSentenceMarkers()
+    {
+        var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = SseContent(
+                "AQID",
+                [("第一句", 0d), ("第二句", 1.2d)])
+        }));
+        using var client = new HttpClient(handler);
+        using var engine = new FishAudioTtsEngine(() => Guid.NewGuid().ToString("N"), client);
+        var result = await engine.SynthesizeAsync("第一句。第二句。", new TtsOptions());
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.TimingMarkers);
+        var markers = result.TimingMarkers!.ToArray();
+        Assert.Equal(2, markers.Length);
+        Assert.Equal((0, 4), (markers[0].Start, markers[0].Length));
+        Assert.Equal(0, markers[0].Seconds);
+        Assert.Equal((4, 4), (markers[1].Start, markers[1].Length));
+        Assert.Equal(1.2, markers[1].Seconds, 3);
+        File.Delete(result.AudioPath!);
+    }
+
+    private static StringContent SseContent(
+        string audioBase64,
+        IReadOnlyList<(string Text, double Start)> tokens)
+    {
+        var segments = string.Join(",", tokens.Select(token =>
+            $"{{\"text\":{JsonSerializer.Serialize(token.Text)},\"start\":{token.Start},\"end\":{token.Start + 0.4}}}"));
+        var payload = "{\"audio_base64\":\"" + audioBase64
+            + "\",\"chunk_seq\":0,\"chunk_audio_offset_sec\":0,\"alignment\":{\"segments\":["
+            + segments + "]}}";
+        return new StringContent("data: " + payload + "\n\n", System.Text.Encoding.UTF8,
+            "text/event-stream");
     }
 
     [Theory]

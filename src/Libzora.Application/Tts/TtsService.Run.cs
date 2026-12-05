@@ -45,9 +45,9 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
-                var segments = TtsTextSegmenter.SplitPlainTextSentences(
+                var segments = BuildSegments(
                     document.Text,
-                    settings.MaxCharactersPerRequest,
+                    settings,
                     preserveLongSentences: _player is ITtsLiveSpeechPlayer);
                 if (segments.Count == 0)
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
@@ -195,14 +195,22 @@ public sealed partial class TtsService : IDisposable
 
                     if (!IsGenerationCurrent(generation)) return;
                     var highlightDocument = selection ?? current;
-                    var highlight = highlightDocument.MapHighlight?.Invoke(
-                        segment.Start,
-                        segment.Length)
-                        ?? (segment.Start, segment.Length);
-                    await highlightDocument.Highlight(
-                            highlight.Start,
-                            highlight.Length)
-                        .ConfigureAwait(false);
+                    var timingMarkers = result?.TimingMarkers;
+                    var useTimingHighlights = _engine?.Id == FishAudioTtsEngine.ProviderId
+                        && livePlayer is null
+                        && timingMarkers is { Count: > 1 }
+                        && IsUsableTimingMarkers(segment, timingMarkers);
+                    if (!useTimingHighlights)
+                    {
+                        var highlight = highlightDocument.MapHighlight?.Invoke(
+                            segment.Start,
+                            segment.Length)
+                            ?? (segment.Start, segment.Length);
+                        await highlightDocument.Highlight(
+                                highlight.Start,
+                                highlight.Length)
+                            .ConfigureAwait(false);
+                    }
 
                     using var playbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     lock (_gate)
@@ -219,7 +227,15 @@ public sealed partial class TtsService : IDisposable
                         generation);
                     using var positionCancellation = CancellationTokenSource.CreateLinkedTokenSource(playbackCancellation.Token);
                     var positionTask = FollowSpeechPositionAsync(
-                        highlightDocument, segment, result?.TimingMarkers, generation, navigationVersion, positionCancellation.Token);
+                        highlightDocument, segment, timingMarkers, generation, navigationVersion, positionCancellation.Token);
+                    var timingTask = useTimingHighlights
+                        ? FollowTimingHighlightsAsync(
+                            highlightDocument,
+                            segment,
+                            timingMarkers!,
+                            generation,
+                            positionCancellation.Token)
+                        : Task.CompletedTask;
                     try
                     {
                         if (livePlayer is not null)
@@ -240,6 +256,8 @@ public sealed partial class TtsService : IDisposable
                         lock (_gate)
                             if (ReferenceEquals(_playbackCancellation, playbackCancellation)) _playbackCancellation = null;
                         try { await positionTask.ConfigureAwait(false); }
+                        catch (OperationCanceledException) { }
+                        try { await timingTask.ConfigureAwait(false); }
                         catch (OperationCanceledException) { }
                     }
 

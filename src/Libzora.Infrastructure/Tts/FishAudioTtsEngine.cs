@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using Libzora.Core;
 
 namespace Libzora.Infrastructure;
@@ -10,11 +12,13 @@ public sealed class FishAudioTtsEngine : ITtsEngine
 {
     public const string ProviderId = "fish-audio";
     public const string MissingKeyMessage = "请先在听书设置中填写 Fish Audio API Key。";
-    // Remote synthesis usually outlasts one short sentence. Keep per-sentence
-    // segments (highlight and skip stay sentence-sized); the look-ahead
-    // refills when fewer than BufferLowWaterSegments are cached or pending.
-    public const int BufferLowWaterSegments = 3;
-    public const int BufferTargetSegments = 6;
+    // Remote synthesis usually outlasts one short sentence. Adjacent short
+    // sentences share one request for smoother playback, while the timestamp
+    // stream keeps sentence-sized highlight ranges. The look-ahead refills
+    // when fewer than BufferLowWaterSegments merged segments are buffered.
+    public const int MergeTargetCharacters = 300;
+    public const int BufferLowWaterSegments = 2;
+    public const int BufferTargetSegments = 4;
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),
@@ -75,7 +79,8 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             acquired = true;
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.fish.audio/v1/tts");
+                using var request = new HttpRequestMessage(HttpMethod.Post,
+                    "https://api.fish.audio/v1/tts/stream/with-timestamp");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Headers.Add("model", "s3-pro-free");
                 var volume = normalized.VolumePercent == -100
@@ -97,13 +102,14 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                     return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
                 if (!response.IsSuccessStatusCode)
                     return TtsResult.Failure($"Fish Audio 语音生成失败（HTTP {(int)response.StatusCode}）。");
-                var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+                var streamed = await ReadTimestampedStreamAsync(text, response, timeout.Token).ConfigureAwait(false);
+                var bytes = streamed.Audio;
                 if (bytes.Length == 0) return TtsResult.Failure("Fish Audio 未返回有效音频。");
                 var directory = Path.Combine(Path.GetTempPath(), "libzora-tts");
                 Directory.CreateDirectory(directory);
                 path = Path.Combine(directory, $"{Guid.NewGuid():N}.mp3");
                 await File.WriteAllBytesAsync(path, bytes, timeout.Token).ConfigureAwait(false);
-                return TtsResult.Success(path);
+                return TtsResult.Success(path) with { TimingMarkers = streamed.Markers };
             }
             return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
         }
@@ -115,4 +121,141 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     }
 
     public void Dispose() { _disposed = true; if (_ownsClient) _client.Dispose(); }
+
+    private sealed record TokenTime(string Text, double Start);
+
+    /// <summary>
+    /// Reads the timestamped SSE stream: concatenates the base64 audio chunks
+    /// and turns word-level alignment into sentence-level timing markers for
+    /// the requested text.
+    /// </summary>
+    private static async Task<(byte[] Audio, IReadOnlyList<TtsTimingMarker> Markers)>
+        ReadTimestampedStreamAsync(
+            string text,
+            HttpResponseMessage response,
+            CancellationToken cancellationToken)
+    {
+        using var audio = new MemoryStream();
+        var alignments = new SortedDictionary<int, (double Offset, List<TokenTime> Tokens)>();
+        await using var stream = await response.Content
+            .ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var payload = line[5..].Trim();
+            if (payload.Length == 0 || payload == "[DONE]") continue;
+            try
+            {
+                using var document = JsonDocument.Parse(payload);
+                var root = document.RootElement;
+                if (root.TryGetProperty("audio_base64", out var audioElement)
+                    && audioElement.ValueKind == JsonValueKind.String
+                    && audioElement.GetString() is { Length: > 0 } chunk)
+                {
+                    await audio.WriteAsync(
+                        Convert.FromBase64String(chunk),
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                if (!root.TryGetProperty("alignment", out var alignment)
+                    || alignment.ValueKind != JsonValueKind.Object
+                    || !alignment.TryGetProperty("segments", out var segments)
+                    || segments.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                var sequence = root.TryGetProperty("chunk_seq", out var sequenceElement)
+                    && sequenceElement.TryGetInt32(out var value)
+                    ? value
+                    : alignments.Count;
+                var offset = root.TryGetProperty("chunk_audio_offset_sec", out var offsetElement)
+                    && offsetElement.TryGetDouble(out var seconds)
+                    ? seconds
+                    : 0;
+                var tokens = new List<TokenTime>();
+                foreach (var segment in segments.EnumerateArray())
+                {
+                    if (!segment.TryGetProperty("text", out var tokenText)
+                        || tokenText.ValueKind != JsonValueKind.String
+                        || tokenText.GetString() is not { Length: > 0 } token
+                        || !segment.TryGetProperty("start", out var startElement)
+                        || !startElement.TryGetDouble(out var start))
+                        continue;
+                    tokens.Add(new TokenTime(token, start));
+                }
+                if (tokens.Count > 0)
+                    alignments[sequence] = (offset, tokens);
+            }
+            catch (JsonException) { }
+            catch (FormatException) { }
+        }
+
+        return (audio.ToArray(), BuildSentenceMarkers(text, alignments));
+    }
+
+    private static IReadOnlyList<TtsTimingMarker> BuildSentenceMarkers(
+        string text,
+        SortedDictionary<int, (double Offset, List<TokenTime> Tokens)> alignments)
+    {
+        if (alignments.Count == 0) return [];
+        var normalized = new StringBuilder(text.Length);
+        var originalIndexes = new List<int>(text.Length);
+        for (var index = 0; index < text.Length; index++)
+        {
+            var value = NormalizeSpeechChar(text[index]);
+            if (value == '\0') continue;
+            normalized.Append(value);
+            originalIndexes.Add(index);
+        }
+        if (normalized.Length == 0) return [];
+        var normalizedText = normalized.ToString();
+
+        var tokens = new List<(int OriginalStart, double Seconds)>();
+        var cursor = 0;
+        foreach (var alignment in alignments.Values)
+        {
+            foreach (var token in alignment.Tokens)
+            {
+                var tokenText = NormalizeToken(token.Text);
+                if (tokenText.Length == 0) continue;
+                var match = normalizedText.IndexOf(tokenText, cursor, StringComparison.Ordinal);
+                if (match < 0) continue;
+                tokens.Add((originalIndexes[match], alignment.Offset + token.Start));
+                cursor = match + tokenText.Length;
+            }
+        }
+        if (tokens.Count == 0) return [];
+
+        var markers = new List<TtsTimingMarker>();
+        var tokenIndex = 0;
+        var lastSeconds = 0d;
+        foreach (var sentence in TtsTextSegmenter.SplitPlainTextSentences(
+                     text,
+                     1000,
+                     preserveLongSentences: true))
+        {
+            while (tokenIndex < tokens.Count
+                && tokens[tokenIndex].OriginalStart < sentence.Start)
+                tokenIndex++;
+            if (tokenIndex >= tokens.Count) break;
+            var seconds = Math.Max(lastSeconds, tokens[tokenIndex].Seconds);
+            lastSeconds = seconds;
+            markers.Add(new TtsTimingMarker(sentence.Start, sentence.Length, seconds));
+        }
+        return markers;
+    }
+
+    private static char NormalizeSpeechChar(char value) =>
+        char.IsLetterOrDigit(value) ? char.ToLowerInvariant(value) : '\0';
+
+    private static string NormalizeToken(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        foreach (var character in value)
+        {
+            var normalized = NormalizeSpeechChar(character);
+            if (normalized != '\0') builder.Append(normalized);
+        }
+        return builder.ToString();
+    }
 }

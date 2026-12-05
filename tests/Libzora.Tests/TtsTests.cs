@@ -721,6 +721,57 @@ public sealed class TtsTests
     }
 
     [Fact]
+    public async Task TimingMarkersHighlightEachSentenceDuringOneRequest()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, 4, 0), new TtsTimingMarker(4, 4, 1)]
+            };
+            var player = new ClockPlayer();
+            var highlights = new List<(int Start, int Length)>();
+            var document = new ReaderTtsDocument(
+                "chapter",
+                "第一句。第二句。",
+                0,
+                (start, length) =>
+                {
+                    lock (highlights) highlights.Add((start, length));
+                    return Task.CompletedTask;
+                },
+                () => { });
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document);
+
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitForHighlightAsync((0, 4));
+            player.Seconds = 1.2;
+            await WaitForHighlightAsync((4, 4));
+            await service.StopAsync();
+
+            async Task WaitForHighlightAsync((int Start, int Length) expected)
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < deadline)
+                {
+                    lock (highlights)
+                        if (highlights.Contains(expected)) return;
+                    await Task.Delay(30);
+                }
+                string actual; lock (highlights) actual = string.Join(",", highlights); Assert.Fail($"Missing highlight {expected}; got {actual}.");
+            }
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
     public async Task PlaybackQueueReportsBufferedOrPendingItems()
     {
         var root = CreateTemporaryDirectory();

@@ -258,6 +258,92 @@ public sealed partial class TtsService : IDisposable
         }
     }
 
+    private static bool IsUsableTimingMarkers(
+        TtsTextSegment segment,
+        IReadOnlyList<TtsTimingMarker>? markers)
+    {
+        if (markers is not { Count: > 0 }) return false;
+        var previousStart = -1;
+        var previousTime = -1d;
+        foreach (var marker in markers)
+        {
+            if (marker.Start < previousStart
+                || marker.Start < 0
+                || marker.Length <= 0
+                || (long)marker.Start + marker.Length > segment.Text.Length
+                || !double.IsFinite(marker.Seconds)
+                || marker.Seconds < previousTime
+                || marker.Seconds < 0)
+            {
+                return false;
+            }
+            previousStart = marker.Start;
+            previousTime = marker.Seconds;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Highlights each sentence of one merged request as its timestamp arrives.
+    /// Uses the platform playback clock when available; otherwise a monotonic
+    /// clock adjusted for pauses is close enough for sentence-sized ranges.
+    /// </summary>
+    private async Task FollowTimingHighlightsAsync(
+        ReaderTtsDocument document,
+        TtsTextSegment segment,
+        IReadOnlyList<TtsTimingMarker> markers,
+        int generation,
+        CancellationToken token)
+    {
+        var clock = _player as ITtsPlaybackClock;
+        var stopwatch = Stopwatch.StartNew();
+        var pausedTotal = TimeSpan.Zero;
+        TimeSpan? pauseStarted = null;
+
+        double ElapsedSeconds()
+        {
+            var elapsed = stopwatch.Elapsed;
+            var paused = pausedTotal
+                + (pauseStarted is { } started ? elapsed - started : TimeSpan.Zero);
+            return Math.Max(0, (elapsed - paused).TotalSeconds);
+        }
+
+        foreach (var marker in markers)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsGenerationCurrent(generation)
+                    || HasPendingSegmentRequest(generation)
+                    || _state is not TtsPlaybackState.Playing)
+                {
+                    return;
+                }
+
+                var position = clock is not null && clock.TryGetPosition(out var measured)
+                    ? measured.TotalSeconds
+                    : ElapsedSeconds();
+                if (position >= marker.Seconds) break;
+
+                var paused = _player?.IsPaused == true;
+                if (paused && pauseStarted is null)
+                    pauseStarted = stopwatch.Elapsed;
+                else if (!paused && pauseStarted is { } started)
+                {
+                    pausedTotal += stopwatch.Elapsed - started;
+                    pauseStarted = null;
+                }
+                await Task.Delay(50, token).ConfigureAwait(false);
+            }
+
+            var mapped = document.MapHighlight?.Invoke(
+                segment.Start + marker.Start,
+                marker.Length)
+                ?? (segment.Start + marker.Start, marker.Length);
+            await document.Highlight(mapped.Item1, mapped.Item2).ConfigureAwait(false);
+        }
+    }
+
     private async Task FollowSpeechPositionAsync(
         ReaderTtsDocument document, TtsTextSegment segment,
         IReadOnlyList<TtsTimingMarker>? markers, int generation, long navigationVersion, CancellationToken token)

@@ -3803,6 +3803,7 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voz guardada.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">No se pudo guardar la voz: {0}</x:String>
     <x:String x:Key="Ui.Tts.Settings">Ajustes de lectura en voz alta</x:String>
+    <x:String x:Key="Ui.Tts.CloudNotice">El texto de lectura se envía a la nube de Fish Audio para su síntesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">No se pudo iniciar la lectura tras cambiar de posición: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">No se pudieron leer los ajustes de lectura en voz alta. Vuelve a abrir la aplicación e inténtalo de nuevo.</x:String>
     <x:String x:Key="Ui.Auto.3FF193B24535918D">Eliminar voz personalizada</x:String>

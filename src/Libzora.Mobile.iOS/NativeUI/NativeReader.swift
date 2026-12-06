@@ -906,13 +906,9 @@ struct NativeReaderPage: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.disabled(jumpingToSearch).accessibilityLabel(L("退出搜索条目导航")).accessibilityIdentifier("reader.search.navigation.close")
         }.font(.system(size: 17)).buttonStyle(.plain)
-            .modifier(NativeFloatingSurface(backgroundOpacity: 0.58, shadowStrength: 0.35, verticalInset: 4))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.search.navigation")
     }
-
-    // Regular glass adapts to each bar's size/backdrop. A shared neutral tint
-    // keeps the compact top/search bar as frosted as the larger bottom toolbar.
-    private var toolbarGlassTint: Color { NativeTheme.surface.opacity(0.25) }
 
     private var topBar: some View {
         HStack(spacing: 0) {
@@ -956,7 +952,7 @@ struct NativeReaderPage: View {
             }
                 .disabled(!reader.ready).accessibilityLabel(L("书签")).accessibilityIdentifier("reader.bookmark")
         }.font(.system(size: 19, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(4)
-            .modifier(NativeLiquidGlassSurface(shape: Capsule(), tint: toolbarGlassTint))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.topToolbar")
             .padding(.horizontal, chromeSideInset).padding(.top, 8)
     }
@@ -997,7 +993,7 @@ struct NativeReaderPage: View {
                     }
             }
         }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
-            .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: toolbarGlassTint))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.toolbar")
             .padding(.horizontal, chromeSideInset)
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
@@ -1050,7 +1046,7 @@ struct NativeReaderPage: View {
                 }
             }
         }
-        .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.selection.toolbar")
     }
     private func selectionAction(

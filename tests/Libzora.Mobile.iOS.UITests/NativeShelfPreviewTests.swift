@@ -85,6 +85,124 @@ final class NativeShelfPreviewTests: XCTestCase {
 
     func testReaderLegacyMaterialVisualComparison() { compareReaderGlass(prefix: "legacy") }
 
+    func testReaderThreeGlassBarsInLightAndDark() { compareThreeReaderBars(prefix: "glass") }
+
+    func testReaderThreeGlassBarsLegacyMaterial() { compareThreeReaderBars(prefix: "legacy-glass") }
+
+    private func compareThreeReaderBars(prefix: String) {
+        for appearance in ["浅色", "深色"] {
+            app.tabBars.buttons["我的"].tap()
+            let theme = app.buttons["profile.theme"]
+            XCTAssertTrue(theme.waitForExistence(timeout: 10))
+            theme.tap()
+            let option = app.buttons[appearance]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            app.buttons["chevron.left"].tap()
+            XCTAssertTrue(theme.waitForExistence(timeout: 5))
+            XCTAssertEqual(theme.value as? String, appearance)
+            app.tabBars.buttons["书库"].tap()
+            XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 10))
+            findSeries().tap()
+            XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 45))
+            let search = app.buttons["reader.search"]
+            for _ in 0..<4 {
+                if search.isHittable { break }
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+                settle()
+            }
+            XCTAssertTrue(search.isHittable)
+            // Reader paper is an independent preference; app appearance alone
+            // must not let a saved white paper masquerade as the dark capture.
+            app.buttons["reader.排版"].tap()
+            let paper = app.segmentedControls["typography.paper"]
+            XCTAssertTrue(paper.waitForExistence(timeout: 10))
+            paper.buttons[appearance == "深色" ? "黑" : "白"].tap()
+            app.buttons["typography.done"].tap()
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            app.sliders["reader.progress"].adjust(toNormalizedSliderPosition: 0)
+            settle()
+            for _ in 0..<3 {
+                app.buttons["下一章或下一页"].tap()
+                settle()
+            }
+            capture("\(prefix)-\(appearance)-idle")
+            app.buttons["reader.听书"].tap()
+            let pause = app.buttons["reader.speech.pause"]
+            XCTAssertTrue(pause.waitForExistence(timeout: 20))
+            // Starting playback hides ordinary chrome. Reveal it before comparing
+            // the three distinct surfaces, then reopen speech if it auto-docked.
+            if !search.exists {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            }
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["reader.目录"].isHittable)
+            let dock = app.buttons["reader.speech.dock"]
+            // Always begin this capture with a fresh expansion. An existing
+            // expanded bar may be just milliseconds away from its dock deadline.
+            XCTAssertTrue(dock.waitForExistence(timeout: 8))
+            dock.tap()
+            XCTAssertTrue(pause.exists)
+            capture("\(prefix)-\(appearance)-playing-three-bars")
+            search.tap()
+            let query = app.textFields["reader.search.query"]
+            XCTAssertTrue(query.waitForExistence(timeout: 10))
+            query.typeText("xyz-no-match\n")
+            settle()
+            expandSpeechControls()
+            capture("\(prefix)-\(appearance)-search-three-bars")
+            app.buttons["reader.search.close"].tap()
+            expandSpeechControls()
+            app.buttons["reader.speech.stop"].tap()
+            XCTAssertTrue(wait { !pause.exists && !dock.exists })
+            compareSelectionGlass(prefix: "\(prefix)-\(appearance)")
+            if !app.buttons["reader.close"].exists {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            }
+            XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 5))
+            app.buttons["reader.close"].tap()
+            XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 15))
+        }
+    }
+
+    private func compareSelectionGlass(prefix: String) {
+        let window = app.windows.firstMatch
+        if app.buttons["reader.search"].exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        let highlight = app.buttons["reader.划线"]
+        for y in [0.5, 0.55, 0.65, 0.4] {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: y)).press(forDuration: 1)
+            if highlight.waitForExistence(timeout: 2) { break }
+        }
+        XCTAssertTrue(highlight.exists, "Long-pressing prose must reveal selection actions.")
+        let bar = app.descendants(matching: .any)["reader.selection.toolbar"]
+        XCTAssertTrue(bar.exists)
+        XCTAssertLessThan(bar.frame.height, 70)
+        var previousX: CGFloat = -.infinity
+        for action in ["复制", "划线", "笔记", "搜索", "词典", "AI", "翻译", "朗读"] {
+            let button = app.buttons["reader.\(action)"]
+            XCTAssertTrue(button.exists && button.isHittable)
+            XCTAssertGreaterThan(button.frame.midX, previousX)
+            previousX = button.frame.midX
+        }
+        capture("\(prefix)-selection-toolbar")
+        highlight.press(forDuration: 0.6)
+        XCTAssertTrue(app.descendants(matching: .any)["reader.highlight.palette"].waitForExistence(timeout: 5))
+        capture("\(prefix)-selection-palette")
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
+        XCTAssertTrue(wait { !bar.exists })
+    }
+
+    private func expandSpeechControls() {
+        let pause = app.buttons["reader.speech.pause"]
+        let dock = app.buttons["reader.speech.dock"]
+        XCTAssertTrue(wait {
+            if dock.exists { dock.tap() }
+            return pause.exists
+        }, "Playback must remain reachable while ordinary reader chrome is visible.")
+    }
+
     private func compareReaderGlass(prefix: String) {
         let front = findSeries()
         front.tap()

@@ -3493,7 +3493,6 @@
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">設備緩存暫未更新：{0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">試聽</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">試聽中…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">試聽內容：{0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">試聽完成。</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">語義索引不可用，正在使用關鍵詞檢索…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">請先再次輸入并確認一致的加密密鑰，再開啟同步。</x:String>

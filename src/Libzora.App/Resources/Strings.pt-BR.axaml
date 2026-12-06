@@ -3493,7 +3493,6 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">O cache do dispositivo ainda não foi atualizado: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">Testar voz</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">Testando a voz…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">Conteúdo de teste: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">Teste de voz concluído.</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">O índice semântico está indisponível; usando pesquisa por palavras-chave…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">Digite novamente e confirme a mesma chave de criptografia antes de ativar a sincronização.</x:String>

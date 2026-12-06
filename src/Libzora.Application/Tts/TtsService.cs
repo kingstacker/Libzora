@@ -88,7 +88,9 @@ public sealed partial class TtsService : IDisposable
     private int _requestedSegmentIndex = -1;
     private bool _replayCurrentSegmentOnResume;
     private bool _previewInProgress;
+    private CancellationTokenSource? _previewCancellation;
     private bool _isSelectionPlayback;
+    private bool _stopAfterCurrentChapter;
 
     public TtsService(
         ITtsEngine? engine,
@@ -261,6 +263,21 @@ public sealed partial class TtsService : IDisposable
         get
         {
             lock (_gate) return _previewInProgress;
+        }
+    }
+
+    public bool StopAfterCurrentChapter
+    {
+        get
+        {
+            lock (_gate) return _stopAfterCurrentChapter;
+        }
+        set
+        {
+            lock (_gate)
+            {
+                if (!_disposed) _stopAfterCurrentChapter = value;
+            }
         }
     }
 
@@ -480,6 +497,7 @@ public sealed partial class TtsService : IDisposable
             await _previewGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             var markedInProgress = false;
             string? temporaryPath = null;
+            CancellationTokenSource? previewCancellation = null;
             try
             {
                 // StartAsync holds this gate while it prepares a session. Taking
@@ -502,6 +520,8 @@ public sealed partial class TtsService : IDisposable
                                 "请先停止听书，再试听声音。");
                         }
 
+                        previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        _previewCancellation = previewCancellation;
                         _previewInProgress = true;
                         markedInProgress = true;
                     }
@@ -511,8 +531,9 @@ public sealed partial class TtsService : IDisposable
                     _lifecycle.Release();
                 }
 
+                var previewToken = previewCancellation.Token;
                 var availability = await EnsureEnvironmentReadyAsync(
-                        cancellationToken: cancellationToken)
+                        cancellationToken: previewToken)
                     .ConfigureAwait(false);
                 if (!availability.IsAvailable)
                 {
@@ -528,7 +549,7 @@ public sealed partial class TtsService : IDisposable
                 var generated = await _engine.SynthesizeAsync(
                         GetPreviewText(normalized.Voice, normalized.VoiceCulture),
                         BuildOptions(normalized),
-                        cancellationToken)
+                        previewToken)
                     .ConfigureAwait(false);
                 temporaryPath = generated.AudioPath;
                 if (!generated.IsSuccess
@@ -540,16 +561,23 @@ public sealed partial class TtsService : IDisposable
 
                 await _player.PlayAsync(
                         generated.AudioPath,
-                        cancellationToken)
+                        previewToken)
                     .ConfigureAwait(false);
             }
             finally
             {
                 _cache.DeleteTemporaryFile(temporaryPath);
-                if (markedInProgress)
+                if (markedInProgress || previewCancellation is not null)
                 {
-                    lock (_gate) _previewInProgress = false;
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_previewCancellation, previewCancellation))
+                            _previewCancellation = null;
+                        if (markedInProgress)
+                            _previewInProgress = false;
+                    }
                 }
+                previewCancellation?.Dispose();
 
                 try { _previewGate.Release(); }
                 catch (ObjectDisposedException) { }

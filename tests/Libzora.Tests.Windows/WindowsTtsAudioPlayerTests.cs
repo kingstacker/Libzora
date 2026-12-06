@@ -94,6 +94,34 @@ public sealed class WindowsTtsAudioPlayerTests
         }
     }
 
+    [Fact]
+    public async Task PlaybackClockTracksActiveOutputPositionUntilStopped()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var audioPath = CreateAudioFile();
+        try
+        {
+            var output = new FakeWaveOutput { CurrentTime = TimeSpan.FromSeconds(1.25) };
+            using var player = new WindowsTtsAudioPlayer(_ => output);
+
+            Assert.False(player.TryGetPosition(out _));
+            var playback = player.PlayAsync(audioPath);
+
+            Assert.True(player.TryGetPosition(out var activePosition));
+            Assert.Equal(TimeSpan.FromSeconds(1.25), activePosition);
+
+            output.RaiseStopped(null);
+            await playback;
+
+            Assert.False(player.TryGetPosition(out var finishedPosition));
+            Assert.Equal(TimeSpan.Zero, finishedPosition);
+        }
+        finally
+        {
+            File.Delete(audioPath);
+        }
+    }
+
     private static string CreateAudioFile()
     {
         var path = Path.Combine(
@@ -109,6 +137,7 @@ public sealed class WindowsTtsAudioPlayerTests
     {
         public event EventHandler<StoppedEventArgs>? PlaybackStopped;
         public bool StopCalled { get; private set; }
+        public TimeSpan CurrentTime { get; set; }
 
         public void Init()
         {

@@ -204,6 +204,94 @@ public sealed class FishAudioTtsTests
             engine.SynthesizeAsync("取消这段朗读。", new TtsOptions(), cancellation.Token));
     }
 
+    [Theory]
+    [InlineData(-100, -20.0)]
+    [InlineData(-95, -20.0)]
+    [InlineData(100, 6.020599913279624)]
+    public async Task ExtremeVolumeClampsProsodyVolumeWithinFishApiBounds(int volumePercent, double expectedDb)
+    {
+        double? capturedVolume = null;
+        var handler = new Handler(async request =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            capturedVolume = body.RootElement.GetProperty("prosody").GetProperty("volume").GetDouble();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = SseContent("AQID", [("音量", 0d)])
+            };
+        });
+        using var client = new HttpClient(handler);
+        using var engine = new FishAudioTtsEngine(() => Guid.NewGuid().ToString("N"), client);
+
+        var result = await engine.SynthesizeAsync("音量测试", new TtsOptions { VolumePercent = volumePercent });
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(capturedVolume);
+        Assert.InRange(capturedVolume!.Value, -20.0, 20.0);
+        Assert.Equal(expectedDb, capturedVolume.Value, 8);
+        File.Delete(result.AudioPath!);
+    }
+
+    [Fact]
+    public async Task NetworkDisabledBlocksRequestsAndReturnsLocalizedError()
+    {
+        var handler = new Handler(_ => throw new InvalidOperationException("Should not make HTTP requests."));
+        using var client = new HttpClient(handler);
+        using var engine = new FishAudioTtsEngine(
+            () => Guid.NewGuid().ToString("N"),
+            client,
+            networkEnabled: () => false);
+
+        Assert.False(engine.IsAvailable);
+        await engine.WarmConnectionAsync();
+        var availability = await engine.CheckAvailabilityAsync();
+        var result = await engine.SynthesizeAsync("离线测试", new TtsOptions());
+
+        Assert.Equal(0, handler.Count);
+        Assert.False(availability.IsAvailable);
+        Assert.Equal(FishAudioTtsEngine.NetworkDisabledMessage, availability.Message);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(FishAudioTtsEngine.NetworkDisabledMessage, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SettingsRecoverFromCorruptJsonAndUnprotectFailure()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var paths = new AppPaths(root);
+            paths.EnsureDirectories();
+            await File.WriteAllTextAsync(Path.Combine(paths.Data, "fish-audio-settings.json"), "{invalid-json");
+
+            var corruptLoaded = await new FishAudioSettingsStore(paths, new TestHelpers.PlaintextSecretProtector()).LoadAsync();
+            Assert.False(corruptLoaded.Selected);
+            Assert.Equal(string.Empty, corruptLoaded.Voice);
+            Assert.Equal(string.Empty, corruptLoaded.ApiKey);
+            Assert.Empty(corruptLoaded.CustomVoices);
+
+            var voice = FishAudioTtsEngine.PresetVoices[1].Id;
+            var customVoices = new[] { new TtsVoiceInfo("custom-voice", "自定义音色") };
+            await new FishAudioSettingsStore(paths, new TestHelpers.PlaintextSecretProtector())
+                .SaveAsync(true, voice, Guid.NewGuid().ToString("N"), customVoices);
+
+            var loaded = await new FishAudioSettingsStore(paths, new FailingUnprotectProtector()).LoadAsync();
+            Assert.True(loaded.Selected);
+            Assert.Equal(voice, loaded.Voice);
+            Assert.Equal(string.Empty, loaded.ApiKey);
+            Assert.Equal(customVoices, loaded.CustomVoices);
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    private sealed class FailingUnprotectProtector : ISecretProtector
+    {
+        public byte[] Protect(byte[] value) => (byte[])value.Clone();
+
+        public byte[] Unprotect(byte[] value)
+            => throw new System.Security.Cryptography.CryptographicException("Keychain item unavailable");
+    }
+
     private sealed class TimeoutHandler : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

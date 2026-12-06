@@ -24,7 +24,7 @@ public partial class MainWindow
         StorageUsageStatusText.Text = T("正在统计存储占用…");
         try
         {
-            _storageUsage = await Task.Run(() => new StorageUsageService(_paths).Measure(_lifetimeCancellation.Token), _lifetimeCancellation.Token);
+            _storageUsage = await Task.Run(() => new StorageUsageService(_paths, _ttsCacheManager.CacheRoot).Measure(_lifetimeCancellation.Token), _lifetimeCancellation.Token);
             RenderStorageUsage();
             StorageUsageStatusText.Text = _storageUsage.IsIncomplete ? T("部分文件无法读取，统计可能不完整。") : string.Empty;
         }
@@ -128,7 +128,7 @@ public partial class MainWindow
         {
             var result = await Task.Run(() =>
             {
-                var service = new StorageUsageService(_paths);
+                var service = new StorageUsageService(_paths, _ttsCacheManager.CacheRoot);
                 var success = service.ClearCache(_lifetimeCancellation.Token);
                 return (success, snapshot: service.Measure(_lifetimeCancellation.Token));
             }, _lifetimeCancellation.Token);

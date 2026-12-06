@@ -192,6 +192,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private int? _focusSearchHit;
     private (int Start, int Length)? _speechHighlight;
     private ReaderResumeMarker? _resumeMarker;
+    private ReaderTtsTextSnapshot? _speechBaseSnapshot;
     private ReaderTtsTextSnapshot? _speechTextSnapshot;
     private ChapterContent? _speechTextSnapshotContent;
     private ChapterLayout? _speechTextSnapshotLayout;
@@ -241,7 +242,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _suppressScrollBarSync = true;
             try
             {
-                SetScrollOffset(args.NewValue);
+                SetScrollOffset(args.NewValue, userInitiated: true);
             }
             finally
             {

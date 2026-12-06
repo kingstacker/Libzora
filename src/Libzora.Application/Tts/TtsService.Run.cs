@@ -29,9 +29,11 @@ public sealed partial class TtsService : IDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                TtsSettings loopSettings;
+                lock (_gate) loopSettings = _settings;
                 var document = selection ?? await ResolveReadableDocumentAsync(
                         cancellationToken,
-                        allowAdvance: firstDocument || settings.AutoAdvance,
+                        allowAdvance: firstDocument || loopSettings.AutoAdvance,
                         generation: generation)
                     .ConfigureAwait(false);
                 if (!IsGenerationCurrent(generation)) return;
@@ -39,7 +41,7 @@ public sealed partial class TtsService : IDisposable
                 {
                     // Reaching the end after skipping image-only chapters is
                     // a normal end-of-book condition, not a playback error.
-                    if (!firstDocument && settings.AutoAdvance)
+                    if (!firstDocument && loopSettings.AutoAdvance)
                         break;
 
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
@@ -47,7 +49,7 @@ public sealed partial class TtsService : IDisposable
 
                 var segments = BuildSegments(
                     document.Text,
-                    settings,
+                    loopSettings,
                     preserveLongSentences: LiveSpeechPlayer is not null,
                     startOffset: document.StartOffset);
                 if (segments.Count == 0)
@@ -63,6 +65,7 @@ public sealed partial class TtsService : IDisposable
 
                 var documentChanged = false;
                 var nextChapterPrefetchStarted = false;
+                TtsOptions? nextChapterPrefetchedOptions = null;
                 for (var index = startIndex; index < segments.Count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -109,7 +112,7 @@ public sealed partial class TtsService : IDisposable
                             generationCancellation.Token);
                         if (_engine?.Id == FishAudioTtsEngine.ProviderId)
                         {
-                            if (settings.PrefetchCount > 0)
+                            if (activeSettings.PrefetchCount > 0)
                             {
                                 EnsureFishAudioBuffer(
                                     segments,
@@ -124,7 +127,7 @@ public sealed partial class TtsService : IDisposable
                             _queue.Prefetch(
                                 segments
                                     .Skip(index + 1)
-                                    .Take(settings.PrefetchCount)
+                                    .Take(activeSettings.PrefetchCount)
                                     .Select(next => new TtsQueueItem(
                                         document.BookKey ?? document.Key,
                                         document.ChapterKey ?? document.Key,
@@ -139,19 +142,25 @@ public sealed partial class TtsService : IDisposable
                         // next chapter to be ready when the transition arrives.
                         // A remote engine queues the next-chapter window only
                         // near the end so it cannot starve current audio.
+                        if (nextChapterPrefetchedOptions is not null
+                            && !Equals(nextChapterPrefetchedOptions, options))
+                        {
+                            nextChapterPrefetchStarted = false;
+                        }
                         var nextChapterPrefetchDue =
                             _engine?.Id != FishAudioTtsEngine.ProviderId
-                            || index + settings.PrefetchCount >= segments.Count;
+                            || index + activeSettings.PrefetchCount >= segments.Count;
                         if (!nextChapterPrefetchStarted
                             && selection is null
-                            && settings.PrefetchCount > 0
+                            && activeSettings.PrefetchCount > 0
                             && nextChapterPrefetchDue
                             && _prefetchDocumentAccessor is not null)
                         {
                             nextChapterPrefetchStarted = true;
+                            nextChapterPrefetchedOptions = options;
                             _ = ObserveNextChapterPrefetchAsync(
                                 document,
-                                settings,
+                                activeSettings,
                                 cancellationToken);
                         }
 
@@ -258,8 +267,10 @@ public sealed partial class TtsService : IDisposable
                             if (ReferenceEquals(_playbackCancellation, playbackCancellation)) _playbackCancellation = null;
                         try { await positionTask.ConfigureAwait(false); }
                         catch (OperationCanceledException) { }
+                        catch { }
                         try { await timingTask.ConfigureAwait(false); }
                         catch (OperationCanceledException) { }
+                        catch { }
                     }
 
                     if (TryTakeRequestedSegment(generation, out requestedIndex))
@@ -274,9 +285,16 @@ public sealed partial class TtsService : IDisposable
                     if (selection is not null) break;
                     continue;
                 }
+                if (selection is not null) break;
                 bool autoAdvance;
-                lock (_gate) autoAdvance = _settings.AutoAdvance;
-                if (!autoAdvance || _advanceChapterAsync is null) break;
+                bool stopAfterChapter;
+                lock (_gate)
+                {
+                    autoAdvance = _settings.AutoAdvance;
+                    stopAfterChapter = _stopAfterCurrentChapter;
+                    if (stopAfterChapter) _stopAfterCurrentChapter = false;
+                }
+                if (!autoAdvance || stopAfterChapter || _advanceChapterAsync is null) break;
 
                 SetState(
                     TtsPlaybackState.AdvancingChapter,

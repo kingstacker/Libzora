@@ -11,6 +11,8 @@ namespace Libzora.Infrastructure;
 public sealed class LocalSystemTtsEngine : ITtsEngine
 {
     public const string ProviderId = "local-system-tts";
+    private readonly SemaphoreSlim _voicesGate = new(1, 1);
+    private IReadOnlyList<TtsVoiceInfo>? _cachedVoices;
     private bool _disposed;
     public string Id => ProviderId;
     public bool IsAvailable => !_disposed && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
@@ -63,22 +65,47 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
         catch (Exception exception) { return new(false, UiText.Get("无法使用系统本地语音：{0}", exception.Message)); }
     }
 
-    public async Task<IReadOnlyList<TtsVoiceInfo>> GetVoicesAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<TtsVoiceInfo>> GetVoicesAsync(CancellationToken cancellationToken = default)
+        => GetVoicesCoreAsync(allowCache: false, cancellationToken);
+
+    private async Task<IReadOnlyList<TtsVoiceInfo>> GetVoicesCoreAsync(bool allowCache, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsAvailable) return [];
-        if (OperatingSystem.IsWindows())
+        if (allowCache && Volatile.Read(ref _cachedVoices) is { Count: > 0 } cached)
+            return cached;
+
+        await _voicesGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            var json = await RunWindowsAsync(new { List = true }, cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<TtsVoiceInfo[]>(json) ?? [];
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (allowCache && _cachedVoices is { Count: > 0 } lockedCached)
+                return lockedCached;
+
+            IReadOnlyList<TtsVoiceInfo> voices;
+            if (OperatingSystem.IsWindows())
+            {
+                var json = await RunWindowsAsync(new { List = true }, cancellationToken).ConfigureAwait(false);
+                voices = JsonSerializer.Deserialize<TtsVoiceInfo[]>(json) ?? [];
+            }
+            else
+            {
+                var output = await RunAsync("/usr/bin/say", ["-v", "?"], "", cancellationToken).ConfigureAwait(false);
+                voices = ParseMacVoices(output);
+            }
+
+            if (voices.Count > 0) Volatile.Write(ref _cachedVoices, voices);
+            return voices;
         }
-        var output = await RunAsync("/usr/bin/say", ["-v", "?"], "", cancellationToken).ConfigureAwait(false);
-        return ParseMacVoices(output);
+        finally
+        {
+            _voicesGate.Release();
+        }
     }
 
     internal static IReadOnlyList<TtsVoiceInfo> ParseMacVoices(string output)
-        => output.Split('\n').Select(line => Regex.Match(line, @"^(.+?)\s+([a-z]{2,3}_[A-Z]{2})\s+#"))
+        => output.Split('\n').Select(line => Regex.Match(line, @"^(.+?)\s+([a-z]{2,3}_(?:[A-Z]{2}|[0-9]{3}))\s+#"))
             .Where(match => match.Success)
             .Select(match => new TtsVoiceInfo(match.Groups[1].Value.Trim(), match.Groups[1].Value.Trim(),
                 match.Groups[2].Value.Replace('_', '-'))).ToArray();
@@ -98,7 +125,7 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
         var success = false;
         try
         {
-            var voices = await GetVoicesAsync(cancellationToken).ConfigureAwait(false);
+            var voices = await GetVoicesCoreAsync(allowCache: true, cancellationToken).ConfigureAwait(false);
             var voice = SelectVoice(voices, options.Voice);
             if (voice is null) return TtsResult.Failure("未找到本地语音，请先在系统设置中安装语音。");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -126,7 +153,11 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
             return TtsResult.Success(path, "wav");
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception exception) { return TtsResult.Failure($"本地语音合成失败：{exception.Message}"); }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref _cachedVoices, null);
+            return TtsResult.Failure($"本地语音合成失败：{exception.Message}");
+        }
         finally
         {
             if (!success) { try { File.Delete(path); } catch (IOException) { } }
@@ -180,5 +211,9 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
         }
     }
 
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        _disposed = true;
+        Volatile.Write(ref _cachedVoices, null);
+    }
 }

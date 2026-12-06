@@ -276,6 +276,7 @@ public partial class MainWindow
             foreach (var (volume, file) in targets)
             {
                 await _library.DeleteFileAsync(volume.Book.Id, file.Id, _lifetimeCancellation.Token);
+                await DeleteBookTtsCacheBestEffortAsync([file]);
                 deletedCount++;
             }
 

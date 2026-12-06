@@ -41,6 +41,7 @@ public sealed partial class TtsService : IDisposable
     public void Dispose()
     {
         CancellationTokenSource? startup;
+        CancellationTokenSource? preview;
         Task[] pendingOperations;
         Task previewsIdle;
         lock (_gate)
@@ -49,10 +50,12 @@ public sealed partial class TtsService : IDisposable
             _disposed = true;
             startup = _startCancellation;
             _startCancellation = null;
+            preview = _previewCancellation;
             _startGeneration++;
             _generation++;
             _loopTask = null;
             _requestedSegmentIndex = -1;
+            _stopAfterCurrentChapter = false;
             try { _playbackCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
 
@@ -67,6 +70,8 @@ public sealed partial class TtsService : IDisposable
         }
 
         try { startup?.Cancel(); }
+        catch { }
+        try { preview?.Cancel(); }
         catch { }
         try { _player?.Stop(); }
         catch { }

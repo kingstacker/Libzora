@@ -4,7 +4,7 @@ using NAudio.Wave;
 namespace Libzora.Platform.Windows;
 
 /// <summary>Windows MP3/WAV output for cached TTS audio.</summary>
-public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
+public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock
 {
     private readonly object _gate = new();
     private readonly Func<string, ITtsWaveOutput> _outputFactory;
@@ -39,6 +39,28 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
         }
     }
 
+    public bool TryGetPosition(out TimeSpan position)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _output is null)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            try
+            {
+                position = _output.CurrentTime;
+                return position >= TimeSpan.Zero;
+            }
+            catch (ObjectDisposedException)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+        }
+    }
+
     public Task PlayAsync(
         string audioPath,
         CancellationToken cancellationToken = default)
@@ -56,11 +78,24 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
         var output = _outputFactory(audioPath);
         var completion = new TaskCompletionSource<object?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = false;
         lock (_gate)
         {
-            _output = output;
-            _completion = completion;
-            _paused = false;
+            if (_disposed)
+            {
+                disposed = true;
+            }
+            else
+            {
+                _output = output;
+                _completion = completion;
+                _paused = false;
+            }
+        }
+        if (disposed)
+        {
+            output.Dispose();
+            throw new ObjectDisposedException(nameof(WindowsTtsAudioPlayer));
         }
 
         // NAudio reports decoder/output failures through the stopped event.
@@ -181,6 +216,7 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
     internal interface ITtsWaveOutput : IDisposable
     {
         event EventHandler<StoppedEventArgs>? PlaybackStopped;
+        TimeSpan CurrentTime { get; }
         void Init();
         void Play();
         void Pause();
@@ -200,6 +236,7 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
             remove => _output.PlaybackStopped -= value;
         }
 
+        public TimeSpan CurrentTime => _reader.CurrentTime;
         public void Init() => _output.Init(_reader);
         public void Play() => _output.Play();
         public void Pause() => _output.Pause();

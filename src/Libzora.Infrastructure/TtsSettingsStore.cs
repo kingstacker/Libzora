@@ -49,12 +49,14 @@ public sealed class TtsSettingsStore
                 Voice = string.IsNullOrWhiteSpace(persisted.Voice)
                     ? persisted.MicrosoftVoice ?? TtsOptions.DefaultVoice
                     : persisted.Voice,
+                VoiceCulture = persisted.VoiceCulture ?? string.Empty,
                 AudioFormat = persisted.AudioFormat ?? TtsOptions.DefaultAudioFormat,
                 SampleRate = persisted.SampleRate,
                 Speed = persisted.Speed,
                 Volume = persisted.Volume,
                 Pitch = persisted.Pitch,
                 AutoAdvance = persisted.AutoAdvance,
+                ShowAllVoices = persisted.ShowAllVoices,
                 MaxCharactersPerRequest = persisted.MaxCharactersPerRequest,
                 PrefetchCount = persisted.PrefetchCount,
             });
@@ -81,12 +83,14 @@ public sealed class TtsSettingsStore
             Provider = normalized.Provider,
             Model = normalized.Model,
             Voice = normalized.Voice,
+            VoiceCulture = normalized.VoiceCulture,
             AudioFormat = normalized.AudioFormat,
             SampleRate = normalized.SampleRate,
             Speed = normalized.Speed,
             Volume = normalized.Volume,
             Pitch = normalized.Pitch,
             AutoAdvance = normalized.AutoAdvance,
+            ShowAllVoices = normalized.ShowAllVoices,
             MaxCharactersPerRequest = normalized.MaxCharactersPerRequest,
             PrefetchCount = normalized.PrefetchCount,
         };
@@ -133,6 +137,7 @@ public sealed class TtsSettingsStore
         public string? Provider { get; set; }
         public string? Model { get; set; }
         public string? Voice { get; set; }
+        public string? VoiceCulture { get; set; }
 
         // Read-only migration field for the previous Windows-only prototype.
         public string? MicrosoftVoice { get; set; }
@@ -144,6 +149,7 @@ public sealed class TtsSettingsStore
         public int Volume { get; set; } = 100;
         public int Pitch { get; set; }
         public bool AutoAdvance { get; set; } = true;
+        public bool ShowAllVoices { get; set; }
         public int MaxCharactersPerRequest { get; set; } = TtsTextSegmenter.DefaultMaximumCharacters;
         public int PrefetchCount { get; set; } = 2;
     }

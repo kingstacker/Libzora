@@ -407,6 +407,17 @@ public partial class MainWindow
         _librarySearchDebounce?.Dispose();
         _librarySearchDebounce = null;
         _lifetimeCancellation.Dispose();
+        _readerTtsModelDownloadCancellation?.Cancel();
+        _readerTtsModelDownloadCancellation?.Dispose();
+        _readerTtsModelDownloadCancellation = null;
+        _readerTtsModelStore?.Dispose();
+        _readerTtsModelStore = null;
+        StopReaderTtsSleepTimer();
+        _readerTtsOptionsTimer?.Stop();
+        _readerTtsButtonBreathingTimer?.Stop();
+        _readerTtsFloatingCollapseTimer?.Stop();
+        _readerTtsFloatingAutoHideTimer?.Stop();
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
         _readerTts.EnvironmentChanged -= ReaderTts_EnvironmentChanged;
         _readerTts.StateChanged -= ReaderTts_StateChanged;
         _readerTts.Dispose();

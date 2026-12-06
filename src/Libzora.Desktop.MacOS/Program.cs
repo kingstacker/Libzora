@@ -179,7 +179,8 @@ internal static class Program
         var mtp = new MtpKindleDeviceService(paths, metadata);
         // Read-aloud uses installed system voices plus any explicitly
         // downloaded offline voice packs; nothing leaves the device.
-        var ttsEngine = new LocalTtsEngine(paths);
+        var regionalPaths = AccountRegionPaths.ForRegion(paths, AccountRegionPaths.ReadActiveRegion(paths));
+        var ttsEngine = new LocalTtsEngine(regionalPaths);
         var ttsPlayer = new MacOSTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new MacOSSecretProtector(),

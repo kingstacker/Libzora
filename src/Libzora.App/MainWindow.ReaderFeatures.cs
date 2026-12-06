@@ -110,6 +110,26 @@ public partial class MainWindow
                 ReaderAssistantToggleButton_Click(this, new RoutedEventArgs());
                 return;
             }
+            if (control && shift && !alt && e.Key == Key.L)
+            {
+                e.Handled = true;
+                ToggleReaderTtsByShortcut();
+                return;
+            }
+            if (control && shift && !alt && e.Key == Key.OemOpenBrackets
+                && IsReaderTtsActiveState(_readerTts.State))
+            {
+                e.Handled = true;
+                _ = _readerTts.SkipSegmentAsync(-1);
+                return;
+            }
+            if (control && shift && !alt && e.Key == Key.OemCloseBrackets
+                && IsReaderTtsActiveState(_readerTts.State))
+            {
+                e.Handled = true;
+                _ = _readerTts.SkipSegmentAsync(1);
+                return;
+            }
             if (control && !shift && !alt
                 && (e.Key == Key.B || (OperatingSystem.IsMacOS() && e.Key == Key.D)))
             {
@@ -155,9 +175,7 @@ public partial class MainWindow
             && e.Key is Key.Home or Key.End)
         {
             e.Handled = true;
-            ClearActiveReaderSyncedMarker();
-            nativeReader.SeekToBoundary(e.Key == Key.End);
-            _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
+            _ = ObserveReaderTaskAsync(SeekNativeReaderBoundaryAsync(nativeReader, e.Key == Key.End));
             return;
         }
 

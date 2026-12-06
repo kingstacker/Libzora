@@ -134,26 +134,37 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return null;
         }
 
-        if (ReferenceEquals(_speechTextSnapshotContent, _content)
-            && ReferenceEquals(_speechTextSnapshotLayout, _layout)
-            && _speechTextSnapshot is not null
+        if (!ReferenceEquals(_speechTextSnapshotContent, _content)
+            || !ReferenceEquals(_speechTextSnapshotLayout, _layout)
+            || _speechBaseSnapshot is null)
+        {
+            _speechTextSnapshotContent = _content;
+            _speechTextSnapshotLayout = _layout;
+            _speechTextSnapshotSourceStartOffset = -1;
+            _speechTextSnapshot = null;
+            _speechBaseSnapshot = ReaderSpeechTextBuilder.Build(_content, 0, _layout);
+        }
+
+        if (_speechBaseSnapshot is null)
+        {
+            return null;
+        }
+
+        if (_speechTextSnapshot is not null
             && _speechTextSnapshotSourceStartOffset == speechStartOffset)
         {
             return _speechTextSnapshot;
         }
 
-        _speechTextSnapshotContent = _content;
-        _speechTextSnapshotLayout = _layout;
         _speechTextSnapshotSourceStartOffset = speechStartOffset;
-        _speechTextSnapshot = ReaderSpeechTextBuilder.Build(
-            _content,
-            speechStartOffset,
-            _layout);
+        var textOffset = _speechBaseSnapshot.GetTextOffsetAtOrAfterSource(Math.Max(0, speechStartOffset));
+        _speechTextSnapshot = _speechBaseSnapshot.WithStartOffset(textOffset);
         return _speechTextSnapshot;
     }
 
     private void InvalidateSpeechTextSnapshot()
     {
+        _speechBaseSnapshot = null;
         _speechTextSnapshot = null;
         _speechTextSnapshotContent = null;
         _speechTextSnapshotLayout = null;

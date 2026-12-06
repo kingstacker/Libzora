@@ -11,7 +11,7 @@ public sealed record StorageUsageSnapshot(
 }
 
 /// <summary>Measures the active region's data without traversing links or installation files.</summary>
-public sealed class StorageUsageService(AppPaths paths)
+public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = null)
 {
     private static readonly string[] Keys = ["books", "dictionaries", "fonts", "cache", "backupsTrash", "other"];
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
@@ -47,6 +47,20 @@ public sealed class StorageUsageService(AppPaths paths)
         foreach (var directory in new[] { paths.BrowserData, paths.Plugins, paths.PluginData })
             Scan(directory, file => Add("other", file), () => incomplete = true, cancellationToken);
 
+        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
+        {
+            var fullTtsRoot = Path.GetFullPath(ttsCacheRoot);
+            if (!IsUnder(fullTtsRoot, paths.Data)
+                && !string.Equals(Path.TrimEndingDirectorySeparator(fullTtsRoot), Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.Data)), PathComparison))
+            {
+                Scan(fullTtsRoot, file =>
+                {
+                    Add("cache", file);
+                    clearable += file.Length;
+                }, () => incomplete = true, cancellationToken);
+            }
+        }
+
         return new StorageUsageSnapshot(
             Keys.Select(key => new StorageCategoryUsage(key, totals[key].Bytes, totals[key].Files)).ToArray(),
             clearable, incomplete);
@@ -76,6 +90,15 @@ public sealed class StorageUsageService(AppPaths paths)
             Scan(directory, file =>
             {
                 if (IsUnder(file.FullName, Path.Combine(paths.ReaderCache, "import-staging"))) return;
+                try { file.Delete(); }
+                catch (IOException) { incomplete = true; }
+                catch (UnauthorizedAccessException) { incomplete = true; }
+            }, () => incomplete = true, cancellationToken);
+        }
+        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
+        {
+            Scan(Path.GetFullPath(ttsCacheRoot), file =>
+            {
                 try { file.Delete(); }
                 catch (IOException) { incomplete = true; }
                 catch (UnauthorizedAccessException) { incomplete = true; }

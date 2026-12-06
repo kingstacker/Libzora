@@ -359,6 +359,7 @@ public partial class MainWindow
                 _lifetimeCancellation.Token)).ToList();
             try
             {
+                await EnsureFishAudioSettingsLoadedAsync();
                 var tts = await _readerTts.CheckEnvironmentAsync(_lifetimeCancellation.Token);
                 diagnostics.Add(new PlatformDiagnostic(
                     "TTS",

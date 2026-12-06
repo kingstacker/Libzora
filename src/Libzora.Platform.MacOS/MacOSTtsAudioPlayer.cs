@@ -15,13 +15,15 @@ namespace Libzora.Platform.MacOS;
 /// both: there is no child process to stop or orphan.
 /// All AVAudioPlayer calls are serialized under <see cref="_gate"/>.
 /// </remarks>
-public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
+public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, ITtsExternalPlaybackObserver
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly object _gate = new();
     private Playback? _current;
     private bool _disposed;
+
+    public event Action<bool>? ExternalPauseStateChanged;
 
     private sealed class Playback(IntPtr player)
     {
@@ -47,6 +49,26 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
         get
         {
             lock (_gate) return _current?.Paused == true;
+        }
+    }
+
+    public bool TryGetPosition(out TimeSpan position)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _current is not { } playback)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            var seconds = AVFoundation.CurrentTime(playback.Player);
+            if (!double.IsFinite(seconds) || seconds < 0)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            position = TimeSpan.FromSeconds(seconds);
+            return true;
         }
     }
 
@@ -108,13 +130,18 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
 
     public void Resume()
     {
+        Playback? failed = null;
         lock (_gate)
         {
             var playback = _current;
             if (playback is null || !playback.Paused) return;
             if (AVFoundation.Play(playback.Player))
                 playback.Paused = false;
+            else
+                failed = playback;
         }
+        if (failed is not null)
+            Finish(failed, new InvalidOperationException("无法恢复播放 TTS 音频，请检查音频输出设备。"));
     }
 
     public void Stop()
@@ -127,10 +154,25 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
 
     private void Poll(Playback playback)
     {
+        var interrupted = false;
         lock (_gate)
         {
             if (!ReferenceEquals(_current, playback) || playback.Paused) return;
             if (AVFoundation.IsPlaying(playback.Player)) return;
+
+            var duration = AVFoundation.Duration(playback.Player);
+            var currentTime = AVFoundation.CurrentTime(playback.Player);
+            if (double.IsFinite(duration) && double.IsFinite(currentTime)
+                && duration > 0.5 && currentTime > 0.05 && currentTime + 0.4 < duration)
+            {
+                playback.Paused = true;
+                interrupted = true;
+            }
+        }
+        if (interrupted)
+        {
+            ExternalPauseStateChanged?.Invoke(true);
+            return;
         }
         // Not paused and no longer playing: the segment reached its end.
         Finish(playback, null);
@@ -198,6 +240,10 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
 
         public static bool IsPlaying(IntPtr player) => WithPool(() => SendBool(player, Sel("isPlaying")));
 
+        public static double CurrentTime(IntPtr player) => WithPool(() => SendDouble(player, Sel("currentTime")));
+
+        public static double Duration(IntPtr player) => WithPool(() => SendDouble(player, Sel("duration")));
+
         public static void Pause(IntPtr player) => WithPool(() =>
         {
             SendVoid(player, Sel("pause"));
@@ -261,6 +307,9 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
         [DllImport(ObjC, EntryPoint = "objc_msgSend")]
         [return: MarshalAs(UnmanagedType.U1)]
         private static extern bool SendBool(IntPtr receiver, IntPtr selector);
+
+        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+        private static extern double SendDouble(IntPtr receiver, IntPtr selector);
 
         [DllImport(ObjC, EntryPoint = "objc_msgSend")]
         private static extern void SendVoid(IntPtr receiver, IntPtr selector);

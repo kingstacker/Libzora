@@ -28,7 +28,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             new ReaderWebMessageReceivedEventArgs(JsonSerializer.Serialize(message)));
     }
 
-    private void EmitScroll(bool layoutAdjusted = false)
+    private void EmitScroll(bool layoutAdjusted = false, bool userInitiated = false)
     {
         SyncScrollBar();
         var state = GetScrollState();
@@ -40,6 +40,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             type = "scroll",
             layoutAdjusted,
+            userInitiated,
             top = scrollMode ? state.Position : 0.0,
             left = scrollMode ? 0.0 : state.Position,
             scrollWidth = state.ScrollWidth,

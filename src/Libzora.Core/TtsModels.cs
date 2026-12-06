@@ -289,4 +289,10 @@ public interface ITtsAudioPlayer : IDisposable
     void Stop();
 }
 
+/// <summary>Optional hook for unloading cached neural model packages before deleting their files.</summary>
+public interface ITtsModelPackageHost
+{
+    void UnloadModelPackage(string packageId);
+}
+
 public sealed record TtsCacheStatistics(int FileCount, long TotalBytes);

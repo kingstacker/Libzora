@@ -95,12 +95,18 @@ public partial class MainWindow
         if (choice == BookRemovalChoice.Cancel) return;
 
         var deletedIds = new HashSet<Guid>();
+        var filesByBookId = cards.ToDictionary(card => card.Book.Id, card => (IReadOnlyList<BookFile>)card.Book.Files);
         try
         {
             var result = await _library.DeleteBatchAsync(
                 cards.Select(card => card.Book.Id).ToArray(),
                 _lifetimeCancellation.Token);
             deletedIds.UnionWith(result.DeletedIds);
+            foreach (var deletedId in deletedIds)
+            {
+                if (filesByBookId.TryGetValue(deletedId, out var files))
+                    await DeleteBookTtsCacheBestEffortAsync(files);
+            }
             if (result.Failures.Count == 0)
             {
                 if (SeriesShelfOverlay.IsVisible)
@@ -159,6 +165,7 @@ public partial class MainWindow
         try
         {
             await _library.DeleteAsync(card.Book.Id, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync(card.Book.Files);
             if (SeriesShelfOverlay.IsVisible)
                 CloseSeriesShelfOverlay(immediate: true);
             _selectedBookIds.Remove(card.Book.Id);

@@ -79,9 +79,10 @@ public partial class MainWindow
         var isReaderTtsNavigation = !_readerTtsAutoNavigation
             && intent is ReaderNavigationIntent.Toc or ReaderNavigationIntent.Progress;
         var shouldResumeReaderTts = isReaderTtsNavigation
+            && !_readerTts.IsSelectionPlayback
             && (_readerTtsResumeAfterNavigation
-                || _readerTtsFloatingRequested
-                || IsReaderTtsActiveState(_readerTts.State));
+                || _readerTtsResumePendingAfterUserNavigation
+                || IsReaderTtsRunningState(_readerTts.State));
         var navigationRequestVersion = BeginReaderTtsNavigationRequest(
             shouldResumeReaderTts);
         if (!isReaderTtsNavigation && !_readerTtsAutoNavigation)

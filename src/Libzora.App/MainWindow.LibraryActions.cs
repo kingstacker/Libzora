@@ -430,6 +430,7 @@ public partial class MainWindow
         try
         {
             await ViewModel.DeleteBookAsync(card.Book, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync(card.Book.Files);
             await RefreshLibraryMatchRecordsAsync(_lifetimeCancellation.Token);
             ClearSelectedBook();
             ClearBookMultiSelection();
@@ -544,6 +545,7 @@ public partial class MainWindow
         try
         {
             await ViewModel.DeleteFileAsync(card.Book, file, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync([file]);
             await RefreshLibraryAsync();
             SetTaskStatus(ViewModel.StatusText);
         }

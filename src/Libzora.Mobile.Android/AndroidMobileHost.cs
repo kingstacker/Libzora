@@ -24,7 +24,8 @@ internal static class AndroidMobileHost
             new UnavailableBookFormatConverter(),
             new AndroidFileImportSource(),
             new AndroidSystemBars(),
-            () => new AndroidTtsEngine(context, Path.Combine(context.CacheDir!.AbsolutePath, "tts")),
-            () => new AndroidTtsAudioPlayer());
+            () => new AndroidTtsEngine(context, Path.Combine(Path.GetTempPath(), "libzora-tts-tmp")),
+            () => new AndroidTtsAudioPlayer(),
+            TtsCacheDirectory: Path.Combine(context.CacheDir!.AbsolutePath, "tts"));
     }
 }

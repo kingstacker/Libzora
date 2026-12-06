@@ -76,7 +76,8 @@ public sealed record MobileServices(
     IMobileFileShare? FileShare = null,
     Func<IReadOnlyList<string>>? PreferredLanguages = null,
     SyncProviderRegistry? SyncProviders = null,
-    Func<bool>? IsSystemLowPowerMode = null);
+    Func<bool>? IsSystemLowPowerMode = null,
+    string? TtsCacheDirectory = null);
 
 /// <summary>Fallback for hosts without a document picker (designer, preview).</summary>
 public sealed class NoFileImportSource : IFileImportSource

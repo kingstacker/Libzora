@@ -56,7 +56,8 @@ public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = n
                 Scan(fullTtsRoot, file =>
                 {
                     Add("cache", file);
-                    clearable += file.Length;
+                    if (!IsTtsCacheMetadataFile(file.FullName))
+                        clearable += file.Length;
                 }, () => incomplete = true, cancellationToken);
             }
         }
@@ -99,12 +100,21 @@ public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = n
         {
             Scan(Path.GetFullPath(ttsCacheRoot), file =>
             {
+                if (IsTtsCacheMetadataFile(file.FullName)) return;
                 try { file.Delete(); }
                 catch (IOException) { incomplete = true; }
                 catch (UnauthorizedAccessException) { incomplete = true; }
             }, () => incomplete = true, cancellationToken);
         }
         return !incomplete;
+    }
+
+    public static bool IsTtsCacheMetadataFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return string.Equals(name, "tts-cache.db", PathComparison)
+            || string.Equals(name, "tts-cache.db-wal", PathComparison)
+            || string.Equals(name, "tts-cache.db-shm", PathComparison);
     }
 
     private static bool IsUnder(string path, string root) =>

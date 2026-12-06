@@ -50,7 +50,11 @@ internal sealed partial class IOSNativeFrontend
             case "book.delete":
                 var deleteBook = await GetBookAsync(args, token);
                 if (await ConfirmAsync(UiText.Get("删除这本书"), UiText.Get("《{0}》将移到回收站。", deleteBook.Title), UiText.Get("移到回收站")))
+                {
+                    var deleteFiles = deleteBook.Files.ToArray();
                     await library.DeleteAsync(deleteBook.Id, token);
+                    await DeleteBookTtsCacheBestEffortAsync(deleteFiles, token);
+                }
                 break;
             case "book.deleteBatch":
                 return await DeleteBooksBatchAsync(args, token);
@@ -141,6 +145,24 @@ internal sealed partial class IOSNativeFrontend
         await _shell.Modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
         ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
 
+    private async Task DeleteBookTtsCacheBestEffortAsync(IEnumerable<BookFile> files, CancellationToken token)
+    {
+        foreach (var file in files)
+        {
+            try
+            {
+                await _shell.Modules.Reader.TtsCache.DeleteBookAsync(file.Id.ToString("N"), token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+            }
+        }
+    }
+
     private async Task<object> DeleteBooksBatchAsync(JsonElement args, CancellationToken token)
     {
         if (_reader is not null)
@@ -172,7 +194,24 @@ internal sealed partial class IOSNativeFrontend
         if (showBusy) Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在删除所选书籍…"))));
         try
         {
+            var filesByBookId = new Dictionary<Guid, BookFile[]>();
+            foreach (var id in ids)
+            {
+                try
+                {
+                    var book = await _shell.Modules.Library.Books.GetBookAsync(id, token);
+                    if (book is not null) filesByBookId[id] = book.Files.ToArray();
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch { }
+            }
+
             var result = await _shell.Modules.Library.Books.DeleteBatchAsync(ids, token);
+            foreach (var deletedId in result.DeletedIds)
+            {
+                if (filesByBookId.TryGetValue(deletedId, out var files))
+                    await DeleteBookTtsCacheBestEffortAsync(files, token);
+            }
             if (result.DeletedIds.Count > 0 && result.Failures.Count == 0)
                 _shell.ShowToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
             else if (result.Failures.Count > 0)

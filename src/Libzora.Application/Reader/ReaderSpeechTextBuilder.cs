@@ -26,8 +26,10 @@ public static class ReaderSpeechTextBuilder
         if (content.BodyText.Length == 0) return null;
 
         var ranges = new List<(int Start, int End)>();
+        var blockSourceEnds = new List<int>();
         foreach (var block in content.Blocks)
         {
+            var blockEnd = -1;
             foreach (var item in block.Items)
             {
                 // Ghost items (ruby phonetics), footnote references and
@@ -48,8 +50,13 @@ public static class ReaderSpeechTextBuilder
                     (long)itemStart,
                     content.BodyText.Length);
                 if (end > itemStart)
+                {
                     ranges.Add((itemStart, (int)end));
+                    blockEnd = Math.Max(blockEnd, (int)end);
+                }
             }
+            if (blockEnd > 0)
+                blockSourceEnds.Add(blockEnd);
         }
 
         ranges.Sort(static (left, right) =>
@@ -98,25 +105,45 @@ public static class ReaderSpeechTextBuilder
 
         if (text.Length == 0) return null;
 
+        var builtText = text.ToString();
+        var baseSnapshot = new ReaderTtsTextSnapshot(builtText, 0, sourceOffsets);
+        var paragraphEndOffsets = GetSpeechParagraphEndOffsets(builtText, blockSourceEnds, baseSnapshot);
+        var pageBreakOffsets = layout is null
+            ? null
+            : GetSpeechPageBreakOffsets(
+                builtText,
+                sourceOffsets,
+                layout);
         var snapshot = new ReaderTtsTextSnapshot(
-            text.ToString(),
+            builtText,
             0,
             sourceOffsets,
-            layout is null
-                ? null
-                : GetSpeechPageBreakOffsets(
-                    text.ToString(),
-                    sourceOffsets,
-                    layout));
+            pageBreakOffsets,
+            paragraphEndOffsets,
+            content.Language);
         var start = snapshot.GetTextOffsetAtOrAfterSource(
             Math.Max(0, speechStartOffset));
         return start == 0
             ? snapshot
-            : new ReaderTtsTextSnapshot(
-                snapshot.Text,
-                start,
-                sourceOffsets,
-                snapshot.PageBreakOffsets);
+            : snapshot.WithStartOffset(start);
+    }
+
+    private static IReadOnlyList<int> GetSpeechParagraphEndOffsets(
+        string speechText,
+        List<int> blockSourceEnds,
+        ReaderTtsTextSnapshot snapshot)
+    {
+        if (blockSourceEnds.Count == 0 || speechText.Length == 0)
+            return [];
+
+        var result = new List<int>(blockSourceEnds.Count);
+        foreach (var sourceEnd in blockSourceEnds)
+        {
+            var textOffset = snapshot.GetTextOffsetAtOrAfterSource(sourceEnd);
+            if (textOffset > 0 && textOffset <= speechText.Length)
+                result.Add(textOffset);
+        }
+        return result;
     }
 
     private static IReadOnlyList<int> GetSpeechPageBreakOffsets(

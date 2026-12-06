@@ -13,7 +13,9 @@ public sealed class ReaderTtsTextSnapshot
         string text,
         int startOffset,
         IReadOnlyList<int> sourceOffsets,
-        IReadOnlyList<int>? pageBreakOffsets = null)
+        IReadOnlyList<int>? pageBreakOffsets = null,
+        IReadOnlyList<int>? paragraphEndOffsets = null,
+        string? language = null)
     {
         Text = text ?? throw new ArgumentNullException(nameof(text));
         ArgumentNullException.ThrowIfNull(sourceOffsets);
@@ -27,18 +29,24 @@ public sealed class ReaderTtsTextSnapshot
         _sourceOffsets = sourceOffsets.ToArray();
         StartOffset = Math.Clamp(startOffset, 0, text.Length);
         PageBreakOffsets = NormalizePageBreakOffsets(pageBreakOffsets, text.Length);
+        ParagraphEndOffsets = NormalizeParagraphEndOffsets(paragraphEndOffsets, text.Length);
+        Language = language;
     }
 
     private ReaderTtsTextSnapshot(
         string text,
         int startOffset,
         int[] sourceOffsets,
-        IReadOnlyList<int> pageBreakOffsets)
+        IReadOnlyList<int> pageBreakOffsets,
+        IReadOnlyList<int> paragraphEndOffsets,
+        string? language)
     {
         Text = text;
         StartOffset = Math.Clamp(startOffset, 0, text.Length);
         _sourceOffsets = sourceOffsets;
         PageBreakOffsets = pageBreakOffsets;
+        ParagraphEndOffsets = paragraphEndOffsets;
+        Language = language;
     }
 
     public ReaderTtsTextSnapshot WithStartOffset(int startOffset)
@@ -46,7 +54,7 @@ public sealed class ReaderTtsTextSnapshot
         var clamped = Math.Clamp(startOffset, 0, Text.Length);
         return clamped == StartOffset
             ? this
-            : new ReaderTtsTextSnapshot(Text, clamped, _sourceOffsets, PageBreakOffsets);
+            : new ReaderTtsTextSnapshot(Text, clamped, _sourceOffsets, PageBreakOffsets, ParagraphEndOffsets, Language);
     }
 
     public string Text { get; }
@@ -59,6 +67,15 @@ public sealed class ReaderTtsTextSnapshot
     /// a spoken sentence without losing the source-text mapping.
     /// </summary>
     public IReadOnlyList<int> PageBreakOffsets { get; }
+
+    /// <summary>
+    /// Exclusive offsets within <see cref="Text"/> marking EPUB block/paragraph
+    /// boundaries, independent of whether explicit newlines exist in the text stream.
+    /// </summary>
+    public IReadOnlyList<int> ParagraphEndOffsets { get; }
+
+    /// <summary>Chapter-declared BCP-47 language, if available.</summary>
+    public string? Language { get; }
 
     public (int Start, int Length) MapToSource(int start, int length)
     {
@@ -110,6 +127,19 @@ public sealed class ReaderTtsTextSnapshot
             .OrderBy(offset => offset)
             .ToArray();
     }
+
+    private static IReadOnlyList<int> NormalizeParagraphEndOffsets(
+        IReadOnlyList<int>? offsets,
+        int textLength)
+    {
+        if (offsets is null || offsets.Count == 0) return [];
+
+        return offsets
+            .Where(offset => offset > 0 && offset <= textLength)
+            .Distinct()
+            .OrderBy(offset => offset)
+            .ToArray();
+    }
 }
 
 /// <summary>
@@ -131,4 +161,7 @@ public sealed record ReaderTtsDocument(
     /// </summary>
     IReadOnlyList<int>? PageBreakOffsets = null,
     // The callback must check the token on the UI thread before navigating.
-    Func<int, CancellationToken, Task>? NavigateToSpeechOffset = null);
+    Func<int, CancellationToken, Task>? NavigateToSpeechOffset = null,
+    string? Language = null,
+    IReadOnlyList<int>? ParagraphEndOffsets = null,
+    bool HasNextChapter = true);

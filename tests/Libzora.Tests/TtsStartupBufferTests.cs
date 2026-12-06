@@ -32,13 +32,38 @@ public sealed class TtsStartupBufferTests
         Assert.Equal([0, 1, 2], fixture.Player.Played.ToArray());
     }
 
+    [Fact]
+    public async Task ShortStartupSentencesAreQueuedTogetherAndStateChangesDoNotCancelFishLookAhead()
+    {
+        using var fixture = new Fixture(i => $"{i:D2}这是启动缓冲验证。");
+        await fixture.Start(2);
+        await fixture.Engine.WaitForCalls(1, 1);
+        Assert.Empty(fixture.Player.Played);
+        fixture.Engine.Complete(0);
+        // The third request is already queued and takes the first freed slot;
+        // it must not wait until either preceding sentence finishes playback.
+        await fixture.Engine.WaitForCalls(2, 1);
+        fixture.Engine.Complete(1);
+        await Task.Delay(80);
+        Assert.Empty(fixture.Player.Played);
+        fixture.Engine.Complete(2);
+        await fixture.Player.WaitForPlay(1);
+        Assert.Equal(0, fixture.Engine.Cancelled);
+        fixture.Player.Release();
+        await fixture.Player.WaitForPlay(2);
+        Assert.Equal([0, 1], fixture.Player.Played.ToArray());
+        Assert.Equal(1, fixture.Engine.Calls(1));
+        await Wait(() => fixture.Player.Prepared.Contains(2));
+        Assert.Equal(0, fixture.Engine.Cancelled);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
-    public async Task PrefetchDepthIsRespected(int depth)
+    public async Task FishPrefetchUsesLongWindowWhenEnabledAndRespectsOff(int depth)
     {
         using var fixture = new Fixture();
         await fixture.Start(depth);
@@ -49,14 +74,15 @@ public sealed class TtsStartupBufferTests
             fixture.Engine.Complete(1);
         }
         await fixture.Player.WaitForPlay(1);
-        for (var i = 2; i <= depth; i++)
+        var lookAhead = depth == 0 ? 0 : FishAudioTtsEngine.BufferTargetSegments;
+        for (var i = 2; i <= lookAhead; i++)
         {
             await fixture.Engine.WaitForCalls(i, 1);
             fixture.Engine.Complete(i);
         }
         await Task.Delay(80);
-        Assert.Equal(depth + 1, fixture.Engine.TotalCalls);
-        Assert.Equal(0, fixture.Engine.Calls(depth + 1));
+        Assert.Equal(lookAhead + 1, fixture.Engine.TotalCalls);
+        Assert.Equal(0, fixture.Engine.Calls(lookAhead + 1));
     }
 
     [Fact]
@@ -324,10 +350,10 @@ public sealed class TtsStartupBufferTests
         public ControlledPlayer Player { get; } = new();
         public TtsCacheManager Cache { get; }
         public TtsService Service { get; }
-        public Fixture()
+        public Fixture(Func<int, string>? sentence = null)
         {
             Cache = new TtsCacheManager(_root);
-            var document = new ReaderTtsDocument("fixture", string.Concat(Enumerable.Range(0, 10).Select(Sentence)),
+            var document = new ReaderTtsDocument("fixture", string.Concat(Enumerable.Range(0, 10).Select(sentence ?? Sentence)),
                 0, (_, _) => Task.CompletedTask, () => { });
             Service = new TtsService(Engine, Cache, Player, () => document);
         }

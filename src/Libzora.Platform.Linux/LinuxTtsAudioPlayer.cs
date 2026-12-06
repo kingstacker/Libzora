@@ -1,15 +1,16 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.Platform.Linux;
 
 /// <summary>
-/// Plays cached MP3 files with an installed native desktop player. mpv is
+/// Plays cached MP3/WAV files with an installed native desktop player. mpv is
 /// preferred, with ffplay/VLC/GStreamer fallbacks. SIGSTOP/SIGCONT provide
 /// pause/resume without routing commands through a shell.
 /// </summary>
-public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
+public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer, ITtsAudioPausePlayer
 {
     private static readonly string[] BackendNames =
     [
@@ -51,19 +52,68 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
     public Task PlayAsync(
         string audioPath,
         CancellationToken cancellationToken = default)
+        => PlayPathsAsync([audioPath], cancellationToken);
+
+    public async Task PlayWithPauseAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(audioPath);
-        var executable = ResolveExecutable();
-        if (executable is null)
-            throw new InvalidOperationException(UnavailableReason);
+        var executable = ResolveExecutable()
+            ?? throw new InvalidOperationException(UnavailableReason);
         if (!File.Exists(audioPath))
             throw new FileNotFoundException("TTS 音频文件不存在。", audioPath);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (trailingPause <= TimeSpan.Zero)
+        {
+            await PlayPathsAsync([audioPath], cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var silencePath = await TtsSilenceFileCache.Shared
+            .GetOrCreateSilenceWavAsync(audioPath, trailingPause, cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(silencePath))
+        {
+            await PlayPathsAsync([audioPath], cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var backendName = Path.GetFileNameWithoutExtension(executable).ToLowerInvariant();
+        if (backendName is "mpv" or "cvlc" or "vlc")
+        {
+            await PlayPathsAsync([audioPath, silencePath], cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await PlayPathsAsync([audioPath], cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await PlayPathsAsync([silencePath], cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task PlayPathsAsync(
+        string[] audioPaths,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (audioPaths.Length == 0 || string.IsNullOrWhiteSpace(audioPaths[0]))
+            throw new ArgumentException("Audio path cannot be empty.", nameof(audioPaths));
+        var executable = ResolveExecutable();
+        if (executable is null)
+            throw new InvalidOperationException(UnavailableReason);
+        foreach (var path in audioPaths)
+        {
+            if (!File.Exists(path))
+                throw new FileNotFoundException("TTS 音频文件不存在。", path);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
         Stop();
 
-        var startInfo = BuildStartInfo(executable, audioPath);
+        var startInfo = BuildStartInfo(executable, audioPaths);
         var process = new Process
         {
             StartInfo = startInfo,
@@ -202,21 +252,21 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
 
     private static ProcessStartInfo BuildStartInfo(
         string executable,
-        string audioPath)
+        params string[] audioPaths)
     {
         var name = Path.GetFileNameWithoutExtension(executable)
             .ToLowerInvariant();
-        string[] arguments = name switch
+        IEnumerable<string> arguments = name switch
         {
             "mpv" =>
-            [
-                "--no-video",
-                "--really-quiet",
-                "--force-window=no",
-                "--audio-display=no",
-                "--",
-                audioPath,
-            ],
+                new[]
+                {
+                    "--no-video",
+                    "--really-quiet",
+                    "--force-window=no",
+                    "--audio-display=no",
+                    "--",
+                }.Concat(audioPaths),
             "ffplay" =>
             [
                 "-nodisp",
@@ -224,17 +274,17 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
                 "-loglevel",
                 "quiet",
                 "-nostdin",
-                audioPath,
+                audioPaths[0],
             ],
             "cvlc" or "vlc" =>
-            [
-                "--intf",
-                "dummy",
-                "--play-and-exit",
-                "--no-video",
-                audioPath,
-            ],
-            _ => [audioPath],
+                new[]
+                {
+                    "--intf",
+                    "dummy",
+                    "--play-and-exit",
+                    "--no-video",
+                }.Concat(audioPaths),
+            _ => [audioPaths[0]],
         };
 
         var startInfo = new ProcessStartInfo

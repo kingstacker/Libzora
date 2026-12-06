@@ -186,7 +186,7 @@ struct NativeReaderSpeechControls: View {
                 .onTapGesture { interaction += 1 }
                 .accessibilityHidden(true)
         }
-        .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.speech.bar")
     }
@@ -201,7 +201,7 @@ struct NativeReaderSpeechControls: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(NativeGlassToolbarButtonStyle())
-        .modifier(NativeLiquidGlassSurface(shape: NativeSpeechDockShape()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape()))
         .accessibilityLabel(L("展开朗读控制"))
         .accessibilityValue(status)
         .accessibilityIdentifier("reader.speech.dock")

@@ -104,31 +104,48 @@ public sealed class TtsCacheManager
         }
     }
 
-    private sealed record TimingFile(string AudioHash, TtsTimingMarker[] Markers);
+    private sealed record TimingFile(string AudioHash, TtsTimingMarker[] Markers, TtsTimingMarker[]? WordMarkers = null);
 
     public async Task<IReadOnlyList<TtsTimingMarker>?> ReadTimingAsync(
+        string audioPath, CancellationToken cancellationToken = default)
+        => (await ReadTimingDataAsync(audioPath, cancellationToken).ConfigureAwait(false)).SentenceMarkers;
+
+    public async Task<(IReadOnlyList<TtsTimingMarker>? SentenceMarkers, IReadOnlyList<TtsTimingMarker>? WordMarkers)> ReadTimingDataAsync(
         string audioPath, CancellationToken cancellationToken = default)
     {
         try
         {
             var metadataPath = audioPath + ".timing.json";
-            if (!File.Exists(metadataPath)) return null;
+            if (!File.Exists(metadataPath)) return (null, null);
             await using var metadata = File.OpenRead(metadataPath);
             var timing = await JsonSerializer.DeserializeAsync<TimingFile>(metadata, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            if (timing?.Markers is not { Length: > 0 }) return null;
+            if (timing is null
+                || (timing.Markers is not { Length: > 0 } && timing.WordMarkers is not { Length: > 0 }))
+            {
+                return (null, null);
+            }
             await using var audio = File.OpenRead(audioPath);
             var hash = Convert.ToHexString(await SHA256.HashDataAsync(audio, cancellationToken).ConfigureAwait(false));
-            return string.Equals(hash, timing.AudioHash, StringComparison.Ordinal) ? timing.Markers : null;
+            if (!string.Equals(hash, timing.AudioHash, StringComparison.Ordinal))
+                return (null, null);
+            return (
+                timing.Markers is { Length: > 0 } ? timing.Markers : null,
+                timing.WordMarkers is { Length: > 0 } ? timing.WordMarkers : null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return null; }
+        catch { return (null, null); }
     }
 
-    public async Task WriteTimingAsync(string audioPath, string sourcePath,
+    public Task WriteTimingAsync(string audioPath, string sourcePath,
         IReadOnlyList<TtsTimingMarker>? markers, CancellationToken cancellationToken = default)
+        => WriteTimingAsync(audioPath, sourcePath, markers, null, cancellationToken);
+
+    public async Task WriteTimingAsync(string audioPath, string sourcePath,
+        IReadOnlyList<TtsTimingMarker>? markers, IReadOnlyList<TtsTimingMarker>? wordMarkers,
+        CancellationToken cancellationToken = default)
     {
-        if (markers is not { Count: > 0 }) return;
+        if (markers is not { Count: > 0 } && wordMarkers is not { Count: > 0 }) return;
         var temporaryPath = audioPath + ".timing.tmp-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -138,7 +155,12 @@ public sealed class TtsCacheManager
             var audioHash = Convert.ToHexString(await SHA256.HashDataAsync(audio, cancellationToken).ConfigureAwait(false));
             if (!string.Equals(sourceHash, audioHash, StringComparison.Ordinal)) return;
             await using (var metadata = File.Create(temporaryPath))
-                await JsonSerializer.SerializeAsync(metadata, new TimingFile(audioHash, markers.ToArray()),
+                await JsonSerializer.SerializeAsync(
+                    metadata,
+                    new TimingFile(
+                        audioHash,
+                        markers?.ToArray() ?? [],
+                        wordMarkers is { Count: > 0 } ? wordMarkers.ToArray() : null),
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporaryPath, audioPath + ".timing.json", overwrite: true);

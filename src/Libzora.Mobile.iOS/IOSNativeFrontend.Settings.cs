@@ -1,5 +1,6 @@
 #if LIBZORA_SWIFT_UI
 using System.Text.Json;
+using Libzora.ApplicationServices.Tts;
 using Libzora.Core;
 using Libzora.Infrastructure;
 using Libzora.Mobile;
@@ -10,11 +11,23 @@ namespace Libzora.iOSHead;
 internal sealed partial class IOSNativeFrontend
 {
     private S3SyncSettings? _syncDraft;
+    private CancellationTokenSource? _speechPreviewCts;
     private static readonly SemaphoreSlim DictionaryGate = new(1, 1);
     private static readonly WikipediaLookupService WikipediaLookup = new();
 
     private async Task<object> DispatchSettingsAsync(string command, JsonElement args, CancellationToken token)
     {
+        if (command == "settings.speech.preview.stop")
+        {
+            CancelSpeechPreview();
+            return Data();
+        }
+        if (command == "settings.speech.preview")
+        {
+            await PreviewSpeechAsync(args, token);
+            return Data();
+        }
+
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;
@@ -245,6 +258,7 @@ internal sealed partial class IOSNativeFrontend
                         ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
                         ("hasApiKey", !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
             case "settings.speech.save":
+                CancelSpeechPreview();
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
                 var selectFish = Text(args, "provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
                     == FishAudioTtsEngine.ProviderId;
@@ -291,6 +305,75 @@ internal sealed partial class IOSNativeFrontend
             default: throw new InvalidOperationException(UiText.Get("未知设置操作：{0}", command));
         }
         return Data();
+    }
+
+    private void CancelSpeechPreview() => ReplaceSpeechPreviewCts(null);
+
+    private void ReplaceSpeechPreviewCts(CancellationTokenSource? replacement)
+    {
+        var previous = Interlocked.Exchange(ref _speechPreviewCts, replacement);
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        previous.Dispose();
+    }
+
+    private async Task PreviewSpeechAsync(JsonElement args, CancellationToken token)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        ReplaceSpeechPreviewCts(cts);
+        var previewToken = cts.Token;
+        string? tempAudioPath = null;
+        try
+        {
+            if (_reader is { } activeReader)
+                await activeReader.NativeStopSpeechAsync();
+
+            previewToken.ThrowIfCancellationRequested();
+            var provider = Text(args, "provider", TtsSettings.DefaultProvider);
+            var selectFish = string.Equals(provider, FishAudioTtsEngine.ProviderId, StringComparison.Ordinal);
+            var voice = Text(args, "voice", TtsOptions.DefaultVoice);
+            var culture = Text(args, "culture", "");
+            var apiKey = Text(args, "apiKey", "");
+            var rawSpeed = ReadDouble(args, "speed", 1.0);
+            var speed = double.IsFinite(rawSpeed) ? Math.Clamp(rawSpeed, 0.5, 2.0) : 1.0;
+
+            var options = TtsOptions.Normalize(new TtsOptions
+            {
+                Provider = selectFish ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider,
+                Voice = voice,
+                AudioFormat = selectFish ? "mp3" : "wav",
+                RatePercent = (int)Math.Round((speed - 1.0) * 100.0)
+            });
+            var sample = TtsService.GetPreviewText(voice, culture);
+            using var player = new IOSTtsAudioPlayer();
+            if (!selectFish)
+            {
+                await player.SpeakAsync(sample, options, previewToken);
+                return;
+            }
+
+            var key = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : IOSFishAudioSettings.ReadKey();
+            using var engine = new FishAudioTtsEngine(() => key);
+            var generated = await engine.SynthesizeAsync(sample, options, previewToken);
+            tempAudioPath = generated.AudioPath;
+            if (!generated.IsSuccess || string.IsNullOrWhiteSpace(generated.AudioPath))
+                throw new InvalidOperationException(generated.ErrorMessage ?? UiText.Get("声音试听失败。"));
+            await player.PlayAsync(generated.AudioPath, previewToken);
+        }
+        catch (OperationCanceledException) when (previewToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(tempAudioPath))
+            {
+                try { File.Delete(tempAudioPath); }
+                catch { }
+            }
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _speechPreviewCts, null, cts), cts))
+                cts.Dispose();
+        }
     }
 
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)

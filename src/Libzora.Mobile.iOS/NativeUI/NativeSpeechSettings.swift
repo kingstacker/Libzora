@@ -31,8 +31,17 @@ struct NativeSpeechSettings: View {
     @State private var autoAdvance = true
     @State private var ready = false
     @State private var busy = false
+    @State private var previewing = false
 
     private var isFish: Bool { provider == "fish-audio" }
+    private var selectedVoiceCulture: String {
+        if isFish { return "zh-CN" }
+        if systemVoice == "zh-CN-XiaoxiaoNeural" { return detectedLanguage == "en" ? "en-US" : "zh-CN" }
+        return voices.first(where: { $0.id == systemVoice })?.culture ?? (detectedLanguage == "en" ? "en-US" : "zh-CN")
+    }
+    private var previewDisabled: Bool {
+        !ready || busy || previewing || (isFish && !hasApiKey && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 
     var body: some View {
         NativeForm {
@@ -103,11 +112,24 @@ struct NativeSpeechSettings: View {
             Section(L("语速")) {
                 Text("\(speed, specifier: "%.1f")×")
                 Slider(value: $speed, in: 0.5...2, step: 0.1).accessibilityLabel(L("朗读语速"))
+                Button(action: previewVoice) {
+                    HStack {
+                        Text(previewing ? L("正在试听…") : L("试听声音")).foregroundStyle(NativeTheme.ink)
+                        Spacer()
+                        if previewing {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "speaker.wave.2").foregroundStyle(NativeTheme.ink)
+                        }
+                    }
+                }
+                .disabled(previewDisabled)
+                .accessibilityIdentifier("speech.preview")
             }
             Section {
                 Toggle(L("自动翻到下一章或下一页"), isOn: $autoAdvance).tint(NativeTheme.systemSwitchTint)
             } footer: {
-                Text(L("切换引擎后请重新开始朗读；语音和语速从下一句起生效，支持锁屏和后台听书。"))
+                Text(L("切换引擎后请重新开始朗读；语音和语速修改立即生效，支持锁屏和后台听书。"))
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
             }
         }
@@ -147,7 +169,12 @@ struct NativeSpeechSettings: View {
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
         }
-        .onDisappear { apiKey = "" }
+        .onDisappear {
+            apiKey = ""
+            if previewing {
+                Task { try? await store.command("settings.speech.preview.stop") }
+            }
+        }
         .alert(L("删除自定义音色"), isPresented: Binding(
             get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), presenting: deleteTarget) { item in
             Button(L("取消"), role: .cancel) { deleteTarget = nil }
@@ -191,6 +218,22 @@ struct NativeSpeechSettings: View {
                 .disabled(customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           || customId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
                 .accessibilityIdentifier("speech.fish.custom.add")
+        }
+    }
+
+    private func previewVoice() {
+        previewing = true
+        let voice = isFish ? fishVoice : systemVoice
+        let culture = selectedVoiceCulture
+        store.perform {
+            defer { previewing = false }
+            try await store.command("settings.speech.preview", [
+                "provider": provider,
+                "voice": voice,
+                "culture": culture,
+                "apiKey": apiKey,
+                "speed": speed
+            ])
         }
     }
 

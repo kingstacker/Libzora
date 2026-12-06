@@ -3841,4 +3841,6 @@
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">Networking is disabled, so online speech setup cannot run.</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">Could not resume TTS audio playback. Check your audio output device.</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 구성 요소를 불러올 수 없어 Kindle에 연결할 수 없습니다. 앱을 다시 설치해 주세요.</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">MTP 장치를 열 수 없습니다. Kindle의 잠금을 해제하고 다른 USB 전송 앱을 닫은 후 다시 시도해 주세요. 필요하면 USB 케이블을 다시 연결해 주세요.</x:String>
 </ResourceDictionary>

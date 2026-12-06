@@ -3841,4 +3841,6 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">Networking is disabled, so online speech setup cannot run.</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">Could not resume TTS audio playback. Check your audio output device.</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Die MTP-Komponente konnte nicht geladen werden. Kindle kann daher keine Verbindung herstellen. Installieren Sie die App erneut.</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu.</x:String>
 </ResourceDictionary>

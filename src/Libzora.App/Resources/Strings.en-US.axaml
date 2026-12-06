@@ -3846,4 +3846,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">Networking is disabled, so online speech setup cannot run.</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">Could not resume TTS audio playback. Check your audio output device.</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">The MTP component could not load, so Kindle cannot connect. Reinstall the app.</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Could not open the MTP device. Unlock Kindle, close other USB transfer apps and retry; reconnect the USB cable if needed.</x:String>
 </ResourceDictionary>

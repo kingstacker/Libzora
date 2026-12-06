@@ -21,6 +21,12 @@ fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script_file="$script_dir/$(basename "${BASH_SOURCE[0]}")"
+patch_file="$script_dir/macos/libmtp-session-cleanup.patch"
+[[ -f "$patch_file" ]] || patch_file="$script_dir/libmtp-session-cleanup.patch"
+if [[ ! -f "$patch_file" ]]; then
+  echo "Missing libmtp session cleanup patch." >&2
+  exit 2
+fi
 readme_file="$script_dir/../docs/macos-mtp-corresponding-source.md"
 [[ -f "$readme_file" ]] || readme_file="$script_dir/README.md"
 if [[ ! -f "$readme_file" ]]; then
@@ -96,8 +102,9 @@ compiler_version="$(clang --version | head -n 1)"
 sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
 script_hash="$(checksum "$script_file")"
 readme_hash="$(checksum "$readme_file")"
+patch_hash="$(checksum "$patch_file")"
 build_stamp="$(printf '%s\n' "$arch" "$host_arch" "$libusb_sha256" "$libmtp_sha256" \
-  "$script_hash" "$readme_hash" "$MACOSX_DEPLOYMENT_TARGET" "$compiler_version" "$sdk_version" \
+  "$script_hash" "$readme_hash" "$patch_hash" "$MACOSX_DEPLOYMENT_TARGET" "$compiler_version" "$sdk_version" \
   | shasum -a 256 | awk '{print $1}')"
 
 dylib_arch() { lipo -archs "$1" 2>/dev/null | grep -qw "$arch"; }
@@ -105,12 +112,13 @@ cache_valid() {
   [[ -f "$deps_root/build-stamp.txt" && "$(cat "$deps_root/build-stamp.txt")" == "$build_stamp" ]] || return 1
   local file
   for file in "libusb-$libusb_version.tar.bz2" "libmtp-$libmtp_version.tar.gz" \
-    libusb-COPYING libmtp-COPYING build-macos-mtp-deps.sh README.md \
+    libusb-COPYING libmtp-COPYING build-macos-mtp-deps.sh README.md libmtp-session-cleanup.patch \
     "BUILD-METADATA-$arch.txt" SHA256SUMS.txt; do
     [[ -f "$source_pack/$file" ]] || return 1
   done
   (cd "$source_pack" && shasum -a 256 -c SHA256SUMS.txt >/dev/null 2>&1) || return 1
   [[ "$(checksum "$source_pack/build-macos-mtp-deps.sh")" == "$script_hash" ]] || return 1
+  [[ "$(checksum "$source_pack/libmtp-session-cleanup.patch")" == "$patch_hash" ]] || return 1
   for file in libusb-1.0.0.dylib libmtp.9.dylib; do
     [[ -f "$libdir/$file" ]] && dylib_arch "$libdir/$file" || return 1
     local expected
@@ -130,6 +138,7 @@ trap 'rm -rf "$work_root"' EXIT
 # exact script/instructions before removing that prefix for a rebuild.
 cp "$script_file" "$work_root/build-macos-mtp-deps.sh"
 cp "$readme_file" "$work_root/README.md"
+cp "$patch_file" "$work_root/libmtp-session-cleanup.patch"
 rm -rf "$prefix"
 
 configure_args=(--prefix="$prefix" --disable-static --enable-shared)
@@ -142,28 +151,36 @@ if [[ "$arch" != "$host_arch" ]]; then
   configure_args+=(--host="$target_triple" --build="$host_arch-apple-darwin")
 fi
 
+# Separate fresh extraction and build directories. Build tools never run with
+# an archive's extracted directory as their working directory.
+mkdir "$work_root/usb-source" "$work_root/mtp-source" "$work_root/usb-build" "$work_root/mtp-build"
 echo "Building libusb $libusb_version for $arch"
-tar -C "$work_root" -xjf "$archive_cache/libusb-$libusb_version.tar.bz2"
+tar -C "$work_root/usb-source" -xjf "$archive_cache/libusb-$libusb_version.tar.bz2"
 (
-  cd "$work_root/libusb-$libusb_version"
-  ./configure "${configure_args[@]}"
+  cd "$work_root/usb-build"
+  "$work_root/usb-source/libusb-$libusb_version/configure" "${configure_args[@]}"
   make -j"$(sysctl -n hw.ncpu)"
   make install
 )
 
 echo "Building libmtp $libmtp_version for $arch"
-tar -C "$work_root" -xzf "$archive_cache/libmtp-$libmtp_version.tar.gz"
+tar -C "$work_root/mtp-source" -xzf "$archive_cache/libmtp-$libmtp_version.tar.gz"
+patch --batch --fuzz=0 -d "$work_root/mtp-source/libmtp-$libmtp_version" -p1 < "$work_root/libmtp-session-cleanup.patch"
+# The release archive includes a generated Linux endian header. Quoted
+# includes prefer it over the macOS header generated in the build directory.
+# Remove only that generated output so configure's host header is used.
+rm "$work_root/mtp-source/libmtp-$libmtp_version/src/gphoto2-endian.h"
 (
-  cd "$work_root/libmtp-$libmtp_version"
+  cd "$work_root/mtp-build"
   LIBUSB_CFLAGS="-I$prefix/include/libusb-1.0" \
-  LIBUSB_LIBS="-L$libdir -lusb-1.0" ./configure "${configure_args[@]}"
+  LIBUSB_LIBS="-L$libdir -lusb-1.0" "$work_root/mtp-source/libmtp-$libmtp_version/configure" "${configure_args[@]}"
   make -j"$(sysctl -n hw.ncpu)"
   make install
 )
 
 mkdir -p "$prefix/share/licenses" "$source_pack"
-cp "$work_root/libusb-$libusb_version/COPYING" "$prefix/share/licenses/libusb-COPYING"
-cp "$work_root/libmtp-$libmtp_version/COPYING" "$prefix/share/licenses/libmtp-COPYING"
+cp "$work_root/usb-source/libusb-$libusb_version/COPYING" "$prefix/share/licenses/libusb-COPYING"
+cp "$work_root/mtp-source/libmtp-$libmtp_version/COPYING" "$prefix/share/licenses/libmtp-COPYING"
 
 echo "Fixing install names for app bundle loading"
 install_name_tool -id "@loader_path/libusb-1.0.0.dylib" "$libdir/libusb-1.0.0.dylib"
@@ -175,6 +192,7 @@ cp "$archive_cache/libusb-$libusb_version.tar.bz2" "$archive_cache/libmtp-$libmt
 cp "$prefix/share/licenses/libusb-COPYING" "$prefix/share/licenses/libmtp-COPYING" "$source_pack/"
 cp "$work_root/build-macos-mtp-deps.sh" "$source_pack/build-macos-mtp-deps.sh"
 cp "$work_root/README.md" "$source_pack/README.md"
+cp "$work_root/libmtp-session-cleanup.patch" "$source_pack/libmtp-session-cleanup.patch"
 cat > "$source_pack/BUILD-METADATA-$arch.txt" <<EOF
 architecture=$arch
 build_architecture=$host_arch
@@ -195,13 +213,15 @@ configure.target=$target_triple
 configure.build=$host_arch-apple-darwin
 libmtp.LIBUSB_CFLAGS=-I<OUTPUT_DIR>/prefix/include/libusb-1.0
 libmtp.LIBUSB_LIBS=-L<OUTPUT_DIR>/prefix/lib -lusb-1.0
-source_patches=none
+source_patches=libmtp-session-cleanup.patch
+libmtp-session-cleanup.patch.sha256=$patch_hash
 binary_changes=install_name_tool IDs and libmtp dependency use @loader_path
 EOF
 (
   cd "$source_pack"
   shasum -a 256 "libusb-$libusb_version.tar.bz2" "libmtp-$libmtp_version.tar.gz" \
-    libusb-COPYING libmtp-COPYING build-macos-mtp-deps.sh README.md "BUILD-METADATA-$arch.txt" > SHA256SUMS.txt
+    libusb-COPYING libmtp-COPYING build-macos-mtp-deps.sh README.md libmtp-session-cleanup.patch \
+    "BUILD-METADATA-$arch.txt" > SHA256SUMS.txt
   shasum -a 256 -c SHA256SUMS.txt
 )
 printf '%s\n' "$build_stamp" > "$deps_root/build-stamp.txt"

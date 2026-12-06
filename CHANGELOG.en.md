@@ -5,6 +5,18 @@ version section as the release notes, and the website uses this file alongside
 the Chinese changelog when the language is English.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+The Unreleased section accumulates user-visible changes since the last stable release
+for development builds; move its entries into the stable version and clear it on release.
+
+## Unreleased
+
+### Added
+
+- Development update notices now show changes since the last stable release.
+
+### Fixed
+
+- Fixed Kindle connections failing on some Macs because the MTP component could not load.
 
 ## 1.1.8 (2026-12-06)
 

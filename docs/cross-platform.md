@@ -171,7 +171,15 @@ release (or a manually supplied base version). Its `platform` input defaults to
 `develop` or a `dev/` branch publishes a GitHub pre-release tagged with the
 development version. Selecting `windows`, `linux` or `macos` builds only that
 platform and keeps its artifacts for seven days without publishing an incomplete
-Release. The stable `Release` workflow still builds and verifies every platform
+Release. Development notes include the `未发布` / `Unreleased` sections and
+any versioned changelog sections after the latest published stable release, from
+`CHANGELOG.md` and `CHANGELOG.en.md` at the built commit. The stable release tag
+is resolved once before building and reused when publishing. Keep both languages
+in sync; when preparing a stable release, move unreleased entries to its versioned
+sections and clear them. Those versioned entries remain in development notes until
+the stable version is actually published. If there are no entries in either language,
+a localized no-notes message is published; missing, mismatched or one-sided sections
+stop publication. The stable `Release` workflow still builds and verifies every platform
 before publishing. It pins all builds and release notes to one immutable source
 commit, and creates the stable tag only after all builds, smoke tests and artifact
 preparation succeed. A failed build can retry the same unconsumed version with a

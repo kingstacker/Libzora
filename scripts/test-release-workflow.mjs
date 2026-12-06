@@ -186,6 +186,22 @@ test('all platforms and changelog use the prepared SHA and tag creation stays be
   assert(publishJob.indexOf('Create or verify release tag') < publishJob.indexOf('Create or update GitHub Release'));
 });
 
+test('development release uses bilingual notes from the built revision for both update sources', () => {
+  const prepareJob = developmentWorkflow.slice(developmentWorkflow.indexOf('\n  prepare:'), developmentWorkflow.indexOf('\n  windows:'));
+  assert(prepareJob.indexOf('Validate development release notes') > 0);
+  assert(prepareJob.indexOf('Validate development release notes') > prepareJob.indexOf('Resolve version'));
+  assert.match(prepareJob, /core\.setOutput\('stable_tag', stable\.tag_name\)/);
+  const publishJob = developmentWorkflow.slice(developmentWorkflow.indexOf('\n  publish:'));
+  assert.match(publishJob, /ref: \$\{\{ github\.sha \}\}/);
+  assert(publishJob.indexOf('Check out sources for changelog') < publishJob.indexOf('actions/download-artifact@'));
+  assert.match(publishJob, /LATEST_STABLE_TAG: \$\{\{ needs\.prepare\.outputs\.stable_tag \}\}/);
+  assert.match(publishJob, /python3 scripts\/generate-development-notes\.py --stable-tag "\$LATEST_STABLE_TAG" --output-dir "\$RUNNER_TEMP"/);
+  assert.match(publishJob, /--rawfile body "\$RUNNER_TEMP\/libzora-development-release-notes\.zh\.md"/);
+  assert.match(publishJob, /--rawfile body_en "\$RUNNER_TEMP\/libzora-development-release-notes\.en\.md"/);
+  assert.match(publishJob, /--notes-file "\$RUNNER_TEMP\/libzora-development-release-notes\.md"/);
+  assert.match(publishJob, /--target "\$GITHUB_SHA"/);
+});
+
 for (const [name, source] of [['Release', workflow], ['Development Build', developmentWorkflow]]) {
   test(`${name} update-manifest includes macOS DMG packages`, () => {
     const manifestStep = source.match(/- name: Create update manifest[\s\S]*?(?=\n      - name: )/)?.[0];

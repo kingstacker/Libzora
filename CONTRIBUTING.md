@@ -101,6 +101,14 @@ User-facing strings live in the resource files used by
 `src/Libzora.App`. If you add a string, add it for every supported language
 rather than hard-coding text in a view.
 
+## Changelog
+
+Record user-visible changes in both `CHANGELOG.md` (`未发布`) and
+`CHANGELOG.en.md` (`Unreleased`). Development releases display cumulative notes
+since the latest published stable release, including any prepared versioned
+sections. When preparing a stable release, move the entries to the matching
+version sections in both files and clear the unreleased sections.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the

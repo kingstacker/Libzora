@@ -126,6 +126,7 @@ public partial class MainWindow
         IsEnabled = false;
         try
         {
+            await _ttsCacheManager.ClearAllAsync(_lifetimeCancellation.Token);
             var result = await Task.Run(() =>
             {
                 var service = new StorageUsageService(_paths, _ttsCacheManager.CacheRoot);

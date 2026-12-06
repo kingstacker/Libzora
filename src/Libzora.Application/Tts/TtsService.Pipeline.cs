@@ -70,13 +70,12 @@ public sealed partial class TtsService : IDisposable
             }
 
             var nextSegments = BuildSegments(
-                nextDocument.Text,
+                nextDocument,
                 settings,
                 preserveLongSentences: LiveSpeechPlayer is not null,
                 startOffset: nextDocument.StartOffset);
-            var options = BuildOptions(settings);
             cancellationToken.ThrowIfCancellationRequested();
-            var prefetchLimit = settings.PrefetchCount;
+            var prefetchLimit = AudioBufferDepth(settings.PrefetchCount);
             _queue?.Prefetch(
                 nextSegments
                     .Take(prefetchLimit)
@@ -84,7 +83,7 @@ public sealed partial class TtsService : IDisposable
                         nextDocument.BookKey ?? nextDocument.Key,
                         nextDocument.ChapterKey ?? nextDocument.Key,
                         segment,
-                        options)),
+                        BuildOptions(settings, ResolveSegmentLanguage(nextDocument, segment, settings)))),
                 cancellationToken);
         }
         catch (OperationCanceledException)

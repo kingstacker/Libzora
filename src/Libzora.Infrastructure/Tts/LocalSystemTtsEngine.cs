@@ -8,13 +8,17 @@ using Libzora.Core;
 namespace Libzora.Infrastructure;
 
 /// <summary>Offline synthesis using installed macOS voices or Windows SAPI. Never falls back to a network service.</summary>
-public sealed class LocalSystemTtsEngine : ITtsEngine
+public sealed class LocalSystemTtsEngine : ITtsEngine, ITtsEngineCapabilities, ISsmlTtsEngine
 {
     public const string ProviderId = "local-system-tts";
     private readonly SemaphoreSlim _voicesGate = new(1, 1);
     private IReadOnlyList<TtsVoiceInfo>? _cachedVoices;
     private bool _disposed;
     public string Id => ProviderId;
+    public bool SupportsSsml => OperatingSystem.IsWindows();
+    public int MaxCharactersPerRequest => 800;
+    public bool IsNetworkEngine => false;
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
     public bool IsAvailable => !_disposed && (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
 
     // Static script only: book text, paths and voice identifiers arrive as JSON on stdin.
@@ -42,8 +46,9 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
                 $stream = New-Object -ComObject SAPI.SpFileStream
                 $stream.Open($request.Path, 3, $false)
                 $speaker.AudioOutputStream = $stream
-                # SVSFIsNotXML: document content must never be interpreted as SAPI markup.
-                $null = $speaker.Speak($request.Text, 16)
+                # SVSFParseSsml (256) when explicit SSML is supplied; SVSFIsNotXML (16) otherwise.
+                $flags = if ($request.IsSsml) { 256 } else { 16 }
+                $null = $speaker.Speak($request.Text, $flags)
                 $stream.Close()
             }
         } finally {
@@ -110,14 +115,39 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
             .Select(match => new TtsVoiceInfo(match.Groups[1].Value.Trim(), match.Groups[1].Value.Trim(),
                 match.Groups[2].Value.Replace('_', '-'))).ToArray();
 
-    internal static TtsVoiceInfo? SelectVoice(IReadOnlyList<TtsVoiceInfo> voices, string preferred)
-        => voices.FirstOrDefault(voice => voice.Id.Equals(preferred, StringComparison.OrdinalIgnoreCase))
-            ?? voices.FirstOrDefault(voice => voice.Culture?.Equals(
+    internal static TtsVoiceInfo? SelectVoice(IReadOnlyList<TtsVoiceInfo> voices, string preferred, string? language = null)
+    {
+        var exact = voices.FirstOrDefault(voice => voice.Id.Equals(preferred, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+
+        var preferredLang = TtsLanguageDetector.ExtractVoiceLanguage(null, preferred);
+        var effectiveLang = preferredLang.Length > 0
+            ? preferredLang
+            : TtsLanguageDetector.NormalizeTag(language);
+        if (effectiveLang.Length > 0)
+        {
+            var primary = TtsLanguageDetector.GetPrimarySubtag(effectiveLang);
+            var cultureMatch = voices.FirstOrDefault(voice =>
+                    string.Equals(voice.Culture, effectiveLang, StringComparison.OrdinalIgnoreCase))
+                ?? voices.FirstOrDefault(voice =>
+                    !string.IsNullOrWhiteSpace(voice.Culture)
+                    && TtsLanguageDetector.GetPrimarySubtag(voice.Culture).Equals(primary, StringComparison.OrdinalIgnoreCase));
+            if (cultureMatch is not null) return cultureMatch;
+        }
+
+        return voices.FirstOrDefault(voice => voice.Culture?.Equals(
                 preferred.StartsWith("en-", StringComparison.OrdinalIgnoreCase) ? "en-US" : "zh-CN",
                 StringComparison.OrdinalIgnoreCase) == true)
             ?? voices.FirstOrDefault();
+    }
 
-    public async Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+    public Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+        => SynthesizeInternalAsync(text, options, isSsml: false, cancellationToken);
+
+    public Task<TtsResult> SynthesizeSsmlAsync(string ssml, TtsOptions options, CancellationToken cancellationToken = default)
+        => SynthesizeInternalAsync(ssml, options, isSsml: OperatingSystem.IsWindows(), cancellationToken);
+
+    private async Task<TtsResult> SynthesizeInternalAsync(string text, TtsOptions options, bool isSsml, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
@@ -126,14 +156,14 @@ public sealed class LocalSystemTtsEngine : ITtsEngine
         try
         {
             var voices = await GetVoicesCoreAsync(allowCache: true, cancellationToken).ConfigureAwait(false);
-            var voice = SelectVoice(voices, options.Voice);
+            var voice = SelectVoice(voices, options.Voice, options.Language);
             if (voice is null) return TtsResult.Failure("未找到本地语音，请先在系统设置中安装语音。");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             if (OperatingSystem.IsWindows())
             {
                 await RunWindowsAsync(new
                 {
-                    List = false, Text = text, Voice = voice.Id, Path = path,
+                    List = false, Text = text, IsSsml = isSsml, Voice = voice.Id, Path = path,
                     Rate = Math.Clamp((int)Math.Round(10 * Math.Log2(1 + Math.Clamp(options.RatePercent, -50, 100) / 100.0)), -10, 10),
                     Volume = Math.Clamp(options.VolumePercent + 100, 0, 100)
                 }, cancellationToken).ConfigureAwait(false);

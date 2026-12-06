@@ -11,7 +11,7 @@ namespace Libzora.Infrastructure;
 /// macOS. The engine only creates temporary MP3 files; caching and playback
 /// belong to the layers above it.
 /// </summary>
-public sealed class EdgeTtsEngine : ITtsEngine
+public sealed class EdgeTtsEngine : ITtsEngine, ITtsEngineCapabilities
 {
     public const string DefaultExecutableName = "edge-tts";
     public const string MinimumVersion = "7.3.1";
@@ -63,6 +63,10 @@ public sealed class EdgeTtsEngine : ITtsEngine
     }
 
     public string Id => TtsSettings.DefaultProvider;
+    public bool SupportsSsml => false;
+    public int MaxCharactersPerRequest => 1000;
+    public bool IsNetworkEngine => true;
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
 
     public bool IsAvailable
     {
@@ -238,7 +242,7 @@ public sealed class EdgeTtsEngine : ITtsEngine
             if (result.TimedOut)
             {
                 DeleteTemporaryFile(outputPath);
-                return TtsResult.Failure(
+                return TtsResult.TransientFailure(
                     $"edge-tts 生成语音超时（{_processTimeout.TotalSeconds:0} 秒）。");
             }
 

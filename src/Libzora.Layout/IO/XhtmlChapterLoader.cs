@@ -139,15 +139,29 @@ public sealed partial class XhtmlChapterLoader
         ApplyPlainFigureAndTableReferences();
         cancellationToken.ThrowIfCancellationRequested();
 
+        var documentLanguage = ReadElementLanguage(body) ?? ReadElementLanguage(document.Root);
         return new ChapterContent
         {
             ChapterPath = _chapterPath,
             BodyText = _body.ToString(),
             Blocks = _blocks,
+            Language = documentLanguage,
             RubyAnnotationRanges = _rubyAnnotationRanges.ToArray(),
             FragmentIds = _fragmentIds,
             FragmentTextOffsets = _fragmentTextOffsets,
         };
+    }
+
+    private static string? ReadElementLanguage(XElement? element)
+    {
+        if (element is null) return null;
+        var xmlLang = element.Attribute(XNamespace.Xml + "lang")?.Value;
+        var normalizedXml = Core.TtsLanguageDetector.NormalizeTag(xmlLang);
+        if (normalizedXml.Length > 0) return normalizedXml;
+
+        var lang = element.Attribute("lang")?.Value;
+        var normalizedLang = Core.TtsLanguageDetector.NormalizeTag(lang);
+        return normalizedLang.Length > 0 ? normalizedLang : null;
     }
 
     private static XDocument? LoadDocument(string path)

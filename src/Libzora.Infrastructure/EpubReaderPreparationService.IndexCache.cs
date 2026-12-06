@@ -22,7 +22,8 @@ public sealed partial class EpubReaderPreparationService
         List<string>? ChapterTitles,
         Dictionary<string, string>? ChapterAliases,
         List<string>? OriginalChapters,
-        List<string>? AuxiliaryChapters);
+        List<string>? AuxiliaryChapters,
+        string? Language = null);
 
     private sealed record ReaderIndexNavigationItem(
         string Title,
@@ -140,7 +141,8 @@ public sealed partial class EpubReaderPreparationService
             {
                 ChapterAliases = aliases,
                 OriginalChapters = originalChapters,
-                AuxiliaryChapters = auxiliaryChapters ?? []
+                AuxiliaryChapters = auxiliaryChapters ?? [],
+                Language = cache.Language
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -192,7 +194,8 @@ public sealed partial class EpubReaderPreparationService
             document.OriginalChapters?.Select(path =>
                 Path.GetRelativePath(cacheRoot, path).Replace('\\', '/')).ToList(),
             document.AuxiliaryChapters.Select(path =>
-                Path.GetRelativePath(cacheRoot, path).Replace('\\', '/')).ToList());
+                Path.GetRelativePath(cacheRoot, path).Replace('\\', '/')).ToList(),
+            document.Language);
         var indexPath = Path.Combine(cacheRoot, ReaderIndexFileName);
         var temporaryPath = Path.Combine(
             cacheRoot,

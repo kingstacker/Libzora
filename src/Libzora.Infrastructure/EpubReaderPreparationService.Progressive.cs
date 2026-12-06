@@ -330,7 +330,11 @@ public sealed partial class EpubReaderPreparationService
                 chapterIndexByPath,
                 initialCancellationToken).ConfigureAwait(false);
             var initialTitles = BuildInitialChapterTitles(chapters, initialNavigation);
-            var initialDocument = new EpubReaderDocument(cacheRoot, chapters, initialNavigation, initialTitles);
+            var epubLanguage = ReadEpubLanguage(package);
+            var initialDocument = new EpubReaderDocument(cacheRoot, chapters, initialNavigation, initialTitles)
+            {
+                Language = epubLanguage
+            };
 
             var remainingIndex = 0;
             var archivedDisposed = 0;
@@ -509,7 +513,8 @@ public sealed partial class EpubReaderPreparationService
                 document = document with
                 {
                     AuxiliaryChapters = await DetectAuxiliaryChaptersAsync(
-                        document.Chapters, document.Navigation, ct).ConfigureAwait(false)
+                        document.Chapters, document.Navigation, ct).ConfigureAwait(false),
+                    Language = epubLanguage
                 };
                 await WriteReaderIndexAsync(cacheRoot, document, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(

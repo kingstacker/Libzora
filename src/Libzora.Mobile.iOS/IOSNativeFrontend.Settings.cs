@@ -137,7 +137,7 @@ internal sealed partial class IOSNativeFrontend
                 var syncProfile = await modules.Sync.Service.LoadSettingsAsync(token);
                 var aiProfile = await modules.Ai.Settings.LoadAsync(token);
                 var emailProfile = await modules.Integrations.KindleEmailSettings.LoadAsync(token);
-                var profileStorage = await Task.Run(() => ComputeStorageBreakdown(modules.Paths), token);
+                var profileStorage = await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
                 return Data(("version", ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly)),
                     ("sync", syncProfile.Settings is { Enabled: true, IsConfigured: true } ? UiText.Get("{0} · 已开启", syncProfile.Settings.ProviderName) : UiText.Get("未开启")),
                     ("ai", aiProfile.IsConfigured ? aiProfile.ProviderDisplayName : UiText.Get("未设置")),
@@ -145,16 +145,17 @@ internal sealed partial class IOSNativeFrontend
                     ("storage", profileStorage.TotalText),
                     ("account", await modules.Accounts.Service.GetStatusAsync(cancellationToken: token)));
             case "settings.storage.get":
-                return await Task.Run(() => ComputeStorageBreakdown(modules.Paths), token);
+                return await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
             case "settings.storage.clearCache":
                 await PauseReaderCacheMaintenanceAsync(discardPending: true);
                 try
                 {
+                    await modules.Reader.TtsCache.ClearAllAsync(token);
                     return await Task.Run(() =>
                     {
                         ClearDirectoryContents(modules.Paths.ReaderCache);
                         ClearDirectoryContents(modules.Paths.Logs);
-                        return ComputeStorageBreakdown(modules.Paths);
+                        return ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot);
                     }, token);
                 }
                 finally { await ResumeReaderCacheMaintenanceAsync(); }
@@ -529,7 +530,7 @@ internal sealed partial class IOSNativeFrontend
         return imported;
     }
 
-    private static NativeStorageBreakdown ComputeStorageBreakdown(AppPaths paths)
+    private static NativeStorageBreakdown ComputeStorageBreakdown(AppPaths paths, string? ttsCacheRoot = null)
     {
         var books = MeasureDirectory(paths.Library);
         var dictionaries = MeasureDirectory(paths.Dictionaries);
@@ -539,16 +540,17 @@ internal sealed partial class IOSNativeFrontend
         var logs = MeasureDirectory(paths.Logs);
         var covers = MeasureDirectory(paths.Covers);
         var materialCovers = MeasureDirectory(Path.Combine(paths.Data, "reading-material-covers"));
-        var cacheBytes = readerCache.Bytes + logs.Bytes + covers.Bytes + materialCovers.Bytes;
-        var cacheFiles = readerCache.Files + logs.Files + covers.Files + materialCovers.Files;
-        var clearableCacheBytes = readerCache.Bytes + logs.Bytes;
+        var ttsCache = MeasureTtsAudioCache(ttsCacheRoot);
+        var cacheBytes = readerCache.Bytes + logs.Bytes + covers.Bytes + materialCovers.Bytes + ttsCache.AllBytes;
+        var cacheFiles = readerCache.Files + logs.Files + covers.Files + materialCovers.Files + ttsCache.AllFiles;
+        var clearableCacheBytes = readerCache.Bytes + logs.Bytes + ttsCache.ClearableBytes;
 
         var backups = MeasureDirectory(paths.Backups);
         var trash = MeasureDirectory(paths.Trash);
         var backupsTrashBytes = backups.Bytes + trash.Bytes;
         var backupsTrashFiles = backups.Files + trash.Files;
 
-        var excludedRoots = new[]
+        var excludedList = new List<string>
         {
             paths.Library,
             paths.Dictionaries,
@@ -559,9 +561,12 @@ internal sealed partial class IOSNativeFrontend
             Path.Combine(paths.Data, "reading-material-covers"),
             paths.Backups,
             paths.Trash,
-        }
-        .Select(NormalizePrefix)
-        .ToArray();
+        };
+        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
+            excludedList.Add(Path.GetFullPath(ttsCacheRoot));
+        var excludedRoots = excludedList
+            .Select(NormalizePrefix)
+            .ToArray();
 
         var other = MeasureOtherFiles(paths.Root, excludedRoots);
 
@@ -641,6 +646,32 @@ internal sealed partial class IOSNativeFrontend
         }
         catch { }
         return (bytes, files);
+    }
+
+    private static (long AllBytes, int AllFiles, long ClearableBytes) MeasureTtsAudioCache(string? ttsCacheRoot)
+    {
+        if (string.IsNullOrWhiteSpace(ttsCacheRoot) || !Directory.Exists(ttsCacheRoot))
+            return (0, 0, 0);
+        long allBytes = 0;
+        var allFiles = 0;
+        long clearableBytes = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(ttsCacheRoot, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var len = new FileInfo(file).Length;
+                    allBytes += len;
+                    allFiles++;
+                    if (!StorageUsageService.IsTtsCacheMetadataFile(file))
+                        clearableBytes += len;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return (allBytes, allFiles, clearableBytes);
     }
 
     private static void ClearDirectoryContents(string path)

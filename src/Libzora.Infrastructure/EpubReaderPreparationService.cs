@@ -36,6 +36,7 @@ public sealed record EpubReaderDocument(
     /// count as a page, a chapter position, or a page turn destination.
     /// </summary>
     public IReadOnlyList<string> AuxiliaryChapters { get; init; } = [];
+    public string? Language { get; init; }
 }
 
 /// <summary>
@@ -48,7 +49,7 @@ public sealed partial class EpubReaderPreparationService
     private const int MaximumEpubEntries = 100_000;
     private const string ExtractionReadyFileName = ".libzora-extracted";
     private const string ReaderIndexFileName = ".libzora-reader-index.json";
-    private const string ReaderIndexFormatVersion = "5";
+    private const string ReaderIndexFormatVersion = "6";
     private const int PhysicalTocFullScanChapterLimit = 256;
     // Bump whenever sanitization changes. Existing reader caches otherwise
     // keep stale sanitized markup indefinitely.
@@ -230,10 +231,25 @@ public sealed partial class EpubReaderPreparationService
         document = document with
         {
             AuxiliaryChapters = await DetectAuxiliaryChaptersAsync(
-                document.Chapters, document.Navigation, cancellationToken)
+                document.Chapters, document.Navigation, cancellationToken),
+            Language = ReadEpubLanguage(package)
         };
         await WriteReaderIndexAsync(cacheRoot, document, cancellationToken);
         return document;
+    }
+
+    private static string? ReadEpubLanguage(XDocument package)
+    {
+        var metadata = package.Descendants().FirstOrDefault(element => element.Name.LocalName == "metadata");
+        if (metadata is null) return null;
+        foreach (var element in metadata.Elements())
+        {
+            if (!element.Name.LocalName.Equals("language", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var normalized = Libzora.Core.TtsLanguageDetector.NormalizeTag(element.Value);
+            if (normalized.Length > 0) return normalized;
+        }
+        return null;
     }
 
     private sealed record PhysicalTocPage(

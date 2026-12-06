@@ -9,7 +9,7 @@ namespace Libzora.Tts.Sherpa;
 /// One downloaded sherpa-onnx TTS package. Construction is cheap; the
 /// native model is loaded lazily on the first synthesis request and reused.
 /// </summary>
-public sealed class SherpaOnnxTtsEngine : ITtsEngine
+public sealed class SherpaOnnxTtsEngine : ITtsEngine, ITtsEngineCapabilities
 {
     private readonly TtsModelPackage _package;
     private readonly string _modelDirectory;
@@ -26,6 +26,10 @@ public sealed class SherpaOnnxTtsEngine : ITtsEngine
     }
 
     public string Id => _package.EngineId;
+    public bool SupportsSsml => false;
+    public int MaxCharactersPerRequest => 600;
+    public bool IsNetworkEngine => false;
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
 
     public bool IsAvailable =>
         !_disposed

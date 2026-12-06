@@ -43,7 +43,9 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
     private LiveSlot? _queuedLive;
     private string? _desiredNextText;
     private TtsOptions? _desiredNextOptions;
+    private TimeSpan? _desiredNextTrailingPause;
     private AVSpeechUtterance? _pendingUtterance;
+    private bool _isPlayingSilence;
     private bool _pauseLiveOnStart;
     private bool _resumeAfterInterruption;
     private bool _interrupted;
@@ -97,7 +99,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
     {
         lock (_gate)
         {
-            if (_player is { Playing: true } player && !IsPaused)
+            if (_player is { Playing: true } player && !IsPaused && !_isPlayingSilence)
             {
                 position = TimeSpan.FromSeconds(player.CurrentTime);
                 return true;
@@ -111,7 +113,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
     {
         lock (_gate)
         {
-            if (_player is { Duration: > 0 } player)
+            if (_player is { Duration: > 0 } player && !_isPlayingSilence)
             {
                 duration = TimeSpan.FromSeconds(player.Duration);
                 return true;
@@ -156,6 +158,12 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
     }
 
     public void PrepareNext(string text, TtsOptions options)
+        => PrepareNextCore(text, options, trailingPause: null);
+
+    public void PrepareNext(string text, TtsOptions options, TimeSpan trailingPause)
+        => PrepareNextCore(text, options, trailingPause);
+
+    private void PrepareNextCore(string text, TtsOptions options, TimeSpan? trailingPause)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -163,6 +171,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             {
                 _desiredNextText = null;
                 _desiredNextOptions = null;
+                _desiredNextTrailingPause = null;
             }
             return;
         }
@@ -174,6 +183,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             if (_disposed) return;
             _desiredNextText = text;
             _desiredNextOptions = normalized;
+            _desiredNextTrailingPause = trailingPause;
             shouldEnqueueNow = _activeLive is not null
                 && _queuedLive is null
                 && !IsPaused
@@ -184,7 +194,13 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             _liveSpeech.BeginInvokeOnMainThread(EnqueueDesiredNextOnMainThread);
     }
 
-    public async Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+    public Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+        => SpeakCoreAsync(text, options, trailingPause: null, cancellationToken);
+
+    public Task SpeakAsync(string text, TtsOptions options, TimeSpan trailingPause, CancellationToken cancellationToken = default)
+        => SpeakCoreAsync(text, options, trailingPause, cancellationToken);
+
+    private async Task SpeakCoreAsync(string text, TtsOptions options, TimeSpan? trailingPause, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var normalized = TtsOptions.Normalize(options);
@@ -232,7 +248,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
         }
 
         StopInternal(clearDesiredNext: false, disposePreloaded: true);
-        var utterance = BuildUtterance(text, normalized);
+        var utterance = BuildUtterance(text, normalized, trailingPause);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var slot = new LiveSlot(utterance, text, normalized, finished);
         lock (_gate)
@@ -347,10 +363,12 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
 
         var nextText = _desiredNextText;
         var nextOptions = _desiredNextOptions;
+        var nextTrailingPause = _desiredNextTrailingPause;
         _desiredNextText = null;
         _desiredNextOptions = null;
+        _desiredNextTrailingPause = null;
 
-        var utterance = BuildUtterance(nextText, nextOptions);
+        var utterance = BuildUtterance(nextText, nextOptions, nextTrailingPause);
         var slot = new LiveSlot(
             utterance,
             nextText,
@@ -368,14 +386,16 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
         }
     }
 
-    private static AVSpeechUtterance BuildUtterance(string text, TtsOptions options) => new(text)
+    private static AVSpeechUtterance BuildUtterance(string text, TtsOptions options, TimeSpan? trailingPause = null) => new(text)
     {
-        Voice = IOSTtsEngine.SelectVoice(options.Voice, text),
+        Voice = IOSTtsEngine.SelectVoice(options.Voice, text, options.Language),
         Rate = IOSTtsEngine.MapRate(options.RatePercent),
         PitchMultiplier = Math.Clamp(1f + options.PitchHz / 100f, 0.5f, 2f),
         Volume = Math.Clamp((options.VolumePercent + 100) / 100f, 0f, 1f),
         PreUtteranceDelay = 0,
-        PostUtteranceDelay = IOSTtsEngine.SentencePostDelaySeconds(options.RatePercent),
+        PostUtteranceDelay = trailingPause is { } pause
+            ? Math.Max(0, pause.TotalSeconds)
+            : IOSTtsEngine.SentencePostDelaySeconds(options.RatePercent),
     };
 
     private static double EstimateCharsPerSecond(string text, int ratePercent)
@@ -428,6 +448,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             }
             _desiredNextText = null;
             _desiredNextOptions = null;
+            _desiredNextTrailingPause = null;
             slot.Finished.TrySetCanceled();
             queuedToDispose?.Finished.TrySetCanceled();
             IsPaused = false;
@@ -464,88 +485,8 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
         }
     }
 
-    public async Task PlayAsync(string audioPath, CancellationToken cancellationToken = default)
-    {
-        AVAudioPlayer? player = null;
-        lock (_gate)
-        {
-            if (string.Equals(_preloadedAudioPath, audioPath, StringComparison.Ordinal) && _preloadedPlayer is not null)
-            {
-                player = _preloadedPlayer;
-                _preloadedPlayer = null;
-                _preloadedAudioPath = null;
-            }
-        }
-
-        StopInternal(clearDesiredNext: true, disposePreloaded: false);
-        PrepareAudioSession();
-
-        if (player is null)
-        {
-            if (!File.Exists(audioPath))
-                throw new InvalidOperationException("朗读音频文件不存在。");
-
-            player = OpenAudioPlayer(audioPath);
-            if (player is null)
-            {
-#if DEBUG
-                IOSTtsBufferDiagnostics.Failure("decode");
-#endif
-                throw new InvalidOperationException("无法打开朗读音频。");
-            }
-            player.PrepareToPlay();
-        }
-
-        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        player.FinishedPlaying += (_, _) => finished.TrySetResult();
-        player.DecoderError += (_, _) => finished.TrySetException(new InvalidOperationException("朗读音频解码失败。"));
-
-        var pausedByInterruption = false;
-        lock (_gate)
-        {
-            _player = player;
-            _finished = finished;
-            if (_interrupted)
-            {
-                IsPaused = true;
-                _resumeAfterInterruption = true;
-                pausedByInterruption = true;
-            }
-            else
-            {
-                IsPaused = false;
-            }
-        }
-
-        if (pausedByInterruption)
-        {
-            ExternalPauseStateChanged?.Invoke(true);
-        }
-        else if (!player.Play())
-        {
-#if DEBUG
-            IOSTtsBufferDiagnostics.Failure("start");
-#endif
-            Release(player);
-            throw new InvalidOperationException("音频播放失败。");
-        }
-
-#if DEBUG
-        if (!pausedByInterruption) IOSTtsBufferDiagnostics.AudioStarted();
-#endif
-        using var registration = cancellationToken.Register(Stop);
-        try
-        {
-            await finished.Task.ConfigureAwait(false);
-#if DEBUG
-            IOSTtsBufferDiagnostics.AudioEnded();
-#endif
-        }
-        finally
-        {
-            Release(player);
-        }
-    }
+    public Task PlayAsync(string audioPath, CancellationToken cancellationToken = default)
+        => PlaySingleFileAsync(audioPath, isSilence: false, cancellationToken);
 
     public void Pause()
     {
@@ -628,6 +569,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             {
                 _desiredNextText = null;
                 _desiredNextOptions = null;
+                _desiredNextTrailingPause = null;
             }
             if (disposePreloaded)
             {
@@ -666,6 +608,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
 
             _player = null;
             _finished = null;
+            _isPlayingSilence = false;
             IsPaused = false;
         }
 

@@ -112,6 +112,7 @@ public partial class MainWindow : Window
     private readonly QueryRewriteService _queryRewriteService;
     private readonly TtsSettingsStore _ttsSettingsStore;
     private readonly TtsCacheManager _ttsCacheManager;
+    private readonly SystemTtsNetworkMonitor _ttsNetworkMonitor;
     private readonly TtsService _readerTts;
     private readonly EpubReaderPreparationService _epubReader;
     private readonly IReaderHostFactory _readerHostFactory;
@@ -251,6 +252,7 @@ public partial class MainWindow : Window
         _queryRewriteService = modules.Ai.QueryRewrite;
         _ttsSettingsStore = modules.Reader.TtsSettings;
         _ttsCacheManager = modules.Reader.TtsCache;
+        _ttsNetworkMonitor = new SystemTtsNetworkMonitor(() => _appSettings.NetworkEnabled);
         _fishAudioSettingsStore = new FishAudioSettingsStore(_paths, _secretProtector);
         _fishAudioEngine = services?.TtsEngine is null
             ? null
@@ -270,7 +272,8 @@ public partial class MainWindow : Window
             _desktopTtsEngine is not null && services?.TtsEnvironmentSetup is { } platformSetup
                 ? new DesktopTtsEnvironment(_desktopTtsEngine, platformSetup, () => _appSettings.NetworkEnabled)
                 : services?.TtsEnvironmentSetup,
-            GetNextReaderTtsDocumentAsync);
+            GetNextReaderTtsDocumentAsync,
+            networkMonitor: _ttsNetworkMonitor);
         _readerTts.StateChanged += ReaderTts_StateChanged;
         _readerTts.EnvironmentChanged += ReaderTts_EnvironmentChanged;
         _epubReader = modules.Reader.Preparation;

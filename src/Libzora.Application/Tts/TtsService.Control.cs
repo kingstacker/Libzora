@@ -116,10 +116,14 @@ public sealed partial class TtsService : IDisposable
         if (paused)
         {
             CancelPendingNavigation();
-            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+            _queue?.CancelPrefetch();
         }
         SetState(nextState, null, segmentIndex, segmentCount);
-        if (paused) (_player as ITtsAudioPreloader)?.ClearPreparedAudio();
+        if (paused)
+        {
+            ReleasePreloadedPin();
+            (_player as ITtsAudioPreloader)?.ClearPreparedAudio();
+        }
         else RefillCurrentAudioBuffer();
     }
 
@@ -135,7 +139,7 @@ public sealed partial class TtsService : IDisposable
             lock (_gate)
             {
                 _state = TtsPlaybackState.Paused;
-                if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+                _queue?.CancelPrefetch();
                 if (state == TtsPlaybackState.Generating && _currentSegmentIndex >= 0)
                 {
                     _bufferGenerationPaused = true;
@@ -145,6 +149,7 @@ public sealed partial class TtsService : IDisposable
                 }
             }
             player.Pause();
+            ReleasePreloadedPin();
             (player as ITtsAudioPreloader)?.ClearPreparedAudio();
             CancelPendingNavigation();
             SetState(
@@ -225,7 +230,7 @@ public sealed partial class TtsService : IDisposable
             if (target == _currentSegmentIndex) return Task.CompletedTask;
             _replayCurrentSegmentOnResume = false;
             _requestedSegmentIndex = target;
-            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+            _queue?.CancelPrefetch(countAsUserSeek: direction > 0);
             _player.Stop();
             try { _playbackCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
@@ -268,109 +273,12 @@ public sealed partial class TtsService : IDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
     }
 
-    public Task StopAsync() => StopAsync(DefaultStopTimeout);
-
-    public async Task StopAsync(TimeSpan timeout)
-    {
-        ValidateStopTimeout(timeout);
-        var startedAt = Stopwatch.GetTimestamp();
-        CancellationTokenSource? startup;
-        CancellationTokenSource? preview;
-        Task? loop;
-        Task? previewsIdle;
-        int stopGeneration;
-        int stopStartGeneration;
-        lock (_gate)
-        {
-            startup = _startCancellation;
-            _startCancellation = null;
-            preview = _previewCancellation;
-            previewsIdle = _activePreviewCount == 0 ? null : _previewsIdle?.Task;
-            stopStartGeneration = ++_startGeneration;
-            loop = _loopTask;
-            _loopTask = null;
-            _requestedSegmentIndex = -1;
-            _replayCurrentSegmentOnResume = false;
-            _bufferGenerationPaused = false;
-            _stopAfterCurrentChapter = false;
-            stopGeneration = ++_generation;
-            try { _playbackCancellation?.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-
-        CancelPendingNavigation();
-        try { startup?.Cancel(); }
-        catch { }
-        try { preview?.Cancel(); }
-        catch { }
-
-        try { _player?.Stop(); }
-        catch { }
-
-        if (_queue is not null)
-        {
-            try
-            {
-                await _queue.StopAsync(RemainingStopTimeout(timeout, startedAt))
-                    .ConfigureAwait(false);
-            }
-            catch
-            {
-                // Queue generation failures are isolated. Player and loop
-                // cancellation below still release the active reader session.
-            }
-        }
-
-        if (loop is not null)
-        {
-            try
-            {
-                var remaining = RemainingStopTimeout(timeout, startedAt);
-                if (remaining <= TimeSpan.Zero)
-                {
-                    // The caller receives a bounded stop. The canceled loop
-                    // owns its own cleanup and cannot publish through the
-                    // generation guard after a new session starts.
-                }
-                else
-                {
-                    await loop.WaitAsync(remaining).ConfigureAwait(false);
-                }
-            }
-            catch (TimeoutException) { }
-            catch (OperationCanceledException) { }
-            catch { }
-        }
-
-        if (previewsIdle is not null)
-        {
-            try
-            {
-                var remaining = RemainingStopTimeout(timeout, startedAt);
-                if (remaining > TimeSpan.Zero)
-                    await previewsIdle.WaitAsync(remaining).ConfigureAwait(false);
-            }
-            catch (TimeoutException) { }
-            catch (OperationCanceledException) { }
-            catch { }
-        }
-
-        ClearCurrentHighlight();
-        SetState(
-            TtsPlaybackState.Stopped,
-            null,
-            0,
-            0,
-            stopGeneration,
-            stopStartGeneration);
-    }
-
     /// <summary>Call when the user navigates manually, before changing the visible page.</summary>
     public void NotifyManualNavigation()
     {
         Interlocked.Increment(ref _navigationVersion);
         CancelPendingNavigation();
-        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+        _queue?.CancelPrefetch();
     }
 
     /// <summary>Call when reader typography or viewport reflows without changing reading position.</summary>

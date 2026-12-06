@@ -234,9 +234,11 @@ public partial class ReaderPage
         {
             annotation.UpdatedAt = DateTimeOffset.UtcNow;
             await _modules.Reader.Data.SaveAnnotationAsync(annotation, _lifetime.Token);
+            ++_annotationRefreshRevision;
             _annotations.RemoveAll(item => item.Id == annotation.Id);
             _annotations.Add(annotation);
             (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
             ClearSelection();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -277,20 +279,61 @@ public partial class ReaderPage
             }), ThemeScope.RequestedThemeVariant);
     }
 
-    private async Task DeleteAnnotationAsync(ReaderAnnotation annotation)
+    private int _annotationRefreshRevision;
+
+    private async Task LoadInitialAnnotationsAsync(
+        Task<IReadOnlyList<ReaderAnnotation>> initial, int revision, CancellationToken cancellationToken)
+    {
+        var annotations = await initial;
+        while (revision != _annotationRefreshRevision)
+        {
+            revision = _annotationRefreshRevision;
+            annotations = await _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
+        }
+        _annotations.Clear();
+        _annotations.AddRange(annotations);
+    }
+
+    public async Task NativeRefreshAnnotationsAsync()
+    {
+        var revision = ++_annotationRefreshRevision;
+        if (_bookFile is null || _disposed) return;
+        try
+        {
+            var annotations = await _modules.Reader.Data.GetAnnotationsAsync(_bookFile.Id, _lifetime.Token);
+            if (_disposed || revision != _annotationRefreshRevision) return;
+            _annotations.Clear();
+            _annotations.AddRange(annotations);
+            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception)
+        {
+            _shell.ShowToast(UiText.Get("操作失败"));
+        }
+    }
+
+    private async Task DeleteAnnotationAsync(ReaderAnnotation annotation, bool propagateFailure = false)
     {
         using var operation = MobileDataCoordinator.TryBeginOperation();
-        if (operation is null) return;
+        if (operation is null)
+        {
+            if (propagateFailure) throw new InvalidOperationException(UiText.Get("操作失败"));
+            _shell.ShowToast(UiText.Get("操作失败"));
+            return;
+        }
         try
         {
             await _modules.Reader.Data.DeleteAnnotationAsync(annotation.Id, _lifetime.Token);
-            _annotations.Remove(annotation);
+            ++_annotationRefreshRevision;
+            _annotations.RemoveAll(item => item.Id == annotation.Id);
             (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !propagateFailure)
         {
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!propagateFailure)
         {
             _shell.ShowToast(UiText.Get("删除失败：{0}", UiText.Localize(exception.Message)));
         }

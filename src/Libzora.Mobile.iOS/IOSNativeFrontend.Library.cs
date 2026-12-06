@@ -11,7 +11,6 @@ namespace Libzora.iOSHead;
 internal sealed partial class IOSNativeFrontend
 {
     private readonly Dictionary<long, (string Path, TaskCompletionSource<TxtImportRules?> Decision)> _txtImports = [];
-    private readonly Dictionary<string, NativeMaterial> _materials = [];
 
     private async Task<object> DispatchLibraryAsync(string command, JsonElement args, CancellationToken token)
     {
@@ -315,7 +314,7 @@ internal sealed partial class IOSNativeFrontend
         };
     }
 
-    private async Task<object> GetMaterialsAsync(CancellationToken token)
+    private async Task<NativeMaterial[]> GetMaterialsAsync(CancellationToken token)
     {
         var entries = new List<NativeMaterial>();
         var books = await _shell.Modules.Library.Books.SearchAsync(cancellationToken: token);
@@ -379,15 +378,14 @@ internal sealed partial class IOSNativeFrontend
                 { ExportLocation = location });
             }
         }
-        _materials.Clear();
-        foreach (var entry in entries) _materials[entry.Id] = entry;
         return entries.OrderByDescending(entry => entry.UpdatedAt).ToArray();
     }
 
     private async Task ExportMaterialsAsync(JsonElement args, CancellationToken token)
     {
-        var entries = args.GetProperty("ids").EnumerateArray()
-            .Select(id => _materials.GetValueOrDefault(id.GetString() ?? string.Empty)).OfType<NativeMaterial>().ToArray();
+        var ids = args.GetProperty("ids").EnumerateArray()
+            .Select(id => id.GetString() ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entries = (await GetMaterialsAsync(token)).Where(entry => ids.Contains(entry.Id)).ToArray();
         var records = entries.Select(entry => new ReadingMaterialRecord(ReadingMaterialSource.Local, entry.BookTitle,
             entry.Kind switch
             {
@@ -413,9 +411,9 @@ internal sealed partial class IOSNativeFrontend
             return Data(("deleted", false));
         token.ThrowIfCancellationRequested();
         var key = Text(args, "id");
-        var kind = _materials.TryGetValue(key, out var cached)
-            ? cached.Kind
-            : OptionalText(args, "kind");
+        var kind = OptionalText(args, "kind");
+        if (string.IsNullOrWhiteSpace(kind))
+            kind = (await GetMaterialsAsync(token)).FirstOrDefault(entry => entry.Id == key)?.Kind;
         if (string.Equals(kind, "reflection", StringComparison.OrdinalIgnoreCase)
             || key.StartsWith("reflection:", StringComparison.OrdinalIgnoreCase))
         {
@@ -425,7 +423,6 @@ internal sealed partial class IOSNativeFrontend
             if (!Guid.TryParse(rawBookId, out var bookId))
                 throw new InvalidOperationException(UiText.Get("未知阅读资料类型。"));
             await _shell.Modules.Reader.Reflections.DeleteAsync(bookId, token);
-            _materials.Remove(key);
             return Data(("deleted", true));
         }
         if (!Guid.TryParse(key, out var id))
@@ -437,7 +434,6 @@ internal sealed partial class IOSNativeFrontend
             await _shell.Modules.Reader.Data.DeleteAnnotationAsync(id, token);
         else
             throw new InvalidOperationException(UiText.Get("未知阅读资料类型。"));
-        _materials.Remove(key);
         return Data(("deleted", true));
     }
 

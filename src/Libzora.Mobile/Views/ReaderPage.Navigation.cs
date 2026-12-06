@@ -27,6 +27,7 @@ public partial class ReaderPage
     {
         _isPdf = false;
         LoadingDetailText.Text = UiText.Get("正在整理章节与图片…");
+        var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
 
         _epubPath = sourcePath;
@@ -188,7 +189,7 @@ public partial class ReaderPage
         }
 
         _bookmarks.AddRange(await bookmarksTask);
-        _annotations.AddRange(await annotationsTask);
+        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
         host.SetAnnotations(_annotations.ToList());
         host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
         _syncedMarkerScrollOrigin = _epubPosition;
@@ -244,6 +245,7 @@ public partial class ReaderPage
         _isPdf = true;
         TypographyLabel.Text = UiText.Get("显示");
         LoadingDetailText.Text = UiText.Get("正在渲染 PDF 页面…");
+        var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
 
         var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
@@ -262,7 +264,7 @@ public partial class ReaderPage
         _pdfPageCount = await host.PrepareDocumentAsync(path, cancellationToken);
         if (_pdfPageCount <= 0) throw new InvalidOperationException("这个 PDF 没有可显示的页面。");
         _bookmarks.AddRange(await bookmarksTask);
-        _annotations.AddRange(await annotationsTask);
+        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
         host.SetAnnotations(_annotations.ToList());
         // Sync global PdfZoom chip with this book's remembered zoom before applying.
         var bookZoom = _shell.Preferences.Current.GetEffectivePdfZoom(_bookFile!.Id);

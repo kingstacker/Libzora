@@ -282,6 +282,7 @@ final class NativeStore: ObservableObject {
     @Published var closingReader = false
     @Published var readerChromeVisible = false
     @Published var readerCloseRevision = 0
+    @Published var readingMaterialsRevision = 0
     var openingReaderBookId: String?
     var openingReaderGeneration: Int?
     var queuedReaderOpen = NativeReaderOpenQueue<NativeReaderOpenRequest>()
@@ -491,6 +492,7 @@ final class NativeStore: ObservableObject {
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
         case "developer": developerMode = event.enabled ?? false
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
+        case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "libraryChanged":
             // Keep a single owner for the first snapshot. A sync notification
             // must not supersede it and release the splash before data arrives.

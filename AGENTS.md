@@ -42,6 +42,11 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
 
 ## 4. Cross-layer checklists (common pitfalls)
 
+- **User-visible changes on `dev`**: add a concise entry in both the `未发布`
+  section of `CHANGELOG.md` and the `Unreleased` section of `CHANGELOG.en.md`.
+  Development releases use these cumulative notes. When preparing a stable
+  release, move the entries into both matching version sections and clear the
+  unreleased sections. Internal-only changes do not need user-facing entries.
 - **Adding or changing a mobile/iOS preference**:
   1. `src/Libzora.Mobile/MobilePreferences.cs`
   2. `src/Libzora.Mobile.iOS/IOSNativeFrontend.Preferences.cs` (`NormalizePreferences`)

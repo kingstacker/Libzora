@@ -139,6 +139,44 @@ public sealed class UpdateServiceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DevelopmentReleaseSeparatesLongBilingualNotesBeforeCaching(bool hasSeparateEnglish)
+    {
+        var chinese = new string('修', 2400);
+        const string combinedEnglish = "Fixed the Kindle connection.";
+        const string separateEnglish = "Separate English notes.";
+        var responseJson = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                tag_name = "v1.2.0-dev.4",
+                html_url = "https://github.com/kingstacker/Libzora/releases/tag/v1.2.0-dev.4",
+                body = $"<!-- libzora-release-notes:zh-CN -->\n## 中文\n{chinese}\n\n<!-- libzora-release-notes:en-US -->\n## English\n{combinedEnglish}",
+                body_en = hasSeparateEnglish ? separateEnglish : null,
+                draft = false,
+                prerelease = true,
+                assets = new[]
+                {
+                    new { name = "Libzora-1.2.0-dev.4-win-x64-setup.exe", browser_download_url = "https://example.test/setup.exe", size = 1234 },
+                    new { name = "SHA256SUMS.txt", browser_download_url = "https://example.test/SHA256SUMS.txt", size = 128 }
+                }
+            }
+        });
+        using var client = new HttpClient(new StubHandler(request =>
+            request.RequestUri!.Host == "libzora.stacker.beauty"
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : JsonResponse(responseJson)));
+        using var service = new UpdateService(new TestInstaller(), client, Path.GetTempPath());
+
+        var update = await service.CheckForUpdateAsync("1.2.0-dev.1", AppUpdateChannel.Development);
+
+        Assert.NotNull(update);
+        Assert.Equal(chinese, update.ReleaseNotes);
+        Assert.Equal(hasSeparateEnglish ? separateEnglish : combinedEnglish, update.ReleaseNotesEnglish);
+    }
+
+    [Theory]
     [InlineData("success")]
     [InlineData("404")]
     [InlineData("json")]

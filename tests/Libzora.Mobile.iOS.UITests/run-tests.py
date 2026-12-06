@@ -77,6 +77,8 @@ def main() -> int:
         # Statistics/entry captures require their own covered-book demo bundle.
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
+        # Series/glass captures require an isolated public-domain series fixture.
+        command.append("-skip-testing:NativeFrontendUITests/NativeShelfPreviewTests")
         # Home-screen widgets require explicitly installed preview widgets and
         # prepared pages, so do not run this visual suite with app-only fixtures.
         command.append("-skip-testing:NativeFrontendUITests/WidgetHomeScreenTests")

@@ -547,22 +547,28 @@ struct NativeFloatingSurface: ViewModifier {
 struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
+    var tint: Color? = nil
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if interactive {
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular.interactive(), in: shape)
-            } else {
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
-            }
+        #if DEBUG
+        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
+        let forceLegacyMaterial = Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
+            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
+        #else
+        let forceLegacyMaterial = false
+        #endif
+        if #available(iOS 26.0, *), !forceLegacyMaterial {
+            let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            content
+                .clipShape(shape)
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .clipShape(shape)
-                .background(.regularMaterial, in: shape)
+                .background {
+                    shape.fill(.regularMaterial)
+                        .overlay { shape.fill(tint ?? .clear) }
+                }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
         }

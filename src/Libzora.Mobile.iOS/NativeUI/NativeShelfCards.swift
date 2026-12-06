@@ -104,8 +104,8 @@ struct NativeBookShelf: View {
                                  enabled: !store.openingReader,
                                  selectionMode: selectionMode,
                                  selectedVolumeCount: selectedCount,
-                                 lifted: (previewCenter.request?.source == .seriesStack && previewCenter.request?.id == front.id)
-                                     || store.isBookCoverHidden(forKey: "shelf:\(front.id)"),
+                                 lifted: previewCenter.request?.source == .seriesStack && previewCenter.request?.id == front.id,
+                                 hideCover: store.isBookCoverHidden(forKey: "shelf:\(front.id)"),
                                  open: {
                                      if selectionMode {
                                          onToggleSeriesSelect(series)
@@ -119,7 +119,7 @@ struct NativeBookShelf: View {
                                  longPress: { frame in
                 guard !selectionMode else { return }
                 destinations.showPreview(front, source: .seriesStack, frame: frame, width: coverWidth,
-                                         store: store, actions: actions(front))
+                                         series: series, store: store, actions: actions(front))
             })
                 .allowsHitTesting(!store.openingReader)
         }
@@ -195,7 +195,7 @@ final class NativeShelfBookDestinations: ObservableObject {
     var onMultiSelect: ((String) -> Void)?
 
     func showPreview(_ book: LibraryBook, source: NativeBookPreviewRequest.Source, frame: CGRect, width: CGFloat,
-                     isListRow: Bool = false, store: NativeStore, actions: [NativeBookMenuItem],
+                     isListRow: Bool = false, series: NativeBookSeries? = nil, store: NativeStore, actions: [NativeBookMenuItem],
                      beforeNavigation: @escaping () -> Void = {}) {
         var menuItems = actions
         if let onMultiSelect {
@@ -226,14 +226,15 @@ final class NativeShelfBookDestinations: ObservableObject {
         ])
         NativeBookPreviewCenter.shared.show(NativeBookPreviewRequest(
             book: book,
+            series: series,
             source: source,
             isListRow: isListRow,
-            galleryMode: !isListRow && source == .shelf && store.preferences.galleryMode,
+            galleryMode: !isListRow && source != .seriesVolume && store.preferences.galleryMode,
             sourceFrame: frame,
             coverWidth: width,
             muted: store.preferences.colorfulMode && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
-            showRating: source != .seriesStack && store.preferences.showBookRating,
-            showSyncStatus: source != .seriesStack && store.preferences.showBookSyncStatus,
+            showRating: store.preferences.showBookRating,
+            showSyncStatus: store.preferences.showBookSyncStatus,
             actions: menuItems))
     }
 }

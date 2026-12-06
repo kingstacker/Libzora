@@ -80,6 +80,31 @@ public sealed class StorageUsageServiceTests
         Assert.True(File.Exists(outside));
     }
 
+    [Fact]
+    public void MeasuresAndClearsExternalTtsCacheDirectoryWhenProvided()
+    {
+        using var fixture = new StorageFixture();
+        var layout = fixture.Write("data/reader-cache/layout/page.dat", 40);
+        var import = fixture.Write("data/reader-cache/import-staging/upload.dat", 50);
+        var ttsCacheRoot = Path.Combine(fixture.Paths.Root, "tts-cache");
+        var ttsSegment = Path.Combine(ttsCacheRoot, "book1", "segment.mp3");
+        Directory.CreateDirectory(Path.GetDirectoryName(ttsSegment)!);
+        File.WriteAllBytes(ttsSegment, new byte[120]);
+
+        var service = new StorageUsageService(fixture.Paths, ttsCacheRoot);
+        var snapshot = service.Measure();
+
+        Assert.Equal(210, snapshot.TotalBytes);
+        Assert.Equal(210, snapshot.Categories.Single(x => x.Key == "cache").Bytes);
+        Assert.Equal(160, snapshot.ClearableCacheBytes);
+
+        Assert.True(service.ClearCache());
+        Assert.False(File.Exists(ttsSegment));
+        Assert.False(File.Exists(layout));
+        Assert.True(File.Exists(import));
+        Assert.Equal(0, service.Measure().ClearableCacheBytes);
+    }
+
     private sealed class StorageFixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "libzora-storage-tests", Guid.NewGuid().ToString("N"));

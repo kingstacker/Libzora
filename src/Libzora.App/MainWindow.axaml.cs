@@ -254,9 +254,12 @@ public partial class MainWindow : Window
         _fishAudioSettingsStore = new FishAudioSettingsStore(_paths, _secretProtector);
         _fishAudioEngine = services?.TtsEngine is null
             ? null
-            : new FishAudioTtsEngine(() => _fishAudioApiKey);
+            : new FishAudioTtsEngine(
+                () => Volatile.Read(ref _fishAudioApiKey),
+                proxyAddress: () => _appSettings.Translation.GoogleProxyAddress,
+                networkEnabled: () => _appSettings.NetworkEnabled);
         _desktopTtsEngine = services?.TtsEngine is { } platformEngine
-            ? new DesktopTtsEngine(platformEngine, _fishAudioEngine!)
+            ? new DesktopTtsEngine(platformEngine, _fishAudioEngine!, () => _appSettings.NetworkEnabled)
             : null;
         _readerTts = new TtsService(
             _desktopTtsEngine,
@@ -265,7 +268,7 @@ public partial class MainWindow : Window
             GetCurrentReaderTtsDocument,
             AdvanceReaderForTtsAsync,
             _desktopTtsEngine is not null && services?.TtsEnvironmentSetup is { } platformSetup
-                ? new DesktopTtsEnvironment(_desktopTtsEngine, platformSetup)
+                ? new DesktopTtsEnvironment(_desktopTtsEngine, platformSetup, () => _appSettings.NetworkEnabled)
                 : services?.TtsEnvironmentSetup,
             GetNextReaderTtsDocumentAsync);
         _readerTts.StateChanged += ReaderTts_StateChanged;
@@ -304,6 +307,7 @@ public partial class MainWindow : Window
             AttachInstantMenuHover(readerMoreMenu);
         InitializeReaderEmbeddingModelSelectors();
         InitializeReaderAiTurnNavigation();
+        InitializeReaderTtsSleepOptions();
         // AcceptsReturn lets the TextBox handle Enter before a normal bubbled
         // handler can see it. Observe the tunneling phase, including an event
         // already marked handled, so Ctrl+Enter always reaches the AI sender

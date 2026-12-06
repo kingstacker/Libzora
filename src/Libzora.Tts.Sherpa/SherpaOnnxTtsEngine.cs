@@ -16,7 +16,7 @@ public sealed class SherpaOnnxTtsEngine : ITtsEngine
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private readonly SemaphoreSlim _generateGate = new(1, 1);
     private OfflineTts? _tts;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public SherpaOnnxTtsEngine(TtsModelPackage package, string modelDirectory)
     {
@@ -90,6 +90,7 @@ public sealed class SherpaOnnxTtsEngine : ITtsEngine
             await _generateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 var speed = (float)Math.Clamp(
                     1d + options.RatePercent / 100d,
                     0.5d,
@@ -156,6 +157,7 @@ public sealed class SherpaOnnxTtsEngine : ITtsEngine
         await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_tts is not null) return _tts;
             var config = BuildConfig();
             _tts = await Task.Run(() => new OfflineTts(config), cancellationToken)
@@ -282,8 +284,24 @@ public sealed class SherpaOnnxTtsEngine : ITtsEngine
     {
         if (_disposed) return;
         _disposed = true;
-        _tts?.Dispose();
-        _tts = null;
+        _loadGate.Wait();
+        try
+        {
+            _generateGate.Wait();
+            try
+            {
+                _tts?.Dispose();
+                _tts = null;
+            }
+            finally
+            {
+                _generateGate.Release();
+            }
+        }
+        finally
+        {
+            _loadGate.Release();
+        }
         _loadGate.Dispose();
         _generateGate.Dispose();
     }

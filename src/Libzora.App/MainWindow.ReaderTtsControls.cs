@@ -44,6 +44,12 @@ public partial class MainWindow
                 LogTtsDebug("env.progress", update.Message);
                 UpdateReaderTtsUi();
             });
+            if (!_fishSettingsLoaded)
+            {
+                try { await EnsureFishAudioSettingsLoadedAsync(); }
+                catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { throw; }
+                catch (Exception exception) { LogTtsDebug("env.fishSettings", exception.ToString()); }
+            }
             // Respect the first-run choice on later launches too. Read-aloud
             // still prepares the environment when the user actually uses it.
             var setupDeferred = !_appSettings.OnboardingCompleted
@@ -134,16 +140,19 @@ public partial class MainWindow
     private void CaptureReaderTtsSettingsFromControls()
     {
         _readerTtsSettings.Provider = TtsSettings.DefaultProvider;
-        var selectedVoice = ReaderTtsVoiceBox.SelectedItem as ComboBoxItem;
-        _readerTtsSettings.Voice = selectedVoice?.Tag as string
-            ?? ReaderTtsVoiceBox.Text?.Trim()
-            ?? TtsOptions.DefaultVoice;
-        _readerTtsSettings.VoiceCulture = _readerTtsLastVoices
-            .FirstOrDefault(voice => string.Equals(
-                voice.Id,
-                _readerTtsSettings.Voice,
-                StringComparison.OrdinalIgnoreCase))
-            ?.Culture ?? string.Empty;
+        if (!_readerTtsVoicesLoading)
+        {
+            var selectedVoice = ReaderTtsVoiceBox.SelectedItem as ComboBoxItem;
+            _readerTtsSettings.Voice = selectedVoice?.Tag as string
+                ?? ReaderTtsVoiceBox.Text?.Trim()
+                ?? TtsOptions.DefaultVoice;
+            _readerTtsSettings.VoiceCulture = _readerTtsLastVoices
+                .FirstOrDefault(voice => string.Equals(
+                    voice.Id,
+                    _readerTtsSettings.Voice,
+                    StringComparison.OrdinalIgnoreCase))
+                ?.Culture ?? string.Empty;
+        }
         _readerTtsSettings.Speed = ReaderTtsSpeedSlider.Value;
         _readerTtsSettings.Volume = (int)Math.Round(ReaderTtsVolumeSlider.Value);
         _readerTtsSettings.Pitch = 0;
@@ -245,7 +254,18 @@ public partial class MainWindow
         {
             if (saveFishSettings && _readerTtsFishSettingsDirty)
                 await SaveFishAudioSettingsAsync(cancellationToken);
-            await _ttsSettingsStore.SaveAsync(settings, cancellationToken);
+            var settingsToPersist = settings;
+            if (_desktopTtsEngine?.FishSelected == true)
+            {
+                settingsToPersist = settings.Clone();
+                settingsToPersist.Voice = !string.IsNullOrWhiteSpace(_platformTtsVoice)
+                    ? _platformTtsVoice
+                    : TtsOptions.DefaultVoice;
+                settingsToPersist.AudioFormat = _desktopTtsEngine.PlatformId == LocalSystemTtsEngine.ProviderId
+                    ? "wav"
+                    : settings.AudioFormat;
+            }
+            await _ttsSettingsStore.SaveAsync(settingsToPersist, cancellationToken);
         }
         finally { _readerTtsSettingsSaveGate.Release(); }
     }
@@ -290,7 +310,7 @@ public partial class MainWindow
             ReaderTtsShowAllVoicesCheck.IsChecked = _readerTtsSettings.ShowAllVoices;
         }
         ReaderTtsPreviewButton.Content = _readerTtsPreviewInProgress
-            ? T("试听中…")
+            ? T("停止试听")
             : T("试听");
         ReaderTtsPreviewSampleText.Text = T(
             "试听内容：{0}",
@@ -300,7 +320,16 @@ public partial class MainWindow
         ReaderTtsRefreshVoicesButton.Content = T("刷新语音");
         ReaderTtsSpeedLabelText.Text = T("语速");
         ReaderTtsVolumeLabelText.Text = T("音量");
-        ReaderTtsVolumeSlider.Maximum = _readerTts.EngineId == LocalSystemTtsEngine.ProviderId ? 100 : 200;
+        var wasApplying = _readerTtsApplyingControls;
+        _readerTtsApplyingControls = true;
+        try
+        {
+            ReaderTtsVolumeSlider.Maximum = _readerTts.EngineId == LocalSystemTtsEngine.ProviderId ? 100 : 200;
+        }
+        finally
+        {
+            _readerTtsApplyingControls = wasApplying;
+        }
         ReaderTtsAutoAdvanceCheck.Content = T("自动朗读下一章");
 
         if (ReaderTtsModelPanel is not null)
@@ -311,8 +340,8 @@ public partial class MainWindow
         UpdateReaderTtsModelUi();
 
         ReaderTtsPreviewButton.IsEnabled = _readerTts.CanOpen
-            && !_readerTtsPreviewInProgress
             && !_readerTts.EnvironmentSetupInProgress;
+        UpdateReaderTtsSleepUi();
         UpdateReaderTtsFloatingUi(state);
     }
 

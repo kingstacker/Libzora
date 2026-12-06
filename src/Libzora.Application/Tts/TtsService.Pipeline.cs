@@ -69,7 +69,7 @@ public sealed partial class TtsService : IDisposable
             var nextSegments = BuildSegments(
                 nextDocument.Text,
                 settings,
-                preserveLongSentences: _player is ITtsLiveSpeechPlayer,
+                preserveLongSentences: LiveSpeechPlayer is not null,
                 startOffset: nextDocument.StartOffset);
             var options = BuildOptions(settings);
             var prefetchLimit = _engine?.Id == FishAudioTtsEngine.ProviderId

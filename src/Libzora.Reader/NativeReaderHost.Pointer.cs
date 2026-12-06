@@ -167,7 +167,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 if (_mangaZoom > 1.01)
                     PanMangaBy(new Vector(-delta.X, -delta.Y));
                 else if (IsScroll)
-                    ScrollByPixel(-delta.Y);
+                    ScrollByPixelCore(-delta.Y, userInitiated: true);
             }
             e.Handled = true;
             return;
@@ -494,7 +494,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             var scrollDelta = -e.Delta.Y * 120;
             if (scrollDelta != 0)
             {
-                ScrollByPixel(scrollDelta);
+                ScrollByPixelCore(scrollDelta, userInitiated: true);
             }
 
             e.Handled = true;

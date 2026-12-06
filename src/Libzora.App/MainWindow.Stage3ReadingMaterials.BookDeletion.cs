@@ -89,7 +89,9 @@ public partial class MainWindow
                     cancellationToken: _lifetimeCancellation.Token, allowDiagnosticAutoConfirm: false, destructive: true)) return;
             // A sync/reader could have started while the confirmation was open.
             if (!CanStartReadingMaterialBookDeletion()) return;
+            var book = await _library.GetBookAsync(bookId, _lifetimeCancellation.Token);
             await _library.DeleteAsync(bookId, BookDeletionMode.DeleteAllRelatedData, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync(book?.Files);
             ClearSelectedBook();
             ClearBookMultiSelection();
             await RefreshLibraryAsync();

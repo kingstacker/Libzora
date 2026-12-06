@@ -208,7 +208,9 @@ public sealed class TtsModelStore : IDisposable
     public void Delete(TtsModelPackage package)
     {
         ArgumentNullException.ThrowIfNull(package);
-        TryDeleteDirectory(GetInstallDirectory(package));
+        var installDirectory = GetInstallDirectory(package);
+        if (Directory.Exists(installDirectory))
+            Directory.Delete(installDirectory, recursive: true);
         var downloadRoot = Path.Combine(Root, ".downloads");
         TryDeleteFile(Path.Combine(downloadRoot, package.ArchiveFileName));
         TryDeleteFile(Path.Combine(downloadRoot, package.ArchiveFileName + ".partial"));

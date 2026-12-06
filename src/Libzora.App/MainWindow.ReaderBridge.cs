@@ -118,6 +118,14 @@ public partial class MainWindow
                     // and fragment. Reusing that snapshot avoids issuing a
                     // second WebView script call for every animation frame.
                     UpdateReaderBookmarkIndicatorFromTrackedLocation();
+                    if (!_readerIsPdf
+                        && !_readerTtsAutoNavigation
+                        && !ReadBool(root, "layoutAdjusted")
+                        && ReadBool(root, "userInitiated")
+                        && CaptureReaderTtsForUserNavigation())
+                    {
+                        _ = ObserveReaderTaskAsync(StopAndResumeReaderTtsAfterUserScrollAsync());
+                    }
                     break;
                 case "selectionPageTurn":
                     if (IsLinuxReaderTextFallbackActive())
@@ -512,8 +520,9 @@ public partial class MainWindow
                         if (CurrentReaderHost is IReaderLocationHost nativeReader
                             && keyName is "Home" or "End")
                         {
-                            nativeReader.SeekToBoundary(string.Equals(keyName, "End", StringComparison.Ordinal));
-                            _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
+                            _ = ObserveReaderTaskAsync(SeekNativeReaderBoundaryAsync(
+                                nativeReader,
+                                string.Equals(keyName, "End", StringComparison.Ordinal)));
                             break;
                         }
                         if (IsReaderPaginated)

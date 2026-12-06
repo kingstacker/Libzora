@@ -248,37 +248,80 @@ public partial class MainWindow
         }
     }
 
+    private async Task SeekNativeReaderBoundaryAsync(IReaderLocationHost nativeReader, bool toEnd)
+    {
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        if (resumeTts && !_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
+        try
+        {
+            ClearActiveReaderSyncedMarker();
+            nativeReader.SeekToBoundary(toEnd);
+            await UpdateReaderScrollStateAsync(nativeReader);
+        }
+        finally
+        {
+            if (resumeTts)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
+
+    private async Task StopAndResumeReaderTtsAfterUserScrollAsync()
+    {
+        try
+        {
+            if (!_readerTtsAutoNavigation && IsReaderTtsRunningState(_readerTts.State))
+                await _readerTts.StopAsync();
+        }
+        finally
+        {
+            if (_readerTtsResumePendingAfterUserNavigation && !_readerTtsAutoNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
+
     // Continuous-mode keyboard scroll: up/down move 72 px smoothly and stop at
     // chapter edges (left/right own chapter navigation), exactly like the
     // WinUI reference's ScrollReaderWithKeyboardAsync.
     private async Task ScrollReaderWithKeyboardAsync(int direction)
     {
-        if (IsLinuxReaderTextFallbackActive())
-        {
-            SetLinuxReaderTextFallbackOffset(
-                ReaderLinuxTextFallbackScroll.Offset.Y + Math.Sign(direction) * 72);
-            TryAdvanceReaderScrollChapter();
-            return;
-        }
-
-        if (CurrentReaderHost is IReaderPaginationHost nativeReader)
-        {
-            // The continuous native surface scrolls itself; keyboard input
-            // nudges the same offset the wheel drives.
-            nativeReader.ScrollByPixel(Math.Sign(direction) * 72);
-            _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
-            return;
-        }
-
-        if (CurrentReaderHost is not { } host) return;
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        if (resumeTts && !_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
         try
         {
-            await host.InvokeScriptAsync(
-                CreateReaderKeyboardScrollScript(direction, _readerLayout.VerticalWriting));
+            if (IsLinuxReaderTextFallbackActive())
+            {
+                SetLinuxReaderTextFallbackOffset(
+                    ReaderLinuxTextFallbackScroll.Offset.Y + Math.Sign(direction) * 72);
+                TryAdvanceReaderScrollChapter();
+                return;
+            }
+
+            if (CurrentReaderHost is IReaderPaginationHost nativeReader)
+            {
+                // The continuous native surface scrolls itself; keyboard input
+                // nudges the same offset the wheel drives.
+                nativeReader.ScrollByPixel(Math.Sign(direction) * 72);
+                _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
+                return;
+            }
+
+            if (CurrentReaderHost is not { } host) return;
+            try
+            {
+                await host.InvokeScriptAsync(
+                    CreateReaderKeyboardScrollScript(direction, _readerLayout.VerticalWriting));
+            }
+            catch
+            {
+                // A stale host must never surface a keyboard scroll failure.
+            }
         }
-        catch
+        finally
         {
-            // A stale host must never surface a keyboard scroll failure.
+            if (resumeTts)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 

@@ -255,6 +255,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     /// <summary>Scrolls the continuous surface by wheel/keyboard pixels.</summary>
     public void ScrollByPixel(double delta)
+        => ScrollByPixelCore(delta, userInitiated: false);
+
+    private void ScrollByPixelCore(double delta, bool userInitiated)
     {
         if (!IsScroll)
         {
@@ -282,7 +285,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var carryUpDelta = edge < 0 && IsContinuousProseScroll ? Math.Max(0.0, -rawNext) : 0.0;
         if (_activeHandoffDirection != 0) _activeHandoffScrollDelta += delta;
 
-        SetScrollOffset(next, allowNextChapterRunway: IsContinuousProseScroll);
+        SetScrollOffset(next, allowNextChapterRunway: IsContinuousProseScroll, userInitiated: userInitiated);
         if (edge != 0 && _activeHandoffDirection != edge)
         {
             // Chapter edge reached while scrolling: hand the direction to the
@@ -292,7 +295,12 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
     }
 
-    private void SetScrollOffset(double value, bool allowNextChapterRunway = false)
+    private bool _pendingUserInitiatedScrollEmit;
+
+    private void SetScrollOffset(
+        double value,
+        bool allowNextChapterRunway = false,
+        bool userInitiated = false)
     {
         var next = allowNextChapterRunway ? ClampLiveScrollOffset(value) : ClampScrollOffset(value);
         if (Math.Abs(next - _scrollOffset) < 0.01)
@@ -313,7 +321,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 PrefetchVisibleImages();
             }
         }
-        ScheduleScrollEmit();
+        ScheduleScrollEmit(userInitiated);
     }
 
     /// <summary>
@@ -321,14 +329,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     /// dispatching every event made the UI thread do JSON + TOC work between
     /// frames; coalesce to ~30 fps and always emit the final resting position.
     /// </summary>
-    private void ScheduleScrollEmit()
+    private void ScheduleScrollEmit(bool userInitiated = false)
     {
         if (_disposed) return;
+        _pendingUserInitiatedScrollEmit |= userInitiated;
         var now = DateTime.UtcNow;
         if ((now - _lastScrollEmitUtc).TotalMilliseconds >= 33)
         {
             _lastScrollEmitUtc = now;
-            EmitScroll();
+            var isUser = _pendingUserInitiatedScrollEmit;
+            _pendingUserInitiatedScrollEmit = false;
+            EmitScroll(userInitiated: isUser);
             return;
         }
 
@@ -339,7 +350,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             {
                 _scrollEmitTimer?.Stop();
                 _lastScrollEmitUtc = DateTime.UtcNow;
-                EmitScroll();
+                var isUser = _pendingUserInitiatedScrollEmit;
+                _pendingUserInitiatedScrollEmit = false;
+                EmitScroll(userInitiated: isUser);
             };
         }
         _scrollEmitTimer.Stop();

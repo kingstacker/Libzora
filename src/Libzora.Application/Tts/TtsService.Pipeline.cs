@@ -52,6 +52,9 @@ public sealed partial class TtsService : IDisposable
         TtsSettings settings,
         CancellationToken cancellationToken)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _queue!.PrefetchToken);
+        cancellationToken = linked.Token;
         try
         {
             var nextDocument = await _prefetchDocumentAccessor!(cancellationToken)
@@ -72,9 +75,8 @@ public sealed partial class TtsService : IDisposable
                 preserveLongSentences: LiveSpeechPlayer is not null,
                 startOffset: nextDocument.StartOffset);
             var options = BuildOptions(settings);
-            var prefetchLimit = _engine?.Id == FishAudioTtsEngine.ProviderId
-                ? FishAudioTtsEngine.BufferTargetSegments
-                : settings.PrefetchCount;
+            cancellationToken.ThrowIfCancellationRequested();
+            var prefetchLimit = settings.PrefetchCount;
             _queue?.Prefetch(
                 nextSegments
                     .Take(prefetchLimit)

@@ -115,6 +115,9 @@ internal sealed partial class IOSNativeFrontend
         // stop and page commands run while its background layout finishes.
         if (command is "reader.speech" or "reader.selectionSpeech")
         {
+#if DEBUG
+            IOSTtsBufferDiagnostics.Request();
+#endif
             Libzora.Mobile.Views.ReaderPage reader;
             CancellationTokenSource session;
             await _readerGate.WaitAsync(token);

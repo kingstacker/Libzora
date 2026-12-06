@@ -141,6 +141,47 @@ final class NativeFishAudioTests: XCTestCase {
         app.buttons["speech.save"].tap()
     }
 
+    /// Offline fixture: import a ten-sentence synthetic EPUB titled "TTS Timing Fixture"
+    /// into a dedicated simulator, then retrieve Documents/tts-buffer-metrics.log.
+    func testOfflineStartupBufferTiming() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora")
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-tts-buffer"]
+        app.launch()
+        if app.buttons["welcome.skip"].waitForExistence(timeout: 5) {
+            app.buttons["welcome.skip"].tap()
+            app.buttons["welcome.agree.toggle"].tap()
+            app.buttons["welcome.accept"].tap()
+        }
+        XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS %@", "TTS Timing Fixture")).firstMatch
+        for _ in 0..<20 {
+            if book.exists && book.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(book.exists && book.isHittable)
+        book.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["reader.page"].waitForExistence(timeout: 40))
+        let listen = app.buttons["reader.听书"]
+        reveal(listen, app: app)
+        XCTAssertTrue(listen.exists && listen.isHittable)
+        print("LIBZORA_TTS_CLICK_UNIX_MS:\(Int64(Date().timeIntervalSince1970 * 1000))")
+        listen.tap()
+        XCTAssertTrue(app.buttons["reader.speech.pause"].waitForExistence(timeout: 10))
+        // Ten 800ms tone files; allow synthesis and platform scheduling overhead.
+        RunLoop.current.run(until: Date().addingTimeInterval(14))
+        print("LIBZORA_VISUAL_CHECKPOINT:TTS-buffer-offline")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "TTS-buffer-offline"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let dock = app.buttons["reader.speech.dock"]
+        if dock.exists && dock.isHittable { dock.tap() }
+        let stop = app.buttons["reader.speech.stop"]
+        if stop.exists && stop.isHittable { stop.tap() }
+    }
+
     private func openSpeechSettings(_ app: XCUIApplication) {
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
         app.tabBars.buttons["我的"].tap()

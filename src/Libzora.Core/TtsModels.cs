@@ -278,6 +278,7 @@ public interface ITtsLiveSpeechPlayer
 public interface ITtsAudioPreloader
 {
     void PrepareNextAudio(string audioPath);
+    void ClearPreparedAudio() { }
 }
 
 /// <summary>Optional notifications raised when the platform audio session pauses or resumes externally.</summary>

@@ -993,7 +993,7 @@ struct NativeReaderPage: View {
                     }
             }
         }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
-            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), compact: false))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.toolbar")
             .padding(.horizontal, chromeSideInset)
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)

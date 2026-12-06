@@ -160,7 +160,11 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 Directory.CreateDirectory(directory);
                 path = Path.Combine(directory, $"{Guid.NewGuid():N}.mp3");
                 await File.WriteAllBytesAsync(path, bytes, timeout.Token).ConfigureAwait(false);
-                return TtsResult.Success(path) with { TimingMarkers = streamed.Markers };
+                return TtsResult.Success(path) with
+                {
+                    TimingMarkers = streamed.SentenceMarkers,
+                    WordTimingMarkers = streamed.WordMarkers
+                };
             }
             return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
         }
@@ -247,10 +251,10 @@ public sealed class FishAudioTtsEngine : ITtsEngine
 
     /// <summary>
     /// Reads the timestamped SSE stream: concatenates the base64 audio chunks
-    /// and turns word-level alignment into sentence-level timing markers for
-    /// the requested text.
+    /// and turns word-level alignment into both sentence-level and word-level
+    /// timing markers for the requested text.
     /// </summary>
-    private static async Task<(byte[] Audio, IReadOnlyList<TtsTimingMarker> Markers)>
+    private static async Task<(byte[] Audio, IReadOnlyList<TtsTimingMarker> SentenceMarkers, IReadOnlyList<TtsTimingMarker> WordMarkers)>
         ReadTimestampedStreamAsync(
             string text,
             HttpResponseMessage response,
@@ -311,14 +315,15 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             catch (FormatException) { }
         }
 
-        return (audio.ToArray(), BuildSentenceMarkers(text, alignments));
+        var (sentenceMarkers, wordMarkers) = BuildMarkers(text, alignments);
+        return (audio.ToArray(), sentenceMarkers, wordMarkers);
     }
 
-    private static IReadOnlyList<TtsTimingMarker> BuildSentenceMarkers(
+    private static (IReadOnlyList<TtsTimingMarker> SentenceMarkers, IReadOnlyList<TtsTimingMarker> WordMarkers) BuildMarkers(
         string text,
         SortedDictionary<int, (double Offset, List<TokenTime> Tokens)> alignments)
     {
-        if (alignments.Count == 0) return [];
+        if (alignments.Count == 0) return ([], []);
         var normalized = new StringBuilder(text.Length);
         var originalIndexes = new List<int>(text.Length);
         for (var index = 0; index < text.Length; index++)
@@ -328,11 +333,14 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             normalized.Append(value);
             originalIndexes.Add(index);
         }
-        if (normalized.Length == 0) return [];
+        if (normalized.Length == 0) return ([], []);
         var normalizedText = normalized.ToString();
 
         var tokens = new List<(int OriginalStart, double Seconds)>();
+        var wordMarkers = new List<TtsTimingMarker>();
         var cursor = 0;
+        var lastTokenSeconds = 0d;
+        var lastWordStart = 0;
         foreach (var alignment in alignments.Values)
         {
             foreach (var token in alignment.Tokens)
@@ -341,13 +349,26 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 if (tokenText.Length == 0) continue;
                 var match = normalizedText.IndexOf(tokenText, cursor, StringComparison.Ordinal);
                 if (match < 0) continue;
-                tokens.Add((originalIndexes[match], alignment.Offset + token.Start));
+                var originalStart = originalIndexes[match];
+                var originalEnd = originalIndexes[match + tokenText.Length - 1] + 1;
+                var originalLength = Math.Clamp(originalEnd - originalStart, 1, text.Length - originalStart);
+                var rawSeconds = alignment.Offset + token.Start;
+                var tokenSeconds = double.IsFinite(rawSeconds)
+                    ? Math.Max(lastTokenSeconds, Math.Max(0, rawSeconds))
+                    : lastTokenSeconds;
+                lastTokenSeconds = tokenSeconds;
+                tokens.Add((originalStart, tokenSeconds));
+                if (originalStart >= lastWordStart && originalLength > 0)
+                {
+                    wordMarkers.Add(new TtsTimingMarker(originalStart, originalLength, tokenSeconds));
+                    lastWordStart = originalStart;
+                }
                 cursor = match + tokenText.Length;
             }
         }
-        if (tokens.Count == 0) return [];
+        if (tokens.Count == 0) return ([], []);
 
-        var markers = new List<TtsTimingMarker>();
+        var sentenceMarkers = new List<TtsTimingMarker>();
         var tokenIndex = 0;
         var lastSeconds = 0d;
         foreach (var sentence in TtsTextSegmenter.SplitPlainTextSentences(
@@ -361,9 +382,9 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             if (tokenIndex >= tokens.Count) break;
             var seconds = Math.Max(lastSeconds, tokens[tokenIndex].Seconds);
             lastSeconds = seconds;
-            markers.Add(new TtsTimingMarker(sentence.Start, sentence.Length, seconds));
+            sentenceMarkers.Add(new TtsTimingMarker(sentence.Start, sentence.Length, seconds));
         }
-        return markers;
+        return (sentenceMarkers, wordMarkers);
     }
 
     private static char NormalizeSpeechChar(char value) =>

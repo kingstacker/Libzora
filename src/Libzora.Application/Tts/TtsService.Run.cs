@@ -194,13 +194,16 @@ public sealed partial class TtsService : IDisposable
                         continue;
                     }
 
-                    current = _documentAccessor();
-                    if (current is null)
-                        throw new InvalidOperationException("阅读器章节已关闭。");
-                    if (!string.Equals(current.Key, document.Key, StringComparison.Ordinal))
+                    if (livePlayer is null)
                     {
-                        documentChanged = true;
-                        break;
+                        current = _documentAccessor();
+                        if (current is null)
+                            throw new InvalidOperationException("阅读器章节已关闭。");
+                        if (!string.Equals(current.Key, document.Key, StringComparison.Ordinal))
+                        {
+                            documentChanged = true;
+                            break;
+                        }
                     }
 
                     if (!IsGenerationCurrent(generation)) return;
@@ -237,7 +240,8 @@ public sealed partial class TtsService : IDisposable
                         generation);
                     using var positionCancellation = CancellationTokenSource.CreateLinkedTokenSource(playbackCancellation.Token);
                     var positionTask = FollowSpeechPositionAsync(
-                        highlightDocument, segment, timingMarkers, generation, navigationVersion, positionCancellation.Token);
+                        highlightDocument, segment, timingMarkers, result?.WordTimingMarkers,
+                        generation, navigationVersion, positionCancellation.Token);
                     var timingTask = useTimingHighlights
                         ? FollowTimingHighlightsAsync(
                             highlightDocument,
@@ -249,9 +253,28 @@ public sealed partial class TtsService : IDisposable
                     try
                     {
                         if (livePlayer is not null)
+                        {
+                            if (selection is null && index + 1 < segments.Count)
+                                livePlayer.PrepareNext(segments[index + 1].Text, options);
                             await livePlayer.SpeakAsync(segment.Text, options, playbackCancellation.Token).ConfigureAwait(false);
+                        }
                         else
-                            await _player!.PlayAsync(result!.AudioPath!, playbackCancellation.Token).ConfigureAwait(false);
+                        {
+                            var playTask = _player!.PlayAsync(result!.AudioPath!, playbackCancellation.Token);
+                            if (!playTask.IsCompleted
+                                && selection is null
+                                && index + 1 < segments.Count
+                                && _player is ITtsAudioPreloader preloader
+                                && _queue?.TryGetCachedPath(new TtsQueueItem(
+                                    document.BookKey ?? document.Key,
+                                    document.ChapterKey ?? document.Key,
+                                    segments[index + 1],
+                                    options)) is { } nextAudioPath)
+                            {
+                                preloader.PrepareNextAudio(nextAudioPath);
+                            }
+                            await playTask.ConfigureAwait(false);
+                        }
                     }
                     catch (OperationCanceledException) when (playbackCancellation.IsCancellationRequested)
                     {

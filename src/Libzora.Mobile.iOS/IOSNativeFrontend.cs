@@ -386,6 +386,7 @@ internal sealed partial class IOSNativeFrontend
                 finally { _readerGate.Release(); }
                 return _shell.Preferences.Current;
             case "reader.open":
+                CancelSpeechPreview();
                 RequireOnboardingAcceptance();
                 _readerCancellation?.Cancel();
                 await _readerGate.WaitAsync(token);
@@ -559,6 +560,7 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task CloseReaderAsync()
     {
+        CancelSpeechPreview();
         _nowPlaying.Clear();
         if (_reader is not { } reader) return;
         reader.NativeCancelSearch();

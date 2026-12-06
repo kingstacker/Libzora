@@ -13,6 +13,8 @@ namespace Libzora.iOSHead;
 internal sealed class IOSTtsEngine : ITtsEngine
 {
     private static readonly TimeSpan SynthesisTimeout = TimeSpan.FromSeconds(60);
+    private static readonly object VoiceCacheGate = new();
+    private static AVSpeechSynthesisVoice[]? _cachedVoices;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AVSpeechSynthesizer _speech = new();
@@ -32,7 +34,7 @@ internal sealed class IOSTtsEngine : ITtsEngine
     public Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var voices = AVSpeechSynthesisVoice.GetSpeechVoices();
+        var voices = GetCachedSpeechVoices(refresh: true);
         return Task.FromResult(voices.Length > 0
             ? new TtsAvailability(true, "系统语音已就绪。")
             : new TtsAvailability(false, "这台设备没有可用的系统语音，请在系统设置中下载语音后重试。"));
@@ -42,7 +44,7 @@ internal sealed class IOSTtsEngine : ITtsEngine
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var matching = AVSpeechSynthesisVoice.GetSpeechVoices()
+        var matching = GetCachedSpeechVoices(refresh: true)
             .Where(IsSupportedLanguage)
             .ToArray();
         // Hide Apple's novelty/sound-effect and legacy robotic Eloquence voices
@@ -107,6 +109,8 @@ internal sealed class IOSTtsEngine : ITtsEngine
                 Rate = MapRate(options.RatePercent),
                 PitchMultiplier = Math.Clamp(1f + options.PitchHz / 100f, 0.5f, 2f),
                 Volume = Math.Clamp((options.VolumePercent + 100) / 100f, 0f, 1f),
+                PreUtteranceDelay = 0,
+                PostUtteranceDelay = SentencePostDelaySeconds(options.RatePercent),
             };
 
             var audio = new PcmCollector();
@@ -247,16 +251,35 @@ internal sealed class IOSTtsEngine : ITtsEngine
         _ => 0     // Default / Compact
     };
 
+    private static AVSpeechSynthesisVoice[] GetCachedSpeechVoices(bool refresh = false)
+    {
+        lock (VoiceCacheGate)
+        {
+            if (!refresh && _cachedVoices is { Length: > 0 })
+                return _cachedVoices;
+        }
+        var loaded = AVSpeechSynthesisVoice.GetSpeechVoices();
+        lock (VoiceCacheGate)
+        {
+            _cachedVoices = loaded;
+            return loaded;
+        }
+    }
+
     internal static AVSpeechSynthesisVoice? SelectVoice(string requested, string? text = null)
     {
-        var all = AVSpeechSynthesisVoice.GetSpeechVoices();
         if (!string.IsNullOrWhiteSpace(requested)
             && !string.Equals(requested, TtsOptions.DefaultVoice, StringComparison.Ordinal))
         {
             var exact = AVSpeechSynthesisVoice.FromIdentifier(requested);
             if (exact is not null)
                 return exact;
+        }
 
+        var all = GetCachedSpeechVoices();
+        if (!string.IsNullOrWhiteSpace(requested)
+            && !string.Equals(requested, TtsOptions.DefaultVoice, StringComparison.Ordinal))
+        {
             // Desktop voices are edge-tts names such as zh-CN-XiaoxiaoNeural.
             // Pick the highest-quality installed voice for the matching locale.
             var parts = requested.Split('-');
@@ -303,11 +326,17 @@ internal sealed class IOSTtsEngine : ITtsEngine
         var defaultRate = AVSpeechUtterance.DefaultSpeechRate;
         var mapped = multiplier <= 1f
             ? defaultRate * (0.55f + 0.45f * multiplier)
-            : defaultRate + (AVSpeechUtterance.MaximumSpeechRate - defaultRate) * ((multiplier - 1f) * 0.42f);
+            : defaultRate + (AVSpeechUtterance.MaximumSpeechRate - defaultRate) * ((multiplier - 1f) * 0.52f);
         return Math.Clamp(
             mapped,
             AVSpeechUtterance.MinimumSpeechRate,
             AVSpeechUtterance.MaximumSpeechRate);
+    }
+
+    internal static double SentencePostDelaySeconds(int ratePercent)
+    {
+        var speed = Math.Clamp(1.0 + ratePercent / 100.0, 0.5, 2.0);
+        return Math.Clamp(0.18 / speed, 0.05, 0.40);
     }
 
     public void Dispose()

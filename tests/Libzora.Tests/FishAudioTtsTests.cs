@@ -60,6 +60,22 @@ public sealed class FishAudioTtsTests
         Assert.Equal(0, markers[0].Seconds);
         Assert.Equal((4, 4), (markers[1].Start, markers[1].Length));
         Assert.Equal(1.2, markers[1].Seconds, 3);
+        Assert.NotNull(result.WordTimingMarkers);
+        Assert.Equal(2, result.WordTimingMarkers!.Count);
+        Assert.Equal((4, 3), (result.WordTimingMarkers[1].Start, result.WordTimingMarkers[1].Length));
+
+        var cacheRoot = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(cacheRoot);
+            var cached = await cache.WriteAsync("book", "chapter", "第一句。第二句。", new TtsOptions(), result.AudioPath!);
+            await cache.WriteTimingAsync(cached, result.AudioPath!, result.TimingMarkers, result.WordTimingMarkers);
+            var timingData = await cache.ReadTimingDataAsync(cached);
+            Assert.Equal(result.TimingMarkers, timingData.SentenceMarkers);
+            Assert.Equal(result.WordTimingMarkers, timingData.WordMarkers);
+        }
+        finally { TestHelpers.TryDelete(cacheRoot); }
+
         File.Delete(result.AudioPath!);
     }
 

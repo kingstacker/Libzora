@@ -177,7 +177,8 @@ public sealed record TtsResult(
     string Format,
     string? ErrorMessage = null,
     bool FromCache = false,
-    IReadOnlyList<TtsTimingMarker>? TimingMarkers = null)
+    IReadOnlyList<TtsTimingMarker>? TimingMarkers = null,
+    IReadOnlyList<TtsTimingMarker>? WordTimingMarkers = null)
 {
     public static TtsResult Success(
         string audioPath,
@@ -196,6 +197,11 @@ public sealed record TtsTimingMarker(int Start, int Length, double Seconds);
 public interface ITtsPlaybackClock
 {
     bool TryGetPosition(out TimeSpan position);
+    bool TryGetDuration(out TimeSpan duration)
+    {
+        duration = default;
+        return false;
+    }
 }
 
 public sealed record TtsAvailability(
@@ -265,6 +271,13 @@ public interface ITtsLiveSpeechPlayer
 {
     Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default);
     bool TryGetSpeechPosition(out int offset);
+    void PrepareNext(string text, TtsOptions options) { }
+}
+
+/// <summary>Optional look-ahead audio preloader to eliminate cold-start gaps between files.</summary>
+public interface ITtsAudioPreloader
+{
+    void PrepareNextAudio(string audioPath);
 }
 
 /// <summary>Optional notifications raised when the platform audio session pauses or resumes externally.</summary>

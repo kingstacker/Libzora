@@ -57,6 +57,7 @@ public sealed partial class TtsService : IDisposable
         TtsPlaybackState nextState;
         int segmentIndex;
         int segmentCount;
+        var replayCurrentSegment = false;
         lock (_gate)
         {
             if (_disposed || _loopTask is null) return;
@@ -68,10 +69,31 @@ public sealed partial class TtsService : IDisposable
             else
             {
                 if (_state != TtsPlaybackState.Paused || _player is { IsPaused: true }) return;
-                nextState = TtsPlaybackState.Playing;
+                if (_replayCurrentSegmentOnResume
+                    && _currentSegments is { Count: > 0 }
+                    && _currentSegmentIndex >= 0)
+                {
+                    _replayCurrentSegmentOnResume = false;
+                    _requestedSegmentIndex = _currentSegmentIndex;
+                    replayCurrentSegment = true;
+                    try { _playbackCancellation?.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                    nextState = TtsPlaybackState.Generating;
+                }
+                else
+                {
+                    nextState = TtsPlaybackState.Playing;
+                }
             }
             segmentIndex = _segmentIndex;
             segmentCount = _segmentCount;
+        }
+        if (replayCurrentSegment)
+        {
+            CancelPendingNavigation();
+            try { _player?.Stop(); }
+            catch { }
+            return;
         }
         if (paused)
         {
@@ -300,6 +322,9 @@ public sealed partial class TtsService : IDisposable
         if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
     }
 
+    /// <summary>Call when reader typography or viewport reflows without changing reading position.</summary>
+    public void NotifyLayoutChanged() => Interlocked.Increment(ref _layoutVersion);
+
     private void CancelPendingNavigation()
     {
         lock (_gate)
@@ -437,44 +462,194 @@ public sealed partial class TtsService : IDisposable
 
     private async Task FollowSpeechPositionAsync(
         ReaderTtsDocument document, TtsTextSegment segment,
-        IReadOnlyList<TtsTimingMarker>? markers, int generation, long navigationVersion, CancellationToken token)
+        IReadOnlyList<TtsTimingMarker>? sentenceMarkers,
+        IReadOnlyList<TtsTimingMarker>? wordMarkers,
+        int generation, long navigationVersion, CancellationToken token)
     {
         var livePlayer = LiveSpeechPlayer;
         var clock = _player as ITtsPlaybackClock;
         if (document.NavigateToSpeechOffset is null
-            || document.PageBreakOffsets is not { Count: > 0 } breaks
-            || (livePlayer is null && (clock is null || markers is not { Count: > 0 }))) return;
-
-        if (livePlayer is null)
+            || (livePlayer is null && clock is null))
         {
-            // Reject corrupt or ambiguous metadata rather than guessing a position.
-            var previousStart = -1;
-            var previousTime = -1d;
-            foreach (var marker in markers!)
-            {
-                if (marker.Start < previousStart || marker.Start < 0 || marker.Length <= 0
-                    || (long)marker.Start + marker.Length > segment.Text.Length
-                    || !double.IsFinite(marker.Seconds) || marker.Seconds < previousTime || marker.Seconds < 0)
-                    return;
-                previousStart = marker.Start;
-                previousTime = marker.Seconds;
-            }
+            return;
         }
 
-        var targets = breaks.Where(offset => offset > segment.Start && offset < segment.End)
-            .Distinct().OrderBy(offset => offset)
-            .Select(offset => (Offset: offset, Marker: livePlayer is null
-                ? markers!.FirstOrDefault(m => m.Start >= offset - segment.Start) : null))
-            .Where(target => livePlayer is not null || target.Marker is not null).ToArray();
-        for (var targetIndex = 0; targetIndex < targets.Length; targetIndex++)
+        var validWordMarkers = IsUsableTimingMarkers(segment, wordMarkers) ? wordMarkers : null;
+        var validSentenceMarkers = IsUsableTimingMarkers(segment, sentenceMarkers) ? sentenceMarkers : null;
+
+        static double? ResolveTargetSeconds(
+            int breakRel,
+            int segmentLength,
+            IReadOnlyList<TtsTimingMarker>? words,
+            IReadOnlyList<TtsTimingMarker>? sentences,
+            double? totalDurationSeconds)
         {
+            if (words is { Count: > 0 })
+            {
+                for (var i = 0; i < words.Count; i++)
+                {
+                    var marker = words[i];
+                    if (marker.Start + marker.Length <= breakRel) continue;
+                    if (marker.Start < breakRel && marker.Length > 1)
+                    {
+                        var spanEnd = i + 1 < words.Count
+                            ? words[i + 1].Seconds
+                            : (totalDurationSeconds is > 0 ? totalDurationSeconds.Value : marker.Seconds);
+                        if (spanEnd > marker.Seconds)
+                        {
+                            var fraction = (breakRel - marker.Start) / (double)marker.Length;
+                            return marker.Seconds + (spanEnd - marker.Seconds) * fraction;
+                        }
+                    }
+                    return marker.Seconds;
+                }
+
+                var lastWord = words[^1];
+                if (totalDurationSeconds is > 0 && totalDurationSeconds.Value > lastWord.Seconds
+                    && segmentLength > lastWord.Start)
+                {
+                    var fraction = Math.Clamp(
+                        (breakRel - lastWord.Start) / (double)(segmentLength - lastWord.Start),
+                        0,
+                        1);
+                    return lastWord.Seconds + (totalDurationSeconds.Value - lastWord.Seconds) * fraction;
+                }
+            }
+
+            if (sentences is { Count: > 0 })
+            {
+                for (var i = 0; i < sentences.Count; i++)
+                {
+                    var marker = sentences[i];
+                    if (marker.Start >= breakRel && marker.Start - breakRel <= 4)
+                        return marker.Seconds;
+                }
+
+                TtsTimingMarker? spanning = null;
+                var spanningIndex = -1;
+                for (var i = 0; i < sentences.Count; i++)
+                {
+                    if (sentences[i].Start < breakRel)
+                    {
+                        spanning = sentences[i];
+                        spanningIndex = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (spanning is not null && spanning.Start + spanning.Length > breakRel)
+                {
+                    double? spanEnd = spanningIndex + 1 < sentences.Count
+                        ? sentences[spanningIndex + 1].Seconds
+                        : (totalDurationSeconds is > 0 ? totalDurationSeconds.Value : null);
+                    if (spanEnd is > 0 && spanEnd.Value > spanning.Seconds && spanning.Length > 0)
+                    {
+                        var fraction = Math.Clamp(
+                            (breakRel - spanning.Start) / (double)spanning.Length,
+                            0,
+                            1);
+                        return spanning.Seconds + (spanEnd.Value - spanning.Seconds) * fraction;
+                    }
+                }
+
+                for (var i = 0; i < sentences.Count; i++)
+                {
+                    if (sentences[i].Start >= breakRel)
+                        return sentences[i].Seconds;
+                }
+            }
+
+            if (totalDurationSeconds is > 0 && segmentLength > 0)
+            {
+                var fraction = Math.Clamp(breakRel / (double)segmentLength, 0, 1);
+                return totalDurationSeconds.Value * fraction;
+            }
+
+            return null;
+        }
+
+        (int Offset, double? TargetSeconds)[] BuildTargets(
+            IReadOnlyList<int>? pageBreaks,
+            int minOffset,
+            double? totalDurationSeconds)
+        {
+            if (pageBreaks is not { Count: > 0 }) return [];
+            return pageBreaks
+                .Where(offset => offset > segment.Start && offset < segment.End && offset > minOffset)
+                .Distinct()
+                .OrderBy(offset => offset)
+                .Select(offset => (
+                    Offset: offset,
+                    TargetSeconds: livePlayer is not null
+                        ? null
+                        : ResolveTargetSeconds(
+                            offset - segment.Start,
+                            segment.Text.Length,
+                            validWordMarkers,
+                            validSentenceMarkers,
+                            totalDurationSeconds)))
+                .Where(target => livePlayer is not null || target.TargetSeconds is not null || totalDurationSeconds is null)
+                .ToArray();
+        }
+
+        var layoutVersion = Volatile.Read(ref _layoutVersion);
+        var lastNavigatedOffset = -1;
+        double? knownDuration = livePlayer is null && clock is not null && clock.TryGetDuration(out var initialDuration) && initialDuration > TimeSpan.Zero
+            ? initialDuration.TotalSeconds
+            : null;
+        var activeDocument = document;
+        var targets = BuildTargets(activeDocument.PageBreakOffsets, lastNavigatedOffset, knownDuration);
+        var targetIndex = 0;
+
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsGenerationCurrent(generation) || HasPendingSegmentRequest(generation)
+                || navigationVersion != Volatile.Read(ref _navigationVersion))
+                return;
+
+            var latestLayoutVersion = Volatile.Read(ref _layoutVersion);
+            if (latestLayoutVersion != layoutVersion)
+            {
+                layoutVersion = latestLayoutVersion;
+                var refreshed = _documentAccessor();
+                if (refreshed is null || !string.Equals(refreshed.Key, document.Key, StringComparison.Ordinal))
+                    return;
+                activeDocument = refreshed;
+                targets = BuildTargets(activeDocument.PageBreakOffsets, lastNavigatedOffset, knownDuration);
+                targetIndex = 0;
+            }
+
+            if (targetIndex >= targets.Length)
+            {
+                await Task.Delay(100, token).ConfigureAwait(false);
+                continue;
+            }
+
             var target = targets[targetIndex];
+            if (livePlayer is null && target.TargetSeconds is null)
+            {
+                if (clock!.TryGetDuration(out var duration) && duration > TimeSpan.Zero)
+                {
+                    knownDuration = duration.TotalSeconds;
+                    targets = BuildTargets(activeDocument.PageBreakOffsets, lastNavigatedOffset, knownDuration);
+                    targetIndex = 0;
+                    continue;
+                }
+                await Task.Delay(40, token).ConfigureAwait(false);
+                continue;
+            }
+
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 var state = GetStateSnapshot();
                 if (!IsGenerationCurrent(generation) || HasPendingSegmentRequest(generation)
                     || navigationVersion != Volatile.Read(ref _navigationVersion)) return;
+                if (Volatile.Read(ref _layoutVersion) != layoutVersion) break;
                 if (state == TtsPlaybackState.Paused)
                 {
                     await Task.Delay(40, token).ConfigureAwait(false);
@@ -482,14 +657,17 @@ public sealed partial class TtsService : IDisposable
                 }
                 if (livePlayer is not null
                     ? livePlayer.TryGetSpeechPosition(out var offset) && offset >= target.Offset - segment.Start
-                    : clock!.TryGetPosition(out var position) && position.TotalSeconds >= target.Marker!.Seconds)
+                    : clock!.TryGetPosition(out var position) && position.TotalSeconds >= target.TargetSeconds!.Value)
                     break;
                 await Task.Delay(40, token).ConfigureAwait(false);
             }
 
+            if (Volatile.Read(ref _layoutVersion) != layoutVersion)
+                continue;
+
             var current = _documentAccessor();
             if (current is null || current.Key != document.Key) return;
-            var mapped = document.MapHighlight?.Invoke(target.Offset, 1) ?? (target.Offset, 1);
+            var mapped = activeDocument.MapHighlight?.Invoke(target.Offset, 1) ?? (target.Offset, 1);
             using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
             var paused = false;
             lock (_gate)
@@ -497,26 +675,34 @@ public sealed partial class TtsService : IDisposable
                 if (_disposed || generation != _generation || _requestedSegmentIndex >= 0
                     || navigationVersion != Volatile.Read(ref _navigationVersion)) return;
                 if (_state == TtsPlaybackState.Paused)
+                {
                     paused = true;
+                }
                 else if (_state != TtsPlaybackState.Playing)
+                {
                     return;
+                }
                 else
+                {
                     _navigationCancellation = request;
+                }
             }
             if (paused)
             {
-                targetIndex--;
-                await Task.Delay(40, token).ConfigureAwait(false);
+                await Task.Delay(50, token).ConfigureAwait(false);
                 continue;
             }
             try
             {
-                await document.NavigateToSpeechOffset(mapped.Item1, request.Token).WaitAsync(request.Token).ConfigureAwait(false);
+                await activeDocument.NavigateToSpeechOffset!(mapped.Item1, request.Token).WaitAsync(request.Token).ConfigureAwait(false);
+                lastNavigatedOffset = target.Offset;
+                targetIndex++;
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
                 if (token.IsCancellationRequested) throw;
-                targetIndex--; // A pause can cancel a UI dispatch; retry after resume.
+                // A pause can cancel a UI dispatch; retry after resume.
+                await Task.Delay(50, token).ConfigureAwait(false);
             }
             catch { return; }
             finally

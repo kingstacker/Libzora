@@ -67,6 +67,7 @@ public sealed partial class TtsService : IDisposable
     private CancellationTokenSource? _navigationCancellation;
     private CancellationTokenSource? _playbackCancellation;
     private long _navigationVersion;
+    private long _layoutVersion;
     private Task? _loopTask;
     private readonly List<Task> _loopTasks = [];
     private Task? _startupTask;

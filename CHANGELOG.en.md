@@ -6,6 +6,31 @@ the Chinese changelog when the language is English.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.8 (2026-12-06)
+
+### Added
+
+- Fish Audio cloud read-aloud on desktop and iOS, selectable next to system voices with your own API key stored on-device, preset and custom voices, and a clear note that read-aloud text is sent to the cloud for synthesis.
+- Read-aloud startup now buffers the next sentences before playing and keeps a continuous lookahead, with multilingual punctuation pauses and a client-side audio cache that noticeably shortens gaps between sentences.
+- Twelve new tree avatar styles in the account center, with a unified account layout on desktop.
+- New open-book L app icon across macOS, iOS, Android, and the website, plus a solid menu-bar tray icon and a framed onboarding icon.
+- Kindle Scribe recovery: failed MTP sessions now retry and reconnect automatically.
+
+### Improved
+
+- Unified Liquid Glass surfaces in the iOS reader: search bar, read-aloud controls, bottom toolbar, selection actions, and highlight palette now share one configuration.
+- Whole series cards scale together when long-pressed (cover, title, author, and the "N volumes" badge), with animated badge appearance that honors Reduce Motion.
+- Footnote popups size to their content, justify text on desktop, and no longer clip long notes.
+- Streamlined read-aloud menu: engine, voices, preview, speed, volume, auto-advance, and sleep timer stay; previous/next sentence and the preview sample text are gone.
+- Reading materials support collapsible groups, recent-reading animation, and row taps that open the book directly.
+
+### Fixed
+
+- Deleting a book and importing the same file again no longer creates a duplicate reading record; history merges by file fingerprint.
+- Deleting highlights or notes on iOS updates the text layer, reading materials, and stats immediately instead of being overwritten by stale snapshots.
+- Fixed Kindle MTP sessions getting stuck after a failed open on macOS, and made debug builds report missing MTP libraries clearly.
+- Fixed some installs showing the system placeholder icon.
+
 ## 1.1.7 (2026-11-29)
 
 ### Added

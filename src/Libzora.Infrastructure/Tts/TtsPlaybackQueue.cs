@@ -20,6 +20,8 @@ public sealed class TtsPlaybackQueue : IDisposable
         string,
         Lazy<Task<TtsResult>>> _inflight = new(StringComparer.Ordinal);
     private readonly HashSet<Task<TtsResult>> _activeTasks = [];
+    private readonly HashSet<Lazy<Task<TtsResult>>> _speculative = [];
+    private readonly Dictionary<string, long> _prefetchRetryAfter = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private CancellationTokenSource _sessionCancellation = new();
     private CancellationTokenSource _prefetchCancellation = new();
@@ -81,7 +83,7 @@ public sealed class TtsPlaybackQueue : IDisposable
         var task = GetOrCreateCore(item, cancellationToken, out var shared);
         try
         {
-            var result = await task.ConfigureAwait(false);
+            var result = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
             if (!shared || result.IsSuccess) return result;
         }
         catch (OperationCanceledException) when (shared && !cancellationToken.IsCancellationRequested)
@@ -94,7 +96,8 @@ public sealed class TtsPlaybackQueue : IDisposable
     }
 
     private Task<TtsResult> GetOrCreateCore(
-        TtsQueueItem item, CancellationToken cancellationToken, out bool shared)
+        TtsQueueItem item, CancellationToken cancellationToken, out bool shared,
+        bool speculative = false)
     {
         ArgumentNullException.ThrowIfNull(item);
         var options = TtsOptions.Normalize(item.Options);
@@ -124,6 +127,7 @@ public sealed class TtsPlaybackQueue : IDisposable
             }
             actual = _inflight.GetOrAdd(cachePath, lazy);
             shared = !ReferenceEquals(actual, lazy);
+            if (!shared && speculative) _speculative.Add(actual);
             task = actual.Value;
             _activeTasks.Add(task);
         }
@@ -153,7 +157,28 @@ public sealed class TtsPlaybackQueue : IDisposable
     private async Task ObservePrefetchAsync(TtsQueueItem item, CancellationToken sessionToken, CancellationToken prefetchToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, prefetchToken);
-        try { await GetOrCreateAsync(item, linked.Token).ConfigureAwait(false); }
+        var key = _cache.GetCachePath(item.BookKey, item.ChapterKey,
+            item.Segment.Text, TtsOptions.Normalize(item.Options));
+        try
+        {
+            Task<TtsResult> task;
+            lock (_gate)
+            {
+                if (_disposed || linked.IsCancellationRequested
+                    || prefetchToken != _prefetchCancellation.Token) return;
+                if (_prefetchRetryAfter.TryGetValue(key, out var retryAfter)
+                    && Stopwatch.GetTimestamp() < retryAfter) return;
+                task = GetOrCreateCore(item, linked.Token, out _, speculative: true);
+            }
+            var result = await task.ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (_disposed || linked.IsCancellationRequested) return;
+                if (result.IsSuccess) _prefetchRetryAfter.Remove(key);
+                else if (_engine.Id == FishAudioTtsEngine.ProviderId)
+                    _prefetchRetryAfter[key] = Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency;
+            }
+        }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
     }
@@ -167,9 +192,31 @@ public sealed class TtsPlaybackQueue : IDisposable
             if (_disposed) return;
             previous = _prefetchCancellation;
             _prefetchCancellation = new CancellationTokenSource();
+            // A rapid resume must start fresh requests instead of adopting
+            // speculative tasks that are still unwinding cancellation.
+            foreach (var pair in _inflight)
+                if (_speculative.Contains(pair.Value)) RemoveIfCurrent(pair.Key, pair.Value);
+            _speculative.Clear();
+            _prefetchRetryAfter.Clear();
         }
         previous.Cancel();
         previous.Dispose();
+    }
+
+    /// <summary>Token for speculative work, including asynchronous chapter lookup.</summary>
+    public CancellationToken PrefetchToken
+    {
+        get { lock (_gate) return _prefetchCancellation.Token; }
+    }
+
+    /// <summary>Observe existing work without starting or retrying synthesis.</summary>
+    public Task<TtsResult>? GetPendingTask(TtsQueueItem item)
+    {
+        var key = _cache.GetCachePath(item.BookKey, item.ChapterKey,
+            item.Segment.Text, TtsOptions.Normalize(item.Options));
+        lock (_gate)
+            return !_disposed && _inflight.TryGetValue(key, out var pending)
+                && pending.IsValueCreated ? pending.Value : null;
     }
 
     /// <summary>Returns the cached file path if already persisted and non-empty.</summary>
@@ -234,33 +281,21 @@ public sealed class TtsPlaybackQueue : IDisposable
         TtsQueueItem item,
         CancellationToken cancellationToken)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, SessionToken);
+        cancellationToken = linked.Token;
         var generationSlots = Volatile.Read(ref _generationSlots);
         var acquired = false;
         string? temporaryPath = null;
         try
         {
+            // Ready audio must not wait behind synthesis/backoff occupying both
+            // slots. Recheck after acquiring in case another request filled it.
+            if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } cached)
+                return cached;
             await generationSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
-
-            var cached = await _cache.FindAsync(
-                    item.BookKey,
-                    item.ChapterKey,
-                    item.Segment.Text,
-                    item.Options,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (cached is not null)
-            {
-                var cachedTiming = await _cache.ReadTimingDataAsync(cached, cancellationToken).ConfigureAwait(false);
-                return TtsResult.Success(
-                    cached,
-                    TtsOptions.Normalize(item.Options).AudioFormat,
-                    fromCache: true) with
-                {
-                    TimingMarkers = cachedTiming.SentenceMarkers,
-                    WordTimingMarkers = cachedTiming.WordMarkers,
-                };
-            }
+            if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } filled)
+                return filled;
 
             var generated = await _engine.SynthesizeAsync(
                     item.Segment.Text,
@@ -319,6 +354,19 @@ public sealed class TtsPlaybackQueue : IDisposable
                 catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private async Task<TtsResult?> ReadCachedAsync(TtsQueueItem item, CancellationToken token)
+    {
+        var path = await _cache.FindAsync(item.BookKey, item.ChapterKey,
+            item.Segment.Text, item.Options, token).ConfigureAwait(false);
+        if (path is null) return null;
+        var timing = await _cache.ReadTimingDataAsync(path, token).ConfigureAwait(false);
+        return TtsResult.Success(path, item.Options.AudioFormat, fromCache: true) with
+        {
+            TimingMarkers = timing.SentenceMarkers,
+            WordTimingMarkers = timing.WordMarkers
+        };
     }
 
     public Task StopAsync() => StopAsync(DefaultStopTimeout);
@@ -409,7 +457,11 @@ public sealed class TtsPlaybackQueue : IDisposable
         finally
         {
             RemoveIfCurrent(key, lazy);
-            lock (_gate) _activeTasks.Remove(task);
+            lock (_gate)
+            {
+                _activeTasks.Remove(task);
+                _speculative.Remove(lazy);
+            }
         }
     }
 

@@ -95,6 +95,9 @@ internal static class IOSFishAudioSettings
 
     public static ITtsEngine CreateEngine()
     {
+#if DEBUG
+        if (IOSTtsBufferDiagnostics.Enabled) return new IOSTtsBufferDiagnostics.Engine();
+#endif
         if (!Selected) return new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"));
         var key = ReadKey();
         return new FishAudioTtsEngine(() => key);

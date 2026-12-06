@@ -157,6 +157,32 @@ def main() -> int:
             if colours != [expected]:
                 print(f"error: {capture['file']} TOC must use the reader's selected paper.", flush=True)
                 status = status or 1
+    if args.suite == "NativeFishAudioTests" and args.only and "testOfflineStartupBufferTiming" in args.only:
+        container = subprocess.run(
+            ["xcrun", "simctl", "get_app_container", args.simulator,
+             "com.kingstacker.libzora", "data"], capture_output=True, text=True)
+        metrics = Path(container.stdout.strip()) / "Documents" / "tts-buffer-metrics.log"
+        if container.returncode or not metrics.is_file():
+            print("error: offline TTS timing log is missing", flush=True)
+            status = status or 1
+        else:
+            content = metrics.read_text()
+            (output / "tts-buffer-metrics.log").write_text(content)
+            starts = re.findall(r"^start segment=(\d+) ", content, re.MULTILINE)
+            click = re.search(r"LIBZORA_TTS_CLICK_UNIX_MS:(\d+)", (output / "xcodebuild.log").read_text())
+            first = re.search(r"^start segment=1 .* unix-ms=(\d+)", content, re.MULTILINE)
+            if starts != [str(n) for n in range(1, 11)] or "failure stage=" in content or not click or not first:
+                print(f"error: expected click and 10 played audio segments, got {len(starts)}", flush=True)
+                status = status or 1
+            else:
+                tap_to_audio = int(first.group(1)) - int(click.group(1))
+                if tap_to_audio < 0:
+                    print("error: first audio precedes the recorded tap", flush=True)
+                    status = status or 1
+                else:
+                    with (output / "tts-buffer-metrics.log").open("a") as log:
+                        log.write(f"tap-to-first-audio-ms={tap_to_audio}\n")
+                    print(f"Offline TTS timing: verified 10 playback starts; tap to audio={tap_to_audio} ms", flush=True)
     (screenshots / "manifest.json").write_text(json.dumps(captures, ensure_ascii=False, indent=2))
     print(f"UI results: {output}; exit={status}")
     return status

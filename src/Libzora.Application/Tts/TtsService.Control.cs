@@ -22,6 +22,8 @@ public sealed partial class TtsService : IDisposable
             var nextOptions = BuildOptions(normalized);
             _settings = normalized;
             optionsChanged = !Equals(previousOptions, nextOptions);
+            if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
+                _queue?.CancelPrefetch();
             if (optionsChanged
                 && _loopTask is { IsCompleted: false }
                 && _currentSegments is { Count: > 0 }
@@ -32,6 +34,11 @@ public sealed partial class TtsService : IDisposable
                     _replayCurrentSegmentOnResume = false;
                     _requestedSegmentIndex = _currentSegmentIndex;
                     restartActiveSegment = true;
+                    if (_engine?.Id == FishAudioTtsEngine.ProviderId)
+                    {
+                        try { _player?.Stop(); }
+                        catch { }
+                    }
                     try { _playbackCancellation?.Cancel(); }
                     catch (ObjectDisposedException) { }
                 }
@@ -42,13 +49,14 @@ public sealed partial class TtsService : IDisposable
             }
         }
 
-        if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
-            _queue?.CancelPrefetch();
         if (restartActiveSegment)
         {
             CancelPendingNavigation();
-            try { _player?.Stop(); }
-            catch { }
+            if (_engine?.Id != FishAudioTtsEngine.ProviderId)
+            {
+                try { _player?.Stop(); }
+                catch { }
+            }
         }
     }
 
@@ -76,6 +84,13 @@ public sealed partial class TtsService : IDisposable
                     _replayCurrentSegmentOnResume = false;
                     _requestedSegmentIndex = _currentSegmentIndex;
                     replayCurrentSegment = true;
+                    if (_engine?.Id == FishAudioTtsEngine.ProviderId)
+                    {
+                        _state = TtsPlaybackState.Generating;
+                        _bufferGenerationPaused = false;
+                        try { _player?.Stop(); }
+                        catch { }
+                    }
                     try { _playbackCancellation?.Cancel(); }
                     catch (ObjectDisposedException) { }
                     nextState = TtsPlaybackState.Generating;
@@ -91,8 +106,11 @@ public sealed partial class TtsService : IDisposable
         if (replayCurrentSegment)
         {
             CancelPendingNavigation();
-            try { _player?.Stop(); }
-            catch { }
+            if (_engine?.Id != FishAudioTtsEngine.ProviderId)
+            {
+                try { _player?.Stop(); }
+                catch { }
+            }
             return;
         }
         if (paused)
@@ -101,18 +119,33 @@ public sealed partial class TtsService : IDisposable
             if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
         }
         SetState(nextState, null, segmentIndex, segmentCount);
+        if (paused) (_player as ITtsAudioPreloader)?.ClearPreparedAudio();
+        else RefillCurrentAudioBuffer();
     }
 
     public void PauseOrResume()
     {
-        if (_disposed || _player is null) return;
-
+        var player = _player;
+        if (_disposed || player is null) return;
         TtsPlaybackState state;
         lock (_gate) state = _state;
-        if (state == TtsPlaybackState.Playing)
+        if (state == TtsPlaybackState.Playing
+            || (state == TtsPlaybackState.Generating && _engine?.Id == FishAudioTtsEngine.ProviderId))
         {
-            _player.Pause();
-            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+            lock (_gate)
+            {
+                _state = TtsPlaybackState.Paused;
+                if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+                if (state == TtsPlaybackState.Generating && _currentSegmentIndex >= 0)
+                {
+                    _bufferGenerationPaused = true;
+                    _requestedSegmentIndex = _currentSegmentIndex;
+                    try { _playbackCancellation?.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                }
+            }
+            player.Pause();
+            (player as ITtsAudioPreloader)?.ClearPreparedAudio();
             CancelPendingNavigation();
             SetState(
                 TtsPlaybackState.Paused,
@@ -132,6 +165,13 @@ public sealed partial class TtsService : IDisposable
                     _replayCurrentSegmentOnResume = false;
                     _requestedSegmentIndex = _currentSegmentIndex;
                     replayCurrentSegment = true;
+                    if (_engine?.Id == FishAudioTtsEngine.ProviderId)
+                    {
+                        _state = TtsPlaybackState.Generating;
+                        _bufferGenerationPaused = false;
+                        try { _player?.Stop(); }
+                        catch { }
+                    }
                     try { _playbackCancellation?.Cancel(); }
                     catch (ObjectDisposedException) { }
                 }
@@ -140,17 +180,27 @@ public sealed partial class TtsService : IDisposable
             if (replayCurrentSegment)
             {
                 CancelPendingNavigation();
-                try { _player.Stop(); }
-                catch { }
+                if (_engine?.Id != FishAudioTtsEngine.ProviderId)
+                {
+                    try { player.Stop(); }
+                    catch { }
+                }
                 return;
             }
 
-            _player.Resume();
+            var resumeGeneration = false;
+            lock (_gate)
+            {
+                resumeGeneration = _bufferGenerationPaused;
+                _bufferGenerationPaused = false;
+            }
+            player.Resume();
             SetState(
-                TtsPlaybackState.Playing,
+                resumeGeneration ? TtsPlaybackState.Generating : TtsPlaybackState.Playing,
                 null,
                 SegmentIndex,
                 SegmentCount);
+            RefillCurrentAudioBuffer();
         }
     }
 
@@ -175,15 +225,15 @@ public sealed partial class TtsService : IDisposable
             if (target == _currentSegmentIndex) return Task.CompletedTask;
             _replayCurrentSegmentOnResume = false;
             _requestedSegmentIndex = target;
+            if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+            _player.Stop();
             try { _playbackCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
         }
 
         CancelPendingNavigation();
-        // The session stays alive while speculative Fish Audio requests are
-        // discarded; the requested segment will start its own look-ahead.
-        if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
-        _player.Stop();
+        // Cancellation and player stop precede releasing the control gate so
+        // they cannot cancel a new window started by the resumed loop.
         return Task.CompletedTask;
     }
 
@@ -241,6 +291,7 @@ public sealed partial class TtsService : IDisposable
             _loopTask = null;
             _requestedSegmentIndex = -1;
             _replayCurrentSegmentOnResume = false;
+            _bufferGenerationPaused = false;
             _stopAfterCurrentChapter = false;
             stopGeneration = ++_generation;
             try { _playbackCancellation?.Cancel(); }

@@ -81,6 +81,90 @@ final class NativeShelfPreviewTests: XCTestCase {
         XCTAssertTrue(wait { !self.app.buttons["book.action.details"].exists && front.isHittable })
     }
 
+    func testSeriesBadgeSurvivesOtherBookNavigationAndRefresh() {
+        let front = findSeries()
+        let badge = app.buttons.matching(identifier: "books.series.公版阅读选集")
+            .allElementsBoundByIndex.first { $0.isHittable && $0.value is String }!
+        let originalCount = badge.value as? String
+        let source = front.frame
+        seriesCrop = CGRect(x: max(0, source.minX - 20), y: source.minY - 25,
+                            width: source.width + 40, height: source.height + 88)
+        capture("series-navigation-before")
+        let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY == source.minY }!
+        for attempt in 1...3 {
+            other.press(forDuration: 0.9)
+            XCTAssertTrue(app.buttons["book.action.details"].waitForExistence(timeout: 10))
+            capture("series-other-preview-\(attempt)")
+            app.buttons["book.action.details"].tap()
+            XCTAssertTrue(app.buttons["book.read"].waitForExistence(timeout: 10))
+            app.buttons["book.back"].tap()
+            XCTAssertTrue(badge.waitForExistence(timeout: 10))
+            XCTAssertEqual(badge.value as? String, originalCount)
+            other.tap()
+            XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 45))
+            if !app.buttons["reader.close"].exists {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            }
+            app.buttons["reader.close"].tap()
+            XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 15))
+            // Consecutive captures include the source handoff, before a settle delay.
+            for frame in 1...4 {
+                XCTAssertTrue(badge.exists)
+                XCTAssertEqual(badge.value as? String, originalCount)
+                captureImmediate("series-return-\(attempt)-\(frame)")
+            }
+        }
+        let shelf = app.scrollViews["library.ready"]
+        let start = shelf.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        let end = shelf.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        settle()
+        XCTAssertTrue(badge.isHittable)
+        XCTAssertEqual(badge.value as? String, originalCount)
+        capture("series-refresh-restored")
+    }
+
+    func testSeriesBadgeExpansionAndPreviewTiming() { checkSeriesTiming(reduceMotion: false) }
+
+    /// Select explicitly after enabling the simulator's system Reduce Motion.
+    func testSeriesBadgeReducedMotionTiming() { checkSeriesTiming(reduceMotion: true) }
+
+    private func checkSeriesTiming(reduceMotion: Bool) {
+        let front = findSeries()
+        let source = front.frame
+        seriesCrop = CGRect(x: max(0, source.minX - 20), y: source.minY - 25,
+                            width: source.width + 40, height: source.height + 88)
+        let badge = app.buttons.matching(identifier: "books.series.公版阅读选集")
+            .allElementsBoundByIndex.first { $0.isHittable && $0.value is String }!
+        let originalCount = badge.value as? String
+        capture("series-expansion-before")
+        for attempt in 1...3 {
+            // The transparent UIKit touch layer and SwiftUI label share an
+            // identifier; target the visible badge, not a stale bound index.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: source.maxX - 16, dy: source.maxY - 12)).tap()
+            XCTAssertTrue(app.descendants(matching: .any)["books.series.detail"].waitForExistence(timeout: 10))
+            capture("series-expanded-\(attempt)")
+            app.buttons["books.series.close"].tap()
+            for frame in 1...4 { captureImmediate("series-collapse-\(attempt)-\(frame)") }
+            XCTAssertTrue(wait { badge.isHittable })
+            XCTAssertEqual(badge.value as? String, originalCount)
+            front.press(forDuration: 0.9)
+            XCTAssertTrue(app.staticTexts["book.preview.seriesCount"].waitForExistence(timeout: 10))
+            XCTAssertEqual(app.staticTexts["book.preview.seriesCount"].label, originalCount)
+            capture("series-preview-lift-\(attempt)")
+            let bookID = String(front.identifier.dropFirst("books.series.front.".count))
+            let preview = app.descendants(matching: .any)["book.preview.\(bookID)"]
+            XCTAssertEqual(preview.frame.width / source.width, reduceMotion ? 1 : 1.1, accuracy: 0.03,
+                           "System Reduce Motion must remove the whole card/badge scale together.")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.10)).tap()
+            XCTAssertTrue(wait { !self.app.buttons["book.action.details"].exists && front.isHittable })
+            for frame in 1...4 { captureImmediate("series-preview-return-\(attempt)-\(frame)") }
+        }
+        capture("series-expansion-restored")
+    }
+
     func testReaderTopAndBottomGlassVisualComparison() { compareReaderGlass(prefix: "reader") }
 
     func testReaderLegacyMaterialVisualComparison() { compareReaderGlass(prefix: "legacy") }
@@ -246,6 +330,11 @@ final class NativeShelfPreviewTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
+        captureImmediate(name)
+        settle()
+    }
+
+    private func captureImmediate(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let attachment: XCTAttachment
         if name.hasPrefix("series"), let crop = seriesCrop, let image = screenshot.image.cgImage {
@@ -261,7 +350,6 @@ final class NativeShelfPreviewTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         print("LIBZORA_VISUAL_CHECKPOINT: \(name)")
-        settle()
     }
 
     private func settle() { RunLoop.current.run(until: Date().addingTimeInterval(1.2)) }

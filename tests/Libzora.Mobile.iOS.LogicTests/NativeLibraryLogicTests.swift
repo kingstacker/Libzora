@@ -151,10 +151,28 @@ struct NativeLibraryLogicTests {
 
     static func main() {
         testAdaptiveLayout()
+        check(NativeSeriesPresentationPolicy.duration(reduceMotion: false) == 0.26,
+              "Panel and badge share a 260ms animation and teardown boundary")
+        check(NativeSeriesPresentationPolicy.duration(reduceMotion: true) == 0.12,
+              "Reduced motion uses a short crossfade")
+        for expanded in [false, true] {
+            check(NativeSeriesPresentationPolicy.badgeScale(expanded: expanded, reduceMotion: true) == 1,
+                  "Reduced motion never scales the source badge")
+            check(NativeSeriesPresentationPolicy.panelScale(visible: !expanded, reduceMotion: true) == 1,
+                  "Reduced motion never scales the series panel")
+        }
+        check(NativeSeriesPresentationPolicy.badgeScale(expanded: false, reduceMotion: false) == 1
+              && NativeSeriesPresentationPolicy.badgeScale(expanded: true, reduceMotion: false) == 0.92,
+              "Only an expanded series fades/scales its own badge")
         let multiAuthor = stack([book("two", "Second", author: "B", series: "Collection", index: 2),
                                  book("one", "First", author: "A", series: "Collection", index: 1)])
         check(multiAuthor.books.map(\.id) == ["one", "two"], "Explicit multi-author series must group and sort")
         check(multiAuthor.id.authors.isEmpty, "Explicit series identity must not depend on authors")
+        let reordered = stack(Array(multiAuthor.books.reversed()))
+        check(reordered.id == multiAuthor.id && reordered.books.count == multiAuthor.books.count,
+              "Navigation refresh/reordering keeps series identity and badge count")
+        check(multiAuthor.booksByPromoting("two").count == multiAuthor.books.count,
+              "Promoting the reader's front cover never resets the series count")
 
         let folded = stack([book("two", "Second", series: "Ｃｏｌｌｅｃｔｉｏｎ", index: 2),
                             book("one", "First", series: " collection ", index: 1)])

@@ -80,6 +80,7 @@ public sealed class TtsPlaybackQueue : IDisposable
         TtsQueueItem item,
         CancellationToken cancellationToken = default)
     {
+        PrioritizeMissingPlayback(item);
         var task = GetOrCreateCore(item, cancellationToken, out var shared);
         try
         {
@@ -92,7 +93,28 @@ public sealed class TtsPlaybackQueue : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        PrioritizeMissingPlayback(item);
         return await GetOrCreateCore(item, cancellationToken, out _).ConfigureAwait(false);
+    }
+
+    private void PrioritizeMissingPlayback(TtsQueueItem item)
+    {
+        if (_engine.Id != FishAudioTtsEngine.ProviderId || TryGetCachedPath(item) is not null) return;
+        var key = _cache.GetCachePath(item.BookKey, item.ChapterKey, item.Segment.Text,
+            TtsOptions.Normalize(item.Options));
+        bool shouldCancel;
+        lock (_gate)
+        {
+            shouldCancel = !_disposed
+                && (!_inflight.TryGetValue(key, out var pending)
+                    || pending.IsValueCreated && pending.Value.IsCompleted)
+                && TryGetCachedPath(item) is null
+                && _speculative.Count > 0;
+        }
+        // An absent/failed current item must not wait behind the long window.
+        // Ready files survive and the playback loop refills after the current
+        // request enters the queue. Normal adoption never cancels look-ahead.
+        if (shouldCancel) CancelPrefetch();
     }
 
     private Task<TtsResult> GetOrCreateCore(
@@ -110,7 +132,7 @@ public sealed class TtsPlaybackQueue : IDisposable
             ? SessionToken
             : cancellationToken;
         var lazy = new Lazy<Task<TtsResult>>(
-            () => GenerateAsync(item with { Options = options }, token),
+            () => GenerateAsync(item with { Options = options }, token, speculative),
             LazyThreadSafetyMode.ExecutionAndPublication);
         Lazy<Task<TtsResult>> actual;
         Task<TtsResult> task;
@@ -279,7 +301,8 @@ public sealed class TtsPlaybackQueue : IDisposable
 
     private async Task<TtsResult> GenerateAsync(
         TtsQueueItem item,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool speculative)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, SessionToken);
         cancellationToken = linked.Token;
@@ -292,15 +315,20 @@ public sealed class TtsPlaybackQueue : IDisposable
             // slots. Recheck after acquiring in case another request filled it.
             if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } cached)
                 return cached;
-            await generationSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
-            acquired = true;
+            // Fish owns its HTTP concurrency limit and releases that slot while
+            // backing off. Do not add a second slot around the whole retry loop,
+            // which would prevent later ready requests from using the network.
+            if (_engine is not FishAudioTtsEngine || _maxConcurrentGenerations < 2)
+            {
+                await generationSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                acquired = true;
+            }
             if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } filled)
                 return filled;
 
-            var generated = await _engine.SynthesizeAsync(
-                    item.Segment.Text,
-                    item.Options,
-                    cancellationToken)
+            var generated = await (speculative && _engine is FishAudioTtsEngine fish
+                    ? fish.SynthesizePrefetchAsync(item.Segment.Text, item.Options, cancellationToken)
+                    : _engine.SynthesizeAsync(item.Segment.Text, item.Options, cancellationToken))
                 .ConfigureAwait(false);
             temporaryPath = generated.AudioPath;
             if (!generated.IsSuccess)

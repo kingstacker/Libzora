@@ -266,22 +266,32 @@ public static class TtsTextSegmenter
 
     /// <summary>
     /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>;
-    /// only the single starting sentence containing <paramref name="unmergedOffset"/>
-    /// stays sentence-sized so playback starts fast while keeping subsequent rhythm steady.
+    /// the window at or after <paramref name="unmergedOffset"/> stays sentence-sized
+    /// so early look-ahead is not delayed by a much larger request.
     /// Offsets still refer to the original <paramref name="text"/>.
     /// </summary>
     public static IReadOnlyList<TtsTextSegment> MergeAdjacentSegments(
         string? text,
         IReadOnlyList<TtsTextSegment> segments,
         int targetCharacters,
-        int unmergedOffset = -1)
+        int unmergedOffset = -1,
+        int unmergedSentenceCount = 1,
+        int firstMergedTargetCharacters = 0)
     {
         ArgumentNullException.ThrowIfNull(segments);
         if (string.IsNullOrEmpty(text) || segments.Count <= 1)
             return segments;
 
-        bool ContainsUnmerged(TtsTextSegment segment) =>
-            unmergedOffset >= segment.Start && unmergedOffset < segment.End;
+        var unmergedStart = -1;
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (unmergedOffset < 0 || unmergedOffset >= segments[i].End) continue;
+            unmergedStart = i;
+            break;
+        }
+        var unmergedEnd = unmergedStart < 0 ? -1 : unmergedStart
+            + Math.Clamp(unmergedSentenceCount, 1, segments.Count - unmergedStart);
+        bool IsUnmerged(int i) => i >= unmergedStart && i < unmergedEnd;
 
         targetCharacters = Math.Max(1, targetCharacters);
         var merged = new List<TtsTextSegment>(segments.Count);
@@ -289,19 +299,22 @@ public static class TtsTextSegmenter
         while (index < segments.Count)
         {
             var first = segments[index];
-            if (ContainsUnmerged(first))
+            if (IsUnmerged(index))
             {
                 merged.Add(first);
                 index++;
                 continue;
             }
 
+            var limit = index == unmergedEnd && firstMergedTargetCharacters > 0
+                ? Math.Min(targetCharacters, firstMergedTargetCharacters)
+                : targetCharacters;
             var end = first.End;
             var next = index + 1;
             while (next < segments.Count
-                && !ContainsUnmerged(segments[next])
+                && !IsUnmerged(next)
                 && segments[next].Start >= first.Start
-                && segments[next].End - first.Start <= targetCharacters)
+                && segments[next].End - first.Start <= limit)
             {
                 end = segments[next].End;
                 next++;

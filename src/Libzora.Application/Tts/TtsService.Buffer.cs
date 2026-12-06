@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -45,6 +46,11 @@ public sealed partial class TtsService
         => new(document.BookKey ?? document.Key, document.ChapterKey ?? document.Key,
             segment, options);
 
+    private int AudioBufferDepth(int configuredDepth)
+        => configuredDepth > 0 && _engine?.Id == FishAudioTtsEngine.ProviderId
+            ? Math.Max(configuredDepth, FishAudioTtsEngine.BufferTargetSegments)
+            : configuredDepth;
+
     private void FillAudioBuffer(
         IReadOnlyList<TtsTextSegment> segments, int index,
         ReaderTtsDocument document, TtsOptions options, int depth,
@@ -52,7 +58,7 @@ public sealed partial class TtsService
     {
         if (_queue is null || depth <= 0 || GetStateSnapshot() == TtsPlaybackState.Paused)
             return;
-        _queue.Prefetch(segments.Skip(index + 1).Take(depth)
+        _queue.Prefetch(segments.Skip(index + 1).Take(AudioBufferDepth(depth))
             .Select(segment => BufferItem(document, segment, options)), token);
     }
 
@@ -62,20 +68,27 @@ public sealed partial class TtsService
         CancellationToken token)
     {
         if (_queue is null || depth <= 0 || index + 1 >= segments.Count) return;
-        // Only the immediate successor is required: a ready third segment must
-        // not hide an unready second one, nor delay a ready first+second pair.
-        var next = BufferItem(document, segments[index + 1], options);
-        if (_queue.TryGetCachedPath(next) is not null) return;
-        var pending = _queue.GetPendingTask(next);
-        if (pending is null) return; // Failure/cancellation: foreground retries on demand.
-        try
+        // A short chapter heading can finish before the next two requests
+        // complete. Give both successors the same bounded startup budget;
+        // never retry speculative failures or hold ready audio past the budget.
+        var deadline = Stopwatch.GetTimestamp() + (long)(StartupBufferWait.TotalSeconds * Stopwatch.Frequency);
+        var required = segments[index].Length <= 12 ? Math.Min(depth, 2) : 1;
+        for (var offset = 1; offset <= required && index + offset < segments.Count; offset++)
         {
-            await pending.WaitAsync(StartupBufferWait, token).ConfigureAwait(false);
+            var next = BufferItem(document, segments[index + offset], options);
+            if (_queue.TryGetCachedPath(next) is not null) continue;
+            var pending = _queue.GetPendingTask(next);
+            if (pending is null) break;
+            var remaining = TimeSpan.FromSeconds((deadline - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency);
+            if (remaining <= TimeSpan.Zero) break;
+            try
+            {
+                var result = await pending.WaitAsync(remaining, token).ConfigureAwait(false);
+                if (!result.IsSuccess) break;
+            }
+            catch (TimeoutException) { break; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
         }
-        catch (TimeoutException) { }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-        // Prefetch returns failure results; do not retry them inside the startup
-        // barrier or let speculative failure prevent the first audio playing.
     }
 
     private async Task PrepareNextAudioWhenReadyAsync(

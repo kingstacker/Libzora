@@ -15,10 +15,11 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     // Remote synthesis usually outlasts one short sentence. Adjacent short
     // sentences share one request for smoother playback, while the timestamp
     // stream keeps sentence-sized highlight ranges. The default look-ahead is
-    // two segments; the shared playback service refills it continuously.
+    // two requests in flight; the shared playback service maintains a longer
+    // bounded queue to keep those slots occupied ahead of playback.
     public const int MergeTargetCharacters = 300;
     public const int BufferLowWaterSegments = 2;
-    public const int BufferTargetSegments = 4;
+    public const int BufferTargetSegments = 8;
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),
@@ -36,8 +37,8 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     private readonly bool _ownsClient;
     private readonly TimeSpan _timeout;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
-    // Covers both playback and preview, including retries. Keep below paid-tier
-    // limits and let the existing backoff handle stricter free-tier limits.
+    // Covers active HTTP requests from playback, prefetch and preview. Backoff
+    // releases its slot so a ready/later request is not stuck behind retries.
     private readonly SemaphoreSlim _requestSlots = new(2, 2);
     private bool _disposed;
 
@@ -96,7 +97,15 @@ public sealed class FishAudioTtsEngine : ITtsEngine
         catch (IOException) { }
     }
 
-    public async Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+    public Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+        => SynthesizeCoreAsync(text, options, 3, cancellationToken);
+
+    // Speculative 429s are retried by the queue's cooldown/promotion policy,
+    // not by sleeping while occupying a synthesis slot for later sentences.
+    internal Task<TtsResult> SynthesizePrefetchAsync(string text, TtsOptions options, CancellationToken cancellationToken)
+        => SynthesizeCoreAsync(text, options, 1, cancellationToken);
+
+    private async Task<TtsResult> SynthesizeCoreAsync(string text, TtsOptions options, int attempts, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
@@ -111,11 +120,11 @@ public sealed class FishAudioTtsEngine : ITtsEngine
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_timeout);
-            await _requestSlots.WaitAsync(timeout.Token).ConfigureAwait(false);
-            acquired = true;
             var client = GetHttpClient();
-            for (var attempt = 0; attempt < 3; attempt++)
+            for (var attempt = 0; attempt < attempts; attempt++)
             {
+                await _requestSlots.WaitAsync(timeout.Token).ConfigureAwait(false);
+                acquired = true;
                 using var request = new HttpRequestMessage(HttpMethod.Post,
                     "https://api.fish.audio/v1/tts/stream/with-timestamp");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -142,8 +151,11 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 request.Content = new ByteArrayContent(body.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < 2)
+                if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt + 1 < attempts)
                 {
+                    response.Dispose();
+                    _requestSlots.Release();
+                    acquired = false;
                     await _delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), timeout.Token).ConfigureAwait(false);
                     continue;
                 }

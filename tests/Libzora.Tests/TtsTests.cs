@@ -782,7 +782,7 @@ public sealed class TtsTests
             await WaitForPlaybackAsync(1);
             player.ReleasePlayback();
             await WaitForPlaybackAsync(2);
-            // Segment 2 is the first merged pair (two 120-character sentences starting at offset 120).
+            // Segment 2 is the small first-body sentence, starting at offset 120.
             await WaitForHighlightAsync((120, 4));
             player.Seconds = 1.2;
             await WaitForHighlightAsync((124, 4));
@@ -815,13 +815,15 @@ public sealed class TtsTests
     }
 
     [Fact]
-    public async Task FishAudioStartsWithASingleSentenceThenMerges()
+    public async Task FishAudioKeepsTitleAndFirstBodySentenceSmallThenRampsToMergedAudio()
     {
         var root = CreateTemporaryDirectory();
         try
         {
-            var sentence = new string('甲', 119) + "。";
-            var text = string.Concat(Enumerable.Repeat(sentence, 4));
+            var sentences = Enumerable.Range(0, 8)
+                .Select(i => $"{i:D2}" + new string('甲', 47) + "。").ToArray();
+            var sentence = sentences[0];
+            var text = string.Concat(sentences);
             var engine = new FakeEngine { EngineId = FishAudioTtsEngine.ProviderId };
             var player = new FakePlayer();
             var document = new ReaderTtsDocument(
@@ -844,7 +846,10 @@ public sealed class TtsTests
 
             var requests = engine.Requests.ToArray();
             Assert.Equal(sentence, requests[0].Text);
-            Assert.Contains(requests, request => request.Text.Length > sentence.Length);
+            Assert.Contains(requests, request => request.Text == sentences[1]);
+            Assert.Contains(requests, request => request.Text == sentences[2]);
+            Assert.Contains(requests, request => request.Text == sentences[3]);
+            Assert.Contains(requests, request => request.Text == string.Concat(sentences[4..]));
         }
         finally { DeleteTemporaryDirectory(root); }
     }
@@ -2023,7 +2028,7 @@ public sealed class TtsTests
         try
         {
             var sentence = new string('甲', 119) + "。";
-            var text = string.Concat(Enumerable.Repeat(sentence, 3));
+            var text = string.Concat(Enumerable.Repeat(sentence, 6));
             var engine = new FakeEngine
             {
                 EngineId = FishAudioTtsEngine.ProviderId,
@@ -2046,6 +2051,13 @@ public sealed class TtsTests
             await WaitForPlaybackCountAsync(player, 1);
             player.ReleasePlayback();
             await WaitForPlaybackCountAsync(player, 2);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 3);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 4);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 5);
+            // Exercise the steady-state merged pair, not a small startup chunk.
 
             service.PauseOrResume();
             Assert.Equal(TtsPlaybackState.Paused, service.State);
@@ -2058,11 +2070,11 @@ public sealed class TtsTests
             while (DateTime.UtcNow < deadline)
             {
                 lock (highlights)
-                    if (highlights.Contains((240, 4))) break;
+                    if (highlights.Contains((600, 4))) break;
                 await Task.Delay(30);
             }
             lock (highlights)
-                Assert.Contains((240, 4), highlights);
+                Assert.Contains((600, 4), highlights);
             await service.StopAsync();
         }
         finally { DeleteTemporaryDirectory(root); }

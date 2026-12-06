@@ -76,7 +76,7 @@ public sealed partial class TtsService : IDisposable
                 startOffset: nextDocument.StartOffset);
             var options = BuildOptions(settings);
             cancellationToken.ThrowIfCancellationRequested();
-            var prefetchLimit = settings.PrefetchCount;
+            var prefetchLimit = AudioBufferDepth(settings.PrefetchCount);
             _queue?.Prefetch(
                 nextSegments
                     .Take(prefetchLimit)

@@ -149,9 +149,10 @@ public sealed partial class TtsService : IDisposable
 
     /// <summary>
     /// Sentence segments; Fish Audio merges adjacent short sentences into one
-    /// request, except around <paramref name="startOffset"/>: the first spoken
-    /// chunk stays sentence-sized so audio starts sooner. Sentence timing
-    /// markers keep the highlight sentence-sized.
+    /// request, except around <paramref name="startOffset"/>: the first three
+    /// chunks stay sentence-sized. A short chapter title must not
+    /// be followed by a long request that cannot finish in time. The next
+    /// chunk ramps to 75 characters before the steady-state window.
     /// </summary>
     private IReadOnlyList<TtsTextSegment> BuildSegments(
         string text,
@@ -170,7 +171,9 @@ public sealed partial class TtsService : IDisposable
                 Math.Min(
                     FishAudioTtsEngine.MergeTargetCharacters,
                     settings.MaxCharactersPerRequest),
-                startOffset)
+                startOffset,
+                unmergedSentenceCount: 3,
+                firstMergedTargetCharacters: FishAudioTtsEngine.MergeTargetCharacters / 4)
             : sentences;
     }
 

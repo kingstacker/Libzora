@@ -128,7 +128,7 @@ public sealed partial class TtsService : IDisposable
                         }
                         var nextChapterPrefetchDue =
                             _engine?.Id != FishAudioTtsEngine.ProviderId
-                            || index + activeSettings.PrefetchCount >= segments.Count;
+                            || index + AudioBufferDepth(activeSettings.PrefetchCount) >= segments.Count;
                         if (!nextChapterPrefetchStarted
                             && selection is null
                             && activeSettings.PrefetchCount > 0

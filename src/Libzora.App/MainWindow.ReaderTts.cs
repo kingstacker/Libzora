@@ -44,7 +44,9 @@ public partial class MainWindow
         string Key,
         string BookKey,
         string ChapterKey,
-        bool ParagraphIndent);
+        bool ParagraphIndent,
+        string? Language,
+        bool HasNextChapter);
 
     private TtsSettings _readerTtsSettings = new();
     private bool _readerTtsVoicesLoading;
@@ -347,7 +349,10 @@ public partial class MainWindow
             _readerBookFile?.Id.ToString("N"),
             $"{_readerChapterIndex}:{host.Source?.AbsoluteUri}",
             speech.PageBreakOffsets,
-            (offset, token) => NavigateReaderToSpeechOffsetAsync(host, offset, token));
+            (offset, token) => NavigateReaderToSpeechOffsetAsync(host, offset, token),
+            Language: _readerDocument.Language ?? speech.Language,
+            ParagraphEndOffsets: speech.ParagraphEndOffsets,
+            HasNextChapter: ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) >= 0);
     }
 
     private Task NavigateReaderToSpeechOffsetAsync(
@@ -390,7 +395,8 @@ public partial class MainWindow
             () => ClearPdfReaderTtsHighlight(documentVersion),
             (start, length) => (start, length),
             _readerBookFile.Id.ToString("N"),
-            $"pdf:{page.PageNumber}");
+            $"pdf:{page.PageNumber}",
+            HasNextChapter: page.PageNumber < _readerPdfPages.Count);
     }
 
     private Task ApplyPdfReaderTtsHighlightAsync(
@@ -486,7 +492,10 @@ public partial class MainWindow
                 snapshot.MapToSource,
                 request.BookKey,
                 request.ChapterKey,
-                snapshot.PageBreakOffsets);
+                snapshot.PageBreakOffsets,
+                Language: request.Language ?? snapshot.Language,
+                ParagraphEndOffsets: snapshot.ParagraphEndOffsets,
+                HasNextChapter: request.HasNextChapter);
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -519,13 +528,16 @@ public partial class MainWindow
 
         var target = new Uri(chapterPath, UriKind.Absolute);
         var bookKey = _readerBookFile.Id.ToString("N");
+        var hasNextChapter = ResolveReadingReaderChapter(chapterIndex + 1, 1) >= 0;
         return new ReaderTtsPrefetchRequest(
             chapterIndex,
             chapterPath,
             string.Join(":", bookKey, chapterIndex, target.AbsoluteUri),
             bookKey,
             $"{chapterIndex}:{target.AbsoluteUri}",
-            _readerLayout.ParagraphIndent);
+            _readerLayout.ParagraphIndent,
+            _readerDocument.Language,
+            hasNextChapter);
     }
 
     private Task ApplyReaderTtsHighlightAsync(
@@ -712,6 +724,11 @@ public partial class MainWindow
                 StopReaderTtsSleepTimer(resetSelection: true);
         }
         OnReaderTtsPlaybackStateChanged(e.State);
+        if (e.State is TtsPlaybackState.Playing or TtsPlaybackState.Paused or TtsPlaybackState.Stopped
+            && ReaderRoot.IsVisible && (_readerDocument is not null || _readerIsPdf))
+        {
+            _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+        }
         if (e.State == TtsPlaybackState.Error
             && !string.IsNullOrWhiteSpace(e.Message))
         {

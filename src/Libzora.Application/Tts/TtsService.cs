@@ -53,6 +53,7 @@ public sealed partial class TtsService : IDisposable
     private readonly TtsPlaybackQueue? _queue;
     private readonly ITtsAudioPlayer? _player;
     private readonly ITtsEnvironmentSetup? _environmentSetup;
+    private readonly ITtsNetworkMonitor? _networkMonitor;
     private readonly Func<ReaderTtsDocument?> _documentAccessor;
     private readonly Func<CancellationToken, Task<bool>>? _advanceChapterAsync;
     private readonly Func<CancellationToken, Task<ReaderTtsDocument?>>?
@@ -60,6 +61,8 @@ public sealed partial class TtsService : IDisposable
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly SemaphoreSlim _previewGate = new(1, 1);
     private readonly object _gate = new();
+    private Task? _pendingCheckpointTask;
+    private IDisposable? _preloadedAudioPin;
 
     private TtsSettings _settings = new();
     private TtsAvailability? _availability;
@@ -101,11 +104,13 @@ public sealed partial class TtsService : IDisposable
         Func<ReaderTtsDocument?> documentAccessor,
         Func<CancellationToken, Task<bool>>? advanceChapterAsync = null,
         ITtsEnvironmentSetup? environmentSetup = null,
-        Func<CancellationToken, Task<ReaderTtsDocument?>>? prefetchDocumentAccessor = null)
+        Func<CancellationToken, Task<ReaderTtsDocument?>>? prefetchDocumentAccessor = null,
+        ITtsNetworkMonitor? networkMonitor = null)
     {
         _engine = engine;
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
-        _queue = engine is null ? null : new TtsPlaybackQueue(engine, cache);
+        _networkMonitor = networkMonitor;
+        _queue = engine is null ? null : new TtsPlaybackQueue(engine, cache, networkMonitor: networkMonitor);
         _player = player;
         _environmentSetup = environmentSetup;
         _documentAccessor = documentAccessor
@@ -114,6 +119,8 @@ public sealed partial class TtsService : IDisposable
         _prefetchDocumentAccessor = prefetchDocumentAccessor;
         if (_player is ITtsExternalPlaybackObserver observer)
             observer.ExternalPauseStateChanged += OnExternalPauseStateChanged;
+        if (_networkMonitor is not null)
+            _networkMonitor.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     public event EventHandler<TtsStateChangedEventArgs>? StateChanged;
@@ -132,12 +139,15 @@ public sealed partial class TtsService : IDisposable
     private ITtsLiveSpeechPlayer? LiveSpeechPlayer => _engine?.Id == FishAudioTtsEngine.ProviderId
         ? null : _player as ITtsLiveSpeechPlayer;
 
-    private TtsOptions BuildOptions(TtsSettings settings)
+    private TtsOptions BuildOptions(TtsSettings settings, string? resolvedLanguage = null)
     {
         var options = settings.ToOptions();
+        var language = TtsLanguageDetector.NormalizeTag(
+            string.IsNullOrWhiteSpace(resolvedLanguage) ? settings.VoiceCulture : resolvedLanguage);
         return options with
         {
             Provider = _engine?.Id ?? options.Provider,
+            Language = language,
             AudioFormat = _engine?.Id switch
             {
                 "local-system-tts" => "wav",
@@ -155,26 +165,41 @@ public sealed partial class TtsService : IDisposable
     /// chunk ramps to 75 characters before the steady-state window.
     /// </summary>
     private IReadOnlyList<TtsTextSegment> BuildSegments(
-        string text,
+        ReaderTtsDocument document,
         TtsSettings settings,
         bool preserveLongSentences,
         int startOffset)
     {
+        var docLanguage = ResolveDocumentLanguage(document, settings);
+        var providerMax = TtsEngineAdapter.GetMaxCharactersPerRequest(
+            _engine,
+            settings.MaxCharactersPerRequest);
+        var effectiveSentenceMax = Math.Min(settings.MaxCharactersPerRequest, providerMax);
         var sentences = TtsTextSegmenter.SplitPlainTextSentences(
-            text,
-            settings.MaxCharactersPerRequest,
-            preserveLongSentences);
-        return _engine?.Id == FishAudioTtsEngine.ProviderId && sentences.Count > 1
-            ? TtsTextSegmenter.MergeAdjacentSegments(
-                text,
+            document.Text,
+            effectiveSentenceMax,
+            preserveLongSentences,
+            document.ParagraphEndOffsets);
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId && sentences.Count > 1)
+        {
+            var defaultMerge = TtsLanguageDetector.IsCjkLanguage(docLanguage)
+                ? FishAudioTtsEngine.MergeTargetCharacters
+                : FishAudioTtsEngine.LatinMergeTargetCharacters;
+            var configuredCap = settings.MaxCharactersPerRequest == TtsTextSegmenter.DefaultMaximumCharacters
+                ? providerMax
+                : effectiveSentenceMax;
+            var mergeTarget = Math.Min(defaultMerge, configuredCap);
+            return TtsTextSegmenter.MergeAdjacentSegments(
+                document.Text,
                 sentences,
-                Math.Min(
-                    FishAudioTtsEngine.MergeTargetCharacters,
-                    settings.MaxCharactersPerRequest),
+                mergeTarget,
                 startOffset,
                 unmergedSentenceCount: 3,
-                firstMergedTargetCharacters: FishAudioTtsEngine.MergeTargetCharacters / 4)
-            : sentences;
+                firstMergedTargetCharacters: FishAudioTtsEngine.MergeTargetCharacters / 4,
+                breakAtParagraphBoundaries: true,
+                paragraphEndOffsets: document.ParagraphEndOffsets);
+        }
+        return sentences;
     }
 
     /// <summary>Keep settings accessible even when system voices are missing.</summary>

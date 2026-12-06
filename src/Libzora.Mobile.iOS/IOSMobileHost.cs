@@ -11,12 +11,18 @@ internal static class IOSMobileHost
 {
     public static MobileServices Create(IMobileTabBar? tabBar = null)
     {
-        // Keep the library in the app's private, backed-up data container.
+        // Keep the library in the app's private, backed-up data container, and store
+        // disposable synthesized TTS audio caches under Library/Caches per iOS policy.
         var root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Libzora");
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
+        var cachesDir = NSFileManager.DefaultManager
+            .GetUrls(NSSearchPathDirectory.CachesDirectory, NSSearchPathDomain.User)
+            .FirstOrDefault()?.Path
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches");
+        var ttsCacheDirectory = Path.Combine(cachesDir, "Libzora", "tts");
 #if DEBUG
         IOSFishAudioSettings.ImportPreviewCredential();
 #endif
@@ -36,7 +42,8 @@ internal static class IOSMobileHost
             FileShare: new IOSFileShare(),
             PreferredLanguages: () => NSLocale.PreferredLanguages,
             SyncProviders: CreateSyncProviders(),
-            IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled);
+            IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
+            TtsCacheDirectory: ttsCacheDirectory);
     }
 
     private static SyncProviderRegistry CreateSyncProviders()

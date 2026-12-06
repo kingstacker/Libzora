@@ -19,7 +19,7 @@ public sealed partial class TtsService
 
     private void RefillCurrentAudioBuffer()
     {
-        if (_engine?.Id != FishAudioTtsEngine.ProviderId) return;
+        if (LiveSpeechPlayer is not null) return;
         IReadOnlyList<TtsTextSegment>? segments;
         int index;
         string? key;
@@ -37,14 +37,14 @@ public sealed partial class TtsService
         }
         var document = _documentAccessor();
         if (segments is null || index < 0 || document is null || document.Key != key) return;
-        FillAudioBuffer(segments, index, document, BuildOptions(settings),
+        FillAudioBuffer(segments, index, document, settings,
             settings.PrefetchCount, token);
     }
 
-    private static TtsQueueItem BufferItem(
-        ReaderTtsDocument document, TtsTextSegment segment, TtsOptions options)
+    private TtsQueueItem BufferItem(
+        ReaderTtsDocument document, TtsTextSegment segment, TtsSettings settings)
         => new(document.BookKey ?? document.Key, document.ChapterKey ?? document.Key,
-            segment, options);
+            segment, BuildOptions(settings, ResolveSegmentLanguage(document, segment, settings)));
 
     private int AudioBufferDepth(int configuredDepth)
         => configuredDepth > 0 && _engine?.Id == FishAudioTtsEngine.ProviderId
@@ -53,18 +53,18 @@ public sealed partial class TtsService
 
     private void FillAudioBuffer(
         IReadOnlyList<TtsTextSegment> segments, int index,
-        ReaderTtsDocument document, TtsOptions options, int depth,
+        ReaderTtsDocument document, TtsSettings settings, int depth,
         CancellationToken token)
     {
         if (_queue is null || depth <= 0 || GetStateSnapshot() == TtsPlaybackState.Paused)
             return;
         _queue.Prefetch(segments.Skip(index + 1).Take(AudioBufferDepth(depth))
-            .Select(segment => BufferItem(document, segment, options)), token);
+            .Select(segment => BufferItem(document, segment, settings)), token);
     }
 
     private async Task WaitForStartupBufferAsync(
         IReadOnlyList<TtsTextSegment> segments, int index,
-        ReaderTtsDocument document, TtsOptions options, int depth,
+        ReaderTtsDocument document, TtsSettings settings, int depth,
         CancellationToken token)
     {
         if (_queue is null || depth <= 0 || index + 1 >= segments.Count) return;
@@ -75,7 +75,7 @@ public sealed partial class TtsService
         var required = segments[index].Length <= 12 ? Math.Min(depth, 2) : 1;
         for (var offset = 1; offset <= required && index + offset < segments.Count; offset++)
         {
-            var next = BufferItem(document, segments[index + offset], options);
+            var next = BufferItem(document, segments[index + offset], settings);
             if (_queue.TryGetCachedPath(next) is not null) continue;
             var pending = _queue.GetPendingTask(next);
             if (pending is null) break;
@@ -93,12 +93,13 @@ public sealed partial class TtsService
 
     private async Task PrepareNextAudioWhenReadyAsync(
         IReadOnlyList<TtsTextSegment> segments, int index,
-        ReaderTtsDocument document, TtsOptions options,
+        ReaderTtsDocument document, TtsSettings settings,
         int generation, long navigationVersion, CancellationToken token)
     {
         if (_queue is null || _player is not ITtsAudioPreloader preloader
             || index + 1 >= segments.Count) return;
-        var next = BufferItem(document, segments[index + 1], options);
+        var next = BufferItem(document, segments[index + 1], settings);
+        var expectedBaseOptions = BuildOptions(settings) with { Language = string.Empty };
         try
         {
             var path = _queue.TryGetCachedPath(next);
@@ -109,15 +110,21 @@ public sealed partial class TtsService
             }
             // Serialize the final prepare with control changes: a result that
             // arrives after pause/voice change/skip must never prime old audio.
+            IDisposable? newPin = null;
+            IDisposable? oldPin = null;
             lock (_gate)
             {
                 if (path is null || token.IsCancellationRequested || _disposed
                     || generation != _generation || _requestedSegmentIndex >= 0
                     || _currentSegmentIndex != index || _state != TtsPlaybackState.Playing
                     || navigationVersion != Volatile.Read(ref _navigationVersion)
-                    || !Equals(options, BuildOptions(_settings))) return;
+                    || !Equals(expectedBaseOptions, BuildOptions(_settings) with { Language = string.Empty })) return;
+                newPin = _cache.PinFile(path);
+                oldPin = _preloadedAudioPin;
+                _preloadedAudioPin = newPin;
                 preloader.PrepareNextAudio(path);
             }
+            oldPin?.Dispose();
         }
         catch (OperationCanceledException) { }
         catch (Exception) { /* Preloading is optional; playback remains authoritative. */ }

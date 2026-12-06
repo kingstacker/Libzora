@@ -7,7 +7,7 @@ using Libzora.Core;
 namespace Libzora.Infrastructure;
 
 /// <summary>Fish Audio REST synthesis. Playback and caching are owned by the caller.</summary>
-public sealed class FishAudioTtsEngine : ITtsEngine
+public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
 {
     public const string ProviderId = "fish-audio";
     public const string MissingKeyMessage = "请先在听书设置中填写 Fish Audio API Key。";
@@ -18,8 +18,13 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     // two requests in flight; the shared playback service maintains a longer
     // bounded queue to keep those slots occupied ahead of playback.
     public const int MergeTargetCharacters = 300;
+    public const int LatinMergeTargetCharacters = 750;
     public const int BufferLowWaterSegments = 2;
     public const int BufferTargetSegments = 8;
+    public bool SupportsSsml => false;
+    public int MaxCharactersPerRequest => 1000;
+    public bool IsNetworkEngine => true;
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),
@@ -151,7 +156,9 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 request.Content = new ByteArrayContent(body.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt + 1 < attempts)
+                var isTransientStatus = response.StatusCode == HttpStatusCode.TooManyRequests
+                    || response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+                if (isTransientStatus && attempt + 1 < attempts)
                 {
                     response.Dispose();
                     _requestSlots.Release();
@@ -162,7 +169,9 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     return TtsResult.Failure("Fish Audio API Key 无效或权限不足，请检查设置。");
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                    return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
+                    return TtsResult.TransientFailure("Fish Audio 请求过于频繁，请稍后再试。");
+                if ((int)response.StatusCode >= 500)
+                    return TtsResult.TransientFailure(UiText.Get("Fish Audio 语音生成失败（HTTP {0}）。", (int)response.StatusCode));
                 if (!response.IsSuccessStatusCode)
                     return TtsResult.Failure(UiText.Get("Fish Audio 语音生成失败（HTTP {0}）。", (int)response.StatusCode));
                 var streamed = await ReadTimestampedStreamAsync(text, response, timeout.Token).ConfigureAwait(false);
@@ -171,18 +180,24 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 var directory = Path.Combine(Path.GetTempPath(), "libzora-tts");
                 Directory.CreateDirectory(directory);
                 path = Path.Combine(directory, $"{Guid.NewGuid():N}.mp3");
-                await File.WriteAllBytesAsync(path, bytes, timeout.Token).ConfigureAwait(false);
+                var temporaryPath = path + ".tmp";
+                try
+                {
+                    await File.WriteAllBytesAsync(temporaryPath, bytes, timeout.Token).ConfigureAwait(false);
+                    File.Move(temporaryPath, path, overwrite: true);
+                }
+                finally { TryDeleteFile(temporaryPath); }
                 return TtsResult.Success(path) with
                 {
                     TimingMarkers = streamed.SentenceMarkers,
                     WordTimingMarkers = streamed.WordMarkers
                 };
             }
-            return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
+            return TtsResult.TransientFailure("Fish Audio 请求过于频繁，请稍后再试。");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { TryDeleteFile(path); throw; }
-        catch (OperationCanceledException) { TryDeleteFile(path); return TtsResult.Failure("Fish Audio 请求超时，请稍后再试。"); }
-        catch (HttpRequestException) { return TtsResult.Failure("无法连接 Fish Audio，请检查网络后重试。"); }
+        catch (OperationCanceledException) { TryDeleteFile(path); return TtsResult.TransientFailure("Fish Audio 请求超时，请稍后再试。"); }
+        catch (HttpRequestException) { return TtsResult.TransientFailure("无法连接 Fish Audio，请检查网络后重试。"); }
         catch (IOException) { TryDeleteFile(path); return TtsResult.Failure("保存 Fish Audio 临时音频失败。"); }
         finally { if (acquired) _requestSlots.Release(); }
     }

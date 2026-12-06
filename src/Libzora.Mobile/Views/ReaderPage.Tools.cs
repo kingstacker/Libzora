@@ -22,6 +22,7 @@ public partial class ReaderPage
     private static readonly TimeSpan SpeechNavigationResumeDelay = TimeSpan.FromMilliseconds(550);
 
     private TtsService? _tts;
+    private SystemTtsNetworkMonitor? _ttsNetworkMonitor;
     private CancellationTokenSource? _speechCancellation;
     private CancellationTokenSource? _speechNavigationCts;
     private Task? _speechNavigationStopTask;
@@ -449,6 +450,7 @@ public partial class ReaderPage
 
     private TtsService CreateSpeech(ITtsEngine engine, ITtsAudioPlayer player)
     {
+        _ttsNetworkMonitor ??= new SystemTtsNetworkMonitor();
         var tts = new TtsService(
             engine,
             _modules.Reader.TtsCache,
@@ -457,7 +459,8 @@ public partial class ReaderPage
                 ? BuildSpeechDocument()
                 : Dispatcher.UIThread.Invoke(BuildSpeechDocument),
             token => Dispatcher.UIThread.InvokeAsync(AdvanceForSpeechAsync).WaitAsync(token),
-            prefetchDocumentAccessor: BuildNextSpeechDocumentAsync);
+            prefetchDocumentAccessor: BuildNextSpeechDocumentAsync,
+            networkMonitor: _ttsNetworkMonitor);
         tts.StateChanged += (_, e) => Dispatcher.UIThread.Post(() => PresentSpeech(e));
         return tts;
     }
@@ -474,7 +477,9 @@ public partial class ReaderPage
                 int ChapterIndex,
                 string? ChapterPath,
                 string FileKey,
-                bool ParagraphIndent)?>(() =>
+                bool ParagraphIndent,
+                string? Language,
+                bool HasNextChapter)?>(() =>
             {
                 if (_disposed || _speechSleepAfterChapter || _bookFile is null)
                     return null;
@@ -487,7 +492,7 @@ public partial class ReaderPage
                     var text = pdf.GetPageContent(nextPage)?.Text;
                     return string.IsNullOrWhiteSpace(text)
                         ? null
-                        : (true, nextPage, text, 0, null, fileKey, false);
+                        : (true, nextPage, text, 0, null, fileKey, false, null, nextPage < _pdfPageCount);
                 }
                 if (_readerHost is not NativeReaderHost || _epubDocument is null)
                     return null;
@@ -496,7 +501,8 @@ public partial class ReaderPage
                     return null;
                 var chapterPath = Path.GetFullPath(_epubDocument.Chapters[nextChapter]);
                 return File.Exists(chapterPath)
-                    ? (false, 0, null, nextChapter, chapterPath, fileKey, _layout.ParagraphIndent)
+                    ? (false, 0, null, nextChapter, chapterPath, fileKey, _layout.ParagraphIndent,
+                        _epubDocument.Language, ResolveReadingChapter(nextChapter + 1, 1) >= 0)
                     : null;
             }).GetTask().WaitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -513,7 +519,8 @@ public partial class ReaderPage
                     static () => { },
                     null,
                     req.FileKey,
-                    $"pdf:{req.NextPdfPage}");
+                    $"pdf:{req.NextPdfPage}",
+                    HasNextChapter: req.HasNextChapter);
             }
 
             var snapshot = await Task.Run(
@@ -532,7 +539,10 @@ public partial class ReaderPage
                 snapshot.MapToSource,
                 req.FileKey,
                 chapterKey,
-                snapshot.PageBreakOffsets);
+                snapshot.PageBreakOffsets,
+                Language: req.Language ?? snapshot.Language,
+                ParagraphEndOffsets: snapshot.ParagraphEndOffsets,
+                HasNextChapter: req.HasNextChapter);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -567,7 +577,8 @@ public partial class ReaderPage
                 () => Dispatcher.UIThread.Post(pdf.ClearSpeechHighlight),
                 null,
                 fileKey,
-                $"pdf:{page}");
+                $"pdf:{page}",
+                HasNextChapter: page < _pdfPageCount);
         }
 
         if (_readerHost is not IReaderSpeechHost host
@@ -600,7 +611,10 @@ public partial class ReaderPage
                 host.NavigateToSpeechOffset(offset);
                 UpdateEpubLabels();
                 _ = SaveProgressSoonAsync(force: true);
-            }).GetTask());
+            }).GetTask(),
+            Language: _epubDocument?.Language ?? speech.Language,
+            ParagraphEndOffsets: speech.ParagraphEndOffsets,
+            HasNextChapter: ResolveReadingChapter(chapterIndex + 1, 1) >= 0);
     }
 
     private async Task<bool> AdvanceForSpeechAsync()

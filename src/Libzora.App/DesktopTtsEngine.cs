@@ -7,7 +7,7 @@ namespace Libzora;
 internal sealed class DesktopTtsEngine(
     ITtsEngine platform,
     FishAudioTtsEngine fish,
-    Func<bool>? networkEnabled = null) : ITtsEngine, ITtsModelPackageHost
+    Func<bool>? networkEnabled = null) : ITtsEngine, ITtsEngineCapabilities, ISsmlTtsEngine, ITtsModelPackageHost
 {
     public const string OnlineDisabledMessage = "已禁用联网功能，无法使用在线语音。";
 
@@ -21,6 +21,11 @@ internal sealed class DesktopTtsEngine(
 
     public string Id => Current.Id;
     public bool IsAvailable => !IsCurrentOnlineDisabled && Current.IsAvailable;
+    public bool SupportsSsml => Current is ISsmlTtsEngine && Current is ITtsEngineCapabilities { SupportsSsml: true };
+    public int MaxCharactersPerRequest => TtsEngineAdapter.GetMaxCharactersPerRequest(Current, 1000);
+    public bool IsNetworkEngine => TtsEngineAdapter.IsNetworkEngine(Current);
+    public TtsEnginePausePolicy PausePolicy
+        => (Current as ITtsEngineCapabilities)?.PausePolicy ?? TtsPauseCalculator.GetEnginePolicy(Current.Id);
 
     public Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
     {
@@ -44,6 +49,20 @@ internal sealed class DesktopTtsEngine(
                 useFish ? FishAudioTtsEngine.NetworkDisabledMessage : OnlineDisabledMessage));
         }
         return (useFish ? fish : platform).SynthesizeAsync(text, options, cancellationToken);
+    }
+
+    public Task<TtsResult> SynthesizeSsmlAsync(string ssml, TtsOptions options, CancellationToken cancellationToken = default)
+    {
+        var useFish = string.Equals(options.Provider, FishAudioTtsEngine.ProviderId, StringComparison.OrdinalIgnoreCase);
+        if (IsOnlineEngine(options.Provider) && networkEnabled?.Invoke() == false)
+        {
+            return Task.FromResult(TtsResult.Failure(
+                useFish ? FishAudioTtsEngine.NetworkDisabledMessage : OnlineDisabledMessage));
+        }
+        var target = useFish ? (ITtsEngine)fish : platform;
+        return target is ISsmlTtsEngine ssmlEngine
+            ? ssmlEngine.SynthesizeSsmlAsync(ssml, options, cancellationToken)
+            : target.SynthesizeAsync(ssml, options, cancellationToken);
     }
 
     public void UnloadModelPackage(string packageId)

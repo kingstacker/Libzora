@@ -48,7 +48,7 @@ public sealed partial class TtsService : IDisposable
                 }
 
                 var segments = BuildSegments(
-                    document.Text,
+                    document,
                     loopSettings,
                     preserveLongSentences: LiveSpeechPlayer is not null,
                     startOffset: document.StartOffset);
@@ -85,7 +85,9 @@ public sealed partial class TtsService : IDisposable
                     var navigationVersion = Volatile.Read(ref _navigationVersion);
                     TtsSettings activeSettings;
                     lock (_gate) activeSettings = _settings;
-                    var options = BuildOptions(activeSettings);
+                    var segmentLanguage = ResolveSegmentLanguage(document, segment, activeSettings);
+                    var options = BuildOptions(activeSettings, segmentLanguage);
+                    var baseOptions = BuildOptions(activeSettings);
                     var item = new TtsQueueItem(
                         document.BookKey ?? document.Key,
                         document.ChapterKey ?? document.Key,
@@ -112,7 +114,7 @@ public sealed partial class TtsService : IDisposable
                         var audioTask = _queue!.GetOrCreateForPlaybackAsync(
                             item,
                             generationCancellation.Token);
-                        FillAudioBuffer(segments, index, document, options,
+                        FillAudioBuffer(segments, index, document, activeSettings,
                             activeSettings.PrefetchCount, cancellationToken);
 
                         // Start the next-chapter request after the current item
@@ -122,7 +124,7 @@ public sealed partial class TtsService : IDisposable
                         // A remote engine queues the next-chapter window only
                         // near the end so it cannot starve current audio.
                         if (nextChapterPrefetchedOptions is not null
-                            && !Equals(nextChapterPrefetchedOptions, options))
+                            && !Equals(nextChapterPrefetchedOptions, baseOptions))
                         {
                             nextChapterPrefetchStarted = false;
                         }
@@ -136,7 +138,7 @@ public sealed partial class TtsService : IDisposable
                             && _prefetchDocumentAccessor is not null)
                         {
                             nextChapterPrefetchStarted = true;
-                            nextChapterPrefetchedOptions = options;
+                            nextChapterPrefetchedOptions = baseOptions;
                             _ = ObserveNextChapterPrefetchAsync(
                                 document,
                                 activeSettings,
@@ -150,7 +152,7 @@ public sealed partial class TtsService : IDisposable
                                 && _engine?.Id == FishAudioTtsEngine.ProviderId)
                             {
                                 await WaitForStartupBufferAsync(segments, index, document,
-                                    options, activeSettings.PrefetchCount,
+                                    activeSettings, activeSettings.PrefetchCount,
                                     generationCancellation.Token).ConfigureAwait(false);
                             }
                             startupBufferNeeded = false;
@@ -215,6 +217,11 @@ public sealed partial class TtsService : IDisposable
                             .ConfigureAwait(false);
                     }
 
+                    var allowChapterEnd = selection is null;
+                    var trailingPause = ComputeTrailingPause(
+                        document, segments, index, activeSettings, allowChapterEnd);
+                    using var audioPin = _cache.PinFile(result?.AudioPath);
+
                     using var playbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     lock (_gate)
                     {
@@ -246,15 +253,30 @@ public sealed partial class TtsService : IDisposable
                         if (livePlayer is not null)
                         {
                             if (selection is null && index + 1 < segments.Count)
-                                livePlayer.PrepareNext(segments[index + 1].Text, options);
-                            await livePlayer.SpeakAsync(segment.Text, options, playbackCancellation.Token).ConfigureAwait(false);
+                            {
+                                var nextSeg = segments[index + 1];
+                                var nextOptions = BuildOptions(activeSettings,
+                                    ResolveSegmentLanguage(document, nextSeg, activeSettings));
+                                var nextTrailingPause = ComputeTrailingPause(
+                                    document, segments, index + 1, activeSettings, allowChapterEnd);
+                                livePlayer.PrepareNext(nextSeg.Text, nextOptions, nextTrailingPause);
+                            }
+                            var speakTask = livePlayer.SpeakAsync(
+                                segment.Text, options, trailingPause, playbackCancellation.Token);
+                            if (selection is null)
+                                TrackCheckpointSave(document, segment, index);
+                            await speakTask.ConfigureAwait(false);
                         }
                         else
                         {
-                            var playTask = _player!.PlayAsync(result!.AudioPath!, playbackCancellation.Token);
+                            var playTask = _player is ITtsAudioPausePlayer pausePlayer && trailingPause > TimeSpan.Zero
+                                ? pausePlayer.PlayWithPauseAsync(result!.AudioPath!, trailingPause, playbackCancellation.Token)
+                                : _player!.PlayAsync(result!.AudioPath!, playbackCancellation.Token);
+                            if (selection is null)
+                                TrackCheckpointSave(document, segment, index);
                             if (!playTask.IsCompleted)
                                 preloadTask = PrepareNextAudioWhenReadyAsync(
-                                    segments, index, document, options, generation,
+                                    segments, index, document, activeSettings, generation,
                                     navigationVersion, positionCancellation.Token);
                             await playTask.ConfigureAwait(false);
                         }
@@ -289,7 +311,7 @@ public sealed partial class TtsService : IDisposable
 
                 if (documentChanged)
                 {
-                    if (_engine?.Id == FishAudioTtsEngine.ProviderId) _queue?.CancelPrefetch();
+                    _queue?.CancelPrefetch();
                     if (selection is not null) break;
                     continue;
                 }

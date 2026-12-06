@@ -4,16 +4,30 @@ using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
+public sealed record TtsRetryPolicy(
+    int MaxAttempts = 3,
+    TimeSpan InitialDelay = default)
+{
+    public static TtsRetryPolicy Default { get; } = new(3, TimeSpan.FromMilliseconds(400));
+
+    public TimeSpan EffectiveInitialDelay => InitialDelay <= TimeSpan.Zero
+        ? TimeSpan.FromMilliseconds(400)
+        : InitialDelay;
+}
+
 /// <summary>
-/// Generates at most two audio files at once and de-duplicates requests for
-/// the same chapter/text/options tuple. Prefetch failures are deliberately
-/// isolated; the item is retried if it later becomes the current item.
+/// Generates at most two audio files at once, deduplicates concurrent requests
+/// with identical cache keys, respects offline state and transient retry
+/// backoff, and isolates speculative prefetch failures from playback.
 /// </summary>
 public sealed class TtsPlaybackQueue : IDisposable
 {
     private static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
     private readonly ITtsEngine _engine;
     private readonly TtsCacheManager _cache;
+    private readonly ITtsNetworkMonitor? _networkMonitor;
+    private readonly TtsRetryPolicy _retryPolicy;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly int _maxConcurrentGenerations;
     private SemaphoreSlim _generationSlots;
     private readonly ConcurrentDictionary<
@@ -30,10 +44,16 @@ public sealed class TtsPlaybackQueue : IDisposable
     public TtsPlaybackQueue(
         ITtsEngine engine,
         TtsCacheManager cache,
-        int maxConcurrentGenerations = 2)
+        int maxConcurrentGenerations = 2,
+        ITtsNetworkMonitor? networkMonitor = null,
+        TtsRetryPolicy? retryPolicy = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _networkMonitor = networkMonitor;
+        _retryPolicy = retryPolicy ?? TtsRetryPolicy.Default;
+        _delay = delay ?? Task.Delay;
         _maxConcurrentGenerations = Math.Clamp(maxConcurrentGenerations, 1, 2);
         _generationSlots = new SemaphoreSlim(_maxConcurrentGenerations);
     }
@@ -99,7 +119,9 @@ public sealed class TtsPlaybackQueue : IDisposable
 
     private void PrioritizeMissingPlayback(TtsQueueItem item)
     {
-        if (_engine.Id != FishAudioTtsEngine.ProviderId || TryGetCachedPath(item) is not null) return;
+        if (!TtsEngineAdapter.IsNetworkEngine(_engine) || TryGetCachedPath(item) is not null)
+            return;
+
         var key = _cache.GetCachePath(item.BookKey, item.ChapterKey, item.Segment.Text,
             TtsOptions.Normalize(item.Options));
         bool shouldCancel;
@@ -107,18 +129,17 @@ public sealed class TtsPlaybackQueue : IDisposable
         {
             shouldCancel = !_disposed
                 && (!_inflight.TryGetValue(key, out var pending)
-                    || pending.IsValueCreated && pending.Value.IsCompleted)
+                    || (pending.IsValueCreated && pending.Value.IsCompleted))
                 && TryGetCachedPath(item) is null
                 && _speculative.Count > 0;
         }
-        // An absent/failed current item must not wait behind the long window.
-        // Ready files survive and the playback loop refills after the current
-        // request enters the queue. Normal adoption never cancels look-ahead.
         if (shouldCancel) CancelPrefetch();
     }
 
     private Task<TtsResult> GetOrCreateCore(
-        TtsQueueItem item, CancellationToken cancellationToken, out bool shared,
+        TtsQueueItem item,
+        CancellationToken cancellationToken,
+        out bool shared,
         bool speculative = false)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -139,9 +160,6 @@ public sealed class TtsPlaybackQueue : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            // A caller can resume before the asynchronous cleanup continuation.
-            // Only pending generations may be shared; completed requests must
-            // check the cache again instead of returning the original result.
             if (_inflight.TryGetValue(cachePath, out var previous)
                 && previous.IsValueCreated && previous.Value.IsCompleted)
             {
@@ -166,6 +184,9 @@ public sealed class TtsPlaybackQueue : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(items);
+        if (TtsEngineAdapter.IsNetworkEngine(_engine) && _networkMonitor?.IsOnline == false)
+            return;
+
         CancellationToken prefetchToken;
         lock (_gate)
         {
@@ -173,10 +194,16 @@ public sealed class TtsPlaybackQueue : IDisposable
             prefetchToken = _prefetchCancellation.Token;
         }
         foreach (var item in items)
+        {
+            if (TryGetCachedPath(item) is not null) continue;
             _ = ObservePrefetchAsync(item, cancellationToken, prefetchToken);
+        }
     }
 
-    private async Task ObservePrefetchAsync(TtsQueueItem item, CancellationToken sessionToken, CancellationToken prefetchToken)
+    private async Task ObservePrefetchAsync(
+        TtsQueueItem item,
+        CancellationToken sessionToken,
+        CancellationToken prefetchToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, prefetchToken);
         var key = _cache.GetCachePath(item.BookKey, item.ChapterKey,
@@ -197,7 +224,7 @@ public sealed class TtsPlaybackQueue : IDisposable
             {
                 if (_disposed || linked.IsCancellationRequested) return;
                 if (result.IsSuccess) _prefetchRetryAfter.Remove(key);
-                else if (_engine.Id == FishAudioTtsEngine.ProviderId)
+                else if (TtsEngineAdapter.IsNetworkEngine(_engine))
                     _prefetchRetryAfter[key] = Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency;
             }
         }
@@ -206,23 +233,38 @@ public sealed class TtsPlaybackQueue : IDisposable
     }
 
     /// <summary>Cancel speculative work without interrupting the current playback session.</summary>
-    public void CancelPrefetch()
+    public int CancelPrefetch(bool countAsUserSeek = false)
     {
         CancellationTokenSource previous;
+        var cancelledCount = 0;
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed) return 0;
             previous = _prefetchCancellation;
             _prefetchCancellation = new CancellationTokenSource();
-            // A rapid resume must start fresh requests instead of adopting
-            // speculative tasks that are still unwinding cancellation.
             foreach (var pair in _inflight)
-                if (_speculative.Contains(pair.Value)) RemoveIfCurrent(pair.Key, pair.Value);
+            {
+                if (!_speculative.Contains(pair.Value)) continue;
+                if (RemoveIfCurrent(pair.Key, pair.Value))
+                {
+                    if (!pair.Value.IsValueCreated || !pair.Value.Value.IsCompleted)
+                        cancelledCount++;
+                }
+            }
             _speculative.Clear();
             _prefetchRetryAfter.Clear();
         }
         previous.Cancel();
         previous.Dispose();
+        if (countAsUserSeek && cancelledCount > 0)
+            _ = RecordCancelledBySeekBestEffortAsync(cancelledCount);
+        return cancelledCount;
+    }
+
+    private async Task RecordCancelledBySeekBestEffortAsync(int count)
+    {
+        try { await _cache.RecordCancelledBySeekAsync(count).ConfigureAwait(false); }
+        catch { }
     }
 
     /// <summary>Token for speculative work, including asynchronous chapter lookup.</summary>
@@ -309,35 +351,91 @@ public sealed class TtsPlaybackQueue : IDisposable
         var generationSlots = Volatile.Read(ref _generationSlots);
         var acquired = false;
         string? temporaryPath = null;
+        var markedGenerating = false;
+        Task? markGeneratingTask = null;
         try
         {
-            // Ready audio must not wait behind synthesis/backoff occupying both
-            // slots. Recheck after acquiring in case another request filled it.
-            if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } cached)
+            if (await ReadCachedAsync(item, recordMetricHit: true, cancellationToken).ConfigureAwait(false) is { } cached)
                 return cached;
-            // Fish owns its HTTP concurrency limit and releases that slot while
-            // backing off. Do not add a second slot around the whole retry loop,
-            // which would prevent later ready requests from using the network.
+
             if (_engine is not FishAudioTtsEngine || _maxConcurrentGenerations < 2)
             {
                 await generationSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
                 acquired = true;
             }
-            if (await ReadCachedAsync(item, cancellationToken).ConfigureAwait(false) is { } filled)
+
+            if (await ReadCachedAsync(item, recordMetricHit: true, cancellationToken).ConfigureAwait(false) is { } filled)
                 return filled;
 
-            var generated = await (speculative && _engine is FishAudioTtsEngine fish
-                    ? fish.SynthesizePrefetchAsync(item.Segment.Text, item.Options, cancellationToken)
-                    : _engine.SynthesizeAsync(item.Segment.Text, item.Options, cancellationToken))
-                .ConfigureAwait(false);
-            temporaryPath = generated.AudioPath;
+            if (TtsEngineAdapter.IsNetworkEngine(_engine) && _networkMonitor?.IsOnline == false)
+                return TtsResult.TransientFailure("当前处于离线状态，无法请求在线语音，请检查网络连接。");
+
+            var maxAttempts = speculative ? 1 : Math.Clamp(_retryPolicy.MaxAttempts, 1, 5);
+            TtsResult generated = TtsResult.Failure("TTS 引擎没有返回音频文件。");
+
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                if (attempt > 0)
+                {
+                    if (TtsEngineAdapter.IsNetworkEngine(_engine) && _networkMonitor?.IsOnline == false)
+                    {
+                        generated = TtsResult.TransientFailure("当前处于离线状态，无法请求在线语音，请检查网络连接。");
+                        break;
+                    }
+
+                    ReleaseSlot(generationSlots, ref acquired);
+
+                    var backoff = TimeSpan.FromMilliseconds(
+                        _retryPolicy.EffectiveInitialDelay.TotalMilliseconds * Math.Pow(2, attempt - 1));
+                    await _delay(backoff, cancellationToken).ConfigureAwait(false);
+
+                    if (_engine is not FishAudioTtsEngine || _maxConcurrentGenerations < 2)
+                    {
+                        await generationSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        acquired = true;
+                    }
+
+                    if (await ReadCachedAsync(item, recordMetricHit: true, cancellationToken).ConfigureAwait(false) is { } raced)
+                        return raced;
+                }
+
+                // Invoke engine synchronously before any SQLite metadata write so
+                // queued synthesis slots are never starved by database I/O.
+                var synthesisTask = SynthesizeSingleAttemptAsync(item, speculative, cancellationToken);
+                if (attempt == 0 && !synthesisTask.IsCompleted && markGeneratingTask is null)
+                {
+                    markedGenerating = true;
+                    markGeneratingTask = TryMarkGeneratingAsync(item, CancellationToken.None);
+                }
+
+                generated = await synthesisTask.ConfigureAwait(false);
+                temporaryPath = generated.AudioPath;
+                if (generated.IsSuccess) break;
+
+                _cache.DeleteTemporaryFile(temporaryPath);
+                temporaryPath = null;
+
+                if (!generated.IsTransientFailure || attempt + 1 >= maxAttempts)
+                    break;
+            }
+
+            // Free the synthesis slot before committing SQLite metadata/metrics.
+            ReleaseSlot(generationSlots, ref acquired);
+
+            if (markGeneratingTask is not null)
+                await markGeneratingTask.ConfigureAwait(false);
+
             if (!generated.IsSuccess)
             {
+                await TryRecordFailureResultAsync(item, CancellationToken.None).ConfigureAwait(false);
                 return generated;
             }
 
             if (string.IsNullOrWhiteSpace(generated.AudioPath))
+            {
+                await TryRecordFailureResultAsync(item, CancellationToken.None).ConfigureAwait(false);
                 return TtsResult.Failure("TTS 引擎没有返回音频文件。");
+            }
 
             var cachedPath = await _cache.WriteAsync(
                     item.BookKey,
@@ -345,6 +443,7 @@ public sealed class TtsPlaybackQueue : IDisposable
                     item.Segment.Text,
                     item.Options,
                     generated.AudioPath,
+                    recordSynthesisAsPrefetch: speculative,
                     cancellationToken)
                 .ConfigureAwait(false);
             await _cache.WriteTimingAsync(
@@ -354,6 +453,7 @@ public sealed class TtsPlaybackQueue : IDisposable
                     generated.WordTimingMarkers,
                     cancellationToken)
                 .ConfigureAwait(false);
+
             return TtsResult.Success(
                 cachedPath,
                 string.IsNullOrWhiteSpace(generated.Format)
@@ -367,27 +467,47 @@ public sealed class TtsPlaybackQueue : IDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            ReleaseSlot(generationSlots, ref acquired);
+            if (markGeneratingTask is not null)
+                await markGeneratingTask.ConfigureAwait(false);
+            if (markedGenerating)
+                await TryMarkFailedAsync(item, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
         catch (Exception exception)
         {
+            ReleaseSlot(generationSlots, ref acquired);
+            if (markGeneratingTask is not null)
+                await markGeneratingTask.ConfigureAwait(false);
+            await TryRecordFailureResultAsync(item, CancellationToken.None).ConfigureAwait(false);
             return TtsResult.Failure($"TTS 音频生成失败：{exception.Message}");
         }
         finally
         {
             _cache.DeleteTemporaryFile(temporaryPath);
-            if (acquired)
-            {
-                try { generationSlots.Release(); }
-                catch (ObjectDisposedException) { }
-            }
+            ReleaseSlot(generationSlots, ref acquired);
         }
     }
 
-    private async Task<TtsResult?> ReadCachedAsync(TtsQueueItem item, CancellationToken token)
+    private Task<TtsResult> SynthesizeSingleAttemptAsync(
+        TtsQueueItem item,
+        bool speculative,
+        CancellationToken cancellationToken)
+    {
+        if (speculative && _engine is FishAudioTtsEngine fish)
+            return fish.SynthesizePrefetchAsync(item.Segment.Text, item.Options, cancellationToken);
+        return TtsEngineAdapter.SynthesizeAsync(
+            _engine,
+            item.Segment.Text,
+            item.Options,
+            TtsPauseMode.Standard,
+            cancellationToken);
+    }
+
+    private async Task<TtsResult?> ReadCachedAsync(TtsQueueItem item, bool recordMetricHit, CancellationToken token)
     {
         var path = await _cache.FindAsync(item.BookKey, item.ChapterKey,
-            item.Segment.Text, item.Options, token).ConfigureAwait(false);
+            item.Segment.Text, item.Options, recordMetricHit, token).ConfigureAwait(false);
         if (path is null) return null;
         var timing = await _cache.ReadTimingDataAsync(path, token).ConfigureAwait(false);
         return TtsResult.Success(path, item.Options.AudioFormat, fromCache: true) with
@@ -395,6 +515,33 @@ public sealed class TtsPlaybackQueue : IDisposable
             TimingMarkers = timing.SentenceMarkers,
             WordTimingMarkers = timing.WordMarkers
         };
+    }
+
+    private async Task TryMarkGeneratingAsync(TtsQueueItem item, CancellationToken token)
+    {
+        try { await _cache.MarkGeneratingAsync(item.BookKey, item.ChapterKey, item.Segment.Text, item.Options, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { }
+    }
+
+    private async Task TryMarkFailedAsync(TtsQueueItem item, CancellationToken token)
+    {
+        try { await _cache.MarkFailedAsync(item.BookKey, item.ChapterKey, item.Segment.Text, item.Options, token).ConfigureAwait(false); }
+        catch { }
+    }
+
+    private async Task TryRecordFailureResultAsync(TtsQueueItem item, CancellationToken token)
+    {
+        try { await _cache.RecordFailureResultAsync(item.BookKey, item.ChapterKey, item.Segment.Text, item.Options, token).ConfigureAwait(false); }
+        catch { }
+    }
+
+    private static void ReleaseSlot(SemaphoreSlim slots, ref bool acquired)
+    {
+        if (!acquired) return;
+        acquired = false;
+        try { slots.Release(); }
+        catch (ObjectDisposedException) { }
     }
 
     public Task StopAsync() => StopAsync(DefaultStopTimeout);
@@ -408,8 +555,7 @@ public sealed class TtsPlaybackQueue : IDisposable
         lock (_gate)
         {
             cancellation = _sessionCancellation;
-            pending = _inflight
-                .ToArray();
+            pending = _inflight.ToArray();
         }
         try { cancellation.Cancel(); }
         catch (ObjectDisposedException) { }
@@ -443,21 +589,14 @@ public sealed class TtsPlaybackQueue : IDisposable
             catch (OperationCanceledException) { }
             catch
             {
-                // Individual generation errors are returned as TtsResult. This
-                // catch only covers a provider/task that violated that contract.
             }
         }
 
-        // Detach this session even if a provider ignores cancellation. New
-        // sessions must not inherit a permanently pending cache entry.
         foreach (var pair in pending)
             RemoveIfCurrent(pair.Key, pair.Value);
 
         if (!tasksCompleted)
         {
-            // A provider that ignores cancellation may keep its old generation
-            // slot forever. Give the next session a fresh pair of slots while
-            // the abandoned task is allowed to unwind on its own.
             lock (_gate)
             {
                 if (!_disposed)
@@ -467,9 +606,6 @@ public sealed class TtsPlaybackQueue : IDisposable
                         new SemaphoreSlim(_maxConcurrentGenerations));
                 }
             }
-            // In-flight providers still hold this semaphore until they return.
-            // Let it become collectible with those tasks instead of disposing
-            // a synchronization primitive they may release later.
         }
     }
 
@@ -500,16 +636,9 @@ public sealed class TtsPlaybackQueue : IDisposable
     private static async Task ObserveAsync(Task<TtsResult> task)
     {
         try { await task.ConfigureAwait(false); }
-        catch
-        {
-        }
+        catch { }
     }
 
-    /// <summary>
-    /// Observes every generation that was active when the queue was disposed.
-    /// A provider that ignores cancellation may delay this indefinitely; in
-    /// that case its owner must remain alive rather than being disposed under it.
-    /// </summary>
     public async Task WaitForIdleAsync()
     {
         Task<TtsResult>[] tasks;
@@ -548,9 +677,5 @@ public sealed class TtsPlaybackQueue : IDisposable
 
         try { cancellation.Cancel(); }
         catch (ObjectDisposedException) { }
-
-        // Semaphores and cancellation tokens remain alive until active
-        // generations have observed the cancellation. They are managed objects
-        // and can be reclaimed with the queue if a provider never returns.
     }
 }

@@ -421,6 +421,7 @@ public partial class MainWindow
         _readerTts.EnvironmentChanged -= ReaderTts_EnvironmentChanged;
         _readerTts.StateChanged -= ReaderTts_StateChanged;
         _readerTts.Dispose();
+        _ttsNetworkMonitor.Dispose();
         _readerNavigationCancellation?.Dispose();
         _readerSession.Dispose();
         _readerActiveHost?.Dispose();

@@ -3493,7 +3493,6 @@
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">デバイスキャッシュが更新されていません: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">試聴</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">試聴中…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">試聴内容: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">試聴が完了しました。</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">セマンティックインデックスを利用できません。キーワード検索を使用中…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">同期を有効にする前に、暗号化キーをもう一度入力し、一致することを確認してください。</x:String>

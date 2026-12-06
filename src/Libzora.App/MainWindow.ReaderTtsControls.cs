@@ -312,11 +312,6 @@ public partial class MainWindow
         ReaderTtsPreviewButton.Content = _readerTtsPreviewInProgress
             ? T("停止试听")
             : T("试听");
-        ReaderTtsPreviewSampleText.Text = T(
-            "试听内容：{0}",
-            TtsService.GetPreviewText(
-                _readerTtsSettings.Voice,
-                _readerTtsSettings.VoiceCulture));
         ReaderTtsRefreshVoicesButton.Content = T("刷新语音");
         ReaderTtsSpeedLabelText.Text = T("语速");
         ReaderTtsVolumeLabelText.Text = T("音量");

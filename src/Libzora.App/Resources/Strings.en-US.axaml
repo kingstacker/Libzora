@@ -3504,7 +3504,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">Device cache has not been updated yet: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">Preview</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">Previewing…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">Preview text: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">Preview complete.</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">The semantic index is unavailable. Using keyword search…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">Enter and confirm the same encryption key again before enabling sync.</x:String>

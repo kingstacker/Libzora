@@ -3493,7 +3493,6 @@
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">기기 캐시가 아직 업데이트되지 않았습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">미리 듣기</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">미리 듣는 중…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">미리 듣기 내용: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">미리 듣기가 완료되었습니다.</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">의미 색인을 사용할 수 없어 키워드 검색을 사용 중…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">동기화를 켜기 전에 암호화 키를 다시 입력하고 서로 일치하는지 확인하세요.</x:String>

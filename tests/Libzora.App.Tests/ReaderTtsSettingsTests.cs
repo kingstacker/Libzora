@@ -15,6 +15,34 @@ namespace Libzora.Ui.Tests;
 public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
 {
     [Fact]
+    public Task FloatingMenuKeepsSettingsWithoutSentenceButtonsOrPreviewCopy()
+        => session.Session.Dispatch(async () =>
+        {
+            await using var scope = await ReaderTestWindow.Create();
+            var popup = scope.Get<Popup>("ReaderTtsPopup");
+            var settings = scope.Get<Expander>("SettingsTtsExpander");
+            Assert.Null(scope.Window.FindControl<Button>("ReaderTtsPrevSegmentButton"));
+            Assert.Null(scope.Window.FindControl<Button>("ReaderTtsNextSegmentButton"));
+            Assert.Null(scope.Window.FindControl<TextBlock>("ReaderTtsPreviewSampleText"));
+            Assert.Null(scope.Window.FindControl<MenuItem>("ReaderTtsSettingsMenuItem"));
+            Assert.DoesNotContain(Assert.IsType<MenuFlyout>(scope.Get<Button>("ReaderMoreButton").Flyout)
+                .Items.OfType<MenuItem>(), item => Equals(item.Header, "听书设置"));
+
+            foreach (var name in new[] { "ReaderTtsEngineBox", "ReaderTtsVoiceBox", "ReaderFishAudioVoiceList",
+                "ReaderTtsPreviewButton", "ReaderTtsSpeedSlider", "ReaderTtsVolumeSlider",
+                "ReaderTtsAutoAdvanceCheck", "ReaderTtsSleepTimerBox" })
+            {
+                var control = scope.Get<Control>(name);
+                Assert.Contains(popup, control.GetLogicalAncestors());
+                Assert.DoesNotContain(settings, control.GetLogicalAncestors());
+            }
+            Assert.Contains(settings, scope.Get<TextBox>("ReaderFishAudioKeyBox").GetLogicalAncestors());
+            Assert.Contains(settings, scope.Get<TextBox>("ReaderFishAudioCustomId").GetLogicalAncestors());
+            Assert.NotNull(scope.Get<Button>("ReaderTtsFloatingMenuButton"));
+            return true;
+        }, CancellationToken.None);
+
+    [Fact]
     public Task SpeedAndVolumeUpdateTheServiceAndPersistWithoutAnApplyButton()
         => session.Session.Dispatch(async () =>
         {
@@ -351,7 +379,7 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
         }, CancellationToken.None);
 
     [Fact]
-    public Task PdfReaderActivatesFloatingTtsPanelAndOpensSettingsMenu()
+    public Task PdfReaderActivatesFloatingTtsPanelAndOpensFloatingMenu()
         => session.Session.Dispatch(async () =>
         {
             await using var scope = await ReaderTestWindow.Create();
@@ -386,7 +414,7 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
                 Assert.Equal("上一页", ToolTip.GetTip(scope.Get<Button>("ReaderTtsFloatingPreviousButton")));
                 Assert.Equal("下一页", ToolTip.GetTip(scope.Get<Button>("ReaderTtsFloatingNextButton")));
 
-                scope.Call("ReaderTtsSettingsMenuItem_Click", scope.Get<MenuItem>("ReaderTtsSettingsMenuItem"), new RoutedEventArgs());
+                scope.Call("ReaderTtsFloatingMenuButton_Click", scope.Get<Button>("ReaderTtsFloatingMenuButton"), new RoutedEventArgs());
                 await ReaderTests.Render();
                 var popup = scope.Get<Popup>("ReaderTtsPopup");
                 Assert.True(popup.IsOpen);

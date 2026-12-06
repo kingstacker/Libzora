@@ -3493,7 +3493,6 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">Gerätecache noch nicht aktualisiert: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">Probehören</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">Vorschau läuft…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">Vorschauinhalt: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">Vorschau abgeschlossen.</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">Semantikindex nicht verfügbar; Stichwortsuche wird verwendet…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">Geben Sie den Verschlüsselungsschlüssel erneut ein und bestätigen Sie, dass beide Eingaben übereinstimmen, bevor Sie die Synchronisierung aktivieren.</x:String>

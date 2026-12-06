@@ -9,7 +9,7 @@ using Libzora.Core;
 namespace Libzora;
 
 /// <summary>
-/// TTS segment stepping, sleep timer, shortcuts, settings entries and cache cleanup.
+/// TTS sleep timer, shortcuts, context-menu entry and cache cleanup.
 /// </summary>
 public partial class MainWindow
 {
@@ -163,15 +163,6 @@ public partial class MainWindow
 
     private void UpdateReaderTtsSleepUi()
     {
-        if (ReaderTtsPrevSegmentButton is not null && ReaderTtsNextSegmentButton is not null)
-        {
-            ReaderTtsPrevSegmentButton.Content = T("上一句");
-            ReaderTtsNextSegmentButton.Content = T("下一句");
-            var active = IsReaderTtsActiveState(_readerTts.State);
-            ReaderTtsPrevSegmentButton.IsEnabled = active && _readerTts.CanSkipPrevious;
-            ReaderTtsNextSegmentButton.IsEnabled = active && _readerTts.CanSkipNext;
-        }
-
         if (ReaderTtsSleepLabelText is null
             || ReaderTtsSleepTimerBox is null
             || ReaderTtsSleepStatusText is null)
@@ -202,19 +193,6 @@ public partial class MainWindow
             ReaderTtsSleepStatusText.Text = string.Empty;
             ReaderTtsSleepStatusText.IsVisible = false;
         }
-    }
-
-    private async void ReaderTtsPrevSegmentButton_Click(object? sender, RoutedEventArgs e)
-        => await _readerTts.SkipSegmentAsync(-1);
-
-    private async void ReaderTtsNextSegmentButton_Click(object? sender, RoutedEventArgs e)
-        => await _readerTts.SkipSegmentAsync(1);
-
-    private void ReaderTtsSettingsMenuItem_Click(object? sender, RoutedEventArgs e)
-    {
-        ReaderMoreButton?.Flyout?.Hide();
-        if (ReaderTtsButton is not null)
-            OpenReaderTtsPopup(ReaderTtsButton, PlacementMode.Bottom);
     }
 
     private void ReaderTtsButton_ContextRequested(object? sender, ContextRequestedEventArgs e)

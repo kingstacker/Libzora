@@ -37,11 +37,6 @@ public partial class MainWindow
                 voiceId,
                 StringComparison.OrdinalIgnoreCase))
             ?.Culture ?? string.Empty;
-        ReaderTtsPreviewSampleText.Text = T(
-            "试听内容：{0}",
-            TtsService.GetPreviewText(
-                _readerTtsSettings.Voice,
-                _readerTtsSettings.VoiceCulture));
         if (voiceChanged && !_readerTtsApplyingControls && ReaderTtsPopup?.IsOpen == true)
         {
             if (_desktopTtsEngine?.FishSelected == true) MarkReaderTtsFishSettingsDirty();

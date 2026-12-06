@@ -5377,9 +5377,6 @@
                                             <MenuItem Header="{DynamicResource Ui.Reader.Settings}"
                                                       ToolTip.Tip="{DynamicResource Ui.Auto.08C4E230A0A0C905}"
                                                       Click="ReaderLayoutSettingsMenuItem_Click" />
-                                            <MenuItem x:Name="ReaderTtsSettingsMenuItem"
-                                                      Header="{DynamicResource Ui.Tts.Settings}"
-                                                      Click="ReaderTtsSettingsMenuItem_Click" />
                                             <Separator />
                                             <MenuItem Header="{DynamicResource Ui.Auto.CFC1C4D46546AA1B}">
                                                 <MenuItem x:Name="ReaderAnimationNoneItem"
@@ -6614,10 +6611,6 @@
                                               Classes="readerTtsCheck" Content="显示全部声音"
                                               FontSize="11" IsVisible="False"
                                               Click="ReaderTtsShowAllVoicesCheck_Click" />
-                                    <TextBlock x:Name="ReaderTtsPreviewSampleText"
-                                               Text="试听内容：你好，这是声音试听。" FontSize="11"
-                                               Foreground="{DynamicResource ReaderMutedBrush}"
-                                               TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
 
@@ -6711,23 +6704,6 @@
                             <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
                                     BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,2,0,0">
                                 <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                        <Button x:Name="ReaderTtsPrevSegmentButton"
-                                                Classes="readerTtsAction readerTtsCompact"
-                                                HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Center"
-                                                Content="上一句"
-                                                IsEnabled="False"
-                                                Click="ReaderTtsPrevSegmentButton_Click" />
-                                        <Button x:Name="ReaderTtsNextSegmentButton"
-                                                Grid.Column="1"
-                                                Classes="readerTtsAction readerTtsCompact"
-                                                HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Center"
-                                                Content="下一句"
-                                                IsEnabled="False"
-                                                Click="ReaderTtsNextSegmentButton_Click" />
-                                    </Grid>
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                         <TextBlock x:Name="ReaderTtsSleepLabelText"
                                                    Text="定时关闭"

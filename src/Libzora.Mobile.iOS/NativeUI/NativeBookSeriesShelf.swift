@@ -64,6 +64,8 @@ struct NativeBookSeriesTile: View {
     var selectionMode = false
     var selectedVolumeCount = 0
     let lifted: Bool
+    var hideCover = false
+    var previewing = false
     let open: () -> Void
     let expand: (CGRect?) -> Void
     let longPress: (CGRect) -> Void
@@ -98,40 +100,55 @@ struct NativeBookSeriesTile: View {
                 .allowsHitTesting(false)
                 .frame(width: width, height: coverHeight, alignment: .leading)
                 .overlay {
-                    Button(action: open) {
-                        Color.clear.frame(width: width, height: coverHeight).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .overlay {
-                        if !selectionMode {
-                            NativeBookLink(enabled: enabled, tap: open, longPress: longPress)
+                    if !previewing {
+                        Button(action: open) {
+                            Color.clear.frame(width: width, height: coverHeight).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .overlay {
+                            if !selectionMode {
+                                NativeBookLink(enabled: enabled, tap: open, longPress: { frame in
+                                    longPress(NativeBookCoverFrames.get("series-card:\(front.id)") ?? frame)
+                                })
+                            }
+                        }
+                        .accessibilityLabel(front.title)
+                        .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : "")
+                        .accessibilityHint(selectionMode ? L("轻点选中或取消") : L("轻点阅读，长按查看更多操作"))
+                        .accessibilityIdentifier("books.series.front.\(front.id)")
                     }
-                    .accessibilityLabel(front.title)
-                    .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : "")
-                    .accessibilityHint(selectionMode ? L("轻点选中或取消") : L("轻点阅读，长按查看更多操作"))
-                    .accessibilityIdentifier("books.series.front.\(front.id)")
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    NativeBookSeriesBadgeButton(
-                        count: count,
-                        width: width,
-                        coverHeight: coverHeight,
-                        enabled: enabled,
-                        accessibilityLabel: L("展开系列：{0}", title),
-                        identifier: "books.series.\(seriesID.name)",
-                        action: expand
-                    )
+                    if previewing {
+                        NativeBookSeriesBadge(count: count)
+                            .padding(.trailing, 5).padding(.bottom, 5)
+                            .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
+                            .accessibilityIdentifier("book.preview.seriesCount")
+                    } else {
+                        NativeBookSeriesBadgeButton(
+                            count: count,
+                            width: width,
+                            coverHeight: coverHeight,
+                            enabled: enabled,
+                            accessibilityLabel: L("展开系列：{0}", title),
+                            identifier: "books.series.\(seriesID.name)",
+                            action: expand
+                        )
+                    }
                 }
-                .opacity(lifted ? 0 : 1)
-                .trackBookOpenFrame(key: "shelf:\(front.id)")
+                .opacity(hideCover ? 0 : 1)
+                .trackBookOpenFrame(key: previewing ? nil : "shelf:\(front.id)")
             if !galleryMode {
                 let author = volumes.lazy.map(\.authors).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? front.authors
                 Text(title).font(NativeTheme.font(13.5)).lineLimit(2).lineSpacing(3).padding(.top, 8)
+                    .accessibilityIdentifier(previewing ? "book.preview.title" : "book.series.title")
                 Text(author).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(muted)
                     .lineLimit(1).padding(.top, 2)
+                    .accessibilityIdentifier(previewing ? "book.preview.author" : "book.series.author")
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
+            .opacity(lifted ? 0 : 1)
+            .trackBookOpenFrame(key: previewing ? nil : "series-card:\(front.id)")
     }
 }
 

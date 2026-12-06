@@ -910,6 +910,10 @@ struct NativeReaderPage: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.search.navigation")
     }
 
+    // Regular glass adapts to each bar's size/backdrop. A shared neutral tint
+    // keeps the compact top/search bar as frosted as the larger bottom toolbar.
+    private var toolbarGlassTint: Color { NativeTheme.surface.opacity(0.25) }
+
     private var topBar: some View {
         HStack(spacing: 0) {
             Button {
@@ -952,7 +956,7 @@ struct NativeReaderPage: View {
             }
                 .disabled(!reader.ready).accessibilityLabel(L("书签")).accessibilityIdentifier("reader.bookmark")
         }.font(.system(size: 19, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(4)
-            .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+            .modifier(NativeLiquidGlassSurface(shape: Capsule(), tint: toolbarGlassTint))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.topToolbar")
             .padding(.horizontal, chromeSideInset).padding(.top, 8)
     }
@@ -993,7 +997,7 @@ struct NativeReaderPage: View {
                     }
             }
         }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
-            .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
+            .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: toolbarGlassTint))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.toolbar")
             .padding(.horizontal, chromeSideInset)
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)

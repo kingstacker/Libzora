@@ -88,6 +88,7 @@ public sealed partial class TtsService : IDisposable
     private int _currentSegmentIndex = -1;
     private int _requestedSegmentIndex = -1;
     private bool _replayCurrentSegmentOnResume;
+    private bool _bufferGenerationPaused;
     private bool _previewInProgress;
     private CancellationTokenSource? _previewCancellation;
     private bool _isSelectionPlayback;
@@ -171,41 +172,6 @@ public sealed partial class TtsService : IDisposable
                     settings.MaxCharactersPerRequest),
                 startOffset)
             : sentences;
-    }
-
-    /// <summary>
-    /// Keeps a remote engine's look-ahead filled: request the missing segments
-    /// only when fewer than the low-water mark are cached or pending.
-    /// </summary>
-    private void EnsureFishAudioBuffer(
-        IReadOnlyList<TtsTextSegment> segments,
-        int index,
-        ReaderTtsDocument document,
-        TtsOptions options,
-        CancellationToken cancellationToken)
-    {
-        if (_queue is null) return;
-        var buffered = 0;
-        var pending = new List<TtsQueueItem>();
-        for (var next = index + 1;
-             next < segments.Count
-                && buffered + pending.Count < FishAudioTtsEngine.BufferTargetSegments;
-             next++)
-        {
-            var item = new TtsQueueItem(
-                document.BookKey ?? document.Key,
-                document.ChapterKey ?? document.Key,
-                segments[next],
-                options);
-            if (_queue.IsBufferedOrPending(item))
-                buffered++;
-            else
-                pending.Add(item);
-        }
-
-        if (buffered >= FishAudioTtsEngine.BufferLowWaterSegments || pending.Count == 0)
-            return;
-        _queue.Prefetch(pending, cancellationToken);
     }
 
     /// <summary>Keep settings accessible even when system voices are missing.</summary>

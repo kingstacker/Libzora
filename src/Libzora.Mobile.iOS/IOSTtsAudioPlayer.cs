@@ -10,7 +10,7 @@ namespace Libzora.iOSHead;
 /// with AVSpeechSynthesizer, pre-queueing the next utterance/audio file so
 /// sentence transitions scale cleanly with reading speed.
 /// </summary>
-internal sealed class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, ITtsLiveSpeechPlayer, ITtsAudioPreloader, ITtsExternalPlaybackObserver
+internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, ITtsLiveSpeechPlayer, ITtsAudioPreloader, ITtsExternalPlaybackObserver
 {
     private sealed class LiveSlot(
         AVSpeechUtterance utterance,
@@ -182,41 +182,6 @@ internal sealed class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, IT
 
         if (shouldEnqueueNow)
             _liveSpeech.BeginInvokeOnMainThread(EnqueueDesiredNextOnMainThread);
-    }
-
-    public void PrepareNextAudio(string audioPath)
-    {
-        if (string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath))
-            return;
-        lock (_gate)
-        {
-            if (_disposed
-                || (string.Equals(_preloadedAudioPath, audioPath, StringComparison.Ordinal)
-                    && _preloadedPlayer is not null))
-            {
-                return;
-            }
-        }
-
-        var candidate = AVAudioPlayer.FromUrl(NSUrl.FromFilename(audioPath));
-        if (candidate is null) return;
-        candidate.PrepareToPlay();
-
-        AVAudioPlayer? stale = null;
-        lock (_gate)
-        {
-            if (_disposed || string.Equals(_preloadedAudioPath, audioPath, StringComparison.Ordinal))
-            {
-                stale = candidate;
-            }
-            else
-            {
-                stale = _preloadedPlayer;
-                _preloadedPlayer = candidate;
-                _preloadedAudioPath = audioPath;
-            }
-        }
-        stale?.Dispose();
     }
 
     public async Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
@@ -520,8 +485,14 @@ internal sealed class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, IT
             if (!File.Exists(audioPath))
                 throw new InvalidOperationException("朗读音频文件不存在。");
 
-            player = AVAudioPlayer.FromUrl(NSUrl.FromFilename(audioPath))
-                ?? throw new InvalidOperationException("无法打开朗读音频。");
+            player = OpenAudioPlayer(audioPath);
+            if (player is null)
+            {
+#if DEBUG
+                IOSTtsBufferDiagnostics.Failure("decode");
+#endif
+                throw new InvalidOperationException("无法打开朗读音频。");
+            }
             player.PrepareToPlay();
         }
 
@@ -552,14 +523,23 @@ internal sealed class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, IT
         }
         else if (!player.Play())
         {
+#if DEBUG
+            IOSTtsBufferDiagnostics.Failure("start");
+#endif
             Release(player);
             throw new InvalidOperationException("音频播放失败。");
         }
 
+#if DEBUG
+        if (!pausedByInterruption) IOSTtsBufferDiagnostics.AudioStarted();
+#endif
         using var registration = cancellationToken.Register(Stop);
         try
         {
             await finished.Task.ConfigureAwait(false);
+#if DEBUG
+            IOSTtsBufferDiagnostics.AudioEnded();
+#endif
         }
         finally
         {

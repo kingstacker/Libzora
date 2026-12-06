@@ -14,8 +14,8 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     public const string NetworkDisabledMessage = "已禁用联网功能，无法使用 Fish Audio 在线语音。";
     // Remote synthesis usually outlasts one short sentence. Adjacent short
     // sentences share one request for smoother playback, while the timestamp
-    // stream keeps sentence-sized highlight ranges. The look-ahead refills
-    // when fewer than BufferLowWaterSegments merged segments are buffered.
+    // stream keeps sentence-sized highlight ranges. The default look-ahead is
+    // two segments; the shared playback service refills it continuously.
     public const int MergeTargetCharacters = 300;
     public const int BufferLowWaterSegments = 2;
     public const int BufferTargetSegments = 4;

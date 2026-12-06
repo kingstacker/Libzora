@@ -268,7 +268,7 @@ struct NativeSelectionHighlightBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: NativeSelectionToolbarLayout.paletteHeight)
-        .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.highlight.palette")
     }

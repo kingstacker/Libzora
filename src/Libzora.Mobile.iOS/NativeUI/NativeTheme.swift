@@ -549,6 +549,15 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     var interactive = false
     var tint: Color? = nil
 
+    /// The progress/tag toolbar is the reader's reference surface. Keep its
+    /// regular blur and 25% neutral surface tint for navigation, playback,
+    /// selection actions/palette and the playback dock; shape must not select
+    /// another finish.
+    /// iOS owns the regular glass blur radius and edge/shadow rendering.
+    static func readerToolbar(shape: S) -> Self {
+        Self(shape: shape, interactive: false, tint: NativeTheme.surface.opacity(0.25))
+    }
+
     @ViewBuilder func body(content: Content) -> some View {
         #if DEBUG
         // Only isolated Debug previews can exercise the old-OS material on a newer simulator.

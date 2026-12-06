@@ -76,6 +76,7 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeReviewRegressionTests")
         # Statistics/entry captures require their own covered-book demo bundle.
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
+        command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsReimportTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
         # Series/glass captures require an isolated public-domain series fixture.
         command.append("-skip-testing:NativeFrontendUITests/NativeShelfPreviewTests")

@@ -203,3 +203,75 @@ final class NativeReadingStatsTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
     }
 }
+
+/// prepare-reading-stats-reimport-preview.py creates this separate import-pipeline fixture.
+final class NativeReadingStatsReimportTests: XCTestCase {
+    private var app: XCUIApplication!
+    private let title = "卡蜜拉 · 重导入回归"
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.readingstatsreimport")
+        app.launchArguments = ["--libzora-disable-restore"]
+        app.launch()
+        XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 40))
+        app.tabBars.buttons["统计"].tap()
+        let heading = app.staticTexts["读得最久"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 20))
+        for _ in 0..<8 {
+            if targetRow.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(targetRow.isHittable, app.debugDescription)
+        // Show the longest-read list and several genuine covers in one capture.
+        if heading.frame.midY > 180 {
+            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
+    override func tearDownWithError() throws { app.terminate() }
+
+    func testBeforeFixShowsTwoIncarnations() {
+        XCTAssertTrue(removedTarget.exists, app.debugDescription)
+        XCTAssertTrue(targetRow.label.contains("18"), targetRow.label)
+        capture("重导入-修复前-旧20分钟与新18分钟")
+    }
+
+    func testReimportCombinesHistoryAndCurrentBookStillOpens() {
+        XCTAssertFalse(removedTarget.exists, app.debugDescription)
+        let matches = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dashboard.mostRead.' AND label CONTAINS %@", title))
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertTrue(targetRow.label.contains("38"), targetRow.label)
+        XCTAssertTrue(targetRow.label.contains("13"), targetRow.label)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '已移出书库'")).firstMatch.exists,
+                      "A genuinely absent book must remain marked as removed")
+        capture("重导入-修复后-合并38分钟含听书13分钟")
+        targetRow.tap()
+        XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+        for _ in 0..<4 {
+            if app.buttons["reader.close"].isHittable { break }
+            app.staticTexts["reader.position"].tap()
+        }
+        XCTAssertTrue(app.buttons["reader.close"].isHittable)
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(targetRow.waitForExistence(timeout: 20))
+        XCTAssertFalse(removedTarget.exists)
+    }
+
+    private var targetRow: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dashboard.mostRead.' AND label CONTAINS %@", title)).firstMatch
+    }
+    private var removedTarget: XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title + "（已移出书库）")).firstMatch
+    }
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+        print("LIBZORA_VISUAL_CHECKPOINT:\(name)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+    }
+}

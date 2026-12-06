@@ -16,10 +16,13 @@ public sealed partial class ReaderDataService
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
         var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT BookId, BookFileId, CumulativeSeconds, ListeningSeconds, ProgressPercent, CompletedChapters, TotalChapters, UpdatedAt, HasFinished
-            FROM ReaderReadingStats
-            WHERE BookFileId = $bookFileId;
+        command.CommandText = await ReadingIdentitySqlAsync(connection, cancellationToken) + """
+            SELECT i.BookId, i.BookFileId, SUM(s.CumulativeSeconds) OVER (), SUM(s.ListeningSeconds) OVER (),
+                   s.ProgressPercent, s.CompletedChapters, s.TotalChapters, s.UpdatedAt, MAX(s.HasFinished) OVER ()
+            FROM ReadingIdentities i JOIN ReaderReadingStats s ON s.BookFileId=i.SourceFileId
+            WHERE i.BookFileId=COALESCE(
+                (SELECT BookFileId FROM ReadingIdentities WHERE SourceFileId=$bookFileId), $bookFileId)
+            ORDER BY s.UpdatedAt DESC, s.BookFileId LIMIT 1;
             """;
         command.Parameters.AddWithValue("$bookFileId", bookFileId.ToString());
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -60,8 +63,14 @@ public sealed partial class ReaderDataService
                 """;
             command.Parameters.AddWithValue("$bookFileId", stats.BookFileId.ToString());
             command.Parameters.AddWithValue("$bookId", stats.BookId.ToString());
-            command.Parameters.AddWithValue("$cumulativeSeconds", stats.CumulativeSeconds);
-            command.Parameters.AddWithValue("$listening", Math.Clamp(stats.ListeningSeconds, 0, Math.Max(0, stats.CumulativeSeconds)));
+            // Absolute saves receive the resolved total from GetReadingStatsAsync.
+            // Store only this incarnation's component, not the retained history a
+            // second time. Incremental saves continue to append to their own file.
+            var retained = await OtherReadingComponentsAsync(connection, transaction, stats.BookFileId, cancellationToken);
+            var active = Math.Max(0, stats.CumulativeSeconds - retained.Active);
+            var listening = Math.Clamp(stats.ListeningSeconds - retained.Listening, 0, active);
+            command.Parameters.AddWithValue("$cumulativeSeconds", active);
+            command.Parameters.AddWithValue("$listening", listening);
             command.Parameters.AddWithValue("$finished", stats.HasFinished || stats.ProgressPercent >= 99.5 ? 1 : 0);
             command.Parameters.AddWithValue("$progressPercent", stats.ProgressPercent);
             command.Parameters.AddWithValue("$completedChapters", stats.CompletedChapters);
@@ -103,7 +112,7 @@ public sealed partial class ReaderDataService
         {
             coverParts.Add("""
                 (SELECT t.TrashCoverPath FROM LibraryTrash t
-                 WHERE t.BookId = s.BookId AND t.Kind = 0
+                 WHERE t.BookId = i.BookId AND t.Kind = 0
                    AND t.TrashCoverPath IS NOT NULL AND trim(t.TrashCoverPath) <> ''
                  ORDER BY t.DeletedAt DESC LIMIT 1)
                 """);
@@ -114,15 +123,16 @@ public sealed partial class ReaderDataService
             1 => coverParts[0],
             _ => $"COALESCE({string.Join(", ", coverParts)})"
         };
-        var inLibraryExpr = hasLibrary ? "b.Id IS NOT NULL" : "0";
+        var inLibraryExpr = "EXISTS(SELECT 1 FROM ActiveReadingFiles WHERE Id=i.BookFileId)";
         using var history = connection.CreateCommand();
-        history.CommandText = $"""
-            SELECT s.BookId, s.BookFileId, s.ProgressPercent, s.CumulativeSeconds, s.ListeningSeconds, s.UpdatedAt,
+        history.CommandText = await ReadingIdentitySqlAsync(connection, cancellationToken) + $"""
+            SELECT i.BookId, i.BookFileId, s.ProgressPercent, s.CumulativeSeconds, s.ListeningSeconds, s.UpdatedAt,
                    {titleExpr}, {inLibraryExpr}, s.HasFinished, {coverExpr}
             FROM ReaderReadingStats s
+            JOIN ReadingIdentities i ON i.SourceFileId=s.BookFileId
             LEFT JOIN ReaderReadingHistory h ON h.BookFileId = s.BookFileId
-            {(hasLibrary ? "LEFT JOIN Books b ON b.Id = s.BookId" : string.Empty)}
-            {(hasRetainedBooks ? "LEFT JOIN ReadingMaterialBooks rmb ON rmb.Id = s.BookId" : string.Empty)};
+            {(hasLibrary ? "LEFT JOIN Books b ON b.Id = i.BookId" : string.Empty)}
+            {(hasRetainedBooks ? "LEFT JOIN ReadingMaterialBooks rmb ON rmb.Id = i.BookId" : string.Empty)};
             """;
         var fileHistory = new List<ReadingDashboardBook>();
         await using (var reader = await history.ExecuteReaderAsync(cancellationToken))
@@ -146,6 +156,9 @@ public sealed partial class ReaderDataService
             {
                 CumulativeSeconds = group.Sum(item => item.CumulativeSeconds),
                 ListeningSeconds = group.Sum(item => item.ListeningSeconds),
+                IsInLibrary = group.Any(item => item.IsInLibrary),
+                BookFileId = group.OrderByDescending(item => item.IsInLibrary)
+                    .ThenByDescending(item => item.UpdatedAt).ThenBy(item => item.BookFileId).First().BookFileId,
                 HasFinished = group.Any(item => item.HasFinished),
                 Title = group.Select(item => item.Title).FirstOrDefault(title => !string.IsNullOrWhiteSpace(title)) ?? string.Empty,
                 CoverPath = group.Select(item => item.CoverPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path))

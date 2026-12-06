@@ -3493,7 +3493,6 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Auto.78AB6921D4A1F355">La caché del dispositivo aún no se ha actualizado: {0}</x:String>
     <x:String x:Key="Ui.Auto.7F0A0FDA741C6220">Probar</x:String>
     <x:String x:Key="Ui.Auto.8C1E859E6A8BCE76">Probando…</x:String>
-    <x:String x:Key="Ui.Auto.E3E6136994E9A850">Contenido de la prueba: {0}</x:String>
     <x:String x:Key="Ui.Auto.5FFF30307E798DAC">Vista previa completada.</x:String>
     <x:String x:Key="Ui.Auto.5DF9DFA5359F03E0">El índice semántico no está disponible; se usará la búsqueda por palabras clave…</x:String>
     <x:String x:Key="Ui.Auto.EC597FF74E902E85">Vuelve a introducir la clave de cifrado y confirma que ambas entradas coinciden antes de activar la sincronización.</x:String>

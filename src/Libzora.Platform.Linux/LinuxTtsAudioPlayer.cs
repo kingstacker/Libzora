@@ -78,13 +78,13 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
             _paused = false;
         }
 
-        process.Exited += (_, _) => Complete(process, null);
+        process.Exited += (_, _) => HandleProcessExit(process);
         try
         {
             if (!process.Start())
                 throw new InvalidOperationException("无法启动 Linux 音频播放器。");
             if (process.HasExited)
-                Complete(process, null);
+                HandleProcessExit(process);
         }
         catch (Exception exception)
         {
@@ -104,15 +104,16 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
 
     public void Pause()
     {
-        Process? process;
+        int processId;
         lock (_gate)
         {
-            process = _process;
-            if (process is null || _paused) return;
+            if (_process is not { } process || _paused) return;
+            try { processId = process.Id; }
+            catch (InvalidOperationException) { return; }
             _paused = true;
         }
 
-        if (kill(process.Id, SigStop) != 0)
+        if (kill(processId, SigStop) != 0)
         {
             lock (_gate) _paused = false;
         }
@@ -120,18 +121,37 @@ public sealed class LinuxTtsAudioPlayer : ITtsAudioPlayer
 
     public void Resume()
     {
-        Process? process;
+        int processId;
         lock (_gate)
         {
-            process = _process;
-            if (process is null || !_paused) return;
+            if (_process is not { } process || !_paused) return;
+            try { processId = process.Id; }
+            catch (InvalidOperationException) { return; }
             _paused = false;
         }
 
-        if (kill(process.Id, SigContinue) != 0)
+        if (kill(processId, SigContinue) != 0)
         {
             lock (_gate) _paused = true;
         }
+    }
+
+    private void HandleProcessExit(Process process)
+    {
+        Exception? error = null;
+        try
+        {
+            if (process.ExitCode != 0)
+            {
+                error = new InvalidOperationException(
+                    UiText.Get("Linux 音频播放器退出异常（退出码 {0}）。", process.ExitCode));
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Stop/Terminate already detached and disposed the process.
+        }
+        Complete(process, error);
     }
 
     public void Stop()

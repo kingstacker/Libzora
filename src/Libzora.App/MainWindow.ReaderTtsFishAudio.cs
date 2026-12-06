@@ -24,7 +24,7 @@ public partial class MainWindow
     {
         var saved = await _fishAudioSettingsStore.LoadAsync(cancellationToken);
         _fishSettingsLoaded = true;
-        _fishAudioApiKey = saved.ApiKey;
+        Volatile.Write(ref _fishAudioApiKey, saved.ApiKey);
         _fishCustomVoices.Clear();
         _fishCustomVoices.AddRange(saved.CustomVoices.Where(voice => !string.IsNullOrWhiteSpace(voice.Id) && !string.IsNullOrWhiteSpace(voice.Name)));
         if (!string.IsNullOrWhiteSpace(saved.Voice)) _fishAudioVoice = saved.Voice;
@@ -46,6 +46,7 @@ public partial class MainWindow
         _updatingTtsEngine = false;
         UpdateFishAudioControls();
         if (saved.Selected
+            && _appSettings.NetworkEnabled
             && !_fishAudioWarmed
             && !string.IsNullOrWhiteSpace(_fishAudioApiKey)
             && _fishAudioEngine is not null)
@@ -64,6 +65,7 @@ public partial class MainWindow
         try
         {
             CancelReaderTtsContinuation();
+            _readerTts.CancelPreview();
             await _readerTts.StopAsync();
             if (_desktopTtsEngine.FishSelected) _fishAudioVoice = _readerTtsSettings.Voice;
             else _platformTtsVoice = _readerTtsSettings.Voice;
@@ -73,12 +75,21 @@ public partial class MainWindow
             _readerTtsVoicesLoading = false;
             _readerTtsSettings.Voice = fish ? _fishAudioVoice : _platformTtsVoice;
             if (fish) _readerTtsSettings.AudioFormat = "mp3";
+            else if (_desktopTtsEngine.PlatformId == LocalSystemTtsEngine.ProviderId) _readerTtsSettings.AudioFormat = "wav";
             _readerTtsNotice = fish && string.IsNullOrWhiteSpace(_fishAudioApiKey) ? FishAudioTtsEngine.MissingKeyMessage : null;
+            await PersistReaderTtsSettingsAsync(_readerTtsSettings.Clone(), saveFishSettings: true, ReaderToken);
+            if (fish && !_fishAudioWarmed && _appSettings.NetworkEnabled && !string.IsNullOrWhiteSpace(_fishAudioApiKey) && _fishAudioEngine is not null)
+            {
+                _fishAudioWarmed = true;
+                _ = _fishAudioEngine.WarmConnectionAsync(_lifetimeCancellation.Token);
+            }
             UpdateFishAudioControls();
+            await _readerTts.CheckEnvironmentAsync(ReaderToken);
             await RefreshReaderTtsVoicesAsync();
             QueueReaderTtsOptionsUpdate();
         }
-        catch (Exception exception) { _readerTtsNotice = T("切换语音引擎失败：{0}", exception.Message); UpdateReaderTtsUi(); }
+        catch (OperationCanceledException) when (ReaderToken.IsCancellationRequested) { }
+        catch (Exception exception) { _readerTtsNotice = T("切换语音引擎失败：{0}", UiText.Localize(exception.Message)); UpdateReaderTtsUi(); }
     }
 
     private void UpdateFishAudioControls()
@@ -87,6 +98,32 @@ public partial class MainWindow
         ReaderFishAudioVoiceFrame.IsVisible = fish;
         ReaderTtsVoiceBox.IsVisible = !fish;
         ReaderTtsRefreshVoicesButton.IsVisible = !fish;
+        if (_desktopTtsEngine is not null
+            && ReaderTtsEngineBox?.ItemsSource is IEnumerable<ComboBoxItem> engineItems)
+        {
+            var platformItem = engineItems.FirstOrDefault(item => item.Tag is false);
+            if (platformItem is not null)
+            {
+                var label = _desktopTtsEngine.PlatformId == LocalSystemTtsEngine.ProviderId
+                    ? T("本机离线语音")
+                    : _desktopTtsEngine.PlatformId;
+                if (!Equals(platformItem.Content, label))
+                {
+                    platformItem.Content = label;
+                    if (ReferenceEquals(ReaderTtsEngineBox.SelectedItem, platformItem))
+                    {
+                        var wasUpdating = _updatingTtsEngine;
+                        _updatingTtsEngine = true;
+                        try
+                        {
+                            ReaderTtsEngineBox.SelectedItem = null;
+                            ReaderTtsEngineBox.SelectedItem = platformItem;
+                        }
+                        finally { _updatingTtsEngine = wasUpdating; }
+                    }
+                }
+            }
+        }
         ReaderFishAudioCustomLabel.Text = T("自定义音色");
         ReaderFishAudioCustomName.PlaceholderText = T("音色名称");
         ReaderFishAudioCustomId.PlaceholderText = T("音色 ID");
@@ -95,7 +132,10 @@ public partial class MainWindow
         AutomationProperties.SetName(ReaderFishAudioCustomId, T("音色 ID"));
         ReaderFishAudioKeyBox.PlaceholderText = string.IsNullOrWhiteSpace(_fishAudioApiKey)
             ? T("输入 API Key") : T("已保存，留空保留原密钥");
-        AutomationProperties.SetName(ReaderTtsEngineBox, T("语音引擎"));
+        if (SettingsFishAudioClearKeyButton is not null)
+            SettingsFishAudioClearKeyButton.IsVisible = !string.IsNullOrWhiteSpace(_fishAudioApiKey);
+        if (ReaderTtsEngineBox is not null)
+            AutomationProperties.SetName(ReaderTtsEngineBox, T("语音引擎"));
     }
 
     private async Task EnsureFishAudioSettingsLoadedAsync()
@@ -160,7 +200,53 @@ public partial class MainWindow
     {
         if (ReaderFishAudioVoiceList.SelectedItem is not ListBoxItem { Tag: string voice }) return;
         if (ReaderTtsVoiceBox.ItemsSource is not IEnumerable<ComboBoxItem> items) return;
-        ReaderTtsVoiceBox.SelectedItem = items.FirstOrDefault(item => (string?)item.Tag == voice);
+        ReaderTtsVoiceBox.SelectedItem = items.FirstOrDefault(item =>
+            string.Equals(item.Tag as string, voice, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async void SettingsFishAudioClearKeyButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_fishAudioApiKey)) return;
+        var confirmed = await ConfirmCoreAsync(
+            T("清除 Fish Audio API Key"),
+            T("清除后将无法使用 Fish Audio 在线语音，直到重新输入密钥。继续吗？"),
+            T("确认清除"),
+            _lifetimeCancellation.Token,
+            destructive: true);
+        if (!confirmed) return;
+        try
+        {
+            await EnsureFishAudioSettingsLoadedAsync();
+            Volatile.Write(ref _fishAudioApiKey, string.Empty);
+            _readerTtsApplyingControls = true;
+            try { ReaderFishAudioKeyBox.Text = string.Empty; }
+            finally { _readerTtsApplyingControls = false; }
+            _readerTtsFishSettingsVersion++;
+            await _readerTtsSettingsSaveGate.WaitAsync(_lifetimeCancellation.Token);
+            try
+            {
+                await _fishAudioSettingsStore.SaveAsync(
+                    _desktopTtsEngine?.FishSelected == true,
+                    _desktopTtsEngine?.FishSelected == true ? _readerTtsSettings.Voice : _fishAudioVoice,
+                    string.Empty,
+                    _fishCustomVoices.ToArray(),
+                    _lifetimeCancellation.Token);
+                _readerTtsFishSettingsDirty = false;
+            }
+            finally { _readerTtsSettingsSaveGate.Release(); }
+            UpdateFishAudioControls();
+            if (_desktopTtsEngine?.FishSelected == true)
+                SetReaderTtsNoticeFromSource(FishAudioTtsEngine.MissingKeyMessage);
+            UpdateReaderTtsUi();
+            ShowSettingsCapsule(T("已清除 Fish Audio API Key。"), 2200, success: true);
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ShowSettingsCapsule(
+                T("清除 Fish Audio API Key 失败：{0}", UiText.Localize(exception.Message)),
+                4000);
+        }
     }
 
     private async void ReaderFishAudioCustomSave_Click(object? sender, RoutedEventArgs e)
@@ -253,7 +339,7 @@ public partial class MainWindow
         var voice = _fishAudioVoice;
         var customVoices = _fishCustomVoices.ToArray();
         await _fishAudioSettingsStore.SaveAsync(selected, voice, key, customVoices, cancellationToken);
-        _fishAudioApiKey = key;
+        Volatile.Write(ref _fishAudioApiKey, key);
         if (version == _readerTtsFishSettingsVersion
             && string.Equals(ReaderFishAudioKeyBox.Text?.Trim(), entered, StringComparison.Ordinal))
         {

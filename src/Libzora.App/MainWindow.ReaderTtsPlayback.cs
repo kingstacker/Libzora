@@ -55,7 +55,11 @@ public partial class MainWindow
         object? sender,
         RoutedEventArgs e)
     {
-        if (_readerTtsPreviewInProgress) return;
+        if (_readerTtsPreviewInProgress)
+        {
+            _readerTts.CancelPreview();
+            return;
+        }
 
         try
         {
@@ -83,8 +87,9 @@ public partial class MainWindow
             _readerTtsNotice = T("试听完成。");
         }
         catch (OperationCanceledException)
-            when (ReaderToken.IsCancellationRequested)
         {
+            if (!ReaderToken.IsCancellationRequested)
+                _readerTtsNotice = T("试听已取消。");
         }
         catch (Exception exception)
         {
@@ -158,7 +163,8 @@ public partial class MainWindow
             {
                 var fishItems = voices.Select(CreateFishAudioVoiceItem).ToArray();
                 ReaderFishAudioVoiceList.ItemsSource = fishItems;
-                ReaderFishAudioVoiceList.SelectedItem = fishItems.FirstOrDefault(item => (string?)item.Tag == _readerTtsSettings.Voice);
+                ReaderFishAudioVoiceList.SelectedItem = fishItems.FirstOrDefault(item =>
+                    string.Equals(item.Tag as string, _readerTtsSettings.Voice, StringComparison.OrdinalIgnoreCase));
             }
             _readerTtsSettings.VoiceCulture = voices
                 .FirstOrDefault(voice => string.Equals(
@@ -289,6 +295,7 @@ public partial class MainWindow
                 ChapterKey: document.ChapterKey);
             if (!_fishSettingsLoaded) await InitializeReaderTtsAsync(cancellation.Token);
             if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
+            await _readerTts.CancelPreviewAsync(cancellation.Token);
             var settings = _readerTtsSettings.Clone();
             if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId)
                 settings.PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments;
@@ -332,6 +339,7 @@ public partial class MainWindow
         RoutedEventArgs e)
     {
         CancelReaderTtsContinuation();
+        StopReaderTtsSleepTimer(resetSelection: true);
         await _readerTts.StopAsync();
     }
 
@@ -341,13 +349,16 @@ public partial class MainWindow
     {
         try
         {
+            if (!_fishSettingsLoaded) await InitializeReaderTtsAsync(ReaderToken);
             if (!_fishSettingsLoaded) throw new InvalidOperationException("读取听书设置失败，请重新打开应用后重试。");
+            await _readerTts.CancelPreviewAsync(ReaderToken);
             LogTtsDebug("start.begin", $"isNavigationResume={isNavigationResume}");
             if (!isNavigationResume)
                 CancelReaderTtsContinuation();
             _readerTtsNotice = null;
             _readerTtsFloatingRequested = true;
             ShowReaderTtsFloatingPanelTemporarily();
+            _readerTts.StopAfterCurrentChapter = _readerTtsSleepMode == ReaderTtsSleepMode.EndOfChapter;
             var settings = _readerTtsSettings.Clone();
             if (_readerTts.EngineId == FishAudioTtsEngine.ProviderId)
                 settings.PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments;
@@ -377,7 +388,7 @@ public partial class MainWindow
     {
         if (!shouldResume
             || !ReaderRoot.IsVisible
-            || GetCurrentReaderTtsDocument() is null)
+            || (_readerIsPdf ? _readerPdfPages.Count == 0 : _readerDocument is null))
         {
             return;
         }
@@ -402,12 +413,13 @@ public partial class MainWindow
         bool positionAtStart = false)
     {
         var state = _readerTts.State;
-        var shouldContinue = _readerTtsResumeAfterNavigation
-            || _readerTtsFloatingRequested
-            || IsReaderTtsActiveState(state);
+        var shouldContinue = !_readerTts.IsSelectionPlayback
+            && (_readerTtsResumeAfterNavigation
+                || _readerTtsResumePendingAfterUserNavigation
+                || IsReaderTtsRunningState(state));
         var navigationRequestVersion = BeginReaderTtsNavigationRequest(
             shouldContinue);
-        var previousChapter = _readerChapterIndex;
+        var previousPosition = _readerIsPdf ? _readerPdfPage : _readerChapterIndex;
 
         try
         {
@@ -419,12 +431,13 @@ public partial class MainWindow
                 direction,
                 positionAtStart: positionAtStart);
 
+            var currentPosition = _readerIsPdf ? _readerPdfPage : _readerChapterIndex;
             if (!CanResumeReaderTtsNavigation(
                     navigationRequestVersion,
                     shouldContinue)
-                || previousChapter == _readerChapterIndex
+                || previousPosition == currentPosition
                 || !ReaderRoot.IsVisible
-                || GetCurrentReaderTtsDocument() is null)
+                || (_readerIsPdf ? _readerPdfPages.Count == 0 : _readerDocument is null))
             {
                 return;
             }

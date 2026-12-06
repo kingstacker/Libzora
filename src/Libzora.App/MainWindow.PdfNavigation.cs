@@ -86,29 +86,52 @@ public partial class MainWindow
 
     private async void ReaderPdfPreviousPageButton_Click(object? sender, RoutedEventArgs e)
     {
-        await ObserveReaderTaskAsync(MoveReaderPdfPositionAsync(-1));
+        await ObserveReaderTaskAsync(MoveReaderPdfPositionWithTtsResumeAsync(-1));
     }
 
     private async void ReaderPdfNextPageButton_Click(object? sender, RoutedEventArgs e)
     {
-        await ObserveReaderTaskAsync(MoveReaderPdfPositionAsync(1));
+        await ObserveReaderTaskAsync(MoveReaderPdfPositionWithTtsResumeAsync(1));
+    }
+
+    private async Task MoveReaderPdfPositionWithTtsResumeAsync(int direction)
+    {
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        try
+        {
+            await MoveReaderPdfPositionAsync(direction);
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
     }
 
     private async Task NavigateReaderPdfHistoryAsync(int direction)
     {
         if (CurrentReaderHost is not IPdfNavigationHost pdf) return;
         CancelReaderPdfNavigation();
-        await _readerTts.StopAsync();
-        HideReaderSelectionPopup();
-        HideReaderAnnotationInputPopup();
-        HideReaderAnnotationHoverPopup();
-        ClearActiveReaderSyncedMarker();
-        if (await pdf.NavigateHistoryAsync(direction, ReaderToken) && ReferenceEquals(pdf, CurrentReaderHost))
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        try
         {
-            SyncReaderPdfTocSelection();
-            UpdateReaderToolbar();
-            await UpdateReaderBookmarkIndicatorAsync();
-            await SaveReaderProgressAsync(ReaderToken);
+            await _readerTts.StopAsync();
+            HideReaderSelectionPopup();
+            HideReaderAnnotationInputPopup();
+            HideReaderAnnotationHoverPopup();
+            ClearActiveReaderSyncedMarker();
+            if (await pdf.NavigateHistoryAsync(direction, ReaderToken) && ReferenceEquals(pdf, CurrentReaderHost))
+            {
+                SyncReaderPdfTocSelection();
+                UpdateReaderToolbar();
+                await UpdateReaderBookmarkIndicatorAsync();
+                await SaveReaderProgressAsync(ReaderToken);
+            }
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 
@@ -128,16 +151,25 @@ public partial class MainWindow
             return;
         }
         if (CurrentReaderHost is not IPdfNavigationHost pdf || page < 1 || page > pdf.PageCount) return;
-        if (!await NavigatePdfPageCoreAsync(page, ReaderToken, saveProgress: false, syncTocSelection: true)) return;
-        if (!ReferenceEquals(pdf, CurrentReaderHost)) return;
-        // /XYZ zoom is an absolute PDF scale; the reader's zoom is relative to
-        // its chosen fit scale. Preserve the reader's scale for link jumps.
-        _ = zoom;
-        if (top is { } y) pdf.ScrollToTop(y);
-        if (left is { } x && top is { } pointY) pdf.ScrollToPdfPoint(x, pointY);
-        await pdf.RefreshViewportAsync(ReaderToken);
-        SyncReaderPdfTocSelection();
-        await SaveReaderProgressAsync(ReaderToken);
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        try
+        {
+            if (!await NavigatePdfPageCoreAsync(page, ReaderToken, saveProgress: false, syncTocSelection: true)) return;
+            if (!ReferenceEquals(pdf, CurrentReaderHost)) return;
+            // /XYZ zoom is an absolute PDF scale; the reader's zoom is relative to
+            // its chosen fit scale. Preserve the reader's scale for link jumps.
+            _ = zoom;
+            if (top is { } y) pdf.ScrollToTop(y);
+            if (left is { } x && top is { } pointY) pdf.ScrollToPdfPoint(x, pointY);
+            await pdf.RefreshViewportAsync(ReaderToken);
+            SyncReaderPdfTocSelection();
+            await SaveReaderProgressAsync(ReaderToken);
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
     }
 
     private void ReaderPdfThumbnailsButton_Click(object? sender, RoutedEventArgs e)

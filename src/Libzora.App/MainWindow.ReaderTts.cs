@@ -90,6 +90,7 @@ public partial class MainWindow
     private Task? _readerTtsEnvironmentTask;
     private CancellationTokenSource? _readerSelectionTtsCancellation;
     private TtsModelStore? _readerTtsModelStore;
+    private string? _readerTtsModelStoreProxy;
     private bool _readerTtsModelDownloadInProgress;
     private bool _readerTtsModelsRefreshing;
     private CancellationTokenSource? _readerTtsModelDownloadCancellation;
@@ -105,6 +106,11 @@ public partial class MainWindow
         => state is TtsPlaybackState.Generating
             or TtsPlaybackState.Playing
             or TtsPlaybackState.Paused
+            or TtsPlaybackState.AdvancingChapter;
+
+    private static bool IsReaderTtsRunningState(TtsPlaybackState state)
+        => state is TtsPlaybackState.Generating
+            or TtsPlaybackState.Playing
             or TtsPlaybackState.AdvancingChapter;
 
     private void SetReaderTtsNotice(string? source, params object?[] args)
@@ -225,10 +231,10 @@ public partial class MainWindow
     /// </summary>
     private bool CaptureReaderTtsForUserNavigation()
     {
-        if (_readerTtsAutoNavigation) return false;
-        var shouldResume = _readerTtsFloatingRequested
+        if (_readerTtsAutoNavigation || _readerTts.IsSelectionPlayback) return false;
+        var shouldResume = _readerTtsResumePendingAfterUserNavigation
             || _readerTtsResumeAfterNavigation
-            || IsReaderTtsActiveState(_readerTts.State);
+            || IsReaderTtsRunningState(_readerTts.State);
         if (!shouldResume) return false;
         _readerTtsResumePendingAfterUserNavigation = true;
         _readerTtsResumeAfterUserNavigationTimer?.Stop();
@@ -340,7 +346,25 @@ public partial class MainWindow
             speech.MapToSource,
             _readerBookFile?.Id.ToString("N"),
             $"{_readerChapterIndex}:{host.Source?.AbsoluteUri}",
-            speech.PageBreakOffsets);
+            speech.PageBreakOffsets,
+            (offset, token) => NavigateReaderToSpeechOffsetAsync(host, offset, token));
+    }
+
+    private Task NavigateReaderToSpeechOffsetAsync(
+        IReaderSpeechHost host,
+        int offset,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        return RunOnReaderUiAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReaderRoot.IsVisible || !ReferenceEquals(CurrentReaderHost, host))
+                return;
+            host.NavigateToSpeechOffset(offset);
+        });
     }
 
     private ReaderTtsDocument? GetCurrentPdfReaderTtsDocument()
@@ -486,7 +510,7 @@ public partial class MainWindow
             return null;
         }
 
-        var chapterIndex = _readerChapterIndex + 1;
+        var chapterIndex = ResolveReadingReaderChapter(_readerChapterIndex + 1, 1);
         if (chapterIndex < 0 || chapterIndex >= _readerDocument.Chapters.Count)
             return null;
 
@@ -684,6 +708,8 @@ public partial class MainWindow
             _readerTtsFloatingExpanded = false;
             _readerTtsFloatingCollapseTimer?.Stop();
             _readerTtsFloatingAutoHideTimer?.Stop();
+            if (!_readerTtsResumePendingAfterUserNavigation && !_readerTtsResumeAfterNavigation)
+                StopReaderTtsSleepTimer(resetSelection: true);
         }
         OnReaderTtsPlaybackStateChanged(e.State);
         if (e.State == TtsPlaybackState.Error

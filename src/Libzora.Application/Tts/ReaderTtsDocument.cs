@@ -29,6 +29,26 @@ public sealed class ReaderTtsTextSnapshot
         PageBreakOffsets = NormalizePageBreakOffsets(pageBreakOffsets, text.Length);
     }
 
+    private ReaderTtsTextSnapshot(
+        string text,
+        int startOffset,
+        int[] sourceOffsets,
+        IReadOnlyList<int> pageBreakOffsets)
+    {
+        Text = text;
+        StartOffset = Math.Clamp(startOffset, 0, text.Length);
+        _sourceOffsets = sourceOffsets;
+        PageBreakOffsets = pageBreakOffsets;
+    }
+
+    public ReaderTtsTextSnapshot WithStartOffset(int startOffset)
+    {
+        var clamped = Math.Clamp(startOffset, 0, Text.Length);
+        return clamped == StartOffset
+            ? this
+            : new ReaderTtsTextSnapshot(Text, clamped, _sourceOffsets, PageBreakOffsets);
+    }
+
     public string Text { get; }
 
     public int StartOffset { get; }

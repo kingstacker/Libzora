@@ -165,6 +165,37 @@ public sealed partial class TtsService : IDisposable
         return Task.CompletedTask;
     }
 
+    private Task? BeginCancelPreview()
+    {
+        CancellationTokenSource? preview;
+        Task? previewsIdle;
+        bool shouldStopPlayer;
+        lock (_gate)
+        {
+            preview = _previewCancellation;
+            previewsIdle = _activePreviewCount == 0 ? null : _previewsIdle?.Task;
+            shouldStopPlayer = _previewInProgress && _loopTask is null;
+        }
+        try { preview?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        if (shouldStopPlayer)
+        {
+            try { _player?.Stop(); }
+            catch { }
+        }
+        return previewsIdle;
+    }
+
+    public void CancelPreview() => _ = BeginCancelPreview();
+
+    public async Task CancelPreviewAsync(CancellationToken cancellationToken = default)
+    {
+        var previewsIdle = BeginCancelPreview();
+        if (previewsIdle is null) return;
+        try { await previewsIdle.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+    }
+
     public Task StopAsync() => StopAsync(DefaultStopTimeout);
 
     public async Task StopAsync(TimeSpan timeout)
@@ -172,18 +203,23 @@ public sealed partial class TtsService : IDisposable
         ValidateStopTimeout(timeout);
         var startedAt = Stopwatch.GetTimestamp();
         CancellationTokenSource? startup;
+        CancellationTokenSource? preview;
         Task? loop;
+        Task? previewsIdle;
         int stopGeneration;
         int stopStartGeneration;
         lock (_gate)
         {
             startup = _startCancellation;
             _startCancellation = null;
+            preview = _previewCancellation;
+            previewsIdle = _activePreviewCount == 0 ? null : _previewsIdle?.Task;
             stopStartGeneration = ++_startGeneration;
             loop = _loopTask;
             _loopTask = null;
             _requestedSegmentIndex = -1;
             _replayCurrentSegmentOnResume = false;
+            _stopAfterCurrentChapter = false;
             stopGeneration = ++_generation;
             try { _playbackCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
@@ -191,6 +227,8 @@ public sealed partial class TtsService : IDisposable
 
         CancelPendingNavigation();
         try { startup?.Cancel(); }
+        catch { }
+        try { preview?.Cancel(); }
         catch { }
 
         try { _player?.Stop(); }
@@ -225,6 +263,19 @@ public sealed partial class TtsService : IDisposable
                 {
                     await loop.WaitAsync(remaining).ConfigureAwait(false);
                 }
+            }
+            catch (TimeoutException) { }
+            catch (OperationCanceledException) { }
+            catch { }
+        }
+
+        if (previewsIdle is not null)
+        {
+            try
+            {
+                var remaining = RemainingStopTimeout(timeout, startedAt);
+                if (remaining > TimeSpan.Zero)
+                    await previewsIdle.WaitAsync(remaining).ConfigureAwait(false);
             }
             catch (TimeoutException) { }
             catch (OperationCanceledException) { }
@@ -288,6 +339,11 @@ public sealed partial class TtsService : IDisposable
     /// Uses the platform playback clock when available; otherwise a monotonic
     /// clock adjusted for pauses is close enough for sentence-sized ranges.
     /// </summary>
+    private TtsPlaybackState GetStateSnapshot()
+    {
+        lock (_gate) return _state;
+    }
+
     private async Task FollowTimingHighlightsAsync(
         ReaderTtsDocument document,
         TtsTextSegment segment,
@@ -313,34 +369,69 @@ public sealed partial class TtsService : IDisposable
             while (true)
             {
                 token.ThrowIfCancellationRequested();
+                var state = GetStateSnapshot();
                 if (!IsGenerationCurrent(generation)
                     || HasPendingSegmentRequest(generation)
-                    || _state is not TtsPlaybackState.Playing)
+                    || state is not (TtsPlaybackState.Playing or TtsPlaybackState.Paused))
                 {
                     return;
                 }
 
-                var position = clock is not null && clock.TryGetPosition(out var measured)
-                    ? measured.TotalSeconds
-                    : ElapsedSeconds();
-                if (position >= marker.Seconds) break;
-
-                var paused = _player?.IsPaused == true;
-                if (paused && pauseStarted is null)
-                    pauseStarted = stopwatch.Elapsed;
-                else if (!paused && pauseStarted is { } started)
+                var paused = state == TtsPlaybackState.Paused || _player?.IsPaused == true;
+                if (paused)
+                {
+                    pauseStarted ??= stopwatch.Elapsed;
+                    await Task.Delay(50, token).ConfigureAwait(false);
+                    continue;
+                }
+                if (pauseStarted is { } started)
                 {
                     pausedTotal += stopwatch.Elapsed - started;
                     pauseStarted = null;
                 }
+
+                double position;
+                if (clock is not null)
+                {
+                    if (!clock.TryGetPosition(out var measured))
+                    {
+                        await Task.Delay(50, token).ConfigureAwait(false);
+                        continue;
+                    }
+                    position = measured.TotalSeconds;
+                }
+                else
+                {
+                    position = ElapsedSeconds();
+                }
+
+                if (position >= marker.Seconds) break;
                 await Task.Delay(50, token).ConfigureAwait(false);
+            }
+
+            if (!IsGenerationCurrent(generation)
+                || HasPendingSegmentRequest(generation)
+                || GetStateSnapshot() != TtsPlaybackState.Playing)
+            {
+                return;
             }
 
             var mapped = document.MapHighlight?.Invoke(
                 segment.Start + marker.Start,
                 marker.Length)
                 ?? (segment.Start + marker.Start, marker.Length);
-            await document.Highlight(mapped.Item1, mapped.Item2).ConfigureAwait(false);
+            try
+            {
+                await document.Highlight(mapped.Item1, mapped.Item2).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return;
+            }
         }
     }
 
@@ -381,8 +472,14 @@ public sealed partial class TtsService : IDisposable
             while (true)
             {
                 token.ThrowIfCancellationRequested();
+                var state = GetStateSnapshot();
                 if (!IsGenerationCurrent(generation) || HasPendingSegmentRequest(generation)
                     || navigationVersion != Volatile.Read(ref _navigationVersion)) return;
+                if (state == TtsPlaybackState.Paused)
+                {
+                    await Task.Delay(40, token).ConfigureAwait(false);
+                    continue;
+                }
                 if (livePlayer is not null
                     ? livePlayer.TryGetSpeechPosition(out var offset) && offset >= target.Offset - segment.Start
                     : clock!.TryGetPosition(out var position) && position.TotalSeconds >= target.Marker!.Seconds)
@@ -394,17 +491,23 @@ public sealed partial class TtsService : IDisposable
             if (current is null || current.Key != document.Key) return;
             var mapped = document.MapHighlight?.Invoke(target.Offset, 1) ?? (target.Offset, 1);
             using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var paused = false;
             lock (_gate)
             {
                 if (_disposed || generation != _generation || _requestedSegmentIndex >= 0
                     || navigationVersion != Volatile.Read(ref _navigationVersion)) return;
                 if (_state == TtsPlaybackState.Paused)
-                {
-                    targetIndex--;
-                    continue;
-                }
-                if (_state != TtsPlaybackState.Playing) return;
-                _navigationCancellation = request;
+                    paused = true;
+                else if (_state != TtsPlaybackState.Playing)
+                    return;
+                else
+                    _navigationCancellation = request;
+            }
+            if (paused)
+            {
+                targetIndex--;
+                await Task.Delay(40, token).ConfigureAwait(false);
+                continue;
             }
             try
             {

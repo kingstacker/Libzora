@@ -625,6 +625,9 @@ public partial class MainWindow
             ? element.GetString() ?? string.Empty
             : string.Empty;
 
+    private static bool ReadBool(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.True;
+
     private static string NormalizeReaderAnnotationColor(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "#000000";

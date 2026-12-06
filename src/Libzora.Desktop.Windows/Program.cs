@@ -208,7 +208,8 @@ internal static class Program
     private static AppServices BuildServices()
     {
         var paths = new AppPaths(AppRootConfiguration.ResolveRoot(AppContext.BaseDirectory));
-        var ttsEngine = new LocalTtsEngine(paths);
+        var regionalPaths = AccountRegionPaths.ForRegion(paths, AccountRegionPaths.ReadActiveRegion(paths));
+        var ttsEngine = new LocalTtsEngine(regionalPaths);
         var ttsPlayer = new WindowsTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new WindowsSecretProtector(),

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Libzora.Core;
@@ -12,11 +13,39 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
     public async Task<(bool Selected, string Voice, string ApiKey, IReadOnlyList<TtsVoiceInfo> CustomVoices)> LoadAsync(CancellationToken cancellationToken = default)
     {
         if (!File.Exists(SettingsPath)) return (false, string.Empty, string.Empty, []);
-        await using var stream = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920, true);
-        var value = await JsonSerializer.DeserializeAsync<Persisted>(stream, cancellationToken: cancellationToken).ConfigureAwait(false) ?? new();
-        var key = string.IsNullOrEmpty(value.ProtectedApiKey) ? string.Empty :
-            await Task.Run(() => Encoding.UTF8.GetString(protector.Unprotect(Convert.FromBase64String(value.ProtectedApiKey))), cancellationToken).ConfigureAwait(false);
+        Persisted? value;
+        try
+        {
+            await using var stream = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920, true);
+            value = await JsonSerializer.DeserializeAsync<Persisted>(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or JsonException
+            or System.ComponentModel.Win32Exception)
+        {
+            return (false, string.Empty, string.Empty, []);
+        }
+        if (value is null) return (false, string.Empty, string.Empty, []);
+
+        var key = await UnprotectApiKeyAsync(value.ProtectedApiKey, cancellationToken).ConfigureAwait(false);
         return (value.Selected, value.Voice ?? string.Empty, key, value.CustomVoices ?? []);
+    }
+
+    private async Task<string> UnprotectApiKeyAsync(string? protectedApiKey, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(protectedApiKey)) return string.Empty;
+        try
+        {
+            return await Task.Run(() => Encoding.UTF8.GetString(protector.Unprotect(Convert.FromBase64String(protectedApiKey))), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is FormatException
+            or CryptographicException
+            or System.ComponentModel.Win32Exception
+            or InvalidOperationException)
+        {
+            return string.Empty;
+        }
     }
 
     public async Task SaveAsync(bool selected, string voice, string apiKey, IReadOnlyList<TtsVoiceInfo>? customVoices = null, CancellationToken cancellationToken = default)

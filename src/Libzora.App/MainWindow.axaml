@@ -2979,7 +2979,7 @@
                                     <StackPanel Spacing="14">
                                         <StackPanel Spacing="6">
                                             <TextBlock Text="Fish Audio API Key" FontSize="12" />
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                 <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
                                                          PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
                                                          AutomationProperties.Name="Fish Audio API Key"
@@ -2988,6 +2988,12 @@
                                                         Classes="settingsActionSave"
                                                         Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
                                                         Click="SettingsFishAudioSaveButton_Click" />
+                                                <Button x:Name="SettingsFishAudioClearKeyButton" Grid.Column="2"
+                                                        Classes="quiet"
+                                                        Content="{DynamicResource Ui.Tts.ClearKey}"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Tts.ClearKey}"
+                                                        IsVisible="False"
+                                                        Click="SettingsFishAudioClearKeyButton_Click" />
                                             </Grid>
                                         </StackPanel>
                                         <TextBlock Text="{DynamicResource Ui.Tts.CloudNotice}"
@@ -5150,7 +5156,8 @@
                                     MinWidth="38"
                                     AutomationProperties.Name="{DynamicResource Ui.Auto.50E6C34A9A5257C7}"
                                     ToolTip.Tip="{DynamicResource Ui.Auto.57E9D77DA9EFA036}"
-                                    Click="ReaderTtsButton_Click">
+                                    Click="ReaderTtsButton_Click"
+                                    ContextRequested="ReaderTtsButton_ContextRequested">
                                 <Grid Width="24"
                                       Height="24"
                                       HorizontalAlignment="Center"
@@ -5370,6 +5377,9 @@
                                             <MenuItem Header="{DynamicResource Ui.Reader.Settings}"
                                                       ToolTip.Tip="{DynamicResource Ui.Auto.08C4E230A0A0C905}"
                                                       Click="ReaderLayoutSettingsMenuItem_Click" />
+                                            <MenuItem x:Name="ReaderTtsSettingsMenuItem"
+                                                      Header="{DynamicResource Ui.Tts.Settings}"
+                                                      Click="ReaderTtsSettingsMenuItem_Click" />
                                             <Separator />
                                             <MenuItem Header="{DynamicResource Ui.Auto.CFC1C4D46546AA1B}">
                                                 <MenuItem x:Name="ReaderAnimationNoneItem"
@@ -6698,6 +6708,46 @@
                                       IsChecked="True"
                                       FontSize="12"
                                       Click="ReaderTtsAutoAdvanceCheck_Click" />
+                            <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,2,0,0">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                        <Button x:Name="ReaderTtsPrevSegmentButton"
+                                                Classes="readerTtsAction readerTtsCompact"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                Content="上一句"
+                                                IsEnabled="False"
+                                                Click="ReaderTtsPrevSegmentButton_Click" />
+                                        <Button x:Name="ReaderTtsNextSegmentButton"
+                                                Grid.Column="1"
+                                                Classes="readerTtsAction readerTtsCompact"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                Content="下一句"
+                                                IsEnabled="False"
+                                                Click="ReaderTtsNextSegmentButton_Click" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <TextBlock x:Name="ReaderTtsSleepLabelText"
+                                                   Text="定时关闭"
+                                                   FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                        <ComboBox x:Name="ReaderTtsSleepTimerBox"
+                                                  Grid.Column="1"
+                                                  Classes="readerTtsVoice"
+                                                  HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="定时关闭"
+                                                  SelectionChanged="ReaderTtsSleepTimerBox_SelectionChanged" />
+                                        <TextBlock x:Name="ReaderTtsSleepStatusText"
+                                                   Grid.Column="2"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource ReaderMutedBrush}"
+                                                   VerticalAlignment="Center"
+                                                   IsVisible="False" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Border>

@@ -11,6 +11,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine
 {
     public const string ProviderId = "fish-audio";
     public const string MissingKeyMessage = "请先在听书设置中填写 Fish Audio API Key。";
+    public const string NetworkDisabledMessage = "已禁用联网功能，无法使用 Fish Audio 在线语音。";
     // Remote synthesis usually outlasts one short sentence. Adjacent short
     // sentences share one request for smoother playback, while the timestamp
     // stream keeps sentence-sized highlight ranges. The look-ahead refills
@@ -26,7 +27,12 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     ];
 
     private readonly Func<string?> _key;
-    private readonly HttpClient _client;
+    private readonly Func<string?>? _proxyAddress;
+    private readonly Func<bool>? _networkEnabled;
+    private readonly object _clientGate = new();
+    private readonly List<HttpClient> _retiredClients = [];
+    private HttpClient? _client;
+    private string _clientProxy = string.Empty;
     private readonly bool _ownsClient;
     private readonly TimeSpan _timeout;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
@@ -36,21 +42,26 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     private bool _disposed;
 
     public FishAudioTtsEngine(Func<string?> key, HttpClient? client = null,
-        TimeSpan? timeout = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+        TimeSpan? timeout = null, Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<string?>? proxyAddress = null, Func<bool>? networkEnabled = null)
     {
         _key = key ?? throw new ArgumentNullException(nameof(key));
         _ownsClient = client is null;
-        _client = client ?? new HttpClient();
+        _client = client;
+        _proxyAddress = proxyAddress;
+        _networkEnabled = networkEnabled;
         _timeout = timeout ?? TimeSpan.FromSeconds(90);
         _delay = delay ?? Task.Delay;
     }
 
     public string Id => ProviderId;
-    public bool IsAvailable => !_disposed && !string.IsNullOrWhiteSpace(_key());
+    public bool IsAvailable => !_disposed && _networkEnabled?.Invoke() != false && !string.IsNullOrWhiteSpace(_key());
     public Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
+        if (_networkEnabled?.Invoke() == false)
+            return Task.FromResult(new TtsAvailability(false, NetworkDisabledMessage));
         return Task.FromResult(new TtsAvailability(IsAvailable, IsAvailable ? "Fish Audio 已就绪。" : MissingKeyMessage));
     }
     public Task<IReadOnlyList<TtsVoiceInfo>> GetVoicesAsync(CancellationToken cancellationToken = default)
@@ -67,14 +78,14 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     public async Task WarmConnectionAsync(CancellationToken cancellationToken = default)
     {
         var key = _key()?.Trim();
-        if (_disposed || string.IsNullOrWhiteSpace(key)) return;
+        if (_disposed || _networkEnabled?.Invoke() == false || string.IsNullOrWhiteSpace(key)) return;
         try
         {
             using var request = new HttpRequestMessage(
                 HttpMethod.Get,
                 "https://api.fish.audio/model");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            using var response = await _client.SendAsync(
+            using var response = await GetHttpClient().SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken)
@@ -89,6 +100,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (_networkEnabled?.Invoke() == false) return TtsResult.Failure(NetworkDisabledMessage);
         var key = _key()?.Trim();
         if (string.IsNullOrWhiteSpace(key)) return TtsResult.Failure(MissingKeyMessage);
         var normalized = TtsOptions.Normalize(options);
@@ -101,14 +113,16 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             timeout.CancelAfter(_timeout);
             await _requestSlots.WaitAsync(timeout.Token).ConfigureAwait(false);
             acquired = true;
+            var client = GetHttpClient();
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post,
                     "https://api.fish.audio/v1/tts/stream/with-timestamp");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Headers.Add("model", "s3-pro-free");
-                var volume = normalized.VolumePercent == -100
-                    ? -60.0 : 20 * Math.Log10((100.0 + normalized.VolumePercent) / 100.0);
+                var volume = normalized.VolumePercent <= -90
+                    ? -20.0
+                    : Math.Clamp(20.0 * Math.Log10((100.0 + normalized.VolumePercent) / 100.0), -20.0, 20.0);
                 // Explicit JSON keeps this shared request usable under iOS AOT;
                 // anonymous-type serialization would require reflection metadata.
                 using var body = new MemoryStream();
@@ -127,7 +141,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 }
                 request.Content = new ByteArrayContent(body.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < 2)
                 {
                     await _delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), timeout.Token).ConfigureAwait(false);
@@ -138,7 +152,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
                 if (!response.IsSuccessStatusCode)
-                    return TtsResult.Failure($"Fish Audio 语音生成失败（HTTP {(int)response.StatusCode}）。");
+                    return TtsResult.Failure(UiText.Get("Fish Audio 语音生成失败（HTTP {0}）。", (int)response.StatusCode));
                 var streamed = await ReadTimestampedStreamAsync(text, response, timeout.Token).ConfigureAwait(false);
                 var bytes = streamed.Audio;
                 if (bytes.Length == 0) return TtsResult.Failure("Fish Audio 未返回有效音频。");
@@ -150,14 +164,84 @@ public sealed class FishAudioTtsEngine : ITtsEngine
             }
             return TtsResult.Failure("Fish Audio 请求过于频繁，请稍后再试。");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { if (path is not null) File.Delete(path); throw; }
-        catch (OperationCanceledException) { if (path is not null) File.Delete(path); return TtsResult.Failure("Fish Audio 请求超时，请稍后再试。"); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { TryDeleteFile(path); throw; }
+        catch (OperationCanceledException) { TryDeleteFile(path); return TtsResult.Failure("Fish Audio 请求超时，请稍后再试。"); }
         catch (HttpRequestException) { return TtsResult.Failure("无法连接 Fish Audio，请检查网络后重试。"); }
-        catch (IOException) { if (path is not null) File.Delete(path); return TtsResult.Failure("保存 Fish Audio 临时音频失败。"); }
+        catch (IOException) { TryDeleteFile(path); return TtsResult.Failure("保存 Fish Audio 临时音频失败。"); }
         finally { if (acquired) _requestSlots.Release(); }
     }
 
-    public void Dispose() { _disposed = true; if (_ownsClient) _client.Dispose(); }
+    private HttpClient GetHttpClient()
+    {
+        if (!_ownsClient && _client is not null) return _client;
+        var proxy = ResolveNormalizedProxy();
+        lock (_clientGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_client is not null && string.Equals(_clientProxy, proxy, StringComparison.Ordinal))
+                return _client;
+
+            HttpMessageHandler handler;
+            try
+            {
+                handler = proxy.Length > 0
+                    ? TranslationProxy.CreateHandler(proxy)
+                    : new HttpClientHandler { UseProxy = true };
+            }
+            catch (ArgumentException)
+            {
+                handler = new HttpClientHandler { UseProxy = true };
+            }
+
+            var next = new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+            if (_client is not null) _retiredClients.Add(_client);
+            _client = next;
+            _clientProxy = proxy;
+            return next;
+        }
+    }
+
+    private string ResolveNormalizedProxy()
+    {
+        var raw = _proxyAddress?.Invoke();
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        try { return TranslationProxy.NormalizeAddress(raw); }
+        catch (ArgumentException) { return string.Empty; }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public void Dispose()
+    {
+        HttpClient? active = null;
+        HttpClient[] retired = [];
+        lock (_clientGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_ownsClient)
+            {
+                active = _client;
+                _client = null;
+                retired = _retiredClients.ToArray();
+                _retiredClients.Clear();
+            }
+        }
+        active?.Dispose();
+        foreach (var client in retired) client.Dispose();
+    }
 
     private sealed record TokenTime(string Text, double Start);
 

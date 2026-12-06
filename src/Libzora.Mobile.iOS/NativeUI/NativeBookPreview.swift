@@ -55,8 +55,9 @@ final class NativeBookPreviewCenter: ObservableObject {
         guard !isDismissing else { return }
         isDismissing = true
         let dismissingId = current.id
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.36
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 360_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled, let self, self.request?.id == dismissingId else { return }
             self.request = nil
             self.isDismissing = false
@@ -66,6 +67,7 @@ final class NativeBookPreviewCenter: ObservableObject {
 
 struct NativeBookPreviewOverlay: View {
     @Environment(\.locale) private var uiLocale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: NativeBookPreviewRequest
     @ObservedObject var center: NativeBookPreviewCenter
     @State private var expanded = false
@@ -90,7 +92,7 @@ struct NativeBookPreviewOverlay: View {
     private func preview(in safeArea: CGRect) -> some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
-            let scale: CGFloat = request.isListRow ? 1.03 : Self.scale
+            let scale: CGFloat = reduceMotion ? 1 : (request.isListRow ? 1.03 : Self.scale)
             let sourceX = request.sourceFrame.midX - origin.x
             let halfWidth = (request.isListRow ? request.sourceFrame.width : request.coverWidth) * scale / 2
             let centerX = min(max(sourceX, halfWidth), max(halfWidth, proxy.size.width - halfWidth))
@@ -164,7 +166,7 @@ struct NativeBookPreviewOverlay: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("book.preview.menu")
-                .scaleEffect(expanded ? 1 : 0.72, anchor: opensBelow ? .top : .bottom)
+                .scaleEffect(expanded || reduceMotion ? 1 : 0.72, anchor: opensBelow ? .top : .bottom)
                 .opacity(expanded ? 1 : 0)
                 .position(x: menuX, y: menuCenter)
             }
@@ -175,11 +177,13 @@ struct NativeBookPreviewOverlay: View {
                 if height > 0 && abs(height - measuredMenuHeight) > 0.5 { measuredMenuHeight = height }
             }
             .onAppear {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.68)) { expanded = true }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.12)
+                              : .spring(response: 0.36, dampingFraction: 0.68)) { expanded = true }
             }
             .onChange(of: center.isDismissing) { dismissing in
                 guard dismissing else { return }
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { expanded = false }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.12)
+                              : .spring(response: 0.36, dampingFraction: 0.82)) { expanded = false }
             }
         }
     }

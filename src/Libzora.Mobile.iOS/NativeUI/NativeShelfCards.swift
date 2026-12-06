@@ -104,7 +104,7 @@ struct NativeBookShelf: View {
                                  enabled: !store.openingReader,
                                  selectionMode: selectionMode,
                                  selectedVolumeCount: selectedCount,
-                                 lifted: previewCenter.request?.source == .seriesStack && previewCenter.request?.id == front.id,
+                                 lifted: previewCenter.request?.source == .seriesStack && previewCenter.request?.series?.id == series.id,
                                  hideCover: store.isBookCoverHidden(forKey: "shelf:\(front.id)"),
                                  open: {
                                      if selectionMode {

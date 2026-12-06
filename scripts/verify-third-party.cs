@@ -249,7 +249,7 @@ void VerifyMtpSource(string directory)
     var usbVersion = Pinned("libusb_version");
     var mtpVersion = Pinned("libmtp_version");
     foreach (var required in new[] { $"libusb-{usbVersion}.tar.bz2", $"libmtp-{mtpVersion}.tar.gz",
-                                     "libusb-COPYING", "libmtp-COPYING", "build-macos-mtp-deps.sh", "README.md" })
+                                     "libusb-COPYING", "libmtp-COPYING", "build-macos-mtp-deps.sh", "README.md", "libmtp-session-cleanup.patch" })
         if (!files.Contains(required)) failures.Add("Missing corresponding MTP source material: " + required);
     VerifyHash(Path.Combine(directory, $"libusb-{usbVersion}.tar.bz2"), Pinned("libusb_sha256"));
     VerifyHash(Path.Combine(directory, $"libmtp-{mtpVersion}.tar.gz"), Pinned("libmtp_sha256"));
@@ -265,7 +265,10 @@ void VerifyMtpSource(string directory)
         foreach (var pair in new Dictionary<string, string> {
             ["libusb.version"] = usbVersion, ["libmtp.version"] = mtpVersion,
             ["libusb.archive.sha256"] = Pinned("libusb_sha256"), ["libmtp.archive.sha256"] = Pinned("libmtp_sha256"),
-            ["build_script.sha256"] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(scriptFile))).ToLowerInvariant() })
+            ["build_script.sha256"] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(scriptFile))).ToLowerInvariant(),
+            ["source_patches"] = "libmtp-session-cleanup.patch",
+            ["libmtp-session-cleanup.patch.sha256"] = Convert.ToHexString(SHA256.HashData(
+                File.ReadAllBytes(Path.Combine(directory, "libmtp-session-cleanup.patch")))).ToLowerInvariant() })
             if (metadata.GetValueOrDefault(pair.Key) != pair.Value) failures.Add("MTP build input differs: " + metadataFile + ": " + pair.Key);
         if (options.TryGetValue("--mtp-binaries", out var binaryDirectory) && options.GetValueOrDefault("--mtp-architecture") == arch)
             foreach (var binary in new[] { "libusb-1.0.0.dylib", "libmtp.9.dylib" })

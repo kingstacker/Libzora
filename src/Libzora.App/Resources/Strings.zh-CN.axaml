@@ -3836,4 +3836,6 @@
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">已禁用联网功能，无法准备在线语音环境。</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">无法恢复播放 TTS 音频，请检查音频输出设备。</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Fish Audio 设置读取失败，请重新打开应用后重试。</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 组件无法加载，无法连接 Kindle。请重新安装应用。</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。</x:String>
 </ResourceDictionary>

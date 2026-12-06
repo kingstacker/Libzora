@@ -2925,5 +2925,7 @@
   "棕榈": "Palmera",
   "梅树": "Ciruelo en flor",
   "白桦": "Abedul",
-  "猴面包树": "Baobab"
+  "猴面包树": "Baobab",
+  "MTP 组件无法加载，无法连接 Kindle。请重新安装应用。": "No se pudo cargar el componente MTP, por lo que Kindle no puede conectarse. Vuelve a instalar la aplicación.",
+  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "No se pudo abrir el dispositivo MTP. Desbloquea Kindle, cierra otras aplicaciones de transferencia USB e inténtalo de nuevo; vuelve a conectar el cable USB si es necesario."
 }

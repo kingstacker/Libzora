@@ -3842,4 +3842,6 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">Networking is disabled, so online speech setup cannot run.</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">Could not resume TTS audio playback. Check your audio output device.</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">No se pudo cargar el componente MTP, por lo que Kindle no puede conectarse. Vuelve a instalar la aplicación.</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">No se pudo abrir el dispositivo MTP. Desbloquea Kindle, cierra otras aplicaciones de transferencia USB e inténtalo de nuevo; vuelve a conectar el cable USB si es necesario.</x:String>
 </ResourceDictionary>

@@ -133,7 +133,8 @@ internal sealed class MtpDeviceSession : IDisposable
         if (device == IntPtr.Zero)
         {
             Marshal.FreeHGlobal(native);
-            throw new IOException("无法打开 MTP 设备。");
+            throw new IOException(Libzora.Core.UiText.Get(
+                "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。"));
         }
         try
         {

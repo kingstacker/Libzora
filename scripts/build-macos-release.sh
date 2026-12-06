@@ -120,7 +120,7 @@ done
 (
   cd "$mtp_source_bundle"
   shasum -a 256 libusb-*.tar.bz2 libmtp-*.tar.gz libusb-COPYING libmtp-COPYING \
-    build-macos-mtp-deps.sh README.md BUILD-METADATA-*.txt > SHA256SUMS.txt
+    build-macos-mtp-deps.sh README.md libmtp-session-cleanup.patch BUILD-METADATA-*.txt > SHA256SUMS.txt
 )
 dotnet run --file "$repo_root/scripts/verify-third-party.cs" -- --mtp-source "$mtp_source_bundle"
 

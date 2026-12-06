@@ -548,14 +548,21 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     var tint: Color? = nil
+    var legacyTint: Color? = nil
 
-    /// The progress/tag toolbar is the reader's reference surface. Keep its
-    /// regular blur and 25% neutral surface tint for navigation, playback,
-    /// selection actions/palette and the playback dock; shape must not select
-    /// another finish.
-    /// iOS owns the regular glass blur radius and edge/shadow rendering.
-    static func readerToolbar(shape: S) -> Self {
-        Self(shape: shape, interactive: false, tint: NativeTheme.surface.opacity(0.25))
+    /// Frosted reader glass finish. On iOS 26+, `Glass.regular` gives compact
+    /// single-row capsules/pills lighter system blur than the taller bottom
+    /// progress/tag toolbar, so compact surfaces use a 58% neutral surface tint
+    /// while the tall toolbar uses 42% to align their perceived frostiness.
+    /// Older iOS (`< 26` / legacy material) blurs uniformly regardless of view
+    /// height and uses a single shared 35% neutral surface tint.
+    static func readerToolbar(shape: S, compact: Bool = true) -> Self {
+        Self(
+            shape: shape,
+            interactive: false,
+            tint: NativeTheme.surface.opacity(compact ? 0.58 : 0.42),
+            legacyTint: NativeTheme.surface.opacity(0.35)
+        )
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -576,7 +583,7 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
                 .clipShape(shape)
                 .background {
                     shape.fill(.regularMaterial)
-                        .overlay { shape.fill(tint ?? .clear) }
+                        .overlay { shape.fill(legacyTint ?? tint ?? .clear) }
                 }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)

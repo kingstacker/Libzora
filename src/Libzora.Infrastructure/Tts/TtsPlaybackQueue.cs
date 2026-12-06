@@ -172,6 +172,31 @@ public sealed class TtsPlaybackQueue : IDisposable
         previous.Dispose();
     }
 
+    /// <summary>Returns the cached file path if already persisted and non-empty.</summary>
+    public string? TryGetCachedPath(TtsQueueItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var options = TtsOptions.Normalize(item.Options);
+        var cachePath = _cache.GetCachePath(
+            item.BookKey,
+            item.ChapterKey,
+            item.Segment.Text,
+            options);
+        try
+        {
+            var info = new FileInfo(cachePath);
+            return info.Exists && info.Length > 0 ? cachePath : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Cheap probe for a remote engine's look-ahead buffer: true when the
     /// segment is already in the cache or a request for it is pending.
@@ -225,13 +250,17 @@ public sealed class TtsPlaybackQueue : IDisposable
                     cancellationToken)
                 .ConfigureAwait(false);
             if (cached is not null)
+            {
+                var cachedTiming = await _cache.ReadTimingDataAsync(cached, cancellationToken).ConfigureAwait(false);
                 return TtsResult.Success(
                     cached,
                     TtsOptions.Normalize(item.Options).AudioFormat,
                     fromCache: true) with
                 {
-                    TimingMarkers = await _cache.ReadTimingAsync(cached, cancellationToken).ConfigureAwait(false),
+                    TimingMarkers = cachedTiming.SentenceMarkers,
+                    WordTimingMarkers = cachedTiming.WordMarkers,
                 };
+            }
 
             var generated = await _engine.SynthesizeAsync(
                     item.Segment.Text,
@@ -255,15 +284,23 @@ public sealed class TtsPlaybackQueue : IDisposable
                     generated.AudioPath,
                     cancellationToken)
                 .ConfigureAwait(false);
-            await _cache.WriteTimingAsync(cachedPath, generated.AudioPath, generated.TimingMarkers, cancellationToken)
+            await _cache.WriteTimingAsync(
+                    cachedPath,
+                    generated.AudioPath,
+                    generated.TimingMarkers,
+                    generated.WordTimingMarkers,
+                    cancellationToken)
                 .ConfigureAwait(false);
-            var timing = await _cache.ReadTimingAsync(cachedPath, cancellationToken).ConfigureAwait(false);
             return TtsResult.Success(
                 cachedPath,
                 string.IsNullOrWhiteSpace(generated.Format)
                     ? "mp3"
                     : generated.Format,
-                fromCache: false) with { TimingMarkers = timing };
+                fromCache: false) with
+            {
+                TimingMarkers = generated.TimingMarkers,
+                WordTimingMarkers = generated.WordTimingMarkers
+            };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

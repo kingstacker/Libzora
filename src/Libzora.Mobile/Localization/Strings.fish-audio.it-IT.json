@@ -4,7 +4,7 @@
   "API Key 仅保存在本机安全存储中，不会显示已保存的密钥。": "La chiave API rimane nell’archivio sicuro di questo dispositivo. Le chiavi salvate non vengono mai mostrate.",
   "请先填写 Fish Audio API Key，未配置时无法朗读，不会切换到系统语音。": "Inserisci prima una chiave API Fish Audio. Senza chiave la lettura non parte e non passa alla voce di sistema.",
   "朗读文本会发送到 Fish Audio 云端合成。": "Il testo letto viene inviato al cloud Fish Audio per la sintesi vocale.",
-  "切换引擎后请重新开始朗读；语音和语速从下一句起生效，支持锁屏和后台听书。": "Riavvia la lettura dopo aver cambiato motore. Voce e velocità si applicano dalla frase successiva. Sono supportate la riproduzione in background e a schermo bloccato.",
+  "切换引擎后请重新开始朗读；语音和语速修改立即生效，支持锁屏和后台听书。": "Riavvia la lettura dopo aver cambiato motore. Le modifiche a voce e velocità si applicano subito. Sono supportate la riproduzione in background e a schermo bloccato.",
   "温柔动听女声": "Voce femminile dolce",
   "央视配音": "Narrazione CCTV",
   "嘉岚3.0": "Jialan 3.0",
@@ -19,5 +19,8 @@
   "音色 ID 应为 32 位十六进制字符。": "L’ID voce deve contenere 32 caratteri esadecimali.",
   "请输入音色名称和音色 ID。": "Inserisci un nome e un ID voce.",
   "该音色 ID 已在预设列表中。": "Questo ID voce è già nell’elenco predefinito.",
-  "确认删除": "Conferma eliminazione"
+  "确认删除": "Conferma eliminazione",
+  "试听声音": "Anteprima voce",
+  "正在试听…": "Riproduzione in corso…",
+  "声音试听失败。": "Anteprima vocale non riuscita."
 }

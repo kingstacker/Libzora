@@ -55,21 +55,20 @@ internal sealed class IOSNowPlayingController : IDisposable
         else
             EndBackgroundTask();
 
+        var chapter = string.IsNullOrWhiteSpace(state.Chapter) ? reader.BookTitle : state.Chapter;
+        var albumTitle = state.SpeechSegmentCount > 0
+            ? $"{chapter} · {state.SpeechSegmentIndex}/{state.SpeechSegmentCount}"
+            : chapter;
         var info = new MPNowPlayingInfo
         {
             Title = string.IsNullOrWhiteSpace(reader.BookTitle) ? "Libzora" : reader.BookTitle,
             Artist = string.IsNullOrWhiteSpace(reader.BookAuthors) ? "Libzora" : reader.BookAuthors,
-            AlbumTitle = string.IsNullOrWhiteSpace(state.Chapter) ? reader.BookTitle : state.Chapter,
-            PlaybackRate = state.SpeechState == TtsPlaybackState.Playing ? 1.0 : 0.0,
+            AlbumTitle = albumTitle,
+            PlaybackRate = state.SpeechState == TtsPlaybackState.Playing ? state.SpeechSpeed : 0.0,
             DefaultPlaybackRate = state.SpeechSpeed,
             MediaType = MPNowPlayingInfoMediaType.Audio,
             Artwork = ResolveArtwork(reader.BookCoverPath, paths)
         };
-        if (state.SpeechSegmentCount > 0)
-        {
-            info.PlaybackDuration = state.SpeechSegmentCount;
-            info.ElapsedPlaybackTime = Math.Clamp(state.SpeechSegmentIndex, 0, state.SpeechSegmentCount);
-        }
         MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = info;
     }
 
@@ -78,7 +77,7 @@ internal sealed class IOSNowPlayingController : IDisposable
         if (!_active && _backgroundTaskId == UIApplication.BackgroundTaskInvalid) return;
         _active = false;
         SetCommandsEnabled(false);
-        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = null;
+        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = null!;
         EndBackgroundTask();
         IOSTtsAudioPlayer.DeactivateSessionIfIdle();
     }

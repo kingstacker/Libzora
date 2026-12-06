@@ -266,8 +266,8 @@ public static class TtsTextSegmenter
 
     /// <summary>
     /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>;
-    /// the group containing <paramref name="unmergedOffset"/> stays
-    /// sentence-sized so playback can start with a shorter request.
+    /// only the single starting sentence containing <paramref name="unmergedOffset"/>
+    /// stays sentence-sized so playback starts fast while keeping subsequent rhythm steady.
     /// Offsets still refer to the original <paramref name="text"/>.
     /// </summary>
     public static IReadOnlyList<TtsTextSegment> MergeAdjacentSegments(
@@ -280,15 +280,26 @@ public static class TtsTextSegmenter
         if (string.IsNullOrEmpty(text) || segments.Count <= 1)
             return segments;
 
+        bool ContainsUnmerged(TtsTextSegment segment) =>
+            unmergedOffset >= segment.Start && unmergedOffset < segment.End;
+
         targetCharacters = Math.Max(1, targetCharacters);
         var merged = new List<TtsTextSegment>(segments.Count);
         var index = 0;
         while (index < segments.Count)
         {
             var first = segments[index];
+            if (ContainsUnmerged(first))
+            {
+                merged.Add(first);
+                index++;
+                continue;
+            }
+
             var end = first.End;
             var next = index + 1;
             while (next < segments.Count
+                && !ContainsUnmerged(segments[next])
                 && segments[next].Start >= first.Start
                 && segments[next].End - first.Start <= targetCharacters)
             {
@@ -296,11 +307,9 @@ public static class TtsTextSegmenter
                 next++;
             }
 
-            var containsStart = unmergedOffset >= first.Start && unmergedOffset < end;
-            if (next == index + 1 || containsStart || end <= first.Start || end > text.Length)
+            if (next == index + 1 || end <= first.Start || end > text.Length)
             {
-                for (var sentenceIndex = index; sentenceIndex < next; sentenceIndex++)
-                    merged.Add(segments[sentenceIndex]);
+                merged.Add(first);
             }
             else
             {

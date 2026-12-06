@@ -46,16 +46,14 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
                                               or BadImageFormatException
                                               or TypeInitializationException)
         {
-            // Debug builds and source checkouts do not bundle libmtp. MTP is an
-            // optional transport on macOS, so treat a missing native library as
-            // "no MTP devices" instead of turning device detection into an error
-            // in the sidebar. Packaged builds ship the dylib next to the app.
-            Debug.WriteLine($"MTP unavailable: {exception.Message}");
-            return [];
+            Console.Error.WriteLine($"MTP native dependency unavailable: {exception}");
+            throw new IOException(
+                UiText.Get("MTP 组件无法加载，无法连接 Kindle。请重新安装应用。"), exception);
         }
 
         var devices = new List<KindleDevice>();
         var observed = new List<(string Identity, string RootPath)>();
+        Exception? openFailure = null;
         foreach (var raw in rawDevices)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -80,14 +78,15 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException)
             {
-#if DEBUG
+                openFailure = exception;
                 Console.Error.WriteLine(
                     $"MTP device {raw.VendorId:X4}:{raw.ProductId:X4} unavailable: {exception.Message}");
-#endif
-                Debug.WriteLine($"MTP device {raw.VendorId:X4}:{raw.ProductId:X4} unavailable: {exception.Message}");
             }
         }
         _attachmentTracker.Observe(observed);
+        if (devices.Count == 0 && openFailure is not null)
+            throw new IOException(UiText.Get(
+                "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。"), openFailure);
         return devices;
     }
 

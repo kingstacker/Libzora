@@ -3841,4 +3841,6 @@
     <x:String x:Key="Ui.Auto.329C5794AF42F43D">Networking is disabled, so online speech setup cannot run.</x:String>
     <x:String x:Key="Ui.Auto.CAACFA2E7BAA780F">Could not resume TTS audio playback. Check your audio output device.</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
+    <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP コンポーネントを読み込めないため、Kindle に接続できません。アプリを再インストールしてください。</x:String>
+    <x:String x:Key="Ui.Auto.72472938BA0AE8D3">MTP デバイスを開けませんでした。Kindle のロックを解除し、他の USB 転送アプリを終了して再試行してください。必要に応じて USB ケーブルを接続し直してください。</x:String>
 </ResourceDictionary>

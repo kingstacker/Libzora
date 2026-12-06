@@ -23,29 +23,49 @@ internal static class LibMtp
     // A static constructor runs before the first P/Invoke declared on this
     // type, which is exactly when the bundled libmtp needs to be resolved.
     // (CA2255 discourages [ModuleInitializer] in libraries.)
+    private static readonly object LibrarySync = new();
+    private static IntPtr _library;
+
     static LibMtp() =>
-        NativeLibrary.SetDllImportResolver(typeof(LibMtp).Assembly, static (name, _, _) =>
+        NativeLibrary.SetDllImportResolver(typeof(LibMtp).Assembly,
+            static (name, _, _) => name == LibraryName ? LoadLibrary() : IntPtr.Zero);
+
+    private static IntPtr LoadLibrary()
+    {
+        lock (LibrarySync)
         {
-            if (name != LibraryName) return IntPtr.Zero;
-            var baseDirectory = AppContext.BaseDirectory;
-            // The MCP helper lives in Contents/MacOS/mcp while the bundled
-            // dylibs stay next to the main executable, so the parent
-            // directory is searched as well as the current one.
-            var parentDirectory = Path.GetFullPath(Path.Combine(baseDirectory, ".."));
-            foreach (var directory in new[] { baseDirectory, parentDirectory })
+            if (_library != IntPtr.Zero) return _library;
+            var candidates = LibraryCandidates(AppContext.BaseDirectory, RuntimeInformation.ProcessArchitecture);
+            foreach (var candidate in candidates)
             {
-                foreach (var candidate in new[]
-                         {
-                             Path.Combine(directory, "libmtp.9.dylib"),
-                             Path.Combine(directory, "libmtp.dylib"),
-                             Path.Combine(directory, "runtimes", "osx-x64", "native", "libmtp.9.dylib")
-                         })
-                {
-                    if (System.IO.File.Exists(candidate)) return NativeLibrary.Load(candidate);
-                }
+                if (!NativeLibrary.TryLoad(candidate, out var library)) continue;
+                Console.Error.WriteLine($"MTP native library loaded ({RuntimeInformation.ProcessArchitecture}): {candidate}");
+                return _library = library;
             }
-            return NativeLibrary.Load("libmtp.9.dylib");
-        });
+            if (NativeLibrary.TryLoad("libmtp.9.dylib", out var fallback)) return _library = fallback;
+            var detail = $"Cannot load libmtp and its libusb dependency for {RuntimeInformation.ProcessArchitecture}. " +
+                         $"Searched: {string.Join(", ", candidates)}. " +
+                         "For a macOS source checkout, run dotnet build src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj " +
+                         "or bash scripts/prepare-macos-mtp-debug.sh <output-directory>.";
+            Console.Error.WriteLine(detail);
+            throw new DllNotFoundException(detail);
+        }
+    }
+
+    internal static IReadOnlyList<string> LibraryCandidates(string baseDirectory, Architecture architecture)
+    {
+        // The bundled MCP helper is one directory below the main executable.
+        // NuGet-style native layouts must match the running process, not the
+        // host OS architecture (which can differ under Rosetta).
+        var rid = architecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64";
+        return new[] { baseDirectory, Path.GetFullPath(Path.Combine(baseDirectory, "..")) }
+            .SelectMany(directory => new[]
+            {
+                Path.Combine(directory, "libmtp.9.dylib"),
+                Path.Combine(directory, "libmtp.dylib"),
+                Path.Combine(directory, "runtimes", rid, "native", "libmtp.9.dylib")
+            }).ToArray();
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct DeviceEntry

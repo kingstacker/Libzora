@@ -17,4 +17,17 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.1.1" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and $([MSBuild]::IsOSPlatform('OSX'))">
+    <PrepareMacOSMtpDependencies Condition="'$(PrepareMacOSMtpDependencies)' == ''">true</PrepareMacOSMtpDependencies>
+    <MacOSMtpRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</MacOSMtpRuntimeIdentifier>
+    <MacOSMtpRuntimeIdentifier Condition="'$(MacOSMtpRuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</MacOSMtpRuntimeIdentifier>
+  </PropertyGroup>
+  <Target Name="PrepareMacOSMtpDebugLibraries" AfterTargets="Build"
+          Condition="'$(PrepareMacOSMtpDependencies)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/../../scripts/prepare-macos-mtp-debug.sh&quot; &quot;$(TargetDir)&quot; &quot;$(MacOSMtpRuntimeIdentifier)&quot;" />
+  </Target>
+  <Target Name="PublishMacOSMtpDebugLibraries" AfterTargets="Publish"
+          Condition="'$(PrepareMacOSMtpDependencies)' == 'true'">
+    <Copy SourceFiles="$(TargetDir)libmtp.9.dylib;$(TargetDir)libusb-1.0.0.dylib" DestinationFolder="$(PublishDir)" />
+  </Target>
 </Project>

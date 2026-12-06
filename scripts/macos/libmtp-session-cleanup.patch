@@ -1,0 +1,76 @@
+--- a/src/libmtp.c
++++ b/src/libmtp.c
+@@ -2002,9 +2002,10 @@
+
+-    /* Prevent memory leaks for this device */
+-    free(mtp_device->usbinfo);
+-    free(mtp_device->params);
+-    current_params = NULL;
+-    free(mtp_device);
++    /* The USB interface and PTP session are already open. Freeing only the
++     * structs leaks the claimed interface; every subsequent open then fails
++     * with LIBUSB_ERROR_ACCESS on Darwin until the process exits or USB is
++     * replugged. Use the normal release path, including iconv/PTP cleanup.
++     */
++    LIBMTP_Release_Device(mtp_device);
+     return NULL;
+   }
+
+--- a/src/libusb1-glue.c
++++ b/src/libusb1-glue.c
+@@ -1920,6 +1920,7 @@
+
+   ptp_usb->timeout = get_timeout(ptp_usb);
+
++  ptp_usb->handle = NULL;
+   ret = libusb_open(dev, &device_handle);
+   if (ret != LIBUSB_SUCCESS) {
+     perror("libusb_open() failed!");
+@@ -1982,6 +1983,7 @@
+       fprintf(stderr, "libusb_claim_interface() reports device is busy, likely in use by GVFS or KDE MTP device handling already");
+     else
+       fprintf(stderr, "error returned by libusb_claim_interface() = %d", usbresult);
++    libusb_free_config_descriptor(config);
+     return -1;
+   }
+
+@@ -2111,6 +2113,7 @@
+     libusb_reset_device (ptp_usb->handle);
+   }
+   libusb_close(ptp_usb->handle);
++  ptp_usb->handle = NULL;
+ }
+
+ /**
+@@ -2293,6 +2296,8 @@
+
+   /* Attempt to initialize this device */
+   if (init_ptp_usb(params, ptp_usb, ldevice) < 0) {
++    if (ptp_usb->handle != NULL)
++      libusb_close(ptp_usb->handle);
+     free (ptp_usb);
+     LIBMTP_ERROR("LIBMTP PANIC: Unable to initialize device\n");
+     libusb_free_device_list (devs, 0);
+@@ -2312,6 +2317,8 @@
+     close_usb(ptp_usb);
+
+     if(init_ptp_usb(params, ptp_usb, ldevice) <0) {
++      if (ptp_usb->handle != NULL)
++        libusb_close(ptp_usb->handle);
+       LIBMTP_ERROR("LIBMTP PANIC: Could not init USB on second attempt\n");
+       libusb_free_device_list (devs, 0);
+       free (ptp_usb);
+@@ -2321,6 +2328,7 @@
+     /* Normal timeout will have been restored by init_ptp_usb */
+     /* Device has been reset, try again */
+     if ((ret = ptp_opensession(params, 1)) == PTP_ERROR_IO) {
++      close_usb(ptp_usb);
+       LIBMTP_ERROR("LIBMTP PANIC: failed to open session on second attempt\n");
+       libusb_free_device_list (devs, 0);
+       free (ptp_usb);
+@@ -2342,4 +2350,4 @@
+-    libusb_release_interface(ptp_usb->handle, ptp_usb->interface);
++    close_usb(ptp_usb);
+     libusb_free_device_list (devs, 0);
+     free (ptp_usb);
+     return LIBMTP_ERROR_CONNECTING;

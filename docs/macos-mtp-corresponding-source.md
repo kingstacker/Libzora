@@ -13,13 +13,18 @@ directory at `Libzora.app/Contents/Resources/CorrespondingSource/MTP/`:
   upstream release archives actually used to build the bundled libraries.
 - `libmtp-COPYING` and `libusb-COPYING`: original license texts from those archives.
 - `build-macos-mtp-deps.sh`: the exact build script used by Libzora.
+- `libmtp-session-cleanup.patch`: Libzora's failure-path cleanup patch for libmtp
+  1.1.21. It releases the USB interface, handle and PTP session when opening fails,
+  so a transient read failure cannot hold the interface until unplug or process exit.
 - `BUILD-METADATA-<architecture>.txt`: versions, source and unsigned-library
   checksums, compiler/SDK version, deployment target and build configuration.
   Universal packages contain metadata for both `x86_64` and `arm64`.
 - `SHA256SUMS.txt`: checksums for all these source, license and build materials.
 - This `README.md` with rebuilding and replacement instructions.
 
-The source archives are not patched by the Libzora build. Configure receives
+The upstream source archives remain unmodified. After extraction, the builder
+applies the supplied `libmtp-session-cleanup.patch`; its checksum is recorded in
+the build metadata and source manifest. Configure receives
 `--host=aarch64-apple-darwin` for arm64 cross builds, instead of changing
 `config.sub`. After compilation, `install_name_tool` changes the dylib IDs and
 the libmtp-to-libusb dependency to `@loader_path/...`. The shipped script records
@@ -29,7 +34,7 @@ unsigned-library checksums are recorded; it does not change these source files.
 ## Rebuild from the supplied archives
 
 Use macOS with Xcode Command Line Tools (clang, make, SDK, lipo,
-install_name_tool), Bash, curl, tar and shasum. The exact toolchain version used
+install_name_tool), Bash, curl, tar, patch and shasum. The exact toolchain version used
 for the distributed build is recorded in its metadata. A Developer ID, private
 signing key, notarization credentials and a network connection are not required
 to rebuild using the supplied archives.

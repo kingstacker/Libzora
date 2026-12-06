@@ -117,14 +117,40 @@ public sealed class UpdateService : IDisposable
         var checksums = FindAsset(release.Assets, "SHA256SUMS.txt")
             ?? throw new InvalidDataException("GitHub Release 缺少 SHA256SUMS.txt，已拒绝下载未校验的更新包。");
 
+        var (releaseNotes, releaseNotesEnglish) = SplitReleaseNotes(release.Body, release.BodyEnglish);
         return new AppUpdateInfo(
             version,
             tagName,
-            release.Body?.Trim() ?? string.Empty,
+            releaseNotes,
             ParseHttpsUri(release.HtmlUrl, "GitHub Release 页面"),
             package,
             checksums,
-            release.BodyEnglish?.Trim());
+            releaseNotesEnglish);
+    }
+
+    private static (string Chinese, string? English) SplitReleaseNotes(string? body, string? english)
+    {
+        var notes = body?.Trim() ?? string.Empty;
+        const string chineseMarker = "<!-- libzora-release-notes:zh-CN -->";
+        const string englishMarker = "<!-- libzora-release-notes:en-US -->";
+        var chineseStart = notes.IndexOf(chineseMarker, StringComparison.Ordinal);
+        var englishStart = notes.IndexOf(englishMarker, StringComparison.Ordinal);
+        if (chineseStart < 0 || englishStart <= chineseStart)
+            return (notes, english?.Trim());
+
+        static string WithoutHeading(string value, string heading)
+        {
+            value = value.Trim();
+            if (value.StartsWith(heading + "\n", StringComparison.Ordinal))
+                return value[(heading.Length + 1)..].Trim();
+            if (value.StartsWith(heading + "\r\n", StringComparison.Ordinal))
+                return value[(heading.Length + 2)..].Trim();
+            return value;
+        }
+
+        var chinese = WithoutHeading(notes[(chineseStart + chineseMarker.Length)..englishStart], "## 中文");
+        var combinedEnglish = WithoutHeading(notes[(englishStart + englishMarker.Length)..], "## English");
+        return (chinese, string.IsNullOrWhiteSpace(english) ? combinedEnglish : english.Trim());
     }
 
     public async Task<string> DownloadAsync(

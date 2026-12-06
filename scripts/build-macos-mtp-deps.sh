@@ -9,6 +9,26 @@ libmtp_version="1.1.21"
 libusb_sha256="ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575"
 libmtp_sha256="c4ffa5ab8c8f48c91b0047f2e253c101c418d5696a5ed65c839922a4280872a7"
 
+# Never ship a dylib that depends on Homebrew or another build-machine path.
+# macOS system libraries and the two adjacent, replaceable dylibs are portable.
+verify_dylib_dependencies() {
+  local file="$1" dependency listing
+  listing="$(otool -L "$file")" || return 1
+  while IFS= read -r dependency; do
+    case "$dependency" in
+      /usr/lib/*|/System/Library/*|@loader_path/libmtp.9.dylib|@loader_path/libusb-1.0.0.dylib) ;;
+      *) echo "Unsupported MTP dependency in $(basename "$file"): $dependency" >&2; return 1 ;;
+    esac
+  done < <(printf '%s\n' "$listing" | awk 'NR > 1 {print $1}')
+}
+
+if [[ "${1:-}" == --verify-dependencies ]]; then
+  [[ $# -ge 2 ]] || { echo 'Provide at least one dylib to verify.' >&2; exit 2; }
+  shift
+  for library in "$@"; do verify_dylib_dependencies "$library"; done
+  exit 0
+fi
+
 arch="${2:-$(uname -m)}"
 case "$arch" in
   arm64|x86_64) ;;
@@ -121,6 +141,7 @@ cache_valid() {
   [[ "$(checksum "$source_pack/libmtp-session-cleanup.patch")" == "$patch_hash" ]] || return 1
   for file in libusb-1.0.0.dylib libmtp.9.dylib; do
     [[ -f "$libdir/$file" ]] && dylib_arch "$libdir/$file" || return 1
+    verify_dylib_dependencies "$libdir/$file" || return 1
     local expected
     expected="$(sed -n "s/^$file.sha256=//p" "$source_pack/BUILD-METADATA-$arch.txt")"
     [[ "$(checksum "$libdir/$file")" == "$expected" ]] || return 1
@@ -173,7 +194,7 @@ rm "$work_root/mtp-source/libmtp-$libmtp_version/src/gphoto2-endian.h"
 (
   cd "$work_root/mtp-build"
   LIBUSB_CFLAGS="-I$prefix/include/libusb-1.0" \
-  LIBUSB_LIBS="-L$libdir -lusb-1.0" "$work_root/mtp-source/libmtp-$libmtp_version/configure" "${configure_args[@]}"
+  LIBUSB_LIBS="-L$libdir -lusb-1.0" "$work_root/mtp-source/libmtp-$libmtp_version/configure" "${configure_args[@]}" --disable-mtpz
   make -j"$(sysctl -n hw.ncpu)"
   make install
 )
@@ -187,6 +208,8 @@ install_name_tool -id "@loader_path/libusb-1.0.0.dylib" "$libdir/libusb-1.0.0.dy
 install_name_tool -id "@loader_path/libmtp.9.dylib" "$libdir/libmtp.9.dylib"
 install_name_tool -change "$libdir/libusb-1.0.0.dylib" "@loader_path/libusb-1.0.0.dylib" \
   "$libdir/libmtp.9.dylib"
+verify_dylib_dependencies "$libdir/libusb-1.0.0.dylib"
+verify_dylib_dependencies "$libdir/libmtp.9.dylib"
 
 cp "$archive_cache/libusb-$libusb_version.tar.bz2" "$archive_cache/libmtp-$libmtp_version.tar.gz" "$source_pack/"
 cp "$prefix/share/licenses/libusb-COPYING" "$prefix/share/licenses/libmtp-COPYING" "$source_pack/"
@@ -211,6 +234,7 @@ CXX=clang++ -arch $arch
 configure=--prefix=<OUTPUT_DIR>/prefix --disable-static --enable-shared
 configure.target=$target_triple
 configure.build=$host_arch-apple-darwin
+libmtp.configure=--disable-mtpz
 libmtp.LIBUSB_CFLAGS=-I<OUTPUT_DIR>/prefix/include/libusb-1.0
 libmtp.LIBUSB_LIBS=-L<OUTPUT_DIR>/prefix/lib -lusb-1.0
 source_patches=libmtp-session-cleanup.patch

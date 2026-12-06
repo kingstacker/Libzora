@@ -26,7 +26,10 @@ The upstream source archives remain unmodified. After extraction, the builder
 applies the supplied `libmtp-session-cleanup.patch`; its checksum is recorded in
 the build metadata and source manifest. Configure receives
 `--host=aarch64-apple-darwin` for arm64 cross builds, instead of changing
-`config.sub`. After compilation, `install_name_tool` changes the dylib IDs and
+`config.sub`. The builder passes `--disable-mtpz` to libmtp: Kindle uses ordinary
+MTP, while optional MTPZ support can pull in a build-machine-specific libgcrypt.
+The builder rejects non-system dependencies other than the adjacent MTP dylibs.
+After compilation, `install_name_tool` changes the dylib IDs and
 the libmtp-to-libusb dependency to `@loader_path/...`. The shipped script records
 and reproduces those changes. App signing can change the dylib bytes after the
 unsigned-library checksums are recorded; it does not change these source files.

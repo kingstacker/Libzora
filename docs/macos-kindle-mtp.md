@@ -114,3 +114,13 @@ dotnet test tests/Libzora.Platform.Common.Tests/Libzora.Platform.Common.Tests.cs
 The native test is deliberately opt-in: the normal test suite does not access
 USB hardware. Keep personal serial numbers, device book titles, app data and
 screenshots outside committed test sources and logs.
+
+To check that the built dylibs do not depend on the build machine, including a
+negative fixture with a Homebrew dependency, run:
+
+```bash
+bash tests/Libzora.Platform.Common.Tests/MtpNativeProbe/test-portable-dependencies.sh \
+  artifacts/macos-deps/x86_64/prefix
+```
+
+Use the matching `arm64/prefix` on Apple Silicon.

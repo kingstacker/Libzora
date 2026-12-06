@@ -25,6 +25,12 @@ struct NativeDeletionResult: Decodable {
     let deleted: Bool
 }
 
+struct NativeMaterialLoadRevision {
+    private var value = 0
+    mutating func next() -> Int { value += 1; return value }
+    func isCurrent(_ revision: Int) -> Bool { revision == value }
+}
+
 struct NativePendingMaterialDeletes {
     private(set) var ids: Set<String> = []
     mutating func begin(_ id: String) -> Bool { ids.insert(id).inserted }

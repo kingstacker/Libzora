@@ -21,6 +21,12 @@ struct NativeDataSafetyLogicTests {
         assert(deletion.begin("note"))
         deletion.finish("note"); deletion.finish("note")
         assert(deletion.ids.isEmpty)
-        print("Passed 14 native data-safety regression assertions.")
+        var loads = NativeMaterialLoadRevision()
+        let oldSnapshot = loads.next()
+        let deleteAcknowledgement = loads.next()
+        assert(!loads.isCurrent(oldSnapshot) && loads.isCurrent(deleteAcknowledgement))
+        let newSnapshot = loads.next()
+        assert(!loads.isCurrent(deleteAcknowledgement) && loads.isCurrent(newSnapshot))
+        print("Passed native data-safety regression assertions.")
     }
 }

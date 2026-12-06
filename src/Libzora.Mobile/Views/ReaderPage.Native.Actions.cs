@@ -84,6 +84,6 @@ public partial class ReaderPage
     {
         var annotation = _annotations.Find(item => item.Id == id)
             ?? throw new InvalidOperationException(UiText.Get("批注已不存在。"));
-        return DeleteAnnotationAsync(annotation);
+        return DeleteAnnotationAsync(annotation, propagateFailure: true);
     }
 }

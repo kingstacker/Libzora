@@ -142,6 +142,37 @@ public sealed class ReaderFeatureTests
     }
 
     [Fact]
+    public async Task DeletingAnnotationsNotifiesAfterPersistenceWithoutChangingProgressOrOtherAnnotations()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var service = new ReaderDataService(new AppPaths(Path.Combine(root, "app")));
+            await service.InitializeAsync();
+            var bookId = Guid.NewGuid();
+            var fileId = Guid.NewGuid();
+            var first = new ReaderAnnotation { BookId = bookId, BookFileId = fileId, ChapterPath = "chapter.xhtml", SelectedText = "first" };
+            var second = new ReaderAnnotation { BookId = bookId, BookFileId = fileId, ChapterPath = "chapter.xhtml", SelectedText = "second", Note = "note" };
+            var progress = new ReaderProgressRow(bookId, fileId, "chapter.xhtml", null, 3, 42, 0.5, 1, DateTimeOffset.UtcNow);
+            await service.SaveProgressAsync(progress);
+            await service.SaveAnnotationAsync(first);
+            await service.SaveAnnotationAsync(second);
+            var changes = new List<LocalDataChangeKind>();
+            service.DataChanged += (_, change) => changes.Add(change.Kind);
+
+            await service.DeleteAnnotationAsync(first.Id);
+            Assert.Equal([LocalDataChangeKind.Annotation], changes);
+            Assert.Equal(second.Id, Assert.Single(await service.GetAnnotationsAsync(fileId)).Id);
+            Assert.Equal(progress, await service.GetProgressAsync(fileId));
+            await service.DeleteAnnotationAsync(second.Id);
+            Assert.Equal(2, changes.Count);
+            Assert.Empty(await service.GetAnnotationsAsync(fileId));
+            Assert.Equal(progress, await service.GetProgressAsync(fileId));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
     public async Task ResolvesOnlyFootnotesInsideEpubCache()
     {
         var root = TestHelpers.CreateTempDirectory();

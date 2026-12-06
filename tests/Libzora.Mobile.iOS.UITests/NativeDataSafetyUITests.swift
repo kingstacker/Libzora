@@ -103,6 +103,110 @@ final class NativeDataSafetyUITests: XCTestCase {
         capture("阅读资料-删除失败记录仍可操作")
     }
 
+    func testAnnotationDeletesRefreshMaterialsImmediately() {
+        book().tap()
+        let read = app.buttons["book.read"]
+        if read.waitForExistence(timeout: 10) { read.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["reader.page"].waitForExistence(timeout: 40))
+        let window = app.windows.firstMatch
+        if app.buttons["reader.排版"].exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        let highlight = app.buttons["reader.划线"]
+        for point in [0.13, 0.18, 0.23, 0.28] where !highlight.exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: point)).press(forDuration: 1)
+            if !highlight.waitForExistence(timeout: 3) { window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+        }
+        XCTAssertTrue(highlight.exists, app.debugDescription)
+        highlight.tap()
+        XCTAssertTrue(wait { !highlight.exists })
+        capture("划线已添加")
+        closeReader()
+        let back = app.buttons["book.back"]
+        if back.waitForExistence(timeout: 10) { back.tap() }
+        app.tabBars.buttons["资料"].tap()
+        app.segmentedControls["materials.filter"].buttons["划线"].tap()
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'"))
+        let entry = entries.firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        let id = entry.identifier
+        revealDelete(entry)
+        let confirm = app.alerts.buttons["删除"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
+        XCTAssertTrue(wait { !self.app.buttons[id].exists })
+        capture("删除划线后资料立即更新")
+        XCTAssertTrue(app.staticTexts["还没有划线"].waitForExistence(timeout: 10))
+    }
+
+    func testReaderNoteDeleteRefreshesMaterials() {
+        book().tap()
+        let read = app.buttons["book.read"]
+        if read.waitForExistence(timeout: 10) { read.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["reader.page"].waitForExistence(timeout: 40))
+        let window = app.windows.firstMatch
+        if app.buttons["reader.排版"].exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        let notePosition = window.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.13))
+        notePosition.press(forDuration: 1)
+        let noteAction = app.buttons["reader.笔记"]
+        XCTAssertTrue(noteAction.waitForExistence(timeout: 10)); noteAction.tap()
+        let editor = app.descendants(matching: .any)["reader.note.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        let text = app.descendants(matching: .any)["reader.note.text"]
+        text.tap(); text.typeText("test note")
+        app.buttons["reader.note.save"].tap()
+        XCTAssertTrue(wait { !editor.exists })
+        capture("批注已添加")
+        notePosition.tap()
+        let delete = app.buttons["reader.note.delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10), app.debugDescription)
+        delete.tap()
+        XCTAssertTrue(wait { !editor.exists })
+        capture("正文批注删除后")
+        closeReader()
+        let back = app.buttons["book.back"]
+        if back.waitForExistence(timeout: 10) { back.tap() }
+        app.tabBars.buttons["资料"].tap()
+        app.segmentedControls["materials.filter"].buttons["笔记"].tap()
+        XCTAssertTrue(app.staticTexts["还没有笔记"].waitForExistence(timeout: 10))
+    }
+
+    func testConsecutiveHighlightDeletes() {
+        book().tap()
+        let read = app.buttons["book.read"]
+        if read.waitForExistence(timeout: 10) { read.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["reader.page"].waitForExistence(timeout: 40))
+        let window = app.windows.firstMatch
+        if app.buttons["reader.排版"].exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        for x in [0.30, 0.60] {
+            window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.13)).press(forDuration: 1)
+            let highlight = app.buttons["reader.划线"]
+            XCTAssertTrue(highlight.waitForExistence(timeout: 10)); highlight.tap()
+            XCTAssertTrue(wait { !highlight.exists })
+        }
+        capture("两条划线已添加")
+        closeReader()
+        let back = app.buttons["book.back"]
+        if back.waitForExistence(timeout: 10) { back.tap() }
+        app.tabBars.buttons["资料"].tap()
+        app.segmentedControls["materials.filter"].buttons["划线"].tap()
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'"))
+        XCTAssertTrue(wait { entries.count == 2 })
+        for remaining in [1, 0] {
+            let entry = entries.firstMatch
+            let id = entry.identifier
+            revealDelete(entry)
+            let confirm = app.alerts.buttons["删除"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
+            XCTAssertTrue(wait { !self.app.buttons[id].exists && entries.count == remaining })
+        }
+        capture("连续删除划线后")
+        XCTAssertTrue(app.staticTexts["还没有划线"].waitForExistence(timeout: 10))
+    }
+
     func testManualStatusUpdatesBookDetailLabel() {
         openDetails()
         reveal(app.buttons["book.readingStatus"]); app.buttons["book.readingStatus"].tap()

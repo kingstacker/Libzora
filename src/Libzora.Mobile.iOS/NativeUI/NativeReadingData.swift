@@ -6,6 +6,7 @@ struct NativeMaterials: View {
     @State private var entries: [MaterialRecord] = []
     @State private var filter = "all"
     @State private var loading = true
+    @State private var loadRevision = NativeMaterialLoadRevision()
     @State private var exporting = false
     @State private var openedEntryId: String?
     @State private var collapsedBookIds: Set<String> = []
@@ -155,6 +156,9 @@ struct NativeMaterials: View {
                 openedEntryId = nil
                 if tab == 1 { Task { _ = await load() } }
             }
+            .onChange(of: store.readingMaterialsRevision) { _ in
+                if store.activeTab == 1 { Task { _ = await load() } }
+            }
             .onChange(of: store.openingReader) { opening in
                 if opening { openedEntryId = nil }
             }
@@ -236,7 +240,9 @@ struct NativeMaterials: View {
         defer { pendingDeletes.finish(item.id) }
         do {
             let result: NativeDeletionResult = try await store.request("materials.delete", ["id": item.id, "kind": item.kind])
-            guard result.deleted else { return }
+            guard result.deleted else { store.showToast(L("操作已取消")); return }
+            _ = loadRevision.next()
+            loading = false
             withAnimation(.easeInOut(duration: 0.22)) { entries.removeAll { $0.id == item.id } }
             if openedEntryId == item.id { openedEntryId = nil }
         } catch {
@@ -249,12 +255,16 @@ struct NativeMaterials: View {
 
     @discardableResult
     private func load() async -> Bool {
+        let revision = loadRevision.next()
         defer {
-            loading = false
-            if !Task.isCancelled { store.readyWidgetTabs.insert(1) }
+            if loadRevision.isCurrent(revision) {
+                loading = false
+                if !Task.isCancelled { store.readyWidgetTabs.insert(1) }
+            }
         }
         do {
             let loaded: [MaterialRecord] = try await store.request("materials.get")
+            guard !Task.isCancelled, loadRevision.isCurrent(revision) else { return false }
             let visible = loaded.filter { item in
                 !pendingDeletes.includes(item.id) || entries.contains(where: { $0.id == item.id })
             }
@@ -263,7 +273,7 @@ struct NativeMaterials: View {
             return true
         }
         catch {
-            if !Task.isCancelled { store.failure = error.localizedDescription }
+            if !Task.isCancelled && loadRevision.isCurrent(revision) { store.failure = error.localizedDescription }
             return false
         }
     }
@@ -350,6 +360,9 @@ struct NativeReadingDashboard: View {
                 .task(id: "\(period):\(store.uiLanguage):\(store.readerCloseRevision):\(store.closingReader):\(store.readerBook == nil)") { await load() }
                 .onChange(of: store.activeTab) { tab in
                     if tab == 2 { Task { await load() } }
+                }
+                .onChange(of: store.readingMaterialsRevision) { _ in
+                    if store.activeTab == 2 { Task { await load() } }
                 }
         }
     }

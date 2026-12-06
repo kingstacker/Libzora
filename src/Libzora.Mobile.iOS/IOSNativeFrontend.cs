@@ -102,7 +102,18 @@ internal sealed partial class IOSNativeFrontend
         }));
 
         shell.Modules.Library.Books.DataChanged += (_, _) => _widgetSnapshots.Schedule();
-        shell.Modules.Reader.Data.DataChanged += (_, _) => _widgetSnapshots.Schedule();
+        shell.Modules.Reader.Data.DataChanged += (_, change) =>
+        {
+            _widgetSnapshots.Schedule();
+            if (change.Kind is not (LocalDataChangeKind.Annotation or LocalDataChangeKind.Bookmark
+                or LocalDataChangeKind.BookReflection or LocalDataChangeKind.ReadingDataReset)) return;
+            Publish(Data(("type", "readingMaterialsChanged")));
+            if (change.Kind is LocalDataChangeKind.Annotation or LocalDataChangeKind.ReadingDataReset)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_reader is { } reader) _ = reader.NativeRefreshAnnotationsAsync();
+                });
+        };
         // The shelf is usually initialized after this constructor returns, so
         // this first pass is mostly a placeholder; library.get schedules the
         // populated snapshot once the native shelf has loaded.

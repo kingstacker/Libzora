@@ -28,7 +28,8 @@ final class NativeBookSeriesCenter: ObservableObject {
 
     func reveal() {
         guard request != nil, !isVisible else { return }
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.70)) { isVisible = true }
+        withAnimation(.easeInOut(duration: NativeSeriesPresentationPolicy.duration(
+            reduceMotion: UIAccessibility.isReduceMotionEnabled))) { isVisible = true }
     }
 
     func dismiss(immediate: Bool = false) {
@@ -39,9 +40,10 @@ final class NativeBookSeriesCenter: ObservableObject {
             request = nil
             return
         }
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) { isVisible = false }
+        let duration = NativeSeriesPresentationPolicy.duration(reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        withAnimation(.easeInOut(duration: duration)) { isVisible = false }
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 240_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.request = nil
         }
@@ -51,6 +53,8 @@ final class NativeBookSeriesCenter: ObservableObject {
 struct NativeBookSeriesTile: View {
     @Environment(\.locale) private var uiLocale
     @Environment(\.nativeUiFont) private var uiFont
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var seriesCenter = NativeBookSeriesCenter.shared
     let title: String
     let seriesID: NativeBookSeries.ID
     let volumes: [LibraryBook]
@@ -64,6 +68,8 @@ struct NativeBookSeriesTile: View {
     var selectionMode = false
     var selectedVolumeCount = 0
     let lifted: Bool
+    var hideCover = false
+    var previewing = false
     let open: () -> Void
     let expand: (CGRect?) -> Void
     let longPress: (CGRect) -> Void
@@ -71,7 +77,10 @@ struct NativeBookSeriesTile: View {
     var body: some View {
         let _ = uiLocale
         let _ = uiFont
+        // Membership comes from the last complete library snapshot; no loading
+        // placeholder or onAppear reset should replace an already-known count.
         let count = L("{0} 册", volumes.count)
+        let badgeExpanded = !previewing && seriesCenter.request?.seriesID == seriesID && seriesCenter.isVisible
         let coverHeight = width * 1.45
         VStack(alignment: .leading, spacing: 0) {
             BookCover(book: front, width: width)
@@ -97,41 +106,65 @@ struct NativeBookSeriesTile: View {
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
                 .frame(width: width, height: coverHeight, alignment: .leading)
+                // Reader flight owns only the cover, not the stationary badge.
+                .opacity(hideCover ? 0 : 1)
+                .animation(nil, value: hideCover)
                 .overlay {
-                    Button(action: open) {
-                        Color.clear.frame(width: width, height: coverHeight).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .overlay {
-                        if !selectionMode {
-                            NativeBookLink(enabled: enabled, tap: open, longPress: longPress)
+                    if !previewing {
+                        Button(action: open) {
+                            Color.clear.frame(width: width, height: coverHeight).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .overlay {
+                            if !selectionMode {
+                                NativeBookLink(enabled: enabled, tap: open, longPress: { frame in
+                                    longPress(NativeBookCoverFrames.get("series-card:\(front.id)") ?? frame)
+                                })
+                            }
+                        }
+                        .accessibilityLabel(front.title)
+                        .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : "")
+                        .accessibilityHint(selectionMode ? L("轻点选中或取消") : L("轻点阅读，长按查看更多操作"))
+                        .accessibilityIdentifier("books.series.front.\(front.id)")
                     }
-                    .accessibilityLabel(front.title)
-                    .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : "")
-                    .accessibilityHint(selectionMode ? L("轻点选中或取消") : L("轻点阅读，长按查看更多操作"))
-                    .accessibilityIdentifier("books.series.front.\(front.id)")
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    NativeBookSeriesBadgeButton(
-                        count: count,
-                        width: width,
-                        coverHeight: coverHeight,
-                        enabled: enabled,
-                        accessibilityLabel: L("展开系列：{0}", title),
-                        identifier: "books.series.\(seriesID.name)",
-                        action: expand
-                    )
+                    if previewing {
+                        NativeBookSeriesBadge(count: count)
+                            .padding(.trailing, 5).padding(.bottom, 5)
+                            .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
+                            .accessibilityIdentifier("book.preview.seriesCount")
+                    } else {
+                        NativeBookSeriesBadgeButton(
+                            count: count,
+                            width: width,
+                            coverHeight: coverHeight,
+                            enabled: enabled,
+                            accessibilityLabel: L("展开系列：{0}", title),
+                            identifier: "books.series.\(seriesID.name)",
+                            action: expand
+                        )
+                        .opacity(badgeExpanded ? 0 : 1)
+                        .scaleEffect(NativeSeriesPresentationPolicy.badgeScale(
+                            expanded: badgeExpanded, reduceMotion: reduceMotion), anchor: .bottomTrailing)
+                        .animation(.easeInOut(duration: NativeSeriesPresentationPolicy.duration(
+                            reduceMotion: reduceMotion)), value: badgeExpanded)
+                    }
                 }
-                .opacity(lifted ? 0 : 1)
-                .trackBookOpenFrame(key: "shelf:\(front.id)")
+                .trackBookOpenFrame(key: previewing ? nil : "shelf:\(front.id)")
             if !galleryMode {
                 let author = volumes.lazy.map(\.authors).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? front.authors
                 Text(title).font(NativeTheme.font(13.5)).lineLimit(2).lineSpacing(3).padding(.top, 8)
+                    .accessibilityIdentifier(previewing ? "book.preview.title" : "book.series.title")
                 Text(author).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(muted)
                     .lineLimit(1).padding(.top, 2)
+                    .accessibilityIdentifier(previewing ? "book.preview.author" : "book.series.author")
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
+            .opacity(lifted ? 0 : 1)
+            // Source/preview exchange is atomic, never an inherited crossfade.
+            .animation(nil, value: lifted)
+            .trackBookOpenFrame(key: previewing ? nil : "series-card:\(front.id)")
     }
 }
 
@@ -160,16 +193,24 @@ private struct NativeBookSeriesBadgeButton: View {
     let identifier: String
     let action: (CGRect?) -> Void
 
+    private var badge: some View {
+        NativeBookSeriesBadge(count: count)
+            .padding(.trailing, 5)
+            .padding(.bottom, 5)
+            .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
+            .animation(nil, value: count)
+    }
+
     var body: some View {
         Button { action(nil) } label: {
-            NativeBookSeriesBadge(count: count)
-                .padding(.trailing, 5)
-                .padding(.bottom, 5)
-                .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
-                .contentShape(Rectangle())
+            // Preserve the label's exact geometry, but draw its material outside
+            // the disabled button. Opening any book disables input shelf-wide;
+            // that must not dim/rebuild every other series' count badge.
+            badge.hidden().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .overlay { badge.allowsHitTesting(false).accessibilityHidden(true) }
         .overlay {
             NativeSeriesBadgeTapView(enabled: enabled) { badgeFrame in
                 let coverFrame = badgeFrame.map {
@@ -215,6 +256,7 @@ private final class NativeSeriesBadgeTouchView: UIButton {
 }
 
 struct NativeBookSeriesOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var metadataHeight: CGFloat = 62
     @ScaledMetric(relativeTo: .headline) private var scaledHeaderHeight: CGFloat = 44
     @ObservedObject private var previewCenter = NativeBookPreviewCenter.shared
@@ -276,7 +318,8 @@ struct NativeBookSeriesOverlay: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("books.series.detail")
                     .accessibilityAction(.escape, close)
-                    .scaleEffect(center.isVisible ? 1 : 0.78, anchor: opensBelow ? .top : .bottom)
+                    .scaleEffect(NativeSeriesPresentationPolicy.panelScale(
+                        visible: center.isVisible, reduceMotion: reduceMotion), anchor: opensBelow ? .top : .bottom)
                     .opacity(center.isVisible ? 1 : 0)
                     .position(x: x, y: top + panelHeight / 2)
             }

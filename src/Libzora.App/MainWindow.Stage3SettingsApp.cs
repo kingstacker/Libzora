@@ -34,7 +34,11 @@ public partial class MainWindow
         _appSettingsAutoSaveConfigured = true;
         ConfigureS3SettingsDraftTracking();
         AiEnabledCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
-        NetworkEnabledCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
+        NetworkEnabledCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (NetworkEnabledCheck.IsChecked == false) CancelProxyConnectivityCheck();
+            ScheduleAppSettingsAutoSave();
+        };
         AutoUpdateCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         DevelopmentUpdateCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         PluginDeveloperModeCheck.IsCheckedChanged += (_, _) =>
@@ -45,7 +49,6 @@ public partial class MainWindow
         PluginBackgroundTasksCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         CollectionsMutuallyExclusiveCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         ReadingMaterialsCollapsedByDefaultCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
-        ReadingMaterialsMergeSourcesCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         AutoGenerateReaderFormatsCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         CompareKindleLibraryCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         SendToKindleWebEnabledCheck.IsCheckedChanged += (_, _) =>
@@ -68,10 +71,11 @@ public partial class MainWindow
         ShowLibraryPresenceIconCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         PreferredOpenFormatBox.SelectionChanged += (_, _) => ScheduleAppSettingsAutoSave();
         AutoBackupRetentionBox.ValueChanged += (_, _) => ScheduleAppSettingsAutoSave();
-        TranslationGoogleProxyBox.PropertyChanged += (_, e) =>
+        NetworkProxyBox.PropertyChanged += (_, e) =>
         {
             if (e.Property != TextBox.TextProperty) return;
-            ScheduleAppSettingsAutoSave();
+            ScheduleAppSettingsAutoSave(delayMilliseconds: 2500);
+            ScheduleProxyConnectivityCheck();
         };
         CalibrePathBox.PropertyChanged += (_, e) =>
         {
@@ -91,6 +95,7 @@ public partial class MainWindow
         var language = UiText.NormalizeLanguage(UiLanguageBox.SelectedItem is ComboBoxItem item
             ? item.Tag?.ToString()
             : null);
+        _appSettings = _appSettings with { UiLanguage = language };
         if (Application.Current is App app)
             app.ApplyLanguage(language);
         ScheduleAppSettingsAutoSave();
@@ -100,7 +105,7 @@ public partial class MainWindow
 
     private async Task DetectCalibreAtStartupAsync(CancellationToken cancellationToken)
     {
-        using var setup = new CalibreSetupService(proxyAddress: TranslationGoogleProxyBox.Text);
+        using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
         var detectedPath = setup.LocateCalibre(_appSettings.CalibrePath);
         if (string.IsNullOrWhiteSpace(detectedPath))
         {
@@ -163,7 +168,7 @@ public partial class MainWindow
     {
         try
         {
-            using var setup = new CalibreSetupService(proxyAddress: TranslationGoogleProxyBox.Text);
+            using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
             var installed = await setup.IsKfxInputInstalledAsync(calibrePath, detectionCancellation.Token);
             if (!ReferenceEquals(_calibreDetectionCancellation, detectionCancellation)) return;
 
@@ -207,7 +212,7 @@ public partial class MainWindow
         }
     }
 
-    private void ScheduleAppSettingsAutoSave(bool showSavedStatus = true)
+    private void ScheduleAppSettingsAutoSave(bool showSavedStatus = true, int delayMilliseconds = 600)
     {
         if (_suppressAppSettingsAutoSave || !_appSettingsAutoSaveConfigured) return;
         if (ReadAppSettingsFromControls() == _appSettings && _appSettingsSavedVersion == _appSettingsEditVersion) return;
@@ -216,7 +221,7 @@ public partial class MainWindow
         CancelAppSettingsDebounce();
         var cancellation = new CancellationTokenSource();
         _appSettingsAutoSaveCancellation = cancellation;
-        _ = DebounceAppSettingsAsync(cancellation);
+        _ = DebounceAppSettingsAsync(cancellation, delayMilliseconds);
     }
 
     // Explicit settings saves and ordinary preference auto-saves can show

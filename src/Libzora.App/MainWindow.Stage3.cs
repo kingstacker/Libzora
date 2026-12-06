@@ -74,6 +74,7 @@ public partial class MainWindow
     private TaskCompletionSource<bool>? _devicePromptCompletion;
     private bool _stage3Ready;
     private bool _deviceResourceBusy;
+    private bool _deviceResourceRefreshInProgress;
     private KindleResourceKind _deviceResourceKind = KindleResourceKind.Font;
     private static readonly HashSet<string> LocalDictionaryExtensions =
         new([".mdx", ".azw", ".mobi", ".prc", ".txt", ".tsv", ".csv"], StringComparer.OrdinalIgnoreCase);
@@ -99,6 +100,10 @@ public partial class MainWindow
     private ReadingPeriod _readingDashboardPeriod = ReadingPeriod.Week;
     private IReadOnlyList<ReadingDashboardDay> _readingDashboardDailyReading = [];
     private int _readingDashboardGeneration;
+    private readonly DispatcherTimer _readingDashboardRefreshTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(250)
+    };
     private bool _readingMaterialsExportMode;
     private bool _readingMaterialsExportInProgress;
     private Popup? _readingMaterialPreviewPopup;
@@ -108,6 +113,7 @@ public partial class MainWindow
     private bool _deviceGridView = true;
     private KindleBookCardViewModel? _deviceMultiSelectAnchor;
     private bool _deviceRubberBandSelecting;
+    private bool _deviceRubberBandGestureActive;
     private bool _deviceRubberBandPressedOnCard;
     private bool _deviceRubberBandPointerSequenceHandled;
     private Point _deviceRubberBandStart;
@@ -209,7 +215,7 @@ public partial class MainWindow
         }
     }
 
-    // Application-settings real-time auto-save (600 ms debounce).
+    // Application-settings auto-save; text entry can use a longer debounce.
     private bool _suppressAppSettingsAutoSave;
     private bool _appSettingsAutoSaveConfigured;
     private bool _appSettingsAutoSaveShowStatus = true;
@@ -267,7 +273,9 @@ public partial class MainWindow
             // quiet 6s/15s fallback rather than opening COM/MTP every 500ms.
             // Without a notifier (Linux, or failed native registration), use
             // the 500ms timer on every page so a ready mount need not wait 15s.
-            if (_deviceChangeNotifier is not null && !DevicePage.IsVisible)
+            var watchingMassStorageResources = DeviceResourcePage.IsVisible
+                && CurrentDevice?.Transport == KindleTransport.MassStorage;
+            if (_deviceChangeNotifier is not null && !DevicePage.IsVisible && !watchingMassStorageResources)
             {
                 var idleTickDivisor = OperatingSystem.IsMacOS() ? 2 : 5;
                 if (++_stage3IdleTicks % idleTickDivisor != 0) return;
@@ -279,6 +287,13 @@ public partial class MainWindow
             await RefreshDevicesAsync(scanBooks: DevicePage.IsVisible);
         };
         _stage3Timer.Start();
+        _readingDashboardRefreshTimer.Tick += async (_, _) =>
+        {
+            _readingDashboardRefreshTimer.Stop();
+            if (ReadingDashboardPage.IsVisible && !ReaderRoot.IsVisible && !_lifetimeCancellation.IsCancellationRequested)
+                await RefreshReadingDashboardAsync();
+        };
+        Activated += (_, _) => OnStage3WindowActivated();
         _taskSpinnerTimer.Tick += (_, _) => TickTaskSpinner();
         _deviceStatusToastTimer.Tick += (_, _) =>
         {
@@ -316,10 +331,13 @@ public partial class MainWindow
         double? progress = null,
         bool isIndeterminate = false,
         bool autoHide = false,
-        bool completed = false)
+        bool completed = false,
+        Func<string>? localizedTitleFactory = null,
+        Func<string>? localizedStageFactory = null)
     {
         var transferActive = !completed && !autoHide;
-        UpdateTransferTaskRecord(title, message, progress, isIndeterminate, autoHide, completed);
+        UpdateTransferTaskRecord(title, message, progress, isIndeterminate, autoHide, completed,
+            localizedTitleFactory, localizedStageFactory);
         if (transferActive)
         {
             StopTaskSpinnerFor(TaskProgressPopupSpinnerIcon);
@@ -414,7 +432,7 @@ public partial class MainWindow
     {
         if (!_isTransferring) return;
         _transferStopRequested = true;
-        ReportTransferTaskStage(T("当前书籍发送完成后将停止…"));
+        ReportTransferTaskStage(() => T("当前书籍发送完成后将停止…"));
         SetTaskStatus(T("当前书籍发送完成后将停止发送。"));
         _transferPrefetchCancellation?.Cancel();
     }
@@ -583,6 +601,7 @@ public partial class MainWindow
         await _deviceModelStore.InitializeAsync(cancellationToken);
         SetTaskStatus(T("正在读取应用设置…"));
         _appSettings = await _appSettingsStore.LoadAsync(cancellationToken);
+        _ = ApplyMcpRuntimeAsync(McpServerSettings.Normalize(_appSettings.McpServer));
         ViewModel.SortMode = ParseLibrarySortMode(_appSettings.LibrarySortMode);
         SetLibraryViewMode(ParseLibraryViewMode(_appSettings.LibraryViewMode), persist: false);
         RestoreDeviceShelfState();
@@ -630,6 +649,7 @@ public partial class MainWindow
     {
         if (BlockNavigationWhileTransferring()) return;
         if (_readingMaterialsExportMode) SetReadingMaterialsExportMode(false);
+        ClearReadingMaterialBookRowSelection();
         ClearBookMultiSelection();
         if (DevicePage.IsVisible)
             ClearDeviceBookSelection();
@@ -653,6 +673,8 @@ public partial class MainWindow
         if (BlockNavigationWhileTransferring()) return;
         if (_readingMaterialsExportMode && !ReferenceEquals(page, ReadingMaterialsPage))
             SetReadingMaterialsExportMode(false);
+        if (!ReferenceEquals(page, ReadingMaterialsPage))
+            ClearReadingMaterialBookRowSelection();
         ClearBookMultiSelection();
         if (DevicePage.IsVisible && !ReferenceEquals(page, DevicePage))
             ClearDeviceBookSelection();
@@ -674,7 +696,7 @@ public partial class MainWindow
         if (LibraryRoot.ColumnDefinitions.Count >= 3)
             LibraryRoot.ColumnDefinitions[2].Width = new GridLength(0);
         if (!page.IsVisible)
-            FadeInPage(page);
+            page.Opacity = 1;
         DevicePage.IsVisible = ReferenceEquals(page, DevicePage);
         DeviceResourcePage.IsVisible = ReferenceEquals(page, DeviceResourcePage);
         ReadingMaterialsPage.IsVisible = ReferenceEquals(page, ReadingMaterialsPage);
@@ -687,7 +709,7 @@ public partial class MainWindow
     {
         if (!_isTransferring) return false;
         SetTaskStatus(T("正在发送书籍，完成或停止后才能切换功能区。"));
-        ReportTransferTaskStage(T("正在发送，请完成或停止任务后再切换功能区。"));
+        ReportTransferTaskStage(() => T("正在发送，请完成或停止任务后再切换功能区。"));
         return true;
     }
 

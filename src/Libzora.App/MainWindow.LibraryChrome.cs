@@ -29,6 +29,30 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
+    private readonly Dictionary<TextBlock, Func<string>> _localizedStatusTextFactories = [];
+
+    private void SetLocalizedStatusText(TextBlock status, Func<string>? textFactory)
+    {
+        if (textFactory is null)
+            _localizedStatusTextFactories.Remove(status);
+        else
+            _localizedStatusTextFactories[status] = textFactory;
+        status.Text = textFactory?.Invoke() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Stops refreshing <paramref name="status"/> on language changes while
+    /// keeping the text that is already displayed.
+    /// </summary>
+    private void ClearLocalizedStatusTextFactory(TextBlock status) =>
+        _localizedStatusTextFactories.Remove(status);
+
+    private void RefreshLocalizedStatusTexts()
+    {
+        foreach (var (status, textFactory) in _localizedStatusTextFactories.ToArray())
+            status.Text = textFactory();
+    }
+
     private void ApplyApplicationIcon()
     {
         try
@@ -53,7 +77,11 @@ public partial class MainWindow
         AttachBookAutoHideScrollbar(BookGrid);
     }
 
-    private void AttachBookListAutoHideScrollbar() => AttachBookAutoHideScrollbar(BookList);
+    private void AttachBookListAutoHideScrollbar()
+    {
+        _bookListScrollViewer = BookList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        AttachBookAutoHideScrollbar(BookList);
+    }
 
     private void AttachBookAutoHideScrollbar(ListBox bookList)
     {
@@ -157,11 +185,21 @@ public partial class MainWindow
             return;
         }
 
+        RefreshLanguageSelectors();
+        RenderStorageUsage();
+        RefreshLocalizedStatusTexts();
         RefreshInteractiveControlToolTips();
         UpdateReaderNavigationLabels();
-        UpdateS3SyncIndicator(_s3SyncIndicatorState, _s3SyncIndicatorError);
+        UpdateS3SyncIndicator(_s3SyncIndicatorState, _s3SyncIndicatorErrorFactory);
+        RefreshAccountNavigationText();
         UpdateAccountSyncPresentation();
         UpdateS3SettingsActions();
+        if (_backgroundTasks is not null)
+        {
+            _backgroundTasks.RefreshLocalizedText();
+            RefreshBackgroundTaskStatus();
+            RefreshBackgroundTaskRows();
+        }
         S3SyncDeviceText.Text = T("当前设备 ID：{0}", _s3SyncStoredSettings.DeviceId[..Math.Min(12, _s3SyncStoredSettings.DeviceId.Length)]);
         RefreshOnboardingLocalizedChoices();
         UpdateSidebarWidth();
@@ -172,6 +210,8 @@ public partial class MainWindow
         }
         RefreshDeviceShelfLanguage();
         RefreshLocalizedReadingMaterialsSourceFilter();
+        RefreshReadingMaterialsLocalizedText();
+        RefreshReadingDashboardLocalizedText();
         UpdateLibraryUi();
         if (_selectedCard is not null)
         {
@@ -185,7 +225,10 @@ public partial class MainWindow
         UpdateDeviceBookEmptyState();
         UpdateReaderAiLanguageText();
         ApplyReaderAiSettingsToControls();
+        RefreshEmbeddingModelSelectorLabels();
         RefreshReaderTranslationLocalizedText();
+        RefreshReaderTtsLanguageStatus();
+        RefreshReaderPdfTtsStatusText();
         _ = ObserveReaderTaskAsync(
             RefreshReaderEmbeddingModelStatusAsync(_lifetimeCancellation.Token));
         UpdateCalibreDetectionStatus();
@@ -200,9 +243,10 @@ public partial class MainWindow
                 _appSettings.PendingUpdateReleaseNotes,
                 _appSettings.PendingUpdateReleaseNotesEnglish,
                 packageReady);
-            AboutUpdateStatusText.Text = packageReady
-                ? T("更新包已下载，退出应用后安装 {0}", _pendingUpdateVersion)
-                : T("发现新版本 {0}", _pendingUpdateVersion);
+            var pendingVersion = _pendingUpdateVersion;
+            SetLocalizedStatusText(AboutUpdateStatusText, () => packageReady
+                ? T("更新包已下载，退出应用后安装 {0}", pendingVersion)
+                : T("发现新版本 {0}", pendingVersion));
         }
         if (ReaderRoot.IsVisible)
         {
@@ -213,6 +257,12 @@ public partial class MainWindow
         }
         if (_stage3Ready && ReadingMaterialsPage.IsVisible && !_readingMaterialsDirty)
             ApplyReadingMaterialsFilter();
+        // Plugin rows, command menus and reader actions are built with the
+        // catalog at creation time, so rebuild them in the new language.
+        if (_pluginsInitialized) RefreshPluginContributions();
+        foreach (var pluginWindow in _openPluginWindows)
+            pluginWindow.ApplyLanguage(UiText.CurrentLanguage);
+        RefreshLocalizedComboBoxLabels();
     }
 
     private void RefreshLocalizedFilterItems()

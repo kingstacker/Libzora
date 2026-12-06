@@ -10,9 +10,11 @@ namespace Libzora.iOSHead;
 /// Android. iOS has no downloadable edge-tts voices; system voices are used
 /// offline and stay available in airplane mode.
 /// </summary>
-internal sealed class IOSTtsEngine : ITtsEngine
+internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
 {
     private static readonly TimeSpan SynthesisTimeout = TimeSpan.FromSeconds(60);
+    private static readonly object VoiceCacheGate = new();
+    private static AVSpeechSynthesisVoice[]? _cachedVoices;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AVSpeechSynthesizer _speech = new();
@@ -29,10 +31,18 @@ internal sealed class IOSTtsEngine : ITtsEngine
 
     public bool IsAvailable => !_disposed;
 
+    public bool SupportsSsml => false;
+
+    public int MaxCharactersPerRequest => 600;
+
+    public bool IsNetworkEngine => false;
+
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
+
     public Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var voices = AVSpeechSynthesisVoice.GetSpeechVoices();
+        var voices = GetCachedSpeechVoices(refresh: true);
         return Task.FromResult(voices.Length > 0
             ? new TtsAvailability(true, "系统语音已就绪。")
             : new TtsAvailability(false, "这台设备没有可用的系统语音，请在系统设置中下载语音后重试。"));
@@ -42,7 +52,7 @@ internal sealed class IOSTtsEngine : ITtsEngine
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var matching = AVSpeechSynthesisVoice.GetSpeechVoices()
+        var matching = GetCachedSpeechVoices(refresh: true)
             .Where(IsSupportedLanguage)
             .ToArray();
         // Hide Apple's novelty/sound-effect and legacy robotic Eloquence voices
@@ -103,10 +113,12 @@ internal sealed class IOSTtsEngine : ITtsEngine
         {
             var utterance = new AVSpeechUtterance(text)
             {
-                Voice = SelectVoice(options.Voice, text),
+                Voice = SelectVoice(options.Voice, text, options.Language),
                 Rate = MapRate(options.RatePercent),
                 PitchMultiplier = Math.Clamp(1f + options.PitchHz / 100f, 0.5f, 2f),
                 Volume = Math.Clamp((options.VolumePercent + 100) / 100f, 0f, 1f),
+                PreUtteranceDelay = 0,
+                PostUtteranceDelay = 0,
             };
 
             var audio = new PcmCollector();
@@ -247,44 +259,71 @@ internal sealed class IOSTtsEngine : ITtsEngine
         _ => 0     // Default / Compact
     };
 
-    internal static AVSpeechSynthesisVoice? SelectVoice(string requested, string? text = null)
+    private static AVSpeechSynthesisVoice[] GetCachedSpeechVoices(bool refresh = false)
     {
-        var all = AVSpeechSynthesisVoice.GetSpeechVoices();
+        lock (VoiceCacheGate)
+        {
+            if (!refresh && _cachedVoices is { Length: > 0 })
+                return _cachedVoices;
+        }
+        var loaded = AVSpeechSynthesisVoice.GetSpeechVoices();
+        lock (VoiceCacheGate)
+        {
+            _cachedVoices = loaded;
+            return loaded;
+        }
+    }
+
+    internal static AVSpeechSynthesisVoice? SelectVoice(string requested, string? text = null, string? language = null)
+    {
         if (!string.IsNullOrWhiteSpace(requested)
             && !string.Equals(requested, TtsOptions.DefaultVoice, StringComparison.Ordinal))
         {
             var exact = AVSpeechSynthesisVoice.FromIdentifier(requested);
             if (exact is not null)
                 return exact;
+        }
 
+        var all = GetCachedSpeechVoices();
+        if (!string.IsNullOrWhiteSpace(requested)
+            && !string.Equals(requested, TtsOptions.DefaultVoice, StringComparison.Ordinal))
+        {
             // Desktop voices are edge-tts names such as zh-CN-XiaoxiaoNeural.
             // Pick the highest-quality installed voice for the matching locale.
             var parts = requested.Split('-');
             if (parts.Length >= 2)
             {
-                var language = $"{parts[0]}-{parts[1]}";
+                var requestedLanguage = $"{parts[0]}-{parts[1]}";
                 var bestForLocale = all
-                    .Where(v => string.Equals(v.Language, language, StringComparison.OrdinalIgnoreCase))
+                    .Where(v => string.Equals(v.Language, requestedLanguage, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(v => IsExcludedVoice(v) ? 1 : 0)
                     .ThenByDescending(v => MapQualityTier(v.Quality))
                     .FirstOrDefault()
-                    ?? AVSpeechSynthesisVoice.FromLanguage(language);
+                    ?? AVSpeechSynthesisVoice.FromLanguage(requestedLanguage);
                 if (bestForLocale is not null)
                     return bestForLocale;
             }
         }
 
-        if (string.Equals(TtsSelectionVoicePolicy.DetectDominantLanguage(text), "en", StringComparison.Ordinal))
+        var effectiveLang = TtsLanguageDetector.NormalizeTag(language);
+        if (effectiveLang.Length == 0)
+            effectiveLang = TtsLanguageDetector.DetectFromText(text);
+
+        if (effectiveLang.Length > 0)
         {
-            return all
-                .Where(v => v.Language?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true)
+            var primary = TtsLanguageDetector.GetPrimarySubtag(effectiveLang);
+            var matched = all
+                .Where(v => string.Equals(v.Language, effectiveLang, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(TtsLanguageDetector.GetPrimarySubtag(v.Language), primary, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(v => IsExcludedVoice(v) ? 1 : 0)
-                .ThenBy(v => v.Language?.StartsWith("en-US", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1)
+                .ThenBy(v => string.Equals(v.Language, effectiveLang, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                 .ThenByDescending(v => MapQualityTier(v.Quality))
+                .ThenBy(v => LocaleSortRank(v.Language))
                 .FirstOrDefault()
-                ?? AVSpeechSynthesisVoice.FromLanguage("en-US")
-                ?? AVSpeechSynthesisVoice.FromLanguage("en-GB")
-                ?? all.FirstOrDefault();
+                ?? AVSpeechSynthesisVoice.FromLanguage(effectiveLang)
+                ?? (primary.Length > 0 ? AVSpeechSynthesisVoice.FromLanguage(primary) : null);
+            if (matched is not null)
+                return matched;
         }
 
         return all
@@ -303,11 +342,17 @@ internal sealed class IOSTtsEngine : ITtsEngine
         var defaultRate = AVSpeechUtterance.DefaultSpeechRate;
         var mapped = multiplier <= 1f
             ? defaultRate * (0.55f + 0.45f * multiplier)
-            : defaultRate + (AVSpeechUtterance.MaximumSpeechRate - defaultRate) * ((multiplier - 1f) * 0.42f);
+            : defaultRate + (AVSpeechUtterance.MaximumSpeechRate - defaultRate) * ((multiplier - 1f) * 0.52f);
         return Math.Clamp(
             mapped,
             AVSpeechUtterance.MinimumSpeechRate,
             AVSpeechUtterance.MaximumSpeechRate);
+    }
+
+    internal static double SentencePostDelaySeconds(int ratePercent)
+    {
+        var speed = Math.Clamp(1.0 + ratePercent / 100.0, 0.5, 2.0);
+        return Math.Clamp(0.18 / speed, 0.05, 0.40);
     }
 
     public void Dispose()

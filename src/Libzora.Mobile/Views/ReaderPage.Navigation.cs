@@ -27,6 +27,7 @@ public partial class ReaderPage
     {
         _isPdf = false;
         LoadingDetailText.Text = UiText.Get("正在整理章节与图片…");
+        var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
 
         _epubPath = sourcePath;
@@ -131,7 +132,8 @@ public partial class ReaderPage
         var host = new NativeReaderHost
         {
             Focusable = false, ReaderObjectsEnabled = _usesNativeFrontend,
-            UseCachedScrollRendering = _usesNativeFrontend
+            UseCachedScrollRendering = _usesNativeFrontend,
+            PaginatedChapterPreloadEnabled = _usesNativeFrontend
         };
         _readerHost = host;
         AttachNativePresentationFrameHost();
@@ -187,7 +189,7 @@ public partial class ReaderPage
         }
 
         _bookmarks.AddRange(await bookmarksTask);
-        _annotations.AddRange(await annotationsTask);
+        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
         host.SetAnnotations(_annotations.ToList());
         host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
         _syncedMarkerScrollOrigin = _epubPosition;
@@ -243,6 +245,7 @@ public partial class ReaderPage
         _isPdf = true;
         TypographyLabel.Text = UiText.Get("显示");
         LoadingDetailText.Text = UiText.Get("正在渲染 PDF 页面…");
+        var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
 
         var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
@@ -261,7 +264,7 @@ public partial class ReaderPage
         _pdfPageCount = await host.PrepareDocumentAsync(path, cancellationToken);
         if (_pdfPageCount <= 0) throw new InvalidOperationException("这个 PDF 没有可显示的页面。");
         _bookmarks.AddRange(await bookmarksTask);
-        _annotations.AddRange(await annotationsTask);
+        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
         host.SetAnnotations(_annotations.ToList());
         // Sync global PdfZoom chip with this book's remembered zoom before applying.
         var bookZoom = _shell.Preferences.Current.GetEffectivePdfZoom(_bookFile!.Id);
@@ -338,8 +341,16 @@ public partial class ReaderPage
         }
         host.SetScrollNextChapterPath(nextPath);
         var previousReading = _epubDocument is null ? -1 : ResolveReadingChapter(chapter - 1, -1);
-        host.SetScrollPreviousChapterPath(previousReading >= 0 && _epubDocument is not null
-            ? _epubDocument.Chapters[previousReading] : null);
+        var previousPath = previousReading >= 0 && _epubDocument is not null
+            ? _epubDocument.Chapters[previousReading] : null;
+        host.SetScrollPreviousChapterPath(previousPath);
+        if (_usesNativeFrontend)
+        {
+            var prepared = _epubPreparationSession is not { IsComplete: false } && _epubDocument is not null;
+            host.SetPaginatedChapterNeighbors(prepared ? _epubDocument!.Chapters[chapter] : null,
+                previousPath, previousPath is null ? [] : NavigationFragmentsFor(new Uri(previousPath)),
+                nextPath, nextPath is null ? [] : NavigationFragmentsFor(new Uri(nextPath)));
+        }
     }
 
     /// <summary>
@@ -440,7 +451,10 @@ public partial class ReaderPage
     /// Without them the table of contents and footer can only tell chapters
     /// apart by spine file, which merges every section of a single-file book.
     /// </summary>
-    private void SetNavigationFragmentsFor(NativeReaderHost host, Uri target)
+    private void SetNavigationFragmentsFor(NativeReaderHost host, Uri target) =>
+        host.SetNavigationFragments(NavigationFragmentsFor(target));
+
+    private string[] NavigationFragmentsFor(Uri target)
     {
         var fragments = new List<string>(_tocEntries.Count);
         foreach (var entry in _tocEntries)
@@ -451,7 +465,7 @@ public partial class ReaderPage
             if (uri.Fragment.Length <= 1) continue;
             fragments.Add(uri.Fragment);
         }
-        host.SetNavigationFragments(fragments);
+        return fragments.ToArray();
     }
 
     private async Task ObserveEpubCompletionAsync(EpubProgressiveSession session)

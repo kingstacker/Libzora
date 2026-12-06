@@ -15,7 +15,12 @@ namespace Libzora.Platform.MacOS;
 public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDeviceAttachmentProbe
 {
     private const ushort AmazonVendorId = 0x1949;
-    private const long MaximumMetadataFileSize = 128L * 1024 * 1024;
+    private const long LegacyMetadataSizeLimit = 128L * 1024 * 1024;
+
+    // Older scans cached large, unexamined books with no hash. Dictionaries
+    // legitimately have no hash, so preserve those successfully classified entries.
+    internal static bool IsLegacySkippedMetadata(long size, bool isDictionary, string? sha256) =>
+        size > LegacyMetadataSizeLimit && !isDictionary && string.IsNullOrWhiteSpace(sha256);
     private const string AnnotationRoot = "system/ksdk/.annotations";
     private const string AnnotationFileName = "ksdk_annotation_v1.db";
     private const string ThumbnailDirectory = "system/thumbnails";
@@ -27,11 +32,16 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
     // An arrival notification can precede usable MTP storage. Never hide that
     // reader for another 10 seconds just because the first attempt was early.
     private static readonly TimeSpan EmptyDetectionCacheLifetime = TimeSpan.FromMilliseconds(200);
+    // A present but unavailable reader is different from an early empty USB
+    // snapshot. Back off failures so concurrent callers do not immediately
+    // reopen the same busy or still-waking interface.
+    private static readonly TimeSpan FailedDetectionCacheLifetime = TimeSpan.FromSeconds(3);
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     private readonly AppPaths _paths;
     private readonly IMetadataService _metadata;
     private readonly KindleScanCacheStore _scanCache;
+    private readonly KindleAnnotationReadCache _annotationReadCache = new();
     private readonly IBookFormatConverter _formatConverter;
     private readonly string _coverCacheDirectory;
     private readonly object _detectionSync = new();
@@ -41,6 +51,7 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
     private readonly bool _detectionSupported = MtpDeviceSession.IsSupported;
     private IReadOnlyList<KindleDevice>? _detectionCache;
     private IReadOnlyList<KindleDevice>? _lastDetected;
+    private System.Runtime.ExceptionServices.ExceptionDispatchInfo? _detectionFailure;
     private DateTimeOffset _detectionCacheAt;
     private int _detectionGeneration;
 
@@ -74,6 +85,9 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
     {
         lock (_detectionSync)
         {
+            if (_detectionFailure is not null &&
+                _timeProvider.GetUtcNow() - _detectionCacheAt < FailedDetectionCacheLifetime)
+                _detectionFailure.Throw();
             if (_detectionCache is null) return null;
             var lifetime = _detectionCache.Count == 0 ? EmptyDetectionCacheLifetime : DetectionCacheLifetime;
             return _timeProvider.GetUtcNow() - _detectionCacheAt < lifetime ? _detectionCache : null;
@@ -112,7 +126,23 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
                 cancellationToken.ThrowIfCancellationRequested();
                 int generation;
                 lock (_detectionSync) generation = _detectionGeneration;
-                var devices = await Task.Run(() => _detectDevices(cancellationToken), cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<KindleDevice> devices;
+                try
+                {
+                    devices = await Task.Run(() => _detectDevices(cancellationToken), cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException exception)
+                {
+                    lock (_detectionSync)
+                    {
+                        if (generation != _detectionGeneration) continue;
+                        _detectionCache = null;
+                        _lastDetected = null;
+                        _detectionFailure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                        _detectionCacheAt = _timeProvider.GetUtcNow();
+                    }
+                    throw;
+                }
                 lock (_detectionSync)
                 {
                     // A USB change during a native probe invalidates its result,
@@ -120,6 +150,7 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
                     // than resurrecting the old device in the UI or busy path.
                     if (generation != _detectionGeneration) continue;
                     _lastDetected = devices;
+                    _detectionFailure = null;
                     _detectionCache = devices;
                     _detectionCacheAt = _timeProvider.GetUtcNow();
                     return devices;
@@ -179,6 +210,7 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
         {
             _detectionGeneration++;
             _detectionCache = null;
+            _detectionFailure = null;
             // The USB topology changed, so a result cached from the previous
             // connection is no longer a safe answer when the libmtp gate is
             // busy. Let the next detection wait for the gate and report the

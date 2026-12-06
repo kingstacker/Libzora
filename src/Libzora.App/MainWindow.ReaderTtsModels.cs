@@ -38,6 +38,14 @@ public partial class MainWindow
         LogTtsDebug("header.click.enter", $"active={IsReaderTtsActiveState(_readerTts.State)} floatingRequested={_readerTtsFloatingRequested} resumeAfterNav={_readerTtsResumeAfterNavigation}");
         try
         {
+            if ((_desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey))
+                || _readerTts.State == TtsPlaybackState.Error)
+            {
+                if (_desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey))
+                    SetReaderTtsNoticeFromSource(FishAudioTtsEngine.MissingKeyMessage);
+                OpenReaderTtsPopup(ReaderTtsButton, PlacementMode.Bottom);
+                return;
+            }
             if (IsReaderTtsActiveState(_readerTts.State)
                 || _readerTtsFloatingRequested
                 || _readerTtsResumeAfterNavigation)
@@ -47,6 +55,7 @@ public partial class MainWindow
                 // place where voice and playback settings are configured.
                 LogTtsDebug("header.click.stop", "stopping active tts");
                 CancelReaderTtsContinuation();
+                StopReaderTtsSleepTimer(resetSelection: true);
                 await _readerTts.StopAsync();
                 return;
             }
@@ -82,13 +91,32 @@ public partial class MainWindow
         RoutedEventArgs e)
     {
         _readerTtsSettings.ShowAllVoices = ReaderTtsShowAllVoicesCheck.IsChecked == true;
+        QueueReaderTtsOptionsUpdate();
         await RefreshReaderTtsVoicesAsync();
     }
 
-    private TtsModelStore ReaderTtsModels =>
-        _readerTtsModelStore ??= new TtsModelStore(
-            _paths,
-            proxyAddress: _appSettings.Translation.GoogleProxyAddress);
+    private TtsModelStore ReaderTtsModels
+    {
+        get
+        {
+            var proxy = _appSettings.Translation.GoogleProxyAddress ?? string.Empty;
+            if (_readerTtsModelStore is not null
+                && !_readerTtsModelDownloadInProgress
+                && !string.Equals(_readerTtsModelStoreProxy, proxy, StringComparison.Ordinal))
+            {
+                _readerTtsModelStore.Dispose();
+                _readerTtsModelStore = null;
+            }
+
+            if (_readerTtsModelStore is null)
+            {
+                _readerTtsModelStoreProxy = proxy;
+                _readerTtsModelStore = new TtsModelStore(_paths, proxyAddress: proxy);
+            }
+
+            return _readerTtsModelStore;
+        }
+    }
 
     private void RefreshReaderTtsModels()
     {
@@ -215,6 +243,12 @@ public partial class MainWindow
         }
         var package = _readerTtsSelectedModel;
         if (package is null) return;
+        if (!_appSettings.NetworkEnabled)
+        {
+            _readerTtsModelNotice = T("已禁用联网功能，无法下载离线语音包。");
+            UpdateReaderTtsModelUi();
+            return;
+        }
         var store = ReaderTtsModels;
         if (store.IsInstalled(package))
         {
@@ -313,6 +347,12 @@ public partial class MainWindow
                 cancellationToken: ReaderToken);
             if (!confirmed) return;
 
+            if (IsReaderTtsActiveState(_readerTts.State))
+            {
+                CancelReaderTtsContinuation();
+                StopReaderTtsSleepTimer(resetSelection: true);
+                await _readerTts.StopAsync();
+            }
             if (TtsModelCatalog.TryParseVoiceId(
                     _readerTtsSettings.Voice,
                     out var voicePackageId,
@@ -322,6 +362,7 @@ public partial class MainWindow
                 _readerTtsSettings.Voice = TtsOptions.DefaultVoice;
                 await _ttsSettingsStore.SaveAsync(_readerTtsSettings, ReaderToken);
             }
+            _desktopTtsEngine?.UnloadModelPackage(package.Id);
             store.Delete(package);
             _readerTtsModelNotice = T("已删除语音包。");
             RefreshReaderTtsModels();

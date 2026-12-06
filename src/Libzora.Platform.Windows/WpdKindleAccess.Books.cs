@@ -141,19 +141,24 @@ internal static partial class WpdKindleAccess
         KindleDevice device,
         KindleBook book,
         string destinationDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? objectId = null)
     {
         Directory.CreateDirectory(destinationDirectory);
         dynamic? item = null;
         try
         {
-            item = session.FindItem(Path.Combine(device.Profile.BooksDirectory, book.RelativePath));
             var destinationPath = GetUniqueLocalDestination(destinationDirectory, book.FileName);
             try
             {
+                if (string.IsNullOrWhiteSpace(objectId))
+                {
+                    item = session.FindItem(Path.Combine(device.Profile.BooksDirectory, book.RelativePath));
+                    objectId = GetWpdObjectId(item);
+                }
                 WpdNativeTransfer.CopyFileToLocal(
                     device.RootPath,
-                    GetWpdObjectId(item),
+                    objectId,
                     destinationPath,
                     book.Size,
                     cancellationToken);
@@ -163,6 +168,7 @@ internal static partial class WpdKindleAccess
                 // Some Kindle firmware exposes the object through Shell but
                 // rejects WPD_RESOURCE_DEFAULT. IFileOperation uses the same
                 // Shell object and remains compatible with that firmware.
+                item ??= session.FindItem(Path.Combine(device.Profile.BooksDirectory, book.RelativePath));
                 ShellFileOperation.CopyToLocal((object)item, destinationPath, book.Size, cancellationToken);
             }
             return destinationPath;
@@ -302,7 +308,7 @@ internal static partial class WpdKindleAccess
         }
     }
 
-    public static void SendBook(
+    public static (long Size, DateTimeOffset? ModifiedAt) SendBook(
         KindleDevice device,
         string sourcePath,
         string finalName,
@@ -425,7 +431,20 @@ internal static partial class WpdKindleAccess
                 TryRemoveDocumentItem(device, backupName);
                 previousBookRenamed = false;
             }
+            DateTimeOffset? modifiedAt = null;
+            dynamic? verifiedItem = FindChild(documents, finalName);
+            try
+            {
+                if (verifiedItem is not null)
+                    modifiedAt = ReadDateTimeOffsetProperty(verifiedItem, "System.DateModified");
+            }
+            finally
+            {
+                Release(verifiedItem);
+            }
+            modifiedAt ??= ReadDocumentItemModifiedAt(device, finalName);
             progress?.Report(new TransferProgress(sourceInfo.Length, sourceInfo.Length, $"已发送 {finalName}"));
+            return (sourceInfo.Length, modifiedAt);
         }
         catch (Exception exception)
         {

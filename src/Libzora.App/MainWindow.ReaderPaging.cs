@@ -213,7 +213,11 @@ public partial class MainWindow
         if (direction == 0 || _readerIsPdf || _readerLayout.FlowMode != 0) return;
         if (_readerScrollPollRunning || _readerDocument is null) return;
         if (direction < 0 && _readerChapterIndex <= 0) return;
-        if (direction > 0 && _readerChapterIndex + 1 >= _readerDocument.Chapters.Count) return;
+        if (direction > 0 && _readerChapterIndex + 1 >= _readerDocument.Chapters.Count)
+        {
+            TryShowReaderNextVolumePrompt();
+            return;
+        }
 
         var now = DateTimeOffset.UtcNow;
         if (_readerContinuousLocked
@@ -231,6 +235,7 @@ public partial class MainWindow
 
     private async Task MoveReaderChapterFromScrollAsync(int direction)
     {
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
         try
         {
             await MoveReaderChapterAsync(direction);
@@ -238,6 +243,40 @@ public partial class MainWindow
         finally
         {
             _readerScrollPollRunning = false;
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
+
+    private async Task SeekNativeReaderBoundaryAsync(IReaderLocationHost nativeReader, bool toEnd)
+    {
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        if (resumeTts && !_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
+        try
+        {
+            ClearActiveReaderSyncedMarker();
+            nativeReader.SeekToBoundary(toEnd);
+            await UpdateReaderScrollStateAsync(nativeReader);
+        }
+        finally
+        {
+            if (resumeTts)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
+
+    private async Task StopAndResumeReaderTtsAfterUserScrollAsync()
+    {
+        try
+        {
+            if (!_readerTtsAutoNavigation && IsReaderTtsRunningState(_readerTts.State))
+                await _readerTts.StopAsync();
+        }
+        finally
+        {
+            if (_readerTtsResumePendingAfterUserNavigation && !_readerTtsAutoNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 
@@ -246,32 +285,43 @@ public partial class MainWindow
     // WinUI reference's ScrollReaderWithKeyboardAsync.
     private async Task ScrollReaderWithKeyboardAsync(int direction)
     {
-        if (IsLinuxReaderTextFallbackActive())
-        {
-            SetLinuxReaderTextFallbackOffset(
-                ReaderLinuxTextFallbackScroll.Offset.Y + Math.Sign(direction) * 72);
-            TryAdvanceReaderScrollChapter();
-            return;
-        }
-
-        if (CurrentReaderHost is IReaderPaginationHost nativeReader)
-        {
-            // The continuous native surface scrolls itself; keyboard input
-            // nudges the same offset the wheel drives.
-            nativeReader.ScrollByPixel(Math.Sign(direction) * 72);
-            _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
-            return;
-        }
-
-        if (CurrentReaderHost is not { } host) return;
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        if (resumeTts && !_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
         try
         {
-            await host.InvokeScriptAsync(
-                CreateReaderKeyboardScrollScript(direction, _readerLayout.VerticalWriting));
+            if (IsLinuxReaderTextFallbackActive())
+            {
+                SetLinuxReaderTextFallbackOffset(
+                    ReaderLinuxTextFallbackScroll.Offset.Y + Math.Sign(direction) * 72);
+                TryAdvanceReaderScrollChapter();
+                return;
+            }
+
+            if (CurrentReaderHost is IReaderPaginationHost nativeReader)
+            {
+                // The continuous native surface scrolls itself; keyboard input
+                // nudges the same offset the wheel drives.
+                nativeReader.ScrollByPixel(Math.Sign(direction) * 72);
+                _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
+                return;
+            }
+
+            if (CurrentReaderHost is not { } host) return;
+            try
+            {
+                await host.InvokeScriptAsync(
+                    CreateReaderKeyboardScrollScript(direction, _readerLayout.VerticalWriting));
+            }
+            catch
+            {
+                // A stale host must never surface a keyboard scroll failure.
+            }
         }
-        catch
+        finally
         {
-            // A stale host must never surface a keyboard scroll failure.
+            if (resumeTts)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 
@@ -445,36 +495,50 @@ public partial class MainWindow
         direction = Math.Sign(direction);
         if (direction == 0) return;
 
+        // Turning a page while listening re-reads from the new visible page
+        // once the user stops paging for a moment.
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        if (!_readerTtsAutoNavigation)
+            await _readerTts.StopAsync();
+
         var navigation = direction * (chapterOnly ? 2 : 1);
         Interlocked.Exchange(ref _readerPendingKeyboardNavigation, navigation);
-        while (true)
+        try
         {
-            // Park until the gate is free instead of dropping the request: a
-            // click or wheel notch that arrives while a page-turn animation
-            // is still playing must still turn once the animation settles,
-            // exactly like the user expects from rapid paging.
-            await _readerPageTurnGate.WaitAsync(ReaderToken);
-            try
+            while (true)
             {
-                while ((navigation = Interlocked.Exchange(
-                           ref _readerPendingKeyboardNavigation,
-                           0)) != 0)
+                // Park until the gate is free instead of dropping the request: a
+                // click or wheel notch that arrives while a page-turn animation
+                // is still playing must still turn once the animation settles,
+                // exactly like the user expects from rapid paging.
+                await _readerPageTurnGate.WaitAsync(ReaderToken);
+                try
                 {
-                    await TurnReaderPageCoreAsync(
-                        Math.Sign(navigation),
-                        chapterOnly: Math.Abs(navigation) == 2);
+                    while ((navigation = Interlocked.Exchange(
+                               ref _readerPendingKeyboardNavigation,
+                               0)) != 0)
+                    {
+                        await TurnReaderPageCoreAsync(
+                            Math.Sign(navigation),
+                            chapterOnly: Math.Abs(navigation) == 2);
+                    }
                 }
-            }
-            finally
-            {
-                _readerPageTurnGate.Release();
-            }
+                finally
+                {
+                    _readerPageTurnGate.Release();
+                }
 
-            // A newer input may have parked while this drain ran. Reacquire
-            // and honor it; the shared pending slot bounds the backlog to one
-            // latest direction.
-            if (Volatile.Read(ref _readerPendingKeyboardNavigation) == 0)
-                return;
+                // A newer input may have parked while this drain ran. Reacquire
+                // and honor it; the shared pending slot bounds the backlog to one
+                // latest direction.
+                if (Volatile.Read(ref _readerPendingKeyboardNavigation) == 0)
+                    return;
+            }
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
         }
     }
 
@@ -510,6 +574,7 @@ public partial class MainWindow
 
         if (nativeTurn.CanTurn(direction))
         {
+            if (direction < 0) HideReaderNextVolumePrompt();
             await TurnReaderPageWithAnimationAsync(host, direction);
             return;
         }
@@ -526,24 +591,29 @@ public partial class MainWindow
                     return;
                 }
                 ReaderStatusText.Text = T("已经是最后一页。");
+                TryShowReaderNextVolumePrompt();
                 return;
             }
 
             if (direction < 0 && _readerChapterIndex > 0)
             {
+                HideReaderNextVolumePrompt();
                 var step = _readerChapterIndex >= 2 ? -2 : -1;
                 await MoveReaderChapterAsync(step, positionAtStart: true);
                 return;
             }
         }
 
-        if (direction > 0 && _readerDocument is not null
-            && _readerChapterIndex < _readerDocument.Chapters.Count - 1)
+        if (direction > 0 && _readerDocument is not null)
         {
-            await MoveReaderChapterAsync(1);
+            if (_readerChapterIndex < _readerDocument.Chapters.Count - 1)
+                await MoveReaderChapterAsync(1);
+            else
+                TryShowReaderNextVolumePrompt();
         }
         else if (direction < 0 && _readerChapterIndex > 0)
         {
+            HideReaderNextVolumePrompt();
             await MoveReaderChapterAsync(-1);
         }
     }

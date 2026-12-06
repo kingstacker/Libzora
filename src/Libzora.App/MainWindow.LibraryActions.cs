@@ -76,17 +76,20 @@ public partial class MainWindow
 
     private void LibraryRoot_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!LibraryDetailPane.IsVisible
-            || !e.GetCurrentPoint(LibraryRoot).Properties.IsLeftButtonPressed
-            || IsSourceWithin(e.Source, LibraryDetailPane)
-            || IsSourceWithin(e.Source, SeriesShelfPanel)
-            || IsSourceWithin(e.Source, LibraryToolbar)
-            || IsSourceWithin(e.Source, LibraryHeader)
-            || IsSourceWithin(e.Source, FilterPanel)
-            || IsBookCardSource(e.Source))
+        if (!e.GetCurrentPoint(LibraryRoot).Properties.IsLeftButtonPressed)
             return;
 
-        ClearSelectedBook();
+        var shouldCloseDetail = LibraryDetailPane.IsVisible
+            && !IsSourceWithin(e.Source, LibraryDetailPane)
+            && !IsSourceWithin(e.Source, SeriesShelfPanel)
+            && !IsSourceWithin(e.Source, LibraryToolbar)
+            && !IsSourceWithin(e.Source, LibraryHeader)
+            && !IsSourceWithin(e.Source, FilterPanel)
+            && !IsBookCardSource(e.Source);
+        if (shouldCloseDetail)
+            ClearSelectedBook();
+
+        TryBeginShelfGutterRubberBand(e);
     }
 
     private static bool IsSourceWithin(object? source, Visual container)
@@ -174,13 +177,19 @@ public partial class MainWindow
         e.Handled = true;
         try
         {
-            switch (card.SyncStatus)
+            var effectiveStatus = card.EffectiveSyncStatus;
+            switch (effectiveStatus)
             {
                 case BookSyncStatus.NotDownloaded:
-                    await DownloadBookFileOnDemandAsync(card);
+                    if (card.IsSeriesStack)
+                        await DownloadSeriesBooksOnDemandAsync(card);
+                    else
+                        await DownloadBookFileOnDemandAsync(card);
                     break;
                 case BookSyncStatus.NotSynced:
-                    SetTaskStatus(T("正在上传《{0}》…", card.Title));
+                    SetTaskStatus(card.IsSeriesStack
+                        ? T("正在上传系列《{0}》…", card.DisplayTitle)
+                        : T("正在上传《{0}》…", card.Title));
                     await RunS3SyncAsync(silent: false);
                     break;
             }
@@ -192,6 +201,35 @@ public partial class MainWindow
         {
             SetTaskStatus(T("书籍同步失败：{0}", UiText.Localize(exception.Message)));
         }
+    }
+
+    private async Task DownloadSeriesBooksOnDemandAsync(BookCardViewModel stack)
+    {
+        var pending = stack.SeriesMembers
+            .Where(member => member.SyncStatus == BookSyncStatus.NotDownloaded)
+            .ToArray();
+        if (pending.Length == 0)
+        {
+            await DownloadBookFileOnDemandAsync(stack);
+            return;
+        }
+
+        var downloaded = 0;
+        for (var i = 0; i < pending.Length; i++)
+        {
+            var member = pending[i];
+            var file = ReaderBookSelectionPolicy.SelectPreferred(
+                member.Book.Files,
+                _appSettings.PreferredOpenFormat);
+            if (file is null) continue;
+            SetTaskStatus(T("正在下载系列《{0}》（{1}/{2}）…", stack.DisplayTitle, i + 1, pending.Length));
+            var path = await EnsureBookFileAvailableAsync(file, _lifetimeCancellation.Token);
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                downloaded++;
+        }
+        SetTaskStatus(downloaded > 0
+            ? T("已下载系列《{0}》中的 {1} 本书。", stack.DisplayTitle, downloaded)
+            : T("无法下载《{0}》：请检查云端同步配置和网络连接。", stack.DisplayTitle));
     }
 
     private async Task DownloadBookFileOnDemandAsync(BookCardViewModel card)
@@ -392,6 +430,7 @@ public partial class MainWindow
         try
         {
             await ViewModel.DeleteBookAsync(card.Book, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync(card.Book.Files);
             await RefreshLibraryMatchRecordsAsync(_lifetimeCancellation.Token);
             ClearSelectedBook();
             ClearBookMultiSelection();
@@ -506,6 +545,7 @@ public partial class MainWindow
         try
         {
             await ViewModel.DeleteFileAsync(card.Book, file, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync([file]);
             await RefreshLibraryAsync();
             SetTaskStatus(ViewModel.StatusText);
         }

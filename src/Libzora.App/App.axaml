@@ -84,14 +84,6 @@
             </Border>
         </ControlTemplate>
 
-        <DataTemplate x:Key="ReaderTtsButtonTextTemplate">
-            <TextBlock Text="{Binding}"
-                       Foreground="{Binding $parent[Button].Foreground}"
-                       FontSize="{Binding $parent[Button].FontSize}"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center" />
-        </DataTemplate>
-
         <DataTemplate x:Key="ReaderTtsFloatingGlyphTemplate">
             <TextBlock Text="{Binding}"
                        Foreground="{Binding $parent[Button].Foreground}"
@@ -345,6 +337,15 @@
                 </ControlTemplate>
             </Setter>
         </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout">
+            <Setter Property="MaxWidth" Value="380" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="Background" Value="{DynamicResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
 
         <!-- Avalonia's ScrollBar already owns the interaction state needed for
              automatic hiding. This keeps the behavior in the control theme,
@@ -402,6 +403,72 @@
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource StrongBorderBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton">
+            <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+            <Setter Property="Transitions" Value="{x:Null}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="4,6,4,5" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:pressed">
+            <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton.selected">
+            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:focus-visible">
+            <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Transitions" Value="{x:Null}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction:pressed">
+            <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction:focus-visible">
+            <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction:disabled">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Opacity" Value="0.45" />
+            <Setter Property="Cursor" Value="Arrow" />
         </Style>
         <Style Selector="Button.readerSelectionAction">
             <Setter Property="FontFamily" Value="{DynamicResource DefaultAppFontFamily}" />
@@ -1182,8 +1249,8 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Margin" Value="0,0,14,0" />
-            <Setter Property="Padding" Value="6,10,6,9" />
+            <Setter Property="Margin" Value="0,0,9,0" />
+            <Setter Property="Padding" Value="8,10,8,9" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
             <Setter Property="Opacity" Value="0.72" />
@@ -1230,16 +1297,23 @@
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="FontSize" Value="14" />
         </Style>
+        <Style Selector="Grid.settingsPage :is(Control)">
+            <Setter Property="ToolTip.ShowDelay" Value="1500" />
+            <Setter Property="ToolTip.BetweenShowDelay" Value="-1" />
+        </Style>
         <Style Selector="TextBlock.settingsSectionTitle">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
             <Setter Property="LetterSpacing" Value="1.6" />
-            <Setter Property="Margin" Value="4,6,0,8" />
+            <Setter Property="Margin" Value="0,6,0,8" />
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll TextBlock.settingsSectionTitle">
+            <Setter Property="Margin" Value="8,6,8,8" />
         </Style>
         <Style Selector="Border.settingsRow">
             <Setter Property="MinHeight" Value="46" />
-            <Setter Property="Padding" Value="4,8" />
+            <Setter Property="Padding" Value="8,8" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -1273,6 +1347,14 @@
                 </ControlTemplate>
             </Setter>
         </Style>
+        <Style Selector="ScrollViewer.settingsScroll Expander.settingsExpander /template/ local|SettingsExpanderContent#PART_ExpandSite">
+            <Setter Property="Padding" Value="16,4,8,16" />
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll Expander.settingsExpander ToggleSwitch.settingsToggle,
+                         ScrollViewer.settingsScroll Expander.settingsExpander Border.settingsRow,
+                         ScrollViewer.settingsScroll Expander.settingsExpander Expander.settingsExpander">
+            <Setter Property="Margin" Value="-8,0,-8,0" />
+        </Style>
         <Style Selector="Expander.settingsExpander:not(:expanded):pointerover /template/ Border#SettingsExpanderFrame">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
         </Style>
@@ -1291,7 +1373,7 @@
             </Setter>
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}" Padding="4,12" MinHeight="48"
+                    <Border x:Name="SettingsExpanderHeaderBorder" Background="{TemplateBinding Background}" Padding="0,12" MinHeight="48"
                             VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
                         <Grid ColumnDefinitions="*,20" ColumnSpacing="12">
                             <StackPanel Spacing="4">
@@ -1305,6 +1387,9 @@
                     </Border>
                 </ControlTemplate>
             </Setter>
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll ToggleButton.settingsExpanderHeader /template/ Border#SettingsExpanderHeaderBorder">
+            <Setter Property="Padding" Value="8,12" />
         </Style>
         <Style Selector="ToggleButton.settingsExpanderHeader:pointerover, ToggleButton.settingsExpanderHeader:focus-visible">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
@@ -1476,6 +1561,20 @@
         <Style Selector="Grid.libraryShell ComboBox:focus">
             <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
         </Style>
+        <!-- Settings fields share the row background; interaction is shown by the underline. -->
+        <Style Selector="Grid.settingsPage ComboBox:focus">
+            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
+        </Style>
+        <Style Selector="Grid.settingsPage ComboBox:pointerover,
+                         Grid.settingsPage ComboBox:focus-visible,
+                         Grid.settingsPage ComboBox:dropdownopen">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="Grid.settingsPage ComboBox /template/ Border#Background,
+                         Grid.settingsPage ComboBox /template/ Border#HighlightBackground">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
         <Style Selector="Grid.libraryShell NumericUpDown">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
@@ -1537,6 +1636,10 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
+        </Style>
+        <!-- Book lists have one viewport-bottom rule, not separators on each row. -->
+        <Style Selector="Grid.libraryShell Border.bookRow.flatRow">
+            <Setter Property="BorderThickness" Value="0" />
         </Style>
         <Style Selector="Grid.libraryShell Border.flatSubsection">
             <Setter Property="Background" Value="Transparent" />
@@ -1875,7 +1978,7 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border x:Name="SettingsToggleRow" Background="Transparent" Padding="4,8" CornerRadius="0"
+                    <Border x:Name="SettingsToggleRow" Background="Transparent" Padding="7,8" CornerRadius="0"
                             BorderBrush="Transparent" BorderThickness="1" MinHeight="46">
                         <Grid ColumnDefinitions="*,24" ColumnSpacing="24">
                             <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
@@ -1908,7 +2011,7 @@
             <Setter Property="MinHeight" Value="46" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Padding" Value="4,8" />
+            <Setter Property="Padding" Value="8,8" />
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
@@ -2720,6 +2823,12 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
         </Style>
+        <Style Selector="Button.readerTtsAction.readerTtsCompact">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ReaderBorderBrush}" />
+        </Style>
         <Style Selector="Button.readerTtsAction.primary">
             <Setter Property="Background" Value="{DynamicResource ReaderPageBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
@@ -3062,6 +3171,34 @@
         <Style Selector="ListBoxItem:selected:pointerover">
             <Setter Property="Background" Value="{DynamicResource InkBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+        </Style>
+
+        <!-- Keep speech voices readable in both reader themes, with a quiet
+             selected row and a narrow marker instead of the global black fill. -->
+        <Style Selector="ListBox.fishVoiceList ListBoxItem">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:pointerover,
+                         ListBox.fishVoiceList ListBoxItem:selected,
+                         ListBox.fishVoiceList ListBoxItem:selected:pointerover">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem Border.fishVoiceRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:pointerover Border.fishVoiceRow">
+            <Setter Property="Background" Value="{DynamicResource ReaderHoverBrush}" />
+        </Style>
+        <Style Selector="ListBox.fishVoiceList ListBoxItem:selected Border.fishVoiceRow,
+                         ListBox.fishVoiceList ListBoxItem:selected:pointerover Border.fishVoiceRow">
+            <Setter Property="Background" Value="{DynamicResource ReaderSelectedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ReaderInkBrush}" />
         </Style>
 
         <!-- The citation picker keeps hover and selection quiet and distinct.
@@ -3417,15 +3554,14 @@
         </Style>
         <!-- The gallery card keeps its light-grey resting outline from the
              template. Hover adds a soft shadow instead of a black frame. -->
-        <Style Selector="ListBox.bookGrid ListBoxItem:pointerover Border.bookOutline">
+        <Style Selector="ListBox.bookGrid ListBoxItem:pointerover Border.bookOutline, Grid.deviceBookCard:pointerover Border.bookOutline, Grid.contextOpen Border.bookOutline">
             <Setter Property="BoxShadow" Value="{DynamicResource CardHoverShadow}" />
         </Style>
-        <!-- List-view rows use a quiet fill and hairline edge at rest; hover
-             only darkens the edge slightly. Selection no longer draws a
-             black outer rectangle. -->
+        <!-- Computer and device lists share a rectangular row fill for hover,
+             selection and an open context menu; text styling stays unchanged. -->
         <Style Selector="Border.bookRow">
             <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
-            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
@@ -3433,17 +3569,38 @@
             </Setter>
         </Style>
         <Style Selector="Border.bookRow:pointerover">
-            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
         </Style>
-        <Style Selector="Border.bookRow.selected">
+        <Style Selector="Border.bookRow.selected, Border.bookRow.contextOpen">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
         </Style>
-        <Style Selector="Border.deviceBookRow">
-            <Setter Property="CornerRadius" Value="6" />
+        <!-- Notes groups keep their existing bottom separator: only that line
+             darkens while the pointer is anywhere in the book's group (header
+             or an expanded note) or the row is selected; no rectangle behind
+             the book or its annotations. Both line colours are quieter than
+             ordinary hairlines and the strong border. Hover is tracked on the
+             group, not a pseudo-class, so collapsing keeps it lit while the
+             pointer is still over the book. -->
+        <Style Selector="Grid.libraryShell Border.readingMaterialBookGroup">
+            <Setter Property="BorderBrush" Value="{DynamicResource NotesHairlineBrush}" />
         </Style>
-        <Style Selector="Border.deviceBookRow.selected">
-            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+        <Style Selector="Grid.libraryShell Border.readingMaterialBookGroup.hovered, Grid.libraryShell Border.readingMaterialBookGroup.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource NotesEmphasisBrush}" />
+        </Style>
+        <!-- Fluent paints a separate presenter hover fill even when the button
+             Background is transparent. Reuse the plain chrome-free template. -->
+        <Style Selector="Button.readingMaterialBookToggle">
+            <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+        </Style>
+        <Style Selector="Button.destructive">
+            <Setter Property="Background" Value="{DynamicResource PaperBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="Button.destructive:pointerover, Button.destructive:pressed">
+            <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
         </Style>
         <StyleInclude Source="avares://Libzora.App/ReaderAppearanceStyles.axaml" />
         <Style Selector="Button:focus-visible">

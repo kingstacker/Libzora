@@ -182,7 +182,7 @@ xcrun devicectl device info apps --device "$DEVICE_ID" \
 APP="src/Libzora.Mobile.iOS/bin/Debug/net10.0-ios/ios-arm64/Libzora.Mobile.iOS.app"
 plutil -p "$APP/Info.plist" | rg 'CFBundleIcon|CFBundleDisplayName' -C 1
 find "$APP" -maxdepth 1 \( -iname 'Libzora*png' -o -name 'Assets.car' \) -print
-xcrun assetutil --info "$APP/Assets.car" | rg 'IconImageStack|IconGroup|Libzora_Assets/(Page|Spine)'
+xcrun assetutil --info "$APP/Assets.car" | rg 'IconImageStack|IconGroup|Libzora_Assets/Mark'
 ```
 
 如果本机安装了 `pymobiledevice3`，还可以确认 SpringBoard 已登记图标：
@@ -192,13 +192,13 @@ pymobiledevice3 springboard state get --userspace \
   | rg -n -C 3 "$BUNDLE_ID"
 ```
 
-当前图标与 macOS 共用 `scripts/macos/Libzora.icon` 的分层书页图标。
+当前图标与 macOS 共用 `scripts/macos/Libzora.icon` 的展开双页书矢量线稿图标。
 `CFBundleIconName` 应为 `Libzora`，`Assets.car` 应包含 `IconImageStack`、`IconGroup`
-及 Page/Spine 图层；只检查 PNG 存在不能证明 iOS 26 的液态玻璃图标已经接入。
-Icon Composer 的图层列表按前景到背景排列：`Page.png` 必须在 `Spine.png`
-之前，否则灰色后书页会遮住白色前书页，与静态图标的遮挡关系相反。
+及 `Mark` 图层；只检查 PNG 存在不能证明 iOS 26 的液态玻璃图标已经接入。
+`icon.json` 通过 `fill-specializations` 为 `Mark.svg` 配置浅色、深色与着色外观。
+1024×1024 画布内线稿采用 `MARK_SCALE=1.0`、`MARK_OFFSET=(-16, 10)`，iOS 实测墨迹包围盒约占 60.5%×60.4%（边距约左 20.7% / 右 18.8% / 上 19.5% / 下 20.1%），圆角遮罩下 0 像素裁切；macOS 静态图标保留居中的 824×824 圆角板（四周 100 px 边距、r=185），板内图形比例与 iOS 一致。
 
-可直接获取真机实际渲染的图标，检查遮挡关系，而不只验证包内资源：
+可直接获取真机实际渲染的图标，检查各外观渲染效果，而不只验证包内资源：
 
 ```bash
 xcrun devicectl device info appIcon --device "$DEVICE_ID" \

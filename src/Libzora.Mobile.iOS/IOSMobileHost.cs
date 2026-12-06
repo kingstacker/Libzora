@@ -11,12 +11,21 @@ internal static class IOSMobileHost
 {
     public static MobileServices Create(IMobileTabBar? tabBar = null)
     {
-        // Keep the library in the app's private, backed-up data container.
+        // Keep the library in the app's private, backed-up data container, and store
+        // disposable synthesized TTS audio caches under Library/Caches per iOS policy.
         var root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Libzora");
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
+        var cachesDir = NSFileManager.DefaultManager
+            .GetUrls(NSSearchPathDirectory.CachesDirectory, NSSearchPathDomain.User)
+            .FirstOrDefault()?.Path
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches");
+        var ttsCacheDirectory = Path.Combine(cachesDir, "Libzora", "tts");
+#if DEBUG
+        IOSFishAudioSettings.ImportPreviewCredential();
+#endif
 
         return new MobileServices(
             paths,
@@ -26,14 +35,15 @@ internal static class IOSMobileHost
             // until replaced by an in-process converter.
             new UnavailableBookFormatConverter(),
             new IOSFileImportSource(),
-            CreateTtsEngine: () => new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts")),
+            CreateTtsEngine: IOSFishAudioSettings.CreateEngine,
             CreateTtsPlayer: () => new IOSTtsAudioPlayer(),
             TabBar: tabBar,
             BackgroundWork: new IOSBackgroundWork(),
             FileShare: new IOSFileShare(),
             PreferredLanguages: () => NSLocale.PreferredLanguages,
             SyncProviders: CreateSyncProviders(),
-            IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled);
+            IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
+            TtsCacheDirectory: ttsCacheDirectory);
     }
 
     private static SyncProviderRegistry CreateSyncProviders()

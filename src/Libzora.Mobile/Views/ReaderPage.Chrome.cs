@@ -358,7 +358,6 @@ public partial class ReaderPage
             RefreshPositionLabels();
             return;
         }
-        _tts?.NotifyManualNavigation();
         _layout = layout;
         if (_readerHost is not IReaderConfiguredHost configured)
         {
@@ -379,6 +378,7 @@ public partial class ReaderPage
                 restoreFromProgress: false,
                 showVerticalDebugBoxes: false);
             UpdateEpubLabels();
+            _tts?.NotifyLayoutChanged();
         }
         catch (Exception exception)
         {

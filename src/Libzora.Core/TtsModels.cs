@@ -24,11 +24,14 @@ public sealed record TtsOptions
     public string Provider { get; init; } = DefaultProvider;
     public string Model { get; init; } = string.Empty;
     public string Voice { get; init; } = DefaultVoice;
+    public string Language { get; init; } = string.Empty;
     public string AudioFormat { get; init; } = DefaultAudioFormat;
     public int SampleRate { get; init; }
     public int RatePercent { get; init; }
     public int VolumePercent { get; init; }
     public int PitchHz { get; init; }
+    public bool SpeedHandledLocally { get; init; }
+    public double LocalPlaybackSpeed { get; init; } = 1.0;
 
     public static TtsOptions Normalize(TtsOptions? options)
     {
@@ -38,6 +41,9 @@ public sealed record TtsOptions
             : options.AudioFormat.Trim().ToLowerInvariant();
         if (audioFormat is not ("mp3" or "wav" or "ogg" or "opus"))
             audioFormat = DefaultAudioFormat;
+        var localSpeed = double.IsFinite(options.LocalPlaybackSpeed)
+            ? Math.Clamp(options.LocalPlaybackSpeed, 0.5, 2.0)
+            : 1.0;
         return new TtsOptions
         {
             Provider = string.IsNullOrWhiteSpace(options.Provider)
@@ -47,6 +53,7 @@ public sealed record TtsOptions
             Voice = string.IsNullOrWhiteSpace(options.Voice)
                 ? DefaultVoice
                 : options.Voice.Trim(),
+            Language = TtsLanguageDetector.NormalizeTag(options.Language),
             AudioFormat = audioFormat,
             SampleRate = options.SampleRate <= 0
                 ? 0
@@ -54,6 +61,8 @@ public sealed record TtsOptions
             RatePercent = Math.Clamp(options.RatePercent, -50, 100),
             VolumePercent = Math.Clamp(options.VolumePercent, -100, 100),
             PitchHz = Math.Clamp(options.PitchHz, -100, 100),
+            SpeedHandledLocally = options.SpeedHandledLocally,
+            LocalPlaybackSpeed = localSpeed,
         };
     }
 
@@ -177,7 +186,9 @@ public sealed record TtsResult(
     string Format,
     string? ErrorMessage = null,
     bool FromCache = false,
-    IReadOnlyList<TtsTimingMarker>? TimingMarkers = null)
+    IReadOnlyList<TtsTimingMarker>? TimingMarkers = null,
+    IReadOnlyList<TtsTimingMarker>? WordTimingMarkers = null,
+    bool IsTransientFailure = false)
 {
     public static TtsResult Success(
         string audioPath,
@@ -187,6 +198,9 @@ public sealed record TtsResult(
 
     public static TtsResult Failure(string message)
         => new(false, null, string.Empty, message);
+
+    public static TtsResult TransientFailure(string message)
+        => new(false, null, string.Empty, message, IsTransientFailure: true);
 }
 
 /// <summary>A spoken UTF-16 range and its start time within the rendered audio.</summary>
@@ -196,6 +210,11 @@ public sealed record TtsTimingMarker(int Start, int Length, double Seconds);
 public interface ITtsPlaybackClock
 {
     bool TryGetPosition(out TimeSpan position);
+    bool TryGetDuration(out TimeSpan duration)
+    {
+        duration = default;
+        return false;
+    }
 }
 
 public sealed record TtsAvailability(
@@ -260,11 +279,52 @@ public readonly record struct TtsTextSegment(int Start, int Length, string Text)
     public int End => Start + Length;
 }
 
+/// <summary>Optional capabilities exposed by a TTS engine for SSML, chunk sizing, and network/pause policy.</summary>
+public interface ITtsEngineCapabilities
+{
+    bool SupportsSsml { get; }
+    int MaxCharactersPerRequest { get; }
+    bool IsNetworkEngine { get; }
+    TtsEnginePausePolicy PausePolicy { get; }
+}
+
+/// <summary>Optional SSML synthesis path when <see cref="ITtsEngineCapabilities.SupportsSsml"/> is true.</summary>
+public interface ISsmlTtsEngine
+{
+    Task<TtsResult> SynthesizeSsmlAsync(
+        string ssml,
+        TtsOptions options,
+        CancellationToken cancellationToken = default);
+}
+
 /// <summary>Optional native speech playback with a current UTF-16 text position.</summary>
 public interface ITtsLiveSpeechPlayer
 {
     Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default);
     bool TryGetSpeechPosition(out int offset);
+    void PrepareNext(string text, TtsOptions options) { }
+
+    Task SpeakAsync(string text, TtsOptions options, TimeSpan trailingPause, CancellationToken cancellationToken = default)
+        => SpeakAsync(text, options, cancellationToken);
+
+    void PrepareNext(string text, TtsOptions options, TimeSpan trailingPause)
+        => PrepareNext(text, options);
+}
+
+/// <summary>Optional look-ahead audio preloader to eliminate cold-start gaps between files.</summary>
+public interface ITtsAudioPreloader
+{
+    void PrepareNextAudio(string audioPath);
+    void ClearPreparedAudio() { }
+}
+
+/// <summary>Optional audio player capability that appends exact-format trailing silence after an audio file.</summary>
+public interface ITtsAudioPausePlayer
+{
+    Task PlayWithPauseAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Optional notifications raised when the platform audio session pauses or resumes externally.</summary>
@@ -289,4 +349,53 @@ public interface ITtsAudioPlayer : IDisposable
     void Stop();
 }
 
+/// <summary>Optional hook for unloading cached neural model packages before deleting their files.</summary>
+public interface ITtsModelPackageHost
+{
+    void UnloadModelPackage(string packageId);
+}
+
 public sealed record TtsCacheStatistics(int FileCount, long TotalBytes);
+
+public enum TtsCacheEntryStatus
+{
+    Generating = 0,
+    Ready = 1,
+    Failed = 2,
+}
+
+public sealed record TtsCacheEntryMetadata(
+    string CacheKey,
+    string BookKey,
+    string ChapterKey,
+    string RelativePath,
+    string Provider,
+    string Model,
+    string Voice,
+    string Language,
+    string AudioFormat,
+    int TextLength,
+    long FileSize,
+    TtsCacheEntryStatus Status,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset LastAccessedAtUtc);
+
+public sealed record TtsCacheMetricsSnapshot(
+    long TotalRequests,
+    long CacheHits,
+    long TotalGeneratedCharacters,
+    long CacheTotalBytes,
+    int CacheFileCount,
+    long DownloadFailures,
+    long PrefetchSuccesses,
+    long CancelledBySeek)
+{
+    public double CacheHitRate => TotalRequests <= 0 ? 0.0 : (double)CacheHits / TotalRequests;
+}
+
+public sealed record TtsPlaybackCheckpoint(
+    string BookKey,
+    string ChapterKey,
+    int TextOffset,
+    int SegmentIndex,
+    DateTimeOffset UpdatedAtUtc);

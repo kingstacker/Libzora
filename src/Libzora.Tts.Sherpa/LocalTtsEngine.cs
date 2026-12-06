@@ -9,7 +9,7 @@ namespace Libzora.Tts.Sherpa;
 /// the backend, so the rest of the application keeps using a single engine id
 /// and a single offline audio format.
 /// </summary>
-public sealed class LocalTtsEngine : ITtsEngine
+public sealed class LocalTtsEngine : ITtsEngine, ITtsEngineCapabilities, ISsmlTtsEngine, ITtsModelPackageHost
 {
     private readonly LocalSystemTtsEngine _system = new();
     private readonly TtsModelStore _models;
@@ -28,6 +28,10 @@ public sealed class LocalTtsEngine : ITtsEngine
     /// preference and reader UI already treat this id as fully offline.
     /// </summary>
     public string Id => LocalSystemTtsEngine.ProviderId;
+    public bool SupportsSsml => _system.SupportsSsml;
+    public int MaxCharactersPerRequest => 800;
+    public bool IsNetworkEngine => false;
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
 
     public bool IsAvailable =>
         !_disposed
@@ -38,14 +42,25 @@ public sealed class LocalTtsEngine : ITtsEngine
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_system.IsAvailable && !TtsModelCatalog.Packages.Any(_models.IsInstalled))
+        var hasInstalledPackage = TtsModelCatalog.Packages.Any(_models.IsInstalled);
+        if (!_system.IsAvailable && !hasInstalledPackage)
         {
             return new TtsAvailability(
                 false,
                 "没有可用的本机语音；可在听书设置中下载离线语音包，或在系统设置中安装语音。");
         }
         if (_system.IsAvailable)
-            return await _system.CheckAvailabilityAsync(cancellationToken).ConfigureAwait(false);
+        {
+            var system = await _system.CheckAvailabilityAsync(cancellationToken).ConfigureAwait(false);
+            if (system.IsAvailable) return system;
+            if (hasInstalledPackage)
+            {
+                return new TtsAvailability(
+                    true,
+                    "已下载的离线语音包可用；朗读完全在本机完成。");
+            }
+            return system;
+        }
         return new TtsAvailability(
             true,
             "已下载的离线语音包可用；朗读完全在本机完成。");
@@ -80,6 +95,28 @@ public sealed class LocalTtsEngine : ITtsEngine
                 voices.AddRange(SherpaVoiceCatalog.GetVoices(package));
         }
         return voices;
+    }
+
+    public Task<TtsResult> SynthesizeSsmlAsync(
+        string ssml,
+        TtsOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ssml);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (SherpaVoiceCatalog.TryParseVoiceId(options.Voice, out _, out _))
+        {
+            // Sherpa neural models do not parse SSML; strip tags cleanly if reached.
+            var plain = TtsTextSegmenter.Prepare(ssml).Text;
+            return SynthesizeAsync(plain, options, cancellationToken);
+        }
+
+        if (!_system.IsAvailable)
+            return Task.FromResult(TtsResult.Failure("没有可用的本机系统语音，请下载离线语音包或安装系统语音。"));
+
+        return _system.SynthesizeSsmlAsync(ssml, options, cancellationToken);
     }
 
     public async Task<TtsResult> SynthesizeAsync(
@@ -132,12 +169,39 @@ public sealed class LocalTtsEngine : ITtsEngine
         }
     }
 
+    public void UnloadModelPackage(string packageId)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return;
+        SherpaOnnxTtsEngine? removed = null;
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _loaded.Remove(packageId.Trim(), out removed);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+        removed?.Dispose();
+    }
+
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        foreach (var engine in _loaded.Values) engine.Dispose();
-        _loaded.Clear();
+        SherpaOnnxTtsEngine[] engines;
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            engines = _loaded.Values.ToArray();
+            _loaded.Clear();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+        foreach (var engine in engines) engine.Dispose();
         _system.Dispose();
         _models.Dispose();
         _gate.Dispose();

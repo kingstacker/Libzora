@@ -59,6 +59,9 @@ def main() -> int:
         for method in args.only:
             command.append(f"-only-testing:NativeFrontendUITests/{args.suite}/{method}")
     else:
+        # Fish Audio is an opt-in live-service check with locally provisioned
+        # Keychain credentials, not a default fixture or network dependency.
+        command.append("-skip-testing:NativeFrontendUITests/NativeFishAudioTests")
         # Media rotation uses a separate fixture bundle and must be selected
         # explicitly after prepare-reader-media-preview.py.
         command.append("-skip-testing:NativeFrontendUITests/ReaderMediaTests")
@@ -73,7 +76,10 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeReviewRegressionTests")
         # Statistics/entry captures require their own covered-book demo bundle.
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
+        command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsReimportTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
+        # Series/glass captures require an isolated public-domain series fixture.
+        command.append("-skip-testing:NativeFrontendUITests/NativeShelfPreviewTests")
         # Home-screen widgets require explicitly installed preview widgets and
         # prepared pages, so do not run this visual suite with app-only fixtures.
         command.append("-skip-testing:NativeFrontendUITests/WidgetHomeScreenTests")
@@ -152,6 +158,32 @@ def main() -> int:
             if colours != [expected]:
                 print(f"error: {capture['file']} TOC must use the reader's selected paper.", flush=True)
                 status = status or 1
+    if args.suite == "NativeFishAudioTests" and args.only and "testOfflineStartupBufferTiming" in args.only:
+        container = subprocess.run(
+            ["xcrun", "simctl", "get_app_container", args.simulator,
+             "com.kingstacker.libzora", "data"], capture_output=True, text=True)
+        metrics = Path(container.stdout.strip()) / "Documents" / "tts-buffer-metrics.log"
+        if container.returncode or not metrics.is_file():
+            print("error: offline TTS timing log is missing", flush=True)
+            status = status or 1
+        else:
+            content = metrics.read_text()
+            (output / "tts-buffer-metrics.log").write_text(content)
+            starts = re.findall(r"^start segment=(\d+) ", content, re.MULTILINE)
+            click = re.search(r"LIBZORA_TTS_CLICK_UNIX_MS:(\d+)", (output / "xcodebuild.log").read_text())
+            first = re.search(r"^start segment=1 .* unix-ms=(\d+)", content, re.MULTILINE)
+            if starts != [str(n) for n in range(1, 11)] or "failure stage=" in content or not click or not first:
+                print(f"error: expected click and 10 played audio segments, got {len(starts)}", flush=True)
+                status = status or 1
+            else:
+                tap_to_audio = int(first.group(1)) - int(click.group(1))
+                if tap_to_audio < 0:
+                    print("error: first audio precedes the recorded tap", flush=True)
+                    status = status or 1
+                else:
+                    with (output / "tts-buffer-metrics.log").open("a") as log:
+                        log.write(f"tap-to-first-audio-ms={tap_to_audio}\n")
+                    print(f"Offline TTS timing: verified 10 playback starts; tap to audio={tap_to_audio} ms", flush=True)
     (screenshots / "manifest.json").write_text(json.dumps(captures, ensure_ascii=False, indent=2))
     print(f"UI results: {output}; exit={status}")
     return status

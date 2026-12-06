@@ -7,6 +7,33 @@ namespace Libzora.Tests.Windows;
 public sealed class KindleDeviceTests
 {
     [Fact]
+    public void WpdObjectEnumeratorUsesWindowsPortableDeviceInterfaceId()
+    {
+        // Windows SDK PortableDeviceApi.idl: IEnumPortableDeviceObjectIDs.
+        Assert.Equal(new Guid("10ECE955-CF41-4728-BFA0-41EEDF1BBF19"), typeof(IEnumPortableDeviceObjectIDs).GUID);
+        var idsParameter = typeof(IEnumPortableDeviceObjectIDs).GetMethod("Next")!.GetParameters()[1];
+        var marshal = Assert.Single(idsParameter.GetCustomAttributes(typeof(System.Runtime.InteropServices.MarshalAsAttribute), false)
+            .OfType<System.Runtime.InteropServices.MarshalAsAttribute>());
+        Assert.Equal(System.Runtime.InteropServices.UnmanagedType.LPArray, marshal.Value);
+        Assert.Equal(0, marshal.SizeParamIndex);
+        var folderType = typeof(WpdNativeSession).GetField("WpdContentTypeFolder",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.Equal(new Guid("27E2E392-A111-48E0-AB0C-E17705A05F85"), folderType.GetValue(null));
+    }
+
+    [Theory]
+    [InlineData(8, -16)]
+    [InlineData(0, 0)]
+    [InlineData(-5, 10)]
+    public void NativeWpdDatesMatchTheShellProjection(int offsetHours, int expectedHours)
+    {
+        var localTimeZone = TimeZoneInfo.CreateCustomTimeZone("fixture", TimeSpan.FromHours(offsetHours), "fixture", "fixture");
+        var deviceDate = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Unspecified);
+        var expected = new DateTimeOffset(DateTime.SpecifyKind(deviceDate.AddHours(expectedHours), DateTimeKind.Utc));
+        Assert.Equal(expected, WpdNativeSession.ConvertWpdAutomationDate(deviceDate.ToOADate(), localTimeZone));
+    }
+
+    [Fact]
     public void ServiceCanProbeAttachmentWithoutOpeningADeviceSession()
     {
         Assert.IsAssignableFrom<IDeviceAttachmentProbe>(new KindleDeviceService());
@@ -26,6 +53,18 @@ public sealed class KindleDeviceTests
         var service = new KindleDeviceService();
         var device = new KindleDevice { RootPath = @"\\?\not-a-real-reader", VolumeSerial = "missing", Transport = KindleTransport.Wpd };
         await Assert.ThrowsAsync<IOException>(() => service.ScanBooksAsync(device));
+    }
+
+    [Fact]
+    public void LargeWpdBooksSkippedByOldScannerAreRetried()
+    {
+        var device = new KindleDevice { Transport = KindleTransport.Wpd };
+        var book = new KindleBook { Format = "azw3", Size = 129L * 1024 * 1024 };
+        Assert.True(KindleDeviceService.NeedsLargeWpdBookRescan(device, book, "", false));
+        Assert.False(KindleDeviceService.NeedsLargeWpdBookRescan(device, book, "hash", false));
+        Assert.False(KindleDeviceService.NeedsLargeWpdBookRescan(device, book, "", true));
+        book.Size = 128L * 1024 * 1024;
+        Assert.False(KindleDeviceService.NeedsLargeWpdBookRescan(device, book, "", false));
     }
 
     [Fact]
@@ -140,8 +179,9 @@ public sealed class KindleDeviceTests
                 device,
                 new TestHelpers.InlineProgress<KindleScanProgress>(updates.Add));
 
-            Assert.Equal(KindleScanStage.Enumerated, updates.First().Stage);
+            Assert.Equal(KindleScanStage.Discovered, updates.First().Stage);
             Assert.Empty(Assert.Single(updates.First().Books).Sha256);
+            Assert.Contains(updates, update => update.Stage == KindleScanStage.Enumerated);
             Assert.Contains(updates, update => update.Stage == KindleScanStage.Enriched);
             Assert.NotEmpty(Assert.Single(books).Sha256);
         }
@@ -895,6 +935,146 @@ public sealed class KindleDeviceTests
         Assert.Equal(expectedRebuild, KindleThumbnailService.RequiresCjkFontCompatibilityRebuild(bytes));
     }
 
+    [Fact]
+    public async Task RootDeviceIndexReusesMetadataAcrossMachinesAndSkipsSdrFolders()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "LibzoraTests", Guid.NewGuid().ToString("N"));
+        var deviceRoot = Path.Combine(root, "device");
+        var documents = Path.Combine(deviceRoot, "documents");
+        var sdr = Path.Combine(documents, "book.sdr");
+        Directory.CreateDirectory(sdr);
+        await File.WriteAllTextAsync(Path.Combine(sdr, "decoy.epub"), "not a book");
+        var source = Libzora.TestFixtures.PdfFixture.Write(documents);
+        try
+        {
+            var device = new KindleDevice { RootPath = deviceRoot, VolumeSerial = "WIN-INDEX", IsReady = true };
+            var pathsA = new AppPaths(Path.Combine(root, "appA"));
+            var metaA = new CountingMetadataService();
+            var serviceA = new KindleDeviceService(pathsA, metaA);
+            var first = Assert.Single(await serviceA.ScanBooksAsync(device));
+            Assert.Equal(1, metaA.ReadCount);
+            Assert.True(File.Exists(Path.Combine(deviceRoot, "libzora-index.json")));
+
+            var pathsB = new AppPaths(Path.Combine(root, "appB"));
+            var metaB = new CountingMetadataService();
+            var serviceB = new KindleDeviceService(pathsB, metaB);
+            var second = Assert.Single(await serviceB.ScanBooksAsync(device));
+            Assert.Equal(0, metaB.ReadCount);
+            Assert.Equal(first.Title, second.Title);
+            Assert.Equal(first.Sha256, second.Sha256);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task SendBookPrepopulatesScanCacheOnMassStorage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "LibzoraTests", Guid.NewGuid().ToString("N"));
+        var deviceRoot = Path.Combine(root, "device");
+        Directory.CreateDirectory(Path.Combine(deviceRoot, "documents"));
+        var source = Path.Combine(root, "sample.azw3");
+        var bytes = "send cache test"u8.ToArray();
+        await File.WriteAllBytesAsync(source, bytes);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "app"));
+            var metadata = new CountingMetadataService();
+            var service = new KindleDeviceService(paths, metadata);
+            var device = new KindleDevice { RootPath = deviceRoot, VolumeSerial = "WIN-SEND-CACHE", IsReady = true };
+
+            await service.SendBookAsync(device, new BookFile { Format = "azw3", Sha256 = hash }, source);
+            var readsAfterSend = metadata.ReadCount;
+
+            var book = Assert.Single(await service.ScanBooksAsync(device));
+            Assert.Equal("缓存测试书", book.Title);
+            Assert.Equal(readsAfterSend, metadata.ReadCount);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task DeletedLocalCoverRehydratesThumbnailWithoutRereadingMetadataOnWindows()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "LibzoraTests", Guid.NewGuid().ToString("N"));
+        var deviceRoot = Path.Combine(root, "device");
+        var documents = Path.Combine(deviceRoot, "documents");
+        var thumbnails = Path.Combine(deviceRoot, "system", "thumbnails");
+        Directory.CreateDirectory(documents);
+        Directory.CreateDirectory(thumbnails);
+
+        var azw3 = new byte[256];
+        "BOOKMOBI"u8.CopyTo(azw3.AsSpan(60));
+        "EXTH"u8.CopyTo(azw3.AsSpan(128));
+        var asinBytes = "B0WINTHMB1"u8.ToArray();
+        WriteBigEndian(azw3, 132, 12 + 8 + asinBytes.Length);
+        WriteBigEndian(azw3, 136, 1);
+        WriteBigEndian(azw3, 140, 113);
+        WriteBigEndian(azw3, 144, 8 + asinBytes.Length);
+        asinBytes.CopyTo(azw3.AsSpan(148));
+        await File.WriteAllBytesAsync(Path.Combine(documents, "thumb.azw3"), azw3);
+        var thumbBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        await File.WriteAllBytesAsync(Path.Combine(thumbnails, "thumbnail_B0WINTHMB1_EBOK_portrait.jpg"), thumbBytes);
+
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "app"));
+            var metadata = new CountingMetadataService();
+            var service = new KindleDeviceService(paths, metadata);
+            var device = new KindleDevice { RootPath = deviceRoot, VolumeSerial = "WIN-THUMB-RECOVER", IsReady = true };
+
+            var first = Assert.Single(await service.ScanBooksAsync(device));
+            Assert.Equal(1, metadata.ReadCount);
+            Assert.NotNull(first.CoverPath);
+
+            File.Delete(first.CoverPath);
+
+            var second = Assert.Single(await service.ScanBooksAsync(device));
+            Assert.Equal(1, metadata.ReadCount);
+            Assert.NotNull(second.CoverPath);
+            Assert.Equal(thumbBytes, await File.ReadAllBytesAsync(second.CoverPath));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task EmbeddedCoverPdfRecoversCoverAcrossMachinesOnWindows()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "LibzoraTests", Guid.NewGuid().ToString("N"));
+        var deviceRoot = Path.Combine(root, "device");
+        var documents = Path.Combine(deviceRoot, "documents");
+        Directory.CreateDirectory(documents);
+        Libzora.TestFixtures.PdfFixture.Write(documents);
+        try
+        {
+            var device = new KindleDevice { RootPath = deviceRoot, VolumeSerial = "WIN-PDF-RECOVER", IsReady = true };
+            var serviceA = new KindleDeviceService(new AppPaths(Path.Combine(root, "appA")), new BookMetadataService());
+            var first = Assert.Single(await serviceA.ScanBooksAsync(device));
+            Assert.NotNull(first.CoverPath);
+            var expectedCover = await File.ReadAllBytesAsync(first.CoverPath);
+
+            var serviceB = new KindleDeviceService(new AppPaths(Path.Combine(root, "appB")), new BookMetadataService());
+            var second = Assert.Single(await serviceB.ScanBooksAsync(device));
+            Assert.Equal(first.Title, second.Title);
+            Assert.Equal(first.Sha256, second.Sha256);
+            Assert.NotNull(second.CoverPath);
+            Assert.Equal(expectedCover, await File.ReadAllBytesAsync(second.CoverPath));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
     private static async Task<string> ComputeHashAsync(string path)
     {
         await using var stream = File.OpenRead(path);
@@ -941,11 +1121,12 @@ public sealed class KindleDeviceTests
 
     private sealed class CountingMetadataService : IMetadataService
     {
-        public int ReadCount { get; private set; }
+        private int _readCount;
+        public int ReadCount => _readCount;
 
         public Task<BookMetadata> ReadMetadataAsync(string path, CancellationToken cancellationToken = default)
         {
-            ReadCount++;
+            Interlocked.Increment(ref _readCount);
             return Task.FromResult(new BookMetadata { Title = "缓存测试书", Authors = "测试作者" });
         }
     }

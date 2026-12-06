@@ -49,6 +49,20 @@ public sealed class KindleBookCardViewModel : ObservableObject, IDisposable
 
     public void UpdateBook(KindleBook book)
     {
+        if (string.Equals(Book.RelativePath, book.RelativePath, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Book.Title, book.Title, StringComparison.Ordinal)
+            && string.Equals(Book.Authors, book.Authors, StringComparison.Ordinal)
+            && string.Equals(Book.Format, book.Format, StringComparison.OrdinalIgnoreCase)
+            && Book.Size == book.Size
+            && string.Equals(Book.Sha256, book.Sha256, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Book.CoverPath, book.CoverPath, StringComparison.OrdinalIgnoreCase)
+            && Book.ModifiedAt == book.ModifiedAt
+            && Book.IsManagedByLibzora == book.IsManagedByLibzora)
+        {
+            Book = book;
+            return;
+        }
+
         var coverChanged = !string.Equals(Book.CoverPath, book.CoverPath, StringComparison.OrdinalIgnoreCase);
         Book = book;
         if (coverChanged)
@@ -59,7 +73,7 @@ public sealed class KindleBookCardViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(Book));
-        OnPropertyChanged(nameof(CoverImage));
+        if (coverChanged) OnPropertyChanged(nameof(CoverImage));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Authors));
         OnPropertyChanged(nameof(FormatLabel));
@@ -156,6 +170,7 @@ public sealed class KindleBookCardViewModel : ObservableObject, IDisposable
     public string? SeriesKey => _seriesKey;
     public string? SeriesTitle => _seriesTitle;
     public bool IsSeriesStack => _seriesMembers.Count > 1;
+    public bool IsSingleBook => !IsSeriesStack;
     public int SeriesCount => _seriesMembers.Count;
     public string SeriesCountLabel => UiText.Get("{0} 册", _seriesMembers.Count);
     public string SeriesBadgeTip => UiText.Get("展开系列：{0}", _seriesTitle ?? Title);
@@ -201,6 +216,7 @@ public sealed class KindleBookCardViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SeriesKey));
         OnPropertyChanged(nameof(SeriesTitle));
         OnPropertyChanged(nameof(IsSeriesStack));
+        OnPropertyChanged(nameof(IsSingleBook));
         OnPropertyChanged(nameof(SeriesCount));
         OnPropertyChanged(nameof(SeriesCountLabel));
         OnPropertyChanged(nameof(SeriesBadgeTip));

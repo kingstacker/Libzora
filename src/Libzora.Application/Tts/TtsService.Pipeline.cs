@@ -52,6 +52,9 @@ public sealed partial class TtsService : IDisposable
         TtsSettings settings,
         CancellationToken cancellationToken)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _queue!.PrefetchToken);
+        cancellationToken = linked.Token;
         try
         {
             var nextDocument = await _prefetchDocumentAccessor!(cancellationToken)
@@ -66,18 +69,21 @@ public sealed partial class TtsService : IDisposable
                 return;
             }
 
-            var nextSegments = TtsTextSegmenter.SplitPlainTextSentences(
-                nextDocument.Text,
-                settings.MaxCharactersPerRequest);
-            var options = BuildOptions(settings);
+            var nextSegments = BuildSegments(
+                nextDocument,
+                settings,
+                preserveLongSentences: LiveSpeechPlayer is not null,
+                startOffset: nextDocument.StartOffset);
+            cancellationToken.ThrowIfCancellationRequested();
+            var prefetchLimit = AudioBufferDepth(settings.PrefetchCount);
             _queue?.Prefetch(
                 nextSegments
-                    .Take(settings.PrefetchCount)
+                    .Take(prefetchLimit)
                     .Select(segment => new TtsQueueItem(
                         nextDocument.BookKey ?? nextDocument.Key,
                         nextDocument.ChapterKey ?? nextDocument.Key,
                         segment,
-                        options)),
+                        BuildOptions(settings, ResolveSegmentLanguage(nextDocument, segment, settings)))),
                 cancellationToken);
         }
         catch (OperationCanceledException)

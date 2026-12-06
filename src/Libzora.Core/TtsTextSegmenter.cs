@@ -155,7 +155,7 @@ public static class TtsTextSegmenter
             var limit = Math.Min(text.Length, start + maxCharacters);
             var end = FindLastBoundary(text, start, limit, IsParagraphBoundary);
             end = end < 0
-                ? FindLastBoundary(text, start, limit, IsSentenceBoundary)
+                ? FindLastBoundary(text, start, limit, (t, i) => IsSentenceBoundary(t, i))
                 : end;
             end = end < 0
                 ? FindLastBoundary(text, start, limit, IsSecondaryBoundary)
@@ -215,7 +215,8 @@ public static class TtsTextSegmenter
     public static IReadOnlyList<TtsTextSegment> SplitPlainTextSentences(
         string? text,
         int maxCharacters = DefaultMaximumCharacters,
-        bool preserveLongSentences = false)
+        bool preserveLongSentences = false,
+        IReadOnlyList<int>? paragraphEndOffsets = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
 
@@ -224,6 +225,7 @@ public static class TtsTextSegmenter
             120,
             RecommendedMaximumCharacters * 2 + 200);
 
+        var explicitEnds = BuildParagraphEndSet(paragraphEndOffsets, text.Length);
         var segments = new List<TtsTextSegment>();
         var cursor = 0;
         while (cursor < text.Length)
@@ -232,7 +234,7 @@ public static class TtsTextSegmenter
             if (cursor >= text.Length) break;
 
             var start = cursor;
-            var naturalEnd = FindNextSentenceEnd(text, start);
+            var naturalEnd = FindNextSentenceEnd(text, start, explicitEnds);
             var hardLimit = Math.Min(text.Length, start + maxCharacters);
             var end = preserveLongSentences ? (naturalEnd > 0 ? naturalEnd : text.Length) : naturalEnd switch
             {
@@ -265,6 +267,119 @@ public static class TtsTextSegmenter
     }
 
     /// <summary>
+    /// Deterministic smart chunking based on language (300-600 chars for CJK,
+    /// 500-1000 chars for Latin/other scripts) capped by <paramref name="providerMaxCharacters"/>,
+    /// splitting cleanly at sentence and paragraph boundaries.
+    /// </summary>
+    public static IReadOnlyList<TtsTextSegment> SplitSmartChunks(
+        string? text,
+        string? language,
+        int providerMaxCharacters = 1000,
+        IReadOnlyList<int>? paragraphEndOffsets = null)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        providerMaxCharacters = Math.Max(120, providerMaxCharacters);
+        var target = TtsLanguageDetector.IsCjkLanguage(language)
+            ? Math.Min(450, Math.Min(600, providerMaxCharacters))
+            : Math.Min(750, Math.Min(1000, providerMaxCharacters));
+        target = Math.Max(120, target);
+
+        var sentences = SplitPlainTextSentences(
+            text,
+            Math.Min(DefaultMaximumCharacters, providerMaxCharacters),
+            preserveLongSentences: false,
+            paragraphEndOffsets: paragraphEndOffsets);
+        return MergeAdjacentSegments(
+            text,
+            sentences,
+            target,
+            breakAtParagraphBoundaries: true,
+            paragraphEndOffsets: paragraphEndOffsets);
+    }
+
+    /// <summary>
+    /// Groups adjacent sentence segments up to <paramref name="targetCharacters"/>;
+    /// the window at or after <paramref name="unmergedOffset"/> stays sentence-sized
+    /// so early look-ahead is not delayed by a much larger request.
+    /// Offsets still refer to the original <paramref name="text"/>.
+    /// </summary>
+    public static IReadOnlyList<TtsTextSegment> MergeAdjacentSegments(
+        string? text,
+        IReadOnlyList<TtsTextSegment> segments,
+        int targetCharacters,
+        int unmergedOffset = -1,
+        int unmergedSentenceCount = 1,
+        int firstMergedTargetCharacters = 0,
+        bool breakAtParagraphBoundaries = false,
+        IReadOnlyList<int>? paragraphEndOffsets = null)
+    {
+        ArgumentNullException.ThrowIfNull(segments);
+        if (string.IsNullOrEmpty(text) || segments.Count <= 1)
+            return segments;
+
+        var explicitEnds = breakAtParagraphBoundaries
+            ? BuildParagraphEndSet(paragraphEndOffsets, text.Length)
+            : null;
+
+        var unmergedStart = -1;
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (unmergedOffset < 0 || unmergedOffset >= segments[i].End) continue;
+            unmergedStart = i;
+            break;
+        }
+        var unmergedEnd = unmergedStart < 0 ? -1 : unmergedStart
+            + Math.Clamp(unmergedSentenceCount, 1, segments.Count - unmergedStart);
+        bool IsUnmerged(int i) => i >= unmergedStart && i < unmergedEnd;
+
+        targetCharacters = Math.Max(1, targetCharacters);
+        var merged = new List<TtsTextSegment>(segments.Count);
+        var index = 0;
+        while (index < segments.Count)
+        {
+            var first = segments[index];
+            if (IsUnmerged(index))
+            {
+                merged.Add(first);
+                index++;
+                continue;
+            }
+
+            var limit = index == unmergedEnd && firstMergedTargetCharacters > 0
+                ? Math.Min(targetCharacters, firstMergedTargetCharacters)
+                : targetCharacters;
+            var end = first.End;
+            var next = index + 1;
+            while (next < segments.Count
+                && !IsUnmerged(next)
+                && segments[next].Start >= first.Start
+                && segments[next].End - first.Start <= limit
+                && (!breakAtParagraphBoundaries
+                    || !HasParagraphBoundaryBetween(text, end, segments[next].Start, explicitEnds)))
+            {
+                end = segments[next].End;
+                next++;
+            }
+
+            if (next == index + 1 || end <= first.Start || end > text.Length)
+            {
+                merged.Add(first);
+            }
+            else
+            {
+                var start = first.Start;
+                merged.Add(new TtsTextSegment(
+                    start,
+                    end - start,
+                    text.Substring(start, end - start)));
+            }
+            index = next;
+        }
+
+        return merged;
+    }
+
+    /// <summary>
     /// Keeps the historical page-aware entry point for callers that already
     /// provide layout offsets, but never treats a visual page boundary as a
     /// speech boundary. A sentence that crosses pages must stay in one audio
@@ -282,10 +397,16 @@ public static class TtsTextSegmenter
         return SplitSentences(source, maxCharacters);
     }
 
-    private static int FindNextSentenceEnd(string text, int start)
+    private static int FindNextSentenceEnd(
+        string text,
+        int start,
+        HashSet<int>? explicitParagraphEnds = null)
     {
         for (var index = start; index < text.Length; index++)
         {
+            if (index > start && explicitParagraphEnds is not null && explicitParagraphEnds.Contains(index))
+                return index;
+
             if (IsParagraphBoundary(text, index))
             {
                 var end = index + 1;
@@ -293,15 +414,16 @@ public static class TtsTextSegmenter
                 return end;
             }
 
-            if (!IsSentenceBoundary(text, index)) continue;
+            if (!IsSentenceBoundary(text, index, explicitParagraphEnds)) continue;
 
             var sentenceEnd = index + 1;
             // Keep repeated ellipses and closing quotation/bracket marks in
             // the same spoken unit. Otherwise the highlight would stop just
             // before the closing quote while the audio continues through it.
             while (sentenceEnd < text.Length
-                   && (IsSentenceBoundary(text, sentenceEnd)
-                       || IsClosingPunctuation(text[sentenceEnd])))
+                   && (IsSentenceBoundary(text, sentenceEnd, explicitParagraphEnds)
+                       || IsClosingPunctuation(text[sentenceEnd])
+                       || TtsPunctuationMapper.IsBiDiControl(text[sentenceEnd])))
             {
                 sentenceEnd++;
             }
@@ -365,16 +487,42 @@ public static class TtsTextSegmenter
     private static bool IsParagraphBoundary(string text, int index)
         => text[index] is '\r' or '\n';
 
-    private static bool IsSentenceBoundary(string text, int index)
+    private static bool IsSentenceBoundary(
+        string text,
+        int index,
+        HashSet<int>? explicitParagraphEnds = null)
     {
         var value = text[index];
-        if (value is '。' or '！' or '!' or '？' or '?' or '…') return true;
+        if (TtsPunctuationMapper.IsBiDiControl(value)
+            || TtsPunctuationMapper.IsOpeningOnlyMark(value)
+            || TtsPunctuationMapper.IsDashOrHyphenOrApostrophe(value))
+        {
+            return false;
+        }
+
+        if (value is '。' or '｡' or '！' or '!' or '？' or '?' or '…' or '⋯'
+            or '؟' or '۔' or '।' or '॥')
+        {
+            return true;
+        }
         if (value != '.') return false;
 
-        var previous = index > 0 ? text[index - 1] : '\0';
-        var next = index + 1 < text.Length ? text[index + 1] : '\0';
+        // Multi-dot ellipsis such as "..." is a sentence/clause boundary.
+        if ((index + 1 < text.Length && text[index + 1] == '.')
+            || (index > 0 && text[index - 1] == '.'))
+        {
+            return true;
+        }
+
+        var previous = PreviousNonBiDiChar(text, index);
+        var next = NextNonBiDiChar(text, index);
         if (char.IsDigit(previous) && char.IsDigit(next)) return false;
+        if (char.IsDigit(next) && (previous == '\0' || char.IsWhiteSpace(previous) || TtsPunctuationMapper.IsOpeningQuoteOrBracket(previous)))
+            return false;
+        if (explicitParagraphEnds is not null && explicitParagraphEnds.Contains(index + 1))
+            return true;
         if (char.IsLetter(previous) && char.IsLetter(next)) return false;
+        if (TtsPauseCalculator.IsAbbreviationDot(text, index)) return false;
         return true;
     }
 
@@ -385,14 +533,67 @@ public static class TtsTextSegmenter
         => IsTertiaryPunctuation(text[index]);
 
     private static bool IsSecondaryPunctuation(char value)
-        => value is '；' or ';' or '：' or ':';
+        => value is '；' or ';' or '：' or ':' or '؛';
 
     private static bool IsTertiaryPunctuation(char value)
-        => value is '，' or ',' or '、';
+        => value is '，' or ',' or '、' or '､' or '،';
 
     private static bool IsClosingPunctuation(char value)
         => value is '”' or '’' or '」' or '』' or '》' or '）' or ')' or
-            ']' or '}' or '〉' or '〕' or '】' or '"' or '\'';
+            ']' or '}' or '〉' or '〕' or '】' or '"' or '\'' or '»' or '›' or
+            '＂' or '＇' or '］' or '｝';
+
+    private static HashSet<int>? BuildParagraphEndSet(IReadOnlyList<int>? offsets, int textLength)
+    {
+        if (offsets is null || offsets.Count == 0) return null;
+        HashSet<int>? set = null;
+        foreach (var offset in offsets)
+        {
+            if (offset > 0 && offset <= textLength)
+                (set ??= []).Add(offset);
+        }
+        return set;
+    }
+
+    private static bool HasParagraphBoundaryBetween(
+        string text,
+        int previousEnd,
+        int nextStart,
+        HashSet<int>? explicitEnds)
+    {
+        var from = Math.Clamp(previousEnd, 0, text.Length);
+        var to = Math.Clamp(nextStart, from, text.Length);
+        for (var i = from; i < to; i++)
+        {
+            if (text[i] is '\r' or '\n') return true;
+        }
+        if (explicitEnds is not null)
+        {
+            for (var i = from; i <= to; i++)
+            {
+                if (explicitEnds.Contains(i)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static char PreviousNonBiDiChar(string text, int index)
+    {
+        for (var i = index - 1; i >= 0; i--)
+        {
+            if (!TtsPunctuationMapper.IsBiDiControl(text[i])) return text[i];
+        }
+        return '\0';
+    }
+
+    private static char NextNonBiDiChar(string text, int index)
+    {
+        for (var i = index + 1; i < text.Length; i++)
+        {
+            if (!TtsPunctuationMapper.IsBiDiControl(text[i])) return text[i];
+        }
+        return '\0';
+    }
 
     private static bool IsAsciiWord(char value)
         => value is >= 'A' and <= 'Z'

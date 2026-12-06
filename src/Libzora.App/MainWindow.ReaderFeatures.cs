@@ -23,6 +23,7 @@ public partial class MainWindow
     private const int MaxReaderAnnotations = 5_000;
     private const int MaxReaderBookmarks = 5_000;
     private int _readerWholeSearchSequence;
+    private int _readerSearchJumpSequence;
     private CancellationTokenSource? _readerWholeSearchCancellation;
     private readonly SemaphoreSlim _readerWholeSearchGate = new(1, 1);
     private int _readerPdfSearchSequence;
@@ -109,6 +110,26 @@ public partial class MainWindow
                 ReaderAssistantToggleButton_Click(this, new RoutedEventArgs());
                 return;
             }
+            if (control && shift && !alt && e.Key == Key.L)
+            {
+                e.Handled = true;
+                ToggleReaderTtsByShortcut();
+                return;
+            }
+            if (control && shift && !alt && e.Key == Key.OemOpenBrackets
+                && IsReaderTtsActiveState(_readerTts.State))
+            {
+                e.Handled = true;
+                _ = _readerTts.SkipSegmentAsync(-1);
+                return;
+            }
+            if (control && shift && !alt && e.Key == Key.OemCloseBrackets
+                && IsReaderTtsActiveState(_readerTts.State))
+            {
+                e.Handled = true;
+                _ = _readerTts.SkipSegmentAsync(1);
+                return;
+            }
             if (control && !shift && !alt
                 && (e.Key == Key.B || (OperatingSystem.IsMacOS() && e.Key == Key.D)))
             {
@@ -154,9 +175,7 @@ public partial class MainWindow
             && e.Key is Key.Home or Key.End)
         {
             e.Handled = true;
-            ClearActiveReaderSyncedMarker();
-            nativeReader.SeekToBoundary(e.Key == Key.End);
-            _ = ObserveReaderTaskAsync(UpdateReaderScrollStateAsync(nativeReader));
+            _ = ObserveReaderTaskAsync(SeekNativeReaderBoundaryAsync(nativeReader, e.Key == Key.End));
             return;
         }
 
@@ -456,6 +475,7 @@ public partial class MainWindow
             SyncReaderPdfTocSelection();
             UpdateReaderToolbar();
             await UpdateReaderBookmarkIndicatorAsync();
+            await RefreshReaderSeriesContextAsync(card, token);
             await SaveReaderProgressAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -497,11 +517,22 @@ public partial class MainWindow
         return false;
     }
 
-    private Task NavigatePdfPageAsync(
+    private async Task NavigatePdfPageAsync(
         int page,
         CancellationToken cancellationToken,
-        bool saveProgress = true) =>
-        IgnorePdfPageNavigationResultAsync(page, cancellationToken, saveProgress);
+        bool saveProgress = true)
+    {
+        var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        try
+        {
+            await IgnorePdfPageNavigationResultAsync(page, cancellationToken, saveProgress);
+        }
+        finally
+        {
+            if (resumeTtsAfterNavigation)
+                ScheduleReaderTtsResumeAfterUserNavigation();
+        }
+    }
 
     private async Task IgnorePdfPageNavigationResultAsync(
         int page,

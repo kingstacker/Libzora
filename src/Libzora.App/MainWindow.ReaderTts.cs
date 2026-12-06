@@ -44,11 +44,18 @@ public partial class MainWindow
         string Key,
         string BookKey,
         string ChapterKey,
-        bool ParagraphIndent);
+        bool ParagraphIndent,
+        string? Language,
+        bool HasNextChapter);
 
     private TtsSettings _readerTtsSettings = new();
     private bool _readerTtsVoicesLoading;
     private int _readerTtsVoicesRequest;
+    private bool _readerTtsApplyingControls;
+    private bool _readerTtsFishSettingsDirty;
+    private long _readerTtsFishSettingsVersion;
+    private DispatcherTimer? _readerTtsOptionsTimer;
+    private readonly SemaphoreSlim _readerTtsSettingsSaveGate = new(1, 1);
     private IReadOnlyList<TtsVoiceInfo> _readerTtsLastVoices = [];
     private bool _readerTtsAutoNavigation;
     private bool _readerTtsFloatingRequested;
@@ -59,14 +66,33 @@ public partial class MainWindow
     // again must not count as a fresh entry and immediately reopen the wheel.
     private bool _readerTtsFloatingEdgeActivationArmed = true;
     private bool _readerTtsResumeAfterNavigation;
+    // User-driven chapter/page navigation stops the active session. After the
+    // page settles, reading restarts from the new visible position.
+    private const int ReaderTtsResumeAfterUserNavigationDelayMs = 1200;
+    private bool _readerTtsResumePendingAfterUserNavigation;
+    private DispatcherTimer? _readerTtsResumeAfterUserNavigationTimer;
     private long _readerTtsNavigationRequestVersion;
     private bool _readerTtsEnvironmentChecked;
     private bool _readerTtsPreviewInProgress;
     private long _readerTtsHighlightVersion;
-    private string? _readerTtsNotice;
+    private int? _readerPdfTtsStatusPage;
+    private string? _readerPdfTtsStatusText;
+    private long _readerPdfTtsDocumentVersion;
+    private string? _readerTtsNoticeValue;
+    private Func<string?>? _readerTtsNoticeLocalizationFactory;
+    private string? _readerTtsNotice
+    {
+        get => _readerTtsNoticeLocalizationFactory?.Invoke() ?? _readerTtsNoticeValue;
+        set
+        {
+            _readerTtsNoticeValue = value;
+            _readerTtsNoticeLocalizationFactory = null;
+        }
+    }
     private Task? _readerTtsEnvironmentTask;
     private CancellationTokenSource? _readerSelectionTtsCancellation;
     private TtsModelStore? _readerTtsModelStore;
+    private string? _readerTtsModelStoreProxy;
     private bool _readerTtsModelDownloadInProgress;
     private bool _readerTtsModelsRefreshing;
     private CancellationTokenSource? _readerTtsModelDownloadCancellation;
@@ -83,6 +109,49 @@ public partial class MainWindow
             or TtsPlaybackState.Playing
             or TtsPlaybackState.Paused
             or TtsPlaybackState.AdvancingChapter;
+
+    private static bool IsReaderTtsRunningState(TtsPlaybackState state)
+        => state is TtsPlaybackState.Generating
+            or TtsPlaybackState.Playing
+            or TtsPlaybackState.AdvancingChapter;
+
+    private void SetReaderTtsNotice(string? source, params object?[] args)
+    {
+        if (source is null)
+        {
+            _readerTtsNotice = null;
+            return;
+        }
+
+        _readerTtsNoticeLocalizationFactory = () => T(source, args);
+        _readerTtsNoticeValue = _readerTtsNoticeLocalizationFactory();
+    }
+
+    private void SetReaderTtsNoticeFromSource(string? source)
+    {
+        if (source is null)
+        {
+            _readerTtsNotice = null;
+            return;
+        }
+
+        _readerTtsNoticeLocalizationFactory = () => UiText.Localize(source);
+        _readerTtsNoticeValue = _readerTtsNoticeLocalizationFactory();
+    }
+
+    private void RefreshReaderPdfTtsStatusText()
+    {
+        if (!_readerIsPdf
+            || !ReaderRoot.IsVisible
+            || _readerPdfTtsStatusPage is not { } page
+            || !string.Equals(ReaderStatusText.Text, _readerPdfTtsStatusText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _readerPdfTtsStatusText = T("PDF 第 {0} 页 · 正在朗读", page);
+        ReaderStatusText.Text = _readerPdfTtsStatusText;
+    }
 
     /// <summary>
     /// DEBUG TTS tracer: appends one line per event to tts-debug.log so a
@@ -152,8 +221,87 @@ public partial class MainWindow
         _readerSelectionTtsCancellation?.Dispose();
         _readerSelectionTtsCancellation = null;
         _readerTtsResumeAfterNavigation = false;
+        _readerTtsResumePendingAfterUserNavigation = false;
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
         Interlocked.Increment(ref _readerTtsNavigationRequestVersion);
         _readerTtsFloatingRequested = false;
+    }
+
+    /// <summary>
+    /// Remembers that the user was listening before a manual chapter or page
+    /// navigation, so reading can restart from the new position afterwards.
+    /// </summary>
+    private bool CaptureReaderTtsForUserNavigation()
+    {
+        if (_readerTtsAutoNavigation || _readerTts.IsSelectionPlayback) return false;
+        var shouldResume = _readerTtsResumePendingAfterUserNavigation
+            || _readerTtsResumeAfterNavigation
+            || IsReaderTtsRunningState(_readerTts.State);
+        if (!shouldResume) return false;
+        _readerTtsResumePendingAfterUserNavigation = true;
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
+        LogTtsDebug("userNavigation.capture", $"state={_readerTts.State} floating={_readerTtsFloatingRequested}");
+        return true;
+    }
+
+    private void ScheduleReaderTtsResumeAfterUserNavigation()
+    {
+        if (!_readerTtsResumePendingAfterUserNavigation || _readerTtsAutoNavigation)
+            return;
+        var timer = _readerTtsResumeAfterUserNavigationTimer;
+        if (timer is null)
+        {
+            timer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(
+                    ReaderTtsResumeAfterUserNavigationDelayMs)
+            };
+            timer.Tick += ReaderTtsResumeAfterUserNavigationTimer_Tick;
+            _readerTtsResumeAfterUserNavigationTimer = timer;
+        }
+        timer.Stop();
+        timer.Start();
+        LogTtsDebug("userNavigation.schedule", $"pending={_readerTtsResumePendingAfterUserNavigation}");
+    }
+
+    private async void ReaderTtsResumeAfterUserNavigationTimer_Tick(
+        object? sender,
+        EventArgs e)
+    {
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
+        if (!_readerTtsResumePendingAfterUserNavigation) return;
+        LogTtsDebug("userNavigation.tick",
+            $"visible={ReaderRoot.IsVisible} state={_readerTts.State} auto={_readerTtsAutoNavigation}");
+        if (_lifetimeCancellation.IsCancellationRequested || !ReaderRoot.IsVisible)
+        {
+            _readerTtsResumePendingAfterUserNavigation = false;
+            return;
+        }
+        // An automatic chapter advance owns the page for a moment; try again
+        // instead of discarding the user's reading request.
+        if (_readerTtsAutoNavigation)
+        {
+            _readerTtsResumeAfterUserNavigationTimer?.Start();
+            return;
+        }
+        // A later manual start or auto-advance owns playback now.
+        if (IsReaderTtsActiveState(_readerTts.State))
+        {
+            _readerTtsResumePendingAfterUserNavigation = false;
+            return;
+        }
+        _readerTtsResumePendingAfterUserNavigation = false;
+        try
+        {
+            await StartReaderTtsWithSavedSettingsAsync(
+                "切换位置后启动听书失败：{0}",
+                isNavigationResume: true);
+        }
+        catch (Exception exception)
+        {
+            // This timer owns no caller; never surface an async-void failure.
+            LogTtsDebug("resumeAfterNavigation.exception", exception.ToString());
+        }
     }
 
     private ReaderTtsDocument? GetCurrentReaderTtsDocument()
@@ -200,7 +348,28 @@ public partial class MainWindow
             speech.MapToSource,
             _readerBookFile?.Id.ToString("N"),
             $"{_readerChapterIndex}:{host.Source?.AbsoluteUri}",
-            speech.PageBreakOffsets);
+            speech.PageBreakOffsets,
+            (offset, token) => NavigateReaderToSpeechOffsetAsync(host, offset, token),
+            Language: _readerDocument.Language ?? speech.Language,
+            ParagraphEndOffsets: speech.ParagraphEndOffsets,
+            HasNextChapter: ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) >= 0);
+    }
+
+    private Task NavigateReaderToSpeechOffsetAsync(
+        IReaderSpeechHost host,
+        int offset,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled(cancellationToken);
+
+        return RunOnReaderUiAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReaderRoot.IsVisible || !ReferenceEquals(CurrentReaderHost, host))
+                return;
+            host.NavigateToSpeechOffset(offset);
+        });
     }
 
     private ReaderTtsDocument? GetCurrentPdfReaderTtsDocument()
@@ -213,39 +382,83 @@ public partial class MainWindow
             return null;
 
         var key = string.Join(":", _readerBookFile.Id.ToString("N"), "pdf", page.PageNumber);
+        var documentVersion = Interlocked.Increment(ref _readerPdfTtsDocumentVersion);
         return new ReaderTtsDocument(
             key,
             page.Text,
             0,
-            (start, length) => ApplyPdfReaderTtsHighlightAsync(page.PageNumber, start, length),
-            ClearPdfReaderTtsHighlight,
+            (start, length) => ApplyPdfReaderTtsHighlightAsync(
+                page.PageNumber,
+                start,
+                length,
+                documentVersion),
+            () => ClearPdfReaderTtsHighlight(documentVersion),
             (start, length) => (start, length),
             _readerBookFile.Id.ToString("N"),
-            $"pdf:{page.PageNumber}");
+            $"pdf:{page.PageNumber}",
+            HasNextChapter: page.PageNumber < _readerPdfPages.Count);
     }
 
-    private Task ApplyPdfReaderTtsHighlightAsync(int page, int start, int length)
+    private Task ApplyPdfReaderTtsHighlightAsync(
+        int page,
+        int start,
+        int length,
+        long documentVersion)
     {
+        var version = Interlocked.Increment(ref _readerTtsHighlightVersion);
         return RunOnReaderUiAsync(() =>
         {
-            if (_readerIsPdf && page == _readerPdfPage)
+            if (documentVersion != Volatile.Read(ref _readerPdfTtsDocumentVersion)
+                || version != Volatile.Read(ref _readerTtsHighlightVersion)
+                || !_readerIsPdf
+                || !ReaderRoot.IsVisible
+                || page != _readerPdfPage)
             {
-                (CurrentReaderHost as IPdfTextHost)?.SetSpeechHighlight(start, length);
-                ReaderStatusText.Text = T("PDF 第 {0} 页 · 正在朗读", page);
+                return;
             }
+
+            (CurrentReaderHost as IPdfTextHost)?.SetSpeechHighlight(start, length);
+            _readerPdfTtsStatusPage = page;
+            _readerPdfTtsStatusText = T("PDF 第 {0} 页 · 正在朗读", page);
+            ReaderStatusText.Text = _readerPdfTtsStatusText;
         });
     }
 
-    private void ClearPdfReaderTtsHighlight()
+    private void ClearPdfReaderTtsHighlight(long documentVersion)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
+        var nextDocumentVersion = documentVersion + 1;
+        if (Interlocked.CompareExchange(
+                ref _readerPdfTtsDocumentVersion,
+                nextDocumentVersion,
+                documentVersion) != documentVersion)
         {
-            Dispatcher.UIThread.Post(ClearPdfReaderTtsHighlight);
             return;
         }
-        if (!_readerIsPdf || !ReaderRoot.IsVisible) return;
-        (CurrentReaderHost as IPdfTextHost)?.ClearSpeechHighlight();
-        ResetReaderStatusText();
+
+        var highlightVersion = Interlocked.Increment(ref _readerTtsHighlightVersion);
+        void ClearOnUiThread()
+        {
+            if (nextDocumentVersion != Volatile.Read(ref _readerPdfTtsDocumentVersion)
+                || highlightVersion != Volatile.Read(ref _readerTtsHighlightVersion)
+                || !_readerIsPdf
+                || !ReaderRoot.IsVisible)
+            {
+                return;
+            }
+
+            (CurrentReaderHost as IPdfTextHost)?.ClearSpeechHighlight();
+            var statusIsCurrent = _readerPdfTtsStatusText is not null
+                && string.Equals(ReaderStatusText.Text, _readerPdfTtsStatusText, StringComparison.Ordinal);
+            _readerPdfTtsStatusPage = null;
+            _readerPdfTtsStatusText = null;
+            if (statusIsCurrent)
+                ResetReaderStatusText();
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+            ClearOnUiThread();
+        else
+            Dispatcher.UIThread.Post(ClearOnUiThread);
     }
 
     private async Task<ReaderTtsDocument?> GetNextReaderTtsDocumentAsync(
@@ -279,7 +492,10 @@ public partial class MainWindow
                 snapshot.MapToSource,
                 request.BookKey,
                 request.ChapterKey,
-                snapshot.PageBreakOffsets);
+                snapshot.PageBreakOffsets,
+                Language: request.Language ?? snapshot.Language,
+                ParagraphEndOffsets: snapshot.ParagraphEndOffsets,
+                HasNextChapter: request.HasNextChapter);
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -303,7 +519,7 @@ public partial class MainWindow
             return null;
         }
 
-        var chapterIndex = _readerChapterIndex + 1;
+        var chapterIndex = ResolveReadingReaderChapter(_readerChapterIndex + 1, 1);
         if (chapterIndex < 0 || chapterIndex >= _readerDocument.Chapters.Count)
             return null;
 
@@ -312,13 +528,16 @@ public partial class MainWindow
 
         var target = new Uri(chapterPath, UriKind.Absolute);
         var bookKey = _readerBookFile.Id.ToString("N");
+        var hasNextChapter = ResolveReadingReaderChapter(chapterIndex + 1, 1) >= 0;
         return new ReaderTtsPrefetchRequest(
             chapterIndex,
             chapterPath,
             string.Join(":", bookKey, chapterIndex, target.AbsoluteUri),
             bookKey,
             $"{chapterIndex}:{target.AbsoluteUri}",
-            _readerLayout.ParagraphIndent);
+            _readerLayout.ParagraphIndent,
+            _readerDocument.Language,
+            hasNextChapter);
     }
 
     private Task ApplyReaderTtsHighlightAsync(
@@ -501,8 +720,15 @@ public partial class MainWindow
             _readerTtsFloatingExpanded = false;
             _readerTtsFloatingCollapseTimer?.Stop();
             _readerTtsFloatingAutoHideTimer?.Stop();
+            if (!_readerTtsResumePendingAfterUserNavigation && !_readerTtsResumeAfterNavigation)
+                StopReaderTtsSleepTimer(resetSelection: true);
         }
         OnReaderTtsPlaybackStateChanged(e.State);
+        if (e.State is TtsPlaybackState.Playing or TtsPlaybackState.Paused or TtsPlaybackState.Stopped
+            && ReaderRoot.IsVisible && (_readerDocument is not null || _readerIsPdf))
+        {
+            _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+        }
         if (e.State == TtsPlaybackState.Error
             && !string.IsNullOrWhiteSpace(e.Message))
         {

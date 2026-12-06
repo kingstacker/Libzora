@@ -57,7 +57,7 @@ public partial class MainWindow
             SelectBook(card);
         UpdateMultiSelectionUi();
         var menu = BuildBookContextMenu(card);
-        menu.Open(control);
+        OpenBookContextMenu(menu, control);
         _suppressNextSelectionPane = false;
         e.Handled = true;
     }
@@ -95,12 +95,18 @@ public partial class MainWindow
         if (choice == BookRemovalChoice.Cancel) return;
 
         var deletedIds = new HashSet<Guid>();
+        var filesByBookId = cards.ToDictionary(card => card.Book.Id, card => (IReadOnlyList<BookFile>)card.Book.Files);
         try
         {
             var result = await _library.DeleteBatchAsync(
                 cards.Select(card => card.Book.Id).ToArray(),
                 _lifetimeCancellation.Token);
             deletedIds.UnionWith(result.DeletedIds);
+            foreach (var deletedId in deletedIds)
+            {
+                if (filesByBookId.TryGetValue(deletedId, out var files))
+                    await DeleteBookTtsCacheBestEffortAsync(files);
+            }
             if (result.Failures.Count == 0)
             {
                 if (SeriesShelfOverlay.IsVisible)
@@ -159,6 +165,7 @@ public partial class MainWindow
         try
         {
             await _library.DeleteAsync(card.Book.Id, _lifetimeCancellation.Token);
+            await DeleteBookTtsCacheBestEffortAsync(card.Book.Files);
             if (SeriesShelfOverlay.IsVisible)
                 CloseSeriesShelfOverlay(immediate: true);
             _selectedBookIds.Remove(card.Book.Id);
@@ -296,18 +303,17 @@ public partial class MainWindow
             if (!exclusive)
             {
                 item.ToggleType = MenuItemToggleType.CheckBox;
-                item.IsChecked = ResolveCollectionTargets(card, includeSeriesMembers: true)
-                    .All(target => target.Book.CollectionIds.Contains(folder.Collection.Id));
+                item.IsChecked = card.Book.CollectionIds.Contains(folder.Collection.Id);
             }
             ApplyLegacyMenuItemSize(item);
-            item.Click += async (_, _) => await ChangeBookCollectionAsync(card, folder, exclusive, includeSeriesMembers: true);
+            item.Click += async (_, _) => await ChangeBookCollectionAsync(card, folder, exclusive, includeSeriesMembers: false);
             menu.Items.Add(item);
         }
         if (customCollections.Length == 0)
             menu.Items.Add(new MenuItem { Header = T("还没有收藏夹。"), IsEnabled = false });
 
         if (exclusive && customCollections.Length > 0)
-            menu.Items.Add(CreateMenuItem(T("未收藏"), () => ClearDetailCollectionsAsync(card)));
+            menu.Items.Add(CreateMenuItem(T("未收藏"), () => ClearDetailCollectionsAsync(card, includeSeriesMembers: false)));
 
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenuItem(T("新建收藏夹…"), async () =>
@@ -317,7 +323,7 @@ public partial class MainWindow
             try
             {
                 var collection = await _library.CreateCollectionAsync(name, _lifetimeCancellation.Token);
-                await AssignBookToCollectionAsync(card, collection.Id);
+                await AssignBookToCollectionAsync(card, collection.Id, includeSeriesMembers: false);
                 await RefreshLibraryAsync();
                 SetTaskStatus(T("已创建并加入收藏夹“{0}”。", name));
             }
@@ -354,11 +360,13 @@ public partial class MainWindow
         }
     }
 
-    private async Task ClearDetailCollectionsAsync(BookCardViewModel card)
+    private async Task ClearDetailCollectionsAsync(
+        BookCardViewModel card,
+        bool includeSeriesMembers = true)
     {
         try
         {
-            await ClearBookCollectionsAsync(card);
+            await ClearBookCollectionsAsync(card, includeSeriesMembers);
             await RefreshLibraryAsync();
             SetTaskStatus(T("已移出所有收藏夹。"));
         }
@@ -446,20 +454,23 @@ public partial class MainWindow
             await RunTrackedTaskAsync(T("格式转换"), BackgroundTaskKind.FormatConversion, async (context, token) =>
             {
                 context.ReportBooks([card.Title]);
-                context.ReportProgress(UiText.Localize(initialProgress.Message), 0, 100);
+                context.ReportLocalizedProgress(
+                    () => T("准备将 {0} 转换为 {1}…", sourceFile.Format.ToUpperInvariant(), target.ToUpperInvariant()), 0, 100);
                 var progress = new Progress<FormatConversionProgress>(value =>
                 {
                     if (token.IsCancellationRequested) return;
-                    context.ReportProgress(T("{0} → {1}：{2}", sourceFile.Format.ToUpperInvariant(),
+                    context.ReportLocalizedProgress(() => T("{0} → {1}：{2}", sourceFile.Format.ToUpperInvariant(),
                         target.ToUpperInvariant(), UiText.Localize(value.Message)), value.RoundedPercentage, 100);
                     SetTaskStatus(T("格式转换：{0}%", value.RoundedPercentage));
                 });
                 await ConvertSingleBookFileAsync(card, sourceFile, target, progress, token, sourcePath, () =>
-                    context.ReportProgress(T("正在写入书库…"), 100, 100));
+                    context.ReportLocalizedProgress(() => T("正在写入书库…"), 100, 100));
                 await RefreshLibraryAsync();
-                context.ReportProgress(T("已为《{0}》添加 {1} 格式。", card.Title, target.ToUpperInvariant()), 100, 100);
+                context.ReportLocalizedProgress(
+                    () => T("已为《{0}》添加 {1} 格式。", card.Title, target.ToUpperInvariant()), 100, 100);
                 return true;
-            }, _conversionCancellation.Token, allowRetry: false);
+            }, _conversionCancellation.Token, allowRetry: false,
+                localizedTitleFactory: () => T("格式转换"));
             SetTaskStatus(T("已为《{0}》添加 {1} 格式。", card.Title, target.ToUpperInvariant()));
         }
         catch (OperationCanceledException)
@@ -680,6 +691,7 @@ public partial class MainWindow
             KindleBackupPickerOverlay,
             KindleSyncProgressOverlay,
             CollectionNameOverlay,
+            BatchMetadataOverlay,
             DeviceModelInputOverlay,
             TxtImportRulesOverlay,
             ImportFormatSelectionOverlay,

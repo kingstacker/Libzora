@@ -6,6 +6,53 @@ the Chinese changelog when the language is English.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.8 (2026-12-06)
+
+### Added
+
+- Fish Audio cloud read-aloud on desktop and iOS, selectable next to system voices with your own API key stored on-device, preset and custom voices, and a clear note that read-aloud text is sent to the cloud for synthesis.
+- Read-aloud startup now buffers the next sentences before playing and keeps a continuous lookahead, with multilingual punctuation pauses and a client-side audio cache that noticeably shortens gaps between sentences.
+- Twelve new tree avatar styles in the account center, with a unified account layout on desktop.
+- New open-book L app icon across macOS, iOS, Android, and the website, plus a solid menu-bar tray icon and a framed onboarding icon.
+- Kindle Scribe recovery: failed MTP sessions now retry and reconnect automatically.
+
+### Improved
+
+- Unified Liquid Glass surfaces in the iOS reader: search bar, read-aloud controls, bottom toolbar, selection actions, and highlight palette now share one configuration.
+- Whole series cards scale together when long-pressed (cover, title, author, and the "N volumes" badge), with animated badge appearance that honors Reduce Motion.
+- Footnote popups size to their content, justify text on desktop, and no longer clip long notes.
+- Streamlined read-aloud menu: engine, voices, preview, speed, volume, auto-advance, and sleep timer stay; previous/next sentence and the preview sample text are gone.
+- Reading materials support collapsible groups, recent-reading animation, and row taps that open the book directly.
+
+### Fixed
+
+- Deleting a book and importing the same file again no longer creates a duplicate reading record; history merges by file fingerprint.
+- Deleting highlights or notes on iOS updates the text layer, reading materials, and stats immediately instead of being overwritten by stale snapshots.
+- Fixed Kindle MTP sessions getting stuck after a failed open on macOS, and made debug builds report missing MTP libraries clearly.
+- Fixed some installs showing the system placeholder icon.
+
+## 1.1.7 (2026-11-29)
+
+### Added
+
+- Simplified Chinese, Traditional Chinese, English, Japanese, German, French, Korean, Spanish, Italian, and Brazilian Portuguese are now available across desktop, iOS, and the website.
+- The desktop app ships complete language catalogs and can switch language from Settings and the first-run onboarding; the privacy policy and terms of service follow the active language.
+- Website copy now lives in one file per language, with a ten-language selector; the homepage, privacy policy, and terms of service all have translated versions.
+- iOS fills in previously missing Markdown code-block, TTS voice-tier, and S3 path-style copy, with additional Traditional Chinese and European translations.
+
+### Improved
+
+- Added localization checkers for iOS, desktop, and the website, wired into CI to catch missing keys, formatting placeholders, and untranslated Chinese.
+- Polished the reader, dictionary lookup, selection, long-press menus, mobile scrolling and transitions, the AI assistant, TTS, Kindle sync, and reading materials.
+- Desktop improvements for series-stack covers, Metal rendering by default on macOS, and the single-file installer DMG.
+- The website keeps download and changelog content in both languages and loads language-specific screenshots.
+
+### Fixed
+
+- Fixed a Windows named-pipe read timeout when a second launch hands files to the already-running instance.
+- Fixed the `net8.0` build failure caused by the manga detector referencing the `net10.0`-only `Libzora.Layout`.
+- Raised the WebDAV large-file integration-test timeout to avoid false failures on loaded CI runners.
+
 ## 1.1.6 (2026-11-16)
 
 The 1.1.4 and 1.1.5 stable release builds did not complete. This release includes their product updates and release fixes.

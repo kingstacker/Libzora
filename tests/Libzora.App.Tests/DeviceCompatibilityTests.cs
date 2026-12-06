@@ -232,9 +232,11 @@ public sealed partial class SettingsTests
         Assert.Equal("旧缓存", Assert.Single(scope.Window.DeviceBooks).Title);
         Assert.False(scope.Get<ItemsControl>("DeviceBookGridItems").IsHitTestVisible);
         Assert.Contains("上次记录", scope.Get<TextBlock>("DevicePageStatusText").Text);
+        Assert.Null(scope.Window.FindControl<Border>("DeviceScanPopup"));
         var cachedCard = Assert.Single(scope.Window.DeviceBooks);
         await scope.Call<Task>("ExportDeviceBooksToLibraryAsync", (object)new[] { cachedCard });
-        scope.Call("DeleteDeviceBookButton_Click", new Button { Tag = cachedCard }, new RoutedEventArgs());
+        cachedCard.IsSelected = true;
+        await scope.Call<Task>("DeleteSelectedDeviceBooksAsync");
         Assert.False(scope.Get<Control>("ConfirmationOverlay").IsVisible);
         Assert.Equal(0, service.RemovedBooks);
         progress!.Report(new KindleScanProgress(KindleScanStage.Enumerated, [current], [], 0, 1));
@@ -243,11 +245,162 @@ public sealed partial class SettingsTests
         Assert.Equal("当前书籍", Assert.Single(scope.Window.DeviceBooks).Title);
         Assert.False(scope.Get<ItemsControl>("DeviceBookGridItems").IsHitTestVisible);
         Assert.Contains("0 / 1", scope.Get<TextBlock>("DevicePageStatusText").Text);
+        var runningScan = Assert.Single(scope.Field<BackgroundTaskCenterService>("_backgroundTasks").GetSnapshot(),
+            task => task.Title == "刷新设备书库" && task.Status == BackgroundTaskStatus.Running);
+        Assert.Equal(0, runningScan.ProgressCurrent);
+        Assert.Equal(1, runningScan.ProgressTotal);
         pending.SetResult([current]);
         await scope.Field<Task>("_deviceWarmTask");
         Assert.False(scope.Field<bool>("_deviceBooksShowingCache"));
+        Assert.Equal(BackgroundTaskStatus.Succeeded,
+            Assert.Single(scope.Field<BackgroundTaskCenterService>("_backgroundTasks").GetSnapshot(), task => task.Id == runningScan.Id).Status);
         Assert.True(scope.Get<ItemsControl>("DeviceBookGridItems").IsHitTestVisible);
         Assert.Contains("已读取 1 本书", scope.Get<TextBlock>("DevicePageStatusText").Text);
+    });
+
+    [Fact]
+    public Task DeviceScanReportsProgressAndCompletionInTaskHistory() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "SCAN-POPUP", ReaderDeviceProfiles.Kindle);
+        var book = new KindleBook { RelativePath = "one.epub", Title = "Example", Format = "epub" };
+        var pending = new TaskCompletionSource<IReadOnlyList<KindleBook>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<KindleScanProgress>? progress = null;
+        var service = new ReaderService { Devices = [device], ProgressiveBooksReader = value => { progress = value; return pending.Task; } };
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        await Until(() => progress is not null);
+        Assert.Null(scope.Window.FindControl<Border>("DeviceScanPopup"));
+        var center = scope.Field<BackgroundTaskCenterService>("_backgroundTasks");
+        var task = Assert.Single(center.GetSnapshot(), item => item.Title == "刷新设备书库");
+        Assert.Equal(BackgroundTaskStatus.Running, task.Status);
+        progress!.Report(new KindleScanProgress(KindleScanStage.Discovered, [book], [], 0, 0));
+        await Until(() => scope.Window.DeviceBooks.Count == 1);
+        Assert.Contains("Example", Assert.Single(center.GetSnapshot(), item => item.Id == task.Id).BookTitles!);
+        progress.Report(new KindleScanProgress(KindleScanStage.Enumerated, [book], [], 0, 1));
+        await Until(() => Assert.Single(center.GetSnapshot(), item => item.Id == task.Id).ProgressTotal == 1);
+        var current = Assert.Single(center.GetSnapshot(), item => item.Id == task.Id);
+        Assert.Equal(0, current.ProgressCurrent);
+        Assert.Equal("正在核对设备书库…", current.Stage);
+        scope.Call("BackgroundTasksButton_Click", null, new RoutedEventArgs());
+        await Render();
+        var rows = scope.Field<StackPanel>("_backgroundTaskRows");
+        Assert.Contains(rows.GetVisualDescendants().OfType<TextBlock>(), item => item.Text?.Contains("Example") == true);
+        Assert.Contains(rows.GetVisualDescendants().OfType<TextBlock>(), item => item.Text?.Contains("0/1") == true);
+        Assert.Contains(rows.GetVisualDescendants().OfType<ProgressBar>(), item => item.Maximum == 1 && item.Value == 0);
+        pending.SetResult([book]);
+        await scope.Field<Task>("_deviceWarmTask");
+        Assert.Equal(BackgroundTaskStatus.Succeeded, Assert.Single(center.GetSnapshot(), item => item.Id == task.Id).Status);
+    });
+
+    [Fact]
+    public Task DeviceScanIsCanceledOnDisconnectAndIgnoresLateProgress() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "SCAN-DISCONNECT", ReaderDeviceProfiles.Kindle);
+        var book = new KindleBook { RelativePath = "one.epub", Title = "Example", Format = "epub" };
+        var pending = new TaskCompletionSource<IReadOnlyList<KindleBook>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<KindleScanProgress>? progress = null;
+        var service = new ReaderService { Devices = [device], ProgressiveBooksReader = value => { progress = value; return pending.Task; } };
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        await Until(() => progress is not null);
+        var warmTask = scope.Field<Task>("_deviceWarmTask");
+        var center = scope.Field<BackgroundTaskCenterService>("_backgroundTasks");
+        var task = Assert.Single(center.GetSnapshot(), item => item.Title == "刷新设备书库");
+        service.Devices = [];
+        scope.Call("SetDisconnectedDeviceUi", (object?)null);
+        progress!.Report(new KindleScanProgress(KindleScanStage.Discovered, [book], [], 0, 0));
+        pending.SetResult([book]);
+        await warmTask;
+        await Render();
+        Assert.Equal(BackgroundTaskStatus.Canceled, Assert.Single(center.GetSnapshot(), item => item.Id == task.Id).Status);
+        Assert.Empty(scope.Window.DeviceBooks);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task CancelingDeviceScanFromTaskHistoryDiscardsLateResults(bool deviceThrows) => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "SCAN-CANCEL", ReaderDeviceProfiles.Kindle);
+        var book = new KindleBook { RelativePath = "one.epub", Title = "Example", Format = "epub" };
+        var pending = new TaskCompletionSource<IReadOnlyList<KindleBook>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<KindleScanProgress>? progress = null;
+        var service = new ReaderService { Devices = [device], ProgressiveBooksReader = value => { progress = value; return pending.Task; } };
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        await Until(() => progress is not null);
+        var center = scope.Field<BackgroundTaskCenterService>("_backgroundTasks");
+        var task = Assert.Single(center.GetSnapshot(), item => item.Title == "刷新设备书库");
+        Assert.True(center.Cancel(task.Id));
+        progress!.Report(new KindleScanProgress(KindleScanStage.Discovered, [book], [], 0, 0));
+        if (deviceThrows) pending.SetException(new IOException("device stopped"));
+        else pending.SetResult([book]);
+        await scope.Field<Task>("_deviceWarmTask");
+        await Render();
+        Assert.Equal(BackgroundTaskStatus.Canceled, Assert.Single(center.GetSnapshot(), item => item.Id == task.Id).Status);
+        Assert.Empty(scope.Window.DeviceBooks);
+        Assert.DoesNotContain("正在读取", scope.Get<TextBlock>("DevicePageStatusText").Text);
+    });
+
+    [Fact]
+    public Task CancelingRescanBlocksSyncUntilACompleteScanSucceeds() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "SCAN-RESCAN-CANCEL", ReaderDeviceProfiles.Kindle);
+        var books = new[]
+        {
+            new KindleBook { RelativePath = "one.azw3", Title = "One", Format = "azw3" },
+            new KindleBook { RelativePath = "two.azw3", Title = "Two", Format = "azw3" }
+        };
+        var pending = new TaskCompletionSource<IReadOnlyList<KindleBook>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<KindleScanProgress>? rescanProgress = null;
+        var attempts = 0;
+        var service = new ReaderService
+        {
+            Devices = [device],
+            ProgressiveBooksReader = progress => ++attempts == 2
+                ? CaptureRescan(progress)
+                : Task.FromResult<IReadOnlyList<KindleBook>>(books)
+        };
+        Task<IReadOnlyList<KindleBook>> CaptureRescan(IProgress<KindleScanProgress>? progress)
+        {
+            rescanProgress = progress;
+            return pending.Task;
+        }
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        await scope.Field<Task>("_deviceWarmTask");
+        await Render();
+        Assert.True(scope.Field<bool>("_deviceBooksLoaded"));
+        Assert.Equal(2, scope.Window.DeviceBooks.Count);
+        Assert.True(scope.Get<Button>("SyncKindleFullButton").IsEnabled);
+
+        var rescan = scope.Call<Task>("RefreshDeviceBooksAsync", CancellationToken.None);
+        await Until(() => rescanProgress is not null);
+        rescanProgress!.Report(new KindleScanProgress(KindleScanStage.Enumerated, [books[0]], [], 1, 1));
+        await Until(() => scope.Window.DeviceBooks.Count == 1);
+        var center = scope.Field<BackgroundTaskCenterService>("_backgroundTasks");
+        var task = Assert.Single(center.GetSnapshot(), item => item.Title == "刷新设备书库" && item.Status == BackgroundTaskStatus.Running);
+        Assert.True(center.Cancel(task.Id));
+        pending.SetResult([books[0]]);
+        await rescan;
+        await Render();
+        Assert.False(scope.Field<bool>("_deviceBooksLoaded"));
+        Assert.True(scope.Field<bool>("_deviceBooksDirty"));
+        Assert.False(scope.Get<Button>("SyncKindleFullButton").IsEnabled);
+        await scope.Call<Task>("RunKindleFullSyncAsync", device);
+        Assert.False(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.Equal(0, service.AnnotationSnapshotRequests);
+
+        await scope.Call<Task>("RefreshDeviceBooksAsync", CancellationToken.None);
+        await Render();
+        Assert.True(scope.Field<bool>("_deviceBooksLoaded"));
+        Assert.False(scope.Field<bool>("_deviceBooksDirty"));
+        Assert.Equal(2, scope.Window.DeviceBooks.Count);
+        Assert.True(scope.Get<Button>("SyncKindleFullButton").IsEnabled);
     });
 
     [Fact]
@@ -392,6 +545,9 @@ public sealed partial class SettingsTests
         Assert.True(scope.Field<bool>("_deviceBooksShowingCache"));
         Assert.False(scope.Get<ItemsControl>("DeviceBookGridItems").IsHitTestVisible);
         Assert.Contains("核对失败", scope.Get<TextBlock>("DevicePageStatusText").Text);
+        var failedScan = Assert.Single(scope.Field<BackgroundTaskCenterService>("_backgroundTasks").GetSnapshot(),
+            task => task.Title == "刷新设备书库" && task.Status == BackgroundTaskStatus.Failed);
+        Assert.Equal("disconnected", failedScan.Error);
         Assert.Single(scope.Window.DeviceBooks);
         await scope.Call<Task>("RefreshDeviceBooksAsync", CancellationToken.None);
         Assert.False(scope.Field<bool>("_deviceBooksShowingCache"));
@@ -552,6 +708,50 @@ public sealed partial class SettingsTests
         Assert.Contains("暂不支持", scope.Get<TextBlock>("DeviceResourceStatusText").Text);
         Assert.Equal(0, service.ResourceRequests);
         Capture(scope.Window, "device-unsupported-dictionary");
+    });
+
+    [Fact]
+    public Task DeviceResourcesAutoRefreshWithoutManualRefreshButton() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        Assert.Null(scope.Window.FindControl<Button>("RefreshDeviceResourcesButton"));
+
+        var device = Reader(scope, "RES-AUTO", ReaderDeviceProfiles.Kindle);
+        var fontA = new KindleDeviceResource
+        {
+            Kind = KindleResourceKind.Font,
+            RelativePath = "fonts/A.ttf",
+            Size = 100
+        };
+        var fontB = new KindleDeviceResource
+        {
+            Kind = KindleResourceKind.Font,
+            RelativePath = "fonts/B.ttf",
+            Size = 200
+        };
+        IReadOnlyList<KindleDeviceResource> fonts = [fontA];
+        var service = new ReaderService
+        {
+            Devices = [device],
+            ResourcesReader = kind => kind == KindleResourceKind.Font ? fonts : []
+        };
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+
+        await scope.Call<Task>("OpenDeviceResourcePageAsync", KindleResourceKind.Font);
+        Assert.Single(scope.Window.DeviceResources);
+        scope.Get<ListBox>("DeviceResourceList").SelectedItem = scope.Window.DeviceResources[0];
+
+        fonts = [fontA, fontB];
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        Assert.Equal(2, scope.Window.DeviceResources.Count);
+        Assert.Equal("fonts/A.ttf", (scope.Get<ListBox>("DeviceResourceList").SelectedItem as KindleDeviceResource)?.RelativePath);
+
+        service.Devices = [];
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+        Assert.Empty(scope.Window.DeviceResources);
+        Assert.Contains("未检测到设备", scope.Get<TextBlock>("DeviceResourceDeviceText").Text);
+        Assert.Contains("请先连接设备", scope.Get<TextBlock>("DeviceResourceStatusText").Text);
     });
 
     [Fact]
@@ -821,6 +1021,107 @@ public sealed partial class SettingsTests
         Assert.Equal(device.Identity, Assert.Single(scope.Field<IReadOnlyList<KindleDevice>>("_devices")).Identity);
     });
 
+    [Fact]
+    public Task SwitchingToDevicePageDoesNotFlashOpacityOrClobberLoadedStatus() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var device = Reader(scope, "NO-FLICKER", ReaderDeviceProfiles.Kindle);
+        var book = new KindleBook
+        {
+            RelativePath = "documents/sample.azw3",
+            Title = "Sample Book",
+            Authors = "Author",
+            Format = "azw3",
+            Size = 1024,
+            Sha256 = "abc123",
+            ModifiedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero)
+        };
+        var service = new ReaderService
+        {
+            Devices = [device],
+            ProgressiveBooksReader = _ => Task.FromResult<IReadOnlyList<KindleBook>>([book])
+        };
+        await UseReaderServiceAsync(scope, service);
+        scope.Set("_stage3Ready", true);
+        scope.Set("_deviceShelfControlsReady", true);
+
+        await scope.Call<Task>("OpenKindlePageAsync");
+        var loadedStatus = scope.Get<TextBlock>("DevicePageStatusText").Text;
+        Assert.Contains("已读取 1 本书", loadedStatus);
+
+        scope.Call("ShowLibraryPage");
+        var devicePage = scope.Get<Grid>("DevicePage");
+        Assert.False(devicePage.IsVisible);
+
+        var shelfCollectionChanges = 0;
+        var visibleCollectionChanges = 0;
+        scope.Window.VisibleDeviceShelfBooks.CollectionChanged += (_, _) => shelfCollectionChanges++;
+        scope.Window.VisibleDeviceBooks.CollectionChanged += (_, _) => visibleCollectionChanges++;
+
+        await scope.Call<Task>("OpenKindlePageAsync");
+        Assert.True(devicePage.IsVisible);
+        Assert.Equal(1d, devicePage.Opacity);
+        Assert.Equal(loadedStatus, scope.Get<TextBlock>("DevicePageStatusText").Text);
+
+        scope.Call("ApplyDeviceBookFilter");
+        scope.Call("RefreshLibraryPresenceState", true);
+        await scope.Call<Task>("RefreshDevicesAsync", false, CancellationToken.None);
+
+        Assert.Equal(0, shelfCollectionChanges);
+        Assert.Equal(0, visibleCollectionChanges);
+        Assert.Equal(loadedStatus, scope.Get<TextBlock>("DevicePageStatusText").Text);
+    });
+
+    [Fact]
+    public void KindleBookCardViewModelSkipsRedundantNotificationsOnUnchangedUpdate()
+    {
+        var modifiedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var card = new KindleBookCardViewModel(new KindleBook
+        {
+            RelativePath = "documents/book.azw3",
+            Title = "Title One",
+            Authors = "Author A",
+            Format = "azw3",
+            Size = 2048,
+            Sha256 = "deadbeef",
+            CoverPath = "C:\\covers\\same.jpg",
+            ModifiedAt = modifiedAt,
+            IsManagedByLibzora = true
+        });
+
+        var changed = new List<string?>();
+        card.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        card.UpdateBook(new KindleBook
+        {
+            RelativePath = "documents/book.azw3",
+            Title = "Title One",
+            Authors = "Author A",
+            Format = "azw3",
+            Size = 2048,
+            Sha256 = "deadbeef",
+            CoverPath = "C:\\covers\\same.jpg",
+            ModifiedAt = modifiedAt,
+            IsManagedByLibzora = true
+        });
+        Assert.Empty(changed);
+
+        card.UpdateBook(new KindleBook
+        {
+            RelativePath = "documents/book.azw3",
+            Title = "Title Two",
+            Authors = "Author A",
+            Format = "azw3",
+            Size = 2048,
+            Sha256 = "deadbeef",
+            CoverPath = "C:\\covers\\same.jpg",
+            ModifiedAt = modifiedAt,
+            IsManagedByLibzora = true
+        });
+        Assert.Contains(nameof(KindleBookCardViewModel.Title), changed);
+        Assert.DoesNotContain(nameof(KindleBookCardViewModel.CoverImage), changed);
+    }
+
     private static KindleDevice Reader(TestWindow scope, string identity, ReaderDeviceProfile profile) => new()
     {
         RootPath = Path.Combine(scope.Paths.Data, identity), VolumeSerial = identity, Name = profile.DisplayName,
@@ -888,8 +1189,9 @@ public sealed partial class SettingsTests
                 ?? Task.FromResult<IReadOnlyList<KindleBook>>([]);
         }
         public Task<IReadOnlyList<KindleBook>> GetCachedBooksAsync(KindleDevice device, CancellationToken cancellationToken = default) => Task.FromResult(CachedBooks);
+        public Func<KindleResourceKind, IReadOnlyList<KindleDeviceResource>>? ResourcesReader { get; init; }
         public Task<IReadOnlyList<KindleDeviceResource>> ScanResourcesAsync(KindleDevice device, KindleResourceKind kind, CancellationToken cancellationToken = default)
-        { ContentRequests++; ResourceRequests++; return Task.FromResult<IReadOnlyList<KindleDeviceResource>>([]); }
+        { ContentRequests++; ResourceRequests++; return Task.FromResult<IReadOnlyList<KindleDeviceResource>>(ResourcesReader?.Invoke(kind) ?? []); }
         public Task<IReadOnlyList<KindleClipping>> ReadClippingsAsync(KindleDevice device, CancellationToken cancellationToken = default, int maxItems = int.MaxValue)
         { ContentRequests++; NotesRequests++; return NotesReader?.Invoke(cancellationToken) ?? Task.FromResult(Notes); }
         public Task SendBookAsync(KindleDevice device, BookFile bookFile, string sourcePath, IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default, string? coverOverridePath = null) => SendHandler?.Invoke(bookFile) ?? throw new NotSupportedException();

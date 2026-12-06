@@ -192,6 +192,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private int? _focusSearchHit;
     private (int Start, int Length)? _speechHighlight;
     private ReaderResumeMarker? _resumeMarker;
+    private ReaderTtsTextSnapshot? _speechBaseSnapshot;
     private ReaderTtsTextSnapshot? _speechTextSnapshot;
     private ChapterContent? _speechTextSnapshotContent;
     private ChapterLayout? _speechTextSnapshotLayout;
@@ -241,7 +242,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _suppressScrollBarSync = true;
             try
             {
-                SetScrollOffset(args.NewValue);
+                SetScrollOffset(args.NewValue, userInitiated: true);
             }
             finally
             {
@@ -300,8 +301,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public void Stop()
     {
         _longPress.Cancel();
+        ClearPaginatedPixels();
         CancelPendingPageClick();
         ++_configurationVersion;
+        _paginatedNeighbors = null;
+        InvalidatePaginatedPreload();
         _relayoutCts?.Cancel();
         _navigationCts?.Cancel();
         _previousChapterPreviewCts?.Cancel();
@@ -310,6 +314,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public void Dispose()
     {
         _disposed = true;
+        ClearPaginatedPixels();
+        _pagePixelPrewarmTimer = null;
+        _pagePixels = null;
+        InvalidatePaginatedPreload();
+        _paginatedNeighbors = null;
         _longPress.Dispose();
         _previousChapterPreviewCts?.Cancel();
         _scrollPreviousChapterPreview = null;
@@ -337,8 +346,20 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
         lock (_fontLibraryGate)
         {
-            _fontLibrary?.Dispose();
+            var fonts = _fontLibrary;
             _fontLibrary = null;
+            if (fonts is not null)
+            {
+                // No UI-thread wait: canceled speculative/foreground composers
+                // must finish borrowing native font faces before final disposal.
+                var workers = _paginatedWorkers.Select(work => work.Task).Cast<Task>()
+                    .Append(_navigationTask).Append(RelayoutTask).ToArray();
+                _ = Task.WhenAll(workers).ContinueWith(completed =>
+                {
+                    _ = completed.Exception;
+                    fonts.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
         _layout = null;
         _content = null;

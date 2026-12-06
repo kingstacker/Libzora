@@ -186,7 +186,7 @@ struct NativeReaderSpeechControls: View {
                 .onTapGesture { interaction += 1 }
                 .accessibilityHidden(true)
         }
-        .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.speech.bar")
     }
@@ -197,11 +197,12 @@ struct NativeReaderSpeechControls: View {
             expanded = true
         } label: {
             dockIcon
-                .frame(width: 44, height: 48)
+                .frame(width: 26, height: 42)
+                .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape()))
+                .frame(width: 44, height: 48, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(NativeGlassToolbarButtonStyle())
-        .modifier(NativeLiquidGlassSurface(shape: NativeSpeechDockShape()))
         .accessibilityLabel(L("展开朗读控制"))
         .accessibilityValue(status)
         .accessibilityIdentifier("reader.speech.dock")
@@ -210,7 +211,7 @@ struct NativeReaderSpeechControls: View {
     @ViewBuilder
     private var dockIcon: some View {
         let icon = Image(systemName: state == 3 ? "pause.circle" : "waveform")
-            .font(.system(size: 18, weight: .regular))
+            .font(.system(size: 15, weight: .regular))
             .opacity(state == 3 ? 0.72 : 1)
         if #available(iOS 17.0, *), !reduceMotion, state != 3 {
             icon.symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
@@ -297,6 +298,6 @@ private struct NativeSpeechSleepPicker: ViewModifier {
 private struct NativeSpeechDockShape: Shape {
     func path(in rect: CGRect) -> Path {
         Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
-                          cornerRadii: CGSize(width: 18, height: 18)).cgPath)
+                          cornerRadii: CGSize(width: 14, height: 14)).cgPath)
     }
 }

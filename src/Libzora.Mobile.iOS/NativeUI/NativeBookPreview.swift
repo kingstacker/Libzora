@@ -11,6 +11,7 @@ struct NativeBookPreviewRequest: Identifiable {
     enum Source { case shelf, seriesStack, seriesVolume }
 
     let book: LibraryBook
+    var series: NativeBookSeries? = nil
     var source: Source = .shelf
     var isListRow = false
     var galleryMode = false
@@ -54,8 +55,9 @@ final class NativeBookPreviewCenter: ObservableObject {
         guard !isDismissing else { return }
         isDismissing = true
         let dismissingId = current.id
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.36
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 360_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled, let self, self.request?.id == dismissingId else { return }
             self.request = nil
             self.isDismissing = false
@@ -65,6 +67,7 @@ final class NativeBookPreviewCenter: ObservableObject {
 
 struct NativeBookPreviewOverlay: View {
     @Environment(\.locale) private var uiLocale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: NativeBookPreviewRequest
     @ObservedObject var center: NativeBookPreviewCenter
     @State private var expanded = false
@@ -89,7 +92,7 @@ struct NativeBookPreviewOverlay: View {
     private func preview(in safeArea: CGRect) -> some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
-            let scale: CGFloat = request.isListRow ? 1.03 : Self.scale
+            let scale: CGFloat = reduceMotion ? 1 : (request.isListRow ? 1.03 : Self.scale)
             let sourceX = request.sourceFrame.midX - origin.x
             let halfWidth = (request.isListRow ? request.sourceFrame.width : request.coverWidth) * scale / 2
             let centerX = min(max(sourceX, halfWidth), max(halfWidth, proxy.size.width - halfWidth))
@@ -106,7 +109,7 @@ struct NativeBookPreviewOverlay: View {
             let roomAbove = max(0, above - bounds.minY)
             let naturalHeight = measuredMenuHeight > 0 ? measuredMenuHeight : CGFloat(request.actions.count) * Self.rowHeight + 12
             let opensBelow = roomBelow >= naturalHeight || (roomAbove < naturalHeight && roomBelow >= roomAbove)
-            let menuHeight = naturalHeight
+            let menuHeight = min(naturalHeight, max(Self.rowHeight, opensBelow ? roomBelow : roomAbove))
             let rawMenuCenter = opensBelow ? below + menuHeight / 2 : above - menuHeight / 2
             let minMenuCenter = bounds.minY + menuHeight / 2
             let maxMenuCenter = max(minMenuCenter, bounds.maxY - menuHeight / 2)
@@ -123,14 +126,21 @@ struct NativeBookPreviewOverlay: View {
                     .accessibilityLabel(L("关闭预览"))
 
                 Group {
-                    if request.isListRow {
+                    if let series = request.series {
+                        NativeBookSeriesTile(title: series.title, seriesID: series.id, volumes: series.books,
+                                             front: request.book, width: request.coverWidth, muted: request.muted,
+                                             galleryMode: request.galleryMode, showRating: request.showRating,
+                                             showSyncStatus: request.showSyncStatus, enabled: false, lifted: false,
+                                             previewing: true, open: {}, expand: { _ in }, longPress: { _ in })
+                            .frame(width: request.coverWidth)
+                    } else if request.isListRow {
                         BookRow(book: request.book, showRating: request.showRating,
                                 showSyncStatus: request.showSyncStatus, muted: request.muted,
                                 previewing: true)
                             .frame(width: request.sourceFrame.width, alignment: .leading)
                     } else {
                         NativeBookTile(book: request.book, width: request.coverWidth, muted: request.muted,
-                                       galleryMode: request.galleryMode || request.source == .seriesStack,
+                                       galleryMode: request.galleryMode,
                                        showRating: request.showRating, showSyncStatus: request.showSyncStatus,
                                        previewing: true)
                             .frame(width: request.coverWidth)
@@ -149,13 +159,14 @@ struct NativeBookPreviewOverlay: View {
                     .scaleEffect(expanded ? scale : 1)
                     .position(x: centerPoint.x, y: centerPoint.y)
 
-                NativeBookPreviewMenu(actions: request.actions, width: menuWidth, height: menuHeight) { action in
+                NativeBookPreviewMenu(actions: request.actions, width: menuWidth, height: menuHeight,
+                                      scrollable: naturalHeight > menuHeight + 0.5) { action in
                     center.dismiss()
                     action()
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("book.preview.menu")
-                .scaleEffect(expanded ? 1 : 0.72, anchor: opensBelow ? .top : .bottom)
+                .scaleEffect(expanded || reduceMotion ? 1 : 0.72, anchor: opensBelow ? .top : .bottom)
                 .opacity(expanded ? 1 : 0)
                 .position(x: menuX, y: menuCenter)
             }
@@ -166,11 +177,13 @@ struct NativeBookPreviewOverlay: View {
                 if height > 0 && abs(height - measuredMenuHeight) > 0.5 { measuredMenuHeight = height }
             }
             .onAppear {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.68)) { expanded = true }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.12)
+                              : .spring(response: 0.36, dampingFraction: 0.68)) { expanded = true }
             }
             .onChange(of: center.isDismissing) { dismissing in
                 guard dismissing else { return }
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { expanded = false }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.12)
+                              : .spring(response: 0.36, dampingFraction: 0.82)) { expanded = false }
             }
         }
     }
@@ -201,6 +214,7 @@ private struct NativeBookPreviewMenu: View {
     let actions: [NativeBookMenuItem]
     let width: CGFloat
     let height: CGFloat
+    let scrollable: Bool
     let perform: (() -> Void) -> Void
 
     @State private var hoveredIndex: Int?
@@ -282,8 +296,10 @@ private struct NativeBookPreviewMenu: View {
                 Color.clear.preference(key: NativeBookPreviewMenuHeightKey.self, value: rows.size.height)
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named(menuSpace))
+    }
+
+    private var selectionGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(menuSpace))
                 .onChanged { value in
                     let next = hitIndex(at: value.location)
                     if next != hoveredIndex {
@@ -304,21 +320,30 @@ private struct NativeBookPreviewMenu: View {
                         trigger(target)
                     }
                 }
-        )
+    }
+
+    @ViewBuilder private var menuContent: some View {
+        if scrollable {
+            // Let scrolling cancel button taps; drag-to-select would trigger a
+            // menu action at the end of a scroll gesture.
+            ScrollView(.vertical) { rows }
+        } else {
+            rows.simultaneousGesture(selectionGesture)
+        }
     }
 
     var body: some View {
         if #available(iOS 26.0, *) {
             let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
             GlassEffectContainer {
-                rows
+                menuContent
                     .frame(width: width, height: height, alignment: .top)
                     .clipShape(shape)
-                    .glassEffect(.regular.interactive(), in: shape)
+                    .glassEffect(scrollable ? .regular : .regular.interactive(), in: shape)
             }
         } else {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-            rows
+            menuContent
                 .frame(width: width, height: height, alignment: .top)
                 .clipShape(shape)
                 .background(.regularMaterial, in: shape)

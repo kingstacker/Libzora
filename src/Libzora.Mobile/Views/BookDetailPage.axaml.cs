@@ -322,7 +322,13 @@ public partial class BookDetailPage : UserControl
             if (operation is null) return;
             try
             {
+                var files = _book.Files.ToArray();
                 await _modules.Library.Books.DeleteAsync(_book.Id);
+                foreach (var file in files)
+                {
+                    try { await _modules.Reader.TtsCache.DeleteBookAsync(file.Id.ToString("N")); }
+                    catch { }
+                }
                 _shell.ShowLibrary();
                 _shell.ShowToast("已移到回收站");
             }

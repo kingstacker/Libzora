@@ -227,6 +227,8 @@ public sealed class ChapterContent
     public required string ChapterPath { get; init; }
     public required string BodyText { get; init; }
     public required IReadOnlyList<ContentBlock> Blocks { get; init; }
+    /// <summary>BCP-47 language declared on the chapter HTML/body element, if any.</summary>
+    public string? Language { get; init; }
     /// <summary>Pronunciation text to exclude from searches without changing source offsets.</summary>
     public IReadOnlyList<(int Start, int Length)> RubyAnnotationRanges { get; init; } = [];
     /// <summary>Element ids that must still answer fragment navigation.</summary>

@@ -749,8 +749,27 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "累计阅读 1 小时")).firstMatch.waitForExistence(timeout: 5))
     }
 
-    /// Requires the two local account servers at 5088 and 5089, each with an isolated test database.
-    func testRegionalAccountRegistrationAndFreeSyncRestriction() {
+    private func confirmPendingRegistration(_ outbox: RegistrationTestOutbox, baseline: Set<String>) {
+        let field = app.textFields["account.registration.code"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["account.username"].exists, "Submitting registration must remain anonymous.")
+        XCTAssertFalse(app.buttons["account.registration.resend"].isEnabled)
+        var code: String?
+        let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            code = outbox.newCode(since: baseline)
+            return code != nil
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 20), .completed)
+        guard let code else { return }
+        reveal(field); field.tap(); field.typeText(code); dismissKeyboard()
+        tapAccountElement(app.buttons["account.registration.confirm"])
+    }
+
+    /// Requires isolated Development servers and simulator-readable outbox paths.
+    func testRegionalAccountRegistrationAndFreeSyncRestriction() throws {
+        let chinaOutbox = try RegistrationTestOutbox(region: "CHINA")
+        let internationalOutbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
+        var outbox = chinaOutbox
         let username = "region_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
@@ -781,6 +800,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.restart"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil { regions.buttons["国际区"].isSelected })
         scrollAccountToTop()
+        outbox = internationalOutbox
         register()
         verifySignOutAndLogin()
         attachScreenshot("账号-国际区-重开提示")
@@ -811,6 +831,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch.waitForExistence(timeout: 15))
 
         func register() {
+            let baseline = outbox.snapshot()
             let mode = app.segmentedControls["account.mode"]
             XCTAssertTrue(mode.waitForExistence(timeout: 10))
             tapAccountElement(mode.buttons["注册"])
@@ -825,6 +846,7 @@ final class NativeFrontendTests: XCTestCase {
             typePassword(confirmation, password)
             XCTAssertEqual((confirmation.value as? String)?.count, password.count)
             tapAccountElement(app.buttons["account.submit"])
+            confirmPendingRegistration(outbox, baseline: baseline)
             XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
             XCTAssertEqual(app.staticTexts["account.username"].label, username)
         }
@@ -889,7 +911,9 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     /// Local demo only: registration, rights refresh without self-grants and current-device revocation.
-    func testAccountMembershipDevicesAndRightsRefresh() {
+    func testAccountMembershipDevicesAndRightsRefresh() throws {
+        let outbox = try RegistrationTestOutbox(region: "CHINA")
+        let baseline = outbox.snapshot()
         let username = "region_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
@@ -913,6 +937,7 @@ final class NativeFrontendTests: XCTestCase {
         enterPassword(app.secureTextFields["account.password"])
         enterPassword(app.secureTextFields["account.confirmation"])
         tapAccountElement(app.buttons["account.submit"])
+        confirmPendingRegistration(outbox, baseline: baseline)
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
         // Signing in recreates the form at the top. A busy simulator can keep
@@ -982,7 +1007,9 @@ final class NativeFrontendTests: XCTestCase {
 
     /// A new account claims Trial only by choice; the switch then locks and
     /// unlocks the same own-storage sync features as Lifetime, with no cloud quotas.
-    func testTrialStaysUnclaimedUntilTheSwitchIsTurnedOn() {
+    func testTrialStaysUnclaimedUntilTheSwitchIsTurnedOn() throws {
+        let outbox = try RegistrationTestOutbox(region: "CHINA")
+        let baseline = outbox.snapshot()
         let username = "trial_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
@@ -1006,6 +1033,7 @@ final class NativeFrontendTests: XCTestCase {
         enterPassword(app.secureTextFields["account.password"])
         enterPassword(app.secureTextFields["account.confirmation"])
         tapAccountElement(app.buttons["account.submit"])
+        confirmPendingRegistration(outbox, baseline: baseline)
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
 
@@ -2292,7 +2320,7 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    func testMaterialsBookAndBookmarkOpenAndCloseReader() throws {
+    func testMaterialsBookTogglesChildrenAndBookmarkStillOpensReader() throws {
         app.tabBars.buttons["资料"].tap()
         let bookmarks = app.segmentedControls["materials.filter"].buttons["书签"]
         XCTAssertTrue(bookmarks.waitForExistence(timeout: 15))
@@ -2300,25 +2328,28 @@ final class NativeFrontendTests: XCTestCase {
 
         let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.book.'")).firstMatch
         try XCTSkipUnless(book.waitForExistence(timeout: 10), "This preview library needs a saved bookmark.")
-        book.tap()
-        let position = app.staticTexts["reader.position"]
-        XCTAssertTrue(position.waitForExistence(timeout: 40))
-        attachScreenshot("阅读资料打开书籍")
-        let back = app.buttons["reader.close"]
-        XCTAssertTrue(toggleReaderChrome(until: back))
-        back.tap()
-        XCTAssertTrue(waitUntil { book.isHittable && !position.isHittable })
-
         let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'materials.entry.'")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
+        let entryId = entry.identifier
+        let position = app.staticTexts["reader.position"]
+        // Real touches in both the cover and the title area only fold children.
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { !self.app.buttons[entryId].exists })
+        XCTAssertFalse(position.exists)
+        attachScreenshot("阅读资料-封面行收起")
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons[entryId].waitForExistence(timeout: 10))
+        XCTAssertFalse(position.exists)
+        attachScreenshot("阅读资料-封面行展开")
+
+        app.buttons[entryId].tap()
         XCTAssertTrue(position.waitForExistence(timeout: 40))
         let bookmark = app.buttons["reader.bookmark"]
         XCTAssertTrue(toggleReaderChrome(until: bookmark))
         XCTAssertTrue(bookmark.isEnabled)
         attachScreenshot("阅读资料打开书签位置")
-        back.tap()
-        XCTAssertTrue(waitUntil { entry.isHittable && !position.isHittable })
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(waitUntil { self.app.buttons[entryId].isHittable && !position.isHittable })
         attachScreenshot("关闭书籍返回阅读资料")
     }
 

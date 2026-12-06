@@ -54,6 +54,10 @@ internal static class Program
         // exercise resize/maximize regressions while the user's app stays open.
 #if DEBUG
         var isolateValidation = string.Equals(
+                Environment.GetEnvironmentVariable("LIBZORA_ACCOUNT_PREVIEW"),
+                "1",
+                StringComparison.Ordinal)
+            || string.Equals(
                 Environment.GetEnvironmentVariable("LIBZORA_AI_PREVIEW"),
                 "1",
                 StringComparison.Ordinal)
@@ -204,7 +208,8 @@ internal static class Program
     private static AppServices BuildServices()
     {
         var paths = new AppPaths(AppRootConfiguration.ResolveRoot(AppContext.BaseDirectory));
-        var ttsEngine = new LocalTtsEngine(paths);
+        var regionalPaths = AccountRegionPaths.ForRegion(paths, AccountRegionPaths.ReadActiveRegion(paths));
+        var ttsEngine = new LocalTtsEngine(regionalPaths);
         var ttsPlayer = new WindowsTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new WindowsSecretProtector(),
@@ -214,7 +219,8 @@ internal static class Program
             KindleWebFileInput: new WindowsKindleWebFileInput(),
             UpdateInstaller: new WindowsAppUpdateInstaller(),
             TtsEngine: ttsEngine,
-            TtsAudioPlayer: ttsPlayer);
+            TtsAudioPlayer: ttsPlayer,
+            McpProcessHost: new Libzora.Platform.Common.McpProcessHost());
     }
 
     private static void ConfigureWebView2(IntPtr coreWebView2Pointer)

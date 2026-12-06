@@ -550,6 +550,33 @@ public sealed class TtsTests
     }
 
     [Fact]
+    public void MergeKeepsTheStartingGroupSentenceSized()
+    {
+        const string source = "第一句。第二句。第三句。第四句。";
+        var sentences = TtsTextSegmenter.SplitSentences(source, maxCharacters: 120);
+
+        var merged = TtsTextSegmenter.MergeAdjacentSegments(
+            source,
+            sentences,
+            8,
+            unmergedOffset: 0);
+
+        Assert.Equal(
+            ["第一句。", "第二句。第三句。", "第四句。"],
+            merged.Select(segment => segment.Text).ToArray());
+
+        var midMerged = TtsTextSegmenter.MergeAdjacentSegments(
+            source,
+            sentences,
+            8,
+            unmergedOffset: 5);
+
+        Assert.Equal(
+            ["第一句。", "第二句。", "第三句。第四句。"],
+            midMerged.Select(segment => segment.Text).ToArray());
+    }
+
+    [Fact]
     public void SentenceSegmenterKeepsCrossPageSentenceTogether()
     {
         const string source = "本页末尾，下一页继续说完。";
@@ -716,6 +743,184 @@ public sealed class TtsTests
         {
             try { File.Delete(sourceOne); } catch { }
             try { File.Delete(sourceTwo); } catch { }
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    [Fact]
+    public async Task TimingMarkersHighlightEachSentenceDuringOneRequest()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var sentence = new string('甲', 119) + "。";
+            var text = string.Concat(Enumerable.Repeat(sentence, 6));
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, 4, 0), new TtsTimingMarker(4, 4, 1)]
+            };
+            var player = new SteppingClockPlayer();
+            var highlights = new List<(int Start, int Length)>();
+            var document = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (start, length) =>
+                {
+                    lock (highlights) highlights.Add((start, length));
+                    return Task.CompletedTask;
+                },
+                () => { });
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document);
+
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await WaitForPlaybackAsync(1);
+            player.ReleasePlayback();
+            await WaitForPlaybackAsync(2);
+            // Segment 2 is the small first-body sentence, starting at offset 120.
+            await WaitForHighlightAsync((120, 4));
+            player.Seconds = 1.2;
+            await WaitForHighlightAsync((124, 4));
+            await service.StopAsync();
+
+            async Task WaitForPlaybackAsync(int count)
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (player.PlaybackCount >= count) return;
+                    await Task.Delay(20);
+                }
+                Assert.Fail($"Playback {count} never started.");
+            }
+
+            async Task WaitForHighlightAsync((int Start, int Length) expected)
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < deadline)
+                {
+                    lock (highlights)
+                        if (highlights.Contains(expected)) return;
+                    await Task.Delay(30);
+                }
+                string actual; lock (highlights) actual = string.Join(",", highlights); Assert.Fail($"Missing highlight {expected}; got {actual}.");
+            }
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task FishAudioKeepsTitleAndFirstBodySentenceSmallThenRampsToMergedAudio()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var sentences = Enumerable.Range(0, 8)
+                .Select(i => $"{i:D2}" + new string('甲', 47) + "。").ToArray();
+            var sentence = sentences[0];
+            var text = string.Concat(sentences);
+            var engine = new FakeEngine { EngineId = FishAudioTtsEngine.ProviderId };
+            var player = new FakePlayer();
+            var document = new ReaderTtsDocument(
+                "chapter", text, 0,
+                (_, _) => Task.CompletedTask, () => { });
+            var stopped = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+            service.StateChanged += (_, args) =>
+            {
+                if (args.State == TtsPlaybackState.Stopped) stopped.TrySetResult(true);
+            };
+
+            await service.StartAsync(new TtsSettings
+            {
+                AutoAdvance = false,
+                PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments,
+            });
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var requests = engine.Requests.ToArray();
+            Assert.Equal(sentence, requests[0].Text);
+            Assert.Contains(requests, request => request.Text == sentences[1]);
+            Assert.Contains(requests, request => request.Text == sentences[2]);
+            Assert.Contains(requests, request => request.Text == sentences[3]);
+            Assert.Contains(requests, request => request.Text == string.Concat(sentences[4..]));
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task PlaybackQueueReportsBufferedOrPendingItems()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+            Assert.False(queue.IsBufferedOrPending(QueueItem("缓存探测")));
+            await queue.GetOrCreateAsync(QueueItem("缓存探测"));
+            Assert.True(queue.IsBufferedOrPending(QueueItem("缓存探测")));
+            Assert.False(queue.IsBufferedOrPending(QueueItem("另一段")));
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task FishAudioPrefetchesNextChapterNearTheEnd()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine { EngineId = FishAudioTtsEngine.ProviderId };
+            var player = new FakePlayer();
+            var document = new ReaderTtsDocument(
+                "book:chapter",
+                "第一句。第二句。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "chapter");
+            var nextDocument = new ReaderTtsDocument(
+                "book:chapter2",
+                "下一章甲。下一章乙。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "chapter2");
+            var stopped = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document,
+                _ => Task.FromResult(true),
+                prefetchDocumentAccessor: _ => Task.FromResult<ReaderTtsDocument?>(nextDocument));
+            service.StateChanged += (_, args) =>
+            {
+                if (args.State == TtsPlaybackState.Stopped)
+                    stopped.TrySetResult(true);
+            };
+
+            await service.StartAsync(new TtsSettings
+            {
+                AutoAdvance = false,
+                PrefetchCount = FishAudioTtsEngine.BufferLowWaterSegments,
+            });
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(150);
+
+            Assert.Contains(engine.Requests, request => request.Text.StartsWith("下一章"));
+        }
+        finally
+        {
             DeleteTemporaryDirectory(root);
         }
     }
@@ -1036,6 +1241,280 @@ public sealed class TtsTests
         }
     }
 
+    [Fact]
+    public async Task TimingMarkersContinueHighlightingAfterPauseAndResume()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            const string text = "一二三四五六七八。";
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, 4, 0), new TtsTimingMarker(4, 5, 1.0)]
+            };
+            var player = new ClockPlayer();
+            var highlights = new List<(int Start, int Length)>();
+            var document = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (start, length) =>
+                {
+                    lock (highlights) highlights.Add((start, length));
+                    return Task.CompletedTask;
+                },
+                () => { });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await WaitForHighlightAsync((0, 4));
+
+            service.PauseOrResume();
+            Assert.Equal(TtsPlaybackState.Paused, service.State);
+            player.Seconds = 1.5;
+            await Task.Delay(120);
+            lock (highlights) Assert.DoesNotContain((4, 5), highlights);
+
+            service.PauseOrResume();
+            Assert.Equal(TtsPlaybackState.Playing, service.State);
+            await WaitForHighlightAsync((4, 5));
+            await service.StopAsync();
+
+            async Task WaitForHighlightAsync((int Start, int Length) expected)
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < deadline)
+                {
+                    lock (highlights)
+                        if (highlights.Contains(expected)) return;
+                    await Task.Delay(30);
+                }
+                string actual;
+                lock (highlights) actual = string.Join(",", highlights);
+                Assert.Fail($"Missing highlight {expected}; got {actual}.");
+            }
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task TtsSettingsStoreRoundTripsShowAllVoicesAndVoiceCulture()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppPaths(root);
+            var store = new TtsSettingsStore(paths);
+            await store.SaveAsync(new TtsSettings
+            {
+                Voice = "Samantha",
+                VoiceCulture = "en-US",
+                ShowAllVoices = true,
+                Speed = 1.25
+            });
+
+            var loaded = await new TtsSettingsStore(paths).LoadAsync();
+            Assert.Equal("Samantha", loaded.Voice);
+            Assert.Equal("en-US", loaded.VoiceCulture);
+            Assert.True(loaded.ShowAllVoices);
+            Assert.Equal(1.25, loaded.Speed);
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task NextChapterPrefetchUsesUpdatedSettingsAfterUpdateSettings()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            var player = new SteppingClockPlayer();
+            var document = new ReaderTtsDocument(
+                "book:ch1",
+                "第一句。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "ch1");
+            var nextDocument = new ReaderTtsDocument(
+                "book:ch2",
+                "下一章正文。",
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                BookKey: "book",
+                ChapterKey: "ch2");
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document,
+                prefetchDocumentAccessor: _ => Task.FromResult<ReaderTtsDocument?>(nextDocument));
+
+            await service.StartAsync(new TtsSettings
+            {
+                Voice = "voice-a",
+                Speed = 1.0,
+                AutoAdvance = true,
+                PrefetchCount = 2
+            });
+            await WaitForPlaybackCountAsync(1);
+
+            service.UpdateSettings(new TtsSettings
+            {
+                Voice = "voice-b",
+                Speed = 1.5,
+                AutoAdvance = true,
+                PrefetchCount = 2
+            });
+            await WaitForPlaybackCountAsync(2);
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+            while (DateTime.UtcNow < deadline
+                && !engine.Requests.Any(r =>
+                    r.Text == "下一章正文。"
+                    && r.Options.Voice == "voice-b"
+                    && r.Options.RatePercent == 50))
+            {
+                await Task.Delay(30);
+            }
+
+            Assert.Contains(
+                engine.Requests,
+                r => r.Text == "下一章正文。"
+                    && r.Options.Voice == "voice-b"
+                    && r.Options.RatePercent == 50);
+            await service.StopAsync();
+
+            async Task WaitForPlaybackCountAsync(int target)
+            {
+                var timeout = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < timeout)
+                {
+                    if (player.PlaybackCount >= target) return;
+                    await Task.Delay(20);
+                }
+                Assert.Fail($"Expected PlaybackCount >= {target}, actual {player.PlaybackCount}.");
+            }
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task CancelPreviewAsyncStopsActivePreviewAndAllowsImmediateStartAsync()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            var player = new SteppingClockPlayer();
+            var document = new ReaderTtsDocument("chapter", "正文朗读。", 0, (_, _) => Task.CompletedTask, () => { });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+
+            var previewTask = service.PreviewAsync(new TtsSettings());
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+            while (DateTime.UtcNow < deadline && player.PlaybackCount < 1)
+                await Task.Delay(20);
+            Assert.Equal(1, player.PlaybackCount);
+
+            await service.CancelPreviewAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => previewTask);
+
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+            while (DateTime.UtcNow < deadline && player.PlaybackCount < 2)
+                await Task.Delay(20);
+            Assert.Equal(2, player.PlaybackCount);
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task StopAfterCurrentChapterStopsAtChapterEndWithoutAdvancing()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            var player = new FakePlayer();
+            var advanceCalled = false;
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var document = new ReaderTtsDocument("book:0", "本章唯一一句。", 0, (_, _) => Task.CompletedTask, () => { });
+            using var service = new TtsService(
+                engine,
+                new TtsCacheManager(root),
+                player,
+                () => document,
+                advanceChapterAsync: _ =>
+                {
+                    advanceCalled = true;
+                    return Task.FromResult(true);
+                });
+            service.StateChanged += (_, args) =>
+            {
+                if (args.State == TtsPlaybackState.Stopped) stopped.TrySetResult();
+            };
+
+            service.StopAfterCurrentChapter = true;
+            await service.StartAsync(new TtsSettings { AutoAdvance = true, PrefetchCount = 0 });
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            Assert.False(advanceCalled);
+            Assert.False(service.StopAfterCurrentChapter);
+            Assert.Equal(1, player.PlayCount);
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public void LocalSystemEngineParsesMacVoicesWithNumericRegionCodes()
+    {
+        const string sample = """
+            Eddy (Spanish (Latin America)) es_419    # ¡Hola!
+            Majed               ar_001    # مرحبا
+            Tingting            zh_CN     # 您好
+            """;
+
+        var voices = LocalSystemTtsEngine.ParseMacVoices(sample);
+
+        Assert.Collection(
+            voices,
+            v =>
+            {
+                Assert.Equal("Eddy (Spanish (Latin America))", v.Id);
+                Assert.Equal("es-419", v.Culture);
+            },
+            v =>
+            {
+                Assert.Equal("Majed", v.Id);
+                Assert.Equal("ar-001", v.Culture);
+            },
+            v =>
+            {
+                Assert.Equal("Tingting", v.Id);
+                Assert.Equal("zh-CN", v.Culture);
+            });
+    }
+
+    [Fact]
+    public void ReaderTtsTextSnapshotWithStartOffsetPreservesSourceMapping()
+    {
+        var snapshot = new ReaderTtsTextSnapshot("一二三四", 0, [10, 20, 30, 40], [2]);
+        var moved = snapshot.WithStartOffset(2);
+
+        Assert.Equal(2, moved.StartOffset);
+        Assert.Same(snapshot.Text, moved.Text);
+        Assert.Same(snapshot.PageBreakOffsets, moved.PageBreakOffsets);
+        Assert.Equal(snapshot.MapToSource(2, 2), moved.MapToSource(2, 2));
+        Assert.Equal(4, snapshot.WithStartOffset(99).StartOffset);
+        Assert.Equal(0, snapshot.WithStartOffset(-5).StartOffset);
+    }
+
     private static string CreateTemporaryDirectory()
     {
         var path = Path.Combine(
@@ -1069,6 +1548,7 @@ public sealed class TtsTests
         public System.Collections.Concurrent.ConcurrentQueue<(string Text, TtsOptions Options)> Requests { get; } = new();
         public bool BlockGeneration { get; set; }
         public IReadOnlyList<TtsTimingMarker>? TimingMarkers { get; set; }
+        public IReadOnlyList<TtsTimingMarker>? WordTimingMarkers { get; set; }
         public TaskCompletionSource GenerationStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int SynthesisCount => Volatile.Read(ref _synthesisCount);
@@ -1102,7 +1582,11 @@ public sealed class TtsTests
                 Path.GetTempPath(),
                 "libzora-fake-" + Guid.NewGuid().ToString("N") + ".mp3");
             await File.WriteAllBytesAsync(path, [1], cancellationToken);
-            return TtsResult.Success(path) with { TimingMarkers = TimingMarkers };
+            return TtsResult.Success(path) with
+            {
+                TimingMarkers = TimingMarkers,
+                WordTimingMarkers = WordTimingMarkers
+            };
         }
 
         public void Dispose()
@@ -1375,11 +1859,58 @@ public sealed class TtsTests
         public void Dispose() => Stop();
     }
 
+    private sealed class SteppingClockPlayer : ITtsAudioPlayer, ITtsPlaybackClock
+    {
+        private readonly object _sync = new();
+        private TaskCompletionSource? _playback;
+        private int _playbackCount;
+        public double Seconds;
+
+        public int PlaybackCount => Volatile.Read(ref _playbackCount);
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public bool IsPaused => false;
+
+        public async Task PlayAsync(string audioPath, CancellationToken cancellationToken = default)
+        {
+            TaskCompletionSource playback;
+            lock (_sync)
+            {
+                playback = _playback = new TaskCompletionSource(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                Interlocked.Increment(ref _playbackCount);
+            }
+            try { await playback.Task.WaitAsync(cancellationToken); }
+            finally
+            {
+                lock (_sync)
+                    if (ReferenceEquals(_playback, playback)) _playback = null;
+            }
+        }
+
+        public void ReleasePlayback()
+        {
+            lock (_sync) _playback?.TrySetResult();
+        }
+
+        public bool TryGetPosition(out TimeSpan position)
+        {
+            position = TimeSpan.FromSeconds(Volatile.Read(ref Seconds));
+            return true;
+        }
+
+        public void Pause() { }
+        public void Resume() { }
+        public void Stop() => ReleasePlayback();
+        public void Dispose() => Stop();
+    }
+
     private sealed class ClockPlayer : ITtsAudioPlayer, ITtsPlaybackClock
     {
         private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public double Seconds;
+        public double? DurationSeconds;
         public bool IsAvailable => true;
         public string? UnavailableReason => null;
         public bool IsPaused { get; private set; }
@@ -1388,6 +1919,16 @@ public sealed class TtsTests
             position = TimeSpan.FromSeconds(Volatile.Read(ref Seconds));
             return !IsPaused && !_finished.Task.IsCompleted;
         }
+        public bool TryGetDuration(out TimeSpan duration)
+        {
+            if (DurationSeconds is { } seconds && seconds > 0)
+            {
+                duration = TimeSpan.FromSeconds(seconds);
+                return true;
+            }
+            duration = default;
+            return false;
+        }
         public async Task PlayAsync(string audioPath, CancellationToken cancellationToken = default)
         {
             Started.TrySetResult();
@@ -1395,6 +1936,253 @@ public sealed class TtsTests
         }
         public void Pause() => IsPaused = true;
         public void Resume() => IsPaused = false;
+        public void Stop() => _finished.TrySetCanceled();
+        public void Dispose() => Stop();
+    }
+
+    [Fact]
+    public async Task CrossPageNavigationUsesWordTimingMarkersMidSentence()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var text = new string('词', 80) + "。";
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, text.Length, 0)],
+                WordTimingMarkers = [new TtsTimingMarker(0, 10, 0), new TtsTimingMarker(40, 10, 1.5)]
+            };
+            var player = new ClockPlayer();
+            var navigated = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var document = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                PageBreakOffsets: [40],
+                NavigateToSpeechOffset: (offset, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    navigated.TrySetResult(offset);
+                    return Task.CompletedTask;
+                });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            player.Seconds = 1.0;
+            await Task.Delay(120);
+            Assert.False(navigated.Task.IsCompleted);
+            player.Seconds = 1.5;
+            Assert.Equal(40, await navigated.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task CrossPageNavigationInterpolatesWithDurationFallbackWhenWordMarkersAbsent()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var text = new string('字', 100) + "。";
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, text.Length, 0)]
+            };
+            var player = new ClockPlayer { DurationSeconds = 4.0 };
+            var navigated = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var document = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                PageBreakOffsets: [50],
+                NavigateToSpeechOffset: (offset, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    navigated.TrySetResult(offset);
+                    return Task.CompletedTask;
+                });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            player.Seconds = 1.5;
+            await Task.Delay(120);
+            Assert.False(navigated.Task.IsCompleted);
+            player.Seconds = 2.1;
+            Assert.Equal(50, await navigated.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task TimingHighlightsContinueAfterPauseAndResume()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var sentence = new string('甲', 119) + "。";
+            var text = string.Concat(Enumerable.Repeat(sentence, 6));
+            var engine = new FakeEngine
+            {
+                EngineId = FishAudioTtsEngine.ProviderId,
+                TimingMarkers = [new TtsTimingMarker(0, 4, 0), new TtsTimingMarker(120, 4, 1.0)]
+            };
+            var player = new SteppingClockPlayer();
+            var highlights = new List<(int Start, int Length)>();
+            var document = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (start, length) =>
+                {
+                    lock (highlights) highlights.Add((start, length));
+                    return Task.CompletedTask;
+                },
+                () => { });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => document);
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await WaitForPlaybackCountAsync(player, 1);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 2);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 3);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 4);
+            player.ReleasePlayback();
+            await WaitForPlaybackCountAsync(player, 5);
+            // Exercise the steady-state merged pair, not a small startup chunk.
+
+            service.PauseOrResume();
+            Assert.Equal(TtsPlaybackState.Paused, service.State);
+            await Task.Delay(120);
+            service.PauseOrResume();
+            Assert.Equal(TtsPlaybackState.Playing, service.State);
+
+            player.Seconds = 1.1;
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                lock (highlights)
+                    if (highlights.Contains((600, 4))) break;
+                await Task.Delay(30);
+            }
+            lock (highlights)
+                Assert.Contains((600, 4), highlights);
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task LayoutChangeRefreshesCrossPageBreaksWithoutAbortingSpeechFollow()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            const string text = "一二三四五六七八九十。";
+            var player = new LivePlayer();
+            var navigated = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ReaderTtsDocument? activeDoc = null;
+            activeDoc = new ReaderTtsDocument(
+                "chapter",
+                text,
+                0,
+                (_, _) => Task.CompletedTask,
+                () => { },
+                PageBreakOffsets: [9],
+                NavigateToSpeechOffset: (offset, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    navigated.TrySetResult(offset);
+                    return Task.CompletedTask;
+                });
+            using var service = new TtsService(new FakeEngine(), new TtsCacheManager(root), player, () => activeDoc);
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            activeDoc = activeDoc with { PageBreakOffsets = [4] };
+            service.NotifyLayoutChanged();
+            player.Position = 4;
+            Assert.Equal(4, await navigated.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task LiveSpeechPreparesNextSentenceDuringPlayback()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var prepared = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var player = new PreparingLivePlayer(text => prepared.TrySetResult(text));
+            var document = new ReaderTtsDocument("chapter", "第一句。第二句。", 0, (_, _) => Task.CompletedTask, () => { });
+            using var service = new TtsService(new FakeEngine(), new TtsCacheManager(root), player, () => document);
+            await service.StartAsync(new TtsSettings { AutoAdvance = false, PrefetchCount = 0 });
+            Assert.Equal("第二句。", await prepared.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            await service.StopAsync();
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    [Fact]
+    public async Task ExternalResumeReplaysCurrentSegmentAfterSettingsChangeWhilePaused()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var engine = new FakeEngine();
+            var player = new InterruptibleLivePlayer();
+            var doc = new ReaderTtsDocument("chapter", "第一句。第二句。", 0, (_, _) => Task.CompletedTask, () => { });
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => doc);
+            var run = service.StartAsync(new TtsSettings { AutoAdvance = false });
+            await player.Speaking.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            player.SimulateExternalPause(true);
+            Assert.Equal(TtsPlaybackState.Paused, service.State);
+            service.UpdateSettings(new TtsSettings { Speed = 1.6, AutoAdvance = false });
+
+            player.SimulateExternalPause(false);
+            await player.SecondSentenceDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(60, player.LastRatePercent);
+            await service.StopAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { DeleteTemporaryDirectory(root); }
+    }
+
+    private static async Task WaitForPlaybackCountAsync(SteppingClockPlayer player, int count)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (player.PlaybackCount >= count) return;
+            await Task.Delay(20);
+        }
+        Assert.Fail($"Playback {count} never started.");
+    }
+
+    private sealed class PreparingLivePlayer(Action<string> onPrepare) : ITtsAudioPlayer, ITtsLiveSpeechPlayer
+    {
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public bool IsPaused => false;
+        public void PrepareNext(string text, TtsOptions options) => onPrepare(text);
+        public bool TryGetSpeechPosition(out int offset) { offset = -1; return false; }
+        public async Task SpeakAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
+            => await _finished.Task.WaitAsync(cancellationToken);
+        public Task PlayAsync(string audioPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void Pause() { }
+        public void Resume() { }
         public void Stop() => _finished.TrySetCanceled();
         public void Dispose() => Stop();
     }

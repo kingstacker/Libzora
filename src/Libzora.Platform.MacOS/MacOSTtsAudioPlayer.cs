@@ -1,10 +1,12 @@
 using System.Runtime.InteropServices;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.Platform.MacOS;
 
 /// <summary>
-/// Plays cached MP3 files in-process with AVFoundation's <c>AVAudioPlayer</c>.
+/// Plays cached audio files in-process with AVFoundation's <c>AVAudioPlayer</c>,
+/// with look-ahead preloading and exact-format trailing silence playback.
 /// </summary>
 /// <remarks>
 /// The previous backend ran <c>/usr/bin/afplay</c> and paused it with
@@ -15,17 +17,23 @@ namespace Libzora.Platform.MacOS;
 /// both: there is no child process to stop or orphan.
 /// All AVAudioPlayer calls are serialized under <see cref="_gate"/>.
 /// </remarks>
-public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
+public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, ITtsExternalPlaybackObserver, ITtsAudioPausePlayer, ITtsAudioPreloader
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(25);
+    private static readonly TimeSpan SilencePollInterval = TimeSpan.FromMilliseconds(25);
 
     private readonly object _gate = new();
     private Playback? _current;
+    private IntPtr _preloadedPlayer;
+    private string? _preloadedAudioPath;
     private bool _disposed;
 
-    private sealed class Playback(IntPtr player)
+    public event Action<bool>? ExternalPauseStateChanged;
+
+    private sealed class Playback(IntPtr player, bool isSilence)
     {
         public IntPtr Player { get; } = player;
+        public bool IsSilence { get; } = isSilence;
         public TaskCompletionSource<object?> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Timer? Timer { get; set; }
@@ -50,30 +58,200 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
         }
     }
 
+    public bool TryGetPosition(out TimeSpan position)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _current is not { } playback || playback.IsSilence)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            var seconds = AVFoundation.CurrentTime(playback.Player);
+            if (!double.IsFinite(seconds) || seconds < 0)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            position = TimeSpan.FromSeconds(seconds);
+            return true;
+        }
+    }
+
+    public void PrepareNextAudio(string audioPath)
+    {
+        if (_disposed || !OperatingSystem.IsMacOS() || !AVFoundation.IsAvailable
+            || string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath))
+        {
+            return;
+        }
+
+        var fullPath = Path.GetFullPath(audioPath);
+        lock (_gate)
+        {
+            if (_disposed
+                || (_preloadedPlayer != IntPtr.Zero
+                    && string.Equals(_preloadedAudioPath, fullPath, StringComparison.Ordinal)))
+            {
+                return;
+            }
+        }
+
+        IntPtr candidate;
+        try { candidate = AVFoundation.CreatePlayer(fullPath); }
+        catch { return; }
+
+        var stale = IntPtr.Zero;
+        lock (_gate)
+        {
+            if (_disposed || string.Equals(_preloadedAudioPath, fullPath, StringComparison.Ordinal))
+            {
+                stale = candidate;
+            }
+            else
+            {
+                stale = _preloadedPlayer;
+                _preloadedPlayer = candidate;
+                _preloadedAudioPath = fullPath;
+            }
+        }
+
+        if (stale != IntPtr.Zero)
+            AVFoundation.StopAndRelease(stale);
+    }
+
+    public void ClearPreparedAudio()
+    {
+        IntPtr stale;
+        lock (_gate)
+        {
+            stale = _preloadedPlayer;
+            _preloadedPlayer = IntPtr.Zero;
+            _preloadedAudioPath = null;
+        }
+        if (stale != IntPtr.Zero)
+            AVFoundation.StopAndRelease(stale);
+    }
+
     public Task PlayAsync(
         string audioPath,
         CancellationToken cancellationToken = default)
+        => PlaySingleFileAsync(audioPath, isSilence: false, cancellationToken);
+
+    public async Task PlayWithPauseAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken = default)
     {
+        var silenceTask = trailingPause > TimeSpan.Zero
+            ? PrepareSilencePlayerAsync(audioPath, trailingPause, cancellationToken)
+            : null;
+        try
+        {
+            await PlaySingleFileAsync(audioPath, isSilence: false, cancellationToken).ConfigureAwait(false);
+            if (silenceTask is null) return;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var (silencePath, silencePlayer) = await silenceTask.ConfigureAwait(false);
+            silenceTask = null;
+            if (!string.IsNullOrWhiteSpace(silencePath))
+                await PlaySingleFileAsync(silencePath, isSilence: true, cancellationToken, silencePlayer)
+                    .ConfigureAwait(false);
+            else if (silencePlayer != IntPtr.Zero)
+                AVFoundation.StopAndRelease(silencePlayer);
+        }
+        finally
+        {
+            await ReleaseUnusedPreparedSilenceAsync(silenceTask).ConfigureAwait(false);
+        }
+    }
+
+    private Task PlaySingleFileAsync(
+        string audioPath,
+        bool isSilence,
+        CancellationToken cancellationToken)
+        => PlaySingleFileAsync(audioPath, isSilence, cancellationToken, preparedPlayerPtr: IntPtr.Zero);
+
+    private Task PlaySingleFileAsync(
+        string audioPath,
+        bool isSilence,
+        CancellationToken cancellationToken,
+        IntPtr preparedPlayerPtr)
+    {
+        if (preparedPlayerPtr != IntPtr.Zero && (_disposed || cancellationToken.IsCancellationRequested))
+            AVFoundation.StopAndRelease(preparedPlayerPtr);
+
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(audioPath);
         if (!OperatingSystem.IsMacOS())
             throw new PlatformNotSupportedException(UnavailableReason);
         if (!AVFoundation.IsAvailable)
             throw new InvalidOperationException(UnavailableReason);
-        if (!File.Exists(audioPath))
-            throw new FileNotFoundException("TTS 音频文件不存在。", audioPath);
+        var fullPath = Path.GetFullPath(audioPath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("TTS 音频文件不存在。", fullPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        Stop();
+        var preloaded = preparedPlayerPtr;
+        if (!isSilence && preloaded == IntPtr.Zero)
+        {
+            lock (_gate)
+            {
+                if (_preloadedPlayer != IntPtr.Zero
+                    && string.Equals(_preloadedAudioPath, fullPath, StringComparison.Ordinal))
+                {
+                    preloaded = _preloadedPlayer;
+                    _preloadedPlayer = IntPtr.Zero;
+                    _preloadedAudioPath = null;
+                }
+            }
+        }
+
+        try
+        {
+            StopInternal(clearPrepared: false);
+        }
+        catch
+        {
+            if (preloaded != IntPtr.Zero) AVFoundation.StopAndRelease(preloaded);
+            throw;
+        }
 
         Playback playback;
+        IntPtr playerPtr;
+        try
+        {
+            playerPtr = preloaded != IntPtr.Zero ? preloaded : AVFoundation.CreatePlayer(fullPath);
+        }
+        catch
+        {
+            if (preloaded != IntPtr.Zero) AVFoundation.StopAndRelease(preloaded);
+            throw;
+        }
+        var disposed = false;
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            playback = new Playback(AVFoundation.CreatePlayer(Path.GetFullPath(audioPath)));
-            _current = playback;
-            if (AVFoundation.Play(playback.Player))
-                playback.Timer = new Timer(_ => Poll(playback), null, PollInterval, PollInterval);
+            if (_disposed)
+            {
+                disposed = true;
+                playback = new Playback(playerPtr, isSilence);
+            }
+            else
+            {
+                playback = new Playback(playerPtr, isSilence);
+                _current = playback;
+                if (AVFoundation.Play(playback.Player))
+                {
+                    var interval = isSilence ? SilencePollInterval : PollInterval;
+                    playback.Timer = new Timer(_ => Poll(playback), null, interval, interval);
+                }
+            }
+        }
+
+        if (disposed)
+        {
+            AVFoundation.StopAndRelease(playerPtr);
+            throw new ObjectDisposedException(nameof(MacOSTtsAudioPlayer));
         }
 
         if (playback.Timer is null)
@@ -95,6 +273,54 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
         return playback.Completion.Task;
     }
 
+    private async Task<(string? Path, IntPtr Player)> PrepareSilencePlayerAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var silencePath = await TtsSilenceFileCache.Shared
+                .GetOrCreateSilenceWavAsync(audioPath, trailingPause, cancellationToken)
+                .ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(silencePath)
+                || _disposed
+                || cancellationToken.IsCancellationRequested
+                || !OperatingSystem.IsMacOS()
+                || !AVFoundation.IsAvailable)
+            {
+                return (null, IntPtr.Zero);
+            }
+
+            var fullPath = Path.GetFullPath(silencePath);
+            var playerPtr = AVFoundation.CreatePlayer(fullPath);
+            return (fullPath, playerPtr);
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, IntPtr.Zero);
+        }
+        catch
+        {
+            return (null, IntPtr.Zero);
+        }
+    }
+
+    private static async Task ReleaseUnusedPreparedSilenceAsync(
+        Task<(string? Path, IntPtr Player)>? silenceTask)
+    {
+        if (silenceTask is null) return;
+        try
+        {
+            var (_, playerPtr) = await silenceTask.ConfigureAwait(false);
+            if (playerPtr != IntPtr.Zero)
+                AVFoundation.StopAndRelease(playerPtr);
+        }
+        catch
+        {
+        }
+    }
+
     public void Pause()
     {
         lock (_gate)
@@ -108,29 +334,66 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
 
     public void Resume()
     {
+        Playback? failed = null;
         lock (_gate)
         {
             var playback = _current;
             if (playback is null || !playback.Paused) return;
             if (AVFoundation.Play(playback.Player))
                 playback.Paused = false;
+            else
+                failed = playback;
         }
+        if (failed is not null)
+            Finish(failed, new InvalidOperationException("无法恢复播放 TTS 音频，请检查音频输出设备。"));
     }
 
-    public void Stop()
+    public void Stop() => StopInternal(clearPrepared: true);
+
+    private void StopInternal(bool clearPrepared)
     {
         Playback? playback;
-        lock (_gate) playback = _current;
+        IntPtr stalePrepared = IntPtr.Zero;
+        lock (_gate)
+        {
+            playback = _current;
+            if (clearPrepared)
+            {
+                stalePrepared = _preloadedPlayer;
+                _preloadedPlayer = IntPtr.Zero;
+                _preloadedAudioPath = null;
+            }
+        }
+        if (stalePrepared != IntPtr.Zero)
+            AVFoundation.StopAndRelease(stalePrepared);
         if (playback is not null)
             Finish(playback, new OperationCanceledException());
     }
 
     private void Poll(Playback playback)
     {
+        var interrupted = false;
         lock (_gate)
         {
             if (!ReferenceEquals(_current, playback) || playback.Paused) return;
             if (AVFoundation.IsPlaying(playback.Player)) return;
+
+            if (!playback.IsSilence)
+            {
+                var duration = AVFoundation.Duration(playback.Player);
+                var currentTime = AVFoundation.CurrentTime(playback.Player);
+                if (double.IsFinite(duration) && double.IsFinite(currentTime)
+                    && duration > 0.5 && currentTime > 0.05 && currentTime + 0.4 < duration)
+                {
+                    playback.Paused = true;
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted)
+        {
+            ExternalPauseStateChanged?.Invoke(true);
+            return;
         }
         // Not paused and no longer playing: the segment reached its end.
         Finish(playback, null);
@@ -198,6 +461,10 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
 
         public static bool IsPlaying(IntPtr player) => WithPool(() => SendBool(player, Sel("isPlaying")));
 
+        public static double CurrentTime(IntPtr player) => WithPool(() => SendDouble(player, Sel("currentTime")));
+
+        public static double Duration(IntPtr player) => WithPool(() => SendDouble(player, Sel("duration")));
+
         public static void Pause(IntPtr player) => WithPool(() =>
         {
             SendVoid(player, Sel("pause"));
@@ -261,6 +528,9 @@ public sealed class MacOSTtsAudioPlayer : ITtsAudioPlayer
         [DllImport(ObjC, EntryPoint = "objc_msgSend")]
         [return: MarshalAs(UnmanagedType.U1)]
         private static extern bool SendBool(IntPtr receiver, IntPtr selector);
+
+        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+        private static extern double SendDouble(IntPtr receiver, IntPtr selector);
 
         [DllImport(ObjC, EntryPoint = "objc_msgSend")]
         private static extern void SendVoid(IntPtr receiver, IntPtr selector);

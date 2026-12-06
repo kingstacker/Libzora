@@ -61,6 +61,11 @@ public partial class MainWindow
         McpAnnotationsEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
         McpBookmarksEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
         McpReadingDashboardEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
+        McpBookContentEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
+        McpBookReflectionEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
+        McpEditMetadataEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
+        McpTrashEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
+        McpRestoreTrashEnabledCheck.IsCheckedChanged += (_, _) => McpSettingsControlChanged();
         _mcpSettingsInitialized = true;
 
         if (McpSettingsHaveUnsavedChanges())
@@ -102,7 +107,12 @@ public partial class MainWindow
             McpAnnotationsEnabledCheck.IsChecked = settings.AnnotationsEnabled;
             McpBookmarksEnabledCheck.IsChecked = settings.BookmarksEnabled;
             McpReadingDashboardEnabledCheck.IsChecked = settings.ReadingDashboardEnabled;
-            McpSettingsStatusText.Text = string.Empty;
+            McpBookContentEnabledCheck.IsChecked = settings.BookContentEnabled;
+            McpBookReflectionEnabledCheck.IsChecked = settings.BookReflectionEnabled;
+            McpEditMetadataEnabledCheck.IsChecked = settings.EditMetadataEnabled;
+            McpTrashEnabledCheck.IsChecked = settings.TrashEnabled;
+            McpRestoreTrashEnabledCheck.IsChecked = settings.RestoreTrashEnabled;
+            SetLocalizedStatusText(McpSettingsStatusText, null);
             UpdateMcpTransportControls();
         }
         finally
@@ -129,7 +139,7 @@ public partial class MainWindow
     private void GenerateMcpAccessTokenButton_Click(object? sender, RoutedEventArgs e)
     {
         McpAccessTokenBox.Text = GenerateMcpAccessToken();
-        McpSettingsStatusText.Text = T("访问令牌已生成。");
+        SetLocalizedStatusText(McpSettingsStatusText, () => T("访问令牌已生成。"));
         McpAccessTokenBox.Focus();
         McpAccessTokenBox.SelectAll();
     }
@@ -184,7 +194,12 @@ public partial class MainWindow
         SearchBookContentEnabled = McpSearchBookContentEnabledCheck.IsChecked == true,
         AnnotationsEnabled = McpAnnotationsEnabledCheck.IsChecked == true,
         BookmarksEnabled = McpBookmarksEnabledCheck.IsChecked == true,
-        ReadingDashboardEnabled = McpReadingDashboardEnabledCheck.IsChecked == true
+        ReadingDashboardEnabled = McpReadingDashboardEnabledCheck.IsChecked == true,
+        BookContentEnabled = McpBookContentEnabledCheck.IsChecked == true,
+        BookReflectionEnabled = McpBookReflectionEnabledCheck.IsChecked == true,
+        EditMetadataEnabled = McpEditMetadataEnabledCheck.IsChecked == true,
+        TrashEnabled = McpTrashEnabledCheck.IsChecked == true,
+        RestoreTrashEnabled = McpRestoreTrashEnabledCheck.IsChecked == true
     });
 
     private void ScheduleMcpSettingsAutoSave()
@@ -254,16 +269,18 @@ public partial class MainWindow
             {
                 McpServer = ReadMcpSettingsFromControls()
             });
-            _appSettings = settings;
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
+            _appSettings = settings;
             _mcpSettingsSavedVersion = version;
+            _ = ApplyMcpRuntimeAsync(settings.McpServer);
             HandleLocalDataChanged(LocalDataChangeKind.Settings);
-            McpSettingsStatusText.Text = T("MCP 设置已保存。");
+            SetLocalizedStatusText(McpSettingsStatusText, () => T("MCP 设置已保存。"));
             return true;
         }
         catch (Exception exception)
         {
-            McpSettingsStatusText.Text = T("保存 MCP 设置失败：{0}", UiText.Localize(exception.Message));
+            var errorMessage = exception.Message;
+            SetLocalizedStatusText(McpSettingsStatusText, () => T("保存 MCP 设置失败：{0}", UiText.Localize(errorMessage)));
             return false;
         }
         finally
@@ -277,10 +294,17 @@ public partial class MainWindow
         _mcpExecutablePath = ResolveMcpExecutablePath();
         var exists = File.Exists(_mcpExecutablePath);
         McpExecutablePathText.Text = _mcpExecutablePath;
-        McpExecutableStatusText.Text = exists
-            ? T("MCP server 已就绪")
-            : T("未构建 MCP server");
-        var brush = AppAppearanceResources.GetBrush(exists ? "SuccessBrush" : "DangerBrush");
+        var state = _mcpRuntimeStatus?.State ?? (exists ? McpRuntimeState.Stopped : McpRuntimeState.NotInstalled);
+        McpExecutableStatusText.Text = state switch
+        {
+            McpRuntimeState.Running => T("MCP 服务运行中"),
+            McpRuntimeState.Starting => T("MCP 服务启动中"),
+            McpRuntimeState.Failed => T("MCP 服务启动失败") + (string.IsNullOrWhiteSpace(_mcpRuntimeStatus?.Detail) ? "" : ": " + _mcpRuntimeStatus.Detail),
+            McpRuntimeState.Stopped when ReadMcpSettingsFromControls().Transport == McpStdioTransport && exists => T("MCP server 已安装"),
+            McpRuntimeState.Stopped => T("MCP 服务已停止"),
+            _ => T("未构建 MCP server")
+        };
+        var brush = AppAppearanceResources.GetBrush(state == McpRuntimeState.Running ? "SuccessBrush" : state == McpRuntimeState.Failed || !exists ? "DangerBrush" : "MutedInkBrush");
         McpExecutableStatusDot.Fill = brush;
         McpExecutableStatusText.Foreground = brush;
     }
@@ -305,6 +329,8 @@ public partial class MainWindow
             foreach (var name in executableNames)
             {
                 AddCandidate(Path.Combine(repositoryRoot, "artifacts", "Libzora-debug-win-x64-latest", name));
+                AddCandidate(Path.Combine(repositoryRoot, "src", "Libzora.McpServer", "bin", "Debug", "net10.0-windows10.0.19041.0", name));
+                AddCandidate(Path.Combine(repositoryRoot, "src", "Libzora.McpServer", "bin", "Debug", "net10.0-windows10.0.19041.0", "win-x64", "publish", name));
                 AddCandidate(Path.Combine(repositoryRoot, "src", "Libzora.McpServer", "bin", "Debug", "net10.0", name));
                 AddCandidate(Path.Combine(repositoryRoot, "src", "Libzora.McpServer", "bin", "Debug", "net10.0", "win-x64", name));
                 AddCandidate(Path.Combine(repositoryRoot, "src", "Libzora.McpServer", "bin", "Debug", "net10.0", "win-x64", "publish", name));
@@ -356,26 +382,27 @@ public partial class MainWindow
         RefreshMcpExecutableStatus();
         await CopyMcpConfigurationAsync(
             BuildAiPrompt(),
-            T("MCP 接入说明已复制到剪贴板。"));
+            () => T("MCP 接入说明已复制到剪贴板。"));
     }
 
-    private async Task CopyMcpConfigurationAsync(string configuration, string? successMessage = null)
+    private async Task CopyMcpConfigurationAsync(string configuration, Func<string>? successMessageFactory = null)
     {
         try
         {
             if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             {
-                McpSettingsStatusText.Text = T("剪贴板不可用。");
+                SetLocalizedStatusText(McpSettingsStatusText, () => T("剪贴板不可用。"));
                 return;
             }
 
             if (!await FlushMcpSettingsAsync()) return;
             await clipboard.SetTextAsync(configuration);
-            McpSettingsStatusText.Text = successMessage ?? T("MCP 配置已复制到剪贴板。");
+            SetLocalizedStatusText(McpSettingsStatusText, successMessageFactory ?? (() => T("MCP 配置已复制到剪贴板。")));
         }
         catch (Exception exception)
         {
-            McpSettingsStatusText.Text = T("复制 MCP 配置失败：{0}", UiText.Localize(exception.Message));
+            var errorMessage = exception.Message;
+            SetLocalizedStatusText(McpSettingsStatusText, () => T("复制 MCP 配置失败：{0}", UiText.Localize(errorMessage)));
         }
     }
 
@@ -459,6 +486,21 @@ public partial class MainWindow
             features.Add(("list_bookmarks", T("书签")));
         if (settings.ReadingDashboardEnabled)
             features.Add(("get_reading_dashboard", T("阅读统计面板")));
+        if (settings.BookContentEnabled)
+        {
+            features.Add(("get_book_outline", T("书籍正文与目录")));
+            features.Add(("get_book_chapter_text", T("书籍正文与目录")));
+            features.Add(("get_pdf_outline", T("书籍正文与目录")));
+            features.Add(("get_pdf_page_text", T("书籍正文与目录")));
+        }
+        if (settings.BookReflectionEnabled)
+            features.Add(("get_book_reflection", T("阅读感想")));
+        if (settings.EditMetadataEnabled)
+            features.Add(("update_book_metadata", T("编辑书籍元数据")));
+        if (settings.TrashEnabled)
+            features.Add(("list_trash", T("查看回收站")));
+        if (settings.RestoreTrashEnabled)
+            features.Add(("restore_trash_item", T("恢复回收站项目")));
         return features;
     }
 
@@ -470,7 +512,7 @@ public partial class MainWindow
             return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    url: 'http://127.0.0.1:{settings.HttpPort}/mcp'\n    headers:\n      Authorization: 'Bearer <TOKEN_FROM_LIBZORA_SETTINGS>'";
         }
 
-        return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    command: '{QuoteYamlSingle(_mcpExecutablePath)}'\n    args: ['--root', '{QuoteYamlSingle(Path.GetFullPath(_paths.Root))}']";
+        return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    command: '{QuoteYamlSingle(_mcpExecutablePath)}'\n    args: ['--root', '{QuoteYamlSingle(Path.GetFullPath(_paths.Root))}', '--installation-root', '{QuoteYamlSingle(Path.GetFullPath(_paths.InstallationRoot))}']";
     }
 
     private string BuildHermesMcpConfiguration()
@@ -483,7 +525,7 @@ public partial class MainWindow
             return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    url: 'http://127.0.0.1:{settings.HttpPort}/mcp'\n    headers:\n      Authorization: 'Bearer {QuoteYamlSingle(settings.AccessToken)}'";
         }
 
-        return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    command: '{QuoteYamlSingle(_mcpExecutablePath)}'\n    args: ['--root', '{QuoteYamlSingle(Path.GetFullPath(_paths.Root))}']";
+        return $"mcp_servers:\n  {McpServerName}:\n    enabled: {enabled}\n    command: '{QuoteYamlSingle(_mcpExecutablePath)}'\n    args: ['--root', '{QuoteYamlSingle(Path.GetFullPath(_paths.Root))}', '--installation-root', '{QuoteYamlSingle(Path.GetFullPath(_paths.InstallationRoot))}']";
     }
 
     private string BuildCodexMcpConfiguration()
@@ -496,7 +538,7 @@ public partial class MainWindow
             return $"[mcp_servers.{McpServerName}]\nenabled = {enabled}\nurl = \"http://127.0.0.1:{settings.HttpPort}/mcp\"\nhttp_headers = {{ \"Authorization\" = \"Bearer {QuoteTomlBasic(settings.AccessToken)}\" }}";
         }
 
-        return $"[mcp_servers.{McpServerName}]\nenabled = {enabled}\ncommand = \"{QuoteTomlBasic(_mcpExecutablePath)}\"\nargs = [\"--root\", \"{QuoteTomlBasic(Path.GetFullPath(_paths.Root))}\"]";
+        return $"[mcp_servers.{McpServerName}]\nenabled = {enabled}\ncommand = \"{QuoteTomlBasic(_mcpExecutablePath)}\"\nargs = [\"--root\", \"{QuoteTomlBasic(Path.GetFullPath(_paths.Root))}\", \"--installation-root\", \"{QuoteTomlBasic(Path.GetFullPath(_paths.InstallationRoot))}\"]";
     }
 
     private void EnsureHttpAccessToken()

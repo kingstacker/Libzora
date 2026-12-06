@@ -7,6 +7,8 @@ namespace Libzora.Mobile.Views;
 
 public partial class AccountPage : UserControl, IShellPage
 {
+    private enum MembershipLoadState { Idle, Loading, Loaded, Unavailable, TimedOut }
+
     private readonly AccountService? _accounts;
     private readonly DeviceMembershipService? _membership;
     private readonly MobileShell? _shell;
@@ -14,11 +16,18 @@ public partial class AccountPage : UserControl, IShellPage
     private readonly CancellationTokenSource _lifetime = new();
     private bool _register;
     private bool _busy;
+    private bool _membershipLoading;
     private bool _presentingTrial;
     private bool _resetMode;
     private bool _emailCodeSent;
     private AccountStatus? _status;
     private DeviceFeatureStatus? _memberStatus;
+    private MembershipLoadState _membershipState;
+    private string _membershipError = "";
+    private int _membershipGeneration;
+    private CancellationTokenSource? _membershipCts;
+
+    public TimeSpan MembershipLoadTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     public AccountPage() => InitializeComponent();
 
@@ -35,7 +44,11 @@ public partial class AccountPage : UserControl, IShellPage
         Loaded += async (_, _) =>
         {
             SetBusy(true);
-            try { Present(await accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token)); await LoadMembershipAsync(); }
+            try
+            {
+                Present(await accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token));
+                await LoadMembershipAsync(sectionOnly: false);
+            }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -43,7 +56,14 @@ public partial class AccountPage : UserControl, IShellPage
                 {
                     try { Present(await accounts.GetStatusAsync(cancellationToken: _lifetime.Token)); }
                     catch (Exception fallback) when (fallback is not OutOfMemoryException) { }
-                    ShowStatus(exception.Message);
+                    var localized = UiText.Localize(exception.Message);
+                    ShowStatus(localized);
+                    if (_status?.IsLoggedIn == true && _membership is not null && _memberStatus is null)
+                    {
+                        _membershipState = MembershipLoadState.Unavailable;
+                        _membershipError = localized;
+                        PresentMembershipState();
+                    }
                 }
             }
             finally { SetBusy(false); }
@@ -62,8 +82,12 @@ public partial class AccountPage : UserControl, IShellPage
     {
         if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region)
         {
+            CancelMembershipLoad();
             _memberStatus = null;
+            _membershipState = MembershipLoadState.Idle;
+            _membershipError = "";
             TrialCard.IsVisible = false;
+            DeviceListPanel.Children.Clear();
             _presentingTrial = true;
             try { TrialClaimSwitch.IsChecked = false; } finally { _presentingTrial = false; }
         }
@@ -86,25 +110,33 @@ public partial class AccountPage : UserControl, IShellPage
             CloseConfirmationBox.Text = "";
         }
         MembershipPanel.IsVisible = status.IsLoggedIn && _membership is not null;
-        PlansRegionText.Text = "功能权益 · " + AccountRegions.DisplayName(status.Region);
         ActivationPanel.IsVisible = true;
         UsernameText.Text = status.User?.Username;
         ServerText.Text = AccountRegions.DisplayName(status.Region) + " · " + status.ServerUrl;
         ExpiryText.Text = status.ExpiresAt is { } expiry ? $"会话有效至 {expiry.LocalDateTime:yyyy/MM/dd}" : "";
-        if (status.IsLoggedIn) ClearPasswords();
+        if (status.IsLoggedIn) { ClearPasswords(); ClearRegistration(); ApplyResetMode(); }
         PresentEmailVerification();
+        PresentMembershipState();
     }
 
     private void ApplyResetMode()
     {
-        ResetPanel.IsVisible = _resetMode;
-        SubmitButton.IsVisible = _status?.IsLoggedIn != true && !_resetMode;
-        ForgotPasswordButton.IsVisible = _status?.IsLoggedIn != true && !_register && !_resetMode;
-        ConfirmPasswordPanel.IsVisible = _register && !_resetMode;
-        RegistrationEmailPanel.IsVisible = _register && !_resetMode;
+        var pending = _registration.Pending is not null;
+        ResetPanel.IsVisible = _resetMode && !pending;
+        RegistrationCodePanel.IsVisible = pending;
+        ServerAddressPanel.IsVisible = !pending;
+        LoginIdentifierPanel.IsVisible = !pending;
+        LoginPasswordPanel.IsVisible = !pending && !_resetMode;
+        LoginModeButton.IsEnabled = !pending;
+        RegisterModeButton.IsEnabled = !pending;
+        SubmitButton.IsVisible = _status?.IsLoggedIn != true && !_resetMode && !pending;
+        ForgotPasswordButton.IsVisible = _status?.IsLoggedIn != true && !_register && !_resetMode && !pending;
+        ConfirmPasswordPanel.IsVisible = _register && !_resetMode && !pending;
+        RegistrationEmailPanel.IsVisible = _register && !_resetMode && !pending;
+        UpdateRegistrationCountdown();
         RegistrationNoticeBorder.IsVisible = _register && !_registrationAvailable && !_resetMode;
         SubmitButton.Content = _register
-            ? (_registrationAvailable ? "注册并登录" : "注册暂未上线")
+            ? (_registrationAvailable ? "发送注册验证码" : "注册暂未上线")
             : "登录";
         SubmitButton.IsEnabled = !_busy && !(_register && !_registrationAvailable);
     }
@@ -124,20 +156,33 @@ public partial class AccountPage : UserControl, IShellPage
     private void SetBusy(bool value)
     {
         _busy = value;
-        RegionPanel.IsEnabled = !value;
+        RegionPanel.IsEnabled = !value && _registration.Pending is null;
         SignInPanel.IsEnabled = !value;
         SubmitButton.IsEnabled = !value && !(_register && !_registrationAvailable);
         SignOutButton.IsEnabled = !value;
         CloseAccountSection.IsEnabled = !value;
-        MembershipPanel.IsEnabled = !value;
+        UpdateMembershipInteractiveState();
+        UpdateRegistrationCountdown();
+    }
+
+    private void UpdateMembershipInteractiveState()
+    {
+        var interactive = !_busy && !_membershipLoading;
+        MembershipPanel.IsEnabled = interactive;
+        DevicesRetryButton.IsEnabled = interactive;
+        MembershipRetryButton.IsEnabled = interactive;
+        LifetimeRightsButton.IsEnabled = interactive;
+        MembershipSectionRefreshButton.IsEnabled = interactive;
     }
 
     private async void OnRegionClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
         var region = sender is Button { Name: nameof(InternationalRegionButton) } ? AccountRegion.International : AccountRegion.China;
+        CancelMembershipLoad();
         SetBusy(true);
         _resetMode = false;
+        ClearRegistration();
         _emailCodeSent = false;
         ClearPasswords();
         UsernameBox.Text = "";
@@ -147,7 +192,7 @@ public partial class AccountPage : UserControl, IShellPage
         {
             Present(await _accounts.SelectRegionAsync(region, _lifetime.Token));
             Present(await _accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token));
-            await LoadMembershipAsync();
+            await LoadMembershipAsync(sectionOnly: false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
@@ -163,6 +208,7 @@ public partial class AccountPage : UserControl, IShellPage
     private void OnModeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        ClearRegistration();
         _register = sender is Button { Name: nameof(RegisterModeButton) };
         _resetMode = false;
         LoginModeButton.Classes.Set("on", !_register);
@@ -186,10 +232,17 @@ public partial class AccountPage : UserControl, IShellPage
         ShowStatus(_register ? "正在注册…" : "正在登录…");
         try
         {
-            Present(await _accounts.SignInAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "",
-                _register, _lifetime.Token, _register ? RegistrationEmailBox.Text : null, _register ? ConfirmPasswordBox.Text : null));
+            if (_register)
+            {
+                var pending = await _accounts.BeginRegistrationAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "",
+                    PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
+                BeginRegistrationVerification(pending);
+                ShowStatus("验证码已发送，验证邮箱后才会创建账号并登录。");
+                return;
+            }
+            Present(await _accounts.SignInAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "", cancellationToken: _lifetime.Token));
             ShowStatus("登录成功。");
-            await LoadMembershipAsync();
+            await LoadMembershipAsync(sectionOnly: false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
@@ -199,6 +252,7 @@ public partial class AccountPage : UserControl, IShellPage
     private async void OnSignOutClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        CancelMembershipLoad();
         SetBusy(true);
         ShowStatus("正在退出…");
         try
@@ -234,11 +288,9 @@ public partial class AccountPage : UserControl, IShellPage
         if (_busy || _accounts is null) return;
         var currentPassword = ClosePasswordBox.Text ?? "";
         var confirmation = (CloseConfirmationBox.Text ?? "").Trim();
-        if (string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
-            confirmation = "停用账号";
-        if (confirmation != "停用账号")
+        if (confirmation != "注销账号" && !string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
         {
-            ShowStatus("请输入“停用账号”确认文字。");
+            ShowStatus("请输入“注销账号”确认文字。");
             return;
         }
         if (!AccountValidation.IsPassword(currentPassword))
@@ -246,11 +298,12 @@ public partial class AccountPage : UserControl, IShellPage
             ShowStatus("请输入当前密码。");
             return;
         }
+        CancelMembershipLoad();
         SetBusy(true);
         ShowStatus("正在注销账号…");
         try
         {
-            await _accounts.CloseAccountAsync(currentPassword, confirmation, _lifetime.Token);
+            await _accounts.CloseAccountAsync(currentPassword, "停用账号", _lifetime.Token);
             CloseAccountFormBorder.IsVisible = false;
             ClosePasswordBox.Text = "";
             CloseConfirmationBox.Text = "";
@@ -355,55 +408,211 @@ public partial class AccountPage : UserControl, IShellPage
         PasswordBox.Text = ""; ConfirmPasswordBox.Text = "";
         ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
     }
-    private void OnBackClick(object? sender, RoutedEventArgs e) => _shell?.GoBack();
-    public void OnClosed() { if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated; _lifetime.Cancel(); ClearPasswords(); }
 
-    private async Task LoadMembershipAsync()
+    private void OnBackClick(object? sender, RoutedEventArgs e) => _shell?.GoBack();
+
+    public void OnClosed()
     {
-        if (_membership is null || !MembershipPanel.IsVisible) return;
+        if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated;
+        CancelMembershipLoad();
+        _lifetime.Cancel();
+        ClearPasswords();
+        ClearRegistration();
+    }
+
+    private void CancelMembershipLoad()
+    {
+        _membershipGeneration++;
+        var cts = Interlocked.Exchange(ref _membershipCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            cts.Dispose();
+        }
+        _membershipLoading = false;
+        if (MembershipLoadingBar is not null) MembershipLoadingBar.IsVisible = false;
+    }
+
+    private Task LoadMembershipAsync() => LoadMembershipAsync(sectionOnly: false);
+
+    private async Task LoadMembershipAsync(bool sectionOnly)
+    {
+        if (_membership is null || _status?.IsLoggedIn != true || !MembershipPanel.IsVisible) return;
+        CancelMembershipLoad();
+        var generation = ++_membershipGeneration;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        cts.CancelAfter(MembershipLoadTimeout);
+        _membershipCts = cts;
+        _membershipLoading = true;
+        _membershipState = MembershipLoadState.Loading;
+        _membershipError = "";
+        MembershipLoadingBar.IsVisible = sectionOnly;
+        UpdateMembershipInteractiveState();
+        PresentMembershipState();
+
         try
         {
-            var status = await _membership.RefreshAsync(_lifetime.Token); var member = status.Membership;
+            var status = await _membership.RefreshAsync(cts.Token);
+            if (_lifetime.IsCancellationRequested || generation != _membershipGeneration) return;
+            var member = status.Membership;
             if (_status?.User?.Id != member.AccountId || _status.Region != member.Region) return;
             _memberStatus = status;
-            var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
-            MembershipSummary.Text = $"{MemberEntitlements.TierName(tier)} · 已登录 {member.LoggedInDeviceCount}/{member.DeviceLimit} 台\n"
-                + (status.CanUseFeatures ? "自备 S3 / WebDAV 多端同步已解锁" : "Free 不支持多端同步")
-                + "\n所有方案均不提供官方云同步。"
-                + (tier != "lifetime" && member.FeatureExpiresAt is { } expiry
-                    ? expiry > DateTimeOffset.UtcNow
-                        ? $"\n试用订阅有效至 {expiry.LocalDateTime:yyyy/MM/dd}"
-                            + (MemberEntitlements.TrialRenewalReminder(expiry, DateTimeOffset.UtcNow) is not null
-                                ? "\n" + MemberEntitlements.TrialRenewalMessage(expiry, DateTimeOffset.UtcNow) : "")
-                        : "\n" + MemberEntitlements.TrialExpiryMessage(expiry, DateTimeOffset.UtcNow)
-                    : "");
-            PresentTrial(member);
-            DeviceListPanel.Children.Clear();
-            foreach (var device in status.Devices.Where(item => item.State == "active"))
-            {
-                var row = new StackPanel { Spacing = 5 };
-                row.Children.Add(new TextBlock { Text = device.Name + (device.DeviceId == status.CurrentDeviceId ? "（当前设备）" : ""), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-                row.Children.Add(new TextBlock { Text = $"{device.Platform} · 最近访问 {device.LastSeenAt.LocalDateTime:MM/dd HH:mm}", FontSize = 11 });
-                var button = new Button { Content = "踢出设备", Tag = device.DeviceId }; button.Classes.Add("secondary"); button.Click += OnKickDeviceClick;
-                row.Children.Add(button); DeviceListPanel.Children.Add(row);
-            }
-            MembershipStatus.Text = "";
+            _membershipState = MembershipLoadState.Loaded;
+            _membershipError = "";
+            PresentMembership(status);
+            SetMembershipStatus("");
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException) { MembershipStatus.Text = UiText.Localize(error.Message); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested || generation != _membershipGeneration) { }
+        catch (OperationCanceledException)
+        {
+            _membershipState = MembershipLoadState.TimedOut;
+            _membershipError = UiText.Get("读取会员信息超时，请重试。");
+            SetMembershipStatus(_membershipError);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (_lifetime.IsCancellationRequested || generation != _membershipGeneration || _status?.IsLoggedIn != true) return;
+            _membershipState = MembershipLoadState.Unavailable;
+            _membershipError = UiText.Localize(error.Message);
+            SetMembershipStatus(_membershipError);
+        }
+        finally
+        {
+            if (ReferenceEquals(_membershipCts, cts)) _membershipCts = null;
+            cts.Dispose();
+            if (generation == _membershipGeneration)
+            {
+                _membershipLoading = false;
+                MembershipLoadingBar.IsVisible = false;
+                UpdateMembershipInteractiveState();
+                PresentMembershipState();
+            }
+        }
+    }
+
+    private void PresentMembership(DeviceFeatureStatus status)
+    {
+        var member = status.Membership;
+        var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
+        MembershipSummary.Text = $"{MemberEntitlements.TierName(tier)} · 已登录 {member.LoggedInDeviceCount}/{member.DeviceLimit} 台\n"
+            + (status.CanUseFeatures ? "自备 S3 / WebDAV 多端同步已解锁" : "Free 不支持多端同步")
+            + "\n所有方案均不提供官方云同步。"
+            + (tier != "lifetime" && member.FeatureExpiresAt is { } expiry
+                ? expiry > DateTimeOffset.UtcNow
+                    ? $"\n试用订阅有效至 {expiry.LocalDateTime:yyyy/MM/dd}"
+                        + (MemberEntitlements.TrialRenewalReminder(expiry, DateTimeOffset.UtcNow) is not null
+                            ? "\n" + MemberEntitlements.TrialRenewalMessage(expiry, DateTimeOffset.UtcNow) : "")
+                    : "\n" + MemberEntitlements.TrialExpiryMessage(expiry, DateTimeOffset.UtcNow)
+                : "");
+        PresentTrial(member);
+        DeviceListPanel.Children.Clear();
+        foreach (var device in status.Devices.Where(item => item.State == "active"))
+        {
+            var row = new StackPanel { Spacing = 5 };
+            row.Children.Add(new TextBlock { Text = device.Name + (device.DeviceId == status.CurrentDeviceId ? "（当前设备）" : ""), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+            row.Children.Add(new TextBlock { Text = $"{device.Platform} · 最近访问 {device.LastSeenAt.LocalDateTime:MM/dd HH:mm}", FontSize = 11 });
+            var button = new Button { Content = "踢出设备", Tag = device.DeviceId }; button.Classes.Add("secondary"); button.Click += OnKickDeviceClick;
+            row.Children.Add(button); DeviceListPanel.Children.Add(row);
+        }
+    }
+
+    private void PresentMembershipState()
+    {
+        var failed = _membershipState is MembershipLoadState.Unavailable or MembershipLoadState.TimedOut;
+        var timedOut = _membershipState == MembershipLoadState.TimedOut;
+        var regionName = UiText.Get(AccountRegions.DisplayName(_status?.Region ?? AccountRegion.International));
+
+        if (_memberStatus is { } status)
+        {
+            var member = status.Membership;
+            var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
+            var remaining = Math.Max(0, member.DeviceLimit - member.LoggedInDeviceCount);
+            var capacitySummary = remaining > 0
+                ? UiText.Get("还可登录 {0} 台设备", remaining)
+                : UiText.Get("设备名额已满");
+            DevicesHeaderText.Text = UiText.Get("已登录设备 · {0} 台", member.LoggedInDeviceCount);
+            DevicesStatusText.Text = failed
+                ? UiText.Get(timedOut ? "设备信息读取超时" : "设备信息暂不可用")
+                : UiText.Get("{0} / {1} 台 · {2}", member.LoggedInDeviceCount, member.DeviceLimit, capacitySummary);
+            PlansRegionText.Text = $"{UiText.Get("会员方案")} · {regionName} · {FormatPlanSummary(tier, member.FeatureExpiresAt)}";
+            AccountMembershipStateText.IsVisible = false;
+            AccountMembershipStateText.Text = "";
+        }
+        else
+        {
+            DevicesHeaderText.Text = UiText.Get("已登录设备");
+            DevicesStatusText.Text = _membershipState switch
+            {
+                MembershipLoadState.TimedOut => UiText.Get("设备信息读取超时"),
+                MembershipLoadState.Unavailable => UiText.Get("设备信息暂不可用"),
+                _ => UiText.Get("正在读取设备信息…")
+            };
+            PlansRegionText.Text = $"{UiText.Get("会员方案")} · {regionName}";
+            if (_status?.IsLoggedIn == true && _membership is not null)
+            {
+                var summary = _membershipState switch
+                {
+                    MembershipLoadState.TimedOut => UiText.Get("会员信息读取超时"),
+                    MembershipLoadState.Unavailable => UiText.Get("会员信息暂不可用"),
+                    _ => UiText.Get("正在读取会员信息…")
+                };
+                MembershipSummary.Text = summary;
+                AccountMembershipStateText.Text = summary;
+                AccountMembershipStateText.IsVisible = true;
+            }
+            else
+            {
+                AccountMembershipStateText.Text = "";
+                AccountMembershipStateText.IsVisible = false;
+            }
+        }
+
+        DevicesRetryButton.IsVisible = failed;
+        MembershipRetryButton.IsVisible = failed;
+        SetMembershipStatus(failed ? _membershipError : "");
+    }
+
+    private static string FormatPlanSummary(string tier, DateTimeOffset? featureExpiresAt)
+    {
+        if (tier == "lifetime") return UiText.Get("永久买断");
+        if (tier == "trial")
+        {
+            var days = MemberEntitlements.TrialRemainingDays(featureExpiresAt, DateTimeOffset.UtcNow);
+            if (days is > 1) return UiText.Get("试用剩余 {0} 天", days.Value);
+            return UiText.Get("试用不足 1 天");
+        }
+        return "Free";
+    }
+
+    private void SetMembershipStatus(string message)
+    {
+        MembershipStatus.Text = message;
+        MembershipStatus.IsVisible = !string.IsNullOrWhiteSpace(message);
     }
 
     private async void OnMembershipRefreshClick(object? sender, RoutedEventArgs e)
-    { if (_busy) return; SetBusy(true); try { await LoadMembershipAsync(); } finally { SetBusy(false); } }
+    {
+        if (_busy || _membershipLoading) return;
+        await LoadMembershipAsync(sectionOnly: true);
+    }
+
     private async void OnKickDeviceClick(object? sender, RoutedEventArgs e)
     {
-        if (_busy || _membership is null || sender is not Button { Tag: Guid device }) return;
+        if (_busy || _membershipLoading || _membership is null || sender is not Button { Tag: Guid device }) return;
         if (_shell is not null && !await _shell.ConfirmAsync("踢出设备", "此设备将退出登录并释放名额。", "踢出")) return;
+        CancelMembershipLoad();
         SetBusy(true);
-        try { await _membership.KickAsync(device, _lifetime.Token); Present(await _accounts!.GetStatusAsync(cancellationToken: _lifetime.Token)); await LoadMembershipAsync(); }
-        catch (Exception error) when (error is not OutOfMemoryException) { MembershipStatus.Text = UiText.Localize(error.Message); }
+        try
+        {
+            await _membership.KickAsync(device, _lifetime.Token);
+            Present(await _accounts!.GetStatusAsync(cancellationToken: _lifetime.Token));
+            await LoadMembershipAsync(sectionOnly: false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { SetMembershipStatus(UiText.Localize(error.Message)); }
         finally { SetBusy(false); }
     }
+
     private void PresentTrial(AccountMembership member)
     {
         var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
@@ -424,23 +633,24 @@ public partial class AccountPage : UserControl, IShellPage
 
     private async void OnTrialClaimChanged(object? sender, RoutedEventArgs e)
     {
-        if (_presentingTrial || _busy || _membership is null || _status?.IsLoggedIn != true
+        if (_presentingTrial || _busy || _membershipLoading || _membership is null || _status?.IsLoggedIn != true
             || TrialClaimSwitch.IsChecked != true) return;
+        CancelMembershipLoad();
         SetBusy(true);
-        MembershipStatus.Text = "正在领取免费试用…";
+        SetMembershipStatus("正在领取免费试用…");
         try
         {
             var member = await _membership.ClaimTrialAsync(_lifetime.Token);
             if (_status?.User?.Id != member.AccountId || _status.Region != member.Region) return;
-            await LoadMembershipAsync();
-            MembershipStatus.Text = "7 天试用已开通，可使用自备 S3 / WebDAV 同步书籍、阅读进度、书签和批注。";
+            await LoadMembershipAsync(sectionOnly: false);
+            SetMembershipStatus("7 天试用已开通，可使用自备 S3 / WebDAV 同步书籍、阅读进度、书签和批注。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             _presentingTrial = true;
             try { TrialClaimSwitch.IsChecked = false; } finally { _presentingTrial = false; }
-            MembershipStatus.Text = UiText.Localize(error.Message);
+            SetMembershipStatus(UiText.Localize(error.Message));
         }
         finally { SetBusy(false); }
     }

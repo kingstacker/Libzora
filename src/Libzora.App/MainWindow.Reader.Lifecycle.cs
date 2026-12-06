@@ -265,6 +265,7 @@ public partial class MainWindow
         ReaderTransitionCover.Opacity = 0;
         _readerAssistantVisibleBeforeZen = false;
         _readerIsPdf = false;
+        ResetReaderSeriesSession();
         ResetReaderMangaSession();
         _readerPdfPages = [];
         _readerPdfEmbeddedOutline = [];
@@ -281,6 +282,7 @@ public partial class MainWindow
         _readerCurrentFragment = null;
         _readerSearchSequence++;
         _readerWholeSearchSequence++;
+        _readerSearchJumpSequence++;
         ClearReaderAiCollections();
         _readerPendingSelection = null;
         _readerPendingSelectionStartOffset = 0;
@@ -291,6 +293,11 @@ public partial class MainWindow
         {
             await RefreshReadingMaterialsIfDirtyAsync()
                 .WaitAsync(ReaderCloseCheckpointTimeout);
+            if (ReadingDashboardPage.IsVisible)
+            {
+                await RefreshReadingDashboardAsync()
+                    .WaitAsync(ReaderCloseCheckpointTimeout);
+            }
         }
         catch
         {

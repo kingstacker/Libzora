@@ -110,7 +110,9 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         await using var scope = await TestWindow.Create();
         scope.Get<ToggleSwitch>("GridGalleryDisplayCheck").IsChecked = true;
         scope.Get<ComboBox>("PreferredOpenFormatBox").SelectedIndex = 1;
-        scope.Get<ComboBox>("UiLanguageBox").SelectedIndex = 1;
+        var languageBox = scope.Get<ComboBox>("UiLanguageBox");
+        languageBox.SelectedItem = languageBox.Items.OfType<ComboBoxItem>()
+            .First(item => Equals(item.Tag, "en-US"));
         scope.Get<TextBox>("CalibrePathBox").Text = Path.Combine(scope.Paths.Data, "ebook-convert-test");
         scope.RequestQuit();
         await Until(() => !scope.Window.IsVisible);
@@ -556,7 +558,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         await using var scope = await TestWindow.Create();
 
         Assert.Null(scope.Window.FindControl<Control>("TransferToast"));
-        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "正在发送…", null, true, false, false);
+        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "正在发送…", null, true, false, false, null, null);
         await Render();
 
         Assert.True(scope.Get<Control>("TaskHistoryActivityIcon").IsVisible);
@@ -566,7 +568,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         Assert.True(scope.Field<Flyout>("_backgroundTaskFlyout").IsOpen);
         var center = scope.Field<Libzora.Infrastructure.BackgroundTaskCenterService>("_backgroundTasks");
         Assert.Contains(center.GetSnapshot(), task => task.Title == "发送到 Kindle 邮箱" && task.Status == Libzora.Core.BackgroundTaskStatus.Running);
-        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "正在发送附件", 37d, false, false, false);
+        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "正在发送附件", 37d, false, false, false, null, null);
         Assert.Contains(center.GetSnapshot(), task => task.ProgressCurrent == 37 && task.ProgressTotal == 100);
         await Render();
 
@@ -577,7 +579,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         Assert.False(scope.Get<Control>("ConfirmationOverlay").IsEffectivelyVisible);
         Capture(scope.Window, "transfer-task-history-running");
 
-        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "已通过邮件发送 1 本书。", 100d, false, true, true);
+        scope.Call("ShowTransferToast", "发送到 Kindle 邮箱", "已通过邮件发送 1 本书。", 100d, false, true, true, null, null);
         await Until(() => center.GetSnapshot().All(task => task.Status != Libzora.Core.BackgroundTaskStatus.Running));
         await Render();
         Assert.True(scope.Field<Flyout>("_backgroundTaskFlyout").IsOpen);
@@ -597,7 +599,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         using var transferCancellation = new CancellationTokenSource();
         scope.Set("_isTransferring", true);
         scope.Set("_transferCancellation", transferCancellation);
-        scope.Call("ShowTransferToast", "发送到设备", "正在发送…", 0d, false, false, false);
+        scope.Call("ShowTransferToast", "发送到设备", "正在发送…", 0d, false, false, false, null, null);
         await Render();
         rows = scope.Field<StackPanel>("_backgroundTaskRows");
         var cancel = rows.GetVisualDescendants().OfType<Button>()
@@ -612,14 +614,14 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         // overall task must remain active in the task list until the
         // explicit completed state arrives.
         scope.Set("_transferStopRequested", false);
-        scope.Call("ShowTransferToast", "发送到设备", "单本已完成", 100d, false, false, false);
+        scope.Call("ShowTransferToast", "发送到设备", "单本已完成", 100d, false, false, false, null, null);
         await Render();
         Assert.True(scope.Get<Control>("TaskHistoryActivityIcon").IsVisible);
         rows = scope.Field<StackPanel>("_backgroundTaskRows");
         Assert.Contains(rows.GetVisualDescendants().OfType<Button>(),
             button => Avalonia.Automation.AutomationProperties.GetName(button) == "取消");
 
-        scope.Call("ShowTransferToast", "发送到设备", "已发送 1 本书到 Kindle。", 100d, false, true, true);
+        scope.Call("ShowTransferToast", "发送到设备", "已发送 1 本书到 Kindle。", 100d, false, true, true, null, null);
         await Until(() => center.GetSnapshot().All(task => task.Status != Libzora.Core.BackgroundTaskStatus.Running));
         await Render();
         Assert.False(scope.Get<Control>("TaskHistoryActivityIcon").IsVisible);
@@ -709,6 +711,117 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             Assert.False(string.IsNullOrWhiteSpace(ControlAutomationPeer.CreatePeerForElement(scope.Get<Control>(name))!.GetName()), name);
     });
 
+    [Fact]
+    public Task SettingsControlsStayInPlaceWhenWindowWidens() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Window.Width = 1294;
+        scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        scope.Call("ShowSettingsSection", "General");
+        await Render();
+
+        var language = scope.Get<ComboBox>("UiLanguageBox");
+        var toggle = scope.Get<ToggleSwitch>("NetworkEnabledCheck");
+        var thumb = toggle.GetVisualDescendants().OfType<Border>().Single(c => c.Name == "SwitchThumb");
+        var languagePosition = language.TranslatePoint(default, scope.Window)!.Value.X;
+        var togglePosition = thumb.TranslatePoint(default, scope.Window)!.Value.X;
+        var selectorWidth = language.Bounds.Width;
+
+        scope.Window.Width = 1800;
+        await Render();
+        Assert.Equal(languagePosition, language.TranslatePoint(default, scope.Window)!.Value.X, 1);
+        Assert.Equal(togglePosition, thumb.TranslatePoint(default, scope.Window)!.Value.X, 1);
+        Assert.Equal(selectorWidth, language.Bounds.Width, 1);
+    });
+
+    [Fact]
+    public Task SettingsRowsAlignAndCommonControlsHaveTooltips() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        scope.Call("ShowSettingsSection", "Reading");
+        await Render();
+
+        var section = scope.Get<Control>("SettingsReadingSection");
+        var titleX = DescendantText(section, "阅读器默认选项").TranslatePoint(default, scope.Window)!.Value.X;
+        Assert.Equal(titleX, DescendantText(section, "默认打开格式").TranslatePoint(default, scope.Window)!.Value.X, 1);
+        Assert.Equal(titleX, DescendantText(section, "启用 AI 阅读助手").TranslatePoint(default, scope.Window)!.Value.X, 1);
+
+        scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
+        await Render();
+        var s3Section = scope.Get<Control>("SettingsSyncSection");
+        var s3HelpX = scope.Get<TextBlock>("S3CustomSettingsHelpText").TranslatePoint(default, scope.Window)!.Value.X;
+        Assert.Equal(s3HelpX, DescendantText(s3Section, "启用云端同步").TranslatePoint(default, scope.Window)!.Value.X, 1);
+        Assert.Equal(s3HelpX, DescendantText(s3Section, "同步方式").TranslatePoint(default, scope.Window)!.Value.X, 1);
+
+        foreach (var name in new[]
+                 {
+                     "SendToKindleWebEnabledCheck", "KindleEmailSslCheck",
+                     "S3SyncEnabledCheck", "S3PathStyleCheck", "S3SkipTlsVerifyCheck", "AutoBackupRetentionBox",
+                     "DeleteBookAnnotationsCheck", "PluginBackgroundTasksCheck", "PluginDeveloperModeCheck",
+                     "McpEnabledCheck", "McpTransportBox", "McpHttpPortBox", "BrowseCalibreButton",
+                     "MainReaderEmbeddingModelDownloadButton"
+                 })
+        {
+            Assert.True(HasTooltip(scope.Get<Control>(name)), name);
+        }
+    });
+
+    [Fact]
+    public Task ProxyTypingSavesOnlyAfterTypingStopsAndFlushesOnExit() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        await scope.Call<Task<bool>>("FlushAppSettingsAsync");
+        var proxy = scope.Get<TextBox>("NetworkProxyBox");
+        var store = new AppSettingsStore(scope.Paths);
+        proxy.Text = "http://127.0.0.1:7";
+        await Task.Delay(1000);
+        proxy.Text = "http://127.0.0.1:7890";
+        await Task.Delay(1700);
+        Assert.NotEqual(proxy.Text, (await store.LoadAsync()).Translation.GoogleProxyAddress);
+        await Task.Delay(1100);
+        Assert.Equal(proxy.Text, (await store.LoadAsync()).Translation.GoogleProxyAddress);
+
+        proxy.Text = "http://127.0.0.1:7891";
+        Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
+        Assert.Equal(proxy.Text, (await store.LoadAsync()).Translation.GoogleProxyAddress);
+    });
+
+    [Fact]
+    public Task SettingsToolTipsWaitBeforeOpeningAndAutoDismiss() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        scope.Call("ShowSettingsSection", "General");
+        await Render();
+
+        var networkToggle = scope.Get<ToggleSwitch>("NetworkEnabledCheck");
+        var proxyBox = scope.Get<TextBox>("NetworkProxyBox");
+        Assert.Equal(1500, ToolTip.GetShowDelay(networkToggle));
+        Assert.Equal(-1, ToolTip.GetBetweenShowDelay(networkToggle));
+        Assert.Equal(1500, ToolTip.GetShowDelay(proxyBox));
+        Assert.Equal(-1, ToolTip.GetBetweenShowDelay(proxyBox));
+
+        scope.Set("_settingsToolTipDurationMs", 180);
+        ToolTip.SetIsOpen(networkToggle, true);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        Assert.True(ToolTip.GetIsOpen(networkToggle));
+        await Until(() => !ToolTip.GetIsOpen(networkToggle));
+        Assert.False(ToolTip.GetIsOpen(networkToggle));
+    });
+
+    private static TextBlock DescendantText(Control root, string text) =>
+        root.GetVisualDescendants().OfType<TextBlock>().First(block => block.Text == text);
+
+    private static bool HasTooltip(Control control)
+    {
+        for (Control? current = control; current is not null; current = current.Parent as Control)
+        {
+            if (ToolTip.GetTip(current) is not null) return true;
+        }
+        return false;
+    }
+
     [Theory]
     [InlineData(1024, 664, "zh-CN")]
     [InlineData(1294, 818, "zh-CN")]
@@ -731,7 +844,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             await Render();
             var section = scope.Get<Control>($"Settings{category}Section");
             Assert.True(section.IsEffectivelyVisible);
-            Assert.True(section.Bounds.Width <= 820);
+            Assert.True(section.Bounds.Width <= 1120);
             foreach (var tab in scope.Get<WrapPanel>("SettingsCategoryButtons").Children)
                 AssertWithinWindow(tab, scope.Window);
             Capture(scope.Window, $"{language}-{width}-{category.ToLowerInvariant()}");
@@ -825,7 +938,17 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         public T Get<T>(string name) where T : Control => window.FindControl<T>(name)!;
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
         public void Set(string name, object? value) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, value);
-        public object? Call(string name, params object?[] args) => typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);
+        public object? Call(string name, params object?[] args)
+        {
+            var method = typeof(MainWindow).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+                .Single(candidate => candidate.Name == name && !candidate.IsGenericMethodDefinition
+                    && candidate.GetParameters().Length == args.Length
+                    && candidate.GetParameters().Select((parameter, index) => args[index] is { } argument
+                        ? parameter.ParameterType.IsInstanceOfType(argument)
+                        : !parameter.ParameterType.IsValueType || Nullable.GetUnderlyingType(parameter.ParameterType) is not null)
+                    .All(matches => matches));
+            return method.Invoke(window, args);
+        }
         public T Call<T>(string name, params object?[] args) => (T)Call(name, args)!;
         // A macOS window close hides the window. Persistence and exit tests
         // must request the same application quit as the tray and Cmd+Q.
@@ -839,6 +962,8 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             var directory = Path.Combine(Path.GetTempPath(), "libzora-settings-tests", Guid.NewGuid().ToString("N"));
             var paths = new AppPaths(directory);
             paths.EnsureDirectories();
+            // This fixture injects the installation-root library (the saved China region).
+            await File.WriteAllTextAsync(Path.Combine(paths.Data, "account-session.json"), "{\"activeRegion\":0}");
             var initial = settings ?? new AppSettings
             {
                 UiLanguage = "zh-CN", OnboardingCompleted = true, NetworkEnabled = false,

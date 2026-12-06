@@ -65,6 +65,8 @@ public partial class ReaderPage
             CancelSpeechPreparation();
             ClearSpeechSleepTimer();
             _tts?.Dispose();
+            _ttsNetworkMonitor?.Dispose();
+            _ttsNetworkMonitor = null;
             _shell.Services.SystemBars?.SetEdgeGesturesCaptured(false);
             _shell.ClearPaperSystemBars();
             var now = DateTimeOffset.UtcNow;

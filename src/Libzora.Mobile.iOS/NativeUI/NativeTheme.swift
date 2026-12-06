@@ -547,22 +547,44 @@ struct NativeFloatingSurface: ViewModifier {
 struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
+    var tint: Color? = nil
+    var legacyTint: Color? = nil
+
+    /// Frosted reader glass finish. On iOS 26+, `Glass.regular` gives compact
+    /// single-row capsules/pills lighter system blur than the taller bottom
+    /// progress/tag toolbar, so compact surfaces use a 58% neutral surface tint
+    /// while the tall toolbar uses 42% to align their perceived frostiness.
+    /// Older iOS (`< 26` / legacy material) blurs uniformly regardless of view
+    /// height and uses a single shared 35% neutral surface tint.
+    static func readerToolbar(shape: S, compact: Bool = true) -> Self {
+        Self(
+            shape: shape,
+            interactive: false,
+            tint: NativeTheme.surface.opacity(compact ? 0.58 : 0.42),
+            legacyTint: NativeTheme.surface.opacity(0.35)
+        )
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if interactive {
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular.interactive(), in: shape)
-            } else {
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
-            }
+        #if DEBUG
+        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
+        let forceLegacyMaterial = Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
+            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
+        #else
+        let forceLegacyMaterial = false
+        #endif
+        if #available(iOS 26.0, *), !forceLegacyMaterial {
+            let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            content
+                .clipShape(shape)
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .clipShape(shape)
-                .background(.regularMaterial, in: shape)
+                .background {
+                    shape.fill(.regularMaterial)
+                        .overlay { shape.fill(legacyTint ?? tint ?? .clear) }
+                }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
         }

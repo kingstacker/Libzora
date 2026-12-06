@@ -8,9 +8,10 @@ using Libzora.Core;
 namespace Libzora.Infrastructure;
 
 /// <summary>Real server authentication, with a protected, device-local session.</summary>
-public sealed class AccountService : IDisposable
+public sealed partial class AccountService : IDisposable
 {
-    public static string DefaultServerUrl => AccountRegions.DefaultServerUrl(AccountRegion.China);
+    public static string DefaultServerUrl => AccountRegions.DefaultServerUrl(AccountRegion.International);
+    private readonly AppPaths _paths;
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
     private readonly AccountSessionStore _store;
@@ -20,7 +21,7 @@ public sealed class AccountService : IDisposable
     private readonly AccountRegion? _dataRegion;
     private readonly Func<AccountRegion, string> _defaultServerUrl;
     private bool _loaded;
-    private AccountRegion _region;
+    private AccountRegion _region = AccountRegion.International;
     private Dictionary<AccountRegion, RegionalAccountConnection> _connections = [];
     private string _serverUrl = "";
     private AccountSessionResponse? _session;
@@ -28,6 +29,8 @@ public sealed class AccountService : IDisposable
     public AccountService(AppPaths paths, ISecretProtector protector, HttpClient? http = null, TimeProvider? clock = null,
         AccountRegion? dataRegion = null, Func<AccountRegion, string>? defaultServerUrl = null)
     {
+        ArgumentNullException.ThrowIfNull(paths);
+        _paths = paths;
         _store = new(paths, protector);
         _identity = new(paths, protector);
         _ownsHttp = http is null;
@@ -37,6 +40,8 @@ public sealed class AccountService : IDisposable
         _dataRegion = dataRegion;
         _defaultServerUrl = defaultServerUrl ?? AccountRegions.DefaultServerUrl;
     }
+
+    public AppPaths InstallationPaths => _paths;
 
     public event EventHandler<AccountDeviceInvalidatedEventArgs>? DeviceInvalidated;
     public Task<DeviceEnrollmentRequest> GetDeviceAsync(CancellationToken token = default) => _identity.GetAsync(token);
@@ -109,6 +114,11 @@ public sealed class AccountService : IDisposable
         "rate_limited" => "请求过于频繁，请稍后再试。",
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
+        "invalid_registration_code" => "注册验证码不正确，请检查邮件中的 8 位验证码。",
+        "registration_expired" => "注册验证已过期，请返回修改并重新注册。",
+        "email_rate_limited" => "验证码发送过于频繁，请等待冷却结束后重试。",
+        "registration_pending_limit" => "此网络待验证的注册过多，请稍后再试。",
+        "registration_already_completed" => "注册已完成，请返回登录。",
         "username_blocked" => "此用户名暂不可用，请选择其他用户名。",
         "trial_unavailable" => "此账号已领取过试用、已有买断订阅或历史功能权益，不能再次领取。",
         "region_mismatch" => "账号服务区域不匹配，请检查所选区域。",
@@ -128,7 +138,7 @@ public sealed class AccountService : IDisposable
         "invalid_email_code" => "邮箱验证码无效或已过期，请重新获取。",
         "email_unavailable" => "邮件服务暂不可用，请稍后再试。",
         "email_not_set" => "此账号未设置注册邮箱，无法验证或找回密码。",
-        "confirmation_required" => "请输入“停用账号”确认文字。",
+        "confirmation_required" => "请输入“注销账号”确认文字。",
         "apple_token_invalid" => "Apple 身份验证无效或已过期，请重试。",
         "apple_already_bound" => "此 Apple 账号已绑定其他 Libzora 账号。",
         "apple_not_bound" => "当前账号尚未绑定 Apple ID。",
@@ -147,6 +157,7 @@ public sealed class AccountService : IDisposable
             var connection = ResolveConnection(region, _connections.GetValueOrDefault(region));
             var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [region] = connection };
             await _store.SaveAsync(region, updated, cancellationToken);
+            if (_region != region) _pendingRegistration = null;
             _connections = updated; _region = region;
             _serverUrl = connection.ServerUrl; _session = connection.Session;
             await LoadAsync(cancellationToken);
@@ -216,33 +227,31 @@ public sealed class AccountService : IDisposable
     public async Task<AccountStatus> SignInAsync(string serverUrl, string username, string password,
         bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null)
     {
+        // Fail closed for callers of the former immediate-registration API.
+        if (register) throw new InvalidOperationException("请先完成邮箱验证码验证后再登录。");
         var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
         username = username.Trim();
-        if (!(register ? AccountValidation.IsUsername(username) : AccountValidation.IsLogin(username)))
-            throw new ArgumentException(register ? "用户名需为 3–32 位字母、数字、点、下划线或连字符。" : "请输入有效的用户名或邮箱。");
+        if (!AccountValidation.IsLogin(username))
+            throw new ArgumentException("请输入有效的用户名或邮箱。");
         email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
-        if (register && email is null) throw new ArgumentException("注册时必须填写邮箱。");
         if (email is not null && !AccountValidation.IsEmail(email)) throw new ArgumentException("请输入有效的邮箱地址。");
         if (!AccountValidation.IsPassword(password))
             throw new ArgumentException("密码需为 8–128 位，且不能全部为空格。");
-        if (register && !AccountValidation.IsPassword(confirmPassword)) throw new ArgumentException("请输入确认登录密码。");
-        if (register && password != confirmPassword) throw new ArgumentException("两次输入的密码不一致。");
         await _gate.WaitAsync(cancellationToken);
         try
         {
             await LoadAsync(cancellationToken);
             var device = await _identity.GetAsync(cancellationToken);
-            using var request = Request(HttpMethod.Post, endpoint, register ? "register" : "login");
+            using var request = Request(HttpMethod.Post, endpoint, "login");
             request.Content = JsonContent.Create(new AccountCredentials { Username = username, Email = email, Password = password,
-                ConfirmPassword = register ? confirmPassword : null, Region = _region,
+                Region = _region,
                 DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform },
                 AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, register);
+            EnsureSuccess(response, register: false);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             if (session.Region != _region) throw new InvalidOperationException("账号服务区域不匹配，请检查所选区域和服务地址。");
             if (session.User is null || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username)
-                || register && session.User.Email != email
                 || session.Token is not { Length: 43 }
                 || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
                 || session.ExpiresAt <= _clock.GetUtcNow())
@@ -511,7 +520,7 @@ public sealed class AccountService : IDisposable
 
     public async Task CloseAccountAsync(string currentPassword, string confirmation, CancellationToken token = default)
     {
-        if (confirmation != "停用账号") throw new ArgumentException("请输入“停用账号”确认文字。");
+        if (confirmation != "停用账号") throw new ArgumentException("请输入“注销账号”确认文字。");
         if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
         await _gate.WaitAsync(token);
         try
@@ -618,6 +627,7 @@ public sealed class AccountService : IDisposable
         _connections = updated;
         _serverUrl = connection.ServerUrl;
         _session = connection.Session;
+        _pendingRegistration = null;
     }
 
     private AccountStatus Status() => new(_serverUrl, _session?.User, _session?.ExpiresAt, _region,

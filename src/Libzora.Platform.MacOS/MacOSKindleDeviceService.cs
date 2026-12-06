@@ -28,7 +28,24 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
         // make a ready MTP reader wait for filesystem/volume metadata first.
         var massStorageTask = _massStorage.DetectDevicesAsync(cancellationToken);
         var mtpTask = _mtp.DetectDevicesAsync(cancellationToken);
-        await Task.WhenAll(massStorageTask, mtpTask).ConfigureAwait(false);
+        return await MergeDetectionsAsync(massStorageTask, mtpTask).ConfigureAwait(false);
+    }
+
+    internal static async Task<IReadOnlyList<KindleDevice>> MergeDetectionsAsync(
+        Task<IReadOnlyList<KindleDevice>> massStorageTask,
+        Task<IReadOnlyList<KindleDevice>> mtpTask)
+    {
+        try
+        {
+            await Task.WhenAll(massStorageTask, mtpTask).ConfigureAwait(false);
+        }
+        catch (IOException) when (massStorageTask.IsCompletedSuccessfully &&
+                                 massStorageTask.Result.Count > 0 && mtpTask.IsFaulted)
+        {
+            // MTP dependency/access errors must be visible when no reader is
+            // usable, but must not disable a healthy mounted-volume Kindle.
+            return massStorageTask.Result;
+        }
         var massStorage = await massStorageTask.ConfigureAwait(false);
         var mtp = await mtpTask.ConfigureAwait(false);
         if (mtp.Count == 0) return massStorage;

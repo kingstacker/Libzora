@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Libzora.Core;
 using Libzora.ApplicationServices.Tts;
+using Libzora.Infrastructure;
 
 namespace Libzora.Mobile.Views;
 
@@ -198,7 +199,12 @@ public partial class ReaderPage
         _usesNativeFrontend = true;
         // The native shell opens its own viewer for figures and tables; the
         // Avalonia shells keep the existing tap-to-turn behavior.
-        if (_readerHost is NativeReaderHost native) native.ReaderObjectsEnabled = true;
+        if (_readerHost is NativeReaderHost native)
+        {
+            native.ReaderObjectsEnabled = true;
+            native.PaginatedChapterPreloadEnabled = true;
+            SyncScrollNextChapterPath(native, _chapterIndex);
+        }
         TopChrome.IsVisible = false;
         BottomChrome.IsVisible = false;
         ReaderFooter.IsVisible = false;
@@ -449,7 +455,8 @@ public partial class ReaderPage
                 ?? throw new InvalidOperationException(UiText.Get("当前页面没有可朗读的文字。"));
             _tts ??= CreateSpeech(createEngine(), createPlayer());
             settings.AudioFormat = "wav";
-            settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);
+            if (_tts.EngineId != FishAudioTtsEngine.ProviderId && _tts.EngineId != LocalSystemTtsEngine.ProviderId)
+                settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);
             var selection = new ReaderTtsDocument(document.Key, text, 0,
                 (_, _) => Task.CompletedTask, () => { },
                 BookKey: document.BookKey, ChapterKey: document.ChapterKey);
@@ -461,6 +468,11 @@ public partial class ReaderPage
             started = true;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (!token.IsCancellationRequested)
+                _shell.ShowToast(UiText.Get("朗读失败：{0}", UiText.Localize(exception.Message)));
+        }
         finally
         {
             if (!started) _speechSelectionOnly = false;

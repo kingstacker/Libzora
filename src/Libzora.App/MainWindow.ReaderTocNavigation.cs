@@ -21,6 +21,7 @@ public partial class MainWindow
                 cancellationToken,
                 out var requestVersion);
             var pdfNavigationToken = pdfNavigationCancellation.Token;
+            var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
             try
             {
                 var targetPage = item.ChapterIndex + 1;
@@ -71,14 +72,17 @@ public partial class MainWindow
                     _readerPdfNavigationCancellation = null;
                     pdfNavigationCancellation.Dispose();
                 }
+                if (resumeTtsAfterNavigation)
+                    ScheduleReaderTtsResumeAfterUserNavigation();
             }
         }
         var isReaderTtsNavigation = !_readerTtsAutoNavigation
             && intent is ReaderNavigationIntent.Toc or ReaderNavigationIntent.Progress;
         var shouldResumeReaderTts = isReaderTtsNavigation
+            && !_readerTts.IsSelectionPlayback
             && (_readerTtsResumeAfterNavigation
-                || _readerTtsFloatingRequested
-                || IsReaderTtsActiveState(_readerTts.State));
+                || _readerTtsResumePendingAfterUserNavigation
+                || IsReaderTtsRunningState(_readerTts.State));
         var navigationRequestVersion = BeginReaderTtsNavigationRequest(
             shouldResumeReaderTts);
         if (!isReaderTtsNavigation && !_readerTtsAutoNavigation)

@@ -11,8 +11,48 @@ using Xunit;
 namespace Libzora.Mobile.Tests;
 
 [Collection("Mobile UI")]
-public sealed class AccountAndReadingDataTests(MobileUiSession session)
+public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData(AccountRegion.China)]
+    [InlineData(AccountRegion.International)]
+    public Task RegionButtonsUseSavedSelectionOrInternationalDefault(AccountRegion? savedRegion) => session.Session.Dispatch(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-default-region-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        var protector = new TestProtector();
+        paths.EnsureDirectories();
+        var sessionPath = Path.Combine(paths.Data, "account-session.json");
+        if (savedRegion is { } saved)
+            await File.WriteAllTextAsync(sessionPath, $"{{\"activeRegion\":{(int)saved}}}");
+        using var accounts = new AccountService(paths, protector);
+        var services = Services(paths, protector);
+        using var modules = MobileComposition.Create(services);
+        var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
+        var page = new AccountPage(accounts, shell);
+        var window = new Window { Width = 411, Height = 880, Content = page };
+        try
+        {
+            window.Show();
+            await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
+            var expected = savedRegion ?? AccountRegion.International;
+            Assert.Equal(expected, modules.DataRegion);
+            Assert.Equal(expected == AccountRegion.China, page.FindControl<Button>("ChinaRegionButton")!.Classes.Contains("on"));
+            Assert.Equal(expected == AccountRegion.International, page.FindControl<Button>("InternationalRegionButton")!.Classes.Contains("on"));
+            Assert.Equal(AccountRegions.DefaultServerUrl(expected), page.FindControl<TextBox>("ServerUrlBox")!.Text);
+            if (savedRegion is { } original)
+                Assert.Equal($"{{\"activeRegion\":{(int)original}}}", await File.ReadAllTextAsync(sessionPath));
+            else Assert.False(File.Exists(sessionPath));
+        }
+        finally
+        {
+            page.OnClosed(); window.Close(); SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        return true;
+    }, CancellationToken.None);
+
     [Fact]
     public Task RegionButtonsKeepIndependentLoginsAndClearPasswordFields() => session.Session.Dispatch(async () =>
     {
@@ -22,6 +62,7 @@ public sealed class AccountAndReadingDataTests(MobileUiSession session)
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(paths, protector, http, dataRegion: AccountRegion.China);
+        await accounts.SelectRegionAsync(AccountRegion.China);
         var services = Services(paths, protector);
         using var modules = MobileComposition.Create(services);
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
@@ -70,6 +111,10 @@ public sealed class AccountAndReadingDataTests(MobileUiSession session)
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Click(Get<Button>("SubmitButton"));
+            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click(Get<Button>("RegistrationConfirmButton"));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
         }
         return true;
@@ -106,6 +151,11 @@ public sealed class AccountAndReadingDataTests(MobileUiSession session)
             Assert.Equal(0, handler.CredentialRequests);
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Click(Get<Button>("SubmitButton"));
+            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+            Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click(Get<Button>("RegistrationConfirmButton"));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
             Assert.Equal("test_reader", Get<TextBlock>("UsernameText").Text);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);
@@ -206,7 +256,7 @@ public sealed class AccountAndReadingDataTests(MobileUiSession session)
         var paths = new AppPaths(root); var protector = new TestProtector();
         using var handler = new MembershipHttpHandler(); using var http = new HttpClient(handler);
         using var accounts = new AccountService(paths, protector, http);
-        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, true, email: handler.User.Email, confirmPassword: MembershipHttpHandler.Password);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         var services = Services(paths, protector); using var modules = MobileComposition.Create(services);
         var confirmations = 0;
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths))
@@ -332,6 +382,85 @@ public sealed class AccountAndReadingDataTests(MobileUiSession session)
         finally { page.OnClosed(); window.Close(); SqliteConnection.ClearAllPools(); if (Directory.Exists(root)) Directory.Delete(root, true); }
         return true;
     }, CancellationToken.None);
+
+    [Fact]
+    public Task MobileAccountPageDegradesMembershipFailureWithoutStatusFalseAlarmAndSupportsTimeoutRetry() => session.Session.Dispatch(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-membership-degrade-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        var protector = new TestProtector();
+        using var membership = new MembershipHttpHandler { LifetimeFeatures = false, ProExpiresAt = DateTimeOffset.UtcNow.AddDays(5) };
+        using var handler = new MissingOrHungMembershipHandler(membership) { ReturnNotFound = true };
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(paths, protector, http);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, membership.User.Username, MembershipHttpHandler.Password, email: membership.User.Email);
+        var services = Services(paths, protector);
+        using var modules = MobileComposition.Create(services);
+        var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
+        var page = new AccountPage(accounts, shell, new DeviceMembershipService(accounts))
+        {
+            MembershipLoadTimeout = TimeSpan.FromMilliseconds(120)
+        };
+        var window = new Window { Width = 411, Height = 880, Content = page };
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            window.Show();
+            await Until(() => Get<Button>("MembershipRetryButton").IsVisible && Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.False(Get<TextBlock>("StatusText").IsVisible);
+            Assert.Equal("会员信息暂不可用", Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal("设备信息暂不可用", Get<TextBlock>("DevicesStatusText").Text);
+            Assert.True(Get<Button>("DevicesRetryButton").IsVisible);
+
+            handler.ReturnNotFound = false;
+            handler.DeferDevices = true;
+            Click(Get<Button>("MembershipRetryButton"));
+            await handler.DevicesStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.True(Get<Button>("SignOutButton").IsEnabled);
+            await Until(() => Get<Button>("MembershipRetryButton").IsVisible && Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.Equal("会员信息读取超时", Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal("设备信息读取超时", Get<TextBlock>("DevicesStatusText").Text);
+            Assert.False(Get<TextBlock>("StatusText").IsVisible);
+
+            handler.DeferDevices = false;
+            Click(Get<Button>("DevicesRetryButton"));
+            await Until(() => !Get<Button>("MembershipRetryButton").IsVisible && Get<StackPanel>("DeviceListPanel").Children.Count == 2);
+            Assert.Equal("已登录设备 · 2 台", Get<TextBlock>("DevicesHeaderText").Text);
+            Assert.Contains("试用剩余 5 天", Get<TextBlock>("PlansRegionText").Text);
+            Assert.False(Get<TextBlock>("StatusText").IsVisible);
+        }
+        finally
+        {
+            page.OnClosed();
+            window.Close();
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        return true;
+    }, CancellationToken.None);
+
+    private sealed class MissingOrHungMembershipHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public bool ReturnNotFound { get; set; }
+        public bool DeferDevices { get; set; }
+        public TaskCompletionSource<bool> DevicesStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.AbsolutePath.Contains("/api/accounts/devices/", StringComparison.Ordinal))
+            {
+                if (DeferDevices)
+                {
+                    DevicesStarted.TrySetResult(true);
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                if (ReturnNotFound)
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+            }
+            return await base.SendAsync(request, token);
+        }
+    }
 
     private static void AssertNoRetiredMemberControls(AccountPage page)
     {

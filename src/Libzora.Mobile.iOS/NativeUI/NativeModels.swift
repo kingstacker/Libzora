@@ -136,6 +136,20 @@ struct AccountMembership: Decodable {
         return "free"
     }
     var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("买断订阅") : "Free" }
+    var planSummary: String {
+        if plan == "lifetime" { return L("永久买断") }
+        if plan == "trial" {
+            if let expiry = featureExpiresAtDate {
+                let remaining = expiry.timeIntervalSinceNow
+                if remaining > 0 {
+                    let days = max(1, Int(ceil(remaining / 86_400)))
+                    if days > 1 { return L("试用剩余 {0} 天", days) }
+                }
+            }
+            return L("试用不足 1 天")
+        }
+        return "Free"
+    }
     var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
     var trialRenewalMessage: String? {
         guard plan == "trial", let expiry = featureExpiresAtDate else { return nil }
@@ -337,7 +351,12 @@ struct SpeechVoice: Decodable, Identifiable {
     }
 }
 struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool }
-struct SpeechSnapshot: Decodable { let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String? }
+struct SpeechSnapshot: Decodable {
+    let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String?
+    let provider: String; let fishVoices: [SpeechVoice]; let fishVoice: String; let systemVoice: String
+    let hasApiKey: Bool; let customVoices: [SpeechVoice]
+}
+struct SpeechCustomVoices: Decodable { let customVoices: [SpeechVoice] }
 struct DictionaryRecord: Decodable, Identifiable { let id: String; let name: String; let entryCount: Int; let enabled: Bool; let sourceFormat: String? }
 struct DictionaryEntry: Decodable { let term: String; let definition: String; let dictionaryName: String }
 struct DictionaryLookupPayload: Decodable { let entries: [DictionaryEntry]; let renderedHtml: String?; let entryCount: Int? }

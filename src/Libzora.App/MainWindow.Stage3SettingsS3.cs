@@ -28,7 +28,7 @@ public partial class MainWindow
             };
             SelectLanguageItem(UiLanguageBox, _appSettings.UiLanguage);
             CalibrePathBox.Text = _appSettings.CalibrePath;
-            TranslationGoogleProxyBox.Text = _appSettings.Translation.GoogleProxyAddress;
+            NetworkProxyBox.Text = _appSettings.Translation.GoogleProxyAddress;
             UpdateCalibreDetectionStatus();
             AiEnabledCheck.IsChecked = _appSettings.AiEnabled;
             DeleteBookAnnotationsCheck.IsChecked = _appSettings.DeleteAnnotationsWhenDeletingBook;
@@ -51,12 +51,12 @@ public partial class MainWindow
             ShowLibraryPresenceIconCheck.IsChecked = _appSettings.ShowLibraryPresenceIcon;
             _showUnearnedReadingMedals = _appSettings.ShowUnearnedReadingMedals;
             ReadingMaterialsCollapsedByDefaultCheck.IsChecked = _appSettings.ReadingMaterialsCollapsedByDefault;
-            ReadingMaterialsMergeSourcesCheck.IsChecked = _appSettings.ReadingMaterialsMergeSources;
             AboutVersionText.Text = T("版本 {0}", ApplicationVersion.GetDisplayVersion(typeof(MainWindow).Assembly));
             CheckForUpdatesButton.IsEnabled = _updateService is not null;
-            AboutUpdateStatusText.Text = _updateService is null
-                ? T("当前平台暂不支持应用内更新")
-                : T("尚未检查更新");
+            var updateSupported = _updateService is not null;
+            SetLocalizedStatusText(AboutUpdateStatusText, () => updateSupported
+                ? T("尚未检查更新")
+                : T("当前平台暂不支持应用内更新"));
             AboutLogsStatusText.Text = string.Empty;
             SettingsDataPathText.Text = _paths.Data;
             UpdateDiagnosticsTexts();
@@ -157,7 +157,7 @@ public partial class MainWindow
         var validation = settings.Enabled ? settings.Validate() : null;
         if (validation is not null)
         {
-            S3SyncStatusText.Text = UiText.Localize(validation);
+            SetLocalizedStatusText(S3SyncStatusText, () => UiText.Localize(validation));
             return false;
         }
 
@@ -168,7 +168,7 @@ public partial class MainWindow
             if (settings.EncryptionKey.Length > 0
                 && !string.Equals(settings.EncryptionKey, repeatedKey, StringComparison.Ordinal))
             {
-                S3SyncStatusText.Text = T("两次输入的加密密钥不一致，请重新输入。");
+                SetLocalizedStatusText(S3SyncStatusText, () => T("两次输入的加密密钥不一致，请重新输入。"));
                 return false;
             }
 
@@ -183,7 +183,7 @@ public partial class MainWindow
                     T("清除密钥"));
             if (!confirmed)
             {
-                S3SyncStatusText.Text = string.Empty;
+                SetLocalizedStatusText(S3SyncStatusText, null);
                 return false;
             }
         }
@@ -214,12 +214,14 @@ public partial class MainWindow
             else UpdateS3SettingsDraftState();
             if (IsAutomaticS3SyncReady()) ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
             else _s3LocalChangeSyncTimer.Stop();
-            if (showStatus) S3SyncStatusText.Text = T("云端同步设置已保存。");
+            if (showStatus) SetLocalizedStatusText(S3SyncStatusText, () => T("云端同步设置已保存。"));
             return true;
         }
         catch (Exception exception)
         {
-            S3SyncStatusText.Text = T("保存 同步设置失败：{0}", UiText.Localize(exception.Message));
+            var errorMessage = exception.Message;
+            SetLocalizedStatusText(S3SyncStatusText,
+                () => T("保存 同步设置失败：{0}", UiText.Localize(errorMessage)));
             return false;
         }
         finally

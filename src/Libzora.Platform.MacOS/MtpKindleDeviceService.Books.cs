@@ -157,6 +157,8 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
                         Title = string.IsNullOrWhiteSpace(metadata.Title) ? fallbackTitle : metadata.Title.Trim(),
                         Authors = metadata.Authors?.Trim() ?? string.Empty,
                         CoverPath = coverPath,
+                        ThumbnailFileName = thumbnail?.FileName,
+                        HasEmbeddedCover = !string.IsNullOrWhiteSpace(coverPath),
                         IsDictionary = false
                     };
                     await _scanCache.UpsertDeviceEntryAsync(scanEntry, cancellationToken).ConfigureAwait(false);

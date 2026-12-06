@@ -72,13 +72,24 @@ public partial class MainWindow
         };
         ReaderTtsFloatingToggleButton.IsEnabled = canToggle;
         ReaderTtsFloatingStopButton.IsEnabled = state is not TtsPlaybackState.Stopped;
-        ReaderTtsFloatingPreviousButton.IsEnabled = _readerChapterIndex > 0;
-        ReaderTtsFloatingNextButton.IsEnabled = _readerDocument is not null
-            && _readerChapterIndex >= 0
-            && _readerChapterIndex + 1 < _readerDocument.Chapters.Count;
+        if (_readerIsPdf)
+        {
+            ReaderTtsFloatingPreviousButton.IsEnabled = _readerPdfPage > 1;
+            ReaderTtsFloatingNextButton.IsEnabled = _readerPdfPage < _readerPdfPages.Count;
+            ToolTip.SetTip(ReaderTtsFloatingPreviousButton, T("上一页"));
+            ToolTip.SetTip(ReaderTtsFloatingNextButton, T("下一页"));
+        }
+        else
+        {
+            ReaderTtsFloatingPreviousButton.IsEnabled =
+                _readerDocument is not null && ResolveReadingReaderChapter(_readerChapterIndex - 1, -1) >= 0;
+            ReaderTtsFloatingNextButton.IsEnabled = _readerDocument is not null
+                && _readerChapterIndex >= 0
+                && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count;
+            ToolTip.SetTip(ReaderTtsFloatingPreviousButton, T("上一章"));
+            ToolTip.SetTip(ReaderTtsFloatingNextButton, T("下一章"));
+        }
         ToolTip.SetTip(ReaderTtsFloatingMenuButton, T("听书菜单"));
-        ToolTip.SetTip(ReaderTtsFloatingPreviousButton, T("上一章"));
-        ToolTip.SetTip(ReaderTtsFloatingNextButton, T("下一章"));
         ToolTip.SetTip(
             ReaderTtsFloatingToggleButton,
             state == TtsPlaybackState.Playing ? T("暂停") : T("继续"));
@@ -91,8 +102,7 @@ public partial class MainWindow
                 || _readerTtsFloatingStartupShowing)
             && ReaderRoot is not null
             && ReaderRoot.IsVisible
-            && !_readerIsPdf
-            && _readerDocument is not null;
+            && (_readerIsPdf ? _readerPdfPages.Count > 0 : _readerDocument is not null);
 
     private void UpdateReaderTtsFloatingPointerWatch()
     {
@@ -418,6 +428,16 @@ public partial class MainWindow
 
     private void ReaderTtsPopup_Closed(object? sender, EventArgs e)
     {
+        _readerTtsOptionsTimer?.Stop();
+        if (_readerTtsPreviewInProgress)
+            _readerTts.CancelPreview();
+        if (_fishSettingsLoaded && !_readerTtsApplyingControls)
+        {
+            CaptureReaderTtsSettingsFromControls();
+            var settings = _readerTtsSettings.Clone();
+            _readerTts.UpdateSettings(settings);
+            _ = SaveReaderTtsSettingsAsync(settings, saveFishSettings: true);
+        }
         if (_readerTtsFloatingStartupShowing)
             StartReaderTtsFloatingAutoHideTimer();
         else

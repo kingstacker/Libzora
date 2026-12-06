@@ -312,6 +312,12 @@ public partial class MainWindow
             _s3SyncExitInProgress = true;
             _ = CompleteWindowCloseAfterS3SyncAsync();
         }
+        if (!e.Cancel && _mcpRuntime is not null && !_mcpRuntimeStoppedForClose)
+        {
+            e.Cancel = true;
+            _ = CompleteEarlyMcpCloseAsync();
+            return;
+        }
         if (!e.Cancel) DisposeDeviceChangeNotifier();
     }
 
@@ -320,6 +326,8 @@ public partial class MainWindow
         _accountCenterView?.Dispose();
         _backgroundTaskFlyout?.Hide();
         _settingsSearchCancellation?.Cancel();
+        DisposeSettingsToolTips();
+        _mcpStatusTimer?.Stop();
         _txtImportRulesCompletion?.TrySetResult(null);
         CancelTxtImportPreview();
         _bookReflectionFlyout?.Hide();
@@ -338,6 +346,7 @@ public partial class MainWindow
         UiText.LanguageChanged -= TrayLanguageChanged;
         UiText.LanguageChanged -= MacMenuLanguageChanged;
         _stage3Timer.Stop();
+        _readingDashboardRefreshTimer.Stop();
         _deviceChangeDebounceTimer.Stop();
         DisposeDeviceChangeNotifier();
         _s3SyncTimer.Stop();
@@ -398,9 +407,21 @@ public partial class MainWindow
         _librarySearchDebounce?.Dispose();
         _librarySearchDebounce = null;
         _lifetimeCancellation.Dispose();
+        _readerTtsModelDownloadCancellation?.Cancel();
+        _readerTtsModelDownloadCancellation?.Dispose();
+        _readerTtsModelDownloadCancellation = null;
+        _readerTtsModelStore?.Dispose();
+        _readerTtsModelStore = null;
+        StopReaderTtsSleepTimer();
+        _readerTtsOptionsTimer?.Stop();
+        _readerTtsButtonBreathingTimer?.Stop();
+        _readerTtsFloatingCollapseTimer?.Stop();
+        _readerTtsFloatingAutoHideTimer?.Stop();
+        _readerTtsResumeAfterUserNavigationTimer?.Stop();
         _readerTts.EnvironmentChanged -= ReaderTts_EnvironmentChanged;
         _readerTts.StateChanged -= ReaderTts_StateChanged;
         _readerTts.Dispose();
+        _ttsNetworkMonitor.Dispose();
         _readerNavigationCancellation?.Dispose();
         _readerSession.Dispose();
         _readerActiveHost?.Dispose();
@@ -474,6 +495,8 @@ public partial class MainWindow
         {
             await RefreshLibraryAsync();
             await RefreshCollectionsAsync();
+            if (ReadingDashboardPage.IsVisible && !ReaderRoot.IsVisible)
+                ScheduleReadingDashboardRefresh();
             if (needsSync) HandleLocalDataChanged(LocalDataChangeKind.Library);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)

@@ -56,6 +56,7 @@ public partial class MainWindow
             SendToKindleWebEnabled = SendToKindleWebEnabledCheck.IsChecked != false,
             GridGalleryDisplay = GridGalleryDisplayCheck.IsChecked == true,
             StackBookSeries = StackBookSeriesCheck.IsChecked != false,
+            PromotedSeriesFronts = ViewModel.GetPromotedSeriesFronts(),
             LibraryViewMode = _lastNonCollectionLibraryViewMode.ToString(),
             LibrarySortMode = ViewModel.SortMode.ToString(),
             DeviceLibraryViewMode = _deviceGridView ? "Grid" : "List",
@@ -64,10 +65,10 @@ public partial class MainWindow
             ShowLibraryPresenceIcon = ShowLibraryPresenceIconCheck.IsChecked != false,
             ShowUnearnedReadingMedals = _showUnearnedReadingMedals,
             ReadingMaterialsCollapsedByDefault = ReadingMaterialsCollapsedByDefaultCheck.IsChecked != false,
-            ReadingMaterialsMergeSources = ReadingMaterialsMergeSourcesCheck.IsChecked != false,
+            ReadingMaterialsMergeSources = true,
             Translation = BookTranslationSettings.Normalize(_appSettings.Translation with
             {
-                GoogleProxyAddress = TranslationGoogleProxyBox.Text ?? string.Empty
+                GoogleProxyAddress = NetworkProxyBox.Text ?? string.Empty
             }),
             // Reader layout preferences are edited from the reader layout
             // popup; keep the saved global defaults untouched here.
@@ -105,7 +106,6 @@ public partial class MainWindow
                 HideUpdateBadge();
             }
             var autoConnectChanged = _appSettings.AutoConnectDevice != settings.AutoConnectDevice;
-            var readingMaterialsMergeChanged = _appSettings.ReadingMaterialsMergeSources != settings.ReadingMaterialsMergeSources;
             _appSettings = settings;
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
@@ -115,7 +115,6 @@ public partial class MainWindow
                 EnvironmentVariableTarget.Process);
             foreach (var group in ReadingMaterialGroups)
                 group.IsExpanded = !settings.ReadingMaterialsCollapsedByDefault;
-            if (readingMaterialsMergeChanged) ApplyReadingMaterialsFilter();
             UpdateLibraryUi();
             SettingsStatusText.Text = string.Empty;
             if (_appSettingsStartupSettled && !_s3SyncExitInProgress && _appSettingsAutoSaveShowStatus)
@@ -183,13 +182,14 @@ public partial class MainWindow
         ShowTaskProgressPopup();
         TaskProgressPopupBar.IsIndeterminate = false;
         TaskProgressPopupBar.Value = 0;
-        TaskProgressPopupText.Text = T("正在准备迁移数据目录…");
+        SetTaskProgressPopupText(() => T("正在准备迁移数据目录…"));
         try
         {
+            await StopMcpRuntimeAsync();
             using var progress = new CoalescingUiProgress<AppDataMigrationProgress>(value =>
             {
                 TaskProgressPopupBar.Value = Math.Clamp(value.Fraction, 0, 1) * 100;
-                TaskProgressPopupText.Text = UiText.Localize(value.Message);
+                SetTaskProgressPopupText(() => UiText.Localize(value.Message));
             });
             // The service performs SQLite snapshot/verification work that is
             // partly synchronous; keep it off the UI thread so the progress
@@ -199,14 +199,14 @@ public partial class MainWindow
                 () => migrationService.MigrateAsync(targetRoot, progress, _lifetimeCancellation.Token),
                 _lifetimeCancellation.Token);
             TaskProgressPopupBar.Value = 100;
-            TaskProgressPopupText.Text = T("迁移完成：{0} 本书、{1} 个文件。", result.BookCount, result.FileCount);
+            SetTaskProgressPopupText(() => T("迁移完成：{0} 本书、{1} 个文件。", result.BookCount, result.FileCount));
             if (result.RestartRequired)
             {
                 // The running process still uses the old AppPaths. Continuing
                 // to use it would write books/settings into the old root and
                 // silently lose them on the next launch, so exit as soon as
                 // the new root is published and restart against it.
-                TaskProgressPopupText.Text = T("迁移完成，正在重启 Libzora…");
+                SetTaskProgressPopupText(() => T("迁移完成，正在重启 Libzora…"));
                 ShowSettingsCapsule(
                     T("迁移完成：{0} 本书、{1} 个文件。正在重启…", result.BookCount, result.FileCount),
                     5000,
@@ -237,6 +237,8 @@ public partial class MainWindow
                 _dataRootMigrationInProgress = false;
                 _s3SyncTimer.Start();
                 _s3LocalChangeSyncTimer.Start();
+                if (!_lifetimeCancellation.IsCancellationRequested)
+                    _ = ApplyMcpRuntimeAsync(McpServerSettings.Normalize(_appSettings.McpServer));
             }
             _backupBusy = false;
             TaskProgressPopupBar.IsIndeterminate = false;
@@ -254,6 +256,7 @@ public partial class MainWindow
         _allowWindowCloseForDataRootSwitch = true;
         _applicationShuttingDown = true;
         _stage3Timer.Stop();
+        _readingDashboardRefreshTimer.Stop();
         _deviceChangeDebounceTimer.Stop();
         _s3SyncTimer.Stop();
         _s3LocalChangeSyncTimer.Stop();

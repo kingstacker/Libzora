@@ -906,7 +906,7 @@ struct NativeReaderPage: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.disabled(jumpingToSearch).accessibilityLabel(L("退出搜索条目导航")).accessibilityIdentifier("reader.search.navigation.close")
         }.font(.system(size: 17)).buttonStyle(.plain)
-            .modifier(NativeFloatingSurface(backgroundOpacity: 0.58, shadowStrength: 0.35, verticalInset: 4))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.search.navigation")
     }
 
@@ -952,7 +952,7 @@ struct NativeReaderPage: View {
             }
                 .disabled(!reader.ready).accessibilityLabel(L("书签")).accessibilityIdentifier("reader.bookmark")
         }.font(.system(size: 19, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(4)
-            .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.topToolbar")
             .padding(.horizontal, chromeSideInset).padding(.top, 8)
     }
@@ -993,7 +993,7 @@ struct NativeReaderPage: View {
                     }
             }
         }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
-            .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 26, style: .continuous), compact: false))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.toolbar")
             .padding(.horizontal, chromeSideInset)
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
@@ -1046,7 +1046,7 @@ struct NativeReaderPage: View {
                 }
             }
         }
-        .modifier(NativeLiquidGlassSurface(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.selection.toolbar")
     }
     private func selectionAction(
@@ -2398,85 +2398,6 @@ struct NativeReaderSearchResults: View {
         }
         result.append(AttributedString(text[start...]))
         return result
-    }
-}
-
-struct NativeSpeechSettings: View {
-    @ObservedObject var store: NativeStore
-    let close: () -> Void
-    @State private var voices: [SpeechVoice] = []
-    @State private var voice = "zh-CN-XiaoxiaoNeural"
-    @State private var detectedLanguage = "zh"
-    @State private var speed = 1.0
-    @State private var autoAdvance = true
-    @State private var ready = false
-    @State private var busy = false
-    var body: some View {
-        NativeForm {
-            Section {
-                Picker(L("语音"), selection: $voice) {
-                    Text(detectedLanguage == "en" ? L("系统默认（英文）") : L("系统默认（中文）")).tag("zh-CN-XiaoxiaoNeural")
-                    if !zhVoices.isEmpty {
-                        Section(L("中文语音")) {
-                                ForEach(zhVoices) { item in
-                                Text(item.displayLabel).tag(item.id)
-                            }
-                        }
-                    }
-                    if !enVoices.isEmpty {
-                        Section(L("英文语音")) {
-                            ForEach(enVoices) { item in
-                                Text(item.displayLabel).tag(item.id)
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text(L("系统语音"))
-            } footer: {
-                Text(L("优先推荐增强/高品质语音。可在系统「设置 → 辅助功能 → 朗读内容 → 语音」中下载离线高品质人声。")).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-            }
-            Section(L("语速")) { Text("\(speed, specifier: "%.1f")×"); Slider(value: $speed, in: 0.5...2, step: 0.1).accessibilityLabel(L("朗读语速")) }
-            Section {
-                Toggle(L("自动翻到下一章或下一页"), isOn: $autoAdvance).tint(NativeTheme.systemSwitchTint)
-            } footer: {
-                Text(L("保存后从下一句起立即生效，并支持锁屏/后台持续听书。")).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-            }
-        }
-        .disabled(!ready || busy)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L("保存")) {
-                    busy = true
-                    store.perform {
-                        defer { busy = false }
-                        try await store.command("settings.speech.save", ["voice": voice, "speed": speed, "autoAdvance": autoAdvance])
-                        close()
-                    }
-                }
-                .disabled(!ready || busy)
-            }
-        }
-        .task {
-            do {
-                let value: SpeechSnapshot = try await store.request("settings.speech.get")
-                voices = value.voices
-                detectedLanguage = value.detectedLanguage ?? "zh"
-                voice = value.voices.contains(where: { $0.id == value.settings.voice }) ? value.settings.voice : "zh-CN-XiaoxiaoNeural"
-                speed = value.settings.speed
-                autoAdvance = value.settings.autoAdvance
-                ready = true
-            }
-            catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
-        }
-    }
-
-    private var zhVoices: [SpeechVoice] {
-        voices.filter { ($0.culture ?? "").lowercased().hasPrefix("zh") }
-    }
-
-    private var enVoices: [SpeechVoice] {
-        voices.filter { ($0.culture ?? "").lowercased().hasPrefix("en") }
     }
 }
 

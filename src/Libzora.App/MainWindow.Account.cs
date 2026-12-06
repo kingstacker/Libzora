@@ -18,7 +18,7 @@ public partial class MainWindow
         if (_accountCenterView is null)
         {
             _accountCenterView = new AccountCenterView(_modules.Accounts.Service, _modules.Accounts.Membership,
-                AccountAvailability.RegistrationAvailable);
+                AccountAvailability.RegistrationAvailableForDevelopment);
             _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;
@@ -101,6 +101,14 @@ public partial class MainWindow
         if (membership is not null && membership.AccountId == status.User?.Id && membership.Region == status.Region)
             _accountNavigationMembership = membership;
         _syncAccountStatus = status;
+        RefreshAccountNavigationText();
+        UpdateAccountSyncPresentation();
+        UpdateS3SettingsDraftState();
+    }
+
+    private void RefreshAccountNavigationText()
+    {
+        if (_syncAccountStatus is not { } status) return;
         var tier = AccountVisuals.Tier(_accountNavigationMembership);
         AccountNavigationText.Text = UiText.Get(status.IsLoggedIn ? "已登录" : "登录");
         AccountNavigationIcon.Data = AccountVisuals.MembershipIcon(tier, status.IsLoggedIn);
@@ -109,8 +117,6 @@ public partial class MainWindow
         var tooltip = status.IsLoggedIn ? status.User!.Username + "\n" + region
             + (_accountNavigationMembership is null ? "" : " · " + UiText.Get(MemberEntitlements.TierName(tier))) : region;
         AccountNavigationButton.SetValue(Avalonia.Controls.ToolTip.TipProperty, tooltip);
-        UpdateAccountSyncPresentation();
-        UpdateS3SettingsDraftState();
     }
 
     private void UpdateAccountSyncPresentation()
@@ -128,7 +134,10 @@ public partial class MainWindow
         string? notice = null;
         var status = _syncAccountStatus;
         if (status is { RequiresDataRestart: true } || status is not null && status.Region != _modules.DataRegion)
+        {
+            _ = StopMcpAfterRegionChangeAsync();
             notice = UiText.Get("区域已切换，请重新打开应用后同步。");
+        }
         else if (status is not { IsLoggedIn: true })
             notice = UiText.Get("登录后领取试用订阅或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。");
         else if (_accountNavigationMembership is { } membership

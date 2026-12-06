@@ -21,6 +21,47 @@ public interface IBookLibraryService
         int pageIndex = 0,
         int pageSize = 200,
         CancellationToken cancellationToken = default);
+    Task<LibraryPageResult> SearchPageBySeriesAsync(
+        string? query = null,
+        string? author = null,
+        string? tag = null,
+        string? format = null,
+        string? category = null,
+        string? series = null,
+        Guid? collectionId = null,
+        LibraryReadingStatus? readingStatus = null,
+        bool? favorite = null,
+        LibrarySortMode sortMode = LibrarySortMode.UpdatedDescending,
+        int pageIndex = 0,
+        int pageSize = 200,
+        CancellationToken cancellationToken = default) =>
+        SearchPageAsync(query, author, tag, format, category, collectionId, readingStatus, favorite, sortMode, pageIndex, pageSize, cancellationToken);
+    async Task<IReadOnlyList<Book>> SearchFilteredAsync(
+        string? query = null,
+        string? author = null,
+        string? tag = null,
+        string? format = null,
+        string? category = null,
+        string? series = null,
+        Guid? collectionId = null,
+        LibraryReadingStatus? readingStatus = null,
+        bool? favorite = null,
+        LibrarySortMode sortMode = LibrarySortMode.UpdatedDescending,
+        CancellationToken cancellationToken = default)
+    {
+        var all = new List<Book>();
+        const int pageSize = 500;
+        for (var pageIndex = 0; ; pageIndex++)
+        {
+            var page = await SearchPageBySeriesAsync(
+                query, author, tag, format, category, series, collectionId, readingStatus, favorite,
+                sortMode, pageIndex, pageSize, cancellationToken).ConfigureAwait(false);
+            if (page.Books.Count == 0) break;
+            all.AddRange(page.Books);
+            if (all.Count >= page.TotalCount || page.Books.Count < pageSize) break;
+        }
+        return all;
+    }
     Task<IReadOnlyList<LibraryCollectionSummary>> GetCollectionSummariesAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<LibraryBookMatch>> GetLibraryMatchRecordsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyDictionary<Guid, string>> GetBookTitlesAsync(
@@ -39,9 +80,17 @@ public interface IBookLibraryService
     Task RenameFileAsync(Guid bookId, Guid bookFileId, string fileName, CancellationToken cancellationToken = default);
     Task RenameBookAsync(Guid bookId, string title, CancellationToken cancellationToken = default);
     Task UpdateMetadataAsync(Book book, CancellationToken cancellationToken = default);
+    Task<BookMetadataPatchResult> PatchMetadataAsync(Guid bookId, BookMetadataPatch patch, bool dryRun = true, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Atomic metadata patches are not supported by this library.");
     Task<string?> EnsurePdfCoverAsync(Guid bookId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
     Task DeleteFileAsync(Guid bookId, Guid bookFileId, CancellationToken cancellationToken = default);
     Task DeleteAsync(Guid bookId, CancellationToken cancellationToken = default);
+    Task<BookDeletionSummary> GetDeletionSummaryAsync(Guid bookId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Book deletion summaries are not supported by this library.");
+    Task DeleteAsync(Guid bookId, BookDeletionMode mode, CancellationToken cancellationToken = default) =>
+        mode == BookDeletionMode.PreserveReadingMaterials
+            ? DeleteAsync(bookId, cancellationToken)
+            : throw new NotSupportedException("Complete reading data deletion is not supported by this library.");
     Task<BookBatchDeleteResult> DeleteBatchAsync(
         IReadOnlyList<Guid> bookIds,
         CancellationToken cancellationToken = default);

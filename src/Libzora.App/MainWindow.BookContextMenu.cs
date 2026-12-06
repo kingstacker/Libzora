@@ -58,11 +58,15 @@ public partial class MainWindow
             menu.Items.Add(BuildLocalSeriesMenu(card));
             menu.Items.Add(new Separator());
             menu.Items.Add(BuildSeriesRenameMenu(card, seriesVolumes));
+            menu.Items.Add(BuildSeriesManageMenu(card, seriesVolumes));
             menu.Items.Add(BuildSeriesOpenDirectoryMenu(seriesVolumes));
         }
         else
         {
             menu.Items.Add(CreateMenuItem(T("重命名书籍"), () => RenameBookFromContextAsync(card)));
+            menu.Items.Add(BuildAddToSeriesMenu(card));
+            if (!string.IsNullOrWhiteSpace(card.Book.Series))
+                menu.Items.Add(CreateMenuItem(T("移出系列"), () => RemoveBookFromSeriesAsync(card)));
             menu.Items.Add(CreateMenuItem(T("打开书籍所在目录"), () => OpenBookDirectoryFromContextAsync(card)));
         }
         menu.Items.Add(new Separator());
@@ -540,6 +544,28 @@ public partial class MainWindow
             item.Classes.Add(InstantMenuHoverClass);
         else
             item.Classes.Remove(InstantMenuHoverClass);
+    }
+
+    private ContextMenu? _activeBookContextMenu;
+    private Control? _activeBookContextTarget;
+
+    private void OpenBookContextMenu(ContextMenu menu, Control target)
+    {
+        if (_activeBookContextTarget is { } previous && !ReferenceEquals(previous, target))
+            previous.Classes.Remove("contextOpen");
+        _activeBookContextMenu = menu;
+        _activeBookContextTarget = target;
+        target.Classes.Add("contextOpen");
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeBookContextMenu, menu))
+            {
+                target.Classes.Remove("contextOpen");
+                _activeBookContextMenu = null;
+                _activeBookContextTarget = null;
+            }
+        };
+        menu.Open(target);
     }
 
     // 右键菜单流程会同步 ListBox 选中项，但 SelectionChanged 处理器里的

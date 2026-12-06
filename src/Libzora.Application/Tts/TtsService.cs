@@ -53,6 +53,7 @@ public sealed partial class TtsService : IDisposable
     private readonly TtsPlaybackQueue? _queue;
     private readonly ITtsAudioPlayer? _player;
     private readonly ITtsEnvironmentSetup? _environmentSetup;
+    private readonly ITtsNetworkMonitor? _networkMonitor;
     private readonly Func<ReaderTtsDocument?> _documentAccessor;
     private readonly Func<CancellationToken, Task<bool>>? _advanceChapterAsync;
     private readonly Func<CancellationToken, Task<ReaderTtsDocument?>>?
@@ -60,6 +61,8 @@ public sealed partial class TtsService : IDisposable
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly SemaphoreSlim _previewGate = new(1, 1);
     private readonly object _gate = new();
+    private Task? _pendingCheckpointTask;
+    private IDisposable? _preloadedAudioPin;
 
     private TtsSettings _settings = new();
     private TtsAvailability? _availability;
@@ -67,6 +70,7 @@ public sealed partial class TtsService : IDisposable
     private CancellationTokenSource? _navigationCancellation;
     private CancellationTokenSource? _playbackCancellation;
     private long _navigationVersion;
+    private long _layoutVersion;
     private Task? _loopTask;
     private readonly List<Task> _loopTasks = [];
     private Task? _startupTask;
@@ -87,8 +91,11 @@ public sealed partial class TtsService : IDisposable
     private int _currentSegmentIndex = -1;
     private int _requestedSegmentIndex = -1;
     private bool _replayCurrentSegmentOnResume;
+    private bool _bufferGenerationPaused;
     private bool _previewInProgress;
+    private CancellationTokenSource? _previewCancellation;
     private bool _isSelectionPlayback;
+    private bool _stopAfterCurrentChapter;
 
     public TtsService(
         ITtsEngine? engine,
@@ -97,11 +104,13 @@ public sealed partial class TtsService : IDisposable
         Func<ReaderTtsDocument?> documentAccessor,
         Func<CancellationToken, Task<bool>>? advanceChapterAsync = null,
         ITtsEnvironmentSetup? environmentSetup = null,
-        Func<CancellationToken, Task<ReaderTtsDocument?>>? prefetchDocumentAccessor = null)
+        Func<CancellationToken, Task<ReaderTtsDocument?>>? prefetchDocumentAccessor = null,
+        ITtsNetworkMonitor? networkMonitor = null)
     {
         _engine = engine;
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
-        _queue = engine is null ? null : new TtsPlaybackQueue(engine, cache);
+        _networkMonitor = networkMonitor;
+        _queue = engine is null ? null : new TtsPlaybackQueue(engine, cache, networkMonitor: networkMonitor);
         _player = player;
         _environmentSetup = environmentSetup;
         _documentAccessor = documentAccessor
@@ -110,6 +119,8 @@ public sealed partial class TtsService : IDisposable
         _prefetchDocumentAccessor = prefetchDocumentAccessor;
         if (_player is ITtsExternalPlaybackObserver observer)
             observer.ExternalPauseStateChanged += OnExternalPauseStateChanged;
+        if (_networkMonitor is not null)
+            _networkMonitor.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     public event EventHandler<TtsStateChangedEventArgs>? StateChanged;
@@ -124,14 +135,71 @@ public sealed partial class TtsService : IDisposable
     /// <summary>The active platform engine, independent of legacy saved provider settings.</summary>
     public string? EngineId => _engine?.Id;
 
-    private TtsOptions BuildOptions(TtsSettings settings)
+    // AVSpeech's live shortcut must never bypass the selected cloud engine.
+    private ITtsLiveSpeechPlayer? LiveSpeechPlayer => _engine?.Id == FishAudioTtsEngine.ProviderId
+        ? null : _player as ITtsLiveSpeechPlayer;
+
+    private TtsOptions BuildOptions(TtsSettings settings, string? resolvedLanguage = null)
     {
         var options = settings.ToOptions();
+        var language = TtsLanguageDetector.NormalizeTag(
+            string.IsNullOrWhiteSpace(resolvedLanguage) ? settings.VoiceCulture : resolvedLanguage);
         return options with
         {
             Provider = _engine?.Id ?? options.Provider,
-            AudioFormat = _engine?.Id == "local-system-tts" ? "wav" : options.AudioFormat
+            Language = language,
+            AudioFormat = _engine?.Id switch
+            {
+                "local-system-tts" => "wav",
+                FishAudioTtsEngine.ProviderId => "mp3",
+                _ => options.AudioFormat
+            }
         };
+    }
+
+    /// <summary>
+    /// Sentence segments; Fish Audio merges adjacent short sentences into one
+    /// request, except around <paramref name="startOffset"/>: the first three
+    /// chunks stay sentence-sized. A short chapter title must not
+    /// be followed by a long request that cannot finish in time. The next
+    /// chunk ramps to 75 characters before the steady-state window.
+    /// </summary>
+    private IReadOnlyList<TtsTextSegment> BuildSegments(
+        ReaderTtsDocument document,
+        TtsSettings settings,
+        bool preserveLongSentences,
+        int startOffset)
+    {
+        var docLanguage = ResolveDocumentLanguage(document, settings);
+        var providerMax = TtsEngineAdapter.GetMaxCharactersPerRequest(
+            _engine,
+            settings.MaxCharactersPerRequest);
+        var effectiveSentenceMax = Math.Min(settings.MaxCharactersPerRequest, providerMax);
+        var sentences = TtsTextSegmenter.SplitPlainTextSentences(
+            document.Text,
+            effectiveSentenceMax,
+            preserveLongSentences,
+            document.ParagraphEndOffsets);
+        if (_engine?.Id == FishAudioTtsEngine.ProviderId && sentences.Count > 1)
+        {
+            var defaultMerge = TtsLanguageDetector.IsCjkLanguage(docLanguage)
+                ? FishAudioTtsEngine.MergeTargetCharacters
+                : FishAudioTtsEngine.LatinMergeTargetCharacters;
+            var configuredCap = settings.MaxCharactersPerRequest == TtsTextSegmenter.DefaultMaximumCharacters
+                ? providerMax
+                : effectiveSentenceMax;
+            var mergeTarget = Math.Min(defaultMerge, configuredCap);
+            return TtsTextSegmenter.MergeAdjacentSegments(
+                document.Text,
+                sentences,
+                mergeTarget,
+                startOffset,
+                unmergedSentenceCount: 3,
+                firstMergedTargetCharacters: FishAudioTtsEngine.MergeTargetCharacters / 4,
+                breakAtParagraphBoundaries: true,
+                paragraphEndOffsets: document.ParagraphEndOffsets);
+        }
+        return sentences;
     }
 
     /// <summary>Keep settings accessible even when system voices are missing.</summary>
@@ -190,6 +258,21 @@ public sealed partial class TtsService : IDisposable
         get
         {
             lock (_gate) return _previewInProgress;
+        }
+    }
+
+    public bool StopAfterCurrentChapter
+    {
+        get
+        {
+            lock (_gate) return _stopAfterCurrentChapter;
+        }
+        set
+        {
+            lock (_gate)
+            {
+                if (!_disposed) _stopAfterCurrentChapter = value;
+            }
         }
     }
 
@@ -409,6 +492,7 @@ public sealed partial class TtsService : IDisposable
             await _previewGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             var markedInProgress = false;
             string? temporaryPath = null;
+            CancellationTokenSource? previewCancellation = null;
             try
             {
                 // StartAsync holds this gate while it prepares a session. Taking
@@ -431,6 +515,8 @@ public sealed partial class TtsService : IDisposable
                                 "请先停止听书，再试听声音。");
                         }
 
+                        previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        _previewCancellation = previewCancellation;
                         _previewInProgress = true;
                         markedInProgress = true;
                     }
@@ -440,8 +526,9 @@ public sealed partial class TtsService : IDisposable
                     _lifecycle.Release();
                 }
 
+                var previewToken = previewCancellation.Token;
                 var availability = await EnsureEnvironmentReadyAsync(
-                        cancellationToken: cancellationToken)
+                        cancellationToken: previewToken)
                     .ConfigureAwait(false);
                 if (!availability.IsAvailable)
                 {
@@ -457,7 +544,7 @@ public sealed partial class TtsService : IDisposable
                 var generated = await _engine.SynthesizeAsync(
                         GetPreviewText(normalized.Voice, normalized.VoiceCulture),
                         BuildOptions(normalized),
-                        cancellationToken)
+                        previewToken)
                     .ConfigureAwait(false);
                 temporaryPath = generated.AudioPath;
                 if (!generated.IsSuccess
@@ -469,16 +556,23 @@ public sealed partial class TtsService : IDisposable
 
                 await _player.PlayAsync(
                         generated.AudioPath,
-                        cancellationToken)
+                        previewToken)
                     .ConfigureAwait(false);
             }
             finally
             {
                 _cache.DeleteTemporaryFile(temporaryPath);
-                if (markedInProgress)
+                if (markedInProgress || previewCancellation is not null)
                 {
-                    lock (_gate) _previewInProgress = false;
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_previewCancellation, previewCancellation))
+                            _previewCancellation = null;
+                        if (markedInProgress)
+                            _previewInProgress = false;
+                    }
                 }
+                previewCancellation?.Dispose();
 
                 try { _previewGate.Release(); }
                 catch (ObjectDisposedException) { }

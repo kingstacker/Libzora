@@ -3,22 +3,28 @@ using NAudio.Wave;
 
 namespace Libzora.Platform.Windows;
 
-/// <summary>Windows MP3/WAV output for cached TTS audio.</summary>
-public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
+/// <summary>Windows MP3/WAV output for cached TTS audio with exact-format trailing silence.</summary>
+public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackClock, ITtsAudioPausePlayer
 {
     private readonly object _gate = new();
-    private readonly Func<string, ITtsWaveOutput> _outputFactory;
+    private readonly Func<string, TimeSpan, ITtsWaveOutput> _outputFactory;
     private ITtsWaveOutput? _output;
     private TaskCompletionSource<object?>? _completion;
     private bool _paused;
     private bool _disposed;
 
     public WindowsTtsAudioPlayer()
-        : this(audioPath => new NAudioWaveOutput(CreateReader(audioPath)))
+        : this((audioPath, trailingPause) => new NAudioWaveOutput(CreateReader(audioPath), trailingPause))
     {
     }
 
     internal WindowsTtsAudioPlayer(Func<string, ITtsWaveOutput> outputFactory)
+    {
+        ArgumentNullException.ThrowIfNull(outputFactory);
+        _outputFactory = (audioPath, _) => outputFactory(audioPath);
+    }
+
+    internal WindowsTtsAudioPlayer(Func<string, TimeSpan, ITtsWaveOutput> outputFactory)
     {
         ArgumentNullException.ThrowIfNull(outputFactory);
         _outputFactory = outputFactory;
@@ -39,9 +45,43 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
         }
     }
 
+    public bool TryGetPosition(out TimeSpan position)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _output is null)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+            try
+            {
+                position = _output.CurrentTime;
+                return position >= TimeSpan.Zero;
+            }
+            catch (ObjectDisposedException)
+            {
+                position = TimeSpan.Zero;
+                return false;
+            }
+        }
+    }
+
     public Task PlayAsync(
         string audioPath,
         CancellationToken cancellationToken = default)
+        => PlayCoreAsync(audioPath, TimeSpan.Zero, cancellationToken);
+
+    public Task PlayWithPauseAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken = default)
+        => PlayCoreAsync(audioPath, trailingPause, cancellationToken);
+
+    private Task PlayCoreAsync(
+        string audioPath,
+        TimeSpan trailingPause,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(audioPath);
@@ -53,14 +93,27 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
 
         Stop();
 
-        var output = _outputFactory(audioPath);
+        var output = _outputFactory(audioPath, trailingPause > TimeSpan.Zero ? trailingPause : TimeSpan.Zero);
         var completion = new TaskCompletionSource<object?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = false;
         lock (_gate)
         {
-            _output = output;
-            _completion = completion;
-            _paused = false;
+            if (_disposed)
+            {
+                disposed = true;
+            }
+            else
+            {
+                _output = output;
+                _completion = completion;
+                _paused = false;
+            }
+        }
+        if (disposed)
+        {
+            output.Dispose();
+            throw new ObjectDisposedException(nameof(WindowsTtsAudioPlayer));
         }
 
         // NAudio reports decoder/output failures through the stopped event.
@@ -181,6 +234,7 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
     internal interface ITtsWaveOutput : IDisposable
     {
         event EventHandler<StoppedEventArgs>? PlaybackStopped;
+        TimeSpan CurrentTime { get; }
         void Init();
         void Play();
         void Pause();
@@ -191,8 +245,13 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
     {
         private readonly WaveOut _output = new();
         private readonly WaveStream _reader;
+        private readonly TimeSpan _trailingPause;
 
-        public NAudioWaveOutput(WaveStream reader) => _reader = reader;
+        public NAudioWaveOutput(WaveStream reader, TimeSpan trailingPause = default)
+        {
+            _reader = reader;
+            _trailingPause = trailingPause > TimeSpan.Zero ? trailingPause : TimeSpan.Zero;
+        }
 
         public event EventHandler<StoppedEventArgs>? PlaybackStopped
         {
@@ -200,7 +259,14 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
             remove => _output.PlaybackStopped -= value;
         }
 
-        public void Init() => _output.Init(_reader);
+        public TimeSpan CurrentTime => _reader.CurrentTime;
+        public void Init()
+        {
+            IWaveProvider provider = _trailingPause > TimeSpan.Zero
+                ? new TrailingSilenceWaveProvider(_reader, _trailingPause)
+                : _reader;
+            _output.Init(provider);
+        }
         public void Play() => _output.Play();
         public void Pause() => _output.Pause();
         public void Stop() => _output.Stop();
@@ -209,6 +275,56 @@ public sealed class WindowsTtsAudioPlayer : ITtsAudioPlayer
         {
             try { _output.Dispose(); }
             finally { _reader.Dispose(); }
+        }
+    }
+
+    private sealed class TrailingSilenceWaveProvider : IWaveProvider
+    {
+        private readonly IWaveProvider _source;
+        private readonly byte _silenceByte;
+        private long _remainingSilenceBytes;
+        private bool _sourceExhausted;
+
+        public TrailingSilenceWaveProvider(IWaveProvider source, TimeSpan trailingPause)
+        {
+            _source = source ?? throw new ArgumentNullException(nameof(source));
+            var format = source.WaveFormat;
+            var rawBytes = (long)Math.Round(format.AverageBytesPerSecond * Math.Max(0, trailingPause.TotalSeconds));
+            var blockAlign = Math.Max(1, format.BlockAlign);
+            _remainingSilenceBytes = rawBytes - (rawBytes % blockAlign);
+            _silenceByte = format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 8
+                ? (byte)0x80
+                : (byte)0x00;
+        }
+
+        public WaveFormat WaveFormat => _source.WaveFormat;
+
+        public int Read(byte[] buffer, int offset, int count)
+            => Read(buffer.AsSpan(offset, count));
+
+        public int Read(Span<byte> buffer)
+        {
+            var totalRead = 0;
+            while (!_sourceExhausted && totalRead < buffer.Length)
+            {
+                var read = _source.Read(buffer[totalRead..]);
+                if (read <= 0)
+                {
+                    _sourceExhausted = true;
+                    break;
+                }
+                totalRead += read;
+            }
+
+            if (_sourceExhausted && _remainingSilenceBytes > 0 && totalRead < buffer.Length)
+            {
+                var silenceCount = (int)Math.Min(buffer.Length - totalRead, _remainingSilenceBytes);
+                buffer.Slice(totalRead, silenceCount).Fill(_silenceByte);
+                _remainingSilenceBytes -= silenceCount;
+                totalRead += silenceCount;
+            }
+
+            return totalRead;
         }
     }
 }

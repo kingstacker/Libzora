@@ -1,5 +1,6 @@
 #if LIBZORA_SWIFT_UI
 using System.Text.Json;
+using Libzora.ApplicationServices.Tts;
 using Libzora.Core;
 using Libzora.Infrastructure;
 using Libzora.Mobile;
@@ -10,12 +11,27 @@ namespace Libzora.iOSHead;
 internal sealed partial class IOSNativeFrontend
 {
     private S3SyncSettings? _syncDraft;
+    private CancellationTokenSource? _speechPreviewCts;
     private static readonly SemaphoreSlim DictionaryGate = new(1, 1);
     private static readonly WikipediaLookupService WikipediaLookup = new();
 
     private async Task<object> DispatchSettingsAsync(string command, JsonElement args, CancellationToken token)
     {
+        if (command == "settings.speech.preview.stop")
+        {
+            CancelSpeechPreview();
+            return Data();
+        }
+        if (command == "settings.speech.preview")
+        {
+            await PreviewSpeechAsync(args, token);
+            return Data();
+        }
+
         using var operation = BeginOperation();
+#if DEBUG
+        if (TryRegistrationPreview(command, args, out var preview)) return preview;
+#endif
         var modules = _shell.Modules;
         if (command is "dictionary.wikipedia" or "dictionary.ai")
             return await DispatchDictionaryAsync(command, args, token);
@@ -32,13 +48,19 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.select":
                 return await modules.Accounts.Service.SelectRegionAsync((AccountRegion)args.GetProperty("region").GetInt32(), token);
             case "settings.account.login":
-            case "settings.account.register":
                 if (args.TryGetProperty("region", out var loginRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)loginRegion.GetInt32(), token);
                 return await modules.Accounts.Service.SignInAsync(Text(args, "serverUrl"), Text(args, "username"),
-                    Text(args, "password"), command == "settings.account.register", token,
-                    command == "settings.account.register" ? Text(args, "email") : null,
-                    command == "settings.account.register" ? Text(args, "confirmPassword") : null);
+                    Text(args, "password"), cancellationToken: token);
+            case "settings.account.register":
+                if (args.TryGetProperty("region", out var registrationRegion))
+                    await modules.Accounts.Service.SelectRegionAsync((AccountRegion)registrationRegion.GetInt32(), token);
+                return await modules.Accounts.Service.BeginRegistrationAsync(Text(args, "serverUrl"), Text(args, "username"),
+                    Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token);
+            case "settings.account.register.confirm":
+                return await modules.Accounts.Service.ConfirmRegistrationAsync(Guid.Parse(Text(args, "registrationId")), Text(args, "code"), token);
+            case "settings.account.register.resend":
+                return await modules.Accounts.Service.ResendRegistrationAsync(Guid.Parse(Text(args, "registrationId")), token);
             case "settings.account.apple.login":
                 if (args.TryGetProperty("region", out var appleRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)appleRegion.GetInt32(), token);
@@ -69,7 +91,7 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", revoked ? UiText.Get("已退出登录。") : UiText.Get("已在本机退出；服务器暂时不可用，远端会话将在到期后失效。")));
             case "settings.account.close":
                 var confirmation = Text(args, "confirmation").Trim();
-                if (string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
+                if (confirmation == "注销账号" || string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
                     confirmation = "停用账号";
                 await modules.Accounts.Service.CloseAccountAsync(
                     Text(args, "currentPassword"),
@@ -115,7 +137,7 @@ internal sealed partial class IOSNativeFrontend
                 var syncProfile = await modules.Sync.Service.LoadSettingsAsync(token);
                 var aiProfile = await modules.Ai.Settings.LoadAsync(token);
                 var emailProfile = await modules.Integrations.KindleEmailSettings.LoadAsync(token);
-                var profileStorage = await Task.Run(() => ComputeStorageBreakdown(modules.Paths), token);
+                var profileStorage = await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
                 return Data(("version", ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly)),
                     ("sync", syncProfile.Settings is { Enabled: true, IsConfigured: true } ? UiText.Get("{0} · 已开启", syncProfile.Settings.ProviderName) : UiText.Get("未开启")),
                     ("ai", aiProfile.IsConfigured ? aiProfile.ProviderDisplayName : UiText.Get("未设置")),
@@ -123,16 +145,17 @@ internal sealed partial class IOSNativeFrontend
                     ("storage", profileStorage.TotalText),
                     ("account", await modules.Accounts.Service.GetStatusAsync(cancellationToken: token)));
             case "settings.storage.get":
-                return await Task.Run(() => ComputeStorageBreakdown(modules.Paths), token);
+                return await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
             case "settings.storage.clearCache":
                 await PauseReaderCacheMaintenanceAsync(discardPending: true);
                 try
                 {
+                    await modules.Reader.TtsCache.ClearAllAsync(token);
                     return await Task.Run(() =>
                     {
                         ClearDirectoryContents(modules.Paths.ReaderCache);
                         ClearDirectoryContents(modules.Paths.Logs);
-                        return ComputeStorageBreakdown(modules.Paths);
+                        return ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot);
                     }, token);
                 }
                 finally { await ResumeReaderCacheMaintenanceAsync(); }
@@ -224,19 +247,55 @@ internal sealed partial class IOSNativeFrontend
                 break;
             case "settings.speech.get":
                 var detectedLanguage = _reader?.NativeGetSpeechLanguage() ?? "zh";
-                using (var engine = _shell.Services.CreateTtsEngine?.Invoke())
-                    return Data(("settings", await modules.Reader.TtsSettings.LoadAsync(token)),
-                        ("voices", engine is null ? Array.Empty<TtsVoiceInfo>() : (await engine.GetVoicesAsync(token)).ToArray()),
-                        ("detectedLanguage", detectedLanguage));
+                var savedSpeech = await modules.Reader.TtsSettings.LoadAsync(token);
+                using (var engine = new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts")))
+                    return Data(("settings", savedSpeech),
+                        ("voices", (await engine.GetVoicesAsync(token)).ToArray()),
+                        ("detectedLanguage", detectedLanguage),
+                        ("provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider),
+                        ("fishVoices", FishAudioTtsEngine.PresetVoices.ToArray()),
+                        ("fishVoice", IOSFishAudioSettings.FishVoice),
+                        ("customVoices", IOSFishAudioSettings.CustomVoices),
+                        ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
+                        ("hasApiKey", !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
             case "settings.speech.save":
+                CancelSpeechPreview();
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
+                var selectFish = Text(args, "provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
+                    == FishAudioTtsEngine.ProviderId;
+                var apiKey = Text(args, "apiKey", "");
+                var recreateEngine = selectFish != IOSFishAudioSettings.Selected || !string.IsNullOrWhiteSpace(apiKey);
+                var previousSystemVoice = IOSFishAudioSettings.Selected ? null : speech.Voice;
+                IOSFishAudioSettings.SaveKey(apiKey);
                 speech.Voice = Text(args, "voice", speech.Voice);
                 speech.Speed = args.GetProperty("speed").GetDouble();
                 speech.AutoAdvance = Flag(args, "autoAdvance", speech.AutoAdvance);
                 await modules.Reader.TtsSettings.SaveAsync(speech, token);
+                IOSFishAudioSettings.SaveSelection(selectFish, speech.Voice, previousSystemVoice);
                 if (_reader is { } activeReader)
-                    await activeReader.NativeReloadSpeechSettingsAsync();
+                    await activeReader.NativeReloadSpeechSettingsAsync(recreateEngine);
                 break;
+            case "settings.speech.custom.add":
+                var customVoices = FishAudioCustomVoiceCatalog.AddOrUpdate(IOSFishAudioSettings.CustomVoices,
+                    Text(args, "name", ""), Text(args, "id", ""));
+                IOSFishAudioSettings.SaveCustomVoices(customVoices);
+                return Data(("customVoices", customVoices));
+            case "settings.speech.custom.delete":
+                var deleteId = Text(args, "id", "");
+                var remainingCustomVoices = FishAudioCustomVoiceCatalog.Remove(IOSFishAudioSettings.CustomVoices, deleteId);
+                IOSFishAudioSettings.SaveCustomVoices(remainingCustomVoices);
+                if (string.Equals(IOSFishAudioSettings.FishVoice, deleteId, StringComparison.OrdinalIgnoreCase))
+                {
+                    IOSFishAudioSettings.ResetFishVoice();
+                    if (IOSFishAudioSettings.Selected)
+                    {
+                        var afterDelete = await modules.Reader.TtsSettings.LoadAsync(token);
+                        afterDelete.Voice = IOSFishAudioSettings.FishVoice;
+                        await modules.Reader.TtsSettings.SaveAsync(afterDelete, token);
+                        if (_reader is { } readerAfterDelete) await readerAfterDelete.NativeReloadSpeechSettingsAsync();
+                    }
+                }
+                return Data(("customVoices", remainingCustomVoices));
             case "settings.speech.voice":
                 var speechForVoice = await modules.Reader.TtsSettings.LoadAsync(token);
                 speechForVoice.Voice = Text(args, "voice", speechForVoice.Voice);
@@ -247,6 +306,75 @@ internal sealed partial class IOSNativeFrontend
             default: throw new InvalidOperationException(UiText.Get("未知设置操作：{0}", command));
         }
         return Data();
+    }
+
+    private void CancelSpeechPreview() => ReplaceSpeechPreviewCts(null);
+
+    private void ReplaceSpeechPreviewCts(CancellationTokenSource? replacement)
+    {
+        var previous = Interlocked.Exchange(ref _speechPreviewCts, replacement);
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        previous.Dispose();
+    }
+
+    private async Task PreviewSpeechAsync(JsonElement args, CancellationToken token)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        ReplaceSpeechPreviewCts(cts);
+        var previewToken = cts.Token;
+        string? tempAudioPath = null;
+        try
+        {
+            if (_reader is { } activeReader)
+                await activeReader.NativeStopSpeechAsync();
+
+            previewToken.ThrowIfCancellationRequested();
+            var provider = Text(args, "provider", TtsSettings.DefaultProvider);
+            var selectFish = string.Equals(provider, FishAudioTtsEngine.ProviderId, StringComparison.Ordinal);
+            var voice = Text(args, "voice", TtsOptions.DefaultVoice);
+            var culture = Text(args, "culture", "");
+            var apiKey = Text(args, "apiKey", "");
+            var rawSpeed = ReadDouble(args, "speed", 1.0);
+            var speed = double.IsFinite(rawSpeed) ? Math.Clamp(rawSpeed, 0.5, 2.0) : 1.0;
+
+            var options = TtsOptions.Normalize(new TtsOptions
+            {
+                Provider = selectFish ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider,
+                Voice = voice,
+                AudioFormat = selectFish ? "mp3" : "wav",
+                RatePercent = (int)Math.Round((speed - 1.0) * 100.0)
+            });
+            var sample = TtsService.GetPreviewText(voice, culture);
+            using var player = new IOSTtsAudioPlayer();
+            if (!selectFish)
+            {
+                await player.SpeakAsync(sample, options, previewToken);
+                return;
+            }
+
+            var key = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : IOSFishAudioSettings.ReadKey();
+            using var engine = new FishAudioTtsEngine(() => key);
+            var generated = await engine.SynthesizeAsync(sample, options, previewToken);
+            tempAudioPath = generated.AudioPath;
+            if (!generated.IsSuccess || string.IsNullOrWhiteSpace(generated.AudioPath))
+                throw new InvalidOperationException(generated.ErrorMessage ?? UiText.Get("声音试听失败。"));
+            await player.PlayAsync(generated.AudioPath, previewToken);
+        }
+        catch (OperationCanceledException) when (previewToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(tempAudioPath))
+            {
+                try { File.Delete(tempAudioPath); }
+                catch { }
+            }
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _speechPreviewCts, null, cts), cts))
+                cts.Dispose();
+        }
     }
 
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
@@ -402,7 +530,7 @@ internal sealed partial class IOSNativeFrontend
         return imported;
     }
 
-    private static NativeStorageBreakdown ComputeStorageBreakdown(AppPaths paths)
+    private static NativeStorageBreakdown ComputeStorageBreakdown(AppPaths paths, string? ttsCacheRoot = null)
     {
         var books = MeasureDirectory(paths.Library);
         var dictionaries = MeasureDirectory(paths.Dictionaries);
@@ -412,16 +540,17 @@ internal sealed partial class IOSNativeFrontend
         var logs = MeasureDirectory(paths.Logs);
         var covers = MeasureDirectory(paths.Covers);
         var materialCovers = MeasureDirectory(Path.Combine(paths.Data, "reading-material-covers"));
-        var cacheBytes = readerCache.Bytes + logs.Bytes + covers.Bytes + materialCovers.Bytes;
-        var cacheFiles = readerCache.Files + logs.Files + covers.Files + materialCovers.Files;
-        var clearableCacheBytes = readerCache.Bytes + logs.Bytes;
+        var ttsCache = MeasureTtsAudioCache(ttsCacheRoot);
+        var cacheBytes = readerCache.Bytes + logs.Bytes + covers.Bytes + materialCovers.Bytes + ttsCache.AllBytes;
+        var cacheFiles = readerCache.Files + logs.Files + covers.Files + materialCovers.Files + ttsCache.AllFiles;
+        var clearableCacheBytes = readerCache.Bytes + logs.Bytes + ttsCache.ClearableBytes;
 
         var backups = MeasureDirectory(paths.Backups);
         var trash = MeasureDirectory(paths.Trash);
         var backupsTrashBytes = backups.Bytes + trash.Bytes;
         var backupsTrashFiles = backups.Files + trash.Files;
 
-        var excludedRoots = new[]
+        var excludedList = new List<string>
         {
             paths.Library,
             paths.Dictionaries,
@@ -432,9 +561,12 @@ internal sealed partial class IOSNativeFrontend
             Path.Combine(paths.Data, "reading-material-covers"),
             paths.Backups,
             paths.Trash,
-        }
-        .Select(NormalizePrefix)
-        .ToArray();
+        };
+        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
+            excludedList.Add(Path.GetFullPath(ttsCacheRoot));
+        var excludedRoots = excludedList
+            .Select(NormalizePrefix)
+            .ToArray();
 
         var other = MeasureOtherFiles(paths.Root, excludedRoots);
 
@@ -514,6 +646,32 @@ internal sealed partial class IOSNativeFrontend
         }
         catch { }
         return (bytes, files);
+    }
+
+    private static (long AllBytes, int AllFiles, long ClearableBytes) MeasureTtsAudioCache(string? ttsCacheRoot)
+    {
+        if (string.IsNullOrWhiteSpace(ttsCacheRoot) || !Directory.Exists(ttsCacheRoot))
+            return (0, 0, 0);
+        long allBytes = 0;
+        var allFiles = 0;
+        long clearableBytes = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(ttsCacheRoot, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var len = new FileInfo(file).Length;
+                    allBytes += len;
+                    allFiles++;
+                    if (!StorageUsageService.IsTtsCacheMetadataFile(file))
+                        clearableBytes += len;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return (allBytes, allFiles, clearableBytes);
     }
 
     private static void ClearDirectoryContents(string path)

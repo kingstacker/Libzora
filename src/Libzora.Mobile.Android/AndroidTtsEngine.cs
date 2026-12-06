@@ -12,10 +12,14 @@ namespace Libzora.AndroidHead;
 /// runs a Python command line, which Android cannot host; this one renders each
 /// sentence to a WAV file so caching and playback stay in the shared service.
 /// </summary>
-internal sealed class AndroidTtsEngine : ITtsEngine
+internal sealed class AndroidTtsEngine : ITtsEngine, ITtsEngineCapabilities
 {
     private static readonly TimeSpan InitTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan SynthesisTimeout = TimeSpan.FromSeconds(60);
+    private static readonly HashSet<string> SupportedVoiceLanguages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "zh", "en", "ja", "ko", "fr", "de", "es", "ar", "hi"
+    };
 
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pending = new();
@@ -37,6 +41,14 @@ internal sealed class AndroidTtsEngine : ITtsEngine
 
     public bool IsAvailable => !_disposed && (!_ready.Task.IsCompleted || _ready.Task.Result);
 
+    public bool SupportsSsml => false;
+
+    public int MaxCharactersPerRequest => 600;
+
+    public bool IsNetworkEngine => false;
+
+    public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
+
     public async Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
     {
         return await IsReadyAsync(cancellationToken)
@@ -48,7 +60,7 @@ internal sealed class AndroidTtsEngine : ITtsEngine
     {
         if (!await IsReadyAsync(cancellationToken)) return [];
         return (_speech.Voices ?? [])
-            .Where(voice => voice.Locale?.Language is "zh" or "en")
+            .Where(voice => voice.Locale?.Language is { } lang && SupportedVoiceLanguages.Contains(lang))
             .Select(voice => new TtsVoiceInfo(voice.Name, voice.Name, voice.Locale!.ToLanguageTag()))
             .OrderBy(voice => voice.Name, StringComparer.Ordinal)
             .ToList();
@@ -78,9 +90,16 @@ internal sealed class AndroidTtsEngine : ITtsEngine
 
             using var registration = cancellationToken.Register(() => done.TrySetCanceled(cancellationToken));
             var succeeded = await done.Task.WaitAsync(SynthesisTimeout, cancellationToken);
-            return succeeded && File.Exists(path)
-                ? TtsResult.Success(path, "wav")
-                : TtsResult.Failure("系统语音合成失败，可能需要先在系统设置中下载语音数据。");
+            if (succeeded && File.Exists(path))
+                return TtsResult.Success(path, "wav");
+
+            TryDeleteFile(path);
+            return TtsResult.Failure("系统语音合成失败，可能需要先在系统设置中下载语音数据。");
+        }
+        catch
+        {
+            TryDeleteFile(path);
+            throw;
         }
         finally
         {
@@ -115,9 +134,44 @@ internal sealed class AndroidTtsEngine : ITtsEngine
             _speech.SetVoice(voice);
             return;
         }
-        var parts = options.Voice.Split('-');
-        var tag = parts.Length >= 2 ? $"{parts[0]}-{parts[1]}" : "zh-CN";
-        _speech.SetLanguage(Locale.ForLanguageTag(tag));
+
+        string? tag = null;
+        if (!string.IsNullOrWhiteSpace(options.Voice)
+            && !string.Equals(options.Voice, TtsOptions.DefaultVoice, StringComparison.Ordinal))
+        {
+            var parts = options.Voice.Split('-');
+            if (parts.Length >= 2)
+                tag = $"{parts[0]}-{parts[1]}";
+        }
+
+        if (string.IsNullOrWhiteSpace(tag))
+            tag = TtsLanguageDetector.NormalizeTag(options.Language);
+        if (string.IsNullOrWhiteSpace(tag))
+            tag = "zh-CN";
+
+        var locale = Locale.ForLanguageTag(tag);
+        if (locale is not null)
+        {
+            var matchedVoice = _speech.Voices?.FirstOrDefault(v =>
+                string.Equals(v.Locale?.ToLanguageTag(), tag, StringComparison.OrdinalIgnoreCase))
+                ?? _speech.Voices?.FirstOrDefault(v =>
+                    string.Equals(v.Locale?.Language, TtsLanguageDetector.GetPrimarySubtag(tag), StringComparison.OrdinalIgnoreCase));
+            if (matchedVoice is not null)
+            {
+                _speech.SetVoice(matchedVoice);
+                return;
+            }
+            _speech.SetLanguage(locale);
+            return;
+        }
+
+        _speech.SetLanguage(Locale.ForLanguageTag("zh-CN"));
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch { }
     }
 
     public void Dispose()

@@ -87,11 +87,17 @@ public partial class MainWindow
         DeviceBookSelectionText.Text = selected.Count == 0 ? string.Empty : T("已选择 {0} 本书", selected.Count);
     }
 
+    private ScrollViewer ActiveDeviceBookScroll => _deviceGridView ? DeviceBookGridScroll : DeviceBookListScroll;
+
+    private ItemsControl ActiveDeviceBookItems => _deviceGridView ? DeviceBookGridItems : DeviceBookListItems;
+
     private void SetDeviceBookView(bool gridView, bool persist = true)
     {
         _deviceGridView = gridView;
         DeviceBookGridScroll.IsVisible = gridView;
         DeviceBookListScroll.IsVisible = !gridView;
+        if (!gridView)
+            AlignLibraryListRightEdge(DeviceToolbar, DeviceBookListScroll);
         var viewDescription = $"{T("切换视图")} · {T(gridView ? "网格视图" : "列表视图")}";
         ToolTip.SetTip(DeviceViewToggleButton, viewDescription);
         DeviceViewToggleIcon.Data = Geometry.Parse(gridView ? LibraryGridGlyphData : LibraryListGlyphData);
@@ -188,28 +194,22 @@ public partial class MainWindow
 
         _filteredDeviceBooks = filtered.ToArray();
         if (resetPage) _devicePageIndex = 0;
-        _devicePageCount = Math.Max(1, (int)Math.Ceiling(_filteredDeviceBooks.Count / (double)DevicePageSize));
-        if (_devicePageIndex >= _devicePageCount) _devicePageIndex = _devicePageCount - 1;
-        VisibleDeviceBooks.ReplaceAll(_filteredDeviceBooks
-            .Skip(_devicePageIndex * DevicePageSize)
-            .Take(DevicePageSize));
         RebuildDeviceShelfBooks();
-        UpdateDeviceBookPaginationUi();
         UpdateDeviceBookEmptyState();
     }
 
     private void RebuildDeviceShelfBooks(bool? stackingEnabled = null)
     {
         var query = DeviceBookSearchBox?.Text?.Trim() ?? string.Empty;
-        var enabled = (stackingEnabled ?? _appSettings.StackBookSeries) && query.Length == 0;
-        var page = VisibleDeviceBooks.ToArray();
+        var enabled = (stackingEnabled ?? StackBookSeriesCheck?.IsChecked ?? _appSettings.StackBookSeries) && query.Length == 0;
+        var books = _filteredDeviceBooks;
         var seriesByDevicePath = new Dictionary<string, (string? Series, double? SeriesIndex)>(StringComparer.OrdinalIgnoreCase);
-        if (enabled && page.Length >= 2 && ViewModel.Books.Count > 0)
+        if (enabled && books.Count >= 2 && ViewModel.Books.Count > 0)
         {
             var localById = ViewModel.Books.ToDictionary(card => card.Book.Id, card => card.Book);
             var comparison = BookLibraryComparer.Compare(
                 ViewModel.Books.Select(card => card.Book),
-                page.Select(card => card.Book));
+                books.Select(card => card.Book));
             foreach (var pair in comparison.Matches ?? [])
             {
                 if (localById.TryGetValue(pair.LocalBookId, out var localBook)
@@ -219,25 +219,65 @@ public partial class MainWindow
                 }
             }
         }
+        var deviceCandidates = BuildDeviceSeriesCandidates(books, seriesByDevicePath);
         var shelf = SeriesShelfProjection.Project(
-            page,
+            books,
             enabled,
-            card =>
-            {
-                seriesByDevicePath.TryGetValue(card.Book.RelativePath, out var matchedSeries);
-                return new BookSeriesCandidate(
-                    card.Book.RelativePath,
-                    card.Book.Title,
-                    card.Book.Authors,
-                    Series: matchedSeries.Series,
-                    SeriesIndex: matchedSeries.SeriesIndex,
-                    FileTitles: [Path.GetFileNameWithoutExtension(card.Book.FileName)]);
-            },
+            card => deviceCandidates[card],
             card => card.Book.RelativePath,
             (card, key, title, members) => card.SetSeriesMembers(key, title, members),
             _deviceSeriesFronts);
-        VisibleDeviceShelfBooks.ReplaceAll(shelf);
+        _devicePageCount = Math.Max(1, (int)Math.Ceiling(shelf.Count / (double)DevicePageSize));
+        if (_devicePageIndex >= _devicePageCount) _devicePageIndex = _devicePageCount - 1;
+        var page = shelf.Skip(_devicePageIndex * DevicePageSize).Take(DevicePageSize).ToArray();
+        VisibleDeviceShelfBooks.ReplaceAllIfChanged(page);
+        VisibleDeviceBooks.ReplaceAllIfChanged(page.SelectMany(GetDeviceShelfCardBooks).ToArray());
+        UpdateDeviceBookPaginationUi();
     }
+
+    private static readonly Regex DeviceNumberedTitle = new(
+        @"^(.+?)\s+[-–—]\s*(\d{1,3})\s+\S.*$",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    private static Dictionary<KindleBookCardViewModel, BookSeriesCandidate> BuildDeviceSeriesCandidates(
+        IReadOnlyList<KindleBookCardViewModel> books,
+        IReadOnlyDictionary<string, (string? Series, double? SeriesIndex)> seriesByPath)
+    {
+        var candidates = new Dictionary<KindleBookCardViewModel, BookSeriesCandidate>();
+        var numbered = new List<(KindleBookCardViewModel Card, string Name, int Index)>();
+        foreach (var card in books)
+        {
+            seriesByPath.TryGetValue(card.Book.RelativePath, out var matched);
+            candidates[card] = new BookSeriesCandidate(card.Book.RelativePath, card.Book.Title, card.Book.Authors,
+                matched.Series, matched.SeriesIndex, [Path.GetFileNameWithoutExtension(card.Book.FileName)]);
+            if (!string.IsNullOrWhiteSpace(matched.Series)) continue;
+            var match = DeviceNumberedTitle.Match(card.Book.Title.Normalize(NormalizationForm.FormKC).Trim());
+            if (match.Success && int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                numbered.Add((card, match.Groups[1].Value.Trim(), index));
+        }
+
+        foreach (var group in numbered.GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Select(item => item.Index).Distinct().Count() < 2) continue;
+            var authors = group.Select(item => item.Card.Book.Authors.Trim())
+                .Where(author => !UnknownDeviceAuthor(author))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var item in group)
+            {
+                var candidate = candidates[item.Card];
+                var author = UnknownDeviceAuthor(candidate.Authors) && authors.Length == 1
+                    ? authors[0] : candidate.Authors;
+                candidates[item.Card] = candidate with { Title = $"{item.Name} Vol. {item.Index}", Authors = author };
+            }
+        }
+        return candidates;
+    }
+
+    private static bool UnknownDeviceAuthor(string author) =>
+        string.IsNullOrWhiteSpace(author)
+        || author.Trim().Equals("未知作者", StringComparison.OrdinalIgnoreCase)
+        || author.Trim().Equals("Unknown", StringComparison.OrdinalIgnoreCase)
+        || author.Trim().Equals("Unknown Author", StringComparison.OrdinalIgnoreCase);
 
     private static string DevicePinyinStamp(KindleBookCardViewModel card) =>
         $"{card.Book.Title}\u001f{card.Book.Authors}\u001f{card.Book.FileName}";
@@ -278,7 +318,7 @@ public partial class MainWindow
 
     private void UpdateDeviceBookPaginationUi()
     {
-        DevicePaginationBar.IsVisible = _filteredDeviceBooks.Count > DevicePageSize;
+        DevicePaginationBar.IsVisible = _devicePageCount > 1;
         DevicePreviousPageButton.Content = T("上一页");
         DeviceNextPageButton.Content = T("下一页");
         DevicePreviousPageButton.IsEnabled = _devicePageIndex > 0;
@@ -334,12 +374,13 @@ public partial class MainWindow
             || !e.GetCurrentPoint(control).Properties.IsLeftButtonPressed)
             return;
 
-        if (_deviceGridView)
+        if (!_deviceBooksShowingCache)
         {
-            SetDeviceRubberBandStart(e.GetPosition(DeviceBookGridScroll));
+            SetDeviceRubberBandStart(e.GetPosition(ActiveDeviceBookScroll));
             _deviceRubberBandSelecting = false;
             _deviceRubberBandPressedOnCard = true;
             _deviceRubberBandPointerSequenceHandled = false;
+            _deviceRubberBandGestureActive = true;
             e.Pointer.Capture(control);
         }
 
@@ -361,8 +402,11 @@ public partial class MainWindow
         }
         else
         {
+            // Match the computer shelf: a plain click replaces the selection
+            // with this book (only the front volume of a stacked series).
+            // Ctrl/Shift and rubber-band gestures still select whole stacks.
             foreach (var candidate in DeviceBooks) candidate.IsSelected = false;
-            SetDeviceShelfCardSelected(card, true);
+            card.IsSelected = true;
             _deviceMultiSelectAnchor = card;
         }
 
@@ -372,25 +416,34 @@ public partial class MainWindow
 
     private void DeviceBookGrid_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_deviceBooksShowingCache || !_deviceGridView
-            || !e.GetCurrentPoint(DeviceBookGridScroll).Properties.IsLeftButtonPressed)
+        var scroll = ActiveDeviceBookScroll;
+        if (_deviceBooksShowingCache || !ReferenceEquals(sender, scroll)
+            || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed)
             return;
+        if (IsScrollBarSource(e.Source))
+        {
+            _deviceRubberBandGestureActive = false;
+            _deviceRubberBandPressedOnCard = false;
+            return;
+        }
         _deviceRubberBandPressedOnCard = IsDeviceBookCardSource(e.Source);
         if (_deviceRubberBandPressedOnCard) return;
 
-        SetDeviceRubberBandStart(e.GetPosition(DeviceBookGridScroll));
+        SetDeviceRubberBandStart(e.GetPosition(scroll));
         _deviceRubberBandSelecting = false;
         _deviceRubberBandPointerSequenceHandled = false;
-        e.Pointer.Capture(DeviceBookGridScroll);
-        DeviceBookGridScroll.Focus();
+        _deviceRubberBandGestureActive = true;
+        e.Pointer.Capture(scroll);
+        scroll.Focus();
     }
 
     private void DeviceBookGrid_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!_deviceGridView
-            || !e.GetCurrentPoint(DeviceBookGridScroll).Properties.IsLeftButtonPressed)
+        var scroll = ActiveDeviceBookScroll;
+        if (!ReferenceEquals(sender, scroll) || !_deviceRubberBandGestureActive
+            || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed)
             return;
-        _deviceRubberBandPointerPosition = e.GetPosition(DeviceBookGridScroll);
+        _deviceRubberBandPointerPosition = e.GetPosition(scroll);
         _deviceRubberBandCurrent = _deviceRubberBandPointerPosition;
         if (!_deviceRubberBandSelecting)
         {
@@ -400,7 +453,7 @@ public partial class MainWindow
                 return;
             _deviceRubberBandSelecting = true;
             foreach (var card in DeviceBooks) card.IsSelected = false;
-            e.Pointer.Capture(DeviceBookGridScroll);
+            e.Pointer.Capture(scroll);
             DeviceRubberBandRectangle.IsVisible = true;
         }
         UpdateDeviceRubberBandSelection();
@@ -410,9 +463,11 @@ public partial class MainWindow
 
     private void DeviceBookGrid_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        // Context requests select the target before right-button release.
+        var scroll = ActiveDeviceBookScroll;
         // Only finish an actual left-button selection gesture here.
-        if (e.InitialPressMouseButton != MouseButton.Left) return;
+        if (!ReferenceEquals(sender, scroll) || e.InitialPressMouseButton != MouseButton.Left) return;
+        if (!_deviceRubberBandGestureActive) return;
+        _deviceRubberBandGestureActive = false;
         if (_deviceRubberBandPointerSequenceHandled) return;
         _deviceRubberBandPointerSequenceHandled = true;
         if (!_deviceRubberBandSelecting)
@@ -422,7 +477,7 @@ public partial class MainWindow
             _deviceRubberBandPressedOnCard = false;
             return;
         }
-        _deviceRubberBandPointerPosition = e.GetPosition(DeviceBookGridScroll);
+        _deviceRubberBandPointerPosition = e.GetPosition(scroll);
         _deviceRubberBandCurrent = _deviceRubberBandPointerPosition;
         UpdateDeviceRubberBandSelection();
         FinishDeviceRubberBandSelection(e.Pointer);
@@ -432,16 +487,21 @@ public partial class MainWindow
 
     private void DeviceBookGrid_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
+        var scroll = ActiveDeviceBookScroll;
+        if (!ReferenceEquals(sender, scroll)) return;
         StopDeviceRubberBandAutoScroll();
-        if (_deviceRubberBandSelecting
-            && !ReferenceEquals(e.Pointer.Captured, DeviceBookGridScroll))
+        if (ReferenceEquals(e.Pointer.Captured, scroll)) return;
+        if (_deviceRubberBandSelecting)
             FinishDeviceRubberBandSelection(null);
+        _deviceRubberBandGestureActive = false;
         _deviceRubberBandPressedOnCard = false;
     }
 
     private void UpdateDeviceRubberBandSelection()
     {
-        var scrollOffsetY = Math.Max(0, DeviceBookGridScroll.Offset.Y);
+        var scroll = ActiveDeviceBookScroll;
+        var items = ActiveDeviceBookItems;
+        var scrollOffsetY = Math.Max(0, scroll.Offset.Y);
         var currentContent = new Point(
             _deviceRubberBandCurrent.X,
             _deviceRubberBandCurrent.Y + scrollOffsetY);
@@ -452,17 +512,22 @@ public partial class MainWindow
         var selection = new Rect(contentLeft, contentTop, contentWidth, contentHeight);
         var viewportTop = contentTop - scrollOffsetY;
         var viewportBottom = contentTop + contentHeight - scrollOffsetY;
-        var visibleTop = Math.Clamp(viewportTop, 0, Math.Max(0, DeviceBookGridScroll.Bounds.Height));
-        var visibleBottom = Math.Clamp(viewportBottom, 0, Math.Max(0, DeviceBookGridScroll.Bounds.Height));
-        Canvas.SetLeft(DeviceRubberBandRectangle, contentLeft);
-        Canvas.SetTop(DeviceRubberBandRectangle, Math.Min(visibleTop, visibleBottom));
-        DeviceRubberBandRectangle.Width = contentWidth;
+        var visibleTop = Math.Clamp(viewportTop, 0, Math.Max(0, scroll.Bounds.Height));
+        var visibleBottom = Math.Clamp(viewportBottom, 0, Math.Max(0, scroll.Bounds.Height));
+        var visibleLeft = Math.Clamp(contentLeft, 0, Math.Max(0, scroll.Bounds.Width));
+        var visibleRight = Math.Clamp(contentLeft + contentWidth, 0, Math.Max(0, scroll.Bounds.Width));
+        var canvasOffset = DeviceRubberBandRectangle.Parent is Visual canvas
+            ? scroll.TranslatePoint(default, canvas) ?? default
+            : default;
+        Canvas.SetLeft(DeviceRubberBandRectangle, canvasOffset.X + Math.Min(visibleLeft, visibleRight));
+        Canvas.SetTop(DeviceRubberBandRectangle, canvasOffset.Y + Math.Min(visibleTop, visibleBottom));
+        DeviceRubberBandRectangle.Width = Math.Abs(visibleRight - visibleLeft);
         DeviceRubberBandRectangle.Height = Math.Abs(visibleBottom - visibleTop);
 
         foreach (var card in VisibleDeviceShelfBooks)
         {
-            if (DeviceBookGridItems.ContainerFromItem(card) is not Control container) continue;
-            var origin = container.TranslatePoint(default, DeviceBookGridScroll);
+            if (items.ContainerFromItem(card) is not Control container) continue;
+            var origin = container.TranslatePoint(default, scroll);
             if (origin is not { } point) continue;
             var bounds = new Rect(
                 point.X,
@@ -477,19 +542,20 @@ public partial class MainWindow
 
     private void SetDeviceRubberBandStart(Point point)
     {
+        var scroll = ActiveDeviceBookScroll;
         _deviceRubberBandStart = point;
         _deviceRubberBandCurrent = point;
         _deviceRubberBandPointerPosition = point;
         _deviceRubberBandStartContent = new Point(
             point.X,
-            point.Y + Math.Max(0, DeviceBookGridScroll.Offset.Y));
+            point.Y + Math.Max(0, scroll.Offset.Y));
     }
 
     private void UpdateDeviceRubberBandAutoScroll()
     {
+        var scroll = ActiveDeviceBookScroll;
         if (!_deviceRubberBandSelecting
-            || !_deviceGridView
-            || DeviceBookGridScroll.Viewport.Height <= 0)
+            || scroll.Viewport.Height <= 0)
         {
             StopDeviceRubberBandAutoScroll();
             return;
@@ -497,15 +563,15 @@ public partial class MainWindow
 
         const double edge = 52;
         var pointerY = _deviceRubberBandPointerPosition.Y;
-        var viewportHeight = DeviceBookGridScroll.Viewport.Height;
-        var maximumOffset = Math.Max(0, DeviceBookGridScroll.Extent.Height - viewportHeight);
+        var viewportHeight = scroll.Viewport.Height;
+        var maximumOffset = Math.Max(0, scroll.Extent.Height - viewportHeight);
         var speed = 0d;
-        if (pointerY < edge && DeviceBookGridScroll.Offset.Y > 0)
+        if (pointerY < edge && scroll.Offset.Y > 0)
         {
             var intensity = Math.Clamp((edge - pointerY) / edge, 0, 1);
             speed = -Math.Max(4, 28 * intensity);
         }
-        else if (pointerY > viewportHeight - edge && DeviceBookGridScroll.Offset.Y < maximumOffset)
+        else if (pointerY > viewportHeight - edge && scroll.Offset.Y < maximumOffset)
         {
             var intensity = Math.Clamp((pointerY - (viewportHeight - edge)) / edge, 0, 1);
             speed = Math.Max(4, 28 * intensity);
@@ -523,24 +589,25 @@ public partial class MainWindow
 
     private void TickDeviceRubberBandAutoScroll()
     {
-        if (!_deviceRubberBandSelecting || !_deviceGridView)
+        var scroll = ActiveDeviceBookScroll;
+        if (!_deviceRubberBandSelecting)
         {
             StopDeviceRubberBandAutoScroll();
             return;
         }
 
-        var maximumOffset = Math.Max(0, DeviceBookGridScroll.Extent.Height - DeviceBookGridScroll.Viewport.Height);
+        var maximumOffset = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
         var nextOffset = Math.Clamp(
-            DeviceBookGridScroll.Offset.Y + _deviceRubberBandAutoScrollDelta,
+            scroll.Offset.Y + _deviceRubberBandAutoScrollDelta,
             0,
             maximumOffset);
-        if (Math.Abs(nextOffset - DeviceBookGridScroll.Offset.Y) < 0.1)
+        if (Math.Abs(nextOffset - scroll.Offset.Y) < 0.1)
         {
             StopDeviceRubberBandAutoScroll();
             return;
         }
 
-        DeviceBookGridScroll.Offset = new Vector(DeviceBookGridScroll.Offset.X, nextOffset);
+        scroll.Offset = new Vector(scroll.Offset.X, nextOffset);
         UpdateDeviceRubberBandSelection();
     }
 
@@ -554,6 +621,7 @@ public partial class MainWindow
     {
         StopDeviceRubberBandAutoScroll();
         _deviceRubberBandSelecting = false;
+        _deviceRubberBandGestureActive = false;
         _deviceRubberBandPointerSequenceHandled = true;
         pointer?.Capture(null);
         DeviceRubberBandRectangle.IsVisible = false;
@@ -586,29 +654,25 @@ public partial class MainWindow
     private void DeviceBook_ContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         if (sender is not Control { DataContext: KindleBookCardViewModel card } control) return;
-        var targets = GetDeviceShelfCardBooks(card);
-        if (!targets.All(book => book.IsSelected))
-        {
-            ClearDeviceBookSelection();
-            SetDeviceShelfCardSelected(card, true);
-            _deviceMultiSelectAnchor = card;
-            UpdateDeviceBookSelectionUi();
-        }
-
-        BuildDeviceBookContextMenu(card, allowSeriesActions: true).Open(control);
+        OpenBookContextMenu(BuildDeviceBookContextMenu(card, allowSeriesActions: true), control);
         e.Handled = true;
     }
 
     private void ShowDeviceSingleBookContextMenu(Control control, KindleBookCardViewModel card) =>
-        BuildDeviceBookContextMenu(card, allowSeriesActions: false).Open(control);
+        OpenBookContextMenu(BuildDeviceBookContextMenu(card, allowSeriesActions: false), control);
 
     private ContextMenu BuildDeviceBookContextMenu(
         KindleBookCardViewModel card,
         bool allowSeriesActions)
     {
-        var selectedBooks = !allowSeriesActions ? [card]
-            : card.IsSeriesStack ? GetDeviceShelfCardBooks(card) : GetSelectedDeviceBooks();
-        var selectedCount = selectedBooks.Count;
+        var selectedBooks = GetSelectedDeviceBooks();
+        var cardBooks = GetDeviceShelfCardBooks(card);
+        var targetBooks = !allowSeriesActions
+            ? (IReadOnlyList<KindleBookCardViewModel>)[card]
+            : selectedBooks.Count > 0 && cardBooks.All(book => book.IsSelected)
+                ? selectedBooks
+                : cardBooks;
+        var targetCount = targetBooks.Count;
         var menu = new ContextMenu();
         if (allowSeriesActions && card.IsSeriesStack)
         {
@@ -616,17 +680,20 @@ public partial class MainWindow
             menu.Items.Add(new Separator());
         }
         menu.Items.Add(CreateMenuItem(
-            selectedCount > 1 ? T("导出到电脑书库（{0}）", selectedCount) : T("导出到电脑书库"),
-            () => ExportDeviceBooksToLibraryAsync(selectedBooks)));
+            targetCount > 1 ? T("导出到电脑书库（{0}）", targetCount) : T("导出到电脑书库"),
+            () => ExportDeviceBooksToLibraryAsync(targetBooks)));
         menu.Items.Add(CreateMenuItem(
-            selectedCount > 1 ? T("从设备删除所选（{0}）", selectedCount) : T("从设备删除"),
-            () => TrackDeviceOperationAsync(() => DeleteSelectedDeviceBooksCoreAsync(selectedBooks))));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(CreateMenuItem(T("取消选择"), () =>
+            targetCount > 1 ? T("从设备删除所选（{0}）", targetCount) : T("从设备删除"),
+            () => TrackDeviceOperationAsync(() => DeleteSelectedDeviceBooksCoreAsync(targetBooks))));
+        if (allowSeriesActions && selectedBooks.Count > 0)
         {
-            ClearDeviceBookSelection();
-            return Task.CompletedTask;
-        }));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateMenuItem(T("取消选择"), () =>
+            {
+                ClearDeviceBookSelection();
+                return Task.CompletedTask;
+            }));
+        }
         return menu;
     }
 
@@ -669,7 +736,9 @@ public partial class MainWindow
                 ShowTransferToast(
                     T("正在等待设备操作完成"),
                     T("检测到设备任务正在进行，完成后将自动断开设备。"),
-                    isIndeterminate: true);
+                    isIndeterminate: true,
+                    localizedTitleFactory: () => T("正在等待设备操作完成"),
+                    localizedStageFactory: () => T("检测到设备任务正在进行，完成后将自动断开设备。"));
                 try
                 {
                     await WaitForActiveDeviceOperationsAsync();

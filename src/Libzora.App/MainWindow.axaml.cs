@@ -112,6 +112,7 @@ public partial class MainWindow : Window
     private readonly QueryRewriteService _queryRewriteService;
     private readonly TtsSettingsStore _ttsSettingsStore;
     private readonly TtsCacheManager _ttsCacheManager;
+    private readonly SystemTtsNetworkMonitor _ttsNetworkMonitor;
     private readonly TtsService _readerTts;
     private readonly EpubReaderPreparationService _epubReader;
     private readonly IReaderHostFactory _readerHostFactory;
@@ -179,6 +180,7 @@ public partial class MainWindow : Window
     };
     private double _rubberBandAutoScrollDelta;
     private ScrollViewer? _bookGridScrollViewer;
+    private ScrollViewer? _bookListScrollViewer;
     private readonly DispatcherTimer _bookDetailsDelayTimer = new();
     private BookCardViewModel? _pendingBookDetailsCard;
     private BookCardViewModel? _pressedBookCard;
@@ -206,6 +208,7 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(modules);
         ObjectDisposedException.ThrowIf(modules.IsDisposed, modules);
         _modules = modules;
+        _mcpRuntime = services?.McpProcessHost is { } mcpHost ? new(mcpHost) : null;
         _paths = modules.Paths;
         _pluginManager = modules.Plugins;
         // Clear the previous process's task records as the window starts, even
@@ -249,14 +252,28 @@ public partial class MainWindow : Window
         _queryRewriteService = modules.Ai.QueryRewrite;
         _ttsSettingsStore = modules.Reader.TtsSettings;
         _ttsCacheManager = modules.Reader.TtsCache;
+        _ttsNetworkMonitor = new SystemTtsNetworkMonitor(() => _appSettings.NetworkEnabled);
+        _fishAudioSettingsStore = new FishAudioSettingsStore(_paths, _secretProtector);
+        _fishAudioEngine = services?.TtsEngine is null
+            ? null
+            : new FishAudioTtsEngine(
+                () => Volatile.Read(ref _fishAudioApiKey),
+                proxyAddress: () => _appSettings.Translation.GoogleProxyAddress,
+                networkEnabled: () => _appSettings.NetworkEnabled);
+        _desktopTtsEngine = services?.TtsEngine is { } platformEngine
+            ? new DesktopTtsEngine(platformEngine, _fishAudioEngine!, () => _appSettings.NetworkEnabled)
+            : null;
         _readerTts = new TtsService(
-            services?.TtsEngine,
+            _desktopTtsEngine,
             _ttsCacheManager,
             services?.TtsAudioPlayer,
             GetCurrentReaderTtsDocument,
             AdvanceReaderForTtsAsync,
-            services?.TtsEnvironmentSetup,
-            GetNextReaderTtsDocumentAsync);
+            _desktopTtsEngine is not null && services?.TtsEnvironmentSetup is { } platformSetup
+                ? new DesktopTtsEnvironment(_desktopTtsEngine, platformSetup, () => _appSettings.NetworkEnabled)
+                : services?.TtsEnvironmentSetup,
+            GetNextReaderTtsDocumentAsync,
+            networkMonitor: _ttsNetworkMonitor);
         _readerTts.StateChanged += ReaderTts_StateChanged;
         _readerTts.EnvironmentChanged += ReaderTts_EnvironmentChanged;
         _epubReader = modules.Reader.Preparation;
@@ -269,7 +286,9 @@ public partial class MainWindow : Window
         _updateService = modules.Integrations.Updates;
         ViewModel = new LibraryViewModel(_library, _paths.Data);
         ViewModel.SortMode = ParseLibrarySortMode(_appSettings.LibrarySortMode);
+        ViewModel.LoadPromotedSeriesFronts(_appSettings.PromotedSeriesFronts);
         ViewModel.SetStackBookSeries(_appSettings.StackBookSeries);
+        ViewModel.SeriesFrontsChanged += (_, _) => ScheduleAppSettingsAutoSave(showSavedStatus: false);
         ViewModel.ViewChanged += ViewModel_ViewChanged;
 
         InitializeComponent();
@@ -283,6 +302,7 @@ public partial class MainWindow : Window
         InitializeReaderAppearance();
         InitializeReaderToolbarAutoHide();
         InitializeReaderSelectionToolTips();
+        InitializeSettingsToolTips();
         InitializeReaderSelectionHighlightButton();
         // Keep the reader's nested menu on the same hover branch and chevron
         // state as the book-library context menu.
@@ -290,6 +310,7 @@ public partial class MainWindow : Window
             AttachInstantMenuHover(readerMoreMenu);
         InitializeReaderEmbeddingModelSelectors();
         InitializeReaderAiTurnNavigation();
+        InitializeReaderTtsSleepOptions();
         // AcceptsReturn lets the TextBox handle Enter before a normal bubbled
         // handler can see it. Observe the tunneling phase, including an event
         // already marked handled, so Ctrl+Enter always reaches the AI sender
@@ -455,6 +476,31 @@ public partial class MainWindow : Window
             BookGrid_PointerCaptureLost,
             RoutingStrategies.Bubble,
             handledEventsToo: true);
+        BookList.AddHandler(
+            InputElement.PointerPressedEvent,
+            BookGrid_PointerPressed,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        BookList.AddHandler(
+            InputElement.PointerMovedEvent,
+            BookGrid_PointerMoved,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        BookList.AddHandler(
+            InputElement.PointerReleasedEvent,
+            BookGrid_PointerReleased,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        BookList.AddHandler(
+            InputElement.PointerCaptureLostEvent,
+            BookGrid_PointerCaptureLost,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        DeviceBookGridScroll.AddHandler(
+            InputElement.PointerPressedEvent,
+            DeviceBookGrid_PointerPressed,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
         DeviceBookGridScroll.AddHandler(
             InputElement.PointerMovedEvent,
             DeviceBookGrid_PointerMoved,
@@ -466,6 +512,26 @@ public partial class MainWindow : Window
             RoutingStrategies.Bubble,
             handledEventsToo: true);
         DeviceBookGridScroll.AddHandler(
+            InputElement.PointerCaptureLostEvent,
+            DeviceBookGrid_PointerCaptureLost,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        DeviceBookListScroll.AddHandler(
+            InputElement.PointerPressedEvent,
+            DeviceBookGrid_PointerPressed,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        DeviceBookListScroll.AddHandler(
+            InputElement.PointerMovedEvent,
+            DeviceBookGrid_PointerMoved,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        DeviceBookListScroll.AddHandler(
+            InputElement.PointerReleasedEvent,
+            DeviceBookGrid_PointerReleased,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        DeviceBookListScroll.AddHandler(
             InputElement.PointerCaptureLostEvent,
             DeviceBookGrid_PointerCaptureLost,
             RoutingStrategies.Bubble,

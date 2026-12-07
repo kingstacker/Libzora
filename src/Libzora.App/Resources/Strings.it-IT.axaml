@@ -3849,8 +3849,5 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Tts.FishModelFree">Modello gratuito per sviluppatori, soggetto ai limiti di uso equo del fornitore.</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Modello vocale di nuova generazione, fatturato al tuo account Fish Audio.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Modello vocale espressivo per dialoghi e personaggi.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">Modello vocale professionale della generazione precedente.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">Modello vocale professionale meno recente.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">Deprecato. Dopo il ritiro il 2026-12-31, Fish Audio inoltrerà le richieste S1 a S3 Pro.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Il modello Fish Audio {0} non è disponibile o il tuo account non ha accesso. Controlla modello e chiave API; nessun cambio automatico di modello.</x:String>
 </ResourceDictionary>

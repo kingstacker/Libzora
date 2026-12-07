@@ -3849,8 +3849,5 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Tts.FishModelFree">Kostenloses Entwicklermodell mit Fair-Use-Limits des Anbieters.</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">Professionelles Sprachmodell der vorherigen Generation.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">Älteres professionelles Sprachmodell.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">Veraltet. Nach der Einstellung am 2026-12-31 leitet Fish Audio S1-Anfragen an S3 Pro weiter.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt.</x:String>
 </ResourceDictionary>

@@ -3849,8 +3849,5 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Tts.FishModelFree">Modelo gratuito para desarrolladores, sujeto a los límites de uso razonable del proveedor.</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Modelo de voz de nueva generación, facturado a tu cuenta de Fish Audio.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Modelo de voz expresivo para diálogos y personajes.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">Modelo de voz profesional de la generación anterior.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">Modelo de voz profesional más antiguo.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">Obsoleto. Tras su retirada el 2026-12-31, Fish Audio enviará las solicitudes S1 a S3 Pro.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">El modelo de Fish Audio {0} no está disponible o tu cuenta no tiene acceso. Comprueba el modelo y la clave API; no se cambiará de modelo automáticamente.</x:String>
 </ResourceDictionary>

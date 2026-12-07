@@ -3849,8 +3849,5 @@
     <x:String x:Key="Ui.Tts.FishModelFree">공급자의 공정 사용 제한이 적용되는 무료 개발자 모델입니다.</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Fish Audio 계정으로 요금이 청구되는 차세대 음성 모델입니다.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">대화와 등장인물 낭독에 적합한 표현력 높은 음성 모델입니다.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">이전 세대 전문 음성 모델입니다.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">더 오래된 전문 음성 모델입니다.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">사용 중단 예정입니다. 2026-12-31 종료 후 Fish Audio는 S1 요청을 S3 Pro로 전환합니다.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 모델 {0}을 이용할 수 없거나 계정에 권한이 없습니다. 모델과 API Key를 확인하세요. 모델은 자동으로 변경되지 않습니다.</x:String>
 </ResourceDictionary>

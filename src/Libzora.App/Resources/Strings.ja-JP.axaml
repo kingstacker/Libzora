@@ -3849,8 +3849,5 @@
     <x:String x:Key="Ui.Tts.FishModelFree">開発者向け無料モデル。提供元のフェアユース制限が適用されます。</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">次世代音声モデル。Fish Audio アカウントに課金されます。</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">会話や登場人物の読み上げに適した表現豊かな音声モデル。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">前世代のプロ向け音声モデル。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">旧世代のプロ向け音声モデル。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">非推奨。2026-12-31 の提供終了後、Fish Audio は S1 のリクエストを S3 Pro に転送します。</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio モデル {0} が利用できないか、アカウントに権限がありません。モデルと API Key を確認してください。自動切り替えは行いません。</x:String>
 </ResourceDictionary>

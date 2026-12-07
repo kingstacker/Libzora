@@ -3854,8 +3854,5 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Tts.FishModelFree">Free developer model, subject to the provider’s fair-use limits.</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Next-generation speech model, billed through your Fish Audio account.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Expressive speech model for dialogue and character narration.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">Previous-generation professional speech model.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">Earlier professional speech model.</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">Deprecated. After retirement on 2026-12-31, Fish Audio will route S1 requests to S3 Pro.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio model {0} is unavailable or your account lacks access. Check the model and API key; no automatic model switch will occur.</x:String>
 </ResourceDictionary>

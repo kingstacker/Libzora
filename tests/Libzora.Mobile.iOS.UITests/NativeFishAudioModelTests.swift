@@ -18,7 +18,7 @@ final class NativeFishAudioModelTests: XCTestCase {
         XCTAssertTrue(modelButton.label.contains("S3 Pro Free"), "The original explicit model must remain the default.")
         capture("Fish模型-原默认模型")
         modelButton.tap()
-        let ids = ["s3-pro-free", "s3-pro", "drama-3", "s2.1-pro", "s2-pro", "s1"]
+        let ids = ["s3-pro-free", "s3-pro", "drama-3"]
         for id in ids {
             XCTAssertTrue(app.buttons["speech.fish.model.\(id)"].waitForExistence(timeout: 10))
         }
@@ -38,14 +38,10 @@ final class NativeFishAudioModelTests: XCTestCase {
         XCTAssertFalse(app.buttons["speech.fish.model"].label.contains("Free"))
         capture("Fish模型-重启保留选择")
         app.buttons["speech.fish.model"].tap()
-        let s1 = app.buttons["speech.fish.model.s1"]
-        for _ in 0..<4 where !s1.isHittable { app.swipeUp() }
-        XCTAssertTrue(s1.isHittable)
-        capture("Fish模型-S1退休提示")
-        // Restore the default for a kept-open offline review fixture.
+        XCTAssertFalse(app.buttons["speech.fish.model.s1"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["speech.fish.model.s2.1-pro"].exists)
         let free = app.buttons["speech.fish.model.s3-pro-free"]
-        for _ in 0..<4 where !free.isHittable { app.swipeDown() }
-        XCTAssertTrue(free.isHittable)
+        XCTAssertTrue(free.waitForExistence(timeout: 10))
         free.tap()
         app.buttons["speech.save"].tap()
     }

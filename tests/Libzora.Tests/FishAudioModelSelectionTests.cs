@@ -16,7 +16,9 @@ public sealed class FishAudioModelSelectionTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("unknown-future-model")]
-    [InlineData("s2.1-pro-free")]
+    [InlineData("s2.1-pro")]
+    [InlineData("s2-pro")]
+    [InlineData("s1")]
     [InlineData("kokoro-en")]
     public void MissingAndHistoricalModelKeepsOriginalExplicitDefault(string? model)
     {
@@ -57,14 +59,14 @@ public sealed class FishAudioModelSelectionTests
         using var client = new HttpClient(new Handler((request, _) =>
         {
             count++;
-            Assert.Equal("s1", request.Headers.GetValues("model").Single());
+            Assert.Equal("s3-pro-free", request.Headers.GetValues("model").Single());
             return Task.FromResult(new HttpResponseMessage(status));
         }));
         using var engine = new FishAudioTtsEngine(() => "synthetic-test-key", client);
         var result = await engine.SynthesizeAsync("1988 年。", Options("s1"));
         Assert.False(result.IsSuccess);
         Assert.False(result.IsTransientFailure);
-        Assert.Contains("s1", result.ErrorMessage);
+        Assert.Contains("s3-pro-free", result.ErrorMessage);
         Assert.Contains("不会自动切换", result.ErrorMessage);
         Assert.Equal(1, count);
     }
@@ -94,7 +96,6 @@ public sealed class FishAudioModelSelectionTests
             }
             await store.SaveAsync(true, "independent-voice", "synthetic-test-key", "not-a-model");
             Assert.Equal("s3-pro-free", (await store.LoadAsync()).Model);
-            Assert.Contains("2026-12-31", FishAudioModelCatalog.Find("s1").Description);
         }
         finally { TestHelpers.TryDelete(root); }
     }
@@ -134,13 +135,13 @@ public sealed class FishAudioModelSelectionTests
             var player = new HoldingPlayer();
             using var service = new TtsService(engine, new TtsCacheManager(root), player,
                 () => new ReaderTtsDocument("synthetic", "第一句。第二句。", 0, (_, _) => Task.CompletedTask, () => { }));
-            var settings = new TtsSettings { Model = "s2.1-pro", Voice = "independent-voice", AutoAdvance = false, PrefetchCount = 2 };
+            var settings = new TtsSettings { Model = "s3-pro", Voice = "independent-voice", AutoAdvance = false, PrefetchCount = 2 };
             await service.PreviewAsync(settings);
             player.Hold = true;
             await service.StartAsync(settings);
             await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await engine.ThirdRequest.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.All(engine.Options, options => Assert.Equal("s2.1-pro", options.Model));
+            Assert.All(engine.Options, options => Assert.Equal("s3-pro", options.Model));
             Assert.True(engine.Options.Count >= 3); // Fixed preview, body, look-ahead.
             await service.StopAsync();
         }

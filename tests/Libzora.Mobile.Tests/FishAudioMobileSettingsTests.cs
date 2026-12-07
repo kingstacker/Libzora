@@ -43,22 +43,22 @@ public sealed class FishAudioMobileSettingsTests(MobileUiSession session)
                 var items = models.ItemsSource!.Cast<ComboBoxItem>().ToArray();
                 Assert.Equal(FishAudioModelCatalog.Models.Select(model => model.Id), items.Select(item => item.Tag));
                 Assert.Equal("s3-pro-free", ((ComboBoxItem)models.SelectedItem!).Tag);
-                models.SelectedItem = items.Single(item => Equals(item.Tag, "s2.1-pro"));
+                models.SelectedItem = items.Single(item => Equals(item.Tag, "s3-pro"));
                 sheet.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await saved.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(stopped >= 2);
-                Assert.Equal("s2.1-pro", (await new FishAudioSettingsStore(paths, protector).LoadAsync()).Model);
+                Assert.Equal("s3-pro", (await new FishAudioSettingsStore(paths, protector).LoadAsync()).Model);
                 Assert.Equal("system-voice", (await ttsStore.LoadAsync()).Voice);
                 Assert.Equal("system-model", (await ttsStore.LoadAsync()).Model);
                 var active = await MobileSpeechConfiguration.LoadSettingsAsync(services, ttsStore);
-                Assert.Equal("s2.1-pro", active.Model);
+                Assert.Equal("s3-pro", active.Model);
                 Assert.Equal(FishAudioTtsEngine.PresetVoices[0].Id, active.Voice);
                 using var engine = await MobileSpeechConfiguration.CreateEngineAsync(services);
                 Assert.Equal("fish-audio", engine.Id);
                 Assert.False(engine.IsAvailable); // No key and no fallback.
                 var reopened = new Window { Content = await SpeechSettingsSheet.CreateAsync(services, ttsStore, null, () => { }, _ => { }) };
                 var reopenedSheet = (SpeechSettingsSheet)reopened.Content!;
-                Assert.Equal("s2.1-pro", ((ComboBoxItem)reopenedSheet.FindControl<ComboBox>("FishModelBox")!.SelectedItem!).Tag);
+                Assert.Equal("s3-pro", ((ComboBoxItem)reopenedSheet.FindControl<ComboBox>("FishModelBox")!.SelectedItem!).Tag);
                 reopened.Close();
             }
             finally { window.Close(); Directory.Delete(root, true); }

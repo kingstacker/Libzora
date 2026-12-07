@@ -3849,8 +3849,5 @@
     <x:String x:Key="Ui.Tts.FishModelFree">免費開發者模型，受服務商公平使用限制。</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">新一代語音模型，依 Fish Audio 帳號計費。</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">表現力語音模型，適合對話與角色朗讀。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS21">上一代專業語音模型。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS2">較早的專業語音模型。</x:String>
-    <x:String x:Key="Ui.Tts.FishModelS1">已棄用；2026-12-31 退役後，Fish Audio 會將 S1 請求轉到 S3 Pro。</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 模型 {0} 無法使用或帳號權限不足，請檢查模型和 API Key；不會自動切換模型。</x:String>
 </ResourceDictionary>

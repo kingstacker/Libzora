@@ -30,6 +30,7 @@ public partial class MainWindow
             if (ReaderTtsEngineBox.SelectedIndex != (fish ? 1 : 0)) ReaderTtsEngineBox.SelectedIndex = fish ? 1 : 0;
         }
         finally { _updatingTtsEngine = wasUpdating; }
+        SettingsFishAudioSettingsPanel.IsVisible = fish;
         SettingsFishAudioModelPanel.IsVisible = fish;
         _updatingFishModel = true;
         try

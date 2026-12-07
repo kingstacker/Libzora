@@ -60,6 +60,7 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
                 var modelBox = scope.Get<ComboBox>("SettingsFishAudioModelBox");
                 Assert.Contains(expander, modelBox.GetLogicalAncestors());
                 Assert.True(scope.Get<Control>("SettingsFishAudioModelPanel").IsVisible);
+                Assert.True(scope.Get<Control>("SettingsFishAudioSettingsPanel").IsVisible);
                 var models = modelBox.ItemsSource!.Cast<ComboBoxItem>().ToArray();
                 Assert.Equal(FishAudioModelCatalog.Models.Select(model => model.Id), models.Select(item => item.Tag));
                 Assert.Equal("s3-pro-free", ((ComboBoxItem)modelBox.SelectedItem!).Tag);
@@ -76,6 +77,7 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
                 await Task.Delay(700);
                 await ReaderTests.Render();
                 Assert.False(scope.Get<Control>("SettingsFishAudioModelPanel").IsVisible);
+                Assert.False(scope.Get<Control>("SettingsFishAudioSettingsPanel").IsVisible);
                 Assert.Equal("s3-pro", (await store.LoadAsync()).Model);
             }
             finally { scope.Set("_desktopTtsEngine", original); }

@@ -2973,7 +2973,6 @@
                                 <ToggleSwitch x:Name="ReadingMaterialsCollapsedByDefaultCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.737AC585CF7AD245}" AutomationProperties.Name="{DynamicResource Ui.Auto.737AC585CF7AD245}" IsVisible="False" />
                                 <Expander x:Name="SettingsTtsExpander" Classes="settingsExpander"
                                           Header="{DynamicResource Ui.Tts.Settings}"
-                                          Tag="Fish Audio"
                                           AutomationProperties.Name="{DynamicResource Ui.Tts.Settings}"
                                           Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="14">
@@ -2983,6 +2982,7 @@
                                                 AutomationProperties.Name="{DynamicResource Ui.Tts.Engine}"
                                                 SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
                                         </StackPanel>
+                                        <StackPanel x:Name="SettingsFishAudioSettingsPanel" Spacing="14" IsVisible="False">
                                         <StackPanel x:Name="SettingsFishAudioModelPanel" Spacing="6" IsVisible="False">
                                             <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="12" />
                                             <local:LocalizedComboBox x:Name="SettingsFishAudioModelBox" HorizontalAlignment="Stretch"
@@ -3022,17 +3022,18 @@
                                             <ItemsControl x:Name="SettingsFishCustomVoiceList" IsVisible="False">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="core:TtsVoiceInfo">
-                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,2">
-                                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11"
-                                                                       Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
-                                                            <Button Grid.Column="2" Classes="quiet" Padding="10,3"
-                                                                    MinHeight="0" FontSize="11"
-                                                                    Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
-                                                                    AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
-                                                                    Click="SettingsFishVoiceDeleteButton_Click" />
-                                                        </Grid>
+                                                        <Border Margin="0,0,0,8" Padding="14,12" BorderThickness="1" BorderBrush="{DynamicResource HairlineBrush}" Background="{DynamicResource SidebarBrush}" CornerRadius="4">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                                <StackPanel Spacing="5" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                                                    <TextBlock Text="{Binding Id}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis" />
+                                                                </StackPanel>
+                                                                <Button Grid.Column="1" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}" Click="SettingsFishVoiceDeleteButton_Click">
+                                                                    <Path Width="18" Height="18" Stretch="Uniform" Stroke="{DynamicResource InkBrush}" StrokeThickness="1.5" Data="M 4,6 H 20 M 9,6 V 3 H 15 V 6 M 6,6 L 7,21 H 17 L 18,6 M 10,10 V 17 M 14,10 V 17" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
@@ -3047,6 +3048,7 @@
                                                         Classes="quiet" Content="{DynamicResource Ui.Auto.B1A4321BA6C9CAB4}"
                                                         Click="ReaderFishAudioCustomSave_Click" />
                                             </Grid>
+                                        </StackPanel>
                                         </StackPanel>
                                     </StackPanel>
                                 </Expander>

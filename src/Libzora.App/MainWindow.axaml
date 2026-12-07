@@ -2976,12 +2976,16 @@
                                           AutomationProperties.Name="{DynamicResource Ui.Tts.Settings}"
                                           Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="14">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="{DynamicResource Ui.Tts.Engine}" FontSize="12" />
-                                            <local:LocalizedComboBox x:Name="SettingsTtsEngineBox" HorizontalAlignment="Stretch"
-                                                AutomationProperties.Name="{DynamicResource Ui.Tts.Engine}"
-                                                SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
-                                        </StackPanel>
+                                        <Border Classes="settingsRow">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="{DynamicResource Ui.Tts.Engine}" FontSize="14"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <local:LocalizedComboBox x:Name="SettingsTtsEngineBox" Grid.Column="1"
+                                                    Width="220" VerticalAlignment="Center" FontSize="14"
+                                                    AutomationProperties.Name="{DynamicResource Ui.Tts.Engine}"
+                                                    SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
+                                            </Grid>
+                                        </Border>
                                         <StackPanel x:Name="SettingsFishAudioSettingsPanel" Spacing="14" IsVisible="False">
                                         <StackPanel x:Name="SettingsFishAudioModelPanel" Spacing="6" IsVisible="False">
                                             <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="12" />

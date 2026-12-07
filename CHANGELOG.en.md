@@ -17,6 +17,7 @@ for development builds; move its entries into the stable version and clear it on
 ### Fixed
 
 - Fixed Kindle connections failing on some Macs because the MTP component could not load.
+- Matched the iOS reader's top search bar Liquid Glass transparency to the bottom contents and read-aloud toolbar.
 - Fish Audio read-aloud now uses the book's language for numbers and short passages, preventing Chinese years from being misidentified as another language and avoiding reuse of older mispronounced audio.
 
 ## 1.1.8 (2026-12-06)

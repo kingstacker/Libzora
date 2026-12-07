@@ -7,6 +7,7 @@ import test from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
 const developmentWorkflow = readFileSync(new URL('../.github/workflows/dev-build.yml', import.meta.url), 'utf8');
+const windowsWorkflow = readFileSync(new URL('../.github/workflows/windows-release.yml', import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const sourceSha = 'a'.repeat(40);
 const oldSha = 'b'.repeat(40);
@@ -237,15 +238,22 @@ test('development versions still advance from stable and existing development re
   }
 });
 
-for (const changelogState of ['missing', 'mismatched']) {
-  test(`development manifest and mocked release publish with ${changelogState} changelogs`, t => {
+const publicationCases = [
+  { label: 'development', source: developmentWorkflow, version: '1.1.9-dev.4', publishStep: 'Create GitHub pre-release' },
+  { label: 'explicit pre-release', source: workflow, version: '1.1.9-dev.4', publishStep: 'Create or update GitHub Release' },
+  { label: 'stable release', source: workflow, version: '1.1.9', publishStep: 'Create or update GitHub Release', stable: true },
+].flatMap(release => (release.stable ? ['prepared bilingual notes'] : ['missing', 'mismatched'])
+  .map(changelogState => ({ ...release, changelogState })));
+for (const { label, source, version, publishStep, stable, changelogState } of publicationCases) {
+  const testName = stable ? 'stable release manifest retains prepared bilingual notes'
+    : `${label} manifest and mocked publication with ${changelogState}`;
+  test(testName, t => {
     const root = mkdtempSync(join(tmpdir(), 'libzora-development-workflow-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const artifacts = join(root, 'artifacts');
     const bin = join(root, 'bin');
     mkdirSync(artifacts);
     mkdirSync(bin);
-    const version = '1.1.9-dev.4';
     const names = [`Libzora-${version}-win-x64-setup.exe`, `Libzora-${version}-win-x64.zip`,
       `Libzora-${version}-osx-arm64.dmg`, `Libzora-${version}-osx-x64.dmg`,
       `libzora_${version}_amd64.deb`, `libzora_${version}_arm64.deb`, 'SHA256SUMS.txt'];
@@ -254,36 +262,48 @@ for (const changelogState of ['missing', 'mismatched']) {
       writeFileSync(join(root, 'CHANGELOG.md'), '## 未发布\n- Must not be published\n## 1.1.9\n- Not a development note\n');
       writeFileSync(join(root, 'CHANGELOG.en.md'), 'No matching sections');
     }
+    if (stable) {
+      writeFileSync(join(root, 'libzora-release-notes.md'), 'Prepared Chinese notes\n');
+      writeFileSync(join(root, 'libzora-release-notes.en.md'), 'Prepared English notes\n');
+    }
     // Portable stat adapter and a local gh recorder: no real GitHub API or release is used.
     const shebang = `#!${process.execPath}\n`;
     writeFileSync(join(bin, 'stat'), shebang + `const { statSync } = require('node:fs');\nif (process.argv[2] !== '-c%s') process.exit(1);\nconsole.log(statSync(process.argv[3]).size);\n`, { mode: 0o755 });
     const recording = join(root, 'gh-arguments.json');
-    writeFileSync(join(bin, 'gh'), shebang + `require('node:fs').writeFileSync(process.env.GH_RECORDING, JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'gh'), shebang + `if (process.argv[3] === 'view') process.exit(1);\nrequire('node:fs').writeFileSync(process.env.GH_RECORDING, JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o755 });
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DEV_VERSION: version,
       RELEASE_TAG: `v${version}`, GITHUB_REPOSITORY: 'example/app', GITHUB_SHA: sourceSha,
       GH_TOKEN: 'fixture-only', GH_RECORDING: recording, RUNNER_TEMP: root };
     const run = step => {
-      const result = spawnSync('bash', ['-c', scriptFor(step, developmentWorkflow, 'run', 10)],
+      const result = spawnSync('bash', ['-c', scriptFor(step, source, 'run', 10)],
         { cwd: root, env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr || result.error?.message);
     };
     run('Create update manifest');
     const manifest = JSON.parse(readFileSync(join(artifacts, 'update-manifest.json'), 'utf8'));
     assert.equal(manifest.tag_name, `v${version}`);
-    assert.equal(manifest.body, '');
-    assert.equal(manifest.body_en, '');
-    assert.equal(manifest.prerelease, true);
+    assert.equal(manifest.body, stable ? 'Prepared Chinese notes\n' : '');
+    assert.equal(manifest.body_en, stable ? 'Prepared English notes\n' : '');
+    assert.equal(manifest.prerelease, !stable);
     assert.equal(manifest.draft, false);
     assert.deepEqual(manifest.assets.map(asset => asset.name).sort(), names.sort());
     for (const asset of manifest.assets) {
       assert.equal(asset.browser_download_url, `https://github.com/example/app/releases/download/v${version}/${asset.name}`);
       assert.equal(asset.size, 7);
     }
-    run('Create GitHub pre-release');
+    // Stable publication already has tag/API mocks above; the unchanged empty-array
+    // shell path requires Bash 4+ (Linux CI), unlike macOS's bundled Bash 3.
+    if (stable) return;
+    run(publishStep);
     const args = JSON.parse(readFileSync(recording, 'utf8'));
     assert.deepEqual(args.slice(0, 3), ['release', 'create', `v${version}`]);
-    assert.equal(args[args.indexOf('--target') + 1], sourceSha);
-    assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version} (Development)`);
+    if (source === developmentWorkflow) {
+      assert.equal(args[args.indexOf('--target') + 1], sourceSha);
+      assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version} (Development)`);
+    } else {
+      assert(args.includes('--verify-tag'));
+      assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version}`);
+    }
     assert(args.includes('--prerelease'));
     assert(!args.includes('--generate-notes'));
     assert(!args.includes('--notes-file'));
@@ -300,6 +320,19 @@ for (const changelogState of ['missing', 'mismatched']) {
   });
 }
 
+test('generic and Windows release workflows skip changelog generation for explicitly selected pre-releases', () => {
+  assert.match(workflow, /- name: Generate detailed changelog\n\s+if: \$\{\{ !contains\(needs\.prepare\.outputs\.tag, '-'\) \}\}/);
+  assert.match(windowsWorkflow, /- name: Generate bilingual release notes\n\s+if: \$\{\{ !contains\(steps\.version\.outputs\.version, '-'\) \}\}/);
+  const windowsPublish = scriptFor('Create or update Windows GitHub Release', windowsWorkflow, 'run', 10);
+  assert.match(windowsPublish, /\$body = ''\n\s*\$bodyEnglish = ''/);
+  assert.match(windowsPublish, /\$notesArgs = @\('--notes', '开发测试版 \/ Development build\./);
+  assert.match(windowsPublish, /if \(\$version -notmatch '-'\) \{[\s\S]*?\$body = Get-Content[\s\S]*?\$bodyEnglish = Get-Content[\s\S]*?\$notesArgs = @\('--notes-file', \$notesPath\)/);
+  assert.match(windowsPublish, /body = \$body\n\s+body_en = \$bodyEnglish/);
+  assert.match(windowsPublish, /gh release edit[^\n]+@notesArgs/);
+  assert.match(windowsPublish, /gh release create[^\n]+@notesArgs/);
+  assert.doesNotMatch(windowsPublish, /--generate-notes/);
+});
+
 test('stable releases still read the prepared bilingual version sections for both update sources', () => {
   const notesScript = scriptFor('Generate detailed changelog', workflow, 'run', 10);
   assert.match(notesScript, /extract_release_section CHANGELOG\.md "\$changelog"/);
@@ -309,7 +342,12 @@ test('stable releases still read the prepared bilingual version sections for bot
   assert.match(notesScript, /<!-- libzora-release-notes:en-US -->/);
   assert.match(workflow, /--rawfile body "\$RUNNER_TEMP\/libzora-release-notes\.md"/);
   assert.match(workflow, /--rawfile body_en "\$RUNNER_TEMP\/libzora-release-notes\.en\.md"/);
-  assert.match(workflow, /--notes-file "\$RUNNER_TEMP\/libzora-release-notes\.md"/);
+  const publishScript = scriptFor('Create or update GitHub Release', workflow, 'run', 10);
+  assert.match(publishScript, /if \[\[ "\$version" == \*-\* \]\]; then[\s\S]*?else\n\s+notes_args=\(--notes-file "\$RUNNER_TEMP\/libzora-release-notes\.md"\)/);
+  assert.equal((publishScript.match(/"\$\{notes_args\[@\]\}"/g) || []).length, 2);
+  const windowsNotes = scriptFor('Generate bilingual release notes', windowsWorkflow, 'run', 10);
+  assert.match(windowsNotes, /Get-ReleaseSection 'CHANGELOG\.md' \$version/);
+  assert.match(windowsNotes, /Get-ReleaseSection 'CHANGELOG\.en\.md' \$version/);
 });
 
 for (const [name, source] of [['Release', workflow], ['Development Build', developmentWorkflow]]) {

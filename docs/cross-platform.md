@@ -176,7 +176,9 @@ generate changelog entries, and missing or mismatched changelog sections do not
 block them. Their update manifests leave `body` and `body_en` empty; their GitHub
 pre-release pages retain only build identification and download/checksum
 instructions. This fixed distribution description is not a generated change list,
-and GitHub's automatic release-note generation is not enabled.
+and GitHub's automatic release-note generation is not enabled. Explicitly choosing
+a pre-release tag in `Release` or `Windows Release` follows the same no-changelog
+policy; their stable-tag paths still read the prepared bilingual version sections.
 
 Only a dedicated stable-release preparation branch updates `CHANGELOG.md` and
 `CHANGELOG.en.md`: review the actual changes merged since the previous stable

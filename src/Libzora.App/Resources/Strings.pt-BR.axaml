@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Envie arquivos EPUB ou PDF para o e-mail de documentos pessoais do seu Kindle usando seu provedor de e-mail. Escolha um provedor para configurar o servidor automaticamente; adicione o endereço do destinatário do Kindle à lista de remetentes permitidos e use uma senha de app quando necessário.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">Envio por e-mail</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Configure o envio SMTP para o e-mail de documentos pessoais do seu Kindle</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Guia de configuração: ajustes de envio por e-mail do Kindle no Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Guia do Calibre: enviar livros do Kindle por e-mail</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Enviando e-mail de teste…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Os recursos de rede estão desativados. Ative-os nas Configurações antes de testar o e-mail.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">E-mail de teste enviado. O servidor de e-mail aceitou a mensagem; verifique a caixa de entrada do seu Kindle.</x:String>
@@ -1202,7 +1200,6 @@ Versão mais recente: {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Não é possível abrir o livro</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Não é possível abrir o diretório de dados: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Não é possível abrir a página de detalhes online: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Não é possível abrir o link: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Não é possível atualizar a coleção</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Não é possível ler o caminho do arquivo ou pasta soltos.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Não é possível ler a biblioteca local: {0}</x:String>
@@ -3843,4 +3840,11 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Não foi possível carregar o componente MTP, por isso o Kindle não pode se conectar. Reinstale o aplicativo.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Não foi possível abrir o dispositivo MTP. Desbloqueie o Kindle, feche outros aplicativos de transferência USB e tente novamente; reconecte o cabo USB se necessário.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Mecanismo de leitura em voz alta</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Modelo do Fish Audio</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">A disponibilidade e as tarifas dependem da sua conta do Fish Audio. Não haverá troca automática se o modelo estiver indisponível.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Modelo gratuito para desenvolvedores, sujeito aos limites de uso justo do provedor.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Modelo de voz de nova geração, cobrado na sua conta do Fish Audio.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Modelo de voz expressivo para diálogos e personagens.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">O modelo do Fish Audio {0} está indisponível ou sua conta não tem acesso. Confira o modelo e a chave API; não haverá troca automática de modelo.</x:String>
 </ResourceDictionary>

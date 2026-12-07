@@ -743,8 +743,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Send EPUB or PDF to your Kindle personal documents email through your email provider. Choose a provider to configure the server automatically; add the Kindle recipient address to the sender's allowlist, and use an app password when required.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">Email delivery</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Configure SMTP delivery to your Kindle personal documents email</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Setup guide: Jianshu Companion's Kindle email delivery settings</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre guide: Send Kindle books by email</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Sending test email…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Network features are disabled. Enable them in Settings before testing email.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">Test email sent successfully. The message was accepted by the mail server; check your Kindle inbox.</x:String>
@@ -1203,7 +1201,6 @@ Latest version: {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Cannot open book</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Cannot open data directory: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Cannot open online details page: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Cannot open link: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Cannot update collection</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Cannot read the dropped file or folder path.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Cannot read local library: {0}</x:String>
@@ -3848,4 +3845,11 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">The MTP component could not load, so Kindle cannot connect. Reinstall the app.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Could not open the MTP device. Unlock Kindle, close other USB transfer apps and retry; reconnect the USB cable if needed.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Read-aloud engine</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio model</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">Model availability and fees depend on your Fish Audio account. Unavailable models will not be switched automatically.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Free developer model, subject to the provider’s fair-use limits.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Next-generation speech model, billed through your Fish Audio account.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Expressive speech model for dialogue and character narration.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio model {0} is unavailable or your account lacks access. Check the model and API key; no automatic model switch will occur.</x:String>
 </ResourceDictionary>

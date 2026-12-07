@@ -1283,5 +1283,13 @@
   "永久买断": "Achat à vie",
   "重试读取会员信息": "Recharger l’offre",
   "重试读取设备信息": "Recharger les appareils",
-  "注销后所有设备将退出登录，本地书库不受影响。": "Tous les appareils seront déconnectés. Votre bibliothèque locale est conservée."
+  "注销后所有设备将退出登录，本地书库不受影响。": "Tous les appareils seront déconnectés. Votre bibliothèque locale est conservée.",
+  "朗读引擎": "Moteur de lecture vocale",
+  "Fish Audio 模型": "Modèle Fish Audio",
+  "模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。": "La disponibilité et les tarifs dépendent de votre compte Fish Audio. Aucun changement automatique en cas d’indisponibilité.",
+  "免费开发者模型，受服务商公平使用限制。": "Modèle développeur gratuit, soumis aux limites d’usage équitable du fournisseur.",
+  "新一代语音模型，按 Fish Audio 账号计费。": "Modèle vocal de nouvelle génération, facturé via votre compte Fish Audio.",
+  "表现力语音模型，适合对话与角色朗读。": "Modèle vocal expressif pour les dialogues et les personnages.",
+  "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Le modèle Fish Audio {0} est indisponible ou votre compte n’y a pas accès. Vérifiez le modèle et la clé API ; aucun changement automatique ne sera effectué.",
+  "听书设置": "Réglages de lecture vocale"
 }

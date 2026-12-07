@@ -24,6 +24,9 @@ struct NativeSpeechSettings: View {
     @State private var provider = "edge-tts"
     @State private var systemVoice = "zh-CN-XiaoxiaoNeural"
     @State private var fishVoice = ""
+    @State private var fishModel = "s3-pro-free"
+    @State private var fishModels: [SpeechModel] = []
+    @State private var showingModels = false
     @State private var apiKey = ""
     @State private var hasApiKey = false
     @State private var detectedLanguage = "zh"
@@ -54,6 +57,21 @@ struct NativeSpeechSettings: View {
                 .accessibilityIdentifier("speech.provider")
             }
             if isFish {
+                Section {
+                    Button { showingModels = true } label: {
+                        HStack {
+                            Text(L("Fish Audio 模型")).foregroundStyle(NativeTheme.ink)
+                            Spacer()
+                            Text(fishModels.first(where: { $0.id == fishModel })?.name ?? fishModel)
+                                .foregroundStyle(NativeTheme.secondary)
+                            Image(systemName: "chevron.down").foregroundStyle(NativeTheme.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("speech.fish.model")
+                } footer: {
+                    Text(L("模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+                }
                 Section {
                     SecureField(hasApiKey ? L("已保存，留空保持不变") : "API Key", text: $apiKey)
                         .textContentType(.password)
@@ -143,7 +161,7 @@ struct NativeSpeechSettings: View {
                         defer { busy = false; apiKey = "" }
                         try await store.command("settings.speech.save", [
                             "provider": provider, "voice": isFish ? fishVoice : systemVoice,
-                            "apiKey": apiKey, "speed": speed, "autoAdvance": autoAdvance
+                            "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
                         ])
                         close()
                     }
@@ -159,6 +177,8 @@ struct NativeSpeechSettings: View {
                 fishVoices = value.fishVoices
                 customVoices = value.customVoices
                 provider = value.provider
+                fishModel = value.fishModel
+                fishModels = value.fishModels
                 hasApiKey = value.hasApiKey
                 detectedLanguage = value.detectedLanguage ?? "zh"
                 systemVoice = voices.contains(where: { $0.id == value.systemVoice }) ? value.systemVoice : "zh-CN-XiaoxiaoNeural"
@@ -168,6 +188,44 @@ struct NativeSpeechSettings: View {
                 ready = true
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
+        }
+        .sheet(isPresented: $showingModels) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(L("Fish Audio 模型")).font(NativeTheme.font(20, relativeTo: .title3))
+                        .padding(.bottom, 12)
+                    ForEach(fishModels) { model in
+                        Button {
+                            busy = true
+                            store.perform {
+                                defer { busy = false }
+                                try await store.command("settings.speech.model", ["model": model.id])
+                                fishModel = model.id
+                                showingModels = false
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(model.name).font(NativeTheme.font())
+                                    Text(L(model.description)).font(NativeTheme.font(12, relativeTo: .caption))
+                                        .foregroundStyle(NativeTheme.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 4)
+                                if model.id == fishModel { Image(systemName: "checkmark") }
+                            }
+                            .foregroundStyle(NativeTheme.ink).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(busy)
+                        .accessibilityIdentifier("speech.fish.model.\(model.id)")
+                        .accessibilityAddTraits(model.id == fishModel ? .isSelected : [])
+                    }
+                }
+                .padding(20)
+                .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 24)))
+                .padding(16)
+            }
+            .modifier(NativeSpeechModelSheetPresentation())
         }
         .onDisappear {
             apiKey = ""
@@ -230,6 +288,7 @@ struct NativeSpeechSettings: View {
             try await store.command("settings.speech.preview", [
                 "provider": provider,
                 "voice": voice,
+                "model": fishModel,
                 "culture": culture,
                 "apiKey": apiKey,
                 "speed": speed
@@ -264,4 +323,17 @@ struct NativeSpeechSettings: View {
 
     private var zhVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("zh") } }
     private var enVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("en") } }
+}
+
+private struct NativeSpeechModelSheetPresentation: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible).presentationBackground(.clear)
+        } else if #available(iOS 16.0, *) {
+            content.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        } else {
+            content
+        }
+    }
 }

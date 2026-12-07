@@ -359,8 +359,6 @@
   "选择阅读分页模式": "Leseseitenmodus wählen",
   "邮件发送": "E-Mail-Zustellung",
   "配置 SMTP 发送到 Kindle 个人文档邮箱": "SMTP-Zustellung an die E-Mail-Adresse für persönliche Dokumente deines Kindle einrichten",
-  "配置说明参考：书伴《Kindle 邮箱推送设置》": "Einrichtungsanleitung: E-Mail-Zustellungseinstellungen für den Kindle in Jianshu Companion",
-  "Calibre 教程：通过邮箱一键推送 Kindle 电子书": "Calibre-Anleitung: Kindle-Bücher per E-Mail senden",
   "正在发送测试邮件…": "Test-E-Mail wird gesendet…",
   "网络功能已关闭，请在设置中启用后再测试发信。": "Netzwerkfunktionen sind deaktiviert. Aktiviere sie in den Einstellungen, bevor du die E-Mail testest.",
   "测试发信成功，邮件已提交到邮箱服务器，请检查 Kindle 收件邮箱。": "Test-E-Mail erfolgreich gesendet. Die Nachricht wurde vom Mailserver angenommen; prüfe deinen Kindle-Posteingang.",
@@ -676,7 +674,6 @@
   "无法打开书籍": "Buch kann nicht geöffnet werden",
   "无法打开数据目录：{0}": "Datenverzeichnis kann nicht geöffnet werden: {0}",
   "无法打开在线详情页：{0}": "Onlinedetailseite kann nicht geöffnet werden: {0}",
-  "无法打开链接：{0}": "Link kann nicht geöffnet werden: {0}",
   "无法更新收藏夹": "Sammlung kann nicht aktualisiert werden",
   "无法读取拖入的文件或文件夹路径。": "Der Pfad der abgelegten Datei oder des Ordners kann nicht gelesen werden.",
   "无法读取本地书库：{0}": "Lokale Bibliothek kann nicht gelesen werden: {0}",
@@ -2927,5 +2924,12 @@
   "白桦": "Birke",
   "猴面包树": "Affenbrotbaum",
   "MTP 组件无法加载，无法连接 Kindle。请重新安装应用。": "Die MTP-Komponente konnte nicht geladen werden. Kindle kann daher keine Verbindung herstellen. Installieren Sie die App erneut.",
-  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu."
+  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu.",
+  "朗读引擎": "Vorlese-Engine",
+  "Fish Audio 模型": "Fish Audio-Modell",
+  "模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。": "Verfügbarkeit und Kosten hängen von Ihrem Fish Audio-Konto ab. Bei Nichtverfügbarkeit erfolgt kein automatischer Modellwechsel.",
+  "免费开发者模型，受服务商公平使用限制。": "Kostenloses Entwicklermodell mit Fair-Use-Limits des Anbieters.",
+  "新一代语音模型，按 Fish Audio 账号计费。": "Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.",
+  "表现力语音模型，适合对话与角色朗读。": "Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.",
+  "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt."
 }

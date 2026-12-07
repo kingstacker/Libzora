@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Senden Sie EPUB oder PDF über Ihren E-Mail-Anbieter an die E-Mail-Adresse für persönliche Dokumente Ihres Kindle. Wählen Sie einen Anbieter, um den Server automatisch zu konfigurieren; fügen Sie die Kindle-Empfängeradresse zur Positivliste des Absenders hinzu und verwenden Sie bei Bedarf ein App-Passwort.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">E-Mail-Zustellung</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">SMTP-Zustellung an die E-Mail-Adresse für persönliche Dokumente deines Kindle einrichten</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Einrichtungsanleitung: E-Mail-Zustellungseinstellungen für den Kindle in Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre-Anleitung: Kindle-Bücher per E-Mail senden</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Test-E-Mail wird gesendet…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Netzwerkfunktionen sind deaktiviert. Aktiviere sie in den Einstellungen, bevor du die E-Mail testest.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">Test-E-Mail erfolgreich gesendet. Die Nachricht wurde vom Mailserver angenommen; prüfe deinen Kindle-Posteingang.</x:String>
@@ -1202,7 +1200,6 @@ Neueste Version: {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Buch kann nicht geöffnet werden</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Datenverzeichnis kann nicht geöffnet werden: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Onlinedetailseite kann nicht geöffnet werden: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Link kann nicht geöffnet werden: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Sammlung kann nicht aktualisiert werden</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Der Pfad der abgelegten Datei oder des Ordners kann nicht gelesen werden.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Lokale Bibliothek kann nicht gelesen werden: {0}</x:String>
@@ -3843,4 +3840,11 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Die MTP-Komponente konnte nicht geladen werden. Kindle kann daher keine Verbindung herstellen. Installieren Sie die App erneut.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Vorlese-Engine</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio-Modell</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">Verfügbarkeit und Kosten hängen von Ihrem Fish Audio-Konto ab. Bei Nichtverfügbarkeit erfolgt kein automatischer Modellwechsel.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Kostenloses Entwicklermodell mit Fair-Use-Limits des Anbieters.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt.</x:String>
 </ResourceDictionary>

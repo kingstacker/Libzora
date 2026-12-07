@@ -344,6 +344,7 @@ public partial class MainWindow
         _s3LocalChangeSyncTimer.Stop();
         UiText.LanguageChanged -= MainWindowLanguageChanged;
         UiText.LanguageChanged -= TrayLanguageChanged;
+        DisposeSystemTrayTheme();
         UiText.LanguageChanged -= MacMenuLanguageChanged;
         _stage3Timer.Stop();
         _readingDashboardRefreshTimer.Stop();

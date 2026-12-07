@@ -333,7 +333,7 @@ public partial class MainWindow : Window
         }
         UiText.LanguageChanged += MainWindowLanguageChanged;
         ApplyApplicationIcon();
-        InitializeTrayIcon();
+        InitializeTrayIcon(services?.CreateSystemTrayTheme);
         // Linux file managers can mark external drag events handled on the
         // first child under the pointer. Observe the bubbled event even then,
         // at the top-level window that owns the native XDND target.

@@ -220,7 +220,8 @@ internal static class Program
             UpdateInstaller: new WindowsAppUpdateInstaller(),
             TtsEngine: ttsEngine,
             TtsAudioPlayer: ttsPlayer,
-            McpProcessHost: new Libzora.Platform.Common.McpProcessHost());
+            McpProcessHost: new Libzora.Platform.Common.McpProcessHost(),
+            CreateSystemTrayTheme: () => new WindowsSystemTrayTheme());
     }
 
     private static void ConfigureWebView2(IntPtr coreWebView2Pointer)

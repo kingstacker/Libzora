@@ -318,18 +318,6 @@ public partial class MainWindow
         catch (Exception exception) { ShowSettingsCapsule(T("无法打开数据目录：{0}", UiText.Localize(exception.Message)), 4000); }
     }
 
-    private void KindleEmailGuideLink_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://bookfere.com/post/3.html") { UseShellExecute = true });
-        }
-        catch (Exception exception)
-        {
-            ShowSettingsCapsule(T("无法打开链接：{0}", UiText.Localize(exception.Message)), 4000);
-        }
-    }
-
     private Control? _legalDocumentOpener;
 
     private void UserAgreementButton_Click(object? sender, RoutedEventArgs e) =>
@@ -390,18 +378,6 @@ public partial class MainWindow
         catch (Exception exception)
         {
             ShowSettingsCapsule(UiText.Localize(exception.Message), 4000);
-        }
-    }
-
-    private void KindleEmailCalibreGuideLink_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://bookfere.com/post/11.html") { UseShellExecute = true });
-        }
-        catch (Exception exception)
-        {
-            ShowSettingsCapsule(T("无法打开链接：{0}", UiText.Localize(exception.Message)), 4000);
         }
     }
 }

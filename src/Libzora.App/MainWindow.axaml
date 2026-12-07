@@ -3228,12 +3228,6 @@
                                                           IsChecked="True" />
                                             <TextBlock Text="{DynamicResource Ui.Auto.541BC76EBCBC0228}" FontWeight="SemiBold" FontSize="15" />
                                             <TextBlock Text="{DynamicResource Ui.Auto.8609EBA830E79233}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Focusable="True" Click="KindleEmailGuideLink_Click">
-                                                <TextBlock FontSize="12" Foreground="{DynamicResource InkBrush}" TextDecorations="Underline" Text="{DynamicResource Ui.Auto.F5C62A45859955BB}" TextWrapping="Wrap" />
-                                            </Button>
-                                            <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Focusable="True" Click="KindleEmailCalibreGuideLink_Click">
-                                                <TextBlock FontSize="12" Foreground="{DynamicResource InkBrush}" TextDecorations="Underline" Text="{DynamicResource KindleEmail.CalibreGuide}" TextWrapping="Wrap" />
-                                            </Button>
                                             <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource KindleEmail.ProviderHint}">
                                                 <TextBlock Text="{DynamicResource KindleEmail.ProviderLabel}" FontSize="14" VerticalAlignment="Center" />
                                                 <local:LocalizedComboBox x:Name="KindleEmailProviderBox" Grid.Column="1" SelectedIndex="0" MinWidth="190" HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource KindleEmail.ProviderLabel}">

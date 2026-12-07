@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">通过邮箱服务商将 EPUB 或 PDF 发送到你的 Kindle 个人文档邮箱。选择邮箱服务商后，服务器设置会自动配置；请把 Kindle 收件地址加入发件邮箱的信任列表，密码建议使用应用专用密码。</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">邮件发送</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">配置 SMTP 发送到 Kindle 个人文档邮箱</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">配置说明参考：书伴《Kindle 邮箱推送设置》</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre 教程：通过邮箱一键推送 Kindle 电子书</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">正在发送测试邮件…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">网络功能已关闭，请在设置中启用后再测试发信。</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">测试发信成功，邮件已提交到邮箱服务器，请检查 Kindle 收件邮箱。</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">无法打开书籍</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">无法打开数据目录：{0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">无法打开在线详情页：{0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">无法打开链接：{0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">无法更新收藏夹</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">无法读取拖入的文件或文件夹路径。</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">无法读取本地书库：{0}</x:String>

@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Envía archivos EPUB o PDF a la dirección de correo de documentos personales de tu Kindle mediante tu proveedor de correo. Elige un proveedor para configurar el servidor automáticamente; añade la dirección del destinatario de Kindle a la lista de remitentes permitidos y usa una contraseña de aplicación cuando sea necesario.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">Envío por correo electrónico</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Configura el envío SMTP a tu correo de documentos personales de Kindle</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Guía de configuración: ajustes de envío por correo de Kindle en Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Guía de Calibre: enviar libros de Kindle por correo electrónico</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Enviando correo de prueba…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Las funciones de red están desactivadas. Actívalas en Ajustes antes de probar el correo.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">Correo de prueba enviado. El servidor de correo aceptó el mensaje; revisa la bandeja de entrada de tu Kindle.</x:String>
@@ -1202,7 +1200,6 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">No se puede abrir el libro</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">No se puede abrir el directorio de datos: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">No se puede abrir la página de detalles en línea: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">No se puede abrir el enlace: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">No se puede actualizar la colección</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">No se puede leer la ruta del archivo o carpeta soltados.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">No se puede leer la biblioteca local: {0}</x:String>

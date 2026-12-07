@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">メールプロバイダー経由で、EPUB または PDF を Kindle のパーソナルドキュメント用メールアドレスに送信します。プロバイダーを選択するとサーバーが自動設定されます。Kindle の受信アドレスを送信者の許可リストに追加し、必要に応じてアプリパスワードを使用してください。</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">メール送信</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Kindleのパーソナルドキュメント用メールへのSMTP送信を設定</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">設定ガイド：Jianshu CompanionのKindleメール送信設定</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibreガイド：Kindleの本をメールで送信</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">テストメールを送信中…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">ネットワーク機能が無効です。メールをテストする前に設定で有効にしてください。</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">テストメールを送信しました。メールサーバーがメッセージを受け付けました。Kindleの受信トレイを確認してください。</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">本を開けません</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">データディレクトリを開けません: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">オンライン詳細ページを開けません: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">リンクを開けません: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">コレクションを更新できません</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">ドロップされたファイルまたはフォルダーのパスを読み取れません。</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">ローカルライブラリを読み取れません: {0}</x:String>

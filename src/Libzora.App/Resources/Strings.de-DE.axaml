@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Senden Sie EPUB oder PDF über Ihren E-Mail-Anbieter an die E-Mail-Adresse für persönliche Dokumente Ihres Kindle. Wählen Sie einen Anbieter, um den Server automatisch zu konfigurieren; fügen Sie die Kindle-Empfängeradresse zur Positivliste des Absenders hinzu und verwenden Sie bei Bedarf ein App-Passwort.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">E-Mail-Zustellung</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">SMTP-Zustellung an die E-Mail-Adresse für persönliche Dokumente deines Kindle einrichten</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Einrichtungsanleitung: E-Mail-Zustellungseinstellungen für den Kindle in Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre-Anleitung: Kindle-Bücher per E-Mail senden</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Test-E-Mail wird gesendet…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Netzwerkfunktionen sind deaktiviert. Aktiviere sie in den Einstellungen, bevor du die E-Mail testest.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">Test-E-Mail erfolgreich gesendet. Die Nachricht wurde vom Mailserver angenommen; prüfe deinen Kindle-Posteingang.</x:String>
@@ -1202,7 +1200,6 @@ Neueste Version: {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Buch kann nicht geöffnet werden</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Datenverzeichnis kann nicht geöffnet werden: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Onlinedetailseite kann nicht geöffnet werden: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Link kann nicht geöffnet werden: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Sammlung kann nicht aktualisiert werden</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Der Pfad der abgelegten Datei oder des Ordners kann nicht gelesen werden.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Lokale Bibliothek kann nicht gelesen werden: {0}</x:String>

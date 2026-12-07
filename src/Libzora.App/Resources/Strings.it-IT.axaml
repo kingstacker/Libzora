@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Invia file EPUB o PDF all'indirizzo e-mail dei documenti personali del tuo Kindle tramite il tuo provider di posta. Scegli un provider per configurare automaticamente il server; aggiungi l'indirizzo del destinatario Kindle all'elenco dei mittenti consentiti e usa una password per l'app quando richiesto.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">Invio via e-mail</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Configura l'invio SMTP all'indirizzo e-mail dei tuoi documenti personali Kindle</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Guida alla configurazione: impostazioni di invio e-mail Kindle di Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Guida Calibre: inviare libri Kindle via e-mail</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Invio dell'e-mail di prova…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Le funzioni di rete sono disattivate. Attivale nelle Impostazioni prima di testare l'e-mail.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">E-mail di prova inviata. Il messaggio è stato accettato dal server di posta; controlla la casella di posta del Kindle.</x:String>
@@ -1202,7 +1200,6 @@ Ultima versione: {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Impossibile aprire il libro</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Impossibile aprire la cartella dati: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Impossibile aprire la pagina dei dettagli online: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Impossibile aprire il link: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Impossibile aggiornare la raccolta</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Impossibile leggere il percorso del file o della cartella trascinati.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Impossibile leggere la libreria locale: {0}</x:String>

@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">이메일 제공업체를 통해 EPUB 또는 PDF를 Kindle 개인 문서 이메일 주소로 보냅니다. 제공업체를 선택하면 서버가 자동으로 구성됩니다. Kindle 수신 주소를 발신자 허용 목록에 추가하고 필요할 때 앱 비밀번호를 사용하세요.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">이메일 전송</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Kindle 개인 문서 이메일로 보내는 SMTP 전송을 설정합니다</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">설정 가이드: Jianshu Companion의 Kindle 이메일 전송 설정</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre 가이드: Kindle 책을 이메일로 보내기</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">테스트 이메일 전송 중…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">네트워크 기능이 비활성화되어 있습니다. 이메일을 테스트하기 전에 설정에서 활성화하세요.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">테스트 이메일을 보냈습니다. 메일 서버가 메시지를 수락했습니다. Kindle 받은편지함을 확인하세요.</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">책을 열 수 없습니다</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">데이터 디렉터리를 열 수 없습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">온라인 상세 페이지를 열 수 없습니다: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">링크를 열 수 없습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">컬렉션을 업데이트할 수 없습니다</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">끌어다 놓은 파일 또는 폴더 경로를 읽을 수 없습니다.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">로컬 라이브러리를 읽을 수 없습니다: {0}</x:String>

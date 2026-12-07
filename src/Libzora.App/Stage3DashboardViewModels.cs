@@ -41,6 +41,9 @@ public sealed record Stage3DashboardBarViewModel(
     string ValueLabel,
     double BarWidth)
 {
+    /// <summary>Hover/tooltip copy; may add the listening breakdown inline rows omit.</summary>
+    public string DetailLabel { get; init; } = "";
+    public string ToolTipLabel => string.IsNullOrEmpty(DetailLabel) ? ValueLabel : DetailLabel;
     public double ListeningBarWidth { get; init; }
     public double VisualBarWidth => Math.Max(0d, BarWidth - ListeningBarWidth);
     public bool HasListening => ListeningBarWidth > 0d;
@@ -58,7 +61,10 @@ public sealed record Stage3DashboardRecentViewModel(
     public long ListeningSeconds { get; init; }
     public string ProgressLabel => $"{ProgressPercent:0.#}%";
 
-    public string DurationLabel => ListeningSeconds > 0
+    public string DurationLabel => FormatTime(Seconds);
+
+    /// <summary>Shown only in the row's floating tooltip.</summary>
+    public string DetailLabel => ListeningSeconds > 0
         ? UiText.Get("{0}（含听书 {1}）", FormatTime(Seconds), FormatTime(ListeningSeconds))
         : FormatTime(Seconds);
 

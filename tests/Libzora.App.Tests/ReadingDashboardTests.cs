@@ -98,11 +98,14 @@ public sealed partial class SettingsTests
         var listeningText = scope.Get<TextBlock>("DashboardListeningHintText");
         Assert.True(listeningText.IsVisible);
         Assert.Contains(expectedToken, listeningText.Text, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(expectedToken, scope.Window.DashboardBookTimes[0].ValueLabel, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(expectedToken, scope.Window.DashboardBookTimes[0].ValueLabel, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedToken, scope.Window.DashboardBookTimes[0].DetailLabel, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedToken, scope.Window.DashboardBookTimes[0].ToolTipLabel, StringComparison.OrdinalIgnoreCase);
         Assert.True(scope.Window.DashboardBookTimes[0].HasListening);
         Assert.True(scope.Window.DashboardBookTimes[0].ListeningBarWidth > scope.Window.DashboardBookTimes[0].VisualBarWidth);
         Assert.Equal(600, scope.Window.DashboardRecentItems[0].ListeningSeconds);
-        Assert.Contains(expectedToken, scope.Window.DashboardRecentItems[0].DurationLabel, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(expectedToken, scope.Window.DashboardRecentItems[0].DurationLabel, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedToken, scope.Window.DashboardRecentItems[0].DetailLabel, StringComparison.OrdinalIgnoreCase);
         var todayColumn = Assert.Single(scope.Window.DashboardDays, day => !string.IsNullOrEmpty(day.TimeLabel));
         Assert.Contains(expectedToken, todayColumn.DetailLabel, StringComparison.OrdinalIgnoreCase);
     });

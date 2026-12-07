@@ -38,14 +38,6 @@ public partial class MainWindow
         LogTtsDebug("header.click.enter", $"active={IsReaderTtsActiveState(_readerTts.State)} floatingRequested={_readerTtsFloatingRequested} resumeAfterNav={_readerTtsResumeAfterNavigation}");
         try
         {
-            if ((_desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey))
-                || _readerTts.State == TtsPlaybackState.Error)
-            {
-                if (_desktopTtsEngine?.FishSelected == true && string.IsNullOrWhiteSpace(_fishAudioApiKey))
-                    SetReaderTtsNoticeFromSource(FishAudioTtsEngine.MissingKeyMessage);
-                OpenReaderTtsPopup(ReaderTtsButton, PlacementMode.Bottom);
-                return;
-            }
             if (IsReaderTtsActiveState(_readerTts.State)
                 || _readerTtsFloatingRequested
                 || _readerTtsResumeAfterNavigation)
@@ -69,10 +61,7 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
-            _readerTtsNotice = T(
-                "启动听书失败：{0}",
-                UiText.Localize(exception.Message));
-            UpdateReaderTtsUi();
+            await FailReaderTtsStartAsync("启动听书失败：{0}", exception);
         }
     }
 

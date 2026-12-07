@@ -5880,6 +5880,65 @@
                             Click="ReaderTtsFloatingStopButton_Click" />
                 </Canvas>
 
+                    <!-- Reader-local feedback stays visible even when the playback
+                         wheel and the reader toolbars are hidden after failure. -->
+                    <Border x:Name="ReaderTtsErrorCapsule"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="16,0,16,34"
+                            MaxWidth="640"
+                            Padding="20,9,12,9"
+                            CornerRadius="999"
+                            Background="{DynamicResource InkBrush}"
+                            BoxShadow="0 6 18 0 #26000000"
+                            RenderTransform="translateY(12px)"
+                            IsVisible="False"
+                            Opacity="0"
+                            ZIndex="90">
+                        <Border.Styles>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton">
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                            </Style>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton:pointerover">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                                <Setter Property="Opacity" Value="0.7" />
+                            </Style>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton:pressed">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Style>
+                        </Border.Styles>
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                            </Transitions>
+                        </Border.Transitions>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                            <TextBlock x:Name="ReaderTtsErrorText"
+                                       Foreground="{DynamicResource PaperBrush}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap" />
+                            <Button x:Name="ReaderTtsErrorCloseButton"
+                                    Grid.Column="1"
+                                    Width="24" Height="24"
+                                    Padding="0"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="{DynamicResource PaperBrush}"
+                                    FontSize="14"
+                                    Content="×"
+                                    AutomationProperties.Name="{DynamicResource Ui.Feedback.Close}"
+                                    Click="ReaderTtsErrorCloseButton_Click" />
+                        </Grid>
+                    </Border>
+
                 </Grid>
 
                 <Border x:Name="ReaderFooterBar"

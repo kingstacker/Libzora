@@ -17,6 +17,8 @@ for development builds; move its entries into the stable version and clear it on
 ### Fixed
 
 - Fixed Kindle connections failing on some Macs because the MTP component could not load.
+- Fixed existing libraries appearing empty after upgrades by preserving their data directories and regional selection, including older libraries.
+- Fixed welcome onboarding appearing again after desktop or mobile upgrades or account-region changes.
 
 ## 1.1.8 (2026-12-06)
 

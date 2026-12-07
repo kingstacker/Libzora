@@ -19,7 +19,7 @@ public static class AccountRegionPaths
     public static AccountRegion ReadActiveRegion(AppPaths installation)
     {
         var path = Path.Combine(installation.Data, "account-session.json");
-        if (!File.Exists(path)) return AccountRegion.International;
+        if (!File.Exists(path)) return ReadUnselectedRegion(installation);
         try
         {
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -30,6 +30,16 @@ public static class AccountRegionPaths
                 return (AccountRegion)region;
         }
         catch (JsonException) { }
-        return AccountRegion.International;
+        return ReadUnselectedRegion(installation);
+    }
+
+    private static AccountRegion ReadUnselectedRegion(AppPaths installation)
+    {
+        // Before the International default, an installation without account
+        // settings used the root (China) library. Preserve that initial local
+        // selection instead of silently opening a new empty regional library.
+        // Explicit selections above always win; no records or keys move.
+        return InstallationDataCompatibility.HasPersistedData(installation.Root)
+            ? AccountRegion.China : AccountRegion.International;
     }
 }

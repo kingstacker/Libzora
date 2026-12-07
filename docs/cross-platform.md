@@ -171,17 +171,26 @@ release (or a manually supplied base version). Its `platform` input defaults to
 `develop` or a `dev/` branch publishes a GitHub pre-release tagged with the
 development version. Selecting `windows`, `linux` or `macos` builds only that
 platform and keeps its artifacts for seven days without publishing an incomplete
-Release. Development notes include the `未发布` / `Unreleased` sections and
-any versioned changelog sections after the latest published stable release, from
-`CHANGELOG.md` and `CHANGELOG.en.md` at the built commit. The stable release tag
-is resolved once before building and reused when publishing. Keep both languages
-in sync; when preparing a stable release, move unreleased entries to its versioned
-sections and clear them. Those versioned entries remain in development notes until
-the stable version is actually published. If there are no entries in either language,
-a localized no-notes message is published; missing, mismatched or one-sided sections
-stop publication. The stable `Release` workflow still builds and verifies every platform
-before publishing. It pins all builds and release notes to one immutable source
-commit, and creates the stable tag only after all builds, smoke tests and artifact
+Release. Development builds and pre-releases do not read, validate, maintain or
+generate changelog entries, and missing or mismatched changelog sections do not
+block them. Their update manifests leave `body` and `body_en` empty; their GitHub
+pre-release pages retain only build identification and download/checksum
+instructions. This fixed distribution description is not a generated change list,
+and GitHub's automatic release-note generation is not enabled. Explicitly choosing
+a pre-release tag in `Release` or `Windows Release` follows the same no-changelog
+policy; their stable-tag paths still read the prepared bilingual version sections.
+
+Only a dedicated stable-release preparation branch updates `CHANGELOG.md` and
+`CHANGELOG.en.md`: review the actual changes merged since the previous stable
+release and summarize them once in matching version sections, preserving release
+history and incorporating any existing unreleased entries without losing them.
+Ordinary feature and bug-fix branches must not edit either changelog or append
+`未发布` / `Unreleased` entries. Merge the preparation PR into `dev` before the
+maintainer merges `dev` into `master`. The stable `Release` GitHub Actions workflow
+reads the prepared version sections for its release notes and update manifest,
+and still builds and verifies every platform before publishing. It pins all builds
+and release notes to one immutable source commit, and creates the stable tag only
+after all builds, smoke tests and artifact
 preparation succeed. A failed build can retry the same unconsumed version with a
 fix; explicitly rebuilding an existing tag uses its original commit and never
 moves the tag.

@@ -33,7 +33,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
-      stable_tag: ${{ steps.version.outputs.stable_tag }}
     steps:
       - uses: actions/checkout@v7
       - name: Resolve version
@@ -50,7 +49,6 @@ jobs:
             if (stable.draft || stable.prerelease || !match) {
               throw new Error(`Invalid stable release: ${stable.tag_name}`);
             }
-            core.setOutput('stable_tag', stable.tag_name);
             let base = process.env.BASE_VERSION?.trim();
             if (!base) {
               base = `${match[1]}.${match[2]}.${BigInt(match[3]) + 1n}-dev`;
@@ -72,11 +70,6 @@ jobs:
             const version = `${base}.${next}`;
             core.setOutput('version', version);
             core.info(`Development version: ${version}`);
-      - name: Validate development release notes
-        if: ${{ inputs.platform == 'all' && (github.ref_name == 'dev' || github.ref_name == 'develop' || startsWith(github.ref_name, 'dev/')) }}
-        env:
-          LATEST_STABLE_TAG: ${{ steps.version.outputs.stable_tag }}
-        run: python3 scripts/generate-development-notes.py --stable-tag "$LATEST_STABLE_TAG" --output-dir "$RUNNER_TEMP"
 
   windows:
     name: Build Windows installer package
@@ -297,11 +290,10 @@ jobs:
     env:
       DEV_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_TAG: v${{ needs.prepare.outputs.version }}
-      LATEST_STABLE_TAG: ${{ needs.prepare.outputs.stable_tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # Checkout first: checkout cleans the workspace, including downloaded artifacts.
-      - name: Check out sources for changelog
+      - name: Check out release workspace
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
@@ -317,12 +309,6 @@ jobs:
           set -euo pipefail
           cd artifacts
           sha256sum * > SHA256SUMS.txt
-
-      - name: Create development release notes
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/generate-development-notes.py --stable-tag "$LATEST_STABLE_TAG" --output-dir "$RUNNER_TEMP"
 
       - name: Create update manifest
         shell: bash
@@ -351,8 +337,8 @@ jobs:
           jq -n \
             --arg tag_name "$RELEASE_TAG" \
             --arg html_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
-            --rawfile body "$RUNNER_TEMP/libzora-development-release-notes.zh.md" \
-            --rawfile body_en "$RUNNER_TEMP/libzora-development-release-notes.en.md" \
+            --arg body "" \
+            --arg body_en "" \
             --argjson assets "$assets_json" \
             '{
               tag_name: $tag_name,
@@ -372,5 +358,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Libzora $RELEASE_TAG (Development)" \
-            --notes-file "$RUNNER_TEMP/libzora-development-release-notes.md" \
+            --notes "开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt." \
             --prerelease

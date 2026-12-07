@@ -32,7 +32,8 @@ public sealed partial class TtsService
             segment.Text,
             document.Language,
             settings.VoiceCulture,
-            settings.Voice);
+            settings.Voice,
+            document.Text);
 
     private static TtsBoundaryKind ResolveSegmentBoundary(
         ReaderTtsDocument document,

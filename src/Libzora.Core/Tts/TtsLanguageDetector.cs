@@ -176,9 +176,14 @@ public static class TtsLanguageDetector
         string? segmentText,
         string? epubLanguage,
         string? voiceCulture,
-        string? voiceId)
+        string? voiceId,
+        string? documentText = null)
     {
-        var baseline = ResolveDocumentLanguage(epubLanguage, voiceCulture, voiceId, segmentText);
+        // A number-only or Han-only heading cannot distinguish Chinese from
+        // Japanese. Reuse the document sample when metadata/voice is unknown,
+        // rather than redetecting the book's language from this tiny segment.
+        var baseline = ResolveDocumentLanguage(epubLanguage, voiceCulture, voiceId,
+            string.IsNullOrWhiteSpace(documentText) ? segmentText : documentText);
         if (string.IsNullOrWhiteSpace(segmentText)) return baseline;
 
         var counts = CountScripts(segmentText);

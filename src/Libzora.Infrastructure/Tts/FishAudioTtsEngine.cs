@@ -144,6 +144,14 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
                 {
                     json.WriteStartObject();
                     json.WriteString("text", text);
+                    // The timestamp endpoint's documented BCP-47 language field
+                    // guides number/date normalization, not the model's accent:
+                    // https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech-stream-with-timestamps
+                    // Without it a short "1988 年" is detected in isolation.
+                    // Keep the source text intact for reader/highlight offsets.
+                    json.WriteBoolean("normalize", true);
+                    if (normalized.Language.Length > 0)
+                        json.WriteString("language", normalized.Language);
                     json.WriteString("reference_id", normalized.Voice);
                     json.WriteString("format", "mp3");
                     json.WriteString("model", "s3-pro-free");

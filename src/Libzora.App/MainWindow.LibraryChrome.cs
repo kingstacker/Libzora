@@ -57,8 +57,12 @@ public partial class MainWindow
     {
         try
         {
+            // Windows needs native ICO frames for the title bar and taskbar.
+            // PNG takes Avalonia's bitmap-to-HICON fallback instead of its
+            // DPI-aware ICO loader. Use the same artwork embedded in the EXE.
+            var asset = OperatingSystem.IsWindows() ? "Libzora.ico" : "libzora.png";
             using var iconStream = AssetLoader.Open(
-                new Uri("avares://Libzora.App/Assets/Icons/libzora.png"));
+                new Uri($"avares://Libzora.App/Assets/Icons/{asset}"));
             Icon = new WindowIcon(iconStream);
         }
         catch

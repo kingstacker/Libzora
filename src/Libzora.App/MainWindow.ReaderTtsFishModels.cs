@@ -46,7 +46,6 @@ public partial class MainWindow
             var selected = items.First(item => Equals(item.Tag, _fishAudioModel));
             if (!ReferenceEquals(SettingsFishAudioModelBox.SelectedItem, selected))
                 SettingsFishAudioModelBox.SelectedItem = selected;
-            SettingsFishAudioModelHint.Text = T(FishAudioModelCatalog.Find(_fishAudioModel).Description);
         }
         finally { _updatingFishModel = false; }
     }

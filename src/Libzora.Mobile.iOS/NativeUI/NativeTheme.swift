@@ -549,19 +549,17 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     var interactive = false
     var tint: Color? = nil
     var legacyTint: Color? = nil
+    var usesReaderGlass = false
 
-    /// Frosted reader glass finish. On iOS 26+, `Glass.regular` gives compact
-    /// single-row capsules/pills lighter system blur than the taller bottom
-    /// progress/tag toolbar, so compact surfaces use a 58% neutral surface tint
-    /// while the tall toolbar uses 42% to align their perceived frostiness.
-    /// Older iOS (`< 26` / legacy material) blurs uniformly regardless of view
-    /// height and uses a single shared 35% neutral surface tint.
-    static func readerToolbar(shape: S, compact: Bool = true) -> Self {
+    /// A shared ultra-thin material keeps the reader's capsule and taller
+    /// panel equally translucent; clear glass preserves the system outline.
+    static func readerToolbar(shape: S) -> Self {
         Self(
             shape: shape,
             interactive: false,
-            tint: NativeTheme.surface.opacity(compact ? 0.58 : 0.42),
-            legacyTint: NativeTheme.surface.opacity(0.35)
+            tint: NativeTheme.surface.opacity(0.12),
+            legacyTint: NativeTheme.surface.opacity(0.35),
+            usesReaderGlass: true
         )
     }
 
@@ -574,10 +572,21 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
         let forceLegacyMaterial = false
         #endif
         if #available(iOS 26.0, *), !forceLegacyMaterial {
-            let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-            content
-                .clipShape(shape)
-                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
+            if usesReaderGlass {
+                content
+                    .clipShape(shape)
+                    .background {
+                        shape.fill(.ultraThinMaterial)
+                            .opacity(0.5)
+                            .overlay { shape.fill(tint ?? .clear) }
+                    }
+                    .glassEffect(.clear, in: shape)
+            } else {
+                let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+                content
+                    .clipShape(shape)
+                    .glassEffect(interactive ? glass.interactive() : glass, in: shape)
+            }
         } else {
             content
                 .clipShape(shape)

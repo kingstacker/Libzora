@@ -14,7 +14,7 @@ public sealed class TtsAudioCacheSystemTests
         var baseline = new TtsOptions
         {
             Provider = "fish-audio",
-            Model = "s1",
+            Model = "s3-pro-free",
             Voice = "voice-a",
             Language = "zh-CN",
             AudioFormat = "mp3",
@@ -31,7 +31,12 @@ public sealed class TtsAudioCacheSystemTests
         // Changing text, provider, model, voice, language, server voice params, or format MUST change key
         Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world!", baseline));
         Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Provider = "edge-tts" }));
-        Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Model = "s2" }));
+        Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Model = "s3-pro" }));
+        // Removed or unknown historical values normalize to the explicit
+        // original model, so they intentionally share its cache entry.
+        Assert.Equal(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Model = "s1" }));
+        Assert.Equal(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Model = "s2-pro" }));
+        Assert.Equal(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Model = "not-a-model" }));
         Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Voice = "voice-b" }));
         Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { Language = "en-US" }));
         Assert.NotEqual(baselineKey, cache.GetCacheKey("Hello world.", baseline with { PitchHz = 10 }));

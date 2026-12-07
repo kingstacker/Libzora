@@ -10,9 +10,9 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
 {
     private string SettingsPath => Path.Combine(paths.Data, "fish-audio-settings.json");
 
-    public async Task<(bool Selected, string Voice, string ApiKey, IReadOnlyList<TtsVoiceInfo> CustomVoices)> LoadAsync(CancellationToken cancellationToken = default)
+    public async Task<(bool Selected, string Voice, string ApiKey, IReadOnlyList<TtsVoiceInfo> CustomVoices, string Model)> LoadAsync(CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(SettingsPath)) return (false, string.Empty, string.Empty, []);
+        if (!File.Exists(SettingsPath)) return (false, string.Empty, string.Empty, [], FishAudioModelCatalog.DefaultModel);
         Persisted? value;
         try
         {
@@ -24,12 +24,12 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
             or JsonException
             or System.ComponentModel.Win32Exception)
         {
-            return (false, string.Empty, string.Empty, []);
+            return (false, string.Empty, string.Empty, [], FishAudioModelCatalog.DefaultModel);
         }
-        if (value is null) return (false, string.Empty, string.Empty, []);
+        if (value is null) return (false, string.Empty, string.Empty, [], FishAudioModelCatalog.DefaultModel);
 
         var key = await UnprotectApiKeyAsync(value.ProtectedApiKey, cancellationToken).ConfigureAwait(false);
-        return (value.Selected, value.Voice ?? string.Empty, key, value.CustomVoices ?? []);
+        return (value.Selected, value.Voice ?? string.Empty, key, value.CustomVoices ?? [], FishAudioModelCatalog.Normalize(value.Model));
     }
 
     private async Task<string> UnprotectApiKeyAsync(string? protectedApiKey, CancellationToken cancellationToken)
@@ -49,6 +49,10 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
     }
 
     public async Task SaveAsync(bool selected, string voice, string apiKey, IReadOnlyList<TtsVoiceInfo>? customVoices = null, CancellationToken cancellationToken = default)
+        => await SaveAsync(selected, voice, apiKey, FishAudioModelCatalog.DefaultModel, customVoices, cancellationToken).ConfigureAwait(false);
+
+    public async Task SaveAsync(bool selected, string voice, string apiKey, string model,
+        IReadOnlyList<TtsVoiceInfo>? customVoices = null, CancellationToken cancellationToken = default)
     {
         var protectedKey = string.IsNullOrWhiteSpace(apiKey) ? string.Empty :
             await Task.Run(() => Convert.ToBase64String(protector.Protect(Encoding.UTF8.GetBytes(apiKey.Trim()))), cancellationToken).ConfigureAwait(false);
@@ -57,6 +61,7 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
         var value = new Persisted
         {
             Selected = selected,
+            Model = FishAudioModelCatalog.Normalize(model),
             Voice = voice,
             CustomVoices = customVoices?.ToList() ?? [],
             ProtectedApiKey = protectedKey
@@ -75,6 +80,7 @@ public sealed class FishAudioSettingsStore(AppPaths paths, ISecretProtector prot
     private sealed class Persisted
     {
         public bool Selected { get; set; }
+        public string? Model { get; set; }
         public string? Voice { get; set; }
         public List<TtsVoiceInfo>? CustomVoices { get; set; }
         public string? ProtectedApiKey { get; set; }

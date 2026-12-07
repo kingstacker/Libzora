@@ -141,6 +141,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(KindleEmailSettings))]
 [JsonSerializable(typeof(TtsSettings))]
 [JsonSerializable(typeof(TtsVoiceInfo[]))]
+[JsonSerializable(typeof(FishAudioModelInfo[]))]
 [JsonSerializable(typeof(DictionaryDefinition[]))]
 [JsonSerializable(typeof(DictionaryEntry[]))]
 [JsonSerializable(typeof(DictionaryHtmlPalette))]

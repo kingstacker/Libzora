@@ -3837,4 +3837,14 @@
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Fish Audio 设置读取失败，请重新打开应用后重试。</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 组件无法加载，无法连接 Kindle。请重新安装应用。</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。</x:String>
+    <x:String x:Key="Ui.Tts.Engine">朗读引擎</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio 模型</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">免费开发者模型，受服务商公平使用限制。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">新一代语音模型，按 Fish Audio 账号计费。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">表现力语音模型，适合对话与角色朗读。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS21">上一代专业语音模型。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS2">较早的专业语音模型。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS1">已弃用；2026-12-31 退休后，Fish Audio 会将 S1 请求转到 S3 Pro。</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。</x:String>
 </ResourceDictionary>

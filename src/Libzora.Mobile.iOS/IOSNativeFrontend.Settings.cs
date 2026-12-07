@@ -255,6 +255,8 @@ internal sealed partial class IOSNativeFrontend
                         ("provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider),
                         ("fishVoices", FishAudioTtsEngine.PresetVoices.ToArray()),
                         ("fishVoice", IOSFishAudioSettings.FishVoice),
+                        ("fishModel", IOSFishAudioSettings.Model),
+                        ("fishModels", FishAudioModelCatalog.Models.ToArray()),
                         ("customVoices", IOSFishAudioSettings.CustomVoices),
                         ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
                         ("hasApiKey", !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
@@ -264,16 +266,34 @@ internal sealed partial class IOSNativeFrontend
                 var selectFish = Text(args, "provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
                     == FishAudioTtsEngine.ProviderId;
                 var apiKey = Text(args, "apiKey", "");
-                var recreateEngine = selectFish != IOSFishAudioSettings.Selected || !string.IsNullOrWhiteSpace(apiKey);
+                var fishModel = FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model));
+                var recreateEngine = selectFish != IOSFishAudioSettings.Selected || !string.IsNullOrWhiteSpace(apiKey)
+                    || fishModel != IOSFishAudioSettings.Model;
+                if (recreateEngine && _reader is { } readerBeforeSave)
+                    await readerBeforeSave.NativeStopSpeechAsync();
                 var previousSystemVoice = IOSFishAudioSettings.Selected ? null : speech.Voice;
                 IOSFishAudioSettings.SaveKey(apiKey);
+                speech.Model = selectFish ? fishModel : string.Empty;
                 speech.Voice = Text(args, "voice", speech.Voice);
                 speech.Speed = args.GetProperty("speed").GetDouble();
                 speech.AutoAdvance = Flag(args, "autoAdvance", speech.AutoAdvance);
                 await modules.Reader.TtsSettings.SaveAsync(speech, token);
+                IOSFishAudioSettings.SaveModel(fishModel);
                 IOSFishAudioSettings.SaveSelection(selectFish, speech.Voice, previousSystemVoice);
                 if (_reader is { } activeReader)
                     await activeReader.NativeReloadSpeechSettingsAsync(recreateEngine);
+                break;
+            case "settings.speech.model":
+                CancelSpeechPreview();
+                var selectedModel = FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model));
+                if (IOSFishAudioSettings.Selected && _reader is { } readerBeforeModel)
+                    await readerBeforeModel.NativeStopSpeechAsync();
+                var modelSettings = await modules.Reader.TtsSettings.LoadAsync(token);
+                if (IOSFishAudioSettings.Selected) modelSettings.Model = selectedModel;
+                await modules.Reader.TtsSettings.SaveAsync(modelSettings, token);
+                IOSFishAudioSettings.SaveModel(selectedModel);
+                if (IOSFishAudioSettings.Selected && _reader is { } readerAfterModel)
+                    await readerAfterModel.NativeReloadSpeechSettingsAsync(recreateEngine: true);
                 break;
             case "settings.speech.custom.add":
                 var customVoices = FishAudioCustomVoiceCatalog.AddOrUpdate(IOSFishAudioSettings.CustomVoices,
@@ -342,6 +362,8 @@ internal sealed partial class IOSNativeFrontend
             var options = TtsOptions.Normalize(new TtsOptions
             {
                 Provider = selectFish ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider,
+                Model = selectFish ? FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model)) : string.Empty,
+                Language = culture,
                 Voice = voice,
                 AudioFormat = selectFish ? "mp3" : "wav",
                 RatePercent = (int)Math.Round((speed - 1.0) * 100.0)

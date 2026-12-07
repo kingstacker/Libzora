@@ -43,6 +43,46 @@ public sealed class ReaderTtsSettingsTests(SettingsUiSession session)
         }, CancellationToken.None);
 
     [Fact]
+    public Task FishModelIsInApplicationSettingsAndSelectionPersistsIndependently()
+        => session.Session.Dispatch(async () =>
+        {
+            await using var scope = await ReaderTestWindow.Create();
+            var original = scope.Field<DesktopTtsEngine?>("_desktopTtsEngine");
+            using var engine = new DesktopTtsEngine(new LocalSystemTtsEngine(), new FishAudioTtsEngine(() => null));
+            scope.Set("_desktopTtsEngine", engine);
+            try
+            {
+                scope.Set("_readerTtsSettings", new TtsSettings { Voice = "system-voice", Model = "system-model" });
+                var store = scope.Field<FishAudioSettingsStore>("_fishAudioSettingsStore");
+                await store.SaveAsync(true, FishAudioTtsEngine.PresetVoices[0].Id, string.Empty);
+                await scope.Call<Task>("InitializeFishAudioAsync", CancellationToken.None);
+                var expander = scope.Get<Expander>("SettingsTtsExpander");
+                var modelBox = scope.Get<ComboBox>("SettingsFishAudioModelBox");
+                Assert.Contains(expander, modelBox.GetLogicalAncestors());
+                Assert.True(scope.Get<Control>("SettingsFishAudioModelPanel").IsVisible);
+                var models = modelBox.ItemsSource!.Cast<ComboBoxItem>().ToArray();
+                Assert.Equal(FishAudioModelCatalog.Models.Select(model => model.Id), models.Select(item => item.Tag));
+                Assert.Equal("s3-pro-free", ((ComboBoxItem)modelBox.SelectedItem!).Tag);
+                modelBox.SelectedItem = models.Single(item => Equals(item.Tag, "s3-pro"));
+                await Task.Delay(700);
+                await ReaderTests.Render();
+                Assert.Equal("s3-pro", (await store.LoadAsync()).Model);
+                Assert.Equal(FishAudioTtsEngine.PresetVoices[0].Id, (await store.LoadAsync()).Voice);
+                Assert.Equal("s3-pro", scope.Field<TtsSettings>("_readerTtsSettings").Model);
+                var persistedPlatform = await new TtsSettingsStore(scope.Paths).LoadAsync();
+                Assert.Equal("system-model", persistedPlatform.Model);
+                Assert.Equal("system-voice", persistedPlatform.Voice);
+                scope.Get<ComboBox>("SettingsTtsEngineBox").SelectedIndex = 0;
+                await Task.Delay(700);
+                await ReaderTests.Render();
+                Assert.False(scope.Get<Control>("SettingsFishAudioModelPanel").IsVisible);
+                Assert.Equal("s3-pro", (await store.LoadAsync()).Model);
+            }
+            finally { scope.Set("_desktopTtsEngine", original); }
+            return true;
+        }, CancellationToken.None);
+
+    [Fact]
     public Task SpeedAndVolumeUpdateTheServiceAndPersistWithoutAnApplyButton()
         => session.Session.Dispatch(async () =>
         {

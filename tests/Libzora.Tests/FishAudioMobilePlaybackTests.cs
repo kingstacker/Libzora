@@ -87,6 +87,29 @@ public sealed class FishAudioMobilePlaybackTests
         finally { TestHelpers.TryDelete(root); }
     }
 
+    [Fact]
+    public async Task ChangingModelCancelsOldLookAheadAndClearsPreparedAudio()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var engine = new CloudEngine { BlockLookAhead = true };
+            var player = new HybridPlayer { HoldPlayback = true };
+            using var service = new TtsService(engine, new TtsCacheManager(root), player, () => Document("第一句。第二句。"));
+            var settings = new TtsSettings { Model = "s3-pro-free", AutoAdvance = false, PrefetchCount = 2 };
+            await service.StartAsync(settings);
+            await player.Playing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await engine.LookAheadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            service.UpdateSettings(new TtsSettings { Model = "s3-pro", AutoAdvance = false, PrefetchCount = 2 });
+            await engine.LookAheadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(player.ClearPreparedCalls > 0);
+            Assert.Equal("s3-pro", service.Settings.Model);
+            await service.StopAsync();
+            Assert.Equal(0, player.LiveCalls);
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
     private static ReaderTtsDocument Document(string text) => new("book:0", text, 0,
         (_, _) => Task.CompletedTask, () => { });
 
@@ -128,11 +151,14 @@ public sealed class FishAudioMobilePlaybackTests
         public void Dispose() { }
     }
 
-    private sealed class HybridPlayer : ITtsAudioPlayer, ITtsLiveSpeechPlayer
+    private sealed class HybridPlayer : ITtsAudioPlayer, ITtsLiveSpeechPlayer, ITtsAudioPreloader
     {
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<string> Paths { get; } = new();
         public int LiveCalls { get; private set; }
+        public int ClearPreparedCalls { get; private set; }
+        public void PrepareNextAudio(string audioPath) { }
+        public void ClearPreparedAudio() => ClearPreparedCalls++;
         public bool HoldPlayback { get; init; }
         public TaskCompletionSource Playing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsAvailable => true;

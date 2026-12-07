@@ -2927,5 +2927,15 @@
   "白桦": "Birke",
   "猴面包树": "Affenbrotbaum",
   "MTP 组件无法加载，无法连接 Kindle。请重新安装应用。": "Die MTP-Komponente konnte nicht geladen werden. Kindle kann daher keine Verbindung herstellen. Installieren Sie die App erneut.",
-  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu."
+  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Das MTP-Gerät konnte nicht geöffnet werden. Entsperren Sie Kindle, schließen Sie andere USB-Übertragungsprogramme und versuchen Sie es erneut. Verbinden Sie das USB-Kabel bei Bedarf neu.",
+  "朗读引擎": "Vorlese-Engine",
+  "Fish Audio 模型": "Fish Audio-Modell",
+  "模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。": "Verfügbarkeit und Kosten hängen von Ihrem Fish Audio-Konto ab. Bei Nichtverfügbarkeit erfolgt kein automatischer Modellwechsel.",
+  "免费开发者模型，受服务商公平使用限制。": "Kostenloses Entwicklermodell mit Fair-Use-Limits des Anbieters.",
+  "新一代语音模型，按 Fish Audio 账号计费。": "Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.",
+  "表现力语音模型，适合对话与角色朗读。": "Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.",
+  "上一代专业语音模型。": "Professionelles Sprachmodell der vorherigen Generation.",
+  "较早的专业语音模型。": "Älteres professionelles Sprachmodell.",
+  "已弃用；2026-12-31 退休后，Fish Audio 会将 S1 请求转到 S3 Pro。": "Veraltet. Nach der Einstellung am 2026-12-31 leitet Fish Audio S1-Anfragen an S3 Pro weiter.",
+  "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt."
 }

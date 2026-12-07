@@ -144,7 +144,7 @@ public sealed partial class TtsService : IDisposable
         var options = settings.ToOptions();
         var language = TtsLanguageDetector.NormalizeTag(
             string.IsNullOrWhiteSpace(resolvedLanguage) ? settings.VoiceCulture : resolvedLanguage);
-        return options with
+        return TtsOptions.Normalize(options with
         {
             Provider = _engine?.Id ?? options.Provider,
             Language = language,
@@ -154,7 +154,7 @@ public sealed partial class TtsService : IDisposable
                 FishAudioTtsEngine.ProviderId => "mp3",
                 _ => options.AudioFormat
             }
-        };
+        });
     }
 
     /// <summary>
@@ -547,6 +547,7 @@ public sealed partial class TtsService : IDisposable
                         previewToken)
                     .ConfigureAwait(false);
                 temporaryPath = generated.AudioPath;
+                previewToken.ThrowIfCancellationRequested();
                 if (!generated.IsSuccess
                     || string.IsNullOrWhiteSpace(generated.AudioPath))
                 {

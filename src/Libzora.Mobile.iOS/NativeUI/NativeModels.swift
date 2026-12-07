@@ -355,7 +355,9 @@ struct SpeechSnapshot: Decodable {
     let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String?
     let provider: String; let fishVoices: [SpeechVoice]; let fishVoice: String; let systemVoice: String
     let hasApiKey: Bool; let customVoices: [SpeechVoice]
+    let fishModel: String; let fishModels: [SpeechModel]
 }
+struct SpeechModel: Decodable, Identifiable { let id: String; let name: String; let description: String }
 struct SpeechCustomVoices: Decodable { let customVoices: [SpeechVoice] }
 struct DictionaryRecord: Decodable, Identifiable { let id: String; let name: String; let entryCount: Int; let enabled: Bool; let sourceFormat: String? }
 struct DictionaryEntry: Decodable { let term: String; let definition: String; let dictionaryName: String }

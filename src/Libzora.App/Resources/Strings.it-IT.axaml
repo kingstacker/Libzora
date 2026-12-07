@@ -3801,7 +3801,7 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Questo ID è già tra le voci predefinite.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voce salvata.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossibile salvare la voce: {0}</x:String>
-    <x:String x:Key="Ui.Tts.Settings">Impostazioni lettura ad alta voce</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Impostazioni di lettura vocale</x:String>
     <x:String x:Key="Ui.Tts.CloudNotice">Read-aloud text is sent to the Fish Audio cloud for synthesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossibile avviare la lettura dopo lo spostamento: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossibile leggere le impostazioni di lettura ad alta voce. Riapri l’app e riprova.</x:String>
@@ -3843,4 +3843,14 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Impossibile caricare il componente MTP, quindi Kindle non può connettersi. Reinstalla l’app.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Impossibile aprire il dispositivo MTP. Sblocca Kindle, chiudi le altre app di trasferimento USB e riprova; ricollega il cavo USB se necessario.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Motore di lettura vocale</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Modello Fish Audio</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">Disponibilità e costi dipendono dal tuo account Fish Audio. Nessun cambio automatico se il modello non è disponibile.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Modello gratuito per sviluppatori, soggetto ai limiti di uso equo del fornitore.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Modello vocale di nuova generazione, fatturato al tuo account Fish Audio.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Modello vocale espressivo per dialoghi e personaggi.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS21">Modello vocale professionale della generazione precedente.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS2">Modello vocale professionale meno recente.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS1">Deprecato. Dopo il ritiro il 2026-12-31, Fish Audio inoltrerà le richieste S1 a S3 Pro.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Il modello Fish Audio {0} non è disponibile o il tuo account non ha accesso. Controlla modello e chiave API; nessun cambio automatico di modello.</x:String>
 </ResourceDictionary>

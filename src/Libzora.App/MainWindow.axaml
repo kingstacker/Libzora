@@ -2978,6 +2978,22 @@
                                           Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="14">
                                         <StackPanel Spacing="6">
+                                            <TextBlock Text="{DynamicResource Ui.Tts.Engine}" FontSize="12" />
+                                            <local:LocalizedComboBox x:Name="SettingsTtsEngineBox" HorizontalAlignment="Stretch"
+                                                AutomationProperties.Name="{DynamicResource Ui.Tts.Engine}"
+                                                SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="SettingsFishAudioModelPanel" Spacing="6" IsVisible="False">
+                                            <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="12" />
+                                            <local:LocalizedComboBox x:Name="SettingsFishAudioModelBox" HorizontalAlignment="Stretch"
+                                                AutomationProperties.Name="{DynamicResource Ui.Tts.FishModel}"
+                                                SelectionChanged="SettingsFishAudioModelBox_SelectionChanged" />
+                                            <TextBlock x:Name="SettingsFishAudioModelHint" FontSize="11" TextWrapping="Wrap"
+                                                Foreground="{DynamicResource MutedInkBrush}" />
+                                            <TextBlock Text="{DynamicResource Ui.Tts.FishModelAvailability}" FontSize="11" TextWrapping="Wrap"
+                                                Foreground="{DynamicResource MutedInkBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="6">
                                             <TextBlock Text="Fish Audio API Key" FontSize="12" />
                                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                 <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"

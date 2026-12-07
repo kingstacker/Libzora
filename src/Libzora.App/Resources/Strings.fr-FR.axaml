@@ -3801,7 +3801,7 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Cet ID figure déjà dans les voix prédéfinies.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voix enregistrée.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossible d’enregistrer la voix : {0}</x:String>
-    <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Réglages de lecture vocale</x:String>
     <x:String x:Key="Ui.Tts.CloudNotice">Read-aloud text is sent to the Fish Audio cloud for synthesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossible de démarrer la lecture après le changement de position : {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.</x:String>
@@ -3843,4 +3843,14 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Le composant MTP n’a pas pu être chargé, ce qui empêche la connexion du Kindle. Réinstallez l’application.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Impossible d’ouvrir l’appareil MTP. Déverrouillez le Kindle, fermez les autres applications de transfert USB et réessayez ; rebranchez le câble USB si nécessaire.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Moteur de lecture vocale</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Modèle Fish Audio</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">La disponibilité et les tarifs dépendent de votre compte Fish Audio. Aucun changement automatique en cas d’indisponibilité.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Modèle développeur gratuit, soumis aux limites d’usage équitable du fournisseur.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Modèle vocal de nouvelle génération, facturé via votre compte Fish Audio.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Modèle vocal expressif pour les dialogues et les personnages.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS21">Modèle vocal professionnel de génération précédente.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS2">Ancien modèle vocal professionnel.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS1">Obsolète. Après son retrait le 2026-12-31, Fish Audio redirigera les requêtes S1 vers S3 Pro.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Le modèle Fish Audio {0} est indisponible ou votre compte n’y a pas accès. Vérifiez le modèle et la clé API ; aucun changement automatique ne sera effectué.</x:String>
 </ResourceDictionary>

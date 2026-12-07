@@ -3801,7 +3801,7 @@
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">이 음성 ID는 이미 기본 목록에 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">음성을 저장했습니다.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">음성을 저장하지 못했습니다: {0}</x:String>
-    <x:String x:Key="Ui.Tts.Settings">소리 내어 읽기 설정</x:String>
+    <x:String x:Key="Ui.Tts.Settings">읽어주기 설정</x:String>
     <x:String x:Key="Ui.Tts.CloudNotice">Read-aloud text is sent to the Fish Audio cloud for synthesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">위치를 이동한 후 읽기를 시작하지 못했습니다: {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">읽기 설정을 읽지 못했습니다. 앱을 다시 연 후 재시도하세요.</x:String>
@@ -3843,4 +3843,14 @@
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 구성 요소를 불러올 수 없어 Kindle에 연결할 수 없습니다. 앱을 다시 설치해 주세요.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">MTP 장치를 열 수 없습니다. Kindle의 잠금을 해제하고 다른 USB 전송 앱을 닫은 후 다시 시도해 주세요. 필요하면 USB 케이블을 다시 연결해 주세요.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">읽어주기 엔진</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio 모델</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">모델 이용 가능 여부와 요금은 Fish Audio 계정에 따라 달라집니다. 이용할 수 없어도 자동으로 변경하지 않습니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">공급자의 공정 사용 제한이 적용되는 무료 개발자 모델입니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Fish Audio 계정으로 요금이 청구되는 차세대 음성 모델입니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">대화와 등장인물 낭독에 적합한 표현력 높은 음성 모델입니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS21">이전 세대 전문 음성 모델입니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS2">더 오래된 전문 음성 모델입니다.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelS1">사용 중단 예정입니다. 2026-12-31 종료 후 Fish Audio는 S1 요청을 S3 Pro로 전환합니다.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 모델 {0}을 이용할 수 없거나 계정에 권한이 없습니다. 모델과 API Key를 확인하세요. 모델은 자동으로 변경되지 않습니다.</x:String>
 </ResourceDictionary>

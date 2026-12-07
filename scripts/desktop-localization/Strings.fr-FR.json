@@ -5,7 +5,7 @@
   "删除音色失败：{0}": "Impossible de supprimer la voix : {0}",
   "切换位置后启动听书失败：{0}": "Impossible de démarrer la lecture après le changement de position : {0}",
   "读取听书设置失败，请重新打开应用后重试。": "Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.",
-  "听书设置": "Paramètres de lecture audio",
+  "听书设置": "Réglages de lecture vocale",
   "自定义音色": "Voix personnalisées",
   "音色名称": "Nom de la voix",
   "音色 ID": "ID de la voix",
@@ -2927,5 +2927,15 @@
   "白桦": "Bouleau",
   "猴面包树": "Baobab",
   "MTP 组件无法加载，无法连接 Kindle。请重新安装应用。": "Le composant MTP n’a pas pu être chargé, ce qui empêche la connexion du Kindle. Réinstallez l’application.",
-  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Impossible d’ouvrir l’appareil MTP. Déverrouillez le Kindle, fermez les autres applications de transfert USB et réessayez ; rebranchez le câble USB si nécessaire."
+  "无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。": "Impossible d’ouvrir l’appareil MTP. Déverrouillez le Kindle, fermez les autres applications de transfert USB et réessayez ; rebranchez le câble USB si nécessaire.",
+  "朗读引擎": "Moteur de lecture vocale",
+  "Fish Audio 模型": "Modèle Fish Audio",
+  "模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。": "La disponibilité et les tarifs dépendent de votre compte Fish Audio. Aucun changement automatique en cas d’indisponibilité.",
+  "免费开发者模型，受服务商公平使用限制。": "Modèle développeur gratuit, soumis aux limites d’usage équitable du fournisseur.",
+  "新一代语音模型，按 Fish Audio 账号计费。": "Modèle vocal de nouvelle génération, facturé via votre compte Fish Audio.",
+  "表现力语音模型，适合对话与角色朗读。": "Modèle vocal expressif pour les dialogues et les personnages.",
+  "上一代专业语音模型。": "Modèle vocal professionnel de génération précédente.",
+  "较早的专业语音模型。": "Ancien modèle vocal professionnel.",
+  "已弃用；2026-12-31 退休后，Fish Audio 会将 S1 请求转到 S3 Pro。": "Obsolète. Après son retrait le 2026-12-31, Fish Audio redirigera les requêtes S1 vers S3 Pro.",
+  "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Le modèle Fish Audio {0} est indisponible ou votre compte n’y a pas accès. Vérifiez le modèle et la clé API ; aucun changement automatique ne sera effectué."
 }

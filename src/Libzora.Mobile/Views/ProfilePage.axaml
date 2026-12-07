@@ -50,6 +50,14 @@
         </Grid>
       </Button>
 
+      <Button Name="SpeechSettingsButton" Classes="row" Click="OnSpeechSettingsClick" AutomationProperties.Name="听书设置">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="听书设置" VerticalAlignment="Center" />
+          <c:LineIcon Grid.Column="1" Data="{StaticResource IconChevronRight}" Size="16" StrokeThickness="1.4"
+                      VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+        </Grid>
+      </Button>
+
       <TextBlock Classes="label" Text="外观" Margin="0,28,0,10" />
       <c:NativeSegmentGroup>
         <Border Classes="segments">

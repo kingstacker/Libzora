@@ -30,6 +30,7 @@ public partial class ProfilePage : UserControl
         InitializeComponent();
         VersionText.Text = ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly);
         PresentPreferences();
+        SpeechSettingsButton.IsVisible = shell.Services.FishAudioSettings is not null || shell.Services.CreateTtsEngine is not null;
         Loaded += OnLoaded;
     }
 
@@ -92,6 +93,19 @@ public partial class ProfilePage : UserControl
     private void OnAiClick(object? sender, RoutedEventArgs e) => _shell?.OpenAiSettings();
 
     private void OnKindleClick(object? sender, RoutedEventArgs e) => _shell?.OpenKindleSettings();
+
+    private async void OnSpeechSettingsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null || _modules is null) return;
+        try
+        {
+            var sheet = await SpeechSettingsSheet.CreateAsync(_shell.Services, _modules.Reader.TtsSettings, null,
+                () => { _shell.HideSheet(); _shell.ShowToast(UiText.Get("朗读设置已保存")); },
+                message => _shell.ShowToast(UiText.Localize(message)));
+            _shell.ShowSheet(UiText.Get("听书设置"), sheet);
+        }
+        catch (Exception exception) { _shell.ShowToast(UiText.Localize(exception.Message)); }
+    }
 
     private void SetBackupBusy(bool busy)
     {

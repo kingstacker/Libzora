@@ -448,12 +448,12 @@ public partial class ReaderPage
             if (_disposed) return;
             if (_shell.Services is not { CreateTtsEngine: { } createEngine, CreateTtsPlayer: { } createPlayer })
                 throw new InvalidOperationException(UiText.Get("这台设备不支持朗读"));
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(token);
+            var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
             var document = BuildSpeechDocument()
                 ?? throw new InvalidOperationException(UiText.Get("当前页面没有可朗读的文字。"));
-            _tts ??= CreateSpeech(createEngine(), createPlayer());
+            _tts ??= CreateSpeech(await MobileSpeechConfiguration.CreateEngineAsync(_shell.Services, token), createPlayer());
             settings.AudioFormat = "wav";
             if (_tts.EngineId != FishAudioTtsEngine.ProviderId && _tts.EngineId != LocalSystemTtsEngine.ProviderId)
                 settings.Voice = TtsSelectionVoicePolicy.SelectVoice(text, settings.Voice);

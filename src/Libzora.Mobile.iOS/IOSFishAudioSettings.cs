@@ -14,6 +14,10 @@ internal static class IOSFishAudioSettings
     public static bool Selected => NSUserDefaults.StandardUserDefaults.BoolForKey(Prefix + "selected");
     public static string FishVoice => NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "voice")
         ?? FishAudioTtsEngine.PresetVoices[0].Id;
+    public static string Model => FishAudioModelCatalog.Normalize(
+        NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "model"));
+    public static void SaveModel(string model) => NSUserDefaults.StandardUserDefaults.SetString(
+        FishAudioModelCatalog.Normalize(model), Prefix + "model");
     public static string SystemVoice => NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "systemVoice")
         ?? TtsOptions.DefaultVoice;
 

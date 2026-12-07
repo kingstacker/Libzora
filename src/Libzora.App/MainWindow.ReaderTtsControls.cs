@@ -161,8 +161,9 @@ public partial class MainWindow
         if (_desktopTtsEngine?.FishSelected == true)
         {
             _readerTtsSettings.AudioFormat = "mp3";
+            _readerTtsSettings.Model = _fishAudioModel;
         }
-        if (ReaderTtsModelBox?.SelectedItem is ComboBoxItem selectedModel
+        if (_desktopTtsEngine?.FishSelected != true && ReaderTtsModelBox?.SelectedItem is ComboBoxItem selectedModel
             && selectedModel.Tag is string modelId)
         {
             _readerTtsSettings.Model = modelId;
@@ -258,6 +259,7 @@ public partial class MainWindow
             if (_desktopTtsEngine?.FishSelected == true)
             {
                 settingsToPersist = settings.Clone();
+                settingsToPersist.Model = _platformTtsModel;
                 settingsToPersist.Voice = !string.IsNullOrWhiteSpace(_platformTtsVoice)
                     ? _platformTtsVoice
                     : TtsOptions.DefaultVoice;

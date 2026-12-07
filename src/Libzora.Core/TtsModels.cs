@@ -49,7 +49,9 @@ public sealed record TtsOptions
             Provider = string.IsNullOrWhiteSpace(options.Provider)
                 ? DefaultProvider
                 : options.Provider.Trim().ToLowerInvariant(),
-            Model = options.Model?.Trim() ?? string.Empty,
+            Model = string.Equals(options.Provider?.Trim(), "fish-audio", StringComparison.OrdinalIgnoreCase)
+                ? FishAudioModelCatalog.Normalize(options.Model)
+                : options.Model?.Trim() ?? string.Empty,
             Voice = string.IsNullOrWhiteSpace(options.Voice)
                 ? DefaultVoice
                 : options.Voice.Trim(),

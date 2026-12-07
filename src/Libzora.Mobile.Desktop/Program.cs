@@ -25,12 +25,14 @@ internal static class Program
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
 
+        var protector = new PreviewSecretProtector(Path.Combine(root, "keys"));
         var services = new MobileServices(
             paths,
-            new PreviewSecretProtector(Path.Combine(root, "keys")),
+            protector,
             new BookMetadataService(),
             new UnavailableBookFormatConverter(),
-            new NoFileImportSource());
+            new NoFileImportSource(),
+            FishAudioSettings: new FishAudioSettingsStore(paths, protector));
 
         MobileApp.Services = services;
 

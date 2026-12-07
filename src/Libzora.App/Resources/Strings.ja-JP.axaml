@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">メールプロバイダー経由で、EPUB または PDF を Kindle のパーソナルドキュメント用メールアドレスに送信します。プロバイダーを選択するとサーバーが自動設定されます。Kindle の受信アドレスを送信者の許可リストに追加し、必要に応じてアプリパスワードを使用してください。</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">メール送信</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Kindleのパーソナルドキュメント用メールへのSMTP送信を設定</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">設定ガイド：Jianshu CompanionのKindleメール送信設定</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibreガイド：Kindleの本をメールで送信</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">テストメールを送信中…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">ネットワーク機能が無効です。メールをテストする前に設定で有効にしてください。</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">テストメールを送信しました。メールサーバーがメッセージを受け付けました。Kindleの受信トレイを確認してください。</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">本を開けません</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">データディレクトリを開けません: {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">オンライン詳細ページを開けません: {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">リンクを開けません: {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">コレクションを更新できません</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">ドロップされたファイルまたはフォルダーのパスを読み取れません。</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">ローカルライブラリを読み取れません: {0}</x:String>
@@ -3843,4 +3840,11 @@
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP コンポーネントを読み込めないため、Kindle に接続できません。アプリを再インストールしてください。</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">MTP デバイスを開けませんでした。Kindle のロックを解除し、他の USB 転送アプリを終了して再試行してください。必要に応じて USB ケーブルを接続し直してください。</x:String>
+    <x:String x:Key="Ui.Tts.Engine">読み上げエンジン</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio モデル</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">モデルの利用可否と料金は Fish Audio アカウントによって異なります。利用できない場合も自動で切り替えません。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">開発者向け無料モデル。提供元のフェアユース制限が適用されます。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">次世代音声モデル。Fish Audio アカウントに課金されます。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">会話や登場人物の読み上げに適した表現豊かな音声モデル。</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio モデル {0} が利用できないか、アカウントに権限がありません。モデルと API Key を確認してください。自動切り替えは行いません。</x:String>
 </ResourceDictionary>

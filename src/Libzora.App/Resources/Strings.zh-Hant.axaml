@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">通過電子郵件服務商將 EPUB 或 PDF 發送到你的 Kindle 個人文檔電子郵件。選擇電子郵件服務商後，伺服器設定會自動配置；請把 Kindle 收件地址加入發件電子郵件的信任列表，密碼建議使用應用專用密碼。</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">郵件發送</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">配置 SMTP 發送到 Kindle 個人文檔電子郵件</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">配置說明參考：書伴《Kindle 電子郵件推送設定》</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre 教程：通過電子郵件一鍵推送 Kindle 電子書</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">正在發送測試郵件…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">網路功能已關閉，請在設定中啓用後再測試發信。</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">測試發信成功，郵件已提交到電子郵件伺服器，請檢查 Kindle 收件電子郵件。</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">無法打開書籍</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">無法打開資料目錄：{0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">無法打開線上詳情頁：{0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">無法打開連結：{0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">無法更新收藏夾</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">無法讀取拖入的檔案或檔案夾路徑。</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">無法讀取本地書庫：{0}</x:String>
@@ -3843,4 +3840,11 @@
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 元件無法載入，無法連接 Kindle。請重新安裝應用程式。</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">無法開啟 MTP 裝置。請解鎖 Kindle，關閉其他 USB 傳輸應用程式後重試；必要時重新插拔 USB。</x:String>
+    <x:String x:Key="Ui.Tts.Engine">朗讀引擎</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio 模型</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">模型可用性與費用取決於 Fish Audio 帳號；無法使用時不會自動切換。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">免費開發者模型，受服務商公平使用限制。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">新一代語音模型，依 Fish Audio 帳號計費。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">表現力語音模型，適合對話與角色朗讀。</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 模型 {0} 無法使用或帳號權限不足，請檢查模型和 API Key；不會自動切換模型。</x:String>
 </ResourceDictionary>

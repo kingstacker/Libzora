@@ -225,12 +225,12 @@ public partial class ReaderPage
             await EnsureLayoutCompleteAsync(token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(token);
+            var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
             _speechSpeed = settings.Speed;
             // Engine construction binds platform speech services and can throw.
-            _tts ??= CreateSpeech(createEngine(), createPlayer());
+            _tts ??= CreateSpeech(await MobileSpeechConfiguration.CreateEngineAsync(_shell.Services, token), createPlayer());
             SetChromeVisible(false);
             _speechExpanded = true;
             SpeechBar.IsVisible = !_usesNativeFrontend;
@@ -410,12 +410,12 @@ public partial class ReaderPage
             if (_shell.Services is not { CreateTtsEngine: { } createEngine, CreateTtsPlayer: { } createPlayer })
                 return;
 
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(token);
+            var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, token);
             token.ThrowIfCancellationRequested();
             if (_disposed || revision != _speechNavigationRestartRevision) return;
 
             _speechSpeed = settings.Speed;
-            _tts ??= CreateSpeech(createEngine(), createPlayer());
+            _tts ??= CreateSpeech(await MobileSpeechConfiguration.CreateEngineAsync(_shell.Services, token), createPlayer());
             settings.AudioFormat = "wav";
             SpeechStatusText.Text = UiText.Get("正在准备朗读…");
             NotifyNativeState();
@@ -741,14 +741,12 @@ public partial class ReaderPage
         if (_shell.Services.CreateTtsEngine is not { } createEngine) return;
         try
         {
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
-            using var engine = createEngine();
-            var voices = await engine.GetVoicesAsync(_lifetime.Token);
-            if (_disposed) return;
-            _shell.ShowSheet(UiText.Get("朗读设置"), new SpeechSettingsSheet(
-                _modules.Reader.TtsSettings, settings, voices,
+            var sheet = await SpeechSettingsSheet.CreateAsync(_shell.Services, _modules.Reader.TtsSettings,
+                () => NativeReloadSpeechSettingsAsync(recreateEngine: true),
                 () => { _shell.HideSheet(); _shell.ShowToast(UiText.Get("朗读设置已保存")); },
-                message => _shell.ShowToast(UiText.Localize(message))), ThemeScope.RequestedThemeVariant);
+                message => _shell.ShowToast(UiText.Localize(message)), _lifetime.Token);
+            if (_disposed) return;
+            _shell.ShowSheet(UiText.Get("听书设置"), sheet, ThemeScope.RequestedThemeVariant);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -799,7 +797,7 @@ public partial class ReaderPage
         settings.Speed = clamped;
         await _modules.Reader.TtsSettings.SaveAsync(settings, _lifetime.Token);
         _speechSpeed = settings.Speed;
-        _tts?.UpdateSettings(settings);
+        _tts?.UpdateSettings(await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, _lifetime.Token));
         NotifyNativeState();
     }
 
@@ -844,7 +842,7 @@ public partial class ReaderPage
         }
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
         _speechSpeed = settings.Speed;
-        _tts?.UpdateSettings(settings);
+        _tts?.UpdateSettings(await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, _lifetime.Token));
         NotifyNativeState();
     }
 

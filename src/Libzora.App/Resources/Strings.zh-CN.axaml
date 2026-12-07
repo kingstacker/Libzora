@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">通过邮箱服务商将 EPUB 或 PDF 发送到你的 Kindle 个人文档邮箱。选择邮箱服务商后，服务器设置会自动配置；请把 Kindle 收件地址加入发件邮箱的信任列表，密码建议使用应用专用密码。</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">邮件发送</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">配置 SMTP 发送到 Kindle 个人文档邮箱</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">配置说明参考：书伴《Kindle 邮箱推送设置》</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Calibre 教程：通过邮箱一键推送 Kindle 电子书</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">正在发送测试邮件…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">网络功能已关闭，请在设置中启用后再测试发信。</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">测试发信成功，邮件已提交到邮箱服务器，请检查 Kindle 收件邮箱。</x:String>
@@ -1202,7 +1200,6 @@
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">无法打开书籍</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">无法打开数据目录：{0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">无法打开在线详情页：{0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">无法打开链接：{0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">无法更新收藏夹</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">无法读取拖入的文件或文件夹路径。</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">无法读取本地书库：{0}</x:String>
@@ -3837,4 +3834,11 @@
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Fish Audio 设置读取失败，请重新打开应用后重试。</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">MTP 组件无法加载，无法连接 Kindle。请重新安装应用。</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">无法打开 MTP 设备。请解锁 Kindle，关闭其他 USB 传输应用后重试；必要时重新插拔 USB。</x:String>
+    <x:String x:Key="Ui.Tts.Engine">朗读引擎</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Fish Audio 模型</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">免费开发者模型，受服务商公平使用限制。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">新一代语音模型，按 Fish Audio 账号计费。</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">表现力语音模型，适合对话与角色朗读。</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。</x:String>
 </ResourceDictionary>

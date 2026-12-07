@@ -742,8 +742,6 @@
     <x:String x:Key="Ui.Auto.8609EBA830E79233">Envoyez des fichiers EPUB ou PDF vers l'adresse e-mail de vos documents personnels Kindle via votre fournisseur de messagerie. Choisissez un fournisseur pour configurer automatiquement le serveur ; ajoutez l'adresse du destinataire Kindle à la liste d'autorisation de l'expéditeur et utilisez un mot de passe d'application si nécessaire.</x:String>
     <x:String x:Key="Ui.Auto.1579F7B476E86BFF">Envoi par e-mail</x:String>
     <x:String x:Key="Ui.Auto.D45E65951D169D87">Configurer l'envoi SMTP vers l'adresse e-mail de vos documents personnels Kindle</x:String>
-    <x:String x:Key="Ui.Auto.F5C62A45859955BB">Guide de configuration : paramètres d'envoi par e-mail Kindle de Jianshu Companion</x:String>
-    <x:String x:Key="KindleEmail.CalibreGuide">Guide Calibre : envoyer des livres Kindle par e-mail</x:String>
     <x:String x:Key="Ui.Auto.850BB520AA94EB1D">Envoi de l'e-mail de test…</x:String>
     <x:String x:Key="Ui.Auto.E51B4B1B47325A56">Les fonctions réseau sont désactivées. Activez-les dans les Réglages avant de tester l'e-mail.</x:String>
     <x:String x:Key="Ui.Auto.649AC0C45107601E">E-mail de test envoyé. Le message a été accepté par le serveur de messagerie ; consultez votre boîte de réception Kindle.</x:String>
@@ -1202,7 +1200,6 @@ Dernière version : {1}
     <x:String x:Key="Ui.Auto.486B0431E2E666CD">Impossible d'ouvrir le livre</x:String>
     <x:String x:Key="Ui.Auto.FAF27BBEC870E87F">Impossible d'ouvrir le répertoire de données : {0}</x:String>
     <x:String x:Key="Ui.Auto.C84AEA3628AFAD5B">Impossible d'ouvrir la page de détails en ligne : {0}</x:String>
-    <x:String x:Key="Ui.Auto.8A6AF1ADD9B01B67">Impossible d'ouvrir le lien : {0}</x:String>
     <x:String x:Key="Ui.Auto.BBFA2D214FAF750C">Impossible de mettre à jour la collection</x:String>
     <x:String x:Key="Ui.Auto.E3900CCFD116B8B3">Impossible de lire le chemin du fichier ou du dossier déposé.</x:String>
     <x:String x:Key="Ui.Auto.9D6F90F90CB9A311">Impossible de lire la bibliothèque locale : {0}</x:String>
@@ -3801,7 +3798,7 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.3888ADEFCDDF583C">Cet ID figure déjà dans les voix prédéfinies.</x:String>
     <x:String x:Key="Ui.Auto.72DD252B159B8A67">Voix enregistrée.</x:String>
     <x:String x:Key="Ui.Auto.C16CEC914B3A9D51">Impossible d’enregistrer la voix : {0}</x:String>
-    <x:String x:Key="Ui.Tts.Settings">Paramètres de lecture audio</x:String>
+    <x:String x:Key="Ui.Tts.Settings">Réglages de lecture vocale</x:String>
     <x:String x:Key="Ui.Tts.CloudNotice">Read-aloud text is sent to the Fish Audio cloud for synthesis.</x:String>
     <x:String x:Key="Ui.Auto.FD5FB91FE2CFA023">Impossible de démarrer la lecture après le changement de position : {0}</x:String>
     <x:String x:Key="Ui.Auto.7CC3BD450972B333">Impossible de lire les paramètres de lecture audio. Rouvrez l’application et réessayez.</x:String>
@@ -3843,4 +3840,11 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.5EFB31B19034F6B8">Could not read Fish Audio settings. Reopen the app and try again.</x:String>
     <x:String x:Key="Ui.Auto.7F43A5B4350C1A6B">Le composant MTP n’a pas pu être chargé, ce qui empêche la connexion du Kindle. Réinstallez l’application.</x:String>
     <x:String x:Key="Ui.Auto.72472938BA0AE8D3">Impossible d’ouvrir l’appareil MTP. Déverrouillez le Kindle, fermez les autres applications de transfert USB et réessayez ; rebranchez le câble USB si nécessaire.</x:String>
+    <x:String x:Key="Ui.Tts.Engine">Moteur de lecture vocale</x:String>
+    <x:String x:Key="Ui.Tts.FishModel">Modèle Fish Audio</x:String>
+    <x:String x:Key="Ui.Tts.FishModelAvailability">La disponibilité et les tarifs dépendent de votre compte Fish Audio. Aucun changement automatique en cas d’indisponibilité.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelFree">Modèle développeur gratuit, soumis aux limites d’usage équitable du fournisseur.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelPro">Modèle vocal de nouvelle génération, facturé via votre compte Fish Audio.</x:String>
+    <x:String x:Key="Ui.Tts.FishModelDrama">Modèle vocal expressif pour les dialogues et les personnages.</x:String>
+    <x:String x:Key="Ui.Auto.A569D2989A926F5E">Le modèle Fish Audio {0} est indisponible ou votre compte n’y a pas accès. Vérifiez le modèle et la clé API ; aucun changement automatique ne sera effectué.</x:String>
 </ResourceDictionary>

@@ -15,6 +15,7 @@ public sealed partial class TtsService : IDisposable
         var normalized = TtsSettings.Normalize(settings);
         var restartActiveSegment = false;
         var optionsChanged = false;
+        var modelChanged = false;
         lock (_gate)
         {
             if (_disposed) return;
@@ -22,6 +23,7 @@ public sealed partial class TtsService : IDisposable
             var nextOptions = BuildOptions(normalized);
             _settings = normalized;
             optionsChanged = !Equals(previousOptions, nextOptions);
+            modelChanged = previousOptions.Model != nextOptions.Model;
             if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
                 _queue?.CancelPrefetch();
             if (optionsChanged
@@ -49,6 +51,12 @@ public sealed partial class TtsService : IDisposable
             }
         }
 
+        if (optionsChanged && _engine?.Id == FishAudioTtsEngine.ProviderId)
+        {
+            ReleasePreloadedPin();
+            (_player as ITtsAudioPreloader)?.ClearPreparedAudio();
+            if (modelChanged) CancelPreview();
+        }
         if (restartActiveSegment)
         {
             CancelPendingNavigation();

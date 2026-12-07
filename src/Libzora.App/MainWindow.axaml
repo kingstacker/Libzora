@@ -2987,33 +2987,39 @@
                                             </Grid>
                                         </Border>
                                         <StackPanel x:Name="SettingsFishAudioSettingsPanel" Spacing="14" IsVisible="False">
-                                        <StackPanel x:Name="SettingsFishAudioModelPanel" Spacing="6" IsVisible="False">
-                                            <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="12" />
-                                            <local:LocalizedComboBox x:Name="SettingsFishAudioModelBox" HorizontalAlignment="Stretch"
-                                                AutomationProperties.Name="{DynamicResource Ui.Tts.FishModel}"
-                                                SelectionChanged="SettingsFishAudioModelBox_SelectionChanged" />
-                                        </StackPanel>
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="Fish Audio API Key" FontSize="12" />
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
-                                                         PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
-                                                         AutomationProperties.Name="Fish Audio API Key"
-                                                         TextChanged="ReaderFishAudioKeyBox_TextChanged" />
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                                    <Button x:Name="SettingsFishAudioClearKeyButton"
-                                                            Classes="quiet"
-                                                            Content="{DynamicResource Ui.Tts.ClearKey}"
-                                                            AutomationProperties.Name="{DynamicResource Ui.Tts.ClearKey}"
-                                                            IsVisible="False"
-                                                            Click="SettingsFishAudioClearKeyButton_Click" />
-                                                    <Button x:Name="SettingsFishAudioSaveButton"
-                                                            Classes="settingsActionSave"
-                                                            Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
-                                                            Click="SettingsFishAudioSaveButton_Click" />
-                                                </StackPanel>
+                                        <Border x:Name="SettingsFishAudioModelPanel" Classes="settingsRow" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="14"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <local:LocalizedComboBox x:Name="SettingsFishAudioModelBox" Grid.Column="1"
+                                                    Width="420" VerticalAlignment="Center" FontSize="14"
+                                                    AutomationProperties.Name="{DynamicResource Ui.Tts.FishModel}"
+                                                    SelectionChanged="SettingsFishAudioModelBox_SelectionChanged" />
                                             </Grid>
-                                        </StackPanel>
+                                        </Border>
+                                        <Border Classes="settingsRow">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="Fish Audio API Key" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <Grid Grid.Column="1" Width="420" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
+                                                             PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
+                                                             AutomationProperties.Name="Fish Audio API Key"
+                                                             TextChanged="ReaderFishAudioKeyBox_TextChanged" />
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                                        <Button x:Name="SettingsFishAudioClearKeyButton"
+                                                                Classes="quiet"
+                                                                Content="{DynamicResource Ui.Tts.ClearKey}"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Tts.ClearKey}"
+                                                                IsVisible="False"
+                                                                Click="SettingsFishAudioClearKeyButton_Click" />
+                                                        <Button x:Name="SettingsFishAudioSaveButton"
+                                                                Classes="settingsActionSave"
+                                                                Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
+                                                                Click="SettingsFishAudioSaveButton_Click" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
                                         <TextBlock Text="{DynamicResource Ui.Tts.CloudNotice}"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource MutedInkBrush}"
@@ -3126,30 +3132,38 @@
                                     <Border x:Name="ReaderAiSettingsPane" Padding="0" SizeChanged="ReaderAiSettingsPane_SizeChanged">
                                         <StackPanel Spacing="14">
                                             <TextBlock Text="{DynamicResource Ui.Auto.753CC20E7DA80BB0}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="12" TextWrapping="Wrap" />
-                                                <local:LocalizedComboBox x:Name="MainReaderAiProviderBox" SelectedIndex="0" SelectionChanged="MainReaderAiProviderBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14">
-                                                    <ComboBoxItem Content="DeepSeek" Tag="deepseek" />
-                                                    <ComboBoxItem Content="OpenAI" Tag="openai" />
-                                                    <ComboBoxItem Content="{DynamicResource Ui.Auto.988FB59B290B037D}" Tag="custom" />
-                                                </local:LocalizedComboBox>
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="Base URL" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="MainReaderAiBaseUrlBox" PlaceholderText="https://api.deepseek.com" AutomationProperties.Name="Base URL" FontSize="14" TextChanged="MainReaderAiBaseUrlBox_TextChanged" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="12" TextWrapping="Wrap" />
-                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                    <TextBox x:Name="MainReaderAiModelBox" PlaceholderText="{DynamicResource Ui.Auto.CB2F1709F983D2F4}" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
-                                                    <ComboBox x:Name="MainReaderAiModelSelectorBox" Grid.Column="0" Classes="aiModelSelector" IsVisible="False" PlaceholderText="{DynamicResource Ui.Auto.1AFED6A81A2512D2}" SelectionChanged="MainReaderAiModelSelectorBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
-                                                    <Button x:Name="MainReaderAiFetchModelsButton" Grid.Column="1" Classes="quiet libraryToolbar" ContentTemplate="{StaticResource LibraryRefreshActionContent}" Content="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" ToolTip.Tip="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" AutomationProperties.Name="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" Click="MainReaderAiFetchModelsButton_Click" />
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <local:LocalizedComboBox x:Name="MainReaderAiProviderBox" Grid.Column="1" Width="420" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="MainReaderAiProviderBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14">
+                                                        <ComboBoxItem Content="DeepSeek" Tag="deepseek" />
+                                                        <ComboBoxItem Content="OpenAI" Tag="openai" />
+                                                        <ComboBoxItem Content="{DynamicResource Ui.Auto.988FB59B290B037D}" Tag="custom" />
+                                                    </local:LocalizedComboBox>
                                                 </Grid>
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="API Key" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="MainReaderAiApiKeyBox" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}" AutomationProperties.Name="API Key" FontSize="14" />
-                                            </StackPanel>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="Base URL" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="MainReaderAiBaseUrlBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="https://api.deepseek.com" AutomationProperties.Name="Base URL" FontSize="14" TextChanged="MainReaderAiBaseUrlBox_TextChanged" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <Grid Grid.Column="1" Width="420" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                        <TextBox x:Name="MainReaderAiModelBox" PlaceholderText="{DynamicResource Ui.Auto.CB2F1709F983D2F4}" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
+                                                        <ComboBox x:Name="MainReaderAiModelSelectorBox" Grid.Column="0" Classes="aiModelSelector" IsVisible="False" PlaceholderText="{DynamicResource Ui.Auto.1AFED6A81A2512D2}" SelectionChanged="MainReaderAiModelSelectorBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
+                                                        <Button x:Name="MainReaderAiFetchModelsButton" Grid.Column="1" Classes="quiet libraryToolbar" ContentTemplate="{StaticResource LibraryRefreshActionContent}" Content="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" ToolTip.Tip="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" AutomationProperties.Name="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" Click="MainReaderAiFetchModelsButton_Click" />
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="API Key" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="MainReaderAiApiKeyBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}" AutomationProperties.Name="API Key" FontSize="14" />
+                                                </Grid>
+                                            </Border>
                                             <TextBlock Text="{DynamicResource Ui.Auto.52DEA0A73AA860E1}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                             <Border Margin="0,4,0,0" Padding="12" Background="{DynamicResource SoftHoverBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
                                                 <StackPanel Spacing="8">
@@ -3231,22 +3245,30 @@
                                                 </local:LocalizedComboBox>
                                             </Grid>
                                             <TextBlock Text="{DynamicResource KindleEmail.ProviderHint}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailRecipientBox" PlaceholderText="{DynamicResource Ui.Auto.88D320044CFC5366}" AutomationProperties.Name="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailSenderBox" PlaceholderText="{DynamicResource Ui.Auto.B24BB0C6CC545A3A}" AutomationProperties.Name="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailUsernameBox" AutomationProperties.Name="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailPasswordBox" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.8CB9B8C5CF47397A}" AutomationProperties.Name="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" />
-                                            </StackPanel>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailRecipientBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="{DynamicResource Ui.Auto.88D320044CFC5366}" AutomationProperties.Name="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailSenderBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="{DynamicResource Ui.Auto.B24BB0C6CC545A3A}" AutomationProperties.Name="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailUsernameBox" Grid.Column="1" Width="420" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailPasswordBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.8CB9B8C5CF47397A}" AutomationProperties.Name="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
                                             <StackPanel x:Name="KindleEmailSmtpAdvancedPanel" Spacing="14" IsVisible="False">
                                                 <TextBlock Text="{DynamicResource KindleEmail.CustomSmtpTitle}" FontSize="13" FontWeight="SemiBold" />
                                                 <Grid ColumnDefinitions="*,110" ColumnSpacing="8">

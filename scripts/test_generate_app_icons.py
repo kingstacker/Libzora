@@ -294,6 +294,48 @@ class AppIconGenerationTests(unittest.TestCase):
             with self.subTest(path=path), Image.open(ROOT / path) as icon:
                 self.assertEqual(icon.ico.sizes(), {(size, size) for size in sizes})
 
+    def test_windows_tray_frames_preserve_solid_mark_and_contrast(self):
+        for white, name in ((False, "WINDOWS_TRAY_ICON"), (True, "WINDOWS_TRAY_WHITE_ICON")):
+            path, _, sizes = next(entry for entry in API["ICO_VARIANTS"] if entry[0] == API[name])
+            with Image.open(ROOT / path) as icon:
+                for size in sizes:
+                    with self.subTest(white=white, size=size):
+                        frame = icon.ico.getimage((size, size))
+                        expected = API["render_windows_tray_frame"](size, white=white)
+                        self.assertTrue(API["same_pixels"](frame, expected))
+                        solid = API["render_icon"](API["IconTemplate"]("test", size, "solid-stencil"))
+                        self.assertEqual(frame.getchannel("A").tobytes(), solid.getchannel("A").tobytes())
+                        # Filled page windows; the tiny L toe is antialiased.
+                        for point in WINDOW_AND_MARGIN_SAMPLES[:-2]:
+                            self.assertGreater(pixel_at(frame, point)[3], 128)
+                        for point in WINDOW_AND_MARGIN_SAMPLES[-2:]:
+                            self.assertEqual(pixel_at(frame, point)[3], 0)
+                        rgb = (255, 255, 255) if white else (0, 0, 0)
+                        self.assertTrue(all(p[:3] == rgb for p in frame.getdata() if p[3] > 0))
+
+    def test_windows_window_and_tray_use_native_ico_resources(self):
+        chrome = (ROOT / "src/Libzora.App/MainWindow.LibraryChrome.cs").read_text(encoding="utf-8")
+        self.assertIn('OperatingSystem.IsWindows() ? "Libzora.ico" : "libzora.png"', chrome)
+        tray = (ROOT / "src/Libzora.App/MainWindow.Tray.cs").read_text(encoding="utf-8")
+        self.assertIn('OperatingSystem.IsWindows()\n                    ? CreateWindowsTrayIcon()', tray)
+        self.assertIn('dark ? "tray-windows-white.ico" : "tray-windows.ico"', tray)
+        self.assertIn('_systemTrayTheme?.IsDarkBackground', tray)
+        self.assertIn('_systemTrayTheme.Changed += SystemTrayThemeChanged', tray)
+        self.assertIn('_systemTrayTheme.Changed -= SystemTrayThemeChanged', tray)
+        lifecycle = (ROOT / "src/Libzora.App/MainWindow.LibraryLifecycle.cs").read_text(encoding="utf-8")
+        self.assertIn('DisposeSystemTrayTheme();', lifecycle)
+        adapter = (ROOT / "src/Libzora.Platform.Windows/WindowsSystemTrayTheme.cs").read_text(encoding="utf-8")
+        self.assertIn('_key?.GetValue("SystemUsesLightTheme")', adapter)
+        self.assertIn('RegNotifyChangeKeyValue', adapter)
+        self.assertIn('MacOSProperties.SetIsTemplateIcon(_trayIcon, true)', tray)
+
+        head = ET.parse(ROOT / "src/Libzora.Desktop.Windows/Libzora.Desktop.Windows.csproj").getroot()
+        self.assertEqual(head.find(".//ApplicationIcon").text.replace("\\", "/"), "../Libzora.App/Assets/Icons/Libzora.ico")
+        published = next(item for item in head.findall(".//Content") if item.attrib.get("Link") == "Assets\\Libzora.ico")
+        self.assertEqual(published.find("CopyToPublishDirectory").text, "PreserveNewest")
+        app = ET.parse(ROOT / "src/Libzora.App/Libzora.App.csproj").getroot()
+        self.assertTrue(any(item.attrib["Include"] == "Assets\\Icons\\*" for item in app.findall(".//AvaloniaResource")))
+
     def test_generation_is_template_free_and_byte_deterministic(self):
         with tempfile.TemporaryDirectory(prefix="libzora-icon-test-") as directory, contextlib.redirect_stdout(StringIO()):
             root = Path(directory)

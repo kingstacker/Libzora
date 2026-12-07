@@ -394,6 +394,8 @@ class IconTemplate:
 
 
 DESKTOP_ICON = "src/Libzora.App/Assets/Icons/libzora.png"
+WINDOWS_TRAY_ICON = "src/Libzora.App/Assets/Icons/tray-windows.ico"
+WINDOWS_TRAY_WHITE_ICON = "src/Libzora.App/Assets/Icons/tray-windows-white.ico"
 WEBSITE_ICON = "website/assets/libzora.png"
 TOUCH_ICON = "website/assets/apple-touch-icon.png"
 COMPOSER_CONFIG = "scripts/macos/Libzora.icon/icon.json"
@@ -411,6 +413,8 @@ TEMPLATES = (
 )
 ICO_VARIANTS = (
     ("src/Libzora.App/Assets/Icons/Libzora.ico", DESKTOP_ICON, (16, 20, 24, 32, 40, 48, 64, 128, 256)),
+    (WINDOWS_TRAY_ICON, "src/Libzora.App/Assets/Icons/tray.png", (16, 20, 24, 32, 40, 48, 64, 128)),
+    (WINDOWS_TRAY_WHITE_ICON, "src/Libzora.App/Assets/Icons/tray.png", (16, 20, 24, 32, 40, 48, 64, 128)),
     ("website/favicon.ico", WEBSITE_ICON, (16, 32, 48, 256)),
 )
 
@@ -444,9 +448,23 @@ def same_pixels(a: Image.Image, b: Image.Image) -> bool:
     return a.size == b.size and a.mode == b.mode and a.tobytes() == b.tobytes()
 
 
-def encode_ico(image: Image.Image, sizes: tuple[int, ...]) -> bytes:
+def render_windows_tray_frame(size: int, *, white: bool = False) -> Image.Image:
+    """A pure white/black solid glyph, retaining the canonical alpha and margins.
+
+    Windows does not tint tray images, so export both colors for the shell
+    theme adapter. No plate, outline or change to the brand geometry is needed.
+    """
+    alpha = masters()["solid-stencil"].getchannel("A").resize((size, size), Image.Resampling.LANCZOS)
+    return mask_to_colored_rgba(alpha, (255, 255, 255) if white else (0, 0, 0))
+
+
+def encode_ico(image: Image.Image, sizes: tuple[int, ...], *, windows_tray: bool = False, white_tray: bool = False) -> bytes:
     data = BytesIO()
-    image.save(data, "ICO", sizes=[(size, size) for size in sizes])
+    if windows_tray:
+        frames = [render_windows_tray_frame(size, white=white_tray) for size in sizes]
+        frames[-1].save(data, "ICO", sizes=[(size, size) for size in sizes], append_images=frames[:-1])
+    else:
+        image.save(data, "ICO", sizes=[(size, size) for size in sizes])
     return data.getvalue()
 
 
@@ -498,7 +516,9 @@ def generate(root: Path, check: bool = False) -> list[str]:
             image.save(target, "PNG", optimize=True)
             print(f"Updated {path}")
     for path, source_path, sizes in ICO_VARIANTS:
-        data = encode_ico(images[source_path], sizes)
+        data = encode_ico(images[source_path], sizes,
+                          windows_tray=path in (WINDOWS_TRAY_ICON, WINDOWS_TRAY_WHITE_ICON),
+                          white_tray=path == WINDOWS_TRAY_WHITE_ICON)
         target = root / path
         if check:
             if not target.exists():

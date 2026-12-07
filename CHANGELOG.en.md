@@ -17,6 +17,7 @@ for development builds; move its entries into the stable version and clear it on
 ### Fixed
 
 - Fixed Kindle connections failing on some Macs because the MTP component could not load.
+- Updated Windows window and taskbar icons to use the new multi-size artwork; the notification area automatically switches between a pure white solid mark on dark taskbars and a pure black solid mark on light taskbars.
 
 ## 1.1.8 (2026-12-06)
 

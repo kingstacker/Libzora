@@ -252,10 +252,7 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
-            _readerTtsNotice = T(
-                "启动听书失败：{0}",
-                UiText.Localize(exception.Message));
-            UpdateReaderTtsUi();
+            await FailReaderTtsStartAsync("启动听书失败：{0}", exception);
         }
     }
 
@@ -305,9 +302,7 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
-            _readerTtsNotice = T("启动听书失败：{0}", UiText.Localize(exception.Message));
-            ReaderStatusText.Text = _readerTtsNotice;
-            UpdateReaderTtsUi();
+            await FailReaderTtsStartAsync("启动听书失败：{0}", exception);
         }
     }
 
@@ -367,10 +362,7 @@ public partial class MainWindow
         catch (Exception exception)
         {
             LogTtsDebug("start.exception", exception.ToString());
-            _readerTtsNotice = T(
-                failureFormat,
-                UiText.Localize(exception.Message));
-            UpdateReaderTtsUi();
+            await FailReaderTtsStartAsync(failureFormat, exception);
             return false;
         }
     }

@@ -289,6 +289,7 @@ public partial class MainWindow
             : _readerDocument is not null
                 && CurrentReaderHost is not null;
         var state = _readerTts.State;
+        RefreshReaderTtsErrorText();
         UpdateReaderTtsStatusText(state);
         UpdateReaderTtsButtonVisualState(state);
         ReaderTtsButton.IsEnabled = _readerTts.CanOpen
@@ -347,6 +348,7 @@ public partial class MainWindow
 
     private void RefreshReaderTtsLanguageStatus()
     {
+        RefreshReaderTtsErrorText();
         var state = _readerTts.State;
         if (!ReaderTtsPopup.IsOpen
             && !_readerTts.EnvironmentSetupInProgress

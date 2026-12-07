@@ -217,6 +217,7 @@ public partial class MainWindow
 
     private void CancelReaderTtsContinuation()
     {
+        HideReaderTtsError();
         _readerSelectionTtsCancellation?.Cancel();
         _readerSelectionTtsCancellation?.Dispose();
         _readerSelectionTtsCancellation = null;
@@ -729,10 +730,11 @@ public partial class MainWindow
         {
             _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
         }
-        if (e.State == TtsPlaybackState.Error
-            && !string.IsNullOrWhiteSpace(e.Message))
+        if (e.State == TtsPlaybackState.Error && _readerTts.State == TtsPlaybackState.Error)
         {
-            ReaderStatusText.Text = T("朗读失败：{0}", UiText.Localize(e.Message));
+            var message = e.Message ?? "未知错误";
+            CancelReaderTtsContinuation();
+            ShowReaderTtsError(() => T("听书失败：{0}", UiText.Localize(message)));
         }
 
         UpdateReaderTtsUi();

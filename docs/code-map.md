@@ -208,7 +208,7 @@ Large services are split by responsibility so one change opens one file:
 | `MobileShell.*.cs` | shell state, sheets, bars |
 | `Libzora.Infrastructure/LegalDocuments.cs` | Offline legal text loaded from the bundled bilingual articles in `website/`. |
 | `AppDataMigrationService.*.cs` | journal, journal I/O, payload, verification, types |
-| `InstallationDataCompatibility.cs`, `InstallationOnboardingState.cs` (Infrastructure) | Preserve unselected legacy root libraries and old-brand roots/database names without moving data or WAL; installation-wide, version-independent welcome completion with pre-welcome settings compatibility. Explicit account-region selections always win. Regressions: `UpgradeDataCompatibilityTests.cs`, `MobileOnboardingUpgradeTests.cs`. |
+| `InstallationDataCompatibility.cs`, `InstallationOnboardingState.cs` (Infrastructure) | Preserve unselected legacy root libraries and old-brand roots/database names without moving data or WAL; refuse macOS bundle replacement when a configured data root is inside it (including symlinks); installation-wide, version-independent welcome completion with pre-welcome settings compatibility. Explicit account-region selections always win. Regressions: `UpgradeDataCompatibilityTests.cs`, `MobileOnboardingUpgradeTests.cs`. |
 | `AppBackupService.*.cs` | export, snapshot/import, files |
 | `TtsEnvironmentSetupService.*.cs` | edge-tts, install, python, process, types |
 | `TtsCacheManager.cs`, `TtsCacheMetadataStore.cs`, `TtsPlaybackQueue.cs`, `TtsSilenceFileCache.cs`, `SystemTtsNetworkMonitor.cs` | client-side persistent TTS audio cache, SQLite metadata/metrics/checkpoints (`tts-cache.db`), 2 GB pin-aware LRU eviction, request deduplication/retry/backoff, and exact-format trailing silence WAV cache |

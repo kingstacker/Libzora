@@ -18,6 +18,31 @@ public static class InstallationDataCompatibility
         || !HasPersistedData(legacyRoot)
             ? currentRoot : legacyRoot;
 
+    /// <summary>Updater safety checks must also recognize symlinked data roots inside a bundle.</summary>
+    public static bool IsWithinDirectory(string path, string directory)
+    {
+        var physicalPath = ResolveStablePhysicalPath(path);
+        var physicalDirectory = ResolveStablePhysicalPath(directory);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(physicalPath, physicalDirectory, comparison)
+            || physicalPath.StartsWith(physicalDirectory + Path.DirectorySeparatorChar, comparison);
+    }
+
+    private static string ResolveStablePhysicalPath(string path)
+    {
+        var current = Path.GetFullPath(path);
+        for (var attempt = 0; attempt < 32; attempt++)
+        {
+            // A symlink's target can itself contain a parent symlink (for
+            // example /var -> /private/var on macOS). Resolve that spelling too.
+            var resolved = AppDataMigrationService.ResolvePhysicalPath(current);
+            if (string.Equals(current, resolved, StringComparison.Ordinal))
+                return resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            current = resolved;
+        }
+        throw new IOException("Cannot safely resolve the data directory for an application update.");
+    }
+
     // Keep the database and its WAL together under their original name. A
     // filename-only copy would lose committed WAL transactions on upgrade.
     public static string ResolveDatabase(string dataDirectory)

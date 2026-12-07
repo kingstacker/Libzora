@@ -171,6 +171,26 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
         Assert.Equal("old fixture", File.ReadAllText(Path.Combine(legacy, "data", "kkindle.db")));
     }
 
+    [Fact]
+    public void BundleReplacementGuardRecognizesNestedAndSymlinkedDataButNotNeighboringLibraries()
+    {
+        var bundle = Path.Combine(_root, "Libzora.app");
+        var nested = Path.Combine(bundle, "Contents", "library");
+        var outside = Path.Combine(_root, "Libzora.app-library");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(outside);
+        Assert.True(InstallationDataCompatibility.IsWithinDirectory(bundle, bundle));
+        Assert.True(InstallationDataCompatibility.IsWithinDirectory(nested, bundle));
+        Assert.False(InstallationDataCompatibility.IsWithinDirectory(outside, bundle));
+        if (!OperatingSystem.IsWindows())
+        {
+            var linked = Path.Combine(_root, "linked-library");
+            Directory.CreateSymbolicLink(linked, nested);
+            Assert.True(InstallationDataCompatibility.IsWithinDirectory(linked, bundle));
+            Assert.True(InstallationDataCompatibility.IsWithinDirectory(Path.Combine(linked, "data"), bundle));
+        }
+    }
+
     private async Task<Book> ImportBook(SqliteBookLibraryService library)
     {
         var path = Path.Combine(_root, "fixture.epub");

@@ -438,6 +438,7 @@ jobs:
           cd artifacts
           sha256sum * > SHA256SUMS.txt
       - name: Generate detailed changelog
+        if: ${{ !contains(needs.prepare.outputs.tag, '-') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -515,7 +516,12 @@ jobs:
           test -f "artifacts/${mac_x64_name}"
           test -f "artifacts/${checksum_name}"
           prerelease=false
-          [[ "$version" == *-* ]] && prerelease=true
+          notes_args=(--arg body "" --arg body_en "")
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          else
+            notes_args=(--rawfile body "$RUNNER_TEMP/libzora-release-notes.md" --rawfile body_en "$RUNNER_TEMP/libzora-release-notes.en.md")
+          fi
           download_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
           assets_json="$(
             for file in artifacts/*; do
@@ -531,8 +537,7 @@ jobs:
           jq -n \
             --arg tag_name "$RELEASE_TAG" \
             --arg html_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
-            --rawfile body "$RUNNER_TEMP/libzora-release-notes.md" \
-            --rawfile body_en "$RUNNER_TEMP/libzora-release-notes.en.md" \
+            "${notes_args[@]}" \
             --argjson assets "$assets_json" \
             --argjson prerelease "$prerelease" \
             '{
@@ -584,17 +589,22 @@ jobs:
           set -euo pipefail
           version="${RELEASE_TAG#v}"
           prerelease=()
-          [[ "$version" == *-* ]] && prerelease=(--prerelease)
+          notes_args=(--notes "开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt.")
+          if [[ "$version" == *-* ]]; then
+            prerelease=(--prerelease)
+          else
+            notes_args=(--notes-file "$RUNNER_TEMP/libzora-release-notes.md")
+          fi
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" artifacts/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "Libzora $RELEASE_TAG" \
-              --notes-file "$RUNNER_TEMP/libzora-release-notes.md"
+              "${notes_args[@]}"
           else
             gh release create "$RELEASE_TAG" artifacts/* \
               --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Libzora $RELEASE_TAG" \
-              --notes-file "$RUNNER_TEMP/libzora-release-notes.md" \
+              "${notes_args[@]}" \
               "${prerelease[@]}"
           fi

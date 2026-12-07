@@ -86,6 +86,7 @@ jobs:
             -OutputRoot $env:RELEASE_DIR
 
       - name: Generate bilingual release notes
+        if: ${{ !contains(steps.version.outputs.version, '-') }}
         shell: pwsh
         run: |
           $version = '${{ steps.version.outputs.version }}'
@@ -148,11 +149,20 @@ jobs:
           $setupFile = Get-Item -LiteralPath (Join-Path $env:RELEASE_DIR $setupName)
           $checksumFile = Get-Item -LiteralPath (Join-Path $env:RELEASE_DIR $checksumName)
           $downloadBase = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
+          $body = ''
+          $bodyEnglish = ''
+          $notesArgs = @('--notes', '开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt.')
+          if ($version -notmatch '-') {
+            $notesPath = Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md'
+            $body = Get-Content -LiteralPath $notesPath -Raw
+            $bodyEnglish = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.en.md') -Raw
+            $notesArgs = @('--notes-file', $notesPath)
+          }
           $manifest = [ordered]@{
             tag_name = $env:RELEASE_TAG
             html_url = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG"
-            body = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md') -Raw
-            body_en = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.en.md') -Raw
+            body = $body
+            body_en = $bodyEnglish
             draft = $false
             prerelease = $version -match '-'
             assets = @(
@@ -185,9 +195,9 @@ jobs:
           $releaseExists = $null -ne ($releases | Where-Object { $_.tagName -eq $env:RELEASE_TAG })
           if ($releaseExists) {
             gh release upload $env:RELEASE_TAG $assets --clobber --repo $env:GITHUB_REPOSITORY
-            gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --notes-file (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md')
+            gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY @notesArgs
           } else {
-            gh release create @releaseArgs $assets --notes-file (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md')
+            gh release create @releaseArgs $assets @notesArgs
           }
 
       - name: Upload workflow artifacts

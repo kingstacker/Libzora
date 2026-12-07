@@ -42,11 +42,17 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
 
 ## 4. Cross-layer checklists (common pitfalls)
 
-- **User-visible changes on `dev`**: add a concise entry in both the `未发布`
-  section of `CHANGELOG.md` and the `Unreleased` section of `CHANGELOG.en.md`.
-  Development releases use these cumulative notes. When preparing a stable
-  release, move the entries into both matching version sections and clear the
-  unreleased sections. Internal-only changes do not need user-facing entries.
+- **Changelogs are maintained only when preparing a stable release**: ordinary
+  feature, bug-fix and other development branches must not edit `CHANGELOG.md` or
+  `CHANGELOG.en.md`, including adding `未发布` / `Unreleased` entries. Development
+  builds and pre-releases neither maintain nor generate change notes, and missing
+  changelog entries must not block them. On a dedicated stable-release preparation
+  branch, summarize the actual changes merged since the previous stable release
+  once, in matching version sections in both files. Preserve historical entries;
+  incorporate any existing unreleased entries into that summary without losing
+  them. Stable releases continue through `.github/workflows/release.yml` on
+  GitHub Actions; development releases retain only build identification and
+  download/checksum instructions, not a changelog.
 - **Adding or changing a mobile/iOS preference**:
   1. `src/Libzora.Mobile/MobilePreferences.cs`
   2. `src/Libzora.Mobile.iOS/IOSNativeFrontend.Preferences.cs` (`NormalizePreferences`)

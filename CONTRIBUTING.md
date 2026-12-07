@@ -103,11 +103,21 @@ rather than hard-coding text in a view.
 
 ## Changelog
 
-Record user-visible changes in both `CHANGELOG.md` (`未发布`) and
-`CHANGELOG.en.md` (`Unreleased`). Development releases display cumulative notes
-since the latest published stable release, including any prepared versioned
-sections. When preparing a stable release, move the entries to the matching
-version sections in both files and clear the unreleased sections.
+Maintain `CHANGELOG.md` and `CHANGELOG.en.md` only when preparing a stable
+release. Ordinary feature, bug-fix and other development branches must not change
+either file or append `未发布` / `Unreleased` entries. Development builds and
+pre-releases do not require, maintain or generate change notes; missing entries
+must not block a development release.
+
+On a dedicated stable-release preparation branch based on `dev`, review the
+changes actually merged since the previous stable release and summarize them
+once in matching version sections in both languages. Preserve release history
+and incorporate any existing unreleased entries without losing their content.
+Merge that preparation through a pull request into `dev`; the maintainer then
+merges `dev` into `master` for the GitHub Actions stable-release workflow, which
+reads the prepared version sections for the release and update manifest.
+Development releases keep only build identification and download/checksum
+instructions, not a changelog.
 
 ## License
 
@@ -130,3 +140,10 @@ repository's license.
   maintainers** 开启），然后通过 GitHub 合并，保留作者署名和 PR 关联。
 - 提交信息使用英文、Conventional Commits 风格，例如
   `fix(reader): ...`、`feat(macos): ...`。
+- 仅正式发版准备时维护中英文更新日志；普通功能、Bug 和其他开发分支不得修改
+  `CHANGELOG.md` / `CHANGELOG.en.md`，也不追加 `未发布` / `Unreleased` 条目。
+  开发版不要求、维护或生成更新日志，缺少条目不能阻止开发版构建或发布；保留开发版
+  标识及下载、校验说明即可。
+- 正式发版准备分支从 `dev` 拉取，按上次正式版之后实际合入的内容，一次汇总到两份日志
+  的对应版本节，保留历史并纳入现有未发布条目，不丢失已有内容。准备 PR 合入 `dev`
+  后，由维护者将 `dev` 合入 `master`，继续通过 GitHub Actions 读取正式版日志并发布。

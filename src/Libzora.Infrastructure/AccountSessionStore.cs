@@ -39,7 +39,8 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
 
     public async Task<(AccountRegion ActiveRegion, Dictionary<AccountRegion, RegionalAccountConnection> Connections)> LoadAsync(CancellationToken token)
     {
-        if (!File.Exists(SettingsPath)) return (AccountRegion.International, []);
+        var selectedRegion = AccountRegionPaths.ReadActiveRegion(paths);
+        if (!File.Exists(SettingsPath)) return (selectedRegion, []);
         PersistedAccountSettings? settings;
         try
         {
@@ -47,8 +48,8 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
                 FileShare.Read | FileShare.Delete, 4096, true);
             settings = await JsonSerializer.DeserializeAsync(input, AccountStorageJsonContext.Default.PersistedAccountSettings, token);
         }
-        catch (JsonException) { return (AccountRegion.International, []); }
-        if (settings is null) return (AccountRegion.International, []);
+        catch (JsonException) { return (selectedRegion, []); }
+        if (settings is null) return (selectedRegion, []);
         var connections = new Dictionary<AccountRegion, RegionalAccountConnection>();
         foreach (var item in settings.Connections ?? [])
         {
@@ -72,7 +73,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             connections[item.Region] = new(server, session, item.UsesDefaultServerUrl);
         }
         return (settings.ActiveRegion is { } activeRegion && Enum.IsDefined(activeRegion)
-            ? activeRegion : AccountRegion.International, connections);
+            ? activeRegion : selectedRegion, connections);
     }
 
     public async Task SaveAsync(AccountRegion activeRegion, IReadOnlyDictionary<AccountRegion, RegionalAccountConnection> connections, CancellationToken token)

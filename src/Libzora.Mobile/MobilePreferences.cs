@@ -358,6 +358,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
                 }
                 Current = current with
                 {
+                    OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, current.OnboardingAccepted),
                     UiLanguage = MobileUiLanguageService.NormalizePreference(current.UiLanguage),
                     UiFont = Enum.IsDefined(current.UiFont) ? current.UiFont : AppUiFont.KingHwaOldSong,
                     ReaderFlowMode = MobilePreferences.NormalizeFlowMode(current.ReaderFlowMode),
@@ -388,6 +389,8 @@ public sealed class MobilePreferencesStore(AppPaths paths)
         {
             Current = new();
         }
+        Current = Current with { OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, Current.OnboardingAccepted) };
+        if (Current.OnboardingAccepted) InstallationOnboardingState.MarkCompleted(paths);
     }
 
     public event EventHandler? Changed;
@@ -404,6 +407,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
         var changed = change(Current);
         var next = changed with
         {
+            OnboardingAccepted = Current.OnboardingAccepted || InstallationOnboardingState.IsCompleted(paths, changed.OnboardingAccepted),
             UiLanguage = MobileUiLanguageService.NormalizePreference(changed.UiLanguage),
             UiFont = Enum.IsDefined(changed.UiFont) ? changed.UiFont : AppUiFont.KingHwaOldSong,
             ReaderFlowMode = MobilePreferences.NormalizeFlowMode(changed.ReaderFlowMode),
@@ -416,6 +420,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
             var temporary = _path + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(next));
             File.Move(temporary, _path, overwrite: true);
+            if (next.OnboardingAccepted) InstallationOnboardingState.MarkCompleted(paths);
         }
         catch (Exception exception) when (!requirePersistence && (exception is IOException or UnauthorizedAccessException))
         {

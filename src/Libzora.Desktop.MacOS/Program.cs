@@ -192,7 +192,7 @@ internal static class Program
                 return notifier;
             },
             KindleDeviceService: new MacOSKindleDeviceService(massStorage, mtp),
-            UpdateInstaller: new MacOSAppUpdateInstaller(),
+            UpdateInstaller: new MacOSAppUpdateInstaller(paths.Root),
             TtsEngine: ttsEngine,
             TtsAudioPlayer: ttsPlayer,
             Paths: paths,

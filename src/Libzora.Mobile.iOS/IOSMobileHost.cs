@@ -13,9 +13,9 @@ internal static class IOSMobileHost
     {
         // Keep the library in the app's private, backed-up data container, and store
         // disposable synthesized TTS audio caches under Library/Caches per iOS policy.
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Libzora");
+        var dataHome = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = InstallationDataCompatibility.ResolveRoot(
+            Path.Combine(dataHome, "Libzora"), Path.Combine(dataHome, "Kkindle"));
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
         var cachesDir = NSFileManager.DefaultManager

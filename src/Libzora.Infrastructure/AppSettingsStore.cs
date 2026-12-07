@@ -9,6 +9,13 @@ public sealed class AppSettingsStore
     private readonly AppPaths _paths;
     public AppSettingsStore(AppPaths paths) => _paths = paths;
 
+    private AppSettings RestoreOnboarding(AppSettings? settings)
+    {
+        var normalized = AppSettings.Normalize(settings);
+        if (!InstallationOnboardingState.IsCompleted(_paths, normalized.OnboardingCompleted)) return normalized;
+        return normalized with { OnboardingCompleted = true };
+    }
+
     // The first window surface must be selected before Avalonia presents the
     // desktop window. Keep this small synchronous bootstrap read separate from
     // the full async startup load used by MainWindow.
@@ -17,34 +24,34 @@ public sealed class AppSettingsStore
         try
         {
             _paths.EnsureDirectories();
-            if (!File.Exists(_paths.Settings)) return new AppSettings();
+            if (!File.Exists(_paths.Settings)) return RestoreOnboarding(null);
             using var stream = new FileStream(_paths.Settings, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            return AppSettings.Normalize(JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions));
+            return RestoreOnboarding(JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions));
         }
         catch (JsonException)
         {
-            return new AppSettings();
+            return RestoreOnboarding(null);
         }
         catch (IOException)
         {
-            return new AppSettings();
+            return RestoreOnboarding(null);
         }
         catch (UnauthorizedAccessException)
         {
-            return new AppSettings();
+            return RestoreOnboarding(null);
         }
     }
 
     public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
         _paths.EnsureDirectories();
-        if (!File.Exists(_paths.Settings)) return new AppSettings();
+        if (!File.Exists(_paths.Settings)) return RestoreOnboarding(null);
         try
         {
             await using var stream = new FileStream(_paths.Settings, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920, true);
-            return AppSettings.Normalize(await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, cancellationToken));
+            return RestoreOnboarding(await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, cancellationToken));
         }
-        catch (JsonException) { return new AppSettings(); }
+        catch (JsonException) { return RestoreOnboarding(null); }
     }
 
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
@@ -58,10 +65,12 @@ public sealed class AppSettingsStore
     {
         DataRootMigrationState.ThrowIfActive(_paths);
         _paths.EnsureDirectories();
+        settings = RestoreOnboarding(settings);
         var temporary = _paths.Settings + ".tmp";
         await using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             await JsonSerializer.SerializeAsync(stream, AppSettings.Normalize(settings), JsonOptions, cancellationToken);
         if (syncedAt is { } timestamp) File.SetLastWriteTimeUtc(temporary, timestamp.UtcDateTime);
         SettingsFile.Publish(temporary, _paths.Settings);
+        if (settings.OnboardingCompleted) InstallationOnboardingState.MarkCompleted(_paths);
     }
 }

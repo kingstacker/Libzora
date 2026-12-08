@@ -104,6 +104,10 @@ public partial class MainWindow
     private Point? _readerFootnotePlacementPoint;
     private PixelPoint? _readerFootnoteAnchorScreenPoint;
     private DispatcherTimer? _readerFootnoteHoverTimer;
+    private CancellationTokenSource? _readerFootnotePreviewCancellation;
+    private readonly Dictionary<string, (WriteableBitmap Bitmap, double RenderScale)> _readerFootnoteMediaCache = new(StringComparer.Ordinal);
+    private readonly List<string> _readerFootnoteMediaCacheOrder = [];
+    private const int MaxReaderFootnoteMediaCacheEntries = 8;
     private DispatcherTimer? _readerSelectionHighlightLongPressTimer;
     private const int ReaderSelectionToolTipDurationMs = 800;
     private const int ReaderSelectionHighlightLongPressMs = 320;

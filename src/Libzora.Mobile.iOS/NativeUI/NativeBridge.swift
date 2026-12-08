@@ -165,6 +165,10 @@ struct ReaderFootnote: Decodable, Equatable, Identifiable {
     let canJump: Bool
     let anchor: ReaderFootnoteAnchor
     let error: String?
+    let mediaKind: String?
+    let mediaPath: String?
+
+    var isMedia: Bool { mediaKind == "image" || mediaKind == "table" }
 }
 
 private struct NativeEvent: Decodable {

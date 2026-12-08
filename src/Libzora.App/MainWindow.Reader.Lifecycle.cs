@@ -241,6 +241,7 @@ public partial class MainWindow
         StopReaderFootnoteHoverPoll();
         _readerFootnoteHoverSequence++;
         HideReaderFootnotePopup();
+        ClearReaderFootnoteMediaCache();
         HideReaderAnnotationHoverPopup();
         _readerBookmarkIndicatorSequence++;
         ReaderBookmarkCornerMarker.IsVisible = false;

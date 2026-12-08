@@ -26,6 +26,46 @@ internal static class ReaderTablePreviewRenderer
         Func<string, SKImage?>? imageResolver,
         CancellationToken cancellationToken)
     {
+        var rendered = RenderBitmap(
+            source, settings, width, theme, fonts, imageResolver, cancellationToken);
+        if (rendered is null)
+        {
+            return null;
+        }
+
+        using var bitmap = rendered.Value.Bitmap;
+        var directory = Path.Combine(Path.GetTempPath(), "libzora-reader-preview");
+        Directory.CreateDirectory(directory);
+        CleanCache(directory);
+
+        var path = Path.Combine(directory, $"table-{Guid.NewGuid():N}.png");
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 92);
+        if (data is null)
+        {
+            return null;
+        }
+
+        using (var stream = File.Create(path))
+        {
+            data.SaveTo(stream);
+        }
+
+        return path;
+    }
+
+    internal static (SKBitmap Bitmap, float RenderScale)? RenderBitmap(
+        ContentBlock source,
+        ReaderLayoutSettings settings,
+        float width,
+        TypesetPaintTheme theme,
+        TypesetFontLibrary fonts,
+        Func<string, SKImage?>? imageResolver,
+        CancellationToken cancellationToken,
+        float inset = Inset,
+        float maxTotalHeight = MaxTotalHeight,
+        float maxPixels = MaxPixels)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         // Composes and paints on a background task with the reader's shared
         // library, so a font switch must not release its faces mid-render.
@@ -46,8 +86,8 @@ internal static class ReaderTablePreviewRenderer
             AvoidWidowsAndOrphans = settings.AvoidWidowsAndOrphans,
             ViewportWidth = width,
             ViewportHeight = ViewportHeight,
-            InsetHorizontal = Inset,
-            InsetVertical = Inset,
+            InsetHorizontal = inset,
+            InsetVertical = inset,
         };
         var content = new ChapterContent
         {
@@ -71,7 +111,7 @@ internal static class ReaderTablePreviewRenderer
 
             segments.Add((page, bottom));
             totalHeight += bottom;
-            if (totalHeight > MaxTotalHeight)
+            if (totalHeight > maxTotalHeight)
             {
                 // A pathological table must not allocate an unbounded bitmap.
                 break;
@@ -83,53 +123,44 @@ internal static class ReaderTablePreviewRenderer
             return null;
         }
 
-        totalHeight += 16f;
+        totalHeight += inset < Inset ? 4f : 16f;
         var scale = 2f;
-        if (width * totalHeight * scale * scale > MaxPixels)
+        if (width * totalHeight * scale * scale > maxPixels)
         {
-            scale = Math.Max(1f, MathF.Sqrt(MaxPixels / (width * totalHeight)));
+            scale = Math.Max(1f, MathF.Sqrt(maxPixels / (width * totalHeight)));
         }
 
         var pixelWidth = Math.Max(1, (int)MathF.Ceiling(width * scale));
         var pixelHeight = Math.Max(1, (int)MathF.Ceiling(totalHeight * scale));
 
-        var directory = Path.Combine(Path.GetTempPath(), "libzora-reader-preview");
-        Directory.CreateDirectory(directory);
-        CleanCache(directory);
-
-        using var bitmap = new SKBitmap(
+        var bitmap = new SKBitmap(
             pixelWidth, pixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using (var canvas = new SKCanvas(bitmap))
+        try
         {
-            canvas.Clear(theme.Background);
-            canvas.Scale(scale);
-            var painter = new TypesetPainter(fonts, theme, imageResolver);
-            var y = 0f;
-            foreach (var (page, bottom) in segments)
+            using (var canvas = new SKCanvas(bitmap))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                canvas.Save();
-                canvas.Translate(0f, y);
-                painter.Paint(canvas, page);
-                canvas.Restore();
-                y += bottom;
+                canvas.Clear(theme.Background);
+                canvas.Scale(scale);
+                var painter = new TypesetPainter(fonts, theme, imageResolver);
+                var y = 0f;
+                foreach (var (page, bottom) in segments)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    canvas.Save();
+                    canvas.Translate(0f, y);
+                    painter.Paint(canvas, page);
+                    canvas.Restore();
+                    y += bottom;
+                }
             }
-        }
 
-        var path = Path.Combine(directory, $"table-{Guid.NewGuid():N}.png");
-        using var image = SKImage.FromBitmap(bitmap);
-        using var data = image.Encode(SKEncodedImageFormat.Png, 92);
-        if (data is null)
+            return (bitmap, scale);
+        }
+        catch
         {
-            return null;
+            bitmap.Dispose();
+            throw;
         }
-
-        using (var stream = File.Create(path))
-        {
-            data.SaveTo(stream);
-        }
-
-        return path;
     }
 
     /// <summary>Bottom of the visible ink on a preview page, in layout units.</summary>

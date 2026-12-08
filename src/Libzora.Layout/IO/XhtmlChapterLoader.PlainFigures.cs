@@ -66,11 +66,41 @@ public sealed partial class XhtmlChapterLoader
         var targets = DiscoverFigureAndTableTargets();
         if (targets.Count == 0) return;
 
+        var targetsByFragmentId = BuildFragmentTargetMap(targets);
         for (var blockIndex = 0; blockIndex < _blocks.Count; blockIndex++)
         {
             var block = _blocks[blockIndex];
             if (block.Kind is BlockKind.Image or BlockKind.Rule) continue;
-            RewriteBlockFigureReferences(block, blockIndex, targets);
+            RewriteBlockFigureReferences(block, blockIndex, targets, targetsByFragmentId);
+        }
+    }
+
+    private Dictionary<string, PlainFigureTarget> BuildFragmentTargetMap(
+        IReadOnlyDictionary<string, PlainFigureTarget> targets)
+    {
+        var map = new Dictionary<string, PlainFigureTarget>(StringComparer.Ordinal);
+        foreach (var target in targets.Values.OrderByDescending(candidate => candidate.Score))
+        {
+            RegisterBlockFragmentIds(target.TargetBlockIndex, target, map);
+            RegisterBlockFragmentIds(target.CaptionBlockIndex, target, map);
+        }
+
+        return map;
+    }
+
+    private void RegisterBlockFragmentIds(
+        int blockIndex,
+        PlainFigureTarget target,
+        Dictionary<string, PlainFigureTarget> map)
+    {
+        if (blockIndex < 0 || blockIndex >= _blocks.Count) return;
+        var block = _blocks[blockIndex];
+        if (!string.IsNullOrWhiteSpace(block.ElementId))
+            map.TryAdd(block.ElementId, target);
+        foreach (var fragmentId in block.FragmentIds)
+        {
+            if (!string.IsNullOrWhiteSpace(fragmentId))
+                map.TryAdd(fragmentId, target);
         }
     }
 
@@ -270,7 +300,8 @@ public sealed partial class XhtmlChapterLoader
     private void RewriteBlockFigureReferences(
         ContentBlock block,
         int blockIndex,
-        IReadOnlyDictionary<string, PlainFigureTarget> targets)
+        IReadOnlyDictionary<string, PlainFigureTarget> targets,
+        IReadOnlyDictionary<string, PlainFigureTarget> targetsByFragmentId)
     {
         var original = block.Items.ToArray();
         var rewritten = new List<InlineItem>(original.Length);
@@ -279,6 +310,17 @@ public sealed partial class XhtmlChapterLoader
         for (var itemIndex = 0; itemIndex < original.Length; itemIndex++)
         {
             var item = original[itemIndex];
+            if (!item.Ghost
+                && item.LinkHref is not null
+                && item.FootnoteHref is null
+                && item.FootnoteText is null
+                && TryMatchExplicitFragmentTarget(item.LinkHref, blockIndex, targetsByFragmentId, out var explicitTarget))
+            {
+                changed = true;
+                rewritten.Add(CloneItemWithFootnoteText(item, explicitTarget.CaptionText));
+                continue;
+            }
+
             if (item.Kind != InlineKind.Text
                 || item.Ghost
                 || item.TextStart < 0
@@ -334,6 +376,49 @@ public sealed partial class XhtmlChapterLoader
         block.Items.Clear();
         block.Items.AddRange(rewritten);
     }
+
+    private bool TryMatchExplicitFragmentTarget(
+        string linkHref,
+        int blockIndex,
+        IReadOnlyDictionary<string, PlainFigureTarget> targetsByFragmentId,
+        out PlainFigureTarget target)
+    {
+        target = null!;
+        if (targetsByFragmentId.Count == 0
+            || !Uri.TryCreate(linkHref, UriKind.Absolute, out var uri)
+            || !uri.IsFile
+            || string.IsNullOrEmpty(uri.Fragment)
+            || !string.Equals(Path.GetFullPath(uri.LocalPath), _chapterPath, PathComparison))
+            return false;
+
+        var fragment = Uri.UnescapeDataString(uri.Fragment.TrimStart('#'));
+        if (string.IsNullOrEmpty(fragment) || !targetsByFragmentId.TryGetValue(fragment, out var matched))
+            return false;
+
+        if (blockIndex == matched.CaptionBlockIndex || blockIndex == matched.TargetBlockIndex)
+            return false;
+
+        target = matched;
+        return true;
+    }
+
+    private static InlineItem CloneItemWithFootnoteText(InlineItem item, string captionText) => new()
+    {
+        Kind = item.Kind,
+        Text = item.Text,
+        TextStart = item.TextStart,
+        Style = item.Style,
+        ImagePath = item.ImagePath,
+        ImageHeightEm = item.ImageHeightEm,
+        ImageWidthFactor = item.ImageWidthFactor,
+        DecorativeQuote = item.DecorativeQuote,
+        LinkHref = item.LinkHref,
+        FootnoteHref = item.FootnoteHref,
+        FootnoteText = captionText,
+        AltText = item.AltText,
+        RubyText = item.RubyText,
+        Ghost = item.Ghost,
+    };
 
     private static List<(int Index, int Length, PlainFigureTarget Target)> FindFigureTableReferences(
         InlineItem item,

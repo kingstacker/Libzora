@@ -1291,5 +1291,11 @@
   "新一代语音模型，按 Fish Audio 账号计费。": "Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.",
   "表现力语音模型，适合对话与角色朗读。": "Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.",
   "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt.",
-  "听书设置": "Vorleseeinstellungen"
+  "听书设置": "Vorleseeinstellungen",
+  "定位图表": "Zur Abbildung",
+  "关闭图表": "Abbildung schließen",
+  "正在加载图表…": "Abbildung wird geladen…",
+  "放大查看图表": "Abbildung vergrößern",
+  "无法显示图表": "Abbildung kann nicht angezeigt werden",
+  "无法定位图表": "Abbildung konnte nicht gefunden werden"
 }

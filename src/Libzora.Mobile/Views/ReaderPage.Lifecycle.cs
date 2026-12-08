@@ -75,6 +75,7 @@ public partial class ReaderPage
             _ = SaveAndSyncOnExitAsync();
             StopReadingStatsTimer();
             _bookPageCountCancellation?.Cancel();
+            ClearFootnoteTablePreviewCache();
             NativeCancelSearch();
             _lifetime.Cancel();
             _ = _epubPreparationSession?.DisposeAsync().AsTask();

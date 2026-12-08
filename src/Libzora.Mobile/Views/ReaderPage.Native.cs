@@ -32,7 +32,8 @@ public sealed record NativeReaderSelectionBounds(double X, double Y, double Bott
 
 /// <summary>One in-page note card. Anchors use the reader surface's coordinates.</summary>
 public sealed record NativeReaderFootnote(long Id, bool Visible, string Title, string Href, string? Text,
-    bool Loading, bool CanJump, NativeReaderFootnoteAnchor Anchor, string? Error);
+    bool Loading, bool CanJump, NativeReaderFootnoteAnchor Anchor, string? Error,
+    string? MediaKind = null, string? MediaPath = null);
 
 public sealed record NativeReaderFootnoteAnchor(double X, double Y, double Width, double Height,
     double ViewportWidth, double ViewportHeight)

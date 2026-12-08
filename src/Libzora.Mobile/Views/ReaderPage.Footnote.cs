@@ -50,6 +50,9 @@ public partial class ReaderPage
         var inlineText = ReadFootnoteString(root, "footnoteText");
         var marker = ReadFootnoteString(root, "marker");
         _activeFootnoteMarker = marker;
+        _activeFootnoteMediaKind = null;
+        _activeFootnoteMediaLabel = null;
+        _activeFootnoteMediaTableBlockIndex = -1;
         var anchor = ReadFootnoteAnchor(root);
         var id = ++_footnotePreviewId;
         _footnotePreviewCancellation?.Cancel();
@@ -140,7 +143,7 @@ public partial class ReaderPage
     private void PublishFootnote(NativeReaderFootnote footnote, Func<string>? errorText = null)
     {
         // A language change may occur while an asynchronous note resolves.
-        if (footnote.Visible) footnote = footnote with { Title = FootnoteTitle(_activeFootnoteMarker) };
+        if (footnote.Visible) footnote = footnote with { Title = FootnoteCardTitle() };
         _activeFootnote = footnote.Visible ? footnote : null;
         _activeFootnoteErrorText = footnote.Visible ? errorText : null;
         NativeFootnoteRequested?.Invoke(footnote);
@@ -151,7 +154,7 @@ public partial class ReaderPage
         if (_activeFootnote is not { } footnote) return;
         var updated = footnote with
         {
-            Title = FootnoteTitle(_activeFootnoteMarker),
+            Title = FootnoteCardTitle(),
             Error = _activeFootnoteErrorText?.Invoke()
         };
         _activeFootnote = updated;
@@ -167,6 +170,9 @@ public partial class ReaderPage
         if (_activeFootnote is null) return;
         _activeFootnote = null;
         _activeFootnoteMarker = null;
+        _activeFootnoteMediaKind = null;
+        _activeFootnoteMediaLabel = null;
+        _activeFootnoteMediaTableBlockIndex = -1;
         _activeFootnoteErrorText = null;
         _activeFootnoteBacklink = null;
         NativeFootnoteRequested?.Invoke(new NativeReaderFootnote(
@@ -192,8 +198,14 @@ public partial class ReaderPage
         var chapter = FindEpubChapter(document, path);
         if (chapter < 0) return;
 
-        var backlink = _activeFootnoteBacklink;
         var fragment = Uri.UnescapeDataString(target.Fragment.TrimStart('#'));
+        if (footnote.MediaKind is "image" or "table" && chapter == _chapterIndex)
+        {
+            await TryJumpMediaFootnoteAsync(host, document, fragment, generation, originChapter);
+            return;
+        }
+
+        var backlink = _activeFootnoteBacklink;
         var plainFootnoteOffset = TryParsePlainFootnoteOffset(fragment, out var noteOffset) ? noteOffset : (int?)null;
         var returnPoint = new FootnoteReturnPoint(
             _chapterIndex,
@@ -549,6 +561,21 @@ public partial class ReaderPage
         var targetPath = Path.GetFullPath(target.LocalPath);
         var returnPath = Path.GetFullPath(document.Chapters[point.ChapterIndex]);
         return string.Equals(targetPath, returnPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string FootnoteCardTitle()
+    {
+        if (_activeFootnoteMediaKind is { } mediaKind)
+        {
+            if (!string.IsNullOrWhiteSpace(_activeFootnoteMediaLabel))
+            {
+                return _activeFootnoteMediaLabel;
+            }
+
+            return mediaKind == "table" ? UiText.Get("表格") : UiText.Get("图片");
+        }
+
+        return FootnoteTitle(_activeFootnoteMarker);
     }
 
     private static string FootnoteTitle(string? marker)

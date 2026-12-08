@@ -2665,7 +2665,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="local:Stage3DashboardBarViewModel">
-                                                <Grid Classes="dashboardBarRow" Background="Transparent" ColumnDefinitions="120,*,Auto" ColumnSpacing="8" Margin="0,4" ToolTip.Tip="{Binding ValueLabel}">
+                                                <Grid Classes="dashboardBarRow" Background="Transparent" ColumnDefinitions="120,*,Auto" ColumnSpacing="8" Margin="0,4" ToolTip.Tip="{Binding ToolTipLabel}">
                                                     <TextBlock Text="{Binding Label}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Label}" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                                                         <Border Classes="dashboardBar" Width="{Binding VisualBarWidth}" Height="7" VerticalAlignment="Center" IsVisible="{Binding HasVisual}" />
@@ -2719,7 +2719,8 @@
                                                             Padding="4,4"
                                                             Background="Transparent"
                                                             Click="DashboardRecentBook_Click"
-                                                            BorderThickness="0">
+                                                            BorderThickness="0"
+                                                            ToolTip.Tip="{Binding DetailLabel}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                                                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                                                 <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />

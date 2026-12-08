@@ -6,7 +6,7 @@
 
 [简体中文](README.zh-CN.md) · **English**
 
-Libzora is a quiet, cross-platform ebook and Kindle manager built with Avalonia. It combines a local library, reading, annotations, AI assistance, format conversion, and Kindle transfer in one desktop app.
+Libzora is a quiet, cross-platform ebook and Kindle manager built with Avalonia. It combines a local library, reading, annotations, AI assistance, format conversion, and two-way Kindle USB sync in one desktop app.
 
 ![Libzora library on macOS with six public-domain books](website/assets/library-en.webp?v=20261116-public-domain)
 
@@ -18,7 +18,7 @@ The preview is captured from the macOS app and shows six public-domain books fro
 | --- | --- | --- |
 | Windows | ✅ Released | Testing and bug fixes in progress |
 | macOS | ✅ Released | Testing and bug fixes in progress |
-| iOS | 🚧 In development | Initial version in development |
+| iOS | 🧪 TestFlight | Beta testing via TestFlight |
 | Android | 🚧 In development | Initial version in development |
 | Linux | ⏳ Pending testing | Full testing not yet done |
 
@@ -28,7 +28,7 @@ The preview is captured from the macOS app and shows six public-domain books fro
 - **Kreader** — Open EPUB, PDF, and DRM-free AZW3 in the app; AZW3 uses the built-in KF8 reader without Calibre. Paginated or scrolling reading, table of contents, bookmarks, search, annotations, typography settings, reading progress, and read-aloud on Windows, Linux, and macOS (Linux requires mpv, ffplay, VLC, or GStreamer; macOS uses the built-in afplay).
 - **PDF reading** — First-page library covers, continuous scrolling, single-page and two-page reading, fit-width/page controls, sharp zoom and 90° rotation. Supports selectable text, six underline/highlight styles, editable comments, and page annotations at arbitrary PDF positions through the page-note icon or right-click. Pages appear before full-book text indexing finishes; only visible regions are rendered at the screen's pixel density. Search, bookmarks and reading position use the same local reading data as EPUB. Scanned pages support viewing and page notes; OCR is not included.
 - **AI assistant** — Ask questions about the current book, summarize chapters, explain selections, and choose from discovered models through DeepSeek, OpenAI, or compatible endpoints. Requests use relevant local excerpts only.
-- **Kindle** — Detect USB/WPD/MTP devices, transfer books, manage fonts and dictionaries, and import `My Clippings.txt`.
+- **Kindle** — Detect USB/WPD/MTP devices; sync books, bookmarks, highlights, and notes in both directions between your computer and Kindle over USB. Preview differences before syncing, merge without automatically deleting either side's content, and roll back automatic Kindle annotation backups if needed. Also manage fonts and dictionaries and import `My Clippings.txt`.
 - **Tools and sync** — Calibre conversion, encrypted local backups, protected credentials, and cross-device sync with your own S3 / WebDAV or iCloud on iPhone, iPad, and macOS.
 
 ## Download
@@ -54,6 +54,17 @@ For WebDAV, enter the URL of an existing directory, such as `https://dav.example
 The sync subdirectory, encryption, scheduling, and transfer options are shared between providers within each region. Devices syncing the same directory need the same encryption key; use a new subdirectory when changing keys. Connection profile exports include only the selected provider's credentials. Existing `.libzora-s3.json` profiles remain supported; WebDAV profiles use `.libzora-webdav.json`.
 
 Every `.libzora` data backup is encrypted with the locally configured sync key, including books, reading records, and library metadata. Import and export first prompt you to set that key if it is missing, even when cloud sync is disabled. To restore on another device, configure the original key before importing. Backups exclude passwords, session credentials, and the key itself. The key is never uploaded or recovered by the server; forgetting it makes existing encrypted data unreadable. Older plaintext backup files are rejected. See [encrypted backup details](docs/backup-encryption.md).
+
+## Kindle USB two-way sync
+
+Connect and unlock your Kindle with a USB data cable, wait for the device's book scan to finish, then choose **Two-way sync with Kindle (books, bookmarks, highlights, notes)** in the device page toolbar. Review the differences and confirm before syncing.
+
+- **Books** — Copy supported books missing from either library to the other: send computer books to Kindle and import Kindle books into the computer library. Sync merges both libraries without automatically deleting books from either side.
+- **Bookmarks, highlights, and notes** — Merge reading records in both directions for books that can be matched unambiguously and whose text positions can be verified. Records that cannot be safely matched or have unresolved conflicts are left unchanged.
+- **Backup and rollback** — Kindle annotation data is backed up automatically before writing to the device. Use **Roll back Kindle annotation backup** in the device page toolbar to restore a backup if needed; the current Kindle annotation data is backed up before rollback too.
+- **Compatibility** — Bookmark and annotation sync requires a supported Kindle annotation database; otherwise only books are synced. PDF books can be transferred both ways, but their bookmarks and annotations are not yet supported by USB sync.
+
+Keep Kindle unlocked and do not use it or disconnect the cable during syncing or rollback. If new bookmarks or annotations do not appear on Kindle after syncing, disconnect it and restart Kindle. This local USB sync is separate from S3 / WebDAV / iCloud cross-device sync.
 
 ## Public-domain test books
 
@@ -126,3 +137,13 @@ Thank you to the developers who have submitted code and improvements to Libzora:
 
 See [third-party notices](THIRD-PARTY-NOTICES.md) and the
 [license/source distribution maintenance guide](docs/third-party-licenses.md).
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=kingstacker%2FLibzora&type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+  </picture>
+</a>

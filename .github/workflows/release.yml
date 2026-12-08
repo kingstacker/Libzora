@@ -275,6 +275,16 @@ jobs:
           key: macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-${{ steps.xcode.outputs.cache-key }}-${{ hashFiles('scripts/build-macos-mtp-deps.sh', 'docs/macos-mtp-corresponding-source.md') }}
           restore-keys: |
             macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-
+      - name: Check out signing helpers from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-macos-signing
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/macos/ci-signing.py
+            scripts/macos/actions-build.py
       - name: Configure Apple signing and notarization
         id: signing
         env:
@@ -286,14 +296,14 @@ jobs:
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
           APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
         shell: bash
-        run: python3 -I scripts/macos/ci-signing.py
+        run: python3 -I .ci-macos-signing/scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
         run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}'
       - name: Remove Apple signing credentials
         if: always()
         shell: bash
-        run: python3 -I scripts/macos/ci-signing.py cleanup
+        run: python3 -I .ci-macos-signing/scripts/macos/ci-signing.py cleanup
       - name: Preserve Apple notarization submission results
         if: ${{ always() && env.APPLE_NOTARY_RESULTS_DIR != '' }}
         uses: actions/upload-artifact@v7

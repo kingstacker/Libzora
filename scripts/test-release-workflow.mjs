@@ -186,13 +186,22 @@ for (const [name, source] of [['Release', workflow], ['Development Build', devel
     const macosJob = source.match(/\n  macos:\n[\s\S]*?(?=\n  [\w-]+:|$)/)?.[0];
     assert.match(source, /\npermissions:\n  contents: read\n/);
     assert.match(macosJob, /timeout-minutes: 360/);
-    assert.match(macosJob, /run: python3 -I scripts\/macos\/ci-signing\.py\n/);
+    assert.match(macosJob, /run: python3 -I (?:\.ci-macos-signing\/)?scripts\/macos\/ci-signing\.py\n/);
     assert.match(macosJob, /Remove Apple signing credentials\n\s+if: always\(\)/);
     assert(macosJob.indexOf('ci-signing.py cleanup') < macosJob.indexOf('actions/upload-artifact@'));
     assert.match(macosJob, /path: \$\{\{ runner\.temp \}\}\/libzora-notary-results\/\*\.json/);
     assert.doesNotMatch(macosJob, /echo.*APPLE_|path:.*libzora-apple-signing/);
   });
 }
+
+test('explicit tag rebuilds load signing helpers from the pinned workflow revision', () => {
+  const macosJob = workflow.match(/\n  macos:\n[\s\S]*?(?=\n  [\w-]+:|$)/)?.[0];
+  assert.match(macosJob, /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: \.ci-macos-signing\n\s+persist-credentials: false/);
+  assert.match(macosJob, /sparse-checkout-cone-mode: false\n\s+sparse-checkout: \|\n\s+scripts\/macos\/ci-signing\.py\n\s+scripts\/macos\/actions-build\.py/);
+  assert.match(macosJob, /run: python3 -I \.ci-macos-signing\/scripts\/macos\/ci-signing\.py\n/);
+  assert.match(macosJob, /run: python3 -I \.ci-macos-signing\/scripts\/macos\/ci-signing\.py cleanup\n/);
+  assert(macosJob.indexOf('Check out signing helpers') < macosJob.indexOf('Configure Apple signing'));
+});
 
 test('development public releases require signed integration builds and preserve in-flight notarization', () => {
   assert.match(developmentWorkflow, /if: github\.ref == 'refs\/heads\/dev' \|\| github\.ref == 'refs\/heads\/master'/);

@@ -121,21 +121,21 @@ for payload_rid in "${payload_rids[@]}"; do
   cp -a "$publish_root/." "$payload_dir/"
   cp "$widget_build/libLibzoraWidgetBridge.dylib" "$payload_dir/"
 
-  # The MCP server is a separate executable. Ship a self-contained build in
-  # the payload's mcp directory, the location Settings > MCP probes.
+  # The MCP server is a separate executable. Merge its unique ASP.NET Core / MCP
+  # assemblies into the desktop payload directory to avoid duplicating the .NET
+  # runtime, native libraries, and fonts, while keeping mcp/Libzora.McpServer
+  # as a relative symlink for existing MCP client configurations.
   mcp_publish_root="$work_root/mcp-publish/$payload_rid"
   dotnet publish "src/Libzora.McpServer/Libzora.McpServer.csproj" \
     -c Release -f net10.0 -r "$payload_rid" --self-contained true \
     -p:Version="$version" -p:PublishSingleFile=false \
     -o "$mcp_publish_root"
-  mkdir -p "$payload_dir/mcp"
-  cp -a "$mcp_publish_root/." "$payload_dir/mcp/"
-  if [[ ! -f "$payload_dir/mcp/Libzora.McpServer" ]]; then
-    echo "Published output does not contain the MCP server executable." >&2
+  python3 -I "$repo_root/scripts/merge-mcp-payload.py" "$payload_dir" "$mcp_publish_root"
+  if [[ ! -f "$payload_dir/Libzora.McpServer" || ! -L "$payload_dir/mcp/Libzora.McpServer" ]]; then
+    echo "Merged output does not contain the MCP server executable and compatibility symlink." >&2
     exit 2
   fi
-  chmod 0755 "$payload_dir/mcp/Libzora.McpServer"
-  chmod 0755 "$payload_dir/Libzora"
+  chmod 0755 "$payload_dir/Libzora.McpServer" "$payload_dir/Libzora"
 
   # Newer Kindles only speak MTP, which macOS cannot mount. Bundle libmtp
   # (the same stack calibre uses on macOS) next to the payload executable so
@@ -484,17 +484,16 @@ EOF
 </plist>
 EOF
 
-  # Preserve the sealed signature and stapled ticket on Libzora.app.
+  # Preserve the sealed signature on Libzora.app.
   ditto "$embedded_app" "$installer_helpers/Libzora.app"
 
   sign_macos_installer "$installer_root"
 }
 
-notarize_macos_artifact "$app_root"
-
+# Notarizing the signed DMG covers the disk image and the nested installer,
+# main app, and widget extension in a single Apple submission.
 installer_root="$work_root/ .app"
 build_installer_app "$installer_root" "$app_root"
-notarize_macos_artifact "$installer_root"
 
 dmg_path="$output_root/Libzora-$version-$rid.dmg"
 create_dmg "$dmg_path" "$installer_root"

@@ -213,7 +213,7 @@ public sealed class MacOSAppUpdateInstaller(string? dataRoot = null) : IAppUpdat
         # pkill -f treats characters such as "." or "+" in the path as a regex.
         /bin/ps -axo pid=,command= | while read -r pid command; do
           case "$command" in
-            "$target"/Contents/MacOS/mcp/Libzora.McpServer*|"$target"/Contents/MacOS/*/mcp/Libzora.McpServer*|"$target"/Contents/mcp/Libzora.McpServer*|"$target"/Contents/*/mcp/Libzora.McpServer*)
+            "$target"/Contents/MacOS/Libzora.McpServer*|"$target"/Contents/MacOS/*/Libzora.McpServer*|"$target"/Contents/MacOS/mcp/Libzora.McpServer*|"$target"/Contents/MacOS/*/mcp/Libzora.McpServer*|"$target"/Contents/mcp/Libzora.McpServer*|"$target"/Contents/*/mcp/Libzora.McpServer*)
               kill "$pid" 2>/dev/null || true
               ;;
           esac

@@ -4,6 +4,7 @@ import importlib.util
 import hashlib
 import io
 import json
+import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import plistlib
@@ -29,6 +30,7 @@ def load_module(name: str, relative_path: str):
 BACKGROUND = load_module("dmg_background", "scripts/macos/make-dmg-background.py")
 DSSTORE = load_module("dmg_dsstore", "scripts/macos/make-dmg-dsstore.py")
 ACTIONS_BUILD = load_module("macos_actions_build", "scripts/macos/actions-build.py")
+MERGE_MCP = load_module("merge_mcp_payload", "scripts/merge-mcp-payload.py")
 
 
 def parse_dsstore(data: bytes) -> dict[tuple[str, bytes], tuple[bytes, object]]:
@@ -286,6 +288,181 @@ class MacOSDmgInstallerTests(unittest.TestCase):
             self.assertFalse((dest_apps / "Libzora.app.libzora-old").exists())
             self.assertTrue((dest_app / "Contents" / "MacOS" / "Libzora").is_file())
             subprocess.run(["codesign", "--verify", "--deep", "--strict", str(dest_app)], check=True, capture_output=True)
+
+    def test_merge_mcp_payload_deduplicates_shared_files_and_keeps_compat_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_payload = root / "app"
+            mcp_publish = root / "mcp-publish"
+            (app_payload / "Assets" / "Fonts").mkdir(parents=True)
+            (mcp_publish / "Assets" / "Fonts").mkdir(parents=True)
+            (mcp_publish / "ThirdParty").mkdir(parents=True)
+
+            (app_payload / "Libzora").write_bytes(b"desktop-host")
+            (app_payload / "System.Private.CoreLib.dll").write_bytes(b"shared-corelib")
+            (app_payload / "Assets" / "Fonts" / "KingHwaOldSong-v3.0.ttf").write_bytes(b"font-bytes")
+            (app_payload / "Microsoft.ML.OnnxRuntime.dll").write_bytes(b"ort-1.27.1")
+            (app_payload / "libonnxruntime.dylib").write_bytes(b"dylib-1.27.1")
+
+            (mcp_publish / "System.Private.CoreLib.dll").write_bytes(b"shared-corelib")
+            (mcp_publish / "Assets" / "Fonts" / "KingHwaOldSong-v3.0.ttf").write_bytes(b"font-bytes")
+            (mcp_publish / "Microsoft.ML.OnnxRuntime.dll").write_bytes(b"ort-1.23.2")
+            (mcp_publish / "libonnxruntime.dylib").write_bytes(b"dylib-1.23.2")
+            (mcp_publish / "Libzora.McpServer").write_bytes(b"mcp-host")
+            (mcp_publish / "Libzora.McpServer.dll").write_bytes(b"mcp-managed")
+            (mcp_publish / "Microsoft.AspNetCore.Http.dll").write_bytes(b"aspnetcore-http")
+            (mcp_publish / "ThirdParty" / "notice.txt").write_text("notice", encoding="utf-8")
+            (mcp_publish / "LICENSE").write_text("license", encoding="utf-8")
+
+            stats = MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+            self.assertEqual(stats["added_files"], 3)
+            self.assertEqual(stats["deduplicated_files"], 4)
+            self.assertEqual((app_payload / "Microsoft.ML.OnnxRuntime.dll").read_bytes(), b"ort-1.27.1")
+            self.assertEqual((app_payload / "libonnxruntime.dylib").read_bytes(), b"dylib-1.27.1")
+            self.assertEqual((app_payload / "Libzora.McpServer").read_bytes(), b"mcp-host")
+            self.assertEqual((app_payload / "Libzora.McpServer.dll").read_bytes(), b"mcp-managed")
+            self.assertEqual((app_payload / "Microsoft.AspNetCore.Http.dll").read_bytes(), b"aspnetcore-http")
+            self.assertFalse((app_payload / "ThirdParty").exists())
+            self.assertFalse((app_payload / "LICENSE").exists())
+
+            compat_link = app_payload / "mcp" / "Libzora.McpServer"
+            self.assertTrue(compat_link.is_symlink())
+            self.assertEqual(os.readlink(compat_link), "../Libzora.McpServer")
+            self.assertEqual(compat_link.resolve(), (app_payload / "Libzora.McpServer").resolve())
+
+    def test_merge_mcp_payload_rejects_unexpected_conflicting_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_payload = root / "app"
+            mcp_publish = root / "mcp-publish"
+            app_payload.mkdir()
+            mcp_publish.mkdir()
+            (app_payload / "Libzora.Infrastructure.dll").write_bytes(b"app-infra")
+            (mcp_publish / "Libzora.McpServer").write_bytes(b"mcp-host")
+            (mcp_publish / "Libzora.Infrastructure.dll").write_bytes(b"mcp-infra")
+            with self.assertRaisesRegex(ValueError, "Conflicting file"):
+                MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+
+    def test_merge_mcp_payload_rejects_incompatible_deps_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_payload = root / "app"
+            mcp_publish = root / "mcp-publish"
+            app_payload.mkdir()
+            mcp_publish.mkdir()
+            (mcp_publish / "Libzora.McpServer").write_bytes(b"mcp-host")
+            (app_payload / "Libzora.deps.json").write_text(
+                json.dumps({"targets": {".NETCoreApp,Version=v10.0": {"Microsoft.ML.OnnxRuntime/1.27.1": {}, "Shared.Pkg/1.0.0": {}}}}),
+                encoding="utf-8",
+            )
+            (mcp_publish / "Libzora.McpServer.deps.json").write_text(
+                json.dumps({"targets": {".NETCoreApp,Version=v10.0": {"Microsoft.ML.OnnxRuntime/1.23.2": {}, "Shared.Pkg/2.0.0": {}}}}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Shared\\.Pkg"):
+                MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+
+    def test_font_resources_are_not_duplicated_in_app_and_mobile_assemblies(self):
+        app_csproj = (ROOT / "src/Libzora.App/Libzora.App.csproj").read_text(encoding="utf-8")
+        self.assertNotIn('<AvaloniaResource Include="Assets\\Fonts\\*" />', app_csproj)
+        mobile_csproj = (ROOT / "src/Libzora.Mobile/Libzora.Mobile.csproj").read_text(encoding="utf-8")
+        self.assertNotIn("KingHwaOldSong-v3.0.ttf", mobile_csproj)
+        android_csproj = (ROOT / "src/Libzora.Mobile.Android/Libzora.Mobile.Android.csproj").read_text(encoding="utf-8")
+        self.assertIn("KingHwaOldSong-v3.0.ttf", android_csproj)
+
+    def test_macos_scripts_notarize_dmg_once_and_parallelize_local_signing(self):
+        scripts = [
+            ROOT / "scripts/macos/distribution.sh",
+            ROOT / "scripts/build-macos-release.sh",
+            ROOT / "scripts/sign-macos-build.sh",
+            ROOT / "scripts/build-linux-release.sh",
+        ]
+        subprocess.run(["bash", "-n", *(str(s) for s in scripts)], check=True)
+        linux_script = (ROOT / "scripts/build-linux-release.sh").read_text(encoding="utf-8")
+        self.assertIn('scripts/merge-mcp-payload.py', linux_script)
+
+        build_script = (ROOT / "scripts/build-macos-release.sh").read_text(encoding="utf-8")
+        self.assertNotIn('notarize_macos_artifact "$app_root"', build_script)
+        self.assertNotIn('notarize_macos_artifact "$installer_root"', build_script)
+        self.assertIn('sign_and_notarize_macos_dmg "$dmg_path"', build_script)
+
+        sign_script = (ROOT / "scripts/sign-macos-build.sh").read_text(encoding="utf-8")
+        self.assertIn("submit_macos_notarization", sign_script)
+        self.assertIn("wait_and_staple_macos_notarization", sign_script)
+        self.assertNotIn('notarize_macos_artifact "$app_root"', sign_script)
+        self.assertNotIn('notarize_macos_artifact "$installer_root"', sign_script)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            work_root = root / "work"
+            results_dir = root / "results"
+            bin_dir.mkdir()
+            work_root.mkdir()
+            dmg_path = root / "Libzora-test.dmg"
+            dmg_path.write_bytes(b"fake-dmg")
+            xcrun_log = root / "xcrun.log"
+
+            xcrun_mock = bin_dir / "xcrun"
+            xcrun_mock.write_text(
+                f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["MOCK_XCRUN_LOG"], "a", encoding="utf-8") as fp:
+    fp.write(json.dumps(args) + "\\n")
+
+if args[:2] == ["notarytool", "submit"]:
+    print(json.dumps({{"id": "sub-1234", "status": "In Progress"}}))
+elif args[:2] == ["notarytool", "wait"]:
+    print(json.dumps({{"id": "sub-1234", "status": "Accepted"}}))
+elif args[:2] in (["stapler", "staple"], ["stapler", "validate"]):
+    pass
+else:
+    sys.exit(f"Unexpected xcrun call: {{args}}")
+""",
+                encoding="utf-8",
+            )
+            xcrun_mock.chmod(0o755)
+
+            bash_cmd = """
+set -euo pipefail
+work_root="$1"
+dmg_path="$2"
+source "$3"
+notary_key_path=""
+notary_profile="libzora-notary"
+submit_macos_notarization "$dmg_path" "$work_root/sub.id"
+IFS= read -r sub_id < "$work_root/sub.id"
+wait_and_staple_macos_notarization "$dmg_path" "$sub_id"
+"""
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "MOCK_XCRUN_LOG": str(xcrun_log),
+                "APPLE_NOTARY_RESULTS_DIR": str(results_dir),
+            }
+            subprocess.run(
+                ["bash", "-c", bash_cmd, "--", str(work_root), str(dmg_path), str(ROOT / "scripts/macos/distribution.sh")],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            recorded = [json.loads(line) for line in xcrun_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(
+                recorded,
+                [
+                    ["notarytool", "submit", str(dmg_path), "--keychain-profile", "libzora-notary", "--output-format", "json"],
+                    ["notarytool", "wait", "sub-1234", "--keychain-profile", "libzora-notary", "--output-format", "json"],
+                    ["stapler", "staple", str(dmg_path)],
+                    ["stapler", "validate", str(dmg_path)],
+                ],
+            )
+            result_json = json.loads((results_dir / "sub-1234.json").read_text(encoding="utf-8"))
+            self.assertEqual(result_json, {"id": "sub-1234", "status": "Accepted"})
 
 
 if __name__ == "__main__":

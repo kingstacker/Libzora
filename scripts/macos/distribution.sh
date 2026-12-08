@@ -70,51 +70,88 @@ sign_macos_installer() {
   plutil -lint "$installer_root/Contents/Info.plist" >/dev/null
 }
 
-notarize_macos_artifact() {
-  local artifact="$1"
-  local submission="$artifact"
-  local options=()
-  if [[ -n "$notary_key_path" ]]; then
-    options=(--key "$notary_key_path" --key-id "$notary_key_id" --issuer "$notary_issuer")
-  elif [[ -n "$notary_profile" ]]; then
-    options=(--keychain-profile "$notary_profile")
+macos_notary_enabled() {
+  [[ -n "${notary_key_path:-}" || -n "${notary_profile:-}" ]]
+}
+
+_macos_set_notary_options() {
+  macos_notary_options_list=()
+  if [[ -n "${notary_key_path:-}" ]]; then
+    macos_notary_options_list=(--key "$notary_key_path" --key-id "$notary_key_id" --issuer "$notary_issuer")
+  elif [[ -n "${notary_profile:-}" ]]; then
+    macos_notary_options_list=(--keychain-profile "$notary_profile")
   else
+    return 1
+  fi
+}
+
+submit_macos_notarization() {
+  local artifact="$1"
+  local id_file="$2"
+  if ! macos_notary_enabled; then
+    : > "$id_file"
     return 0
   fi
+  local macos_notary_options_list=()
+  _macos_set_notary_options
 
+  local submission="$artifact"
   if [[ -d "$artifact" ]]; then
     submission="$(mktemp -d "$work_root/notary.XXXXXX")/bundle.zip"
     ditto -c -k --keepParent "$artifact" "$submission"
   fi
-  local response submission_id status
+  local response submission_id
   printf 'Submitting %s to Apple notarization\n' "$artifact"
-  if ! response="$(xcrun notarytool submit "$submission" "${options[@]}" --output-format json)"; then
+  if ! response="$(xcrun notarytool submit "$submission" "${macos_notary_options_list[@]}" --output-format json)"; then
     printf '%s\n' "$response" >&2
     return 1
   fi
   submission_id="$(printf '%s' "$response" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
   printf 'Apple notarization submission: %s\n' "$submission_id"
-  local result_file=""
   if [[ -n "${APPLE_NOTARY_RESULTS_DIR:-}" ]]; then
     mkdir -p "$APPLE_NOTARY_RESULTS_DIR"
-    result_file="$APPLE_NOTARY_RESULTS_DIR/$submission_id.json"
-    printf '%s\n' "$response" > "$result_file"
+    printf '%s\n' "$response" > "$APPLE_NOTARY_RESULTS_DIR/$submission_id.json"
   fi
-  if ! response="$(xcrun notarytool wait "$submission_id" "${options[@]}" --output-format json)"; then
+  printf '%s\n' "$submission_id" > "$id_file"
+}
+
+wait_and_staple_macos_notarization() {
+  local artifact="$1"
+  local submission_id="$2"
+  if ! macos_notary_enabled || [[ -z "$submission_id" ]]; then
+    return 0
+  fi
+  local macos_notary_options_list=()
+  _macos_set_notary_options
+
+  local response status
+  if ! response="$(xcrun notarytool wait "$submission_id" "${macos_notary_options_list[@]}" --output-format json)"; then
     printf '%s\n' "$response" >&2
     return 1
   fi
-  if [[ -n "$result_file" ]]; then
-    printf '%s\n' "$response" > "$result_file"
+  if [[ -n "${APPLE_NOTARY_RESULTS_DIR:-}" ]]; then
+    mkdir -p "$APPLE_NOTARY_RESULTS_DIR"
+    printf '%s\n' "$response" > "$APPLE_NOTARY_RESULTS_DIR/$submission_id.json"
   fi
   status="$(printf '%s' "$response" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
   printf 'Apple notarization for %s: %s (%s)\n' "$artifact" "$status" "$submission_id"
   if [[ "$status" != "Accepted" ]]; then
-    xcrun notarytool log "$submission_id" "${options[@]}" >&2 || true
+    xcrun notarytool log "$submission_id" "${macos_notary_options_list[@]}" >&2 || true
     return 1
   fi
   xcrun stapler staple "$artifact"
   xcrun stapler validate "$artifact"
+}
+
+notarize_macos_artifact() {
+  local artifact="$1"
+  macos_notary_enabled || return 0
+  local id_file submission_id
+  id_file="$(mktemp "$work_root/notary-id.XXXXXX")"
+  submit_macos_notarization "$artifact" "$id_file"
+  IFS= read -r submission_id < "$id_file"
+  rm -f "$id_file"
+  wait_and_staple_macos_notarization "$artifact" "$submission_id"
 }
 
 create_dmg() {
@@ -214,11 +251,16 @@ APPLESCRIPT
   rm -f "$rw_image"
 }
 
-sign_and_notarize_macos_dmg() {
+sign_macos_dmg() {
   local dmg_path="$1"
   if [[ "$signing_identity" != "-" ]]; then
     codesign --force --timestamp ${sign_keychain_args[@]+"${sign_keychain_args[@]}"} --sign "$signing_identity" "$dmg_path"
     codesign --verify --strict "$dmg_path"
   fi
+}
+
+sign_and_notarize_macos_dmg() {
+  local dmg_path="$1"
+  sign_macos_dmg "$dmg_path"
   notarize_macos_artifact "$dmg_path"
 }

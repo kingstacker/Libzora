@@ -81,8 +81,9 @@ bash scripts/sign-macos-build.sh RUN_ID
 Actions 下载遵循当前终端的代理配置。完整下载通过摘要校验后缓存到
 `~/Library/Caches/Libzora/macOS Actions/<RUN_ID>/`，重试时会再次核对摘要并复用缓存。
 需要重复生成同一版本时，将另一个输出目录作为第二个参数传入。
-应用、安装器和最终 DMG 会依次提交 Apple 公证，每一步通过后都附加并验证票据。
-GitHub 发布步骤使用最终输出目录中的 DMG 和校验文件。
+每个架构先分别完成 `Libzora.app`、安装器和最终 DMG 的签名，再将两个最终 DMG
+并行提交到 Apple 公证，公证通过后附加并验证票据；Apple 公证 DMG 时会递归校验内嵌的
+安装器、主应用和小组件。GitHub 发布步骤使用最终输出目录中的 DMG 和校验文件。
 
 换电脑时，签名私钥需要从旧 Mac 的钥匙串导出为加密 `.p12` 并转移到新 Mac。
 Apple 网站提供证书公钥和描述文件下载，原私钥的恢复依赖本机备份。
@@ -174,11 +175,10 @@ APPLE_REQUIRE_ICLOUD=1 \
 
 1. 用 hardened runtime + entitlements 签名所有 Mach-O。
 2. 生成并签名 `Libzora.app`。
-3. 公证并 staple `Libzora.app`。
-4. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`，并公证、staple 它。
-5. 生成只包含居中 `Install Libzora.app` 图标的 DMG。
-6. 签名、公证并 staple DMG。
-7. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
+3. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`。
+4. 生成只包含居中 `Install Libzora.app` 图标的 DMG。
+5. 签名 DMG，并将其提交 Apple 公证（递归涵盖 DMG 与内嵌安装器、主应用和小组件），然后附加并验证票据。
+6. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
 
 ## 5. 验证结果
 

@@ -31,7 +31,12 @@ mkdir -p "$artifact_cache"
 mounted_image=""
 staged_output=""
 output_lock=""
+notary_pids=()
 cleanup() {
+  local pid
+  for pid in ${notary_pids[@]+"${notary_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
   if [[ -n "$mounted_image" ]]; then
     hdiutil detach -quiet "$mounted_image" || return
   fi
@@ -93,7 +98,7 @@ fi
 
 LIBZORA_DMG_STYLE=1
 
-process_artifact() {
+prepare_signed_dmg() {
   local rid="$1" artifact_id="$2" digest="$3"
   local bundle_dir="$work_root/$rid"
   local filename="Libzora-$version-$rid.dmg"
@@ -173,17 +178,38 @@ process_artifact() {
     --widget-base "$repo_root/src/Libzora.Widgets/LibzoraWidgets.macOS.entitlements" \
     --widget-output "$widget_entitlements_file" --widget-app-group "$widget_app_group"
   sign_macos_app "$app_root"
-  notarize_macos_artifact "$app_root"
   sign_macos_installer "$installer_root"
-  notarize_macos_artifact "$installer_root"
   create_dmg "$staged_output/$filename" "$installer_root"
-  sign_and_notarize_macos_dmg "$staged_output/$filename"
-  spctl --assess --type open --context context:primary-signature --verbose "$staged_output/$filename"
+  sign_macos_dmg "$staged_output/$filename"
 }
 
-process_artifact osx-arm64 "$arm_artifact" "$arm_digest"
-process_artifact osx-x64 "$intel_artifact" "$intel_digest"
+prepare_signed_dmg osx-arm64 "$arm_artifact" "$arm_digest"
+prepare_signed_dmg osx-x64 "$intel_artifact" "$intel_digest"
 if [[ "$check_only" == 0 ]]; then
+  arm_dmg="$staged_output/Libzora-$version-osx-arm64.dmg"
+  intel_dmg="$staged_output/Libzora-$version-osx-x64.dmg"
+  submit_macos_notarization "$arm_dmg" "$work_root/notary-osx-arm64.id"
+  submit_macos_notarization "$intel_dmg" "$work_root/notary-osx-x64.id"
+  IFS= read -r arm_submission_id < "$work_root/notary-osx-arm64.id"
+  IFS= read -r intel_submission_id < "$work_root/notary-osx-x64.id"
+
+  wait_and_staple_macos_notarization "$arm_dmg" "$arm_submission_id" &
+  arm_pid=$!
+  notary_pids+=("$arm_pid")
+  wait_and_staple_macos_notarization "$intel_dmg" "$intel_submission_id" &
+  intel_pid=$!
+  notary_pids+=("$intel_pid")
+
+  notary_failed=0
+  wait "$arm_pid" || notary_failed=1
+  wait "$intel_pid" || notary_failed=1
+  notary_pids=()
+  if (( notary_failed != 0 )); then
+    exit 1
+  fi
+
+  spctl --assess --type open --context context:primary-signature --verbose "$arm_dmg"
+  spctl --assess --type open --context context:primary-signature --verbose "$intel_dmg"
   (
     cd "$staged_output"
     shasum -a 256 ./Libzora-*.dmg | sed 's/  \.\//  /' > SHA256SUMS.txt

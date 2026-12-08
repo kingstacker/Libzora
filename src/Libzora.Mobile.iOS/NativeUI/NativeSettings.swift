@@ -52,7 +52,7 @@ struct NativeProfilePage: View {
                 summary = result; store.account = result.account
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
-            if !Task.isCancelled { await loadMembership() }
+            if showAccountEntry && !Task.isCancelled { await loadMembership() }
         }
     }
 
@@ -132,40 +132,50 @@ struct NativeProfilePage: View {
         .buttonStyle(NativeProfileCardRowButtonStyle())
     }
 
+    private var showAccountEntry: Bool {
+#if DEBUG || LIBZORA_ENABLE_ACCOUNT_UI
+        true
+#else
+        false
+#endif
+    }
+
     /// Account identity and cloud sync share the lead card, mirroring iOS Settings'
     /// Apple Account + iCloud grouping.
     @ViewBuilder private var accountSection: some View {
-        let signedIn = account?.isLoggedIn == true
-        let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
         profileCard {
-            NavigationLink { NativeAccountPage(store: store) } label: {
-                HStack(spacing: 14) {
-                    avatar(signedIn: signedIn, name: name)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 8) {
-                            Text(name).font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
-                                .foregroundStyle(NativeTheme.ink)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                            if signedIn, let membership, membership.plan != "free" {
-                                NativePlanBadge(text: membership.planName,
-                                                accent: NativeTheme.planAccent(membership.plan))
+            if showAccountEntry {
+                let signedIn = account?.isLoggedIn == true
+                let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
+                NavigationLink { NativeAccountPage(store: store) } label: {
+                    HStack(spacing: 14) {
+                        avatar(signedIn: signedIn, name: name)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Text(name).font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
+                                    .foregroundStyle(NativeTheme.ink)
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                if signedIn, let membership, membership.plan != "free" {
+                                    NativePlanBadge(text: membership.planName,
+                                                    accent: NativeTheme.planAccent(membership.plan))
+                                }
+                            }
+                            if let subtitle = accountSubtitle {
+                                Text(subtitle)
+                                    .font(NativeTheme.font(12, relativeTo: .caption))
+                                    .foregroundStyle(detailColor).lineLimit(2)
                             }
                         }
-                        if let subtitle = accountSubtitle {
-                            Text(subtitle)
-                                .font(NativeTheme.font(12, relativeTo: .caption))
-                                .foregroundStyle(detailColor).lineLimit(2)
-                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(detailColor.opacity(0.85))
                     }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(detailColor.opacity(0.85))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .contentShape(Rectangle())
-            }.accessibilityIdentifier("profile.account")
-            cardDivider()
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 16)
+                    .contentShape(Rectangle())
+                }.accessibilityIdentifier("profile.account")
+                cardDivider()
+            }
             NavigationLink { NativeSyncSettings(store: store) } label: {
                 profileRow(title: L("云同步"), value: summary?.sync ?? "")
             }.accessibilityIdentifier("profile.sync")

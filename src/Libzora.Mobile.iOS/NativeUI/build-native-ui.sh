@@ -6,6 +6,7 @@ set -euo pipefail
 native_rid="$1"
 native_output="$2"
 native_configuration="$3"
+enable_account_ui="${4:-}"
 native_source_dir="${0:A:h}"
 
 case "$native_rid" in
@@ -20,6 +21,9 @@ native_sdk_path="$(xcrun --sdk "$native_sdk" --show-sdk-path)"
 native_flags=(-O)
 if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-Onone -g -D DEBUG)
+fi
+if [[ "$enable_account_ui" == "true" || ( -z "$enable_account_ui" && "$native_configuration" == Debug ) ]]; then
+  native_flags+=(-D LIBZORA_ENABLE_ACCOUNT_UI)
 fi
 
 xcrun --sdk "$native_sdk" swiftc \

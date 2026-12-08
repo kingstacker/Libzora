@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml.Linq;
 using Libzora.Core;
 using SkiaSharp;
 
@@ -17,6 +18,52 @@ public static class WidgetSnapshotPublisher
     public const string FolderName = "LibzoraWidgets";
     public const string SnapshotFileName = "snapshot.json";
     public const string CoversFolderName = "covers";
+
+    /// <summary>
+    /// Reads the optional <c>LibzoraWidgetAppGroup</c> key from a macOS bundle's
+    /// <c>Contents/Info.plist</c> (handling both single-arch and universal layouts),
+    /// falling back to <see cref="AppGroupIdentifier"/> outside signed bundles.
+    /// </summary>
+    public static string ResolveMacAppGroupIdentifier(string? baseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(baseDirectory))
+            return AppGroupIdentifier;
+        try
+        {
+            var current = new DirectoryInfo(Path.GetFullPath(baseDirectory));
+            for (var depth = 0; depth < 4 && current is not null; depth++, current = current.Parent)
+            {
+                if (!string.Equals(current.Name, "Contents", StringComparison.Ordinal))
+                    continue;
+                var infoPlistPath = Path.Combine(current.FullName, "Info.plist");
+                if (!File.Exists(infoPlistPath))
+                    break;
+                var document = XDocument.Load(infoPlistPath);
+                var dict = document.Root?.Element("dict");
+                if (dict is null)
+                    break;
+                var expectValue = false;
+                foreach (var element in dict.Elements())
+                {
+                    if (!expectValue)
+                    {
+                        if (element.Name.LocalName == "key" && element.Value == "LibzoraWidgetAppGroup")
+                            expectValue = true;
+                        continue;
+                    }
+                    if (element.Name.LocalName == "string" && !string.IsNullOrWhiteSpace(element.Value))
+                        return element.Value.Trim();
+                    break;
+                }
+                break;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                               or System.Xml.XmlException or ArgumentException)
+        {
+        }
+        return AppGroupIdentifier;
+    }
 
     private const int CoverPixelSize = 420;
     private const int CoverQuality = 84;

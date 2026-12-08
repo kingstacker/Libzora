@@ -47,6 +47,36 @@ class MacOSICloudSigningTests(unittest.TestCase):
         self.assertEqual("Production", app["com.apple.developer.icloud-container-environment"])
         self.assertEqual([SIGNING.CONTAINER], app["com.apple.developer.ubiquity-container-identifiers"])
 
+    def test_apple_wildcard_cloud_services_authorize_cloud_documents(self):
+        for services in ("*", ["*"]):
+            profile = copy.deepcopy(self.profile)
+            profile["Entitlements"]["com.apple.developer.icloud-services"] = services
+            _, app = SIGNING.prepare(self.base, profile)
+            self.assertEqual(["CloudDocuments"], app["com.apple.developer.icloud-services"])
+
+    def test_legacy_widget_group_requires_matching_mac_distribution_profile(self):
+        profile = copy.deepcopy(self.profile)
+        profile["Platform"] = ["OSX"]
+        profile["Entitlements"]["com.apple.application-identifier"] += ".widgets"
+        profile["Entitlements"]["com.apple.security.application-groups"] = [SIGNING.DEFAULT_APP_GROUP]
+        widget = SIGNING.prepare_widget_entitlements({}, SIGNING.DEFAULT_APP_GROUP, profile)
+        self.assertEqual("ABCDEFGHIJ." + SIGNING.BUNDLE_ID + ".widgets", widget["com.apple.application-identifier"])
+        self.assertEqual("ABCDEFGHIJ", widget["com.apple.developer.team-identifier"])
+        wildcard_profile = copy.deepcopy(profile)
+        wildcard_profile["Entitlements"]["com.apple.security.application-groups"] = ["ABCDEFGHIJ.*"]
+        SIGNING.prepare_widget_entitlements({}, "ABCDEFGHIJ." + SIGNING.DEFAULT_APP_GROUP, wildcard_profile)
+        for key, value in (
+            ("com.apple.application-identifier", "ABCDEFGHIJ.other.app"),
+            ("com.apple.security.application-groups", ["group.other.app"]),
+        ):
+            invalid = copy.deepcopy(profile)
+            invalid["Entitlements"][key] = value
+            with self.assertRaises(ValueError):
+                SIGNING.prepare_widget_entitlements({}, SIGNING.DEFAULT_APP_GROUP, invalid)
+        profile["Platform"] = ["iOS"]
+        with self.assertRaises(ValueError):
+            SIGNING.prepare_widget_entitlements({}, SIGNING.DEFAULT_APP_GROUP, profile)
+
     def test_wrong_app_expiry_container_service_and_environment_are_rejected(self):
         invalid = []
         profile = copy.deepcopy(self.profile); profile["ExpirationDate"] = datetime.now(timezone.utc) - timedelta(days=1); invalid.append(profile)
@@ -64,6 +94,34 @@ class MacOSICloudSigningTests(unittest.TestCase):
         for profile in invalid:
             with self.subTest(profile=profile):
                 with self.assertRaises(ValueError): SIGNING.prepare(self.base, profile)
+
+    def test_widget_app_group_uses_team_prefix_when_signed_and_default_for_adhoc(self):
+        self.assertIsNone(SIGNING.extract_team_id(None, "-", None))
+        self.assertEqual(SIGNING.DEFAULT_APP_GROUP, SIGNING.resolve_widget_app_group(None, "-"))
+
+        identity = "Developer ID Application: Test Developer (XYZ1234567)"
+        self.assertEqual("XYZ1234567", SIGNING.extract_team_id(None, identity, None))
+        self.assertEqual(
+            "XYZ1234567." + SIGNING.DEFAULT_APP_GROUP,
+            SIGNING.resolve_widget_app_group(None, identity),
+        )
+        self.assertEqual(
+            "ABCDEFGHIJ." + SIGNING.DEFAULT_APP_GROUP,
+            SIGNING.resolve_widget_app_group(self.profile, identity),
+        )
+        self.assertEqual(
+            "CUSTOMTEAM.group.custom",
+            SIGNING.resolve_widget_app_group(self.profile, identity, explicit_group="CUSTOMTEAM.group.custom"),
+        )
+
+        with (ROOT / "src/Libzora.Widgets/LibzoraWidgets.macOS.entitlements").open("rb") as stream:
+            widget_base = plistlib.load(stream)
+        updated = SIGNING.prepare_widget_entitlements(widget_base, "ABCDEFGHIJ." + SIGNING.DEFAULT_APP_GROUP)
+        self.assertTrue(updated["com.apple.security.app-sandbox"])
+        self.assertEqual(
+            ["ABCDEFGHIJ." + SIGNING.DEFAULT_APP_GROUP],
+            updated["com.apple.security.application-groups"],
+        )
 
 
 if __name__ == "__main__":

@@ -389,7 +389,10 @@ python3 -I "$repo_root/scripts/prepare-macos-icloud-signing.py" \
 # Use the same signing and packaging steps for fresh builds and CI artifacts.
 source "$repo_root/scripts/macos/distribution.sh"
 sign_keychain_args=()
-sign_args=(--force)
+if [[ -n "${APPLE_SIGNING_KEYCHAIN:-}" ]]; then
+  sign_keychain_args=(--keychain "$APPLE_SIGNING_KEYCHAIN")
+fi
+sign_args=(--force ${sign_keychain_args[@]+"${sign_keychain_args[@]}"})
 if [[ "$signing_identity" != "-" ]]; then
   sign_args+=(--options runtime --timestamp)
 fi
@@ -496,3 +499,6 @@ notarize_macos_artifact "$installer_root"
 dmg_path="$output_root/Libzora-$version-$rid.dmg"
 create_dmg "$dmg_path" "$installer_root"
 sign_and_notarize_macos_dmg "$dmg_path"
+if [[ "$require_notarization" == "1" ]]; then
+  spctl --assess --type open --context context:primary-signature --verbose "$dmg_path"
+fi

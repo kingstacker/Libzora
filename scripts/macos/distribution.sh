@@ -88,11 +88,25 @@ notarize_macos_artifact() {
   fi
   local response submission_id status
   printf 'Submitting %s to Apple notarization\n' "$artifact"
-  if ! response="$(xcrun notarytool submit "$submission" "${options[@]}" --wait --output-format json)"; then
+  if ! response="$(xcrun notarytool submit "$submission" "${options[@]}" --output-format json)"; then
     printf '%s\n' "$response" >&2
     return 1
   fi
   submission_id="$(printf '%s' "$response" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+  printf 'Apple notarization submission: %s\n' "$submission_id"
+  local result_file=""
+  if [[ -n "${APPLE_NOTARY_RESULTS_DIR:-}" ]]; then
+    mkdir -p "$APPLE_NOTARY_RESULTS_DIR"
+    result_file="$APPLE_NOTARY_RESULTS_DIR/$submission_id.json"
+    printf '%s\n' "$response" > "$result_file"
+  fi
+  if ! response="$(xcrun notarytool wait "$submission_id" "${options[@]}" --output-format json)"; then
+    printf '%s\n' "$response" >&2
+    return 1
+  fi
+  if [[ -n "$result_file" ]]; then
+    printf '%s\n' "$response" > "$result_file"
+  fi
   status="$(printf '%s' "$response" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
   printf 'Apple notarization for %s: %s (%s)\n' "$artifact" "$status" "$submission_id"
   if [[ "$status" != "Accepted" ]]; then

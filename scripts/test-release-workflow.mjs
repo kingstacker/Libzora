@@ -181,7 +181,23 @@ for (const [name, source] of [['Release', workflow], ['Development Build', devel
     assert.match(macosJob, /iconutil --convert iconset/);
     assert.match(macosJob, /codesign --verify --deep --strict/);
   });
+
+  test(`${name} confines Apple credentials to setup and cleans before artifact upload`, () => {
+    const macosJob = source.match(/\n  macos:\n[\s\S]*?(?=\n  [\w-]+:|$)/)?.[0];
+    assert.match(source, /\npermissions:\n  contents: read\n/);
+    assert.match(macosJob, /timeout-minutes: 360/);
+    assert.match(macosJob, /run: python3 -I scripts\/macos\/ci-signing\.py\n/);
+    assert.match(macosJob, /Remove Apple signing credentials\n\s+if: always\(\)/);
+    assert(macosJob.indexOf('ci-signing.py cleanup') < macosJob.indexOf('actions/upload-artifact@'));
+    assert.match(macosJob, /path: \$\{\{ runner\.temp \}\}\/libzora-notary-results\/\*\.json/);
+    assert.doesNotMatch(macosJob, /echo.*APPLE_|path:.*libzora-apple-signing/);
+  });
 }
+
+test('development public releases require signed integration builds and preserve in-flight notarization', () => {
+  assert.match(developmentWorkflow, /if: github\.ref == 'refs\/heads\/dev' \|\| github\.ref == 'refs\/heads\/master'/);
+  assert.match(developmentWorkflow, /cancel-in-progress: false/);
+});
 
 test('all platforms and changelog use the prepared SHA and tag creation stays behind the gate', () => {
   assert.equal((workflow.match(/ref: \$\{\{ needs\.prepare\.outputs\.source_sha \}\}/g) || []).length, 4);
@@ -205,7 +221,7 @@ test('development builds keep manual triggers, platform artifacts and complete p
   }
   const publishJob = developmentWorkflow.slice(developmentWorkflow.indexOf('\n  publish:'));
   assert.match(publishJob, /needs: \[prepare, windows, linux, macos\]/);
-  assert.match(publishJob, /if: \$\{\{ inputs\.platform == 'all' && \(github\.ref_name == 'dev' \|\| github\.ref_name == 'develop' \|\| startsWith\(github\.ref_name, 'dev\/'\)\) \}\}/);
+  assert.match(publishJob, /if: \$\{\{ inputs\.platform == 'all' && github\.ref == 'refs\/heads\/dev' \}\}/);
   assert.match(publishJob, /ref: \$\{\{ github\.sha \}\}/);
   assert(publishJob.indexOf('Check out release workspace') < publishJob.indexOf('actions/download-artifact@'));
   assert.match(publishJob, /sha256sum \* > SHA256SUMS\.txt/);

@@ -14,7 +14,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
@@ -217,7 +217,7 @@ jobs:
     if: needs.prepare.outputs.publish == 'true'
     name: Build macOS package (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -276,83 +276,32 @@ jobs:
           restore-keys: |
             macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-
       - name: Configure Apple signing and notarization
+        id: signing
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
           APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
         shell: bash
-        run: |
-          set -euo pipefail
-          has_certificate=false
-          [[ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ]] && has_certificate=true
-          has_notary=false
-          [[ -n "${APPLE_NOTARY_KEY_BASE64:-}${APPLE_NOTARY_KEY_ID:-}${APPLE_NOTARY_ISSUER:-}" ]] && has_notary=true
-
-          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$has_certificate" == false ]]; then
-            echo "APPLE_SIGNING_IDENTITY requires APPLE_CERTIFICATE_P12_BASE64." >&2
-            exit 1
-          fi
-          if [[ "$has_certificate" == false && "$has_notary" == false ]]; then
-            echo "No Apple distribution credentials configured; the package will be ad-hoc signed."
-            exit 0
-          fi
-          if [[ "$has_certificate" == false || "$has_notary" == false || -z "${APPLE_CERTIFICATE_PASSWORD:-}" || -z "${APPLE_NOTARY_KEY_BASE64:-}" || -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER:-}" ]]; then
-            echo "Configure APPLE_CERTIFICATE_P12_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY_BASE64, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER together, or leave all of them unset for an ad-hoc build." >&2
-            exit 1
-          fi
-
-          if [[ -z "${APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64:-}" ]]; then
-            echo "Configure APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 with a Developer ID profile authorizing iCloud.com.kingstacker.libzora." >&2
-            exit 1
-          fi
-          icloud_profile="$RUNNER_TEMP/libzora-icloud.provisionprofile"
-          printf '%s' "$APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64" | base64 -D > "$icloud_profile"
-          chmod 600 "$icloud_profile"
-
-          keychain="$RUNNER_TEMP/libzora-signing.keychain-db"
-          keychain_password="${APPLE_KEYCHAIN_PASSWORD:-$(openssl rand -hex 24)}"
-          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$RUNNER_TEMP/libzora-certificate.p12"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/libzora-certificate.p12" \
-            -k "$keychain" -P "${APPLE_CERTIFICATE_PASSWORD:-}" \
-            -T /usr/bin/codesign -T /usr/bin/security
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$keychain_password" "$keychain" >/dev/null
-
-          identity="${APPLE_SIGNING_IDENTITY:-}"
-          if [[ -z "$identity" ]]; then
-            identity="$(security find-identity -v -p codesigning "$keychain" |
-              sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
-          fi
-          if [[ -z "$identity" ]]; then
-            echo "No Developer ID Application identity was found in the imported certificate." >&2
-            exit 1
-          fi
-
-          notary_key="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-          echo "$APPLE_NOTARY_KEY_BASE64" | base64 -D > "$notary_key"
-          chmod 600 "$notary_key"
-          {
-            echo "APPLE_SIGNING_IDENTITY=$identity"
-            echo "APPLE_NOTARY_KEY_PATH=$notary_key"
-            echo "APPLE_NOTARY_KEY_ID=$APPLE_NOTARY_KEY_ID"
-            echo "APPLE_NOTARY_ISSUER=$APPLE_NOTARY_ISSUER"
-            echo "APPLE_REQUIRE_NOTARIZATION=1"
-            echo "APPLE_ICLOUD_PROVISIONING_PROFILE=$icloud_profile"
-            echo "APPLE_REQUIRE_ICLOUD=1"
-          } >> "$GITHUB_ENV"
-          echo "Configured Developer ID signing and notarization."
+        run: python3 -I scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
         run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}'
+      - name: Remove Apple signing credentials
+        if: always()
+        shell: bash
+        run: python3 -I scripts/macos/ci-signing.py cleanup
+      - name: Preserve Apple notarization submission results
+        if: ${{ always() && env.APPLE_NOTARY_RESULTS_DIR != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apple-notarization-${{ github.run_id }}-${{ matrix.rid }}
+          path: ${{ runner.temp }}/libzora-notary-results/*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify and smoke-test macOS bundle
         shell: bash
         run: |
@@ -413,6 +362,8 @@ jobs:
           compression-level: 0
 
   github-release:
+    permissions:
+      contents: write
     name: Publish Windows, Linux, and macOS release
     needs: [prepare, windows, linux, macos]
     runs-on: ubuntu-24.04

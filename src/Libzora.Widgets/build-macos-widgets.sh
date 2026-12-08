@@ -8,6 +8,7 @@ arches="$1"
 native_output="$2"
 short_version="${3:-1.1.3}"
 build_version="${4:-1}"
+app_group="${5:-group.com.kingstacker.libzora}"
 source_dir="${0:A:h}/Shared"
 font_dir="${0:A:h}/../Libzora.App/Assets/Fonts"
 appex="$native_output/LibzoraWidgets.appex"
@@ -86,6 +87,7 @@ cat > "$appex/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>$short_version</string>
   <key>CFBundleVersion</key><string>$build_version</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LibzoraWidgetAppGroup</key><string>$app_group</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSExtension</key>
   <dict>

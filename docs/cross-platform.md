@@ -167,8 +167,8 @@ EPUB typography preferences.
 The `Development Build` GitHub Actions workflow runs only when manually
 dispatched. It chooses the next development version based on the latest stable
 release (or a manually supplied base version). Its `platform` input defaults to
-`all`, building Windows, Linux and macOS packages. A complete build on `dev`,
-`develop` or a `dev/` branch publishes a GitHub pre-release tagged with the
+`all`, building Windows, Linux and macOS packages. A complete build on `dev`
+publishes a GitHub pre-release tagged with the
 development version. Selecting `windows`, `linux` or `macos` builds only that
 platform and keeps its artifacts for seven days without publishing an incomplete
 Release. Development builds and pre-releases do not read, validate, maintain or
@@ -228,24 +228,20 @@ mirror when available (calibre's official plugin index otherwise), validated
 as a plugin ZIP and installed with the detected `calibre-customize`. These
 downloads never become part of a Libzora release artifact.
 
-Local macOS builds and GitHub Releases use ad-hoc signing when Apple
-distribution credentials are not configured. The Gatekeeper override steps
-required for that build are in `macos-adhoc-install.md`. Development Build
-pre-releases are always ad-hoc signed; only the stable Release workflow imports
-distribution credentials.
+GitHub Actions signs macOS releases with Developer ID, notarizes and staples the
+app, installer and final DMG, and verifies Gatekeeper acceptance before uploading
+release assets. Development Build uses this path on `dev` and `master`. A complete
+build on `dev` publishes a pre-release automatically. Other branches support
+ad-hoc artifact previews. The maintainer can also sign existing Actions artifacts
+locally with `scripts/sign-macos-build.sh`.
 
-For normal Gatekeeper-approved distribution, configure these repository
-secrets:
-`APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, and `APPLE_NOTARY_ISSUER`.
-`APPLE_SIGNING_IDENTITY` and `APPLE_KEYCHAIN_PASSWORD` are optional; the
-workflow discovers the Developer ID identity and generates a temporary
-keychain password when they are omitted. The release job imports the
-certificate, signs with the hardened runtime, notarizes, staples and validates
-the app, then signs, notarizes and staples the DMG as well. Supplying only part
-of the required credentials fails the release instead of silently falling back
-to ad-hoc signing. Step-by-step certificate and API-key setup, including local
-notarization without CI, is in [macos-notarization.md](macos-notarization.md).
+Automated release credentials are stored in GitHub Actions Secrets and imported
+into a temporary private runner keychain and directory with cleanup on failure
+and success. Protect local originals and offline backups. Never commit private
+keys, passwords or their encoded/encrypted contents, or expose them in docs,
+logs or artifacts. Review the complete staged diff and every outgoing commit
+before submitting code to GitHub. Setup and security requirements are in
+[macos-notarization.md](macos-notarization.md).
 
 `scripts/macos/Libzora.entitlements` grants the hardened runtime's JIT,
 unsigned-executable-memory and library-validation exceptions required by the

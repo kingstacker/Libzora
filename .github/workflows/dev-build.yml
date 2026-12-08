@@ -21,11 +21,11 @@ on:
           - linux
           - macos
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: development-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -170,7 +170,7 @@ jobs:
     if: inputs.platform == 'all' || inputs.platform == 'macos'
     needs: prepare
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -220,9 +220,34 @@ jobs:
           key: macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-${{ steps.xcode.outputs.cache-key }}-${{ hashFiles('scripts/build-macos-mtp-deps.sh', 'docs/macos-mtp-corresponding-source.md') }}
           restore-keys: |
             macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-
+      - name: Configure Apple signing and notarization
+        id: signing
+        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
+        shell: bash
+        run: python3 -I scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
         run: bash scripts/build-macos-release.sh "$DEV_VERSION" artifacts/development-macos "${{ matrix.rid }}"
+      - name: Remove Apple signing credentials
+        if: always()
+        shell: bash
+        run: python3 -I scripts/macos/ci-signing.py cleanup
+      - name: Preserve Apple notarization submission results
+        if: ${{ always() && env.APPLE_NOTARY_RESULTS_DIR != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apple-notarization-${{ github.run_id }}-${{ matrix.rid }}
+          path: ${{ runner.temp }}/libzora-notary-results/*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify and smoke-test macOS bundle
         shell: bash
         run: |
@@ -283,9 +308,11 @@ jobs:
           compression-level: 0
 
   publish:
+    permissions:
+      contents: write
     name: Publish development GitHub Release
     needs: [prepare, windows, linux, macos]
-    if: ${{ inputs.platform == 'all' && (github.ref_name == 'dev' || github.ref_name == 'develop' || startsWith(github.ref_name, 'dev/')) }}
+    if: ${{ inputs.platform == 'all' && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     env:
       DEV_VERSION: ${{ needs.prepare.outputs.version }}

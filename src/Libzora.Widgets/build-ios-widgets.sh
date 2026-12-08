@@ -20,15 +20,17 @@ appex="$native_output/LibzoraWidgets.appex"
 entitlements_path="${0:A:h}/LibzoraWidgets.iOS.entitlements"
 
 case "$native_rid" in
-  ios-arm64) native_sdk=iphoneos; native_target=arm64-apple-ios17.0 ;;
-  iossimulator-arm64) native_sdk=iphonesimulator; native_target=arm64-apple-ios17.0-simulator ;;
-  iossimulator-x64) native_sdk=iphonesimulator; native_target=x86_64-apple-ios17.0-simulator ;;
+  ios-arm64) native_sdk=iphoneos; native_platform=iPhoneOS; native_target=arm64-apple-ios17.0 ;;
+  iossimulator-arm64) native_sdk=iphonesimulator; native_platform=iPhoneSimulator; native_target=arm64-apple-ios17.0-simulator ;;
+  iossimulator-x64) native_sdk=iphonesimulator; native_platform=iPhoneSimulator; native_target=x86_64-apple-ios17.0-simulator ;;
   *) print -u2 "Unsupported iOS widget runtime: $native_rid"; exit 1 ;;
 esac
 
 native_flags=(-O)
 if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-Onone -g)
+elif [[ "$native_rid" == ios-arm64 ]]; then
+  native_flags+=(-g)
 fi
 # Simulator code signing is ad-hoc and the entitlement lookup reads the
 # Mach-O section; device signatures carry the entitlements instead.
@@ -64,11 +66,16 @@ for group in entitlements.get("com.apple.security.application-groups", []):
         raise SystemExit("Widget provisioning profile does not authorize its App Group.")
 entitlements["application-identifier"] = application_id
 entitlements["com.apple.developer.team-identifier"] = allowed["com.apple.developer.team-identifier"]
-entitlements["get-task-allow"] = allowed.get("get-task-allow", False)
+if allowed.get("get-task-allow"):
+    entitlements["get-task-allow"] = True
+if allowed.get("beta-reports-active"):
+    entitlements["beta-reports-active"] = True
 Path(output_path).write_bytes(plistlib.dumps(entitlements))
 PY
 fi
 native_sdk_path="$(xcrun --sdk "$native_sdk" --show-sdk-path)"
+native_sdk_version="$(xcrun --sdk "$native_sdk" --show-sdk-version)"
+native_sdk_build="$(xcrun --sdk "$native_sdk" --show-sdk-build-version)"
 
 # App extensions enter through Foundation's NSExtensionMain. Without this the
 # Swift-generated main from @main runs and returns on iOS 26, so chronod never
@@ -84,9 +91,16 @@ xcrun --sdk "$native_sdk" swiftc \
   "$source_dir"/*.swift \
   -o "$appex/LibzoraWidgets"
 
-rm -rf "$appex/LibzoraWidgets.dSYM"
+if [[ "$native_rid" == ios-arm64 && "$native_configuration" == Release ]]; then
+  rm -rf "$appex.dSYM"
+  mv "$appex/LibzoraWidgets.dSYM" "$appex.dSYM"
+  xcrun --sdk "$native_sdk" strip -S "$appex/LibzoraWidgets"
+else
+  rm -rf "$appex/LibzoraWidgets.dSYM"
+fi
 mkdir -p "$appex/Fonts"
 cp "$font_dir/KingHwaOldSong-v3.0.ttf" "$font_dir/KingHwaOldSong-LICENSE.txt" "$appex/Fonts/"
+cp "${0:A:h}/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"
 cat > "$appex/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -100,7 +114,13 @@ cat > "$appex/Info.plist" <<EOF
   <key>CFBundleName</key><string>LibzoraWidgets</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>$short_version</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>$native_platform</string></array>
   <key>CFBundleVersion</key><string>$build_version</string>
+  <key>DTPlatformBuild</key><string>$native_sdk_build</string>
+  <key>DTPlatformName</key><string>$native_sdk</string>
+  <key>DTPlatformVersion</key><string>$native_sdk_version</string>
+  <key>DTSDKBuild</key><string>$native_sdk_build</string>
+  <key>DTSDKName</key><string>$native_sdk$native_sdk_version</string>
   <key>MinimumOSVersion</key><string>17.0</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
   <key>UIAppFonts</key><array><string>Fonts/KingHwaOldSong-v3.0.ttf</string></array>
@@ -111,4 +131,7 @@ cat > "$appex/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+if [[ "$native_rid" == ios-arm64 ]]; then
+  plutil -insert UIRequiredDeviceCapabilities -json '["arm64"]' "$appex/Info.plist"
+fi
 plutil -lint "$appex/Info.plist" >/dev/null

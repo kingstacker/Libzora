@@ -574,6 +574,13 @@ struct WidgetReadingTreeLogicTests {
         check(KkFormat.compactCount(25_600, isChinese: false) == "25.6k",
               "Large English counts >= 10k compact cleanly with k")
 
+        check(KkSnapshotStore.resolveAppGroup(nil) == KkSnapshotStore.defaultAppGroup,
+              "Nil configured widget app group falls back to default")
+        check(KkSnapshotStore.resolveAppGroup("   ") == KkSnapshotStore.defaultAppGroup,
+              "Blank configured widget app group falls back to default")
+        check(KkSnapshotStore.resolveAppGroup("TEAM123456.group.com.kingstacker.libzora") == "TEAM123456.group.com.kingstacker.libzora",
+              "Configured Team-prefixed widget app group is preserved")
+
         print("Passed \(assertions) widget reading tree regression assertions.")
     }
 }

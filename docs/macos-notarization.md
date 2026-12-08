@@ -1,7 +1,54 @@
 # macOS 签名与 Apple 公证
 
-Libzora 的 macOS 发布流程已经包含 Developer ID 签名、公证（notarization）和
-stapling。需要准备的只有 Apple Developer 账号和一组 CI secrets。
+Libzora 的 macOS DMG 支持 Developer ID 签名、Apple 公证和公证票据附加。
+签名可以在维护者的 Mac 完成，也可以由配置了发布凭据的 CI 完成。
+
+## GitHub Actions 构建，在本机签名
+
+在 GitHub Actions 的 **Development Build** 工作流选择 `platform=macos`，
+等待两个架构的构建成功。Developer ID Application 私钥留在本机登录钥匙串中。
+用 Apple 账户的 App 专用密码设置本机公证凭据，命令会交互式读取密码。
+
+```sh
+xcrun notarytool store-credentials libzora-notary --apple-id 'your-apple-id' --team-id 'YOURTEAMID'
+```
+
+复制 Actions 运行页面 URL 中的数字编号，在已登录 GitHub CLI 的 Mac 上运行：
+
+```sh
+bash scripts/sign-macos-build.sh RUN_ID
+```
+
+命令核对运行来源、提交和下载产物的 SHA-256，然后对原 DMG 中的应用和安装器重新签名，
+生成新 DMG 并完成 Apple 公证。最终的两个 DMG 和 `SHA256SUMS.txt` 位于
+`artifacts/macos-signed/<开发版版本>/`。发布时使用该目录里的文件。
+需要核对提交时可设置 `LIBZORA_EXPECTED_COMMIT` 为完整 commit SHA。
+`--check` 可单独验证两个原始构建包。使用公证配置前先在本机完成账户验证。
+
+命令默认从 `~/Library/Application Support/Libzora/macOS Signing/` 读取
+`Libzora_DeveloperID.provisionprofile`，将主应用的 iCloud 授权带入最终包。
+可通过 `APPLE_ICLOUD_PROVISIONING_PROFILE` 指定其他文件，或设置
+`APPLE_REQUIRE_ICLOUD=1` 要求该文件必须存在。描述文件须为 macOS Developer ID 类型，
+授权 `io.github.kingstacker.libzora` 和 `iCloud.com.kingstacker.libzora`。
+
+带有 `LibzoraWidgetAppGroup` 元数据的新构建会在本机签名时写入团队前缀的共享组名。
+历史构建保留编译时的 `group.com.kingstacker.libzora`，并使用同一目录中的
+`Libzora_Widgets_DeveloperID.provisionprofile` 授权小组件访问该组。
+`APPLE_WIDGET_PROVISIONING_PROFILE` 可覆盖该路径。小组件描述文件须授权
+`io.github.kingstacker.libzora.widgets` 和使用的共享组。
+
+Actions 下载遵循当前终端的代理配置。完整下载通过摘要校验后缓存到
+`~/Library/Caches/Libzora/macOS Actions/<RUN_ID>/`，重试时会再次核对摘要并复用缓存。
+需要重复生成同一版本时，将另一个输出目录作为第二个参数传入。
+应用、安装器和最终 DMG 会依次提交 Apple 公证，每一步通过后都附加并验证票据。
+GitHub 发布步骤使用最终输出目录中的 DMG 和校验文件。
+
+换电脑时，签名私钥需要从旧 Mac 的钥匙串导出为加密 `.p12` 并转移到新 Mac。
+Apple 网站提供证书公钥和描述文件下载，原私钥的恢复依赖本机备份。
+
+## GitHub Actions 自动签名
+
+以下章节说明在受控的发布作业内配置签名时需要的 Apple 资产和 secrets。
 
 ## 1. 前提
 

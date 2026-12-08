@@ -1,17 +1,19 @@
 import SwiftUI
+import UIKit
+import ImageIO
 
 /// Places the note card next to the tapped reference. The anchor arrives in
 /// the rendered reader surface's coordinate space, the same space the
 /// selection toolbar maps from, so a single scale accounts for any difference
 /// between the Avalonia viewport and the SwiftUI overlay.
 enum NativeFootnoteCardLayout {
-    static func width(in size: CGSize) -> CGFloat {
-        max(180, min(360, size.width - 32))
+    static func width(in size: CGSize, isMedia: Bool = false) -> CGFloat {
+        max(180, min(isMedia ? 460 : 360, size.width - 32))
     }
 
     static func center(anchor: ReaderFootnoteAnchor, cardHeight: CGFloat, in size: CGSize,
-                       bottomInset: CGFloat, chromeVisible: Bool) -> CGPoint {
-        let width = width(in: size)
+                       bottomInset: CGFloat, chromeVisible: Bool, isMedia: Bool = false) -> CGPoint {
+        let width = width(in: size, isMedia: isMedia)
         let surfaceHeight = max(1, size.height - bottomInset)
         let scaleX = anchor.viewportWidth > 1 ? size.width / CGFloat(anchor.viewportWidth) : 1
         let scaleY = anchor.viewportHeight > 1 ? surfaceHeight / CGFloat(anchor.viewportHeight) : 1
@@ -54,10 +56,19 @@ struct NativeReaderFootnoteCard: View {
     let cardWidth: CGFloat
     let close: () -> Void
     let jump: () -> Void
+    let openMedia: () -> Void
     @State private var dragOffset: CGFloat = 0
     @State private var noteHeight: CGFloat = 0
+    @State private var mediaDecodeFailed = false
     private static let maximumNoteHeight: CGFloat = 220
+    private static let maximumMediaHeight: CGFloat = 220
+    private static let maximumCaptionHeight: CGFloat = 88
     private var noteWidth: CGFloat { max(1, cardWidth - 28) }
+    private var showsMediaPreview: Bool {
+        footnote.isMedia
+            && !mediaDecodeFailed
+            && !(footnote.mediaPath?.isEmpty ?? true)
+    }
 
     var body: some View {
         let _ = uiLocale
@@ -77,7 +88,7 @@ struct NativeReaderFootnoteCard: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(L("定位原注"))
+                    .accessibilityLabel(footnote.isMedia ? L("定位图表") : L("定位原注"))
                     .accessibilityIdentifier("reader.footnote.jump")
                 }
                 Button(action: close) {
@@ -87,17 +98,36 @@ struct NativeReaderFootnoteCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L("关闭注释"))
+                .accessibilityLabel(footnote.isMedia ? L("关闭图表") : L("关闭注释"))
                 .accessibilityIdentifier("reader.footnote.close")
             }
             if footnote.loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(L("正在查找注释…")).font(NativeTheme.font(14))
+                    Text(footnote.isMedia ? L("正在加载图表…") : L("正在查找注释…"))
+                        .font(NativeTheme.font(14))
                         .foregroundStyle(NativeTheme.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6)
+            } else if showsMediaPreview, let mediaPath = footnote.mediaPath {
+                VStack(alignment: .leading, spacing: 8) {
+                    NativeFootnoteMediaPreview(
+                        path: mediaPath,
+                        kind: footnote.mediaKind ?? "image",
+                        availableWidth: noteWidth,
+                        maxHeight: Self.maximumMediaHeight,
+                        onTap: openMedia,
+                        onFailure: { mediaDecodeFailed = true })
+                    if let text = footnote.text, !text.isEmpty {
+                        if noteHeight > Self.maximumCaptionHeight {
+                            ScrollView { captionText(text) }
+                                .frame(height: Self.maximumCaptionHeight)
+                        } else {
+                            captionText(text)
+                        }
+                    }
+                }
             } else if let text = footnote.text, !text.isEmpty {
                 if noteHeight > Self.maximumNoteHeight {
                     // Short notes get a card that hugs the text; only a note
@@ -108,7 +138,9 @@ struct NativeReaderFootnoteCard: View {
                     noteText(text)
                 }
             } else {
-                Text(footnote.error ?? L("未找到注释内容"))
+                Text(footnote.isMedia && mediaDecodeFailed
+                     ? L("无法显示图表")
+                     : (footnote.error ?? L("未找到注释内容")))
                     .font(NativeTheme.font(14))
                     .foregroundStyle(NativeTheme.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,22 +150,34 @@ struct NativeReaderFootnoteCard: View {
         .padding(14)
         .background(alignment: .topLeading) {
             if let text = footnote.text, !text.isEmpty {
-                noteText(text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: noteWidth, alignment: .leading)
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: NativeFootnoteNoteHeightKey.self,
-                            value: proxy.size.height)
-                    })
-                    .hidden()
-                    .accessibilityHidden(true)
+                Group {
+                    if showsMediaPreview {
+                        captionText(text)
+                    } else {
+                        noteText(text)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: noteWidth, alignment: .leading)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: NativeFootnoteNoteHeightKey.self,
+                        value: proxy.size.height)
+                })
+                .hidden()
+                .accessibilityHidden(true)
             }
         }
         .onPreferenceChange(NativeFootnoteNoteHeightKey.self) { height in
             if height > 0 { noteHeight = height }
         }
-        .onChange(of: footnote.id) { _ in noteHeight = 0 }
+        .onChange(of: footnote.id) { _ in
+            noteHeight = 0
+            mediaDecodeFailed = false
+        }
+        .onChange(of: footnote.mediaPath) { _ in
+            mediaDecodeFailed = false
+        }
         .modifier(NativeFloatingSurface())
         .offset(y: dragOffset)
         .gesture(
@@ -154,5 +198,168 @@ struct NativeReaderFootnoteCard: View {
             .lineSpacing(5)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func captionText(_ text: String) -> some View {
+        Text(text)
+            .font(NativeTheme.font(13, relativeTo: .footnote))
+            .foregroundStyle(NativeTheme.secondary)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct NativeFootnoteMediaPreview: View {
+    let path: String
+    let kind: String
+    let availableWidth: CGFloat
+    let maxHeight: CGFloat
+    let onTap: () -> Void
+    let onFailure: () -> Void
+
+    @State private var loadedImage: UIImage?
+    @State private var decodedPath: String?
+
+    private var predictedSize: CGSize {
+        guard let pixelSize = Self.imageSize(at: path),
+              pixelSize.width > 0,
+              pixelSize.height > 0 else {
+            return CGSize(width: availableWidth, height: min(maxHeight, 140))
+        }
+        if kind == "table" {
+            let scale = availableWidth / pixelSize.width
+            let height = pixelSize.height * scale
+            return CGSize(width: availableWidth, height: min(maxHeight, max(44, height)))
+        }
+        let scale = min(1.0, min(availableWidth / pixelSize.width, maxHeight / pixelSize.height))
+        return CGSize(
+            width: max(44, pixelSize.width * scale),
+            height: max(44, pixelSize.height * scale))
+    }
+
+    private var isTableClipped: Bool {
+        guard kind == "table",
+              let pixelSize = Self.imageSize(at: path),
+              pixelSize.width > 0 else {
+            return false
+        }
+        return pixelSize.height * (availableWidth / pixelSize.width) > maxHeight
+    }
+
+    var body: some View {
+        let boxSize = predictedSize
+        Button(action: onTap) {
+            ZStack(alignment: .top) {
+                Color.clear
+                if let image = loadedImage, decodedPath == path {
+                    if kind == "table" {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: boxSize.width, alignment: .top)
+                            .frame(width: boxSize.width, height: boxSize.height, alignment: .top)
+                            .clipped()
+                            .overlay(alignment: .bottom) {
+                                if isTableClipped {
+                                    LinearGradient(
+                                        colors: [.clear, NativeTheme.surface.opacity(0.92)],
+                                        startPoint: .top,
+                                        endPoint: .bottom)
+                                    .frame(height: 18)
+                                    .allowsHitTesting(false)
+                                }
+                            }
+                    } else {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: boxSize.width, height: boxSize.height)
+                    }
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: boxSize.width, height: boxSize.height)
+                }
+            }
+            .frame(width: boxSize.width, height: boxSize.height)
+            .background(kind == "table" ? Color.clear : NativeTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                if kind != "table" {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(NativeTheme.divider, lineWidth: 0.5)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .accessibilityLabel(L("放大查看图表"))
+        .accessibilityIdentifier("reader.footnote.media")
+        .task(id: path) {
+            let targetPath = path
+            let maxPixelSize: CGFloat? = kind == "table" ? nil : 1200
+            let decoded = await Task.detached(priority: .userInitiated) {
+                Self.decode(targetPath, maxPixelSize: maxPixelSize)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                decodedPath = targetPath
+                loadedImage = decoded
+            } else {
+                loadedImage = nil
+                decodedPath = targetPath
+                onFailure()
+            }
+        }
+    }
+
+    private nonisolated static func imageSize(at path: String) -> CGSize? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let source = CGImageSourceCreateWithURL(url, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let rawWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let rawHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              rawWidth > 0, rawHeight > 0 else { return nil }
+        let exif = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        let swapped = exif >= 5 && exif <= 8
+        return swapped
+            ? CGSize(width: rawHeight, height: rawWidth)
+            : CGSize(width: rawWidth, height: rawHeight)
+    }
+
+    private nonisolated static func decode(_ path: String, maxPixelSize: CGFloat?) -> UIImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        let needsDownsample = maxPixelSize.map { max(width, height) > Double($0) } ?? false
+        if needsDownsample, let maxPixelSize {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ]
+            if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return UIImage(cgImage: image)
+            }
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let exif = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        return UIImage(cgImage: image, scale: 1, orientation: uiImageOrientation(exif))
+    }
+
+    private nonisolated static func uiImageOrientation(_ exif: UInt32) -> UIImage.Orientation {
+        switch exif {
+        case 2: return .upMirrored
+        case 3: return .down
+        case 4: return .downMirrored
+        case 5: return .leftMirrored
+        case 6: return .right
+        case 7: return .rightMirrored
+        case 8: return .left
+        default: return .up
+        }
     }
 }

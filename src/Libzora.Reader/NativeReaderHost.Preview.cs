@@ -1,4 +1,6 @@
+using System.Text;
 using Avalonia;
+using Avalonia.Media.Imaging;
 using Libzora.Core;
 using Libzora.Layout;
 using SkiaSharp;
@@ -184,6 +186,87 @@ public sealed partial class NativeReaderHost
     }
 
     /// <summary>
+    /// Decodes a figure image off the UI thread for floating reference popovers,
+    /// then converts the Skia bitmap to an Avalonia <see cref="WriteableBitmap"/>
+    /// back on the caller's thread.
+    /// </summary>
+    public async Task<WriteableBitmap?> DecodeImagePreviewAsync(
+        string path,
+        int maxDimension = 1200,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        using var bitmap = await Task.Run(
+            () => DecodeSkBitmap(path, maxDimension),
+            cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        return CreateWriteableBitmap(bitmap);
+    }
+
+    /// <summary>
+    /// Renders one table block into an in-memory <see cref="WriteableBitmap"/>
+    /// for desktop hover popovers, using a compact layout width and theme colors.
+    /// </summary>
+    public async Task<(WriteableBitmap Bitmap, double RenderScale)?> RenderTablePreviewBitmapAsync(
+        int blockIndex,
+        double minimumWidth,
+        CancellationToken cancellationToken = default)
+    {
+        var content = _content;
+        var layout = _layout;
+        if (content is null || layout is null
+            || blockIndex < 0 || blockIndex >= content.Blocks.Count)
+        {
+            return null;
+        }
+
+        var block = content.Blocks[blockIndex];
+        if (block.Kind != BlockKind.Table || block.Table is not { Rows.Count: > 0 })
+        {
+            return null;
+        }
+
+        var settings = _settings;
+        var theme = _paintTheme;
+        var fonts = FontLibrary;
+        var capacity = block.Table.Rows
+            .Select(row => row.Cells.Sum(cell => Math.Max(1, cell.ColSpan)))
+            .DefaultIfEmpty(2)
+            .Max();
+        var neededWidth = layout.Options.BaseFontSize
+            * (2.2f * capacity + 0.4f * Math.Max(0, capacity - 1)) + 48f;
+        var width = Math.Clamp(
+            Math.Max(Math.Max(360f, (float)minimumWidth), neededWidth), 360f, 1280f);
+
+        var rendered = await Task.Run(
+            () => ReaderTablePreviewRenderer.RenderBitmap(
+                block, settings, width, theme, fonts, ResolveImage, cancellationToken,
+                inset: 10f, maxTotalHeight: 2400f, maxPixels: 8_000_000f),
+            cancellationToken);
+        if (rendered is null)
+        {
+            return null;
+        }
+
+        using var skBitmap = rendered.Value.Bitmap;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        var writeable = CreateWriteableBitmap(skBitmap);
+        return writeable is null ? null : (writeable, rendered.Value.RenderScale);
+    }
+
+    /// <summary>
     /// Resolves a fragment ID to its target page and any associated standalone
     /// figure image or table block, allowing the caller to jump when the target
     /// is on another page or open the media preview when already visible.
@@ -193,12 +276,32 @@ public sealed partial class NativeReaderHost
         out int targetPage,
         out bool isOnVisiblePage,
         out string? imagePath,
-        out int tableBlockIndex)
+        out int tableBlockIndex) =>
+        TryGetFragmentMediaTarget(
+            fragmentId,
+            out targetPage,
+            out isOnVisiblePage,
+            out imagePath,
+            out tableBlockIndex,
+            out _);
+
+    /// <summary>
+    /// Resolves a fragment ID to its target page, associated figure image or
+    /// table block, and paired caption or alt-text description.
+    /// </summary>
+    public bool TryGetFragmentMediaTarget(
+        string? fragmentId,
+        out int targetPage,
+        out bool isOnVisiblePage,
+        out string? imagePath,
+        out int tableBlockIndex,
+        out string? captionText)
     {
         targetPage = -1;
         isOnVisiblePage = false;
         imagePath = null;
         tableBlockIndex = -1;
+        captionText = null;
 
         if (string.IsNullOrWhiteSpace(fragmentId) || _layout is null || _content is null)
         {
@@ -241,6 +344,7 @@ public sealed partial class NativeReaderHost
 
             if (TryExtractBlockMedia(i, out imagePath, out tableBlockIndex))
             {
+                captionText = ResolveMediaCaptionText(i);
                 return true;
             }
         }
@@ -257,22 +361,13 @@ public sealed partial class NativeReaderHost
             return false;
         }
 
-        var block = _content.Blocks[blockIndex];
-        if (block.Kind == BlockKind.Image)
+        if (TryExtractDirectBlockMedia(blockIndex, out imagePath, out tableBlockIndex))
         {
-            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image)?.ImagePath;
-            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-            {
-                imagePath = path;
-                return true;
-            }
-        }
-        else if (block.Kind == BlockKind.Table && block.Table is { Rows.Count: > 0 })
-        {
-            tableBlockIndex = blockIndex;
             return true;
         }
-        else if (block.IsCaption)
+
+        var block = _content.Blocks[blockIndex];
+        if (block.IsCaption)
         {
             if (blockIndex > 0 && TryExtractDirectBlockMedia(blockIndex - 1, out imagePath, out tableBlockIndex))
             {
@@ -298,21 +393,128 @@ public sealed partial class NativeReaderHost
         }
 
         var block = _content.Blocks[blockIndex];
+        if (block.Kind == BlockKind.Table && block.Table is { Rows.Count: > 0 })
+        {
+            tableBlockIndex = blockIndex;
+            return true;
+        }
+
         if (block.Kind == BlockKind.Image)
         {
-            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image)?.ImagePath;
+            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image && !item.Ghost)?.ImagePath;
             if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
             {
                 imagePath = path;
                 return true;
             }
         }
-        else if (block.Kind == BlockKind.Table && block.Table is { Rows.Count: > 0 })
+        else if (block.Kind != BlockKind.Rule)
         {
-            tableBlockIndex = blockIndex;
-            return true;
+            var path = block.Items
+                .FirstOrDefault(item => item.Kind == InlineKind.Image && !item.Ghost && !item.DecorativeQuote)
+                ?.ImagePath;
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                imagePath = path;
+                return true;
+            }
         }
 
         return false;
+    }
+
+    private string? ResolveMediaCaptionText(int blockIndex)
+    {
+        if (_content is null || blockIndex < 0 || blockIndex >= _content.Blocks.Count)
+        {
+            return null;
+        }
+
+        var matched = _content.Blocks[blockIndex];
+        if (matched.IsCaption)
+        {
+            var selfCaption = ReadVisibleBlockCaption(matched);
+            if (!string.IsNullOrEmpty(selfCaption))
+            {
+                return selfCaption;
+            }
+        }
+
+        if (blockIndex + 1 < _content.Blocks.Count && _content.Blocks[blockIndex + 1].IsCaption)
+        {
+            var nextCaption = ReadVisibleBlockCaption(_content.Blocks[blockIndex + 1]);
+            if (!string.IsNullOrEmpty(nextCaption))
+            {
+                return nextCaption;
+            }
+        }
+
+        if (blockIndex - 1 >= 0 && _content.Blocks[blockIndex - 1].IsCaption)
+        {
+            var prevCaption = ReadVisibleBlockCaption(_content.Blocks[blockIndex - 1]);
+            if (!string.IsNullOrEmpty(prevCaption))
+            {
+                return prevCaption;
+            }
+        }
+
+        var altText = matched.Items
+            .FirstOrDefault(item => item.Kind == InlineKind.Image && !item.Ghost && !string.IsNullOrWhiteSpace(item.AltText))
+            ?.AltText;
+        if (!string.IsNullOrWhiteSpace(altText))
+        {
+            return CollapseCaptionWhitespace(altText);
+        }
+
+        return null;
+    }
+
+    private static string? ReadVisibleBlockCaption(ContentBlock block)
+    {
+        var builder = new StringBuilder();
+        foreach (var item in block.Items)
+        {
+            if (!item.Ghost && item.Kind is InlineKind.Text or InlineKind.Ruby)
+            {
+                builder.Append(item.Text);
+            }
+        }
+
+        var collapsed = CollapseCaptionWhitespace(builder.ToString());
+        return collapsed.Length > 0 ? collapsed : null;
+    }
+
+    private static string CollapseCaptionWhitespace(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(value.Length);
+        var previousSpace = false;
+        foreach (var ch in value)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (builder.Length > 0 && !previousSpace)
+                {
+                    builder.Append(' ');
+                    previousSpace = true;
+                }
+            }
+            else
+            {
+                builder.Append(ch);
+                previousSpace = false;
+            }
+        }
+
+        if (builder.Length > 0 && builder[^1] == ' ')
+        {
+            builder.Length--;
+        }
+
+        return builder.ToString();
     }
 }

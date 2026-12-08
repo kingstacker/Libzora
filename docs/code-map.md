@@ -88,7 +88,7 @@ pattern: `MainWindow.<Area><Aspect>.cs`.
 | `MainWindow.ReaderSelectionPopup.cs` | Selection action bar. |
 | `MainWindow.ReaderHighlightPalette.cs` | Annotation inline underline style, color swatch palette, and card converters. |
 | `MainWindow.ReaderImageZoom.cs` | Double-click illustration lightbox and zoom/pan overlay. |
-| `MainWindow.ReaderFootnotes.cs`, `ReaderAnnotationCardLayout.cs` | Footnote/annotation popovers and hover card layout math. |
+| `MainWindow.ReaderFootnotes.cs`, `MainWindow.ReaderFootnotes.Media.cs`, `ReaderAnnotationCardLayout.cs` | Footnote/figure/table/annotation popovers and hover card layout math. |
 | `MainWindow.ReaderBridge.cs` | WebView bridge message dispatch. |
 | `MainWindow.ReaderFeatures*.cs` | Shortcuts, PDF navigation, tabs, bookmarks, whole-book search, progress slider and layout panel. |
 | `MainWindow.axaml` (reader settings Popup), `MainWindow.ReaderFeaturesLayout.cs`, `ReaderAppearanceStyles.axaml` | Fixed top-right close and bottom reset; frequent typography first, always-created advanced typography in a collapsed expander. Preserve the shared prose/PDF/manga visibility boundary and preference autosave. UI regressions: `tests/Libzora.App.Tests/ReaderSettingsPanelTests.cs` (Slow). |
@@ -203,7 +203,7 @@ Large services are split by responsibility so one change opens one file:
 | `KindleDeviceService.*.cs` | detection, books, cache, transfer, resources, annotations, files, native |
 | `HorizontalComposer.*.cs` | line breaking, Knuth-Plass, line placement, line justification and runs, images, tables |
 | `GlyphShaper.cs` + `GlyphShaper.Variants.cs` | HarfBuzz shaping, system font loading, paired Latin/monospace and true Bold/Italic variants |
-| `ReaderPage.*.cs` (Mobile) | navigation (request generations and exact chapter matching), position, input, one-to-one held-finger tracking with release-only enhanced time-based inertia and serialized page/chapter turns (`.Input.cs`, `.Paging.cs`, `MobileReaderScrollPhysics.cs`), iOS display-synchronized inertia and coalesced scroll chrome with exact pause/exit progress (`.Scroll.cs`), selection, footnote/figure detours and durable body progress, reading-time day accumulation/recovery (`.ReadingTime.cs`), chrome, lifecycle, native (actions, search), native presentation (revision-safe first drawn page) |
+| `ReaderPage.*.cs` (Mobile) | navigation (request generations and exact chapter matching), position, input, one-to-one held-finger tracking with release-only enhanced time-based inertia and serialized page/chapter turns (`.Input.cs`, `.Paging.cs`, `MobileReaderScrollPhysics.cs`), iOS display-synchronized inertia and coalesced scroll chrome with exact pause/exit progress (`.Scroll.cs`), selection, footnote/figure detours, floating figure/table card previews (`.Footnote.cs`, `.Footnote.Media.cs`), and durable body progress, reading-time day accumulation/recovery (`.ReadingTime.cs`), chrome, lifecycle, native (actions, search), native presentation (revision-safe first drawn page) |
 | `BookReflectionService.cs` + `BookReflectionFormatting.cs` | book-level reflection persistence, Markdown normalization, preview and citation helpers |
 | `BookReflectionPage.axaml.cs` + `BookReflectionCitationSheet.axaml.cs` (Mobile) | mobile reflection editor, Markdown preview and annotation citation picker |
 | `MobileShell.*.cs` | shell state, sheets, bars |

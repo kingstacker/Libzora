@@ -388,7 +388,16 @@ public partial class MainWindow
                         }
                         var hrefText = footnoteHref.GetString() ?? string.Empty;
                         var directFootnoteText = ReadString(root, "footnoteText");
-                        if (!string.IsNullOrWhiteSpace(directFootnoteText))
+                        if (TryResolveCurrentChapterFootnoteMedia(hrefText, out var mediaTarget))
+                        {
+                            _ = ObserveReaderTaskAsync(
+                                ShowReaderMediaFootnoteHoverAsync(
+                                    hrefText,
+                                    directFootnoteText,
+                                    mediaTarget,
+                                    placementPoint));
+                        }
+                        else if (!string.IsNullOrWhiteSpace(directFootnoteText))
                         {
                             ShowDirectReaderFootnote(hrefText, directFootnoteText, placementPoint);
                         }
@@ -407,7 +416,7 @@ public partial class MainWindow
                     // Chromium report pointerout. On Windows the screen-space
                     // hover poll is authoritative and dismisses after the
                     // pointer has genuinely left the marker.
-                    if (!OperatingSystem.IsWindows() || IsNativeReaderPaginated)
+                    if (!OperatingSystem.IsWindows() || CurrentReaderHost is IReaderFootnoteVisualHost)
                         HideReaderFootnotePopup();
                     break;
                 case "annotationHover":

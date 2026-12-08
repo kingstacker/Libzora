@@ -340,6 +340,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public static WriteableBitmap? DecodePreviewBitmap(string path, int maxDimension = 4096)
     {
         using var bitmap = DecodeSkBitmap(path, maxDimension);
+        return CreateWriteableBitmap(bitmap);
+    }
+
+    private static WriteableBitmap? CreateWriteableBitmap(SKBitmap? bitmap)
+    {
         if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0) return null;
 
         var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);

@@ -90,8 +90,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? _layout?.HitTest(downMap2.Page, downMap2.Local) ?? -1
             : -1;
 
-        if (_pointerHotZone is { Kind: HotZoneKind.FootnoteMarker }
-            || _pointerHotZone is { Kind: HotZoneKind.Link, FootnoteText.Length: > 0 })
+        if (_pointerHotZone is not null && TryGetHoverPreviewText(_pointerHotZone, out _))
         {
             UpdateFootnoteHover(position, _pointerHotZone);
         }
@@ -304,8 +303,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     },
                 });
             }
-            else if (hotZone.Kind == HotZoneKind.FootnoteMarker
-                     || !string.IsNullOrEmpty(hotZone.FootnoteText))
+            else if (TryGetHoverPreviewText(hotZone, out _))
             {
                 UpdateFootnoteHover(null);
             }
@@ -638,8 +636,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 : null;
         }
 
-        if ((zone is { Kind: HotZoneKind.FootnoteMarker }
-             || zone is { Kind: HotZoneKind.Link, FootnoteText.Length: > 0 })
+        if (zone is not null
+            && TryGetHoverPreviewText(zone, out var previewText)
             && position is { } hoverPoint)
         {
             if (!string.Equals(_hoveredFootnoteHref, zone.Href, StringComparison.Ordinal))
@@ -649,7 +647,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     type = "footnoteHover",
                     href = zone.Href,
-                    footnoteText = zone.FootnoteText,
+                    footnoteText = previewText,
                     x = hoverPoint.X,
                     y = hoverPoint.Y,
                 });
@@ -663,5 +661,39 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _hoveredFootnoteHref = null;
             Emit(new { type = "footnoteLeave" });
         }
+    }
+
+    private bool TryGetHoverPreviewText(PlacedHotZone zone, out string? previewText)
+    {
+        if (zone.Kind == HotZoneKind.FootnoteMarker)
+        {
+            previewText = zone.FootnoteText;
+            return true;
+        }
+
+        if (zone.Kind == HotZoneKind.Link && !string.IsNullOrEmpty(zone.FootnoteText))
+        {
+            previewText = zone.FootnoteText;
+            return true;
+        }
+
+        if (zone.Kind == HotZoneKind.Link
+            && LoadedChapterPath is { Length: > 0 } loadedPath
+            && Uri.TryCreate(zone.Href, UriKind.Absolute, out var uri)
+            && uri.IsFile
+            && !string.IsNullOrEmpty(uri.Fragment)
+            && string.Equals(
+                Path.GetFullPath(uri.LocalPath),
+                Path.GetFullPath(loadedPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            && TryGetFragmentMediaTarget(uri.Fragment, out _, out _, out var imagePath, out var tableBlockIndex, out var captionText)
+            && (!string.IsNullOrWhiteSpace(imagePath) || tableBlockIndex >= 0 || !string.IsNullOrWhiteSpace(captionText)))
+        {
+            previewText = captionText;
+            return true;
+        }
+
+        previewText = null;
+        return false;
     }
 }

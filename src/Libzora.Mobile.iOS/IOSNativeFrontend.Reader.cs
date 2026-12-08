@@ -178,6 +178,7 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.clearSelection": reader.NativeClearSelection(); break;
                 case "reader.footnoteDismiss": reader.NativeDismissFootnote(); break;
                 case "reader.footnoteJump": await reader.NativeJumpFootnoteAsync(); break;
+                case "reader.footnoteOpenMedia": await reader.NativeOpenFootnoteMediaAsync(); break;
                 case "reader.footnoteReturn": await reader.NativeReturnFromFootnoteAsync(); break;
                 case "reader.annotate":
                     await reader.NativeAnnotateAsync(

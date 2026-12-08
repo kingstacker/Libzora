@@ -221,4 +221,43 @@ public sealed class EpubFigureTableReferenceTests : IDisposable
         var tablePageIndex = layout.GetPageIndexOfFragment("__libzora-figref-tab-1-1");
         Assert.True(tablePageIndex > figurePageIndex);
     }
+
+    [Fact]
+    public void LoaderEnrichesExplicitPublisherFigureAndTableLinksWithPairedCaptions()
+    {
+        var img = WritePng("explicit-fig.png");
+        var path = WriteChapter($"""
+            <p>详细推导请查看<a href="#fig-custom">下图一</a>与<a href="#tab-custom">表A</a>。</p>
+            <figure id="fig-custom">
+              <img src="{img}" alt=""/>
+              <figcaption>图 1 能量守恒示意图</figcaption>
+            </figure>
+            <table id="tab-custom">
+              <caption>表 1 关键参数对照</caption>
+              <tr><th>指标</th><th>数值</th></tr>
+              <tr><td>Alpha</td><td>0.75</td></tr>
+            </table>
+            """);
+
+        var content = new XhtmlChapterLoader().Load(path);
+
+        foreach (var item in content.Blocks.SelectMany(b => b.Items).Where(i => !i.Ghost && i.TextStart >= 0))
+        {
+            Assert.Equal(item.Text, content.BodyText.Substring(item.TextStart, item.Text.Length));
+        }
+
+        var linkedItems = content.Blocks
+            .SelectMany(b => b.Items)
+            .Where(i => i.LinkHref is not null)
+            .ToArray();
+
+        Assert.Equal(2, linkedItems.Length);
+        Assert.Equal("下图一", linkedItems[0].Text);
+        Assert.EndsWith("#fig-custom", linkedItems[0].LinkHref, StringComparison.Ordinal);
+        Assert.Equal("图 1 能量守恒示意图", linkedItems[0].FootnoteText);
+
+        Assert.Equal("表A", linkedItems[1].Text);
+        Assert.EndsWith("#tab-custom", linkedItems[1].LinkHref, StringComparison.Ordinal);
+        Assert.Equal("表 1 关键参数对照", linkedItems[1].FootnoteText);
+    }
 }

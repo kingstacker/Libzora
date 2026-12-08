@@ -366,6 +366,7 @@ public partial class ReaderPage
     {
         var generation = BeginReaderNavigation();
         var previous = _chapterIndex;
+        if (chapter != previous) ClearFootnoteTablePreviewCache();
         _chapterIndex = chapter;
         SyncScrollNextChapterPath(host, chapter);
         var navigated = false;
@@ -551,6 +552,11 @@ public partial class ReaderPage
                     && isFootnote
                     && !IsExactFootnoteBacklink(linkHref))
                     _ = ShowFootnoteAsync(root);
+                else if (_usesNativeFrontend
+                    && !isFootnote
+                    && !IsExactFootnoteBacklink(linkHref)
+                    && TryMatchInChapterMediaLink(linkHref, out var mediaTarget))
+                    _ = ShowMediaFootnoteAsync(root, mediaTarget);
                 else
                     _ = HandleLinkAsync(
                         linkHref,

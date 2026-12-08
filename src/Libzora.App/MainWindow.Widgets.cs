@@ -39,8 +39,9 @@ public partial class MainWindow
         // com.apple.security.application-groups entitlement.
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(home)) return null;
+        var appGroup = WidgetSnapshotPublisher.ResolveMacAppGroupIdentifier(AppContext.BaseDirectory);
         return Path.Combine(home, "Library", "Group Containers",
-            WidgetSnapshotPublisher.AppGroupIdentifier, WidgetSnapshotPublisher.FolderName);
+            appGroup, WidgetSnapshotPublisher.FolderName);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

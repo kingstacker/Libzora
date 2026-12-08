@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Regression tests for the single-icon macOS installer DMG tooling."""
 import importlib.util
+import hashlib
+import io
+import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import plistlib
 import shutil
@@ -9,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,6 +28,7 @@ def load_module(name: str, relative_path: str):
 
 BACKGROUND = load_module("dmg_background", "scripts/macos/make-dmg-background.py")
 DSSTORE = load_module("dmg_dsstore", "scripts/macos/make-dmg-dsstore.py")
+ACTIONS_BUILD = load_module("macos_actions_build", "scripts/macos/actions-build.py")
 
 
 def parse_dsstore(data: bytes) -> dict[tuple[str, bytes], tuple[bytes, object]]:
@@ -82,6 +89,84 @@ def parse_dsstore(data: bytes) -> dict[tuple[str, bytes], tuple[bytes, object]]:
 
 
 class MacOSDmgInstallerTests(unittest.TestCase):
+    def test_actions_signing_selects_certificate_digest_when_names_are_duplicated(self):
+        name = "Developer ID Application: Test Developer (ABCDEFGHIJ)"
+        first, second = "A" * 40, "B" * 40
+        listing = f'  1) {first} "{name}"\n  2) {second} "{name}"\n'
+        with patch.object(ACTIONS_BUILD.sys, "stdin", io.StringIO(listing)):
+            with self.assertRaisesRegex(ValueError, "Select one"):
+                ACTIONS_BUILD.select_identity("")
+        with patch.object(ACTIONS_BUILD.sys, "stdin", io.StringIO(listing)), redirect_stdout(io.StringIO()) as output:
+            ACTIONS_BUILD.select_identity(second)
+        self.assertEqual(output.getvalue().strip(), f"{second} {name}")
+
+    def test_actions_bundle_check_accepts_flat_and_contents_widget_layouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / " .app"
+            app = installer / "Contents/Helpers/Libzora.app"
+            widget = app / "Contents/PlugIns/LibzoraWidgets.appex"
+            for bundle, identifier, executable in (
+                (installer, "io.github.kingstacker.libzora.installer", "LibzoraInstaller"),
+                (app, "io.github.kingstacker.libzora", "Libzora"),
+                (widget, "io.github.kingstacker.libzora.widgets", "LibzoraWidgets"),
+            ):
+                contents = bundle if bundle == widget else bundle / "Contents"
+                contents.mkdir(parents=True)
+                (contents / "Info.plist").write_bytes(plistlib.dumps({
+                    "CFBundleIdentifier": identifier,
+                    "CFBundleExecutable": executable,
+                    "CFBundleShortVersionString": "1.1.8",
+                }))
+            with patch.object(ACTIONS_BUILD.subprocess, "check_output", side_effect=[
+                "arm64", "arm64", "arm64 x86_64",
+                "arm64", "arm64", "arm64 x86_64",
+            ]) as lipo:
+                ACTIONS_BUILD.check_bundles(installer, "1.1.8-dev.1", "arm64")
+                self.assertEqual(lipo.call_args.args[0][-1], widget.resolve() / "LibzoraWidgets")
+                (widget / "Contents").mkdir()
+                (widget / "Info.plist").rename(widget / "Contents/Info.plist")
+                ACTIONS_BUILD.check_bundles(installer, "1.1.8-dev.1", "arm64")
+                self.assertEqual(lipo.call_args.args[0][-1], widget.resolve() / "Contents/MacOS/LibzoraWidgets")
+
+    def test_actions_artifact_rejects_mismatched_digest_and_unexpected_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "artifact.zip"
+            disk = Path(tmp) / "Libzora-1.1.8-dev.2-osx-arm64.dmg"
+            with ZipFile(archive, "w") as files:
+                files.writestr(disk.name, b"expected dmg")
+            digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "digest"):
+                ACTIONS_BUILD.extract_disk(archive, "sha256:" + "0" * 64, disk)
+            self.assertFalse(disk.exists())
+            ACTIONS_BUILD.extract_disk(archive, digest, disk)
+            self.assertEqual(disk.read_bytes(), b"expected dmg")
+
+            with ZipFile(archive, "a") as files:
+                files.writestr("../unexpected", b"unexpected")
+            digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "single"):
+                ACTIONS_BUILD.extract_disk(archive, digest, disk)
+
+    def test_actions_signing_rejects_runs_from_forks_or_other_commits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_path = Path(tmp) / "run.json"
+            run = {
+                "event": "workflow_dispatch",
+                "status": "completed",
+                "conclusion": "success",
+                "path": ".github/workflows/dev-build.yml",
+                "head_sha": "1" * 40,
+                "head_repository": {"full_name": "other/Libzora"},
+            }
+            run_path.write_text(json.dumps(run))
+            with self.assertRaisesRegex(ValueError, "requested repository"):
+                ACTIONS_BUILD.select_run(run_path, None, "kingstacker/Libzora", "")
+
+            run["head_repository"]["full_name"] = "kingstacker/Libzora"
+            run_path.write_text(json.dumps(run))
+            with self.assertRaisesRegex(ValueError, "expected"):
+                ACTIONS_BUILD.select_run(run_path, None, "kingstacker/Libzora", "2" * 40)
+
     def test_background_dimensions_and_single_center_geometry(self):
         self.assertEqual(BACKGROUND.WIDTH, 520)
         self.assertEqual(BACKGROUND.HEIGHT, 360)

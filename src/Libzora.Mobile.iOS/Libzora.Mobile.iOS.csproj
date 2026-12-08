@@ -34,6 +34,9 @@
          diagnostics disable both. -->
     <EnableICloud Condition="'$(EnableICloud)' == ''">true</EnableICloud>
     <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
+    <EnableAppleSignIn Condition="'$(EnableAppleSignIn)' == ''">false</EnableAppleSignIn>
+    <EnableAccountUi Condition="'$(EnableAccountUi)' == '' And '$(Configuration)' == 'Debug'">true</EnableAccountUi>
+    <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">false</EnableAccountUi>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>
     <!-- Optional path to the widget extension's provisioning profile. Device
          builds must pass it when the generated extension is signed, otherwise
@@ -47,11 +50,18 @@
          back to Entitlements.plist when both features are disabled. Explicit
          caller-provided entitlements always take precedence. -->
     <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
-    <CodesignEntitlements Condition="'$(EnableWidgets)' == 'true' And '$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.plist</CodesignEntitlements>
-    <CodesignEntitlements Condition="'$(EnableWidgets)' == 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.Widgets.plist</CodesignEntitlements>
-    <CodesignEntitlements Condition="'$(EnableICloud)' == 'true' And '$(EnableWidgets)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.ICloud.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.Widgets.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableICloud)' == 'true' And '$(EnableWidgets)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.ICloud.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' == 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.All.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' == 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.Widgets.AppleSignIn.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' == 'true' And '$(EnableICloud)' == 'true' And '$(EnableWidgets)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.ICloud.AppleSignIn.plist</CodesignEntitlements>
+    <CodesignEntitlements Condition="'$(EnableAppleSignIn)' == 'true' And '$(EnableWidgets)' != 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.AppleSignIn.plist</CodesignEntitlements>
     <WidgetBuildScript>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/build-ios-widgets.sh</WidgetBuildScript>
     <WidgetSourceRoot>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/Shared</WidgetSourceRoot>
+    <PdfiumFrameworkOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-pdfium</PdfiumFrameworkOutput>
+    <PdfiumFrameworkPath>$(PdfiumFrameworkOutput)/libpdfium.framework</PdfiumFrameworkPath>
+    <PdfiumSourceDylib Condition="'$(Pkgbblanchon_PDFium_iOS)' != '' And '$(RuntimeIdentifier)' != ''">$(Pkgbblanchon_PDFium_iOS)/runtimes/$(RuntimeIdentifier)/native/libpdfium.dylib</PdfiumSourceDylib>
   </PropertyGroup>
 
   <ItemGroup>
@@ -114,9 +124,11 @@
          referenced by Libzora.Infrastructure, so its native framework must be
          linked here even though the phone app does not expose AI yet. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" ExcludeAssets="native" />
+    <BundleResource Include="PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy" />
     <!-- PDFium matches the Android head so PDF reading and text selection work
-         on both platforms. -->
-    <PackageReference Include="bblanchon.PDFium.iOS" Version="152.0.7961" />
+         on both platforms. Wrap the bare dylib as a framework bundle for App Store
+         and TestFlight distribution. -->
+    <PackageReference Include="bblanchon.PDFium.iOS" Version="152.0.7961" ExcludeAssets="native" GeneratePathProperty="true" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(UseSwiftUIFrontend)' == 'true'">
@@ -153,11 +165,26 @@
     </AdditionalAppExtensions>
   </ItemGroup>
 
+  <ItemGroup Condition="'$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' == 'ios-arm64' And '$(ICloudContainerEnvironment)' != ''">
+    <CustomEntitlements Include="com.apple.developer.icloud-container-environment" Type="String" Value="$(ICloudContainerEnvironment)" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
     <NativeReference Include="$(ICloudNativeOutput)/libLibzoraICloud.a"
                      Kind="Static" ForceLoad="true" SmartLink="false"
                      Frameworks="Foundation" />
+    <NativeReference Include="$(PdfiumFrameworkPath)"
+                     Kind="Framework" ForceLoad="false" SmartLink="false" />
   </ItemGroup>
+
+  <Target Name="BuildPdfiumFramework" BeforeTargets="_ExpandNativeReferences;_SanitizeNativeReferences"
+          Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
+          Inputs="$(PdfiumSourceDylib);$(MSBuildProjectDirectory)/build-pdfium-framework.sh"
+          Outputs="$(PdfiumFrameworkPath)/libpdfium;$(PdfiumFrameworkPath)/Info.plist">
+    <Error Text="PDFium native library not found at $(PdfiumSourceDylib). Run dotnet restore -r $(RuntimeIdentifier)."
+           Condition="'$(PdfiumSourceDylib)' == '' Or !Exists('$(PdfiumSourceDylib)')" />
+    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/build-pdfium-framework.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(PdfiumSourceDylib)&quot; &quot;$(PdfiumFrameworkOutput)&quot; &quot;$(SupportedOSPlatformVersion)&quot;" />
+  </Target>
 
   <Target Name="BuildICloudFoundationHelper" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
@@ -166,18 +193,34 @@
     <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot;" />
   </Target>
 
+  <Target Name="StampSwiftAccountUiMode" BeforeTargets="BuildSwiftFrontend"
+          Condition="'$(UseSwiftUIFrontend)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(NativeSwiftOutput)" />
+    <WriteLinesToFile File="$(NativeSwiftOutput)/.account-ui-flag"
+                      Lines="$(EnableAccountUi)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
   <Target Name="BuildSwiftFrontend" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(UseSwiftUIFrontend)' == 'true' And '$(RuntimeIdentifier)' != ''"
-          Inputs="@(SwiftFrontendSource);NativeUI/build-native-ui.sh"
+          Inputs="@(SwiftFrontendSource);NativeUI/build-native-ui.sh;$(NativeSwiftOutput)/.account-ui-flag"
           Outputs="$(NativeSwiftOutput)/libLibzoraNativeUI.a">
-    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/NativeUI/build-native-ui.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(NativeSwiftOutput)&quot; &quot;$(Configuration)&quot;" />
+    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/NativeUI/build-native-ui.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(NativeSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(EnableAccountUi)&quot;" />
   </Target>
 
   <Target Name="BuildSwiftWidgets" BeforeTargets="_ExtendAppExtensionReferences"
           Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != ''"
-          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(WidgetProvisioningProfile)"
+          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/PrivacyInfo.xcprivacy;$(WidgetProvisioningProfile)"
           Outputs="$(WidgetSwiftOutput)/LibzoraWidgets.appex/LibzoraWidgets;$(WidgetGeneratedEntitlements)">
     <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(WidgetProvisioningProfile)&quot;" />
+  </Target>
+
+  <Target Name="NormalizeDeviceFrameworkManifests"
+          AfterTargets="_CopyDirectoriesToBundle"
+          BeforeTargets="_CodesignAppBundle"
+          Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(DesignTimeBuild)' != 'true' And Exists('$(AppBundleDir)/Frameworks')">
+    <Exec Command="python3 -I &quot;$(MSBuildProjectDirectory)/fix-ios-framework-plists.py&quot; --app-bundle &quot;$(AppBundleDir)&quot;" />
   </Target>
 
   <Target Name="EmbedWidgetProvisioningProfile" DependsOnTargets="BuildSwiftWidgets"
@@ -187,5 +230,17 @@
            Condition="!Exists('$(WidgetProvisioningProfile)')" />
     <Copy SourceFiles="$(WidgetProvisioningProfile)"
           DestinationFiles="$(WidgetSwiftOutput)/LibzoraWidgets.appex/embedded.mobileprovision" />
+  </Target>
+
+  <Target Name="StageWidgetDebugSymbols" BeforeTargets="_CoreArchive"
+          Condition="'$(ArchiveOnBuild)' == 'true' And '$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' == 'ios-arm64'">
+    <!-- Apple's upload scans the archive dSYMs directory. .NET archives
+         extension symbols from a sibling directory of the host app bundle. -->
+    <ItemGroup>
+      <WidgetDebugSymbols Include="$(WidgetSwiftOutput)/LibzoraWidgets.appex.dSYM/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WidgetDebugSymbols)"
+          DestinationFiles="@(WidgetDebugSymbols->'$(AppBundleDir)/../LibzoraWidgets.appex.dSYM/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
   </Target>
 </Project>

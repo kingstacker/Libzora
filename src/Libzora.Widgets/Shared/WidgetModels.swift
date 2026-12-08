@@ -124,9 +124,17 @@ struct KkDay: Decodable, Identifiable {
 }
 
 enum KkSnapshotStore {
-    static let appGroup = "group.com.kingstacker.libzora"
+    static let defaultAppGroup = "group.com.kingstacker.libzora"
+    static var appGroup: String {
+        resolveAppGroup(Bundle.main.object(forInfoDictionaryKey: "LibzoraWidgetAppGroup") as? String)
+    }
     static let folder = "LibzoraWidgets"
     static let snapshotFile = "snapshot.json"
+
+    static func resolveAppGroup(_ configured: String?) -> String {
+        let trimmed = configured?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultAppGroup : trimmed
+    }
 
     /// Widget extension processes cannot read the app's Documents directory.
     /// The App Group is the only shared location on both iOS and macOS.

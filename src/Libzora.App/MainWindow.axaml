@@ -7829,6 +7829,7 @@
                                    Foreground="{DynamicResource ReaderInkBrush}"
                                    FontSize="12.5"
                                    LineHeight="20"
+                                   TextAlignment="Justify"
                                    TextWrapping="Wrap" />
                     </ScrollViewer>
                 </Border>

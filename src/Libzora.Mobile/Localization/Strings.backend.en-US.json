@@ -268,5 +268,6 @@
   "新一代语音模型，按 Fish Audio 账号计费。": "Next-generation speech model, billed through your Fish Audio account.",
   "表现力语音模型，适合对话与角色朗读。": "Expressive speech model for dialogue and character narration.",
   "Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。": "Fish Audio model {0} is unavailable or your account lacks access. Check the model and API key; no automatic model switch will occur.",
-  "听书设置": "Read Aloud Settings"
+  "听书设置": "Read Aloud Settings",
+  "无法定位图表": "Unable to locate figure"
 }

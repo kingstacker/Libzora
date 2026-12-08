@@ -152,6 +152,7 @@ public partial class MainWindow
         ReaderInPageSearchBar.IsVisible = false;
         ReaderLayoutSettingsPopup.IsOpen = false;
         HideReaderFootnotePopup();
+        ClearReaderFootnoteMediaCache();
         HideReaderAnnotationHoverPopup();
         ReaderBookmarkCornerMarker.IsVisible = false;
         ClearReaderAiCollections();

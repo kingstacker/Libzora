@@ -7825,12 +7825,32 @@
                     <ScrollViewer x:Name="ReaderFootnoteScroll"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="ReaderFootnoteText"
-                                   Foreground="{DynamicResource ReaderInkBrush}"
-                                   FontSize="12.5"
-                                   LineHeight="20"
-                                   TextAlignment="Justify"
-                                   TextWrapping="Wrap" />
+                        <StackPanel x:Name="ReaderFootnoteContentPanel" Spacing="8">
+                            <Border x:Name="ReaderFootnoteMediaBorder"
+                                    IsVisible="False"
+                                    BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="1"
+                                    Background="{DynamicResource ReaderPageBrush}"
+                                    HorizontalAlignment="Center"
+                                    ClipToBounds="True">
+                                <ScrollViewer x:Name="ReaderFootnoteMediaScroll"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              VerticalScrollBarVisibility="Hidden"
+                                              IsHitTestVisible="False">
+                                    <Image x:Name="ReaderFootnoteImage"
+                                           Stretch="Uniform"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                </ScrollViewer>
+                            </Border>
+                            <TextBlock x:Name="ReaderFootnoteText"
+                                       Foreground="{DynamicResource ReaderInkBrush}"
+                                       FontSize="12.5"
+                                       LineHeight="20"
+                                       TextAlignment="Justify"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
                     </ScrollViewer>
                 </Border>
             </Popup>

@@ -124,6 +124,7 @@ public partial class MainWindow
         (_readerPreloadHost as NativeReaderHost)?.SetPureBlackBackground(pureBlack);
         (_readerActiveHost as IReaderAppearanceHost)?.SetAppearance(appearance);
         (_readerPreloadHost as IReaderAppearanceHost)?.SetAppearance(appearance);
+        ClearReaderFootnoteMediaCache();
         UpdateReaderTitleAppearance();
         // Updating marker brushes leaves the rail's scroll offset and hover
         // wave intact; rebuilding its ItemsSource would move the chapter map.

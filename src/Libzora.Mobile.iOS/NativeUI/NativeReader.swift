@@ -737,19 +737,20 @@ struct NativeReaderPage: View {
                             Color.clear.contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(L("关闭注释"))
+                        .accessibilityLabel(footnote.isMedia ? L("关闭图表") : L("关闭注释"))
                         NativeReaderFootnoteCard(
                             footnote: footnote,
-                            cardWidth: NativeFootnoteCardLayout.width(in: geometry.size),
-                            close: dismissFootnote, jump: jumpToFootnote)
-                            .frame(width: NativeFootnoteCardLayout.width(in: geometry.size))
+                            cardWidth: NativeFootnoteCardLayout.width(in: geometry.size, isMedia: footnote.isMedia),
+                            close: dismissFootnote, jump: jumpToFootnote, openMedia: openFootnoteMedia)
+                            .frame(width: NativeFootnoteCardLayout.width(in: geometry.size, isMedia: footnote.isMedia))
                             .background(GeometryReader { proxy in
                                 Color.clear.preference(key: NativeFootnoteCardHeightKey.self, value: proxy.size.height)
                             })
                             .position(NativeFootnoteCardLayout.center(
                                 anchor: footnote.anchor, cardHeight: footnoteCardHeight,
                                 in: geometry.size, bottomInset: readerBottomInset,
-                                chromeVisible: reader.chromeVisible))
+                                chromeVisible: reader.chromeVisible,
+                                isMedia: footnote.isMedia))
                     }
                 }
             }
@@ -778,6 +779,11 @@ struct NativeReaderPage: View {
         guard session.footnote?.canJump == true else { return }
         session.footnote = nil
         store.perform { try await store.command("reader.footnoteJump") }
+    }
+    private func openFootnoteMedia() {
+        guard session.footnote?.isMedia == true else { return }
+        session.footnote = nil
+        store.perform { try await store.command("reader.footnoteOpenMedia") }
     }
     private func returnFromFootnote() {
         guard !returningFromFootnote else { return }

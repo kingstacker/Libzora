@@ -311,6 +311,7 @@ public partial class ReaderPage
 
     private void RefreshReaderAppearance()
     {
+        ClearFootnoteTablePreviewCache();
         ApplyPowerSavingState();
         ApplyTheme();
         ReaderFooter.IsVisible = !_usesNativeFrontend

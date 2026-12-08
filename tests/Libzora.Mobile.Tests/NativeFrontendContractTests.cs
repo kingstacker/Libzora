@@ -60,6 +60,18 @@ public sealed class NativeFrontendContractTests
         Assert.Equal("table", encoded.GetProperty("kind").GetString());
         Assert.Equal("测试书", encoded.GetProperty("title").GetString());
         Assert.Equal("/tmp/table.png", encoded.GetProperty("path").GetString());
+
+        var footnote = new NativeReaderFootnote(
+            7, true, "图1–1", "file:///book/01.xhtml#__libzora-figref-fig-1-1",
+            "▲ 图1–1 动物代谢率", false, true, new(10, 20, 40, 18, 390, 844), null,
+            MediaKind: "image", MediaPath: "/tmp/chart.png");
+        using var footnoteDoc = JsonDocument.Parse(
+            Serialize(Data(("type", "readerFootnote"), ("footnote", footnote))));
+        Assert.Equal("readerFootnote", footnoteDoc.RootElement.GetProperty("type").GetString());
+        var encodedFootnote = footnoteDoc.RootElement.GetProperty("footnote");
+        Assert.Equal("图1–1", encodedFootnote.GetProperty("title").GetString());
+        Assert.Equal("image", encodedFootnote.GetProperty("mediaKind").GetString());
+        Assert.Equal("/tmp/chart.png", encodedFootnote.GetProperty("mediaPath").GetString());
     }
 
     [Fact]

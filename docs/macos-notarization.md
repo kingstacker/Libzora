@@ -29,6 +29,7 @@ App Store Connect Team Key 在 Users and Access → Integrations 中创建，职
 GitHub pre-release。选择 `platform=macos` 会生成已签名公证的两个 DMG 构建产物。
 `master` 分支的 Development Build 同样签名公证，其他分支用于 ad-hoc 构建预览。
 正式版按照贡献规范从 `dev` 合入 `master`，由 **Release** 工作流自动完成发布。
+重打已有标签时，应用源码使用标签提交，凭据处理脚本使用固定的工作流提交。
 
 macOS runner 从 Secrets 建立临时私有钥匙串，验证公证 API 凭据并完成应用、安装器和 DMG
 签名。每次公证提交后立即记录 submission ID，自动等待 Apple 返回 `Accepted`，然后

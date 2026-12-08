@@ -167,8 +167,8 @@ EPUB typography preferences.
 The `Development Build` GitHub Actions workflow runs only when manually
 dispatched. It chooses the next development version based on the latest stable
 release (or a manually supplied base version). Its `platform` input defaults to
-`all`, building Windows, Linux and macOS packages. A complete build on `dev`,
-`develop` or a `dev/` branch publishes a GitHub pre-release tagged with the
+`all`, building Windows, Linux and macOS packages. A complete build on `dev`
+publishes a GitHub pre-release tagged with the
 development version. Selecting `windows`, `linux` or `macos` builds only that
 platform and keeps its artifacts for seven days without publishing an incomplete
 Release. Development builds and pre-releases do not read, validate, maintain or
@@ -228,20 +228,19 @@ mirror when available (calibre's official plugin index otherwise), validated
 as a plugin ZIP and installed with the detected `calibre-customize`. These
 downloads never become part of a Libzora release artifact.
 
-GitHub Actions produces the macOS build artifacts. Gatekeeper-approved
-development distribution uses `scripts/sign-macos-build.sh` on the maintainer's
-Mac to verify the original Actions artifacts, apply Developer ID signatures,
-notarize and staple the app, installer, and final DMG. The resulting signed DMGs
-and checksums are the release assets. Ad-hoc packages require the Gatekeeper
-override steps in `macos-adhoc-install.md`.
+GitHub Actions signs macOS releases with Developer ID, notarizes and staples the
+app, installer and final DMG, and verifies Gatekeeper acceptance before uploading
+release assets. Development Build uses this path on `dev` and `master`. A complete
+build on `dev` publishes a pre-release automatically. Other branches support
+ad-hoc artifact previews. The maintainer can also sign existing Actions artifacts
+locally with `scripts/sign-macos-build.sh`.
 
-Apple signing private keys and credentials must remain on the maintainer's Mac.
-Uploading `.p12`, `.p8`, `.key`, private-key PEM data, certificate export passwords,
-App Store Connect API keys, Apple app-specific passwords, or keychain passwords
-to GitHub, including Actions Secrets, or other remote storage is prohibited.
-Encrypted archives and Base64 encodings follow the same rule. Review the complete
-staged diff and every outgoing commit before submitting code to GitHub. The
-local signing procedure and security requirements are in
+Automated release credentials are stored in GitHub Actions Secrets and imported
+into a temporary private runner keychain and directory with cleanup on failure
+and success. Protect local originals and offline backups. Never commit private
+keys, passwords or their encoded/encrypted contents, or expose them in docs,
+logs or artifacts. Review the complete staged diff and every outgoing commit
+before submitting code to GitHub. Setup and security requirements are in
 [macos-notarization.md](macos-notarization.md).
 
 `scripts/macos/Libzora.entitlements` grants the hardened runtime's JIT,

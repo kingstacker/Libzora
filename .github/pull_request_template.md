@@ -11,7 +11,7 @@
 - [ ] Added or updated tests for behavior changes.
 - [ ] Ran the relevant test projects.
 - [ ] Reviewed the complete staged diff and every outgoing commit for secrets, local signing assets, malicious execution, unauthorized network calls, and data exfiltration.
-- [ ] Apple private keys and credentials are kept on the maintainer's Mac under the policy in `AGENTS.md`.
+- [ ] Apple credentials follow `AGENTS.md`, with CI credentials confined to Actions Secrets and temporary private runner storage, and no credential contents in Git, logs or artifacts.
 
 ## Screenshots
 

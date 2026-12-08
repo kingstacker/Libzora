@@ -56,14 +56,14 @@ intact.
 
 ## Security review before committing and pushing
 
-Apple signing private keys and credentials must remain on the maintainer's Mac.
-Uploading `.p12`, `.p8`, `.key`, private-key PEM data, certificate export passwords,
-App Store Connect API keys, Apple app-specific passwords, or keychain passwords to
-GitHub, including Actions Secrets, or other remote storage is prohibited. Encrypted
-archives and Base64 encodings follow the same rule. Credential contents must never
-appear in Markdown, source code, issues, PRs, agent messages, logs, screenshots, or
-build artifacts. Signing and notarization use the local keychain. Apple receives
-the CSR and signed packages through its certificate, notarization, and TestFlight
+Apple signing credentials may be stored in GitHub Actions Secrets for the
+maintainer-authorized automated release workflow. Protect local originals and
+offline backups. Never commit `.p12`, `.p8`, `.key`, private-key PEM data, passwords,
+or encrypted/Base64 representations. Credential contents must never appear in
+Markdown, source code, issues, PRs, agent messages, logs, screenshots, or build
+artifacts. CI uses a temporary private keychain and directory on trusted release
+events and reviewed refs, with cleanup on success and failure. Apple receives the
+CSR and signed packages through its certificate, notarization, and TestFlight
 services.
 
 Before each commit, inspect the entire staged diff and file list, including binary
@@ -161,10 +161,11 @@ repository's license.
   maintainers** 开启），然后通过 GitHub 合并，保留作者署名和 PR 关联。
 - 提交信息使用英文、Conventional Commits 风格，例如
   `fix(reader): ...`、`feat(macos): ...`。
-- Apple 签名私钥和凭据必须保存在维护者本机。禁止上传 `.p12`、`.p8`、`.key`、私钥 PEM、
-  证书导出密码、App Store Connect API Key、Apple App 专用密码和钥匙串密码到 GitHub
-  （包括 Actions Secrets）或其他远端存储，加密压缩包与 Base64 编码同样适用。禁止将真实
-  凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
+- 维护者授权的自动发布流程可将 Apple 签名和公证凭据存入 GitHub Actions Secrets，
+  本机原件和离线备份须妥善保管。禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、密码及其
+  加密或 Base64 内容提交到仓库，禁止将真实凭据内容写入 Markdown、源码、Issue、PR、
+  智能体消息、日志、截图或构建产物。CI 仅在受信任的发布事件和已审查的分支使用凭据，
+  导入临时私有钥匙串和目录，成功或失败后都清理。
 - 每次提交前审查全部暂存差异与文件清单，每次推送 GitHub 前审查所有待推送提交的完整
   差异，覆盖二进制、重命名文件、工作流、脚本、依赖、包源、MSBuild 构建事件、应用与
   测试代码、打包和上传路径，排查凭据泄露、异常命令、未授权外联及用户数据或环境变量

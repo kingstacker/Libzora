@@ -1,12 +1,52 @@
 # macOS 签名与 Apple 公证
 
 Libzora 的 macOS DMG 支持 Developer ID 签名、Apple 公证和公证票据附加。
-GitHub Actions 负责构建，维护者的 Mac 使用本机登录钥匙串完成签名和公证。
+GitHub Actions 可以自动完成构建、签名、公证、票据附加和发布。
+维护者也可以在本机登录钥匙串中完成签名和公证。
+
+## GitHub Actions 全自动发布
+
+在仓库 Settings → Secrets and variables → Actions 中配置以下 Secrets。
+文档仅记录名称和用途，凭据内容须通过 Secrets 设置页面或 GitHub CLI 的标准输入写入。
+
+| Secret | 内容 |
+| --- | --- |
+| `APPLE_CERTIFICATE_P12_BASE64` | 仅包含 Developer ID Application 证书及对应私钥的加密 `.p12` 文件，转为 Base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | 导出该 `.p12` 时设置的密码 |
+| `APPLE_NOTARY_KEY_BASE64` | Developer 职能的 App Store Connect Team Key `.p8` 文件，转为 Base64 |
+| `APPLE_NOTARY_KEY_ID` | 该 Team Key 的 Key ID |
+| `APPLE_NOTARY_ISSUER` | 该团队的 Issuer ID |
+| `APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64` | 主应用 macOS Developer ID 描述文件，转为 Base64，须授权 iCloud 容器和团队前缀 App Group |
+| `APPLE_SIGNING_IDENTITY` | 可选，用证书 SHA-1 或完整 Developer ID 身份名称指定证书，默认要求导入文件中恰好有一个有效 Developer ID 身份 |
+
+从本机钥匙串导出 `.p12` 时只选择 Developer ID Application 身份。
+原始私钥继续保留在本机钥匙串，CI 使用 Secrets 中的副本。
+App Store Connect Team Key 在 Users and Access → Integrations 中创建，职能选择 Developer。
+下载 `.p8` 后妥善保留本机或离线备份，Apple 只提供一次下载。
+
+开发版在 **Development Build** 中选择 `dev` 分支和 `platform=all`。
+一次启动后，工作流自动构建 Windows、Linux 和两个 macOS 架构，完成 Apple 公证后发布
+GitHub pre-release。选择 `platform=macos` 会生成已签名公证的两个 DMG 构建产物。
+`master` 分支的 Development Build 同样签名公证，其他分支用于 ad-hoc 构建预览。
+正式版按照贡献规范从 `dev` 合入 `master`，由 **Release** 工作流自动完成发布。
+
+macOS runner 从 Secrets 建立临时私有钥匙串，验证公证 API 凭据并完成应用、安装器和 DMG
+签名。每次公证提交后立即记录 submission ID，自动等待 Apple 返回 `Accepted`，然后
+附加并验证票据。最终 DMG 通过 Gatekeeper 检查后进入发布产物。
+缺少凭据、签名失败或公证未通过会阻止发布。
+
+每个 macOS job 的时限为六小时。Apple 长时间排队或服务错误导致工作流失败时，
+运行页面会保留公证 submission ID 和公开响应 JSON，保留十四天，供查询和排查。
+该工作流在同一次运行内等待公证，重新运行会重新构建和提交。
+临时钥匙串和私钥文件在构建完成、失败或取消后的清理步骤中移除，临时目录只用于凭据，
+产物上传路径只包含最终 DMG 或公开公证响应。
+
+GitHub 托管 runner 可以直接访问 Apple。维护者本机下载使用已配置的终端代理。
 
 ## GitHub Actions 构建，在本机签名
 
-在 GitHub Actions 的 **Development Build** 工作流选择 `platform=macos`，
-等待两个架构的构建成功。Developer ID Application 私钥留在本机登录钥匙串中。
+在 GitHub Actions 的 **Development Build** 工作流选择需要的分支和 `platform=macos`，
+等待两个架构的构建成功。本机签名使用登录钥匙串中的 Developer ID Application 私钥。
 用 Apple 账户的 App 专用密码设置本机公证凭据，命令会交互式读取密码。
 
 ```sh
@@ -48,11 +88,12 @@ Apple 网站提供证书公钥和描述文件下载，原私钥的恢复依赖�
 
 ## Apple 私钥和凭据保管规则
 
-Apple 签名私钥和凭据必须保存在维护者本机。禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、
-证书导出密码、App Store Connect API Key、Apple App 专用密码和钥匙串密码上传到
-GitHub（包括 Actions Secrets）或其他远端存储，加密压缩包与 Base64 编码同样适用。
+维护者授权的 CI 自动发布允许将签名和公证凭据存入 GitHub Actions Secrets。
+本机原件和离线备份须妥善保管。禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、密码及其
+加密或 Base64 内容提交到仓库。
 禁止将真实凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
-文档中的命令使用占位符，自动化通过本机钥匙串完成认证。
+文档中的命令使用占位符。CI 凭据仅通过 Secrets 注入受信任的发布工作流，
+本机签名通过登录钥匙串或受保护的 API Key 文件完成认证。
 
 Apple 证书服务接收 CSR，公证和 TestFlight 服务接收已签名的软件包。正式签名的软件包
 包含证书公钥、Team ID 和所需权限描述。换机用的加密 `.p12` 备份由维护者通过本地或
@@ -110,7 +151,7 @@ security find-identity -v -p codesigning
 3. 记下 **Key ID** 和 **Issuer ID**，下载 `AuthKey_<KEYID>.p8`。
    `.p8` 只能下载一次。
 
-下载的 `.p8` 按上述本机凭据规则保管，在本机签名或上传时使用文件路径指向它。
+下载的 `.p8` 按上述凭据规则保管，本机签名或上传通过文件路径使用它，CI 通过 Secrets 使用。
 
 ## 4. 本地手动验证
 
@@ -130,12 +171,12 @@ APPLE_REQUIRE_ICLOUD=1 \
 
 脚本按以下步骤完成签名和公证。
 
-1. 用 hardened runtime + entitlements 签名所有 Mach-O；
-2. 生成并签名 `Libzora.app`；
-3. 公证并 staple `Libzora.app`；
-4. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`，并公证、staple 它；
-5. 生成只包含居中 `Install Libzora.app` 图标的 DMG；
-6. 签名、公证并 staple DMG；
+1. 用 hardened runtime + entitlements 签名所有 Mach-O。
+2. 生成并签名 `Libzora.app`。
+3. 公证并 staple `Libzora.app`。
+4. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`，并公证、staple 它。
+5. 生成只包含居中 `Install Libzora.app` 图标的 DMG。
+6. 签名、公证并 staple DMG。
 7. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
 
 ## 5. 验证结果

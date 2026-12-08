@@ -123,3 +123,13 @@ Linux 还需要 WebKitGTK 和 Secret Service。平台打包和签名细节见[�
 ## 许可证
 
 本项目采用 [GPL-3.0 License](LICENSE) 开源；第三方组件和随应用分发的字体遵循各自许可证。
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=kingstacker%2FLibzora&type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+  </picture>
+</a>

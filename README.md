@@ -126,3 +126,13 @@ Thank you to the developers who have submitted code and improvements to Libzora:
 
 See [third-party notices](THIRD-PARTY-NOTICES.md) and the
 [license/source distribution maintenance guide](docs/third-party-licenses.md).
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=kingstacker%2FLibzora&type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kingstacker/Libzora&type=date" />
+  </picture>
+</a>

@@ -155,6 +155,22 @@
             </StackPanel>
           </Border>
         </StackPanel>
+        <StackPanel Name="SetPasswordSection" IsVisible="False">
+          <Border Background="{DynamicResource SunkBrush}" CornerRadius="16" Padding="14">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="label" Text="设置登录密码" />
+              <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                         Text="当前账号通过 Apple 登录创建，尚未设置登录密码。设置密码后可在当前设备或其它平台使用用户名或邮箱登录，并支持注销账号。" />
+              <TextBox Name="SetPasswordBox" PasswordChar="•" MaxLength="128" PlaceholderText="新密码（8–128 位）"
+                       TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                       TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" />
+              <TextBox Name="SetPasswordConfirmBox" PasswordChar="•" MaxLength="128" PlaceholderText="确认新密码"
+                       TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                       TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" />
+              <Button Name="SetPasswordButton" Classes="secondary" Content="设置登录密码" Click="OnSetPasswordClick" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
         <StackPanel Name="CloseAccountSection" IsVisible="False">
           <Border Background="{DynamicResource SunkBrush}" CornerRadius="16" Padding="14">
             <StackPanel Spacing="10">

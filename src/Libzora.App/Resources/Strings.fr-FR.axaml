@@ -2818,7 +2818,7 @@ Cette exécution s'est arrêtée prématurément car le service en ligne a deman
     <x:String x:Key="Ui.Account.CloseAccount">Fermer le compte</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">Fermer votre compte ?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">La fermeture déconnecte tous les appareils et empêche toute connexion ou validation de synchronisation payante. Les registres nécessaires, la bibliothèque locale et vos données S3 / WebDAV sont conservés.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Saisissez « 注销账号 », puis cliquez sur « Confirmer la fermeture ».</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Saisissez « DELETE », puis cliquez sur « Confirmer la fermeture ».</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">Confirmer la fermeture</x:String>
     <x:String x:Key="Ui.Account.Cancel">Annuler</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">Identifiant ou e-mail</x:String>
@@ -2868,7 +2868,7 @@ Cette exécution s'est arrêtée prématurément car le service en ligne a deman
     <x:String x:Key="Ui.Auto.78A240D7888196D2">Actualiser les droits</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">Les droits À vie sont liés à votre compte. Actualisez après activation. Le serveur valide uniquement l’accès.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">Fermer le compte</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Saisissez « 注销账号 » pour confirmer la fermeture du compte.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Saisissez « DELETE » pour confirmer la fermeture du compte.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">Votre compte est fermé et les sessions sont révoquées. Les registres nécessaires, votre bibliothèque locale et vos données sont conservés.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">Le service de compte valide uniquement les droits d’accès et ne traite aucune commande.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">Le service de compte vérifie uniquement l'identité et les droits aux fonctionnalités. Il n'accepte pas les retours, captures d'écran ou journaux logiciels. Utilisez GitHub Issues pour vos retours.</x:String>
@@ -3847,4 +3847,28 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Modèle vocal de nouvelle génération, facturé via votre compte Fish Audio.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Modèle vocal expressif pour les dialogues et les personnages.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Le modèle Fish Audio {0} est indisponible ou votre compte n’y a pas accès. Vérifiez le modèle et la clé API ; aucun changement automatique ne sera effectué.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Connexion avec Apple</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Connectez-vous avec votre identifiant Apple dans cette région ou associez-le ensuite.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Associer l’identifiant Apple</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Dissocier l’identifiant Apple</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">Définir un mot de passe</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">Une fois le mot de passe défini, vous pourrez vous connecter par nom d’utilisateur ou e-mail et dissocier votre identifiant Apple en toute sécurité.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">Votre identité sera vérifiée via l’identifiant Apple lors de l’enregistrement du nom d’utilisateur.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">Définissez d’abord un mot de passe ci-dessous avant de modifier votre nom d’utilisateur.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">Votre identifiant Apple est associé. Connectez-vous directement sur vos appareils compatibles.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">Identifiant Apple associé. Définissez d’abord un mot de passe avant de le dissocier.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Associez votre identifiant Apple pour vous connecter directement à ce compte.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">Nom d’utilisateur</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3–32 lettres, chiffres, points, tirets bas ou traits d’union</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">Définissez d’abord un mot de passe avant de modifier votre nom d’utilisateur.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">Mot de passe défini.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Connexion avec Apple…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Association de l’identifiant Apple…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">Identifiant Apple associé.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">Définissez un mot de passe avant de dissocier votre identifiant Apple pour ne pas perdre l’accès à votre compte.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Dissociation de l’identifiant Apple…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">Identifiant Apple dissocié.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">Ce compte n’a pas encore de mot de passe. Définissez d’abord un mot de passe avant de fermer le compte.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Saisissez « DELETE », puis confirmez votre identité avec l’identifiant Apple après l’envoi.</x:String>
 </ResourceDictionary>

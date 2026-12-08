@@ -2818,7 +2818,7 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Account.CloseAccount">Konto schließen</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">Konto schließen?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">Beim Schließen werden alle Geräte abgemeldet; Anmeldung und kostenpflichtige Synchronisierung sind nicht mehr möglich. Notwendige Lizenz- und Prüfprotokolle, die lokale Bibliothek und eigene S3-/WebDAV-Daten bleiben erhalten.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Gib „注销账号“ ein und klicke auf „Schließung bestätigen“.</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Gib „DELETE“ ein und klicke auf „Schließung bestätigen“.</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">Schließung bestätigen</x:String>
     <x:String x:Key="Ui.Account.Cancel">Abbrechen</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">Benutzername oder E-Mail</x:String>
@@ -2868,7 +2868,7 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Auto.78A240D7888196D2">Rechte aktualisieren</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">Lifetime-Rechte sind direkt an dein Konto gebunden. Nach Aktivierung aktualisieren. Der Server prüft nur den Zugriff.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">Konto schließen</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Gib „注销账号“ ein, um die Kontoschließung zu bestätigen.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Gib „DELETE“ ein, um die Kontoschließung zu bestätigen.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">Dein Konto wurde geschlossen und alle Sitzungen wurden beendet. Notwendige Lizenz- und Prüfprotokolle, deine lokale Bibliothek und deine eigenen Speicherdaten bleiben erhalten.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">Der Kontodienst prüft nur den Funktionszugriff und wickelt keine Käufe ab.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">Der Kontodienst prüft nur Identität und Funktionsberechtigungen. Er nimmt keine Rückmeldungen, Screenshots oder Softwareprotokolle entgegen. Nutzen Sie GitHub Issues für Feedback.</x:String>
@@ -3847,4 +3847,28 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Sprachmodell der neuen Generation, abgerechnet über Ihr Fish Audio-Konto.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Ausdrucksstarkes Sprachmodell für Dialoge und Figuren.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Das Fish Audio-Modell {0} ist nicht verfügbar oder Ihr Konto hat keinen Zugriff. Prüfen Sie Modell und API Key; das Modell wird nicht automatisch gewechselt.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Mit Apple anmelden</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Melde dich mit deiner Apple-ID an oder verknüpfe sie nach der Anmeldung.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Apple-ID verknüpfen</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Apple-ID trennen</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">Passwort festlegen</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">Nach dem Festlegen eines Passworts kannst du dich mit Benutzername oder E-Mail anmelden und deine Apple-ID sicher trennen.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">Beim Speichern des Benutzernamens wird deine Identität per Apple-ID bestätigt.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">Lege unten zuerst ein Passwort fest, bevor du deinen Benutzernamen änderst.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">Deine Apple-ID ist verknüpft. Du kannst dich auf unterstützten Geräten direkt damit anmelden.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">Apple-ID ist verknüpft. Lege zuerst ein Passwort fest, bevor du die Verknüpfung aufhebst.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Verknüpfe deine Apple-ID, um dich direkt anzumelden.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">Benutzername</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3–32 Buchstaben, Ziffern, Punkte, Unterstriche oder Bindestriche</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">Lege zuerst ein Passwort fest, bevor du deinen Benutzernamen änderst.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">Passwort festgelegt.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Mit Apple anmelden…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Apple-ID wird verknüpft…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">Apple-ID verknüpft.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">Lege zuerst ein Passwort fest, bevor du deine Apple-ID trennst, damit du dich weiterhin anmelden kannst.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Apple-ID wird getrennt…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">Verknüpfung der Apple-ID aufgehoben.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">Für dieses Konto wurde noch kein Passwort festgelegt. Lege zuerst ein Passwort fest, bevor du dein Konto schließt.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Gib „DELETE“ ein und bestätige anschließend deine Identität per Apple-ID.</x:String>
 </ResourceDictionary>

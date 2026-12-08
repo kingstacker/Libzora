@@ -269,6 +269,12 @@ internal sealed partial class IOSNativeFrontend
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         Publish(Data(("type", "syncEntitlements"), ("enabled", AccountAvailability.EnforceSyncEntitlements)));
+        var registrationAvailable = AccountAvailability.RegistrationAvailableForDevelopment
+#if LIBZORA_ENABLE_REGISTRATION
+            || true
+#endif
+            ;
+        Publish(Data(("type", "registrationAvailability"), ("enabled", registrationAvailable)));
 #if DEBUG
         Console.WriteLine("Libzora native: SwiftUI root created.");
 #endif

@@ -102,8 +102,10 @@ public partial class AccountPage : UserControl, IShellPage
         RegionPanel.IsVisible = !status.IsLoggedIn;
         ApplyResetMode();
         SignOutButton.IsVisible = status.IsLoggedIn;
+        var hasPassword = status.User?.HasPassword ?? true;
+        SetPasswordSection.IsVisible = status.IsLoggedIn && !hasPassword;
         CloseAccountSection.IsVisible = status.IsLoggedIn;
-        if (!status.IsLoggedIn)
+        if (!status.IsLoggedIn || !hasPassword)
         {
             CloseAccountFormBorder.IsVisible = false;
             ClosePasswordBox.Text = "";
@@ -160,6 +162,7 @@ public partial class AccountPage : UserControl, IShellPage
         SignInPanel.IsEnabled = !value;
         SubmitButton.IsEnabled = !value && !(_register && !_registrationAvailable);
         SignOutButton.IsEnabled = !value;
+        SetPasswordSection.IsEnabled = !value;
         CloseAccountSection.IsEnabled = !value;
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
@@ -269,10 +272,38 @@ public partial class AccountPage : UserControl, IShellPage
     private void OnOpenCloseAccountClick(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        if (_status?.User?.HasPassword == false)
+        {
+            ShowStatus("请先在上方设置登录密码后再注销账号。");
+            SetPasswordBox.Focus();
+            return;
+        }
         ClosePasswordBox.Text = "";
         CloseConfirmationBox.Text = "";
         CloseAccountFormBorder.IsVisible = true;
         ClosePasswordBox.Focus();
+    }
+
+    private async void OnSetPasswordClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _accounts is null) return;
+        if (SetPasswordBox.Text != SetPasswordConfirmBox.Text)
+        {
+            ShowStatus("两次输入的密码不一致。");
+            return;
+        }
+        CancelMembershipLoad();
+        SetBusy(true);
+        ShowStatus("正在保存…");
+        try
+        {
+            Present(await _accounts.ChangePasswordAsync("", SetPasswordBox.Text ?? "", _lifetime.Token));
+            ShowStatus("登录密码已设置。");
+            await LoadMembershipAsync(sectionOnly: false);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
+        finally { ClearPasswords(); SetBusy(false); }
     }
 
     private void OnCancelCloseAccountClick(object? sender, RoutedEventArgs e)
@@ -407,6 +438,7 @@ public partial class AccountPage : UserControl, IShellPage
     {
         PasswordBox.Text = ""; ConfirmPasswordBox.Text = "";
         ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
+        SetPasswordBox.Text = ""; SetPasswordConfirmBox.Text = "";
     }
 
     private void OnBackClick(object? sender, RoutedEventArgs e) => _shell?.GoBack();

@@ -2818,7 +2818,7 @@ Questa esecuzione si è interrotta in anticipo perché il servizio online ha ric
     <x:String x:Key="Ui.Account.CloseAccount">Chiudi account</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">Chiudere il tuo account?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">La chiusura disconnette tutti i dispositivi e impedisce l’accesso e la verifica della sincronizzazione a pagamento. I registri necessari, la libreria locale e i dati S3 / WebDAV personali vengono conservati.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Digita «注销账号», poi fai clic su «Conferma chiusura».</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Digita «DELETE», poi fai clic su «Conferma chiusura».</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">Conferma chiusura</x:String>
     <x:String x:Key="Ui.Account.Cancel">Annulla</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">Utente o e-mail</x:String>
@@ -2868,7 +2868,7 @@ Questa esecuzione si è interrotta in anticipo perché il servizio online ha ric
     <x:String x:Key="Ui.Auto.78A240D7888196D2">Aggiorna diritti</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">I diritti A vita sono legati al tuo account. Aggiorna dopo l’attivazione. Il server verifica solo l’accesso.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">Chiudi account</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Digita «注销账号» per confermare la chiusura dell’account.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Digita «DELETE» per confermare la chiusura dell’account.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">Il tuo account è stato chiuso e le sessioni revocate. I registri necessari, la libreria locale e i tuoi dati vengono conservati.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">Il servizio account convalida solo l’accesso alle funzioni e non gestisce ordini.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">Il servizio account verifica solo l'identità e i diritti alle funzioni. Non accetta feedback, screenshot o log del software. Usa GitHub Issues per il feedback.</x:String>
@@ -3847,4 +3847,28 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Modello vocale di nuova generazione, fatturato al tuo account Fish Audio.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Modello vocale espressivo per dialoghi e personaggi.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Il modello Fish Audio {0} non è disponibile o il tuo account non ha accesso. Controlla modello e chiave API; nessun cambio automatico di modello.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Accedi con Apple</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Accedi o crea un account in questa regione con il tuo ID Apple, oppure collegalo in seguito.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Collega ID Apple</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Scollega ID Apple</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">Imposta password</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">Dopo aver impostato una password, potrai accedere con nome utente o e-mail e scollegare in sicurezza il tuo ID Apple.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">Al salvataggio del nome utente verrà richiesta la verifica tramite ID Apple.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">Imposta prima una password qui sotto prima di modificare il nome utente.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">ID Apple collegato. Accedi direttamente con Apple sui dispositivi supportati.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">ID Apple collegato. Imposta prima una password per scollegarlo.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Collega il tuo ID Apple per accedere direttamente a questo account.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">Nome utente</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3–32 lettere, numeri, punti, trattini bassi o trattini</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">Imposta prima una password prima di modificare il nome utente.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">Password impostata.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Accesso con Apple…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Collegamento ID Apple…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">ID Apple collegato.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">Imposta una password prima di scollegare l’ID Apple per non perdere l’accesso.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Scollegamento ID Apple…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">ID Apple scollegato.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">Questo account non ha ancora una password. Impostane una prima di chiudere l’account.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Digita «DELETE», poi verifica la tua identità con l’ID Apple dopo l’invio.</x:String>
 </ResourceDictionary>

@@ -344,6 +344,11 @@
                       HorizontalAlignment="Left" Click="OnSubmitClick" IsEnabled="False" />
               <Button Name="ForgotPasswordButton" Content="{DynamicResource Ui.Account.ForgotPassword}" Classes="accountTextAction"
                       HorizontalAlignment="Left" Click="OnForgotPasswordClick" />
+              <StackPanel Name="AppleSignInPanel" IsVisible="False" Spacing="8">
+                <Button Name="AppleSignInButton" Content="{DynamicResource Ui.Account.AppleSignIn}" Classes="settingsActionCancel"
+                        HorizontalAlignment="Stretch" Click="OnAppleSignInClick" />
+                <TextBlock Text="{DynamicResource Ui.Account.AppleSignInHint}" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+              </StackPanel>
               <StackPanel Name="ResetPanel" Spacing="7" IsVisible="False">
                 <TextBlock Text="{DynamicResource Ui.Account.EmailCode}" FontSize="13" />
                 <TextBox Name="ResetCodeBox" MaxLength="8" Width="180" HorizontalAlignment="Left"
@@ -440,10 +445,12 @@
                   </StackPanel>
                 </Grid>
                 <Grid Name="ProfileSubmitGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="10">
-                  <StackPanel Spacing="6">
+                  <StackPanel Name="ProfilePasswordPanel" Spacing="6">
                     <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
                     <TextBox Name="ProfilePasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
                   </StackPanel>
+                  <TextBlock Name="ProfileNoPasswordHintText" Grid.Row="0" Grid.Column="0" Classes="accountMuted"
+                             TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False" />
                   <Button Name="ProfileSaveButton" Grid.Row="0" Grid.Column="1" Content="{DynamicResource Ui.Account.SaveProfile}"
                           Classes="settingsActionSave" HorizontalAlignment="Left" VerticalAlignment="Bottom" Click="OnProfileSaveClick" />
                 </Grid>
@@ -452,16 +459,32 @@
             <Expander Name="PasswordExpander" Classes="settingsExpander accountExpander compactHeader"
                       Header="{DynamicResource Ui.Account.ChangePassword}" IsExpanded="False">
               <StackPanel Spacing="10" Margin="0,4,0,0">
-                <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
-                <TextBox Name="CurrentPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                <StackPanel Name="CurrentPasswordPanel" Spacing="6">
+                  <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
+                  <TextBox Name="CurrentPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                </StackPanel>
                 <Grid Name="PasswordFieldsGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
                   <StackPanel Spacing="6"><TextBlock Text="{DynamicResource Ui.Account.NewPassword}" FontSize="13" /><TextBox Name="NewPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" /></StackPanel>
                   <StackPanel Name="ConfirmNewPasswordFieldPanel" Grid.Row="0" Grid.Column="1" Spacing="6"><TextBlock Text="{DynamicResource Ui.Account.ConfirmNewPassword}" FontSize="13" /><TextBox Name="ConfirmNewPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" /></StackPanel>
                 </Grid>
-                <TextBlock Text="{DynamicResource Ui.Account.PasswordChangeHint}" Classes="accountMuted" />
+                <TextBlock Name="PasswordChangeHintText" Text="{DynamicResource Ui.Account.PasswordChangeHint}" Classes="accountMuted" />
                 <Button Name="PasswordSaveButton" Content="{DynamicResource Ui.Account.ChangePassword}" Classes="settingsActionSave" HorizontalAlignment="Left" Click="OnPasswordSaveClick" />
               </StackPanel>
             </Expander>
+            <Border Name="AppleLinkBorder" Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4" IsVisible="False">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                  <TextBlock Name="AppleLinkTitleText" Text="{DynamicResource Ui.Account.AppleId}" FontSize="14" FontWeight="Medium" />
+                  <TextBlock Name="AppleLinkStatusText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Name="AppleBindButton" Content="{DynamicResource Ui.Account.BindApple}" Classes="settingsActionSave"
+                          Click="OnAppleBindClick" IsVisible="False" />
+                  <Button Name="AppleUnbindButton" Content="{DynamicResource Ui.Account.UnbindApple}" Classes="settingsActionCancel"
+                          Click="OnAppleUnbindClick" IsVisible="False" />
+                </StackPanel>
+              </Grid>
+            </Border>
             <Border Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4">
               <Grid Name="CloseAccountRow">
                 <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"

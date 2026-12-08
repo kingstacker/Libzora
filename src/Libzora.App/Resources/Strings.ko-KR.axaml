@@ -2818,7 +2818,7 @@
     <x:String x:Key="Ui.Account.CloseAccount">계정 해지</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">계정을 해지하시겠습니까?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">해지하면 모든 기기에서 로그아웃되며 로그인과 유료 동기화 확인을 할 수 없습니다. 필요한 라이선스와 감사 기록, 로컬 서재 및 직접 사용하는 S3 / WebDAV 데이터는 유지됩니다.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">“注销账号”을 입력한 다음 “해지 확인”을 클릭하세요.</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">“DELETE”를 입력한 다음 “해지 확인”을 클릭하세요.</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">해지 확인</x:String>
     <x:String x:Key="Ui.Account.Cancel">취소</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">사용자 이름 또는 이메일</x:String>
@@ -2868,7 +2868,7 @@
     <x:String x:Key="Ui.Auto.78A240D7888196D2">권한 새로고침</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">평생 이용 권한은 계정에 연결됩니다. 활성화 후 새로고침하면 바로 사용할 수 있습니다. 서버는 권한만 검증하며 결제를 처리하지 않습니다.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">계정 해지</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">“注销账号”을 입력하여 계정 해지를 확인하세요.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">“DELETE”를 입력하여 계정 해지를 확인하세요.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">계정이 해지되고 세션이 종료되었습니다. 필요한 라이선스와 감사 기록, 로컬 서재 및 저장소 데이터는 유지됩니다.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">계정 서비스는 기능 활성화 및 검증만 처리하며 구매 주문은 처리하지 않습니다.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">계정 서비스는 신원과 기능 권한만 확인합니다. 피드백, 스크린샷 또는 소프트웨어 로그는 받지 않습니다. 피드백에는 GitHub Issues를 사용하세요.</x:String>
@@ -3847,4 +3847,28 @@
     <x:String x:Key="Ui.Tts.FishModelPro">Fish Audio 계정으로 요금이 청구되는 차세대 음성 모델입니다.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">대화와 등장인물 낭독에 적합한 표현력 높은 음성 모델입니다.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 모델 {0}을 이용할 수 없거나 계정에 권한이 없습니다. 모델과 API Key를 확인하세요. 모델은 자동으로 변경되지 않습니다.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Apple로 로그인</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Apple ID로 이 리전 계정에 로그인하거나 생성하고, 로그인 후 기존 계정과 연결할 수 있습니다.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Apple ID 연결</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Apple ID 연결 해제</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">비밀번호 설정</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">비밀번호를 설정하면 사용자 이름 또는 이메일로 로그인하고 Apple ID 연결을 안전하게 해제할 수 있습니다.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">사용자 이름을 저장할 때 Apple ID로 본인 확인을 진행합니다.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">사용자 이름을 변경하기 전에 아래에서 먼저 비밀번호를 설정해 주세요.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">Apple ID가 연결되었습니다. 지원되는 기기에서 Apple로 바로 로그인할 수 있습니다.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">Apple ID가 연결되어 있습니다. 연결을 해제하기 전에 먼저 비밀번호를 설정하세요.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Apple ID를 연결하면 이 계정에 바로 로그인할 수 있습니다.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">사용자 이름</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">영문, 숫자, 마침표, 밑줄, 하이픈 3–32자</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">사용자 이름을 변경하기 전에 먼저 비밀번호를 설정해 주세요.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">비밀번호가 설정되었습니다.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Apple로 로그인 중…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Apple ID 연결 중…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">Apple ID가 연결되었습니다.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">계정에 다시 로그인할 수 없게 되지 않도록 Apple ID 연결을 해제하기 전에 비밀번호를 설정해 주세요.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Apple ID 연결 해제 중…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID 연결이 해제되었습니다.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">이 계정에는 아직 비밀번호가 설정되지 않았습니다. 계정을 해지하기 전에 먼저 비밀번호를 설정하세요.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">확인을 위해 “DELETE”를 입력하세요. 제출 후 Apple ID로 본인 확인을 진행합니다.</x:String>
 </ResourceDictionary>

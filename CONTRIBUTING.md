@@ -54,6 +54,27 @@ Pull requests are merged with a merge commit or rebase; they are not
 copy-pasted and closed. This keeps contributor credit and pull request links
 intact.
 
+## Security review before committing and pushing
+
+Apple signing private keys and credentials must remain on the maintainer's Mac.
+Uploading `.p12`, `.p8`, `.key`, private-key PEM data, certificate export passwords,
+App Store Connect API keys, Apple app-specific passwords, or keychain passwords to
+GitHub, including Actions Secrets, or other remote storage is prohibited. Encrypted
+archives and Base64 encodings follow the same rule. Credential contents must never
+appear in Markdown, source code, issues, PRs, agent messages, logs, screenshots, or
+build artifacts. Signing and notarization use the local keychain. Apple receives
+the CSR and signed packages through its certificate, notarization, and TestFlight
+services.
+
+Before each commit, inspect the entire staged diff and file list, including binary
+and renamed files. Before each GitHub push, inspect every outgoing commit and its
+complete diff. Review workflows, scripts, dependencies, package sources, MSBuild
+events, application code, tests, and archive/upload paths for credentials, local
+signing assets, unexpected execution, unauthorized network calls, and exfiltration
+of user data or environment variables. Resolve findings before committing or
+pushing. Skipping builds or tests still requires security review. Review the full
+PR again before merging into `dev` or `master`.
+
 ## Build and test
 
 Build the desktop app for your platform:
@@ -140,6 +161,14 @@ repository's license.
   maintainers** 开启），然后通过 GitHub 合并，保留作者署名和 PR 关联。
 - 提交信息使用英文、Conventional Commits 风格，例如
   `fix(reader): ...`、`feat(macos): ...`。
+- Apple 签名私钥和凭据必须保存在维护者本机。禁止上传 `.p12`、`.p8`、`.key`、私钥 PEM、
+  证书导出密码、App Store Connect API Key、Apple App 专用密码和钥匙串密码到 GitHub
+  （包括 Actions Secrets）或其他远端存储，加密压缩包与 Base64 编码同样适用。禁止将真实
+  凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
+- 每次提交前审查全部暂存差异与文件清单，每次推送 GitHub 前审查所有待推送提交的完整
+  差异，覆盖二进制、重命名文件、工作流、脚本、依赖、包源、MSBuild 构建事件、应用与
+  测试代码、打包和上传路径，排查凭据泄露、异常命令、未授权外联及用户数据或环境变量
+  外传。发现问题必须先处理，跳过编译或测试时仍须审查；合并前再次审查完整 PR。
 - 仅正式发版准备时维护中英文更新日志；普通功能、Bug 和其他开发分支不得修改
   `CHANGELOG.md` / `CHANGELOG.en.md`，也不追加 `未发布` / `Unreleased` 条目。
   开发版不要求、维护或生成更新日志，缺少条目不能阻止开发版构建或发布；保留开发版

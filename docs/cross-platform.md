@@ -228,24 +228,21 @@ mirror when available (calibre's official plugin index otherwise), validated
 as a plugin ZIP and installed with the detected `calibre-customize`. These
 downloads never become part of a Libzora release artifact.
 
-Local macOS builds and GitHub Releases use ad-hoc signing when Apple
-distribution credentials are not configured. The Gatekeeper override steps
-required for that build are in `macos-adhoc-install.md`. Development Build
-pre-releases are always ad-hoc signed; only the stable Release workflow imports
-distribution credentials.
+GitHub Actions produces the macOS build artifacts. Gatekeeper-approved
+development distribution uses `scripts/sign-macos-build.sh` on the maintainer's
+Mac to verify the original Actions artifacts, apply Developer ID signatures,
+notarize and staple the app, installer, and final DMG. The resulting signed DMGs
+and checksums are the release assets. Ad-hoc packages require the Gatekeeper
+override steps in `macos-adhoc-install.md`.
 
-For normal Gatekeeper-approved distribution, configure these repository
-secrets:
-`APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, and `APPLE_NOTARY_ISSUER`.
-`APPLE_SIGNING_IDENTITY` and `APPLE_KEYCHAIN_PASSWORD` are optional; the
-workflow discovers the Developer ID identity and generates a temporary
-keychain password when they are omitted. The release job imports the
-certificate, signs with the hardened runtime, notarizes, staples and validates
-the app, then signs, notarizes and staples the DMG as well. Supplying only part
-of the required credentials fails the release instead of silently falling back
-to ad-hoc signing. Step-by-step certificate and API-key setup, including local
-notarization without CI, is in [macos-notarization.md](macos-notarization.md).
+Apple signing private keys and credentials must remain on the maintainer's Mac.
+Uploading `.p12`, `.p8`, `.key`, private-key PEM data, certificate export passwords,
+App Store Connect API keys, Apple app-specific passwords, or keychain passwords
+to GitHub, including Actions Secrets, or other remote storage is prohibited.
+Encrypted archives and Base64 encodings follow the same rule. Review the complete
+staged diff and every outgoing commit before submitting code to GitHub. The
+local signing procedure and security requirements are in
+[macos-notarization.md](macos-notarization.md).
 
 `scripts/macos/Libzora.entitlements` grants the hardened runtime's JIT,
 unsigned-executable-memory and library-validation exceptions required by the

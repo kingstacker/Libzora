@@ -162,6 +162,7 @@ public partial class MainWindow
                 BookTitle(item),
                 (double)item.CumulativeSeconds,
                 (double)Math.Clamp(item.ListeningSeconds, 0, Math.Max(0, item.CumulativeSeconds)),
+                FormatReadingTime(item.CumulativeSeconds),
                 item.ListeningSeconds > 0
                     ? T("{0}（含听书 {1}）", FormatReadingTime(item.CumulativeSeconds), FormatReadingTime(item.ListeningSeconds))
                     : FormatReadingTime(item.CumulativeSeconds))));
@@ -271,7 +272,7 @@ public partial class MainWindow
 
     private static void PopulateDashboardSplitBars(
         ObservableCollection<Stage3DashboardBarViewModel> target,
-        IEnumerable<(string Label, double TotalValue, double ListeningValue, string ValueLabel)> values)
+        IEnumerable<(string Label, double TotalValue, double ListeningValue, string ValueLabel, string DetailLabel)> values)
     {
         target.Clear();
         var materialized = values.ToArray();
@@ -284,6 +285,7 @@ public partial class MainWindow
                 : 0d;
             target.Add(new Stage3DashboardBarViewModel(item.Label, item.ValueLabel, totalWidth)
             {
+                DetailLabel = item.DetailLabel,
                 ListeningBarWidth = listeningWidth
             });
         }

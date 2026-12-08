@@ -103,8 +103,88 @@ if (-not (Test-Path -LiteralPath $mcpProjectPath -PathType Leaf)) {
     throw "MCP server project was not found: $mcpProjectPath"
 }
 
-$mcpPublishDirectory = Join-Path $publishDirectory 'mcp'
-New-Item -ItemType Directory -Path $mcpPublishDirectory -Force | Out-Null
+function Get-DepsLibraryVersions {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DepsJsonPath
+    )
+
+    $deps = Get-Content -LiteralPath $DepsJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $versions = @{}
+    if ($null -ne $deps.targets) {
+        foreach ($targetProp in $deps.targets.PSObject.Properties) {
+            if ($null -eq $targetProp.Value) { continue }
+            foreach ($libProp in $targetProp.Value.PSObject.Properties) {
+                if ($libProp.Name -match '^([^/]+)/(.+)$') {
+                    $versions[$Matches[1]] = $Matches[2]
+                }
+            }
+        }
+    }
+    return $versions
+}
+
+function Merge-McpPayload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$AppPayloadDirectory,
+
+        [Parameter(Mandatory = $true)]
+        [string]$McpPublishDirectory
+    )
+
+    if (-not (Test-Path -LiteralPath $AppPayloadDirectory -PathType Container)) {
+        throw "Desktop payload directory does not exist: $AppPayloadDirectory"
+    }
+    $mcpExecutable = Join-Path $McpPublishDirectory 'Libzora.McpServer.exe'
+    if (-not (Test-Path -LiteralPath $mcpExecutable -PathType Leaf)) {
+        throw "Published output does not contain Libzora.McpServer.exe: $mcpExecutable"
+    }
+
+    $appDepsPath = Join-Path $AppPayloadDirectory 'Libzora.deps.json'
+    $mcpDepsPath = Join-Path $McpPublishDirectory 'Libzora.McpServer.deps.json'
+    $allowedVersionDifferences = @('Microsoft.ML.OnnxRuntime', 'Microsoft.ML.OnnxRuntime.Managed')
+    if ((Test-Path -LiteralPath $appDepsPath -PathType Leaf) -and (Test-Path -LiteralPath $mcpDepsPath -PathType Leaf)) {
+        $appVersions = Get-DepsLibraryVersions -DepsJsonPath $appDepsPath
+        $mcpVersions = Get-DepsLibraryVersions -DepsJsonPath $mcpDepsPath
+        foreach ($name in $mcpVersions.Keys) {
+            if ($appVersions.ContainsKey($name) -and $appVersions[$name] -ne $mcpVersions[$name] -and ($allowedVersionDifferences -notcontains $name)) {
+                throw "Conflicting dependency version for $name between desktop ($($appVersions[$name])) and MCP ($($mcpVersions[$name]))."
+            }
+        }
+    }
+
+    $mcpRootWithSlash = [System.IO.Path]::GetFullPath($McpPublishDirectory).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    $addedFiles = 0
+    $deduplicatedFiles = 0
+    [int64]$deduplicatedBytes = 0
+
+    foreach ($file in Get-ChildItem -LiteralPath $McpPublishDirectory -Recurse -File) {
+        $relativePath = $file.FullName.Substring($mcpRootWithSlash.Length)
+        if ($relativePath -match '(^|[\\/])ThirdParty([\\/]|$)' -or $file.Name -in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
+            continue
+        }
+        $targetPath = Join-Path $AppPayloadDirectory $relativePath
+        if (-not (Test-Path -LiteralPath $targetPath)) {
+            $targetParent = Split-Path -Parent $targetPath
+            if (-not (Test-Path -LiteralPath $targetParent -PathType Container)) {
+                New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $file.FullName -Destination $targetPath -Force
+            $addedFiles++
+        }
+        else {
+            $deduplicatedFiles++
+            $deduplicatedBytes += $file.Length
+        }
+    }
+
+    $savedMb = [math]::Round($deduplicatedBytes / 1MB, 1)
+    Write-Host "Merged MCP server into ${AppPayloadDirectory}: added $addedFiles files, deduplicated $deduplicatedFiles files ($savedMb MB saved)."
+}
+
+$mcpStagingDirectory = Join-Path $OutputRoot ".mcp-publish-$Version"
+New-Item -ItemType Directory -Path $mcpStagingDirectory -Force | Out-Null
 $mcpPublishArguments = @(
     'publish', $mcpProjectPath,
     '-c', 'Release',
@@ -113,21 +193,30 @@ $mcpPublishArguments = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     "-p:Version=$Version",
-    '-o', $mcpPublishDirectory
+    '-o', $mcpStagingDirectory
 )
 
-Push-Location $repositoryRoot
 try {
-    & dotnet @mcpPublishArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "MCP server publish failed with exit code $LASTEXITCODE"
+    Push-Location $repositoryRoot
+    try {
+        & dotnet @mcpPublishArguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "MCP server publish failed with exit code $LASTEXITCODE"
+        }
     }
+    finally {
+        Pop-Location
+    }
+
+    Merge-McpPayload -AppPayloadDirectory $publishDirectory -McpPublishDirectory $mcpStagingDirectory
 }
 finally {
-    Pop-Location
+    if (Test-Path -LiteralPath $mcpStagingDirectory) {
+        Remove-Item -LiteralPath $mcpStagingDirectory -Recurse -Force
+    }
 }
 
-$mcpApplicationPath = Join-Path $mcpPublishDirectory 'Libzora.McpServer.exe'
+$mcpApplicationPath = Join-Path $publishDirectory 'Libzora.McpServer.exe'
 if (-not (Test-Path -LiteralPath $mcpApplicationPath -PathType Leaf)) {
     throw "Published output does not contain Libzora.McpServer.exe: $mcpApplicationPath"
 }

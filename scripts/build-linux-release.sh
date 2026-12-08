@@ -26,15 +26,17 @@ dotnet publish "src/Libzora.Desktop.Linux/Libzora.Desktop.Linux.csproj" \
   -p:Version="$version" -p:PublishSingleFile=false \
   -o "$publish_root"
 
+mcp_publish_root="$work_root/mcp-publish"
 dotnet publish "src/Libzora.McpServer/Libzora.McpServer.csproj" \
   -c Release -f net10.0 -r "$rid" --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=false \
-  -o "$publish_root/mcp"
-if [[ ! -f "$publish_root/mcp/Libzora.McpServer" ]]; then
-  echo "Published output does not contain the MCP server executable." >&2
+  -o "$mcp_publish_root"
+python3 -I "$repo_root/scripts/merge-mcp-payload.py" "$publish_root" "$mcp_publish_root"
+if [[ ! -f "$publish_root/Libzora.McpServer" || ! -L "$publish_root/mcp/Libzora.McpServer" ]]; then
+  echo "Merged output does not contain the MCP server executable and compatibility symlink." >&2
   exit 1
 fi
-chmod 0755 "$publish_root/mcp/Libzora.McpServer"
+chmod 0755 "$publish_root/Libzora.McpServer"
 
 cp "$repo_root/LICENSE" "$publish_root/LICENSE"
 cp "$repo_root/docs/cross-platform.md" "$publish_root/LINUX-README.md"

@@ -23,7 +23,7 @@ public sealed class CoverStack : Control
 
     private static readonly BoxShadows Shadow = BoxShadows.Parse("0 3 10 0 #29000000");
     private static readonly Typeface InitialFace = new(
-        new FontFamily("avares://Libzora.Mobile/Assets/Fonts#KingHwaOldSong"),
+        new FontFamily(MobileBundledFontCollection.FamilyName),
         FontStyle.Normal, FontWeight.Medium);
 
     public static readonly StyledProperty<IReadOnlyList<CoverStackItem>?> ItemsProperty =

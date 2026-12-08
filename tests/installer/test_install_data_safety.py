@@ -19,7 +19,12 @@ class UpgradeDataSafetyTests(unittest.TestCase):
         for path in ("data", "backups", "browser-data", "regions", "plugins", "plugin-data"):
             self.assertIn(path + r"\*", excluded)
         self.assertIn("app-root.json", excluded)
-        self.assertNotIn("installdelete", sections)
+        install_delete = [
+            line.strip()
+            for line in sections.get("installdelete", "").splitlines()
+            if line.strip() and not line.strip().startswith(";")
+        ]
+        self.assertEqual(install_delete, ['Type: filesandordirs; Name: "{app}\\mcp"'])
         self.assertIn("uninstalldelete", sections)
 
 

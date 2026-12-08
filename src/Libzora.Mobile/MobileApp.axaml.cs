@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 
 namespace Libzora.Mobile;
 
@@ -22,6 +23,7 @@ public partial class MobileApp : Application
 
     public override void Initialize()
     {
+        FontManager.Current.AddFontCollection(new MobileBundledFontCollection());
         AvaloniaXamlLoader.Load(this);
     }
 

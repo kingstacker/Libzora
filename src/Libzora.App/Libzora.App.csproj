@@ -46,7 +46,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Assets\Fonts\*" />
     <AvaloniaResource Include="Assets\Icons\*" />
     <AvaloniaResource Include="Assets\Images\*" />
     <!-- The reader CSS injects @font-face with a file:// URL so WebView2 can

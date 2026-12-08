@@ -52,6 +52,7 @@
     <AndroidAsset Include="../Libzora.App/Assets/Fonts/*-LICENSE.txt"
                   Link="Assets/Assets/Fonts/%(Filename)%(Extension)"
                   LogicalName="Assets/Assets/Fonts/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="..\Libzora.App\Assets\Fonts\KingHwaOldSong-v3.0.ttf" Link="Assets\Fonts\KingHwaOldSong-v3.0.ttf" />
     <!-- Android removes the first Assets prefix. The second preserves the
          shared Assets/Fonts and Assets/Icons paths referenced by our notices. -->
     <AndroidAsset Include="../Libzora.App/Assets/Icons/Lucide-LICENSE.txt"

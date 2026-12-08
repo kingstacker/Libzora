@@ -153,7 +153,7 @@ fi
 
 /bin/ps -axo pid=,command= | while read -r pid command; do
   case "$command" in
-    "$target_app"/Contents/MacOS/mcp/Libzora.McpServer*|"$target_app"/Contents/MacOS/*/mcp/Libzora.McpServer*)
+    "$target_app"/Contents/MacOS/Libzora.McpServer*|"$target_app"/Contents/MacOS/*/Libzora.McpServer*|"$target_app"/Contents/MacOS/mcp/Libzora.McpServer*|"$target_app"/Contents/MacOS/*/mcp/Libzora.McpServer*)
       /bin/kill "$pid" 2>/dev/null || true
       ;;
   esac

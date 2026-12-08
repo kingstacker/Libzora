@@ -3,6 +3,12 @@
 本文说明在已开通 Apple Developer Program 会员后，如何在本机构建、校验并上传
 `Libzora.Mobile.iOS` 到 TestFlight 进行真机测试（暂不涉及中国大陆区上架与 App ICP 备案）。
 
+Apple Distribution 私钥保存在本机登录钥匙串，App Store Connect API Key 与上传凭据在本机
+使用。禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、证书导出密码、Apple App 专用密码和钥匙串
+密码上传到 GitHub（包括 Actions Secrets）或其他远端存储，加密与 Base64 编码同样适用。
+禁止将真实凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
+每次提交和推送前按项目贡献规范审查完整差异与待推送提交。详见 [CONTRIBUTING.md](../CONTRIBUTING.md#security-review-before-committing-and-pushing)。
+
 ## 1. Apple Developer 后台资产准备
 
 以下项目需在**同一个 Apple Developer Team** 下创建：

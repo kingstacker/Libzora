@@ -1,7 +1,7 @@
 # macOS 签名与 Apple 公证
 
 Libzora 的 macOS DMG 支持 Developer ID 签名、Apple 公证和公证票据附加。
-签名可以在维护者的 Mac 完成，也可以由配置了发布凭据的 CI 完成。
+GitHub Actions 负责构建，维护者的 Mac 使用本机登录钥匙串完成签名和公证。
 
 ## GitHub Actions 构建，在本机签名
 
@@ -46,27 +46,49 @@ GitHub 发布步骤使用最终输出目录中的 DMG 和校验文件。
 换电脑时，签名私钥需要从旧 Mac 的钥匙串导出为加密 `.p12` 并转移到新 Mac。
 Apple 网站提供证书公钥和描述文件下载，原私钥的恢复依赖本机备份。
 
-## GitHub Actions 自动签名
+## Apple 私钥和凭据保管规则
 
-以下章节说明在受控的发布作业内配置签名时需要的 Apple 资产和 secrets。
+Apple 签名私钥和凭据必须保存在维护者本机。禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、
+证书导出密码、App Store Connect API Key、Apple App 专用密码和钥匙串密码上传到
+GitHub（包括 Actions Secrets）或其他远端存储，加密压缩包与 Base64 编码同样适用。
+禁止将真实凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
+文档中的命令使用占位符，自动化通过本机钥匙串完成认证。
+
+Apple 证书服务接收 CSR，公证和 TestFlight 服务接收已签名的软件包。正式签名的软件包
+包含证书公钥、Team ID 和所需权限描述。换机用的加密 `.p12` 备份由维护者通过本地或
+离线介质保管和转移。
+
+## 提交与推送 GitHub 前的严格审查
+
+1. 每次提交前检查完整暂存差异和文件清单，覆盖新增、修改、删除、重命名及二进制文件，
+   排查真实凭据、签名资产、个人路径、设备标识和用户数据。
+2. 每次推送前检查所有待推送提交的完整差异，逐项审查 `.github/workflows/`、`scripts/`、
+   依赖与包源配置、MSBuild 构建事件、应用及测试代码、打包和上传路径，排查异常命令执行、
+   混淆载荷、未授权外联及凭据、同步密钥、环境变量或书库数据外传。
+3. 检查日志和产物范围，禁止打印或打包临时私钥与密码，禁止向不可信 fork PR 暴露凭据，
+   禁止引入暴露 Secrets 的 `pull_request_target` 工作流。开发 PR 的目标为 `dev`。
+4. 审查发现的问题必须在提交或推送前处理。跳过编译和测试时仍须执行安全审查，合并进
+   `dev` 或 `master` 前再次审查完整 PR。详见项目贡献规范。
+
+[CONTRIBUTING.md](../CONTRIBUTING.md#security-review-before-committing-and-pushing)
 
 ## 1. 前提
 
 - 加入 [Apple Developer Program](https://developer.apple.com/programs/)（个人或公司账号）。
 - 在开发者账号的 **Certificates, Identifiers & Profiles** 中确认 App ID
   `io.github.kingstacker.libzora`（或你自定义的 Bundle ID）已存在。
-- 公证需要能联网访问 Apple 服务，CI runner 必须能访问
+- 公证需要能联网访问 Apple 服务，签名用的 Mac 必须能访问
   `appstoreconnect.apple.com` 和 `notarytool` 端点。
 
 ## 2. 创建 Developer ID Application 证书
 
-在 Mac 上：
+在 Mac 上创建证书。
 
 1. 打开“钥匙串访问” → 证书助理 → 从证书颁发机构请求证书，生成 CSR。
 2. 登录 [developer.apple.com](https://developer.apple.com/account/resources/certificates/list)，
    新建 **Developer ID Application** 证书并上传 CSR。
 3. 下载 `.cer`，双击导入钥匙串，确认证书和私钥都在“登录”钥匙串中。
-4. 在钥匙串中右键该证书 → 导出，格式选 `.p12`，设置一个密码。
+4. 需要本地或离线备份时，在钥匙串中导出加密 `.p12`，由维护者保管。
 
 检查证书名称：
 
@@ -75,7 +97,12 @@ security find-identity -v -p codesigning
 # 应看到 "Developer ID Application: Your Name (TEAMID)"
 ```
 
-## 3. 创建公证凭据（推荐 App Store Connect API Key）
+## 3. 本机公证凭据
+
+使用 Apple ID、App 专用密码和 Team ID，通过 `xcrun notarytool store-credentials`
+在本机保存 `libzora-notary` profile。命令交互式读取密码。
+
+使用本机 App Store Connect API Key 时，在 Apple 后台完成以下步骤。
 
 1. 登录 [App Store Connect](https://appstoreconnect.apple.com) →
    **Users and Access** → **Integrations**（部分账号在 **Keys** 页）。
@@ -83,60 +110,16 @@ security find-identity -v -p codesigning
 3. 记下 **Key ID** 和 **Issuer ID**，下载 `AuthKey_<KEYID>.p8`。
    `.p8` 只能下载一次。
 
-也可以使用 Apple ID + App 专用密码 + Team ID，通过
-`xcrun notarytool store-credentials` 在本机保存一个 profile；CI 更推荐 API Key。
+下载的 `.p8` 按上述本机凭据规则保管，在本机签名或上传时使用文件路径指向它。
 
-## 4. 配置 GitHub Actions secrets
+## 4. 本地手动验证
 
-在仓库 **Settings → Secrets and variables → Actions** 添加：
-
-| Secret | 内容 |
-| --- | --- |
-| `APPLE_CERTIFICATE_P12_BASE64` | `.p12` 文件的 Base64 |
-| `APPLE_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码 |
-| `APPLE_NOTARY_KEY_BASE64` | `AuthKey_<KEYID>.p8` 的 Base64 |
-| `APPLE_NOTARY_KEY_ID` | API Key 的 Key ID |
-| `APPLE_NOTARY_ISSUER` | App Store Connect 的 Issuer ID |
-| `APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64` | Developer ID 描述文件的 Base64；须授权 `io.github.kingstacker.libzora`、共享容器 `iCloud.com.kingstacker.libzora` 和 CloudDocuments |
-| `APPLE_SIGNING_IDENTITY` | 可选，例如 `Developer ID Application: Your Name (TEAMID)`；不填则自动从证书中查找 |
-| `APPLE_KEYCHAIN_PASSWORD` | 可选，临时 keychain 密码；不填则自动生成 |
-
-在 macOS 上生成 Base64：
-
-```sh
-base64 -i certificate.p12 | tr -d '\n' | gh secret set APPLE_CERTIFICATE_P12_BASE64
-base64 -i AuthKey_XXXXXXXXXX.p8 | tr -d '\n' | gh secret set APPLE_NOTARY_KEY_BASE64
-gh secret set APPLE_NOTARY_KEY_ID
-gh secret set APPLE_NOTARY_ISSUER
-gh secret set APPLE_CERTIFICATE_PASSWORD
-```
-
-### Secrets 安全与 PR 审核规则
-
-公开仓库允许任何人 clone、fork 和提交 PR，因此维护者在合并代码前须遵守以下审核规则：
-
-1. **区分保密凭据与公开元数据**：
-   - `.p12` 私钥、导出密码、`.p8` API Key 仅存在 GitHub Actions Secrets 中，不进入 Git 仓库，也不会随 clone/fork 泄露。
-   - 签名后的 `.app` / `.dmg` 会公开包含证书名称（个人账号通常显示实名拼音，公司账号显示公司名）和 Team ID；`Contents/embedded.provisionprofile` 仅包含 App ID、Team ID、权限声明及证书公钥，不含私钥。
-2. **严禁对不可信 PR 暴露 Secrets**：
-   - 外部 PR 只允许触发普通 `pull_request` 工作流（如 `.github/workflows/cross-platform.yml`），**禁止**新增会向 fork PR 注入 Secrets 的 `pull_request_target` 触发器。
-   - `.github/workflows/release.yml` 仅允许在受保护的 `master` / `v*` 标签或维护者手动 `workflow_dispatch` 时读取 `APPLE_*` Secrets；所有外部 PR 目标分支必须是 `dev`，禁止直接合入 `master`。
-3. **合入 `dev` / `master` 前必查敏感路径与恶意代码**：
-   - **恶意代码与供应链审查**：审查 PR 全部 Diff（含应用源码、测试、安装器、依赖与构建配置如 `.csproj`、`Directory.Build.*`、`nuget.config`、MSBuild 构建事件、第三方包变更），确认不存在隐蔽命令执行、混淆/加密载荷、可疑二进制、未授权网络外联，或窃取用户本地书库、同步密钥、配置文件及环境变量的代码。
-   - **CI 与打包脚本审查**：逐行检查 `.github/workflows/`、`scripts/`（特别是 `scripts/build-macos-release.sh`、`scripts/prepare-macos-icloud-signing.py`）的改动，确认没有打印环境变量、发起外部网络请求、或将 `$RUNNER_TEMP` 中的 `.p12` / `.p8` / `.provisionprofile` 打包进 Release 产物或 workflow artifacts 的行为。
-4. **本地与权限加固建议**：
-   - 生成 Base64 时保持单行无换行（`tr -d '\n'`），配置完及时清理本地导出的临时凭据，严禁提交到 Git。
-   - 如仓库有其他协作者，可将 `APPLE_*` Secrets 放入受人工审批保护的 GitHub **Environment**（如 `release`）并开启 **Required reviewers**。
-
-## 5. 本地手动验证
-
-本机也要先有 Developer ID 证书和公证 profile：
+本机先准备 Developer ID 证书和公证 profile。
 
 ```sh
 xcrun notarytool store-credentials "libzora-notary" \
   --apple-id "you@example.com" \
-  --team-id "TEAMID" \
-  --password "app-specific-password"
+  --team-id "TEAMID"
 
 APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_NOTARY_PROFILE=libzora-notary \
@@ -145,7 +128,7 @@ APPLE_REQUIRE_ICLOUD=1 \
   bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
 ```
 
-脚本会：
+脚本按以下步骤完成签名和公证。
 
 1. 用 hardened runtime + entitlements 签名所有 Mach-O；
 2. 生成并签名 `Libzora.app`；
@@ -155,7 +138,7 @@ APPLE_REQUIRE_ICLOUD=1 \
 6. 签名、公证并 staple DMG；
 7. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
 
-## 6. 验证结果
+## 5. 验证结果
 
 ```sh
 spctl -a -vvv -t exec /Applications/Libzora.app
@@ -169,7 +152,7 @@ xcrun stapler validate Libzora-1.1.3-osx-arm64.dmg
 在未安装过 Libzora 的干净 Mac 上首次双击 DMG 并双击中间的安装图标自动安装到“应用程序”，应该不再出现
 “无法验证开发者”的提示。
 
-## 7. 常见失败原因
+## 6. 常见失败原因
 
 - **The signature of the binary is invalid**：有嵌套 Mach-O 没有签名，或签名后又修改了文件。
 - **The executable does not have the hardened runtime enabled**：漏了
@@ -179,8 +162,7 @@ xcrun stapler validate Libzora-1.1.3-osx-arm64.dmg
 - **Invalid Bundle Identifier**：`CFBundleIdentifier` 与证书/描述文件不匹配。
 - **Package Invalid** 但日志没有细节：用
   `xcrun notarytool log <submission-id> --key ...` 下载具体日志。
-- CI 中 `security import` 后 codesign 找不到钥匙：检查
-  `security set-key-partition-list` 是否执行，以及 `APPLE_KEYCHAIN_PASSWORD` 是否一致。
+- codesign 找不到签名身份时，用 `security find-identity -v -p codesigning` 检查本机
+  Developer ID 证书和对应私钥是否可用。
 
-Ad-hoc 构建（未配置上述 secrets）不会公证，仍需要
-[macos-adhoc-install.md](macos-adhoc-install.md) 中的手动放行步骤。
+Ad-hoc 构建的手动放行步骤见 [macos-adhoc-install.md](macos-adhoc-install.md)。

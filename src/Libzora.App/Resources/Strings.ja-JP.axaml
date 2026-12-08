@@ -2818,7 +2818,7 @@
     <x:String x:Key="Ui.Account.CloseAccount">アカウントを閉鎖</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">アカウントを閉鎖しますか？</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">閉鎖するとすべての端末からサインアウトし、サインインや有料同期の検証ができなくなります。必要なライセンス・監査記録、ローカル書庫、ご自身の S3 / WebDAV データは保持されます。</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">「注销账号」と入力して「閉鎖を確認」をクリックしてください。</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">「DELETE」と入力して「閉鎖を確認」をクリックしてください。</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">閉鎖を確認</x:String>
     <x:String x:Key="Ui.Account.Cancel">キャンセル</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">ユーザー名またはメール</x:String>
@@ -2868,7 +2868,7 @@
     <x:String x:Key="Ui.Auto.78A240D7888196D2">権利を更新</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">買い切り特典はアカウントに紐づきます。有効化後に更新すると利用できます。サーバーは権利検証のみを行い、決済処理は行いません。</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">アカウントを閉鎖</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">「注销账号」と入力してアカウントの閉鎖を確認してください。</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">「DELETE」と入力してアカウントの閉鎖を確認してください。</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">アカウントを閉鎖し、セッションを取り消しました。必要なライセンス・監査記録、ローカル書庫、保存データは保持されます。</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">アカウントサービスは機能の有効化と検証のみを行い、購入注文は処理しません。</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">アカウントサービスは本人確認と機能の権利のみを検証します。フィードバック、スクリーンショット、ソフトウェアログは受け付けません。フィードバックには GitHub Issues をご利用ください。</x:String>
@@ -3847,4 +3847,28 @@
     <x:String x:Key="Ui.Tts.FishModelPro">次世代音声モデル。Fish Audio アカウントに課金されます。</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">会話や登場人物の読み上げに適した表現豊かな音声モデル。</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio モデル {0} が利用できないか、アカウントに権限がありません。モデルと API Key を確認してください。自動切り替えは行いません。</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Apple でサインイン</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Apple ID でこのリージョンのアカウントにサインイン・作成、またはサインイン後に既存アカウントと連携できます。</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Apple ID を連携</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Apple ID の連携を解除</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">パスワードを設定</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">パスワードを設定するとユーザー名またはメールアドレスでサインインでき、Apple ID の連携も安全に解除できます。</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">ユーザー名を保存する際に Apple ID で本人確認を行います。</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">ユーザー名を変更する前に、下でパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">Apple ID と連携済みです。対応端末から Apple ID で直接サインインできます。</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">Apple ID が連携されています。連携を解除する前にパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">連携すると Apple ID で直接このアカウントにサインインできます。</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">ユーザー名</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3〜32文字の英数字・ピリオド・アンダースコア・ハイフン</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">ユーザー名を変更する前にパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">ログインパスワードを設定しました。</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Apple でサインイン中…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Apple ID を連携中…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">Apple ID を連携しました。</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">サインインできなくなるのを防ぐため、Apple ID の連携を解除する前にパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Apple ID の連携を解除中…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID の連携を解除しました。</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">このアカウントにはまだパスワードが設定されていません。アカウントを閉鎖する前にパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">確認のため「DELETE」と入力してください。送信後に Apple ID で本人確認を行います。</x:String>
 </ResourceDictionary>

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Combine
 import Foundation
 import SwiftUI
@@ -338,6 +339,7 @@ final class NativeStore: ObservableObject {
     @Published var restoringReader = false
     @Published var developerMode = false
     @Published var syncEntitlementsEnforced = false
+    @Published var registrationAvailable = false
     @Published var account: AccountStatus?
     let session = NativeReaderSession()
     @Published var prompt: NativePrompt?
@@ -389,6 +391,7 @@ final class NativeStore: ObservableObject {
     var pendingBookRefreshTask: Task<Void, Never>?
     private var launchStarted = false
     private var libraryChangedDuringLaunch = false
+    private var appleRevokedCancellable: AnyCancellable?
 
     init(handler: @escaping ManagedRequest, readerController: UIViewController) {
         self.handler = handler
@@ -399,6 +402,18 @@ final class NativeStore: ObservableObject {
         launchBrandStartedNs = DispatchTime.now().uptimeNanoseconds
         pendingReaderRestore = savedReader
         restoringReader = savedReader != nil
+        appleRevokedCancellable = NotificationCenter.default
+            .publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.account?.user?.appleLinked == true else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let refreshed: AccountStatus = try? await self.request("settings.account.get", ["validateSession": true]) {
+                        self.account = refreshed
+                    }
+                }
+            }
 #if DEBUG
         // XCTest.open(URL) can omit launch arguments. This isolated fixture
         // hook enters the same widget pipeline before the first library load.
@@ -496,6 +511,7 @@ final class NativeStore: ObservableObject {
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
         case "developer": developerMode = event.enabled ?? false
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
+        case "registrationAvailability": registrationAvailable = event.enabled ?? false
         case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "libraryChanged":
             // Keep a single owner for the first snapshot. A sync notification

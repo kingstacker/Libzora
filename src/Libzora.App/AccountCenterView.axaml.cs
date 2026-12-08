@@ -12,6 +12,7 @@ public partial class AccountCenterView : UserControl, IDisposable
 {
     private readonly AccountService? _accounts;
     private readonly DeviceMembershipService? _membership;
+    private readonly IAppleSignInProvider? _appleSignIn;
     private readonly bool _registrationAvailable;
     private readonly CancellationTokenSource _lifetime = new();
     private AccountStatus? _status;
@@ -38,9 +39,10 @@ public partial class AccountCenterView : UserControl, IDisposable
     }
 
     public AccountCenterView(AccountService accounts, DeviceMembershipService? membership = null,
-        bool registrationAvailable = false) : this()
+        bool registrationAvailable = false, IAppleSignInProvider? appleSignIn = null) : this()
     {
         _registrationAvailable = registrationAvailable;
+        _appleSignIn = appleSignIn;
         _accounts = accounts;
         _avatarStore = new AccountAvatarStore(accounts.InstallationPaths);
         _membership = membership;
@@ -87,6 +89,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         if (_status is { } status) Present(status);
         if (_memberStatus is { } member) PresentMembership(member);
         PresentLoginMode();
+        PresentSecuritySections();
         PresentMembershipState();
     });
 
@@ -168,10 +171,49 @@ public partial class AccountCenterView : UserControl, IDisposable
         ProfileUsernameBox.Text = status.User?.Username ?? "";
         ProfileEmailBox.Text = status.User?.Email ?? "";
         SyncAvatarForAccount(status);
+        PresentSecuritySections();
         PresentMembershipState();
         if (status.IsLoggedIn) ClearPasswords();
         PresentEmailVerification();
         PublishAccountState();
+    }
+
+    private void PresentSecuritySections()
+    {
+        if (CurrentPasswordPanel is null || PasswordExpander is null || PasswordSaveButton is null) return;
+        var hasPassword = _status?.User?.HasPassword ?? true;
+        var appleLinked = _status?.User?.AppleLinked == true;
+        var appleSupported = _appleSignIn?.IsSupported == true;
+
+        CurrentPasswordPanel.IsVisible = hasPassword;
+        PasswordExpander.Header = UiText.Get(hasPassword ? "修改密码" : "设置登录密码");
+        PasswordSaveButton.Content = UiText.Get(hasPassword ? "修改密码" : "设置登录密码");
+        PasswordChangeHintText.Text = UiText.Get(hasPassword
+            ? "修改成功后，其他设备会退出登录，本机保持登录。"
+            : "设置密码后可使用用户名或邮箱登录，并可安全解绑 Apple ID。");
+
+        ProfilePasswordPanel.IsVisible = hasPassword;
+        ProfileNoPasswordHintText.IsVisible = !hasPassword;
+        if (!hasPassword)
+        {
+            ProfileNoPasswordHintText.Text = UiText.Get(appleSupported && appleLinked
+                ? "保存用户名时将通过 Apple ID 验证身份。"
+                : "请先在下方设置登录密码后再修改用户名。");
+            ProfileSaveButton.IsEnabled = !_busy && appleSupported && appleLinked;
+        }
+        else
+        {
+            ProfileSaveButton.IsEnabled = !_busy;
+        }
+
+        AppleLinkBorder.IsVisible = _status?.IsLoggedIn == true && (appleSupported || appleLinked);
+        AppleBindButton.IsVisible = !appleLinked && appleSupported;
+        AppleUnbindButton.IsVisible = appleLinked;
+        AppleLinkStatusText.Text = UiText.Get(appleLinked
+            ? (hasPassword
+                ? "已绑定 Apple ID，可在支持的设备上直接使用 Apple ID 登录此账号。"
+                : "已绑定 Apple ID。请先设置登录密码后再解绑。")
+            : "绑定后可直接使用 Apple ID 登录当前账号。");
     }
 
     private void ApplyResetMode()
@@ -181,6 +223,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         RegistrationCodePanel.IsVisible = pending;
         SubmitButton.IsVisible = !_resetMode && !pending && _status?.IsLoggedIn != true;
         ForgotPasswordButton.IsVisible = !_resetMode && !pending && !Register;
+        AppleSignInPanel.IsVisible = _appleSignIn?.IsSupported == true && !_resetMode && !pending && (!Register || _registrationAvailable);
         LoginIdentifierPanel.IsVisible = !pending;
         LoginPasswordPanel.IsVisible = !_resetMode && !pending;
         ConfirmPasswordPanel.IsVisible = !_resetMode && !pending && Register;
@@ -482,10 +525,31 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnProfileSaveClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        var hasPassword = _status?.User?.HasPassword ?? true;
+        if (!hasPassword && _appleSignIn is not { IsSupported: true })
+        {
+            SetAccountStatus(UiText.Get("请先设置登录密码后再修改用户名。"), isError: true);
+            PasswordExpander.IsExpanded = true;
+            return;
+        }
         SetBusy(true);
         try
         {
-            Present(await _accounts.UpdateProfileAsync(ProfileUsernameBox.Text ?? "", ProfilePasswordBox.Text ?? "", _lifetime.Token));
+            AppleSignInCredential? credential = null;
+            if (!hasPassword)
+            {
+                credential = await _appleSignIn!.SignInAsync(_lifetime.Token);
+                if (credential is null)
+                {
+                    SetAccountStatus("");
+                    return;
+                }
+            }
+            Present(await _accounts.UpdateProfileAsync(
+                ProfileUsernameBox.Text ?? "",
+                hasPassword ? (ProfilePasswordBox.Text ?? "") : "",
+                _lifetime.Token,
+                credential));
             SetAccountStatus(UiText.Get("账号资料已更新。"));
             ProfileExpander.IsExpanded = false;
         }
@@ -502,13 +566,17 @@ public partial class AccountCenterView : UserControl, IDisposable
         if (_busy || _accounts is null) return;
         if (NewPasswordBox.Text != ConfirmNewPasswordBox.Text)
         { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
+        var hasPassword = _status?.User?.HasPassword ?? true;
         SetBusy(true);
         try
         {
-            Present(await _accounts.ChangePasswordAsync(CurrentPasswordBox.Text ?? "", NewPasswordBox.Text ?? "", _lifetime.Token));
+            Present(await _accounts.ChangePasswordAsync(
+                hasPassword ? (CurrentPasswordBox.Text ?? "") : "",
+                NewPasswordBox.Text ?? "",
+                _lifetime.Token));
             await LoadMembershipAsync(sectionOnly: false);
             PasswordExpander.IsExpanded = false;
-            SetAccountStatus(UiText.Get("密码已修改，其他设备已退出登录。"));
+            SetAccountStatus(UiText.Get(hasPassword ? "密码已修改，其他设备已退出登录。" : "登录密码已设置。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -518,16 +586,114 @@ public partial class AccountCenterView : UserControl, IDisposable
         finally { ClearPasswords(); SetBusy(false); }
     }
 
+    private async void OnAppleSignInClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
+        if (Register && !_registrationAvailable)
+        {
+            SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
+            return;
+        }
+        SetBusy(true);
+        SetAccountStatus(UiText.Get("正在通过 Apple 登录…"));
+        try
+        {
+            var credential = await _appleSignIn.SignInAsync(_lifetime.Token);
+            if (credential is null)
+            {
+                SetAccountStatus("");
+                return;
+            }
+            Present(await _accounts.SignInWithAppleAsync(_status?.ServerUrl ?? "", credential, _lifetime.Token));
+            await AwaitAvatarOperationSafeAsync();
+            SetAccountStatus(UiText.Get("登录成功。"));
+            await LoadMembershipAsync(sectionOnly: false);
+            if (_status?.IsLoggedIn == true && _memberStatus is { } member)
+                AccountSignedIn?.Invoke(this, new(_status, member.Membership));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
+        }
+        finally { ClearPasswords(); SetBusy(false); }
+    }
+
+    private async void OnAppleBindClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
+        SetBusy(true);
+        SetAccountStatus(UiText.Get("正在绑定 Apple ID…"));
+        try
+        {
+            var credential = await _appleSignIn.SignInAsync(_lifetime.Token);
+            if (credential is null)
+            {
+                SetAccountStatus("");
+                return;
+            }
+            Present(await _accounts.BindAppleAsync(credential, _lifetime.Token));
+            SetAccountStatus(UiText.Get("Apple ID 绑定成功。"));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
+        }
+        finally { SetBusy(false); }
+    }
+
+    private async void OnAppleUnbindClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _accounts is null) return;
+        if (_status?.User?.HasPassword == false)
+        {
+            SetAccountStatus(UiText.Get("请先设置登录密码后再解绑 Apple ID，以免无法登录。"), isError: true);
+            PasswordExpander.IsExpanded = true;
+            return;
+        }
+        SetBusy(true);
+        SetAccountStatus(UiText.Get("正在解绑 Apple ID…"));
+        try
+        {
+            Present(await _accounts.UnbindAppleAsync(_lifetime.Token));
+            SetAccountStatus(UiText.Get("已解绑 Apple ID。"));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
+        }
+        finally { SetBusy(false); }
+    }
+
     private async void OnCloseAccountClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || TopLevel.GetTopLevel(this) is not Window owner) return;
-        var dialog = new AccountClosureWindow();
+        var hasPassword = _status?.User?.HasPassword ?? true;
+        if (!hasPassword && _appleSignIn is not { IsSupported: true })
+        {
+            SetAccountStatus(UiText.Get("当前账号尚未设置登录密码，请先设置登录密码后再注销账号。"), isError: true);
+            PasswordExpander.IsExpanded = true;
+            return;
+        }
+        var dialog = new AccountClosureWindow(requiresPassword: hasPassword);
         if (!await dialog.ShowDialog<bool>(owner)) return;
         CancelMembershipLoad();
         SetBusy(true);
         try
         {
-            await _accounts.CloseAccountAsync(dialog.CurrentPassword, "停用账号", _lifetime.Token);
+            AppleSignInCredential? credential = null;
+            if (!hasPassword)
+            {
+                credential = await _appleSignIn!.SignInAsync(_lifetime.Token);
+                if (credential is null)
+                {
+                    SetAccountStatus("");
+                    return;
+                }
+            }
+            await _accounts.CloseAccountAsync(hasPassword ? dialog.CurrentPassword : "", "停用账号", _lifetime.Token, credential);
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
             SetAccountStatus(UiText.Get("账号已注销，登录会话已撤销；必要的许可与审计记录、本地书库和自备存储数据保留。"));
         }

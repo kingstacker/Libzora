@@ -144,6 +144,9 @@ public sealed partial class AccountService : IDisposable
         "apple_not_bound" => "当前账号尚未绑定 Apple ID。",
         "apple_unbind_requires_password" => "请先设置登录密码后再解绑 Apple ID，以免无法登录。",
         "apple_login_disabled" => "当前账号服务暂未开启 Apple 登录。",
+        "apple_login_unavailable" => "Apple 登录暂时不可用，请稍后重试。",
+        "apple_reauth_required" => "请重新通过 Apple 验证身份后再继续操作。",
+        "apple_account_mismatch" => "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。",
         _ => null
     };
 
@@ -388,19 +391,38 @@ public sealed partial class AccountService : IDisposable
         EnsureSuccess(response, register: false);
     }
 
-    public async Task<AccountStatus> UpdateProfileAsync(string username, string currentPassword, CancellationToken token = default)
+    public async Task<AccountStatus> UpdateProfileAsync(string username, string currentPassword, CancellationToken token = default,
+        AppleSignInCredential? appleCredential = null)
     {
         username = username.Trim();
         if (!AccountValidation.IsUsername(username)) throw new ArgumentException("用户名需为 3–32 位字母、数字、点、下划线或连字符。");
-        if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
             var session = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
+            string? appleToken = null;
+            string? appleNonce = null;
+            if (session.User.HasPassword)
+            {
+                if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
+            }
+            else
+            {
+                appleToken = appleCredential?.IdentityToken?.Trim();
+                if (string.IsNullOrEmpty(appleToken))
+                    throw new ArgumentException("请通过 Apple 验证身份后再修改用户名。");
+                appleNonce = string.IsNullOrWhiteSpace(appleCredential?.Nonce) ? null : appleCredential!.Nonce!.Trim();
+                currentPassword = "";
+            }
             using var request = Request(HttpMethod.Post, _serverUrl, "profile", session.Token);
-            request.Content = JsonContent.Create(new AccountProfileUpdate { Username = username, CurrentPassword = currentPassword },
-                AccountJsonContext.Default.AccountProfileUpdate);
+            request.Content = JsonContent.Create(new AccountProfileUpdate
+            {
+                Username = username,
+                CurrentPassword = currentPassword,
+                AppleIdentityToken = appleToken,
+                AppleNonce = appleNonce
+            }, AccountJsonContext.Default.AccountProfileUpdate);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token);
             var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
@@ -414,14 +436,21 @@ public sealed partial class AccountService : IDisposable
 
     public async Task<AccountStatus> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken token = default)
     {
-        if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
         if (!AccountValidation.IsPassword(newPassword)) throw new ArgumentException("密码需为 8–128 位，且不能全部为空格。");
-        if (currentPassword == newPassword) throw new ArgumentException("新密码不能与当前密码相同。");
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
             var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
+            if (current.User.HasPassword)
+            {
+                if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
+                if (currentPassword == newPassword) throw new ArgumentException("新密码不能与当前密码相同。");
+            }
+            else
+            {
+                currentPassword = "";
+            }
             using var request = Request(HttpMethod.Post, _serverUrl, "password", current.Token);
             request.Content = JsonContent.Create(new AccountPasswordChange { CurrentPassword = currentPassword, NewPassword = newPassword },
                 AccountJsonContext.Default.AccountPasswordChange);
@@ -432,7 +461,13 @@ public sealed partial class AccountService : IDisposable
                 || session.Token is not { Length: 43 } || !session.Token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
                 || session.ExpiresAt <= _clock.GetUtcNow()) throw new InvalidOperationException("账号服务返回了无效的会话。");
             // The server rotated this device's token and revoked the other devices.
-            await SetAsync(_serverUrl, session, CancellationToken.None);
+            await SetAsync(_serverUrl, new AccountSessionResponse
+            {
+                Region = session.Region,
+                User = session.User with { HasPassword = true },
+                Token = session.Token,
+                ExpiresAt = session.ExpiresAt
+            }, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }
@@ -518,18 +553,40 @@ public sealed partial class AccountService : IDisposable
 
     private static bool IsEmailCode(string code) => code.Length == 8 && code.All(char.IsAsciiDigit);
 
-    public async Task CloseAccountAsync(string currentPassword, string confirmation, CancellationToken token = default)
+    public async Task CloseAccountAsync(string currentPassword, string confirmation, CancellationToken token = default,
+        AppleSignInCredential? appleCredential = null)
     {
         if (confirmation != "停用账号") throw new ArgumentException("请输入“注销账号”确认文字。");
-        if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
             var session = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
+            string? appleToken = null;
+            string? appleNonce = null;
+            string? appleAuthCode = null;
+            if (session.User.HasPassword)
+            {
+                if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
+            }
+            else
+            {
+                appleToken = appleCredential?.IdentityToken?.Trim();
+                if (string.IsNullOrEmpty(appleToken))
+                    throw new ArgumentException("请通过 Apple 验证身份后再注销账号。");
+                appleNonce = string.IsNullOrWhiteSpace(appleCredential?.Nonce) ? null : appleCredential!.Nonce!.Trim();
+                appleAuthCode = string.IsNullOrWhiteSpace(appleCredential?.AuthorizationCode) ? null : appleCredential!.AuthorizationCode!.Trim();
+                currentPassword = "";
+            }
             using var request = Request(HttpMethod.Post, _serverUrl, "close", session.Token);
-            request.Content = JsonContent.Create(new AccountClosureRequest { CurrentPassword = currentPassword, Confirmation = confirmation },
-                AccountJsonContext.Default.AccountClosureRequest);
+            request.Content = JsonContent.Create(new AccountClosureRequest
+            {
+                CurrentPassword = currentPassword,
+                Confirmation = confirmation,
+                AppleIdentityToken = appleToken,
+                AppleNonce = appleNonce,
+                AppleAuthorizationCode = appleAuthCode
+            }, AccountJsonContext.Default.AccountClosureRequest);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token);
             await SetAsync(_serverUrl, null, CancellationToken.None);

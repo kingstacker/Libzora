@@ -108,6 +108,7 @@ def _verify_signature_and_entitlements(
     require_beta_reports: bool = False,
     require_app_group: bool = False,
     require_icloud: bool = False,
+    require_apple_signin: bool = False,
 ) -> None:
     verify = subprocess.run(
         ["codesign", "--verify", "--strict", str(target)],
@@ -119,7 +120,7 @@ def _verify_signature_and_entitlements(
         errors.append(f"{label}: codesign verification failed ({detail}).")
         return
 
-    if not (require_beta_reports or require_app_group or require_icloud):
+    if not (require_beta_reports or require_app_group or require_icloud or require_apple_signin):
         return
 
     ent_proc = subprocess.run(
@@ -153,6 +154,10 @@ def _verify_signature_and_entitlements(
         services = entitlements.get("com.apple.developer.icloud-services")
         if not isinstance(services, list) or "CloudDocuments" not in services:
             errors.append(f"{label}: iCloud services must include CloudDocuments.")
+    if require_apple_signin:
+        signin = entitlements.get("com.apple.developer.applesignin")
+        if not isinstance(signin, list) or "Default" not in signin:
+            errors.append(f"{label}: missing com.apple.developer.applesignin=['Default'] entitlement.")
 
 
 def verify_app_bundle(
@@ -161,6 +166,7 @@ def verify_app_bundle(
     allow_unsigned: bool = False,
     expect_widgets: bool = False,
     expect_icloud: bool = False,
+    expect_apple_signin: bool = False,
     expect_version: str | None = None,
     expect_build: str | None = None,
     check_macho: bool | None = None,
@@ -352,6 +358,7 @@ def verify_app_bundle(
             errors,
             require_beta_reports=True,
             require_icloud=expect_icloud,
+            require_apple_signin=expect_apple_signin,
         )
 
     return errors
@@ -377,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-unsigned", action="store_true", help="Skip codesign & beta-reports-active checks")
     parser.add_argument("--expect-widgets", action="store_true", help="Require PlugIns/LibzoraWidgets.appex")
     parser.add_argument("--expect-icloud", action="store_true", help="Require signed Production iCloud Documents access")
+    parser.add_argument("--expect-apple-signin", action="store_true", help="Require signed Sign in with Apple entitlement")
     parser.add_argument("--expect-version", default=None, help="Expected CFBundleShortVersionString")
     parser.add_argument("--expect-build", default=None, help="Expected CFBundleVersion")
     args = parser.parse_args(argv)
@@ -392,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
                     allow_unsigned=args.allow_unsigned,
                     expect_widgets=args.expect_widgets,
                     expect_icloud=args.expect_icloud,
+                    expect_apple_signin=args.expect_apple_signin,
                     expect_version=args.expect_version,
                     expect_build=args.expect_build,
                 )
@@ -401,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_unsigned=args.allow_unsigned,
                 expect_widgets=args.expect_widgets,
                 expect_icloud=args.expect_icloud,
+                expect_apple_signin=args.expect_apple_signin,
                 expect_version=args.expect_version,
                 expect_build=args.expect_build,
             )

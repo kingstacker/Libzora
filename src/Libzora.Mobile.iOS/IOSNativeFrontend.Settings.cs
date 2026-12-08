@@ -89,15 +89,52 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.logout":
                 var revoked = await modules.Accounts.Service.SignOutAsync(token);
                 return Data(("message", revoked ? UiText.Get("已退出登录。") : UiText.Get("已在本机退出；服务器暂时不可用，远端会话将在到期后失效。")));
+            case "settings.account.profile":
+            {
+                AppleSignInCredential? credential = null;
+                var identityToken = OptionalText(args, "identityToken");
+                if (!string.IsNullOrWhiteSpace(identityToken))
+                {
+                    credential = new AppleSignInCredential
+                    {
+                        IdentityToken = identityToken,
+                        Nonce = OptionalText(args, "nonce")
+                    };
+                }
+                return await modules.Accounts.Service.UpdateProfileAsync(
+                    Text(args, "username"),
+                    Text(args, "currentPassword", ""),
+                    token,
+                    credential);
+            }
+            case "settings.account.password":
+                return await modules.Accounts.Service.ChangePasswordAsync(
+                    Text(args, "currentPassword", ""),
+                    Text(args, "newPassword"),
+                    token);
             case "settings.account.close":
+            {
                 var confirmation = Text(args, "confirmation").Trim();
                 if (confirmation == "注销账号" || string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
                     confirmation = "停用账号";
+                AppleSignInCredential? credential = null;
+                var identityToken = OptionalText(args, "identityToken");
+                if (!string.IsNullOrWhiteSpace(identityToken))
+                {
+                    credential = new AppleSignInCredential
+                    {
+                        IdentityToken = identityToken,
+                        AuthorizationCode = OptionalText(args, "authorizationCode"),
+                        Nonce = OptionalText(args, "nonce")
+                    };
+                }
                 await modules.Accounts.Service.CloseAccountAsync(
-                    Text(args, "currentPassword"),
+                    Text(args, "currentPassword", ""),
                     confirmation,
-                    token);
+                    token,
+                    credential);
                 return Data(("message", UiText.Get("账号已注销并退出登录。")));
+            }
             case "settings.account.reset.request":
                 if (args.TryGetProperty("region", out var recoveryRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)recoveryRegion.GetInt32(), token);

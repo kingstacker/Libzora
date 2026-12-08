@@ -2818,7 +2818,7 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Account.CloseAccount">Encerrar conta</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">Encerrar sua conta?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">O encerramento desconecta todos os dispositivos e impede o acesso e a validação da sincronização paga. Os registros necessários, a biblioteca local e seus dados S3 / WebDAV são mantidos.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Digite “注销账号” e clique em “Confirmar encerramento”.</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Digite «DELETE» e clique em «Confirmar encerramento».</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">Confirmar encerramento</x:String>
     <x:String x:Key="Ui.Account.Cancel">Cancelar</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">Usuário ou e-mail</x:String>
@@ -2868,7 +2868,7 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Auto.78A240D7888196D2">Atualizar direitos</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">Direitos Vitalícios são vinculados à sua conta. Atualize após ativar. O servidor valida apenas o acesso.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">Encerrar conta</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Digite “注销账号” para confirmar o encerramento da conta.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Digite «DELETE» para confirmar o encerramento da conta.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">Sua conta foi encerrada e as sessões revogadas. Os registros necessários, sua biblioteca local e seus dados são mantidos.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">O serviço de conta valida apenas o acesso aos recursos e não processa pedidos.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">O serviço de conta apenas verifica identidade e direitos de recursos. Ele não aceita feedback, capturas de tela ou logs do software. Use o GitHub Issues para feedback.</x:String>
@@ -3847,4 +3847,28 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Tts.FishModelPro">Modelo de voz de nova geração, cobrado na sua conta do Fish Audio.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Modelo de voz expressivo para diálogos e personagens.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">O modelo do Fish Audio {0} está indisponível ou sua conta não tem acesso. Confira o modelo e a chave API; não haverá troca automática de modelo.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Entrar com a Apple</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Entre ou crie uma conta nesta região com seu ID Apple, ou vincule depois.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Vincular ID Apple</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Desvincular ID Apple</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">Definir senha</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">Após definir uma senha, você poderá entrar com nome de usuário ou e-mail e desvincular seu ID Apple com segurança.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">Ao salvar o nome de usuário, sua identidade será verificada com o ID Apple.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">Defina uma senha abaixo antes de alterar seu nome de usuário.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">ID Apple vinculado. Entre diretamente com a Apple em dispositivos compatíveis.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">ID Apple vinculado. Defina uma senha antes de desvincular.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Vincule seu ID Apple para entrar diretamente nesta conta.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">Usuário</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3–32 letras, números, pontos, sublinhados ou hífens</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">Defina uma senha antes de alterar seu nome de usuário.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">Senha definida.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Entrando com a Apple…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Vinculando ID Apple…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">ID Apple vinculado.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">Defina uma senha antes de desvincular seu ID Apple para não perder o acesso.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Desvinculando ID Apple…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">ID Apple desvinculado.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">Esta conta ainda não tem uma senha definida. Defina uma senha antes de encerrá-la.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Digite «DELETE» e verifique sua identidade com o ID Apple após enviar.</x:String>
 </ResourceDictionary>

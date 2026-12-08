@@ -226,6 +226,38 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
             self.assertTrue(any("ITMS-90507" in error for error in errors))
             self.assertTrue(any("ITMS-90502" in error for error in errors))
 
+    def test_ipa_verifier_checks_apple_signin_entitlement(self):
+        from unittest import mock
+
+        plist_without_apple = plistlib.dumps({"beta-reports-active": True})
+        plist_with_apple = plistlib.dumps({
+            "beta-reports-active": True,
+            "com.apple.developer.applesignin": ["Default"],
+        })
+
+        def run_with_entitlements(ent_bytes: bytes):
+            def fake_run(cmd, *args, **kwargs):
+                if cmd[:2] == ["codesign", "--verify"]:
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                if cmd[:2] == ["codesign", "-d"]:
+                    return mock.Mock(returncode=0, stdout=ent_bytes, stderr=b"")
+                raise AssertionError(f"Unexpected command: {cmd}")
+
+            errors: list[str] = []
+            with mock.patch.object(IPA_VERIFIER.subprocess, "run", side_effect=fake_run):
+                IPA_VERIFIER._verify_signature_and_entitlements(
+                    Path("/tmp/fake.app"),
+                    "Libzora.Mobile.iOS.app",
+                    errors,
+                    require_beta_reports=True,
+                    require_apple_signin=True,
+                )
+            return errors
+
+        self.assertEqual([], run_with_entitlements(plist_with_apple))
+        missing = run_with_entitlements(plist_without_apple)
+        self.assertTrue(any("applesignin" in err for err in missing))
+
 
 if __name__ == "__main__":
     unittest.main()

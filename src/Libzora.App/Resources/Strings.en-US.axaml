@@ -2825,7 +2825,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.CloseAccount">Close account</x:String>
     <x:String x:Key="Ui.Account.CloseAccountQuestion">Close your account?</x:String>
     <x:String x:Key="Ui.Account.CloseAccountWarning">Closing your account signs out every device and prevents further sign-in or paid sync validation. Necessary license and audit records are retained. Your local library and your own S3 / WebDAV data are not deleted.</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Type 注销账号, then click Confirm closure.</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountTypeHint">Type DELETE, then click Confirm closure.</x:String>
     <x:String x:Key="Ui.Account.ConfirmClosure">Confirm closure</x:String>
     <x:String x:Key="Ui.Account.Cancel">Cancel</x:String>
     <x:String x:Key="Ui.Auto.70EADBEF1274C7F3">Username or email</x:String>
@@ -2877,7 +2877,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.78A240D7888196D2">Refresh entitlements</x:String>
     <x:String x:Key="Ui.Auto.6E7E356A156EAB18">Lifetime entitlements are bound directly to your account. Refresh after enablement to use them. The server only validates feature access; it does not process payments or orders.</x:String>
     <x:String x:Key="Ui.Auto.32B60CB80218C4FD">Close account</x:String>
-    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Type 注销账号 to confirm account closure.</x:String>
+    <x:String x:Key="Ui.Auto.1AECC6071DB8A17E">Type DELETE to confirm account closure.</x:String>
     <x:String x:Key="Ui.Auto.D09224F73D2EDA84">Your account has been closed and sessions revoked. Necessary license and audit records, your local library and your own storage data are retained.</x:String>
     <x:String x:Key="Ui.Auto.19FC704BC9D16672">The account service only enables and validates feature access; it does not process purchase orders.</x:String>
     <x:String x:Key="Ui.Auto.BDF39F224465DB53">The account service only verifies identity and feature entitlements. It does not accept feedback, screenshots or software logs. Use GitHub Issues for feedback.</x:String>
@@ -3852,4 +3852,28 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Tts.FishModelPro">Next-generation speech model, billed through your Fish Audio account.</x:String>
     <x:String x:Key="Ui.Tts.FishModelDrama">Expressive speech model for dialogue and character narration.</x:String>
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio model {0} is unavailable or your account lacks access. Check the model and API key; no automatic model switch will occur.</x:String>
+    <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
+    <x:String x:Key="Ui.Account.AppleSignIn">Sign in with Apple</x:String>
+    <x:String x:Key="Ui.Account.AppleSignInHint">Sign in with Apple ID or create an account for this region, or link it after signing in.</x:String>
+    <x:String x:Key="Ui.Account.BindApple">Link Apple ID</x:String>
+    <x:String x:Key="Ui.Account.UnbindApple">Unlink Apple ID</x:String>
+    <x:String x:Key="Ui.Auto.D353CF2A684E1F27">Set Password</x:String>
+    <x:String x:Key="Ui.Auto.88F9DC3D3ED63078">After setting a password, you can sign in with your username or email and safely unlink your Apple ID.</x:String>
+    <x:String x:Key="Ui.Auto.40321EF8A9AF3B8F">You will verify your identity with Apple ID when saving your username.</x:String>
+    <x:String x:Key="Ui.Auto.58842E6E7A130249">Set a password below before changing your username.</x:String>
+    <x:String x:Key="Ui.Auto.AA5A5F6AE0D98A25">Your Apple ID is linked. You can sign in directly with Apple on supported devices.</x:String>
+    <x:String x:Key="Ui.Auto.D58799E031C7CCCD">Your Apple ID is linked. Set a password before unlinking it.</x:String>
+    <x:String x:Key="Ui.Auto.51B26B70785CB67A">Link your Apple ID to sign in directly to this account.</x:String>
+    <x:String x:Key="Ui.Auto.1A3F0617D6DE8E52">Username</x:String>
+    <x:String x:Key="Ui.Auto.197459483858AA70">3–32 letters, numbers, dots, underscores, or hyphens</x:String>
+    <x:String x:Key="Ui.Auto.6CF66F25A317E8BD">Set a password before changing your username.</x:String>
+    <x:String x:Key="Ui.Auto.CE8B06A8EDC4E125">Password set.</x:String>
+    <x:String x:Key="Ui.Auto.3C14CFFC7157497A">Signing in with Apple…</x:String>
+    <x:String x:Key="Ui.Auto.5DF78D7B763CC2F6">Linking Apple ID…</x:String>
+    <x:String x:Key="Ui.Auto.FDDB78306DECE839">Apple ID linked.</x:String>
+    <x:String x:Key="Ui.Auto.142E5160C2C17E01">Set a password before unlinking your Apple ID so you don’t lose access.</x:String>
+    <x:String x:Key="Ui.Auto.D36ABEE0C921C203">Unlinking Apple ID…</x:String>
+    <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID unlinked.</x:String>
+    <x:String x:Key="Ui.Auto.92EFD583786B3794">This account does not have a password yet. Set a password before closing your account.</x:String>
+    <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Type DELETE, then verify your identity with Apple ID after submitting.</x:String>
 </ResourceDictionary>

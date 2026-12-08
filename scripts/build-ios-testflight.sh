@@ -46,6 +46,7 @@ enable_widgets="${ENABLE_WIDGETS:-true}"
 enable_icloud="${ENABLE_ICLOUD:-true}"
 enable_apple_signin="${ENABLE_APPLE_SIGNIN:-false}"
 enable_account_ui="${ENABLE_ACCOUNT_UI:-false}"
+enable_registration="${ENABLE_REGISTRATION:-false}"
 use_llvm="${IOS_TESTFLIGHT_USE_LLVM:-true}"
 upload_to_testflight="${UPLOAD_TO_TESTFLIGHT:-0}"
 
@@ -140,6 +141,7 @@ publish_props=(
   -p:EnableICloud="$enable_icloud"
   -p:EnableAppleSignIn="$enable_apple_signin"
   -p:EnableAccountUi="$enable_account_ui"
+  -p:EnableRegistration="$enable_registration"
 )
 if [[ "$enable_widgets" == "true" ]]; then
   publish_props+=(-p:WidgetProvisioningProfile="$widget_profile_path")
@@ -165,6 +167,9 @@ if [[ "$enable_widgets" == "true" ]]; then
 fi
 if [[ "$enable_icloud" == "true" ]]; then
   verify_args+=(--expect-icloud)
+fi
+if [[ "$enable_apple_signin" == "true" ]]; then
+  verify_args+=(--expect-apple-signin)
 fi
 python3 -I "$repo_root/scripts/verify-ios-ipa.py" "${verify_args[@]}"
 

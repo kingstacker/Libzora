@@ -14,7 +14,7 @@ public static class AccountRegions
     { AccountRegion.China => "中国区", AccountRegion.International => "国际区", _ => throw new ArgumentOutOfRangeException(nameof(region)) };
 }
 
-public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false);
+public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true);
 public sealed record AccountSessionInfo(AccountUser User, DateTimeOffset ExpiresAt, AccountRegion Region = AccountRegion.China);
 public sealed record AccountStatus(string ServerUrl, AccountUser? User, DateTimeOffset? ExpiresAt,
     AccountRegion Region = AccountRegion.International, bool RequiresDataRestart = false)
@@ -40,6 +40,10 @@ public sealed class AccountProfileUpdate
 {
     public string Username { get; init; } = "";
     public string CurrentPassword { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleIdentityToken { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleNonce { get; init; }
 }
 
 public sealed class AccountPasswordChange
@@ -52,6 +56,12 @@ public sealed class AccountClosureRequest
 {
     public string CurrentPassword { get; init; } = "";
     public string Confirmation { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleIdentityToken { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleNonce { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleAuthorizationCode { get; init; }
 }
 
 /// <summary>Anonymous recovery request; the server never reveals whether the account exists.</summary>

@@ -2022,7 +2022,6 @@
   "亚马逊需要验证你的账号，点击下方按钮获取验证码。": "Amazon necesita verificar tu cuenta. Solicita un código para continuar.",
   "请在亚马逊官方页面完成当前验证。": "Completa esta verificación en la página oficial de Amazon.",
   "正在连接亚马逊，请稍候…": "Conectando con Amazon. Espera…",
-  "邮箱验证码": "Código por correo",
   "正在验证…": "Verificando…",
   "验证并继续": "Verificar y continuar",
   "获取验证码": "Solicitar un código",
@@ -2414,7 +2413,6 @@
   "用户名、邮箱或密码错误。": "El nombre de usuario, el correo o la contraseña son incorrectos.",
   "未设置邮箱": "No hay correo configurado",
   "登录密码": "Contraseña de inicio de sesión",
-  "8 位数字，15 分钟内有效": "8 dígitos, válido durante 15 minutos",
   "注册时必须填写邮箱。": "Se requiere un correo para registrarse.",
   "请输入确认登录密码。": "Introduce la confirmación de tu contraseña de inicio de sesión.",
   "进度与批注完整同步": "Sincronización completa del progreso de lectura y las anotaciones",
@@ -2433,8 +2431,6 @@
   "未处理的书籍：{0}": "Libros omitidos: {0}",
   "PDF 批注和书签暂不支持同步，PDF 文件仍可双向传输。": "Las anotaciones y marcadores de PDF aún no se pueden sincronizar. Los archivos PDF todavía se pueden transferir en ambos sentidos.",
   "会员即将到期": "Membresía próxima a caducar",
-  "若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。请查收邮件并设置新密码。": "Si la cuenta tiene un correo de registro, se ha enviado un código (válido durante 15 minutos). Revisa tu buzón y establece una nueva contraseña.",
-  "请输入邮件中的 8 位验证码。": "Introduce el código de 8 dígitos del correo.",
   "验证码无效或已过期，请重新获取。": "El código no es válido o ha caducado. Solicita uno nuevo.",
   "邮箱验证码无效或已过期，请重新获取。": "El código de verificación del correo no es válido o ha caducado. Solicita uno nuevo.",
   "邮件服务暂不可用，请稍后再试。": "El servicio de correo no está disponible temporalmente. Inténtalo más tarde.",
@@ -2941,5 +2937,11 @@
   "登录密码已设置。": "Contraseña configurada.",
   "请先设置登录密码后再解绑 Apple ID，以免无法登录。": "Configura una contraseña antes de desvincular tu Apple ID para no perder el acceso.",
   "当前账号尚未设置登录密码，请先设置登录密码后再注销账号。": "Esta cuenta aún no tiene contraseña. Configura una contraseña antes de cerrarla.",
-  "请输入“注销账号”确认文字，提交后将通过 Apple ID 验证身份。": "Escribe «DELETE» y verifica tu identidad con Apple ID tras enviar."
+  "请输入“注销账号”确认文字，提交后将通过 Apple ID 验证身份。": "Escribe «DELETE» y verifica tu identidad con Apple ID tras enviar.",
+  "邮箱验证码": "Código de verificación por correo",
+  "请输入邮件中的验证码。": "Introduce el código de tu correo.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Código de registro incorrecto. Comprueba el código de tu correo.",
+  "有效期以邮件为准。": "Consulta la caducidad del código en el correo.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Si esta cuenta permite recuperar la contraseña por correo, enviaremos un código. Revisa tu correo y establece una nueva contraseña. Consulta la caducidad del código en el correo.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Se ha enviado un código a tu dirección de correo registrada. Consulta la caducidad del código en el correo."
 }

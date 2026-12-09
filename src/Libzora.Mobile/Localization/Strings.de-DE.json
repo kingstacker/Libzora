@@ -1153,7 +1153,6 @@
   "邮箱": "E-Mail",
   "邮箱验证": "E-Mail-Bestätigung",
   "邮箱验证成功。": "E-Mail bestätigt.",
-  "邮箱验证码（8 位）": "E-Mail-Bestätigungscode (8 Ziffern)",
   "重命名": "Umbenennen",
   "重命名收藏夹": "Sammlung umbenennen",
   "重新加载": "Neu laden",
@@ -1205,8 +1204,6 @@
   "领取 7 天试用订阅": "7-Tage-Test starten",
   "领取试用或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。": "Starte die Testphase oder kaufe Lifetime für geräteübergreifenden Sync mit eigenem S3 / WebDAV.",
   "首行缩进": "Einzug",
-  "验证码 15 分钟内有效。": "Der Code ist 15 Minuten gültig.",
-  "验证码已发送至注册邮箱（15 分钟内有效）。": "Ein Bestätigungscode wurde an deine registrierte E-Mail-Adresse gesendet (15 Min. gültig).",
   "高级排版": "Erweiterte Typografie",
   "高级选项": "Erweiterte Optionen",
   "黄色": "Gelb",
@@ -1263,7 +1260,6 @@
   "{0} 秒后可重新发送": "Erneut senden in {0} Sekunden",
   "验证码已重新发送，旧验证码已失效。": "Ein neuer Code wurde gesendet. Der vorherige Code ist ungültig.",
   "可修改注册信息后重新发送验证码。": "Sie können die Registrierungsdaten ändern und einen neuen Code anfordern.",
-  "注册验证码不正确，请检查邮件中的 8 位验证码。": "Falscher Registrierungscode. Prüfen Sie den 8-stelligen Code in Ihrer E-Mail.",
   "验证码发送过于频繁，请等待冷却结束后重试。": "Codes wurden zu häufig angefordert. Warten Sie die Sperrzeit ab und versuchen Sie es erneut.",
   "此网络待验证的注册过多，请稍后再试。": "Zu viele ausstehende Registrierungen in diesem Netzwerk. Versuchen Sie es später erneut.",
   "注册已完成，请返回登录。": "Die Registrierung ist bereits abgeschlossen. Zurück zur Anmeldung.",
@@ -1323,5 +1319,11 @@
   "请重新通过 Apple 验证身份后再继续操作。": "Bitte bestätige deine Identität erneut über Apple, bevor du fortfährst.",
   "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。": "Die bestätigte Apple-ID stimmt nicht mit diesem Konto überein. Verwende die mit diesem Konto verknüpfte Apple-ID.",
   "请通过 Apple 验证身份后再修改用户名。": "Bitte bestätige zuerst deine Identität per Apple-ID, bevor du deinen Benutzernamen änderst.",
-  "请通过 Apple 验证身份后再注销账号。": "Bitte bestätige zuerst deine Identität per Apple-ID, bevor du dein Konto schließt."
+  "请通过 Apple 验证身份后再注销账号。": "Bitte bestätige zuerst deine Identität per Apple-ID, bevor du dein Konto schließt.",
+  "邮箱验证码": "E-Mail-Bestätigungscode",
+  "请输入邮件中的验证码。": "Geben Sie den Code aus Ihrer E-Mail ein.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Falscher Registrierungscode. Prüfen Sie den Code in Ihrer E-Mail.",
+  "有效期以邮件为准。": "Die Gültigkeitsdauer finden Sie in der E-Mail.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Wenn dieses Konto die Passwortwiederherstellung per E-Mail unterstützt, senden wir einen Code. Prüfen Sie Ihre E-Mail und legen Sie ein neues Passwort fest. Die Gültigkeitsdauer finden Sie in der E-Mail.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Ein Code wurde an Ihre registrierte E-Mail-Adresse gesendet. Die Gültigkeitsdauer finden Sie in der E-Mail."
 }

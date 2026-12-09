@@ -79,7 +79,7 @@ struct NativeAccountPage: View {
                                  identifier: "account.usernameField")
                         .textContentType(.username)
                     if resetMode {
-                        accountField(L("邮箱验证码（8 位）"), text: $resetCode, identifier: "account.reset.code")
+                        accountField(L("邮箱验证码"), text: $resetCode, identifier: "account.reset.code")
                             .textContentType(.oneTimeCode)
                         accountField(L("新密码（8–128 位）"), text: $resetPassword, secure: true,
                                      identifier: "account.reset.password")
@@ -108,7 +108,7 @@ struct NativeAccountPage: View {
                             accountFooterText(L("3–32 位字母、数字、点、下划线或连字符"))
                         }
                     } else if resetMode {
-                        accountFooterText(L("验证码 15 分钟内有效。"))
+                        accountFooterText(L("有效期以邮件为准。"))
                     }
                 }
                 regionSection
@@ -263,7 +263,7 @@ struct NativeAccountPage: View {
     }
 
     /// The registered email can only be verified while signed in; recovery and
-    /// verification share the same 8-digit, 15-minute code.
+    /// verification use the server's code policy and expiry.
     @ViewBuilder private var emailVerificationSection: some View {
         Section {
             if let user = store.account?.user {
@@ -275,7 +275,7 @@ struct NativeAccountPage: View {
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                         .accessibilityIdentifier("account.email.missing")
                 } else if emailCodeSent {
-                    accountField(L("邮箱验证码（8 位）"), text: $emailCode, identifier: "account.email.code")
+                    accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
                         .textContentType(.oneTimeCode)
                     Button { verifyEmail() } label: {
                         centeredActionLabel(L("确认验证"), tint: Color(uiColor: .systemBlue))
@@ -291,7 +291,7 @@ struct NativeAccountPage: View {
             Text(L("邮箱验证"))
         } footer: {
             if let user = store.account?.user, user.emailVerified != true, user.email != nil {
-                Text(emailCodeSent ? L("验证码已发送至注册邮箱（15 分钟内有效）。") : L("注册邮箱尚未验证。验证后可找回密码。"))
+                Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
                     .font(NativeTheme.font(12, relativeTo: .caption))
                     .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
@@ -618,7 +618,7 @@ struct NativeAccountPage: View {
 
     @ViewBuilder private var registrationSection: some View {
         Section {
-            accountField(L("邮箱验证码（8 位）"), text: $registrationCode, identifier: "account.registration.code")
+            accountField(L("邮箱验证码"), text: $registrationCode, identifier: "account.registration.code")
                 .textContentType(.oneTimeCode).keyboardType(.numberPad)
                 .onChange(of: registrationCode) { value in
                     registrationCode = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8))

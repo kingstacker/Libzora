@@ -114,7 +114,7 @@ public sealed partial class AccountService : IDisposable
         "rate_limited" => "请求过于频繁，请稍后再试。",
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
-        "invalid_registration_code" => "注册验证码不正确，请检查邮件中的 8 位验证码。",
+        "invalid_registration_code" => "注册验证码不正确，请检查邮件中的验证码。",
         "registration_expired" => "注册验证已过期，请返回修改并重新注册。",
         "email_rate_limited" => "验证码发送过于频繁，请等待冷却结束后重试。",
         "registration_pending_limit" => "此网络待验证的注册过多，请稍后再试。",
@@ -501,7 +501,7 @@ public sealed partial class AccountService : IDisposable
         username = username.Trim();
         code = code.Trim();
         if (!AccountValidation.IsLogin(username)) throw new ArgumentException("请输入有效的用户名或邮箱。");
-        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的 8 位验证码。");
+        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的验证码。");
         if (!AccountValidation.IsPassword(newPassword)) throw new ArgumentException("密码需为 8–128 位，且不能全部为空格。");
         if (newPassword != confirmPassword) throw new ArgumentException("两次输入的密码不一致。");
         await _gate.WaitAsync(token);
@@ -530,7 +530,7 @@ public sealed partial class AccountService : IDisposable
     public async Task<AccountStatus> ConfirmEmailVerificationAsync(string code, CancellationToken token = default)
     {
         code = code.Trim();
-        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的 8 位验证码。");
+        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的验证码。");
         await _gate.WaitAsync(token);
         try
         {
@@ -551,7 +551,7 @@ public sealed partial class AccountService : IDisposable
         finally { _gate.Release(); }
     }
 
-    private static bool IsEmailCode(string code) => code.Length == 8 && code.All(char.IsAsciiDigit);
+    private static bool IsEmailCode(string code) => AccountRegistrationProgress.IsCode(code);
 
     public async Task CloseAccountAsync(string currentPassword, string confirmation, CancellationToken token = default,
         AppleSignInCredential? appleCredential = null)
@@ -695,6 +695,7 @@ public sealed partial class AccountService : IDisposable
         var request = new HttpRequestMessage(method, new Uri(AccountValidation.ServerUri(server), "api/accounts/" + action));
         if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("X-Libzora-Region", AccountRegions.Slug(_region));
+        request.Headers.AcceptLanguage.Add(new StringWithQualityHeaderValue(UiText.CurrentLanguage));
         return request;
     }
 

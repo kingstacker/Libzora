@@ -43,7 +43,7 @@
     <x:String x:Key="Ui.Auto.A77794637B509E39">Amazon necesita verificar tu cuenta. Solicita un código para continuar.</x:String>
     <x:String x:Key="Ui.Auto.58FA4D1128E61888">Completa esta verificación en la página oficial de Amazon.</x:String>
     <x:String x:Key="Ui.Auto.36C468B0A20928B6">Conectando con Amazon. Espera…</x:String>
-    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">Código por correo</x:String>
+    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">Código de verificación por correo</x:String>
     <x:String x:Key="Ui.Auto.BB015C60BAFC8A96">Código de verificación</x:String>
     <x:String x:Key="Ui.Auto.C725500ABCE15983">Verificando…</x:String>
     <x:String x:Key="Ui.Auto.1E2DF9C3075AE9E4">Entrar</x:String>
@@ -2852,8 +2852,8 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Account.ForgotPassword">¿Olvidaste tu contraseña?</x:String>
     <x:String x:Key="Ui.Account.ResetPassword">Restablecer contraseña</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">Volver al inicio</x:String>
-    <x:String x:Key="Ui.Account.EmailCode">Código por correo</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8 dígitos, válido durante 15 minutos</x:String>
+    <x:String x:Key="Ui.Account.EmailCode">Código de verificación por correo</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">Consulta la caducidad del código en el correo.</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">Enviar código</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">Verificar</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">Se requiere un correo para registrarse.</x:String>
@@ -2890,15 +2890,15 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Auto.B0293746786D5756">Tu correo aún no está verificado. Verifícalo para recuperar tu contraseña.</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">Esta cuenta no tiene correo registrado para verificar o recuperar contraseña.</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">Enviando código…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">Si la cuenta tiene un correo de registro, se ha enviado un código (válido durante 15 minutos). Revisa tu buzón y establece una nueva contraseña.</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">Si esta cuenta permite recuperar la contraseña por correo, enviaremos un código. Revisa tu correo y establece una nueva contraseña. Consulta la caducidad del código en el correo.</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">Restableciendo contraseña…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">Contraseña restablecida. Inicia sesión con la nueva.</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">De vuelta al inicio de sesión.</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">Enviando código por correo…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">Se envió un código de verificación a tu correo registrado (válido 15 min).</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">Se ha enviado un código a tu dirección de correo registrada. Consulta la caducidad del código en el correo.</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">Verificando correo…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">Correo verificado.</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">Introduce el código de 8 dígitos del correo.</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">Introduce el código de tu correo.</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">El código no es válido o ha caducado. Solicita uno nuevo.</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">El código de verificación del correo no es válido o ha caducado. Solicita uno nuevo.</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">El servicio de correo no está disponible temporalmente. Inténtalo más tarde.</x:String>
@@ -3738,8 +3738,7 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Account.RegistrationBegin">Enviar código de registro</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">Código enviado. La cuenta solo se creará e iniciará sesión después de verificar el correo.</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">Código enviado. La cuenta solo se creará e iniciará sesión después de verificar el correo.</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">Código de verificación por correo (8 dígitos)</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">Código de verificación por correo (8 dígitos)</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">Código de verificación por correo</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">Verificar y completar el registro</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">Verificar y completar el registro</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">Reenviar código</x:String>
@@ -3749,7 +3748,7 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">El código caduca en {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">Se ha enviado un nuevo código. El anterior ya no es válido.</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">Puedes modificar los datos de registro y solicitar un nuevo código.</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">Código de registro incorrecto. Revisa el código de 8 dígitos en tu correo.</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">Código de registro incorrecto. Comprueba el código de tu correo.</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">Has solicitado códigos con demasiada frecuencia. Espera a que termine el plazo y vuelve a intentarlo.</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">Demasiados registros pendientes en esta red. Inténtalo más tarde.</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">El registro ya se ha completado. Vuelve al inicio de sesión.</x:String>

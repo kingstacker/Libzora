@@ -120,11 +120,24 @@ public sealed class AccountRegistrationTests : IDisposable
     [InlineData("1234567")]
     [InlineData("１２３４５６７８")]
     [InlineData("1234567a")]
-    public async Task EightAsciiDigitsAreRequiredBeforeAnyConfirmRequest(string code)
+    public async Task InvalidCodeLengthsAndNonAsciiDigitsAreRejectedBeforeConfirm(string code)
     {
         var pending = await Begin();
         await Assert.ThrowsAsync<ArgumentException>(() => _service.ConfirmRegistrationAsync(pending.RegistrationId, code));
         Assert.Equal(0, _handler.ConfirmRequests);
+    }
+
+    [Fact]
+    public async Task SixDigitCodesAreConfirmedAndRequestsCarryTheClientLanguage()
+    {
+        var pending = await Begin();
+        Assert.Contains(_handler.LastRequestLanguage, UiText.SupportedLanguages);
+        Assert.Equal(6, AccountHttpHandler.RegistrationCode.Length);
+        Assert.True((await _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode)).IsLoggedIn);
+        Assert.True(AccountRegistrationProgress.IsCode("123456"));
+        Assert.True(AccountRegistrationProgress.IsCode("12345678")); // Existing server codes during a rolling upgrade.
+        Assert.False(AccountRegistrationProgress.IsCode("12345"));
+        Assert.False(AccountRegistrationProgress.IsCode("１２３４５６"));
     }
 
     [Fact]

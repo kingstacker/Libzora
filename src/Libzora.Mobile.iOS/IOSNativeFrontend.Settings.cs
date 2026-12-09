@@ -139,14 +139,14 @@ internal sealed partial class IOSNativeFrontend
                 if (args.TryGetProperty("region", out var recoveryRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)recoveryRegion.GetInt32(), token);
                 await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token);
-                return Data(("message", UiText.Get("若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。")));
+                return Data(("message", UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。")));
             case "settings.account.reset.confirm":
                 await modules.Accounts.Service.ResetPasswordAsync(Text(args, "serverUrl"), Text(args, "username"),
                     Text(args, "code"), Text(args, "newPassword"), Text(args, "confirmPassword"), token);
                 return Data(("message", UiText.Get("密码已重置，请使用新密码登录。")));
             case "settings.account.email.request":
                 await modules.Accounts.Service.RequestEmailVerificationAsync(token);
-                return Data(("message", UiText.Get("验证码已发送至注册邮箱（15 分钟内有效）。")));
+                return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")));
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token);
             case "settings.membership.get": return await modules.Accounts.Membership.RefreshAsync(token);

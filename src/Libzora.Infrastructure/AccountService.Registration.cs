@@ -50,7 +50,7 @@ public sealed partial class AccountService
         CancellationToken cancellationToken = default)
     {
         code = code.Trim();
-        if (!AccountRegistrationProgress.IsCode(code)) throw new ArgumentException("请输入邮件中的 8 位验证码。");
+        if (!AccountRegistrationProgress.IsCode(code)) throw new ArgumentException("请输入邮件中的验证码。");
         await _gate.WaitAsync(cancellationToken);
         try
         {

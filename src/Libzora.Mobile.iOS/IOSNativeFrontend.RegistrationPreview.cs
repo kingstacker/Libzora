@@ -34,8 +34,8 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.register.confirm":
                 if (_registrationPreviewPending?.RegistrationId != Guid.Parse(Text(args, "registrationId")))
                     throw new InvalidOperationException(UiText.Get("注册验证已过期，请返回修改并重新注册。"));
-                if (Text(args, "code") != "12345678")
-                    throw new InvalidOperationException(UiText.Get("注册验证码不正确，请检查邮件中的 8 位验证码。"));
+                if (Text(args, "code") is not ("123456" or "12345678"))
+                    throw new InvalidOperationException(UiText.Get("注册验证码不正确，请检查邮件中的验证码。"));
                 _registrationPreviewUser = new(Guid.NewGuid(), _registrationPreviewUsername, _registrationPreviewEmail, true);
                 _registrationPreviewPending = null; result = PreviewStatus(); return true;
             case "settings.account.register.resend":

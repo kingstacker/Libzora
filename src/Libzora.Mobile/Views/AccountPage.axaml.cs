@@ -29,7 +29,11 @@ public partial class AccountPage : UserControl, IShellPage
 
     public TimeSpan MembershipLoadTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
-    public AccountPage() => InitializeComponent();
+    public AccountPage()
+    {
+        InitializeComponent();
+        ApplySecurityLocalization();
+    }
 
     public AccountPage(AccountService accounts, MobileShell shell, DeviceMembershipService? membership = null,
         bool registrationAvailable = false)
@@ -39,6 +43,8 @@ public partial class AccountPage : UserControl, IShellPage
         _shell = shell;
         _registrationAvailable = registrationAvailable;
         InitializeComponent();
+        ApplySecurityLocalization();
+        UiText.LanguageChanged += OnSecurityLanguageChanged;
         accounts.DeviceInvalidated += OnDeviceInvalidated;
         KeyboardAvoidance.Attach(this, FormScroller, ActionBar);
         Loaded += async (_, _) =>
@@ -69,6 +75,21 @@ public partial class AccountPage : UserControl, IShellPage
             finally { SetBusy(false); }
         };
     }
+
+    private void ApplySecurityLocalization()
+    {
+        SetPasswordTitleText.Text = UiText.Get("设置登录密码");
+        SetPasswordHintText.Text = UiText.Get("当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。");
+        SetPasswordBox.PlaceholderText = UiText.Get("新密码（8–128 位）");
+        SetPasswordConfirmBox.PlaceholderText = UiText.Get("确认新密码");
+        SetPasswordButton.Content = UiText.Get("设置登录密码");
+    }
+
+    private void OnSecurityLanguageChanged(object? sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!_lifetime.IsCancellationRequested) ApplySecurityLocalization();
+        });
 
     private void OnDeviceInvalidated(object? sender, AccountDeviceInvalidatedEventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
@@ -204,7 +225,7 @@ public partial class AccountPage : UserControl, IShellPage
 
     private void ShowStatus(string? message)
     {
-        StatusText.Text = message;
+        StatusText.Text = string.IsNullOrEmpty(message) ? message : UiText.Localize(message);
         StatusText.IsVisible = !string.IsNullOrEmpty(message);
     }
 
@@ -274,7 +295,7 @@ public partial class AccountPage : UserControl, IShellPage
         if (_busy) return;
         if (_status?.User?.HasPassword == false)
         {
-            ShowStatus("请先在上方设置登录密码后再注销账号。");
+            ShowStatus(UiText.Get("请先设置登录密码后再注销账号。"));
             SetPasswordBox.Focus();
             return;
         }
@@ -445,6 +466,7 @@ public partial class AccountPage : UserControl, IShellPage
 
     public void OnClosed()
     {
+        UiText.LanguageChanged -= OnSecurityLanguageChanged;
         if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated;
         CancelMembershipLoad();
         _lifetime.Cancel();

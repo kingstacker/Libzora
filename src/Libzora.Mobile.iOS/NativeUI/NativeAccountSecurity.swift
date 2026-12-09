@@ -17,8 +17,8 @@ struct NativeEditProfileSheet: View {
 
     private var canSubmit: Bool {
         let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !busy, trimmed.count >= 3, trimmed.count <= 32 else { return false }
-        if passwordConfigured { return currentPassword.count >= 8 }
+        guard !busy, NativeAccountSecurityPolicy.isUsername(trimmed) else { return false }
+        if passwordConfigured { return NativeAccountSecurityPolicy.isPassword(currentPassword) }
         return appleLinked
     }
 
@@ -104,6 +104,7 @@ struct NativeEditProfileSheet: View {
                     .accessibilityIdentifier("account.profile.save")
                 }
             }
+            .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .modifier(NativeKeyboardDone())
@@ -116,6 +117,7 @@ struct NativeEditProfileSheet: View {
             }
         }
         .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
         .font(NativeTheme.font())
         .foregroundStyle(NativeTheme.ink)
         .tint(NativeTheme.ink)
@@ -135,15 +137,15 @@ struct NativeEditProfileSheet: View {
         let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = currentPassword
         let needsApple = !passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
         busy = true
         error = ""
         actionTask = Task {
             defer { busy = false }
             do {
-                var args: [String: Any] = [
-                    "username": trimmed,
-                    "currentPassword": password
-                ]
+                var args = expectedScope.bridgeArguments
+                args["username"] = trimmed
+                args["currentPassword"] = password
                 if needsApple {
                     guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
                         return
@@ -151,11 +153,10 @@ struct NativeEditProfileSheet: View {
                     args["identityToken"] = credential.identityToken
                     args["nonce"] = credential.nonce
                 }
-                guard !Task.isCancelled else { return }
-                let updated: AccountStatus = try await store.request("settings.account.profile", args)
+                guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                let _: AccountStatus = try await store.request("settings.account.profile", args)
                 guard !Task.isCancelled else { return }
                 currentPassword = ""
-                store.account = updated
                 isPresented = false
                 onSaved(L("账号资料已更新。"))
             } catch {
@@ -180,8 +181,9 @@ struct NativePasswordSheet: View {
     private var passwordConfigured: Bool { store.account?.user?.passwordConfigured ?? true }
 
     private var canSubmit: Bool {
-        guard !busy, newPassword.count >= 8, newPassword == confirmPassword else { return false }
-        return !passwordConfigured || currentPassword.count >= 8
+        guard !busy, NativeAccountSecurityPolicy.isPassword(newPassword),
+              NativeAccountSecurityPolicy.passwordsMatch(newPassword, confirmPassword) else { return false }
+        return !passwordConfigured || NativeAccountSecurityPolicy.isPassword(currentPassword)
     }
 
     var body: some View {
@@ -243,6 +245,7 @@ struct NativePasswordSheet: View {
                     .accessibilityIdentifier("account.password.save")
                 }
             }
+            .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .modifier(NativeKeyboardDone())
@@ -255,6 +258,7 @@ struct NativePasswordSheet: View {
             }
         }
         .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
         .font(NativeTheme.font())
         .foregroundStyle(NativeTheme.ink)
         .tint(NativeTheme.ink)
@@ -269,23 +273,25 @@ struct NativePasswordSheet: View {
 
     private func submit() {
         guard !busy else { return }
-        if newPassword != confirmPassword { error = L("两次输入的密码不一致。"); return }
+        if !NativeAccountSecurityPolicy.passwordsMatch(newPassword, confirmPassword) {
+            error = L("两次输入的密码不一致。"); return
+        }
         guard canSubmit else { return }
         let current = passwordConfigured ? currentPassword : ""
         let target = newPassword
         let wasConfigured = passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
         busy = true
         error = ""
         actionTask = Task {
             defer { busy = false }
             do {
-                let updated: AccountStatus = try await store.request("settings.account.password", [
-                    "currentPassword": current,
-                    "newPassword": target
-                ])
+                let _: AccountStatus = try await store.request("settings.account.password",
+                    expectedScope.bridgeArguments.merging([
+                        "currentPassword": current, "newPassword": target
+                    ]) { _, value in value })
                 guard !Task.isCancelled else { return }
                 currentPassword = ""; newPassword = ""; confirmPassword = ""; error = ""
-                store.account = updated
                 isPresented = false
                 onSaved(wasConfigured ? L("密码已修改，其他设备已退出登录。") : L("登录密码已设置。"))
             } catch {
@@ -317,7 +323,7 @@ struct NativeCloseAccountSheet: View {
 
     private var canSubmit: Bool {
         guard !busy, closeConfirmationMatches else { return false }
-        if passwordConfigured { return closePassword.count >= 8 }
+        if passwordConfigured { return NativeAccountSecurityPolicy.isPassword(closePassword) }
         return appleLinked
     }
 
@@ -382,6 +388,7 @@ struct NativeCloseAccountSheet: View {
                     .accessibilityIdentifier("account.close.confirm")
                 }
             }
+            .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .modifier(NativeKeyboardDone())
@@ -395,6 +402,7 @@ struct NativeCloseAccountSheet: View {
             }
         }
         .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
         .font(NativeTheme.font())
         .foregroundStyle(NativeTheme.ink)
         .tint(NativeTheme.ink)
@@ -412,15 +420,15 @@ struct NativeCloseAccountSheet: View {
         let currentPassword = passwordConfigured ? closePassword : ""
         let confirmation = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
         let needsApple = !passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
         busy = true
         closeError = ""
         actionTask = Task {
             defer { busy = false }
             do {
-                var args: [String: Any] = [
-                    "currentPassword": currentPassword,
-                    "confirmation": confirmation
-                ]
+                var args = expectedScope.bridgeArguments
+                args["currentPassword"] = currentPassword
+                args["confirmation"] = confirmation
                 if needsApple {
                     guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
                         return
@@ -431,12 +439,11 @@ struct NativeCloseAccountSheet: View {
                         args["authorizationCode"] = authCode
                     }
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
                 let result: MessageResult = try await store.request("settings.account.close", args)
-                let account: AccountStatus = try await store.request("settings.account.get")
                 guard !Task.isCancelled else { return }
+                // Managed completion publishes canonical signed-out status even if this sheet disappears.
                 closePassword = ""; closeConfirmation = ""; closeError = ""
-                store.account = account
                 isPresented = false
                 onClosed(result.message)
             } catch {

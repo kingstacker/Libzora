@@ -40,6 +40,8 @@ public partial class SyncSettingsPage : UserControl, IShellPage
         Focusable = true;
         AddHandler(GotFocusEvent, OnFieldFocused);
         AddHandler(PointerPressedEvent, OnPagePressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        EnabledSwitch.IsCheckedChanged += (_, _) => UpdateICloudReadinessControls();
+        AutomaticSwitch.IsCheckedChanged += (_, _) => UpdateICloudReadinessControls();
         Loaded += OnLoaded;
     }
 
@@ -56,6 +58,9 @@ public partial class SyncSettingsPage : UserControl, IShellPage
             _stored = await _modules.Sync.Service.LoadSettingsAsync(_lifetime.Token);
             _draftSettings = _stored.Settings;
             Present(_draftSettings);
+            _readinessWindow = TopLevel.GetTopLevel(this) as Window;
+            if (_readinessWindow is not null) _readinessWindow.Activated += OnICloudWindowActivated;
+            await RefreshICloudReadinessAsync();
             await PresentAccountAsync();
             await PresentLastSyncAsync();
         }
@@ -154,6 +159,9 @@ public partial class SyncSettingsPage : UserControl, IShellPage
         TestButton.IsEnabled = !busy;
         SaveButton.IsEnabled = !busy;
         FormPanel.IsHitTestVisible = !busy;
+        EnabledSwitch.IsEnabled = !busy;
+        AutomaticSwitch.IsEnabled = !busy;
+        UpdateICloudReadinessControls();
     }
 
     private async Task<bool> ConfirmEncryptionKeyChangeAsync(S3SyncSettings settings)
@@ -210,6 +218,7 @@ public partial class SyncSettingsPage : UserControl, IShellPage
         try
         {
             await SaveAsync(settings);
+            await RefreshICloudReadinessAsync();
             EncryptionKeyConfirmBox.Text = string.Empty;
             ShowStatus(null);
             _shell?.ShowToast("已保存");
@@ -333,7 +342,7 @@ public partial class SyncSettingsPage : UserControl, IShellPage
 
     private async void OnTestClick(object? sender, RoutedEventArgs e)
     {
-        if (_stored is null || _busy) return;
+        if (_stored is null || _busy || BlockUnavailableICloud()) return;
         SetBusy(true);
         var settings = await PrepareSettingsAsync();
         SetBusy(false);
@@ -366,7 +375,7 @@ public partial class SyncSettingsPage : UserControl, IShellPage
 
     private async void OnSyncNowClick(object? sender, RoutedEventArgs e)
     {
-        if (_stored is null || _busy) return;
+        if (_stored is null || _busy || BlockUnavailableICloud()) return;
         SetBusy(true);
         var settings = await PrepareSettingsAsync();
         SetBusy(false);
@@ -437,6 +446,10 @@ public partial class SyncSettingsPage : UserControl, IShellPage
         S3Fields.IsVisible = s3;
         WebDavFields.IsVisible = webDav;
         ICloudHelpText.IsVisible = iCloud;
+        ICloudReadinessPanel.IsVisible = iCloud;
+        LibzoraAccountPanel.IsVisible = !iCloud;
+        if (!iCloud) { _readinessCancellation?.Cancel(); _readinessVersion++; }
+        SetBusy(_busy);
         PathStyleRow.IsVisible = s3;
         SkipTlsRow.IsVisible = !iCloud;
         ConnectionProfilePanel.IsVisible = !iCloud;
@@ -459,7 +472,7 @@ public partial class SyncSettingsPage : UserControl, IShellPage
         PresentProvider();
         if (_modules is not null)
         {
-            try { await PresentAccountAsync(); }
+            try { await RefreshICloudReadinessAsync(); await PresentAccountAsync(); }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
             catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
         }
@@ -510,6 +523,9 @@ public partial class SyncSettingsPage : UserControl, IShellPage
     {
         if (_inputPane is not null) _inputPane.StateChanged -= OnInputPaneChanged;
         _inputPane = null;
+        if (_readinessWindow is not null) _readinessWindow.Activated -= OnICloudWindowActivated;
+        _readinessWindow = null;
+        _readinessCancellation?.Cancel();
         base.OnDetachedFromVisualTree(e);
     }
 

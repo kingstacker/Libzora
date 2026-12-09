@@ -1948,6 +1948,13 @@ Extraits du livre :
     <x:String x:Key="Sync.ICloudHelp">Activez iCloud Drive dans les réglages système. Utilisez le même compte Apple, région et préfixe sur iPhone, iPad et Mac.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">Les données utilisent votre stockage iCloud. Les mises à jour peuvent prendre un instant sur vos autres appareils.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
+    <x:String x:Key="Ui.Auto.376CDA5048497BA1">Vérification d’iCloud…</x:String>
+    <x:String x:Key="Ui.Auto.F74CD49978DB9314">iCloud est prêt</x:String>
+    <x:String x:Key="Ui.Auto.DE145D11FCCC0D3E">Non connecté à iCloud</x:String>
+    <x:String x:Key="Ui.Auto.D12D6500FCB8C1C8">iCloud est indisponible</x:String>
+    <x:String x:Key="Ui.Auto.6C57D38156083BB8">Le compte iCloud a changé</x:String>
+    <x:String x:Key="Sync.ICloudRecheck">Vérifier à nouveau</x:String>
+    <x:String x:Key="Ui.Auto.EA79B0A1077DDF9E">La synchronisation iCloud utilise le compte Apple du système. Aucune connexion à Libzora n’est nécessaire.</x:String>
     <x:String x:Key="Ui.Auto.FCAB904D6E36C413">Synchronisez livres, progression et notes via iCloud Drive ou votre S3 / WebDAV.</x:String>
     <x:String x:Key="Ui.Auto.88223DC1221F1064">Choisissez une méthode de synchronisation disponible.</x:String>
     <x:String x:Key="Ui.Auto.46DFFF055DCFBB71">Cette méthode n’est pas prise en charge sur cette plateforme.</x:String>

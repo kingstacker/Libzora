@@ -1,4 +1,11 @@
 {
+  "正在检查 iCloud…": "正在檢查 iCloud…",
+  "iCloud 已就绪": "iCloud 已就緒",
+  "未登录 iCloud": "尚未登入 iCloud",
+  "iCloud 暂不可用": "iCloud 暫時無法使用",
+  "iCloud 账户已更改": "iCloud 帳號已變更",
+  "重新检查": "重新檢查",
+  "iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。": "iCloud 同步使用系統 Apple 帳號，無需登入 Libzora 帳號。",
   "删除自定义音色": "刪除自訂音色",
   "将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。": "將從清單中移除「{0}」，不會刪除 Fish Audio 帳號中的音色。",
   "音色已删除。": "音色已刪除。",

@@ -16,10 +16,13 @@ public static class AccountRegions
 
 public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true);
 public sealed record AccountSessionInfo(AccountUser User, DateTimeOffset ExpiresAt, AccountRegion Region = AccountRegion.China);
+public sealed record AccountChangeScope(Guid AccountId, AccountRegion Region, string ServerUrl, long? SessionGeneration = null);
 public sealed record AccountStatus(string ServerUrl, AccountUser? User, DateTimeOffset? ExpiresAt,
     AccountRegion Region = AccountRegion.International, bool RequiresDataRestart = false)
 {
     public bool IsLoggedIn => User is not null;
+    /// <summary>Process-local session epoch. Not a secret and never persisted or sent to an account server.</summary>
+    public long SessionGeneration { get; init; }
 }
 
 // Secret-bearing DTOs deliberately use classes, whose ToString does not print fields.

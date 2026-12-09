@@ -262,6 +262,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         LoadingIndicator.IsVisible = value;
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
+        PresentSecuritySections();
     }
 
     private void SetAccountStatus(string message, bool isError = false)

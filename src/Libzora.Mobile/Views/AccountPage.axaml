@@ -158,9 +158,9 @@
         <StackPanel Name="SetPasswordSection" IsVisible="False">
           <Border Background="{DynamicResource SunkBrush}" CornerRadius="16" Padding="14">
             <StackPanel Spacing="10">
-              <TextBlock Classes="label" Text="设置登录密码" />
-              <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                         Text="当前账号通过 Apple 登录创建，尚未设置登录密码。设置密码后可在当前设备或其它平台使用用户名或邮箱登录，并支持注销账号。" />
+              <TextBlock Name="SetPasswordTitleText" Classes="label" Text="设置登录密码" />
+              <TextBlock Name="SetPasswordHintText" Classes="muted" FontSize="12" TextWrapping="Wrap"
+                         Text="当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。" />
               <TextBox Name="SetPasswordBox" PasswordChar="•" MaxLength="128" PlaceholderText="新密码（8–128 位）"
                        TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
                        TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" />

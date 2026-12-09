@@ -71,6 +71,8 @@ struct NativeAppleSignInButton: UIViewRepresentable {
 }
 
 struct NativeAppleSignInCredential {
+    /// Device-only identifier for Apple's credential-state checks; never sent to an account server.
+    let userIdentifier: String
     let identityToken: String
     let authorizationCode: String?
     let nonce: String
@@ -80,7 +82,9 @@ struct NativeAppleSignInCredential {
     var bridgeArguments: [String: Any] {
         var args: [String: Any] = [
             "identityToken": identityToken,
-            "nonce": nonce
+            "nonce": nonce,
+            // Same-process completion event only; the managed request DTO excludes this field.
+            "appleUserIdentifier": userIdentifier
         ]
         if let authorizationCode, !authorizationCode.isEmpty {
             args["authorizationCode"] = authorizationCode
@@ -163,6 +167,7 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
                 return text.isEmpty ? nil : text
             }
             let credential = NativeAppleSignInCredential(
+                userIdentifier: appleID.user,
                 identityToken: identityToken,
                 authorizationCode: authCode,
                 nonce: rawNonce,

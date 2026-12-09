@@ -1948,6 +1948,13 @@
     <x:String x:Key="Sync.ICloudHelp">在系统设置中开启 iCloud 云盘。iPhone、iPad 和 Mac 使用同一 Apple 账户、相同区域和目录前缀即可同步，无需填写服务器或密码。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">数据占用你的 iCloud 存储空间，其他设备可能需要稍等片刻才能收到更新。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud 云盘</x:String>
+    <x:String x:Key="Ui.Auto.376CDA5048497BA1">正在检查 iCloud…</x:String>
+    <x:String x:Key="Ui.Auto.F74CD49978DB9314">iCloud 已就绪</x:String>
+    <x:String x:Key="Ui.Auto.DE145D11FCCC0D3E">未登录 iCloud</x:String>
+    <x:String x:Key="Ui.Auto.D12D6500FCB8C1C8">iCloud 暂不可用</x:String>
+    <x:String x:Key="Ui.Auto.6C57D38156083BB8">iCloud 账户已更改</x:String>
+    <x:String x:Key="Sync.ICloudRecheck">重新检查</x:String>
+    <x:String x:Key="Ui.Auto.EA79B0A1077DDF9E">iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。</x:String>
     <x:String x:Key="Ui.Auto.FCAB904D6E36C413">可使用 iCloud 云盘或自备 S3 / WebDAV 同步书籍、阅读进度和批注。</x:String>
     <x:String x:Key="Ui.Auto.88223DC1221F1064">请选择可用的同步方式。</x:String>
     <x:String x:Key="Ui.Auto.46DFFF055DCFBB71">当前平台不支持此同步方式。</x:String>

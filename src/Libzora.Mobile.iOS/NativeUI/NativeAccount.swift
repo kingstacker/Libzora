@@ -552,7 +552,8 @@ struct NativeAccountPage: View {
                 args["region"] = store.account?.region ?? 1
                 let account: AccountStatus = try await store.request("settings.account.apple.login", args)
                 guard !Task.isCancelled else { return }
-                store.account = account; status = ""
+                store.rememberAppleCredential(credential, for: account)
+                status = ""
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
@@ -560,7 +561,7 @@ struct NativeAccountPage: View {
     }
 
     private func bindAppleId() {
-        guard !busy else { return }
+        guard !busy, let expectedScope = store.account?.scope else { return }
         busy = true; status = L("正在绑定 Apple ID…")
         actionTask = Task {
             defer { busy = false }
@@ -572,10 +573,10 @@ struct NativeAccountPage: View {
                 guard !Task.isCancelled else { return }
                 let account: AccountStatus = try await store.request(
                     "settings.account.apple.bind",
-                    credential.bridgeArguments
+                    credential.bridgeArguments.merging(expectedScope.bridgeArguments) { _, value in value }
                 )
                 guard !Task.isCancelled else { return }
-                store.account = account
+                store.rememberAppleCredential(credential, for: account)
                 status = L("Apple ID 绑定成功。")
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -584,14 +585,13 @@ struct NativeAccountPage: View {
     }
 
     private func unbindAppleId() {
-        guard !busy else { return }
+        guard !busy, let expectedScope = store.account?.scope else { return }
         busy = true; status = L("正在解绑 Apple ID…")
         actionTask = Task {
             defer { busy = false }
             do {
-                let account: AccountStatus = try await store.request("settings.account.apple.unbind")
+                let _: AccountStatus = try await store.request("settings.account.apple.unbind", expectedScope.bridgeArguments)
                 guard !Task.isCancelled else { return }
-                store.account = account
                 status = L("已解绑 Apple ID。")
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }

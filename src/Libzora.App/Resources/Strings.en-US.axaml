@@ -1949,6 +1949,13 @@ Book excerpts:
     <x:String x:Key="Sync.ICloudHelp">Enable iCloud Drive in system settings. Use the same Apple Account, data region, and path prefix on iPhone, iPad, and Mac. No server address or password is needed.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">Data uses your iCloud storage. Updates may take a little while to reach your other devices.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
+    <x:String x:Key="Ui.Auto.376CDA5048497BA1">Checking iCloud…</x:String>
+    <x:String x:Key="Ui.Auto.F74CD49978DB9314">iCloud is ready</x:String>
+    <x:String x:Key="Ui.Auto.DE145D11FCCC0D3E">Not signed in to iCloud</x:String>
+    <x:String x:Key="Ui.Auto.D12D6500FCB8C1C8">iCloud is unavailable</x:String>
+    <x:String x:Key="Ui.Auto.6C57D38156083BB8">iCloud account changed</x:String>
+    <x:String x:Key="Sync.ICloudRecheck">Check again</x:String>
+    <x:String x:Key="Ui.Auto.EA79B0A1077DDF9E">iCloud sync uses your system Apple Account. No Libzora sign-in is required.</x:String>
     <x:String x:Key="Ui.Auto.FCAB904D6E36C413">Sync books, reading progress, and annotations with iCloud Drive or your own S3 / WebDAV storage.</x:String>
     <x:String x:Key="Ui.Auto.88223DC1221F1064">Choose an available sync method.</x:String>
     <x:String x:Key="Ui.Auto.46DFFF055DCFBB71">This sync method is not supported on the current platform.</x:String>

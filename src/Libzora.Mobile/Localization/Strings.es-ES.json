@@ -1153,7 +1153,6 @@
   "邮箱": "Correo",
   "邮箱验证": "Verificación de correo",
   "邮箱验证成功。": "Correo verificado.",
-  "邮箱验证码（8 位）": "Código de verificación por correo (8 dígitos)",
   "重命名": "Renombrar",
   "重命名收藏夹": "Renombrar colección",
   "重新加载": "Recargar",
@@ -1205,8 +1204,6 @@
   "领取 7 天试用订阅": "Iniciar prueba de 7 días",
   "领取试用或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。": "Inicia una prueba o compra Permanente para sincronizar con tu propio S3 / WebDAV.",
   "首行缩进": "Sangría",
-  "验证码 15 分钟内有效。": "El código es válido durante 15 minutos.",
-  "验证码已发送至注册邮箱（15 分钟内有效）。": "Se envió un código de verificación a tu correo registrado (válido 15 min).",
   "高级排版": "Tipografía avanzada",
   "高级选项": "Opciones avanzadas",
   "黄色": "Amarillo",
@@ -1263,7 +1260,6 @@
   "{0} 秒后可重新发送": "Reenviar en {0} segundos",
   "验证码已重新发送，旧验证码已失效。": "Se ha enviado un nuevo código. El anterior ya no es válido.",
   "可修改注册信息后重新发送验证码。": "Puedes modificar los datos de registro y solicitar un nuevo código.",
-  "注册验证码不正确，请检查邮件中的 8 位验证码。": "Código de registro incorrecto. Revisa el código de 8 dígitos en tu correo.",
   "验证码发送过于频繁，请等待冷却结束后重试。": "Has solicitado códigos con demasiada frecuencia. Espera a que termine el plazo y vuelve a intentarlo.",
   "此网络待验证的注册过多，请稍后再试。": "Demasiados registros pendientes en esta red. Inténtalo más tarde.",
   "注册已完成，请返回登录。": "El registro ya se ha completado. Vuelve al inicio de sesión.",
@@ -1323,5 +1319,11 @@
   "请重新通过 Apple 验证身份后再继续操作。": "Vuelve a verificar tu identidad con Apple antes de continuar.",
   "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。": "El Apple ID verificado no coincide con esta cuenta. Usa el Apple ID vinculado a ella.",
   "请通过 Apple 验证身份后再修改用户名。": "Verifica tu identidad con Apple ID antes de cambiar tu nombre de usuario.",
-  "请通过 Apple 验证身份后再注销账号。": "Verifica tu identidad con Apple ID antes de cerrar tu cuenta."
+  "请通过 Apple 验证身份后再注销账号。": "Verifica tu identidad con Apple ID antes de cerrar tu cuenta.",
+  "邮箱验证码": "Código de verificación por correo",
+  "请输入邮件中的验证码。": "Introduce el código de tu correo.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Código de registro incorrecto. Comprueba el código de tu correo.",
+  "有效期以邮件为准。": "Consulta la caducidad del código en el correo.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Si esta cuenta permite recuperar la contraseña por correo, enviaremos un código. Revisa tu correo y establece una nueva contraseña. Consulta la caducidad del código en el correo.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Se ha enviado un código a tu dirección de correo registrada. Consulta la caducidad del código en el correo."
 }

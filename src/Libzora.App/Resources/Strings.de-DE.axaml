@@ -43,7 +43,7 @@
     <x:String x:Key="Ui.Auto.A77794637B509E39">Amazon muss Ihr Konto bestätigen. Fordern Sie einen Code an, um fortzufahren.</x:String>
     <x:String x:Key="Ui.Auto.58FA4D1128E61888">Schließen Sie diese Bestätigung auf der offiziellen Amazon-Seite ab.</x:String>
     <x:String x:Key="Ui.Auto.36C468B0A20928B6">Verbindung zu Amazon wird hergestellt. Bitte warten…</x:String>
-    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">Code per E-Mail</x:String>
+    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">E-Mail-Bestätigungscode</x:String>
     <x:String x:Key="Ui.Auto.BB015C60BAFC8A96">Bestätigungscode</x:String>
     <x:String x:Key="Ui.Auto.C725500ABCE15983">Wird bestätigt…</x:String>
     <x:String x:Key="Ui.Auto.1E2DF9C3075AE9E4">Anmelden</x:String>
@@ -2852,8 +2852,8 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Account.ForgotPassword">Passwort vergessen?</x:String>
     <x:String x:Key="Ui.Account.ResetPassword">Passwort zurücksetzen</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">Zurück zur Anmeldung</x:String>
-    <x:String x:Key="Ui.Account.EmailCode">Code per E-Mail</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8 Ziffern, 15 Minuten gültig</x:String>
+    <x:String x:Key="Ui.Account.EmailCode">E-Mail-Bestätigungscode</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">Die Gültigkeitsdauer finden Sie in der E-Mail.</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">Code senden</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">Bestätigen</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">Zum Registrieren ist eine E-Mail erforderlich.</x:String>
@@ -2890,15 +2890,15 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Auto.B0293746786D5756">Deine E-Mail ist noch nicht bestätigt. Bestätige sie zur Passwortwiederherstellung.</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">Dieses Konto hat keine E-Mail-Adresse für Bestätigung oder Passwortwiederherstellung.</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">Code wird gesendet…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">Wenn das Konto eine Registrierungs-E-Mail hat, wurde ein Code gesendet (15 Minuten gültig). Prüfen Sie Ihr Postfach und legen Sie ein neues Passwort fest.</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">Wenn dieses Konto die Passwortwiederherstellung per E-Mail unterstützt, senden wir einen Code. Prüfen Sie Ihre E-Mail und legen Sie ein neues Passwort fest. Die Gültigkeitsdauer finden Sie in der E-Mail.</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">Passwort wird zurückgesetzt…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">Passwort zurückgesetzt. Melde dich mit dem neuen Passwort an.</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">Zurück zur Anmeldung.</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">Bestätigungscode wird gesendet…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">Ein Bestätigungscode wurde an deine registrierte E-Mail-Adresse gesendet (15 Min. gültig).</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">Ein Code wurde an Ihre registrierte E-Mail-Adresse gesendet. Die Gültigkeitsdauer finden Sie in der E-Mail.</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">E-Mail wird bestätigt…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">E-Mail bestätigt.</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">Geben Sie den 8-stelligen Code aus der E-Mail ein.</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">Geben Sie den Code aus Ihrer E-Mail ein.</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">Der Code ist ungültig oder abgelaufen. Fordern Sie einen neuen an.</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">Der E-Mail-Bestätigungscode ist ungültig oder abgelaufen. Fordern Sie einen neuen an.</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">Der E-Mail-Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.</x:String>
@@ -3738,8 +3738,7 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Account.RegistrationBegin">Registrierungscode senden</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">Code gesendet. Das Konto wird erst nach der E-Mail-Verifizierung erstellt und angemeldet.</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">Code gesendet. Das Konto wird erst nach der E-Mail-Verifizierung erstellt und angemeldet.</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">E-Mail-Bestätigungscode (8 Ziffern)</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">E-Mail-Bestätigungscode (8 Ziffern)</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">E-Mail-Bestätigungscode</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">Bestätigen und Registrierung abschließen</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">Bestätigen und Registrierung abschließen</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">Code erneut senden</x:String>
@@ -3749,7 +3748,7 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">Code läuft ab in {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">Ein neuer Code wurde gesendet. Der vorherige Code ist ungültig.</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">Sie können die Registrierungsdaten ändern und einen neuen Code anfordern.</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">Falscher Registrierungscode. Prüfen Sie den 8-stelligen Code in Ihrer E-Mail.</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">Falscher Registrierungscode. Prüfen Sie den Code in Ihrer E-Mail.</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">Codes wurden zu häufig angefordert. Warten Sie die Sperrzeit ab und versuchen Sie es erneut.</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">Zu viele ausstehende Registrierungen in diesem Netzwerk. Versuchen Sie es später erneut.</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">Die Registrierung ist bereits abgeschlossen. Zurück zur Anmeldung.</x:String>

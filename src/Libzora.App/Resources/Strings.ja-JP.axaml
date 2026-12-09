@@ -43,7 +43,7 @@
     <x:String x:Key="Ui.Auto.A77794637B509E39">Amazon でアカウントの確認が必要です。コードをリクエストして続行してください。</x:String>
     <x:String x:Key="Ui.Auto.58FA4D1128E61888">この確認は Amazon の公式ページで完了してください。</x:String>
     <x:String x:Key="Ui.Auto.36C468B0A20928B6">Amazon に接続しています。お待ちください…</x:String>
-    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">メールでコード</x:String>
+    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">メール確認コード</x:String>
     <x:String x:Key="Ui.Auto.BB015C60BAFC8A96">確認コード</x:String>
     <x:String x:Key="Ui.Auto.C725500ABCE15983">確認中…</x:String>
     <x:String x:Key="Ui.Auto.1E2DF9C3075AE9E4">サインイン</x:String>
@@ -2852,8 +2852,8 @@
     <x:String x:Key="Ui.Account.ForgotPassword">パスワードを忘れた場合</x:String>
     <x:String x:Key="Ui.Account.ResetPassword">パスワードをリセット</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">サインインに戻る</x:String>
-    <x:String x:Key="Ui.Account.EmailCode">メールでコード</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8桁、15分間有効</x:String>
+    <x:String x:Key="Ui.Account.EmailCode">メール確認コード</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">有効期限はメールをご確認ください。</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">確認コードを送信</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">確認</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">登録にはメールアドレスが必要です。</x:String>
@@ -2890,15 +2890,15 @@
     <x:String x:Key="Ui.Auto.B0293746786D5756">メールアドレスは未認証です。認証するとパスワード復旧が可能になります。</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">登録メールアドレスが設定されていないため、認証やパスワード再設定を行えません。</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">確認コードを送信中…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">アカウントに登録メールがある場合、コードが送信されています（15分間有効）。メールボックスを確認して新しいパスワードを設定してください。</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">このアカウントでメールによるパスワード再設定が可能な場合、コードを送信します。メールを確認して新しいパスワードを設定してください。有効期限はメールをご確認ください。</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">パスワードをリセット中…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">パスワードを再設定しました。新しいパスワードでサインインしてください。</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">サインイン画面に戻りました。</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">確認メールを送信中…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">登録メールアドレスに確認コードを送信しました（15分間有効）。</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">登録メールアドレスにコードを送信しました。有効期限はメールをご確認ください。</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">メールアドレスを確認中…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">メールアドレスを認証しました。</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">メールに記載された8桁のコードを入力してください。</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">メールに記載されたコードを入力してください。</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">コードが無効か期限切れです。新しいコードをリクエストしてください。</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">メール確認コードが無効か期限切れです。新しいコードをリクエストしてください。</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">メールサービスは一時的に利用できません。後で再試行してください。</x:String>
@@ -3738,8 +3738,7 @@
     <x:String x:Key="Ui.Account.RegistrationBegin">登録用コードを送信</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">コードを送信しました。メール認証が完了した後にアカウントを作成し、ログインします。</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">コードを送信しました。メール認証が完了した後にアカウントを作成し、ログインします。</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">メール認証コード（8 桁）</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">メール認証コード（8 桁）</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">メール確認コード</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">認証して登録を完了</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">認証して登録を完了</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">コードを再送信</x:String>
@@ -3749,7 +3748,7 @@
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">コードの残り時間 {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">新しいコードを送信しました。以前のコードは無効です。</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">登録情報を編集して、新しいコードを送信できます。</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">登録用コードが正しくありません。メール内の 8 桁のコードを確認してください。</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">登録コードが正しくありません。メールに記載されたコードを確認してください。</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">コードの送信回数が多すぎます。待機時間が終了してから再試行してください。</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">このネットワークの認証待ち登録が多すぎます。後でもう一度お試しください。</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">登録は完了しています。ログインに戻ってください。</x:String>

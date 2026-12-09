@@ -2853,7 +2853,7 @@
     <x:String x:Key="Ui.Account.ResetPassword">重置密码</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">返回登录</x:String>
     <x:String x:Key="Ui.Account.EmailCode">邮箱验证码</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8 位数字，15 分钟内有效</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">有效期以邮件为准。</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">发送验证码</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">确认验证</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">注册时必须填写邮箱。</x:String>
@@ -2890,15 +2890,15 @@
     <x:String x:Key="Ui.Auto.B0293746786D5756">注册邮箱尚未验证。验证后可找回密码。</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">此账号未设置注册邮箱，无法验证或找回密码。</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">正在发送验证码…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。请查收邮件并设置新密码。</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">正在重置密码…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">密码已重置，请使用新密码登录。</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">已返回登录。</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">正在发送邮箱验证码…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">验证码已发送至注册邮箱（15 分钟内有效）。</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">验证码已发送至注册邮箱，有效期以邮件为准。</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">正在验证邮箱…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">邮箱验证成功。</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">请输入邮件中的 8 位验证码。</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">请输入邮件中的验证码。</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">验证码无效或已过期，请重新获取。</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">邮箱验证码无效或已过期，请重新获取。</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">邮件服务暂不可用，请稍后再试。</x:String>
@@ -3732,8 +3732,7 @@
     <x:String x:Key="Ui.Account.RegistrationBegin">发送注册验证码</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">验证码已发送，验证邮箱后才会创建账号并登录。</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">验证码已发送，验证邮箱后才会创建账号并登录。</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">邮箱验证码（8 位）</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">邮箱验证码（8 位）</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">邮箱验证码</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">验证并完成注册</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">验证并完成注册</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">重新发送验证码</x:String>
@@ -3743,7 +3742,7 @@
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">验证码剩余 {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">验证码已重新发送，旧验证码已失效。</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">可修改注册信息后重新发送验证码。</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">注册验证码不正确，请检查邮件中的 8 位验证码。</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">注册验证码不正确，请检查邮件中的验证码。</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">验证码发送过于频繁，请等待冷却结束后重试。</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">此网络待验证的注册过多，请稍后再试。</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">注册已完成，请返回登录。</x:String>

@@ -30,6 +30,6 @@ struct NativeRegistrationPolicy {
     func resendSeconds(_ now: Date) -> Int { max(0, Int(ceil(resendAt.timeIntervalSince(now)))) }
     func canResend(_ now: Date) -> Bool { remainingSeconds(now) > 0 && resendSeconds(now) == 0 }
     func canConfirm(_ code: String, now: Date) -> Bool {
-        remainingSeconds(now) > 0 && code.utf8.count == 8 && code.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
+        remainingSeconds(now) > 0 && (code.utf8.count == 6 || code.utf8.count == 8) && code.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
     }
 }

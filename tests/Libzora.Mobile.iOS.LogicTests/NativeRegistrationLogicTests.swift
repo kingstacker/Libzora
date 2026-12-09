@@ -15,7 +15,9 @@ struct NativeRegistrationLogicTests {
         precondition(!policy.canResend(now))
         precondition(policy.resendSeconds(now.addingTimeInterval(59)) == 1)
         precondition(policy.canResend(now.addingTimeInterval(60)))
-        precondition(policy.canConfirm("12345678", now: now))
+        precondition(policy.canConfirm("123456", now: now))
+        precondition(policy.canConfirm("12345678", now: now)) // Already issued legacy code.
+        precondition(!policy.canConfirm("12345", now: now))
         precondition(!policy.canConfirm("1234567", now: now))
         precondition(!policy.canConfirm("１２３４５６７８", now: now))
         precondition(!policy.canConfirm("1234567a", now: now))
@@ -29,6 +31,6 @@ struct NativeRegistrationLogicTests {
         policy.clear()
         precondition(policy.pending == nil)
         precondition(!policy.canConfirm("12345678", now: now))
-        print("Native registration logic: pending, eight digits, expiry, resend cooldown and return passed")
+        print("Native registration logic: pending, six digits and legacy compatibility, expiry, resend cooldown and return passed")
     }
 }

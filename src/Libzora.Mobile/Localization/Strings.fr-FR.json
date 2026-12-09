@@ -1153,7 +1153,6 @@
   "邮箱": "E-mail",
   "邮箱验证": "Vérification e-mail",
   "邮箱验证成功。": "E-mail vérifié.",
-  "邮箱验证码（8 位）": "Code de vérification par e-mail (8 chiffres)",
   "重命名": "Renommer",
   "重命名收藏夹": "Renommer la collection",
   "重新加载": "Recharger",
@@ -1205,8 +1204,6 @@
   "领取 7 天试用订阅": "Démarrer l’essai 7 jours",
   "领取试用或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。": "Démarrez un essai ou achetez À vie pour synchroniser via S3 / WebDAV.",
   "首行缩进": "Retrait",
-  "验证码 15 分钟内有效。": "Le code est valable 15 minutes.",
-  "验证码已发送至注册邮箱（15 分钟内有效）。": "Un code a été envoyé à votre adresse e-mail (valable 15 minutes).",
   "高级排版": "Typographie avancée",
   "高级选项": "Options avancées",
   "黄色": "Jaune",
@@ -1263,7 +1260,6 @@
   "{0} 秒后可重新发送": "Renvoi possible dans {0} secondes",
   "验证码已重新发送，旧验证码已失效。": "Un nouveau code a été envoyé. Le précédent n’est plus valide.",
   "可修改注册信息后重新发送验证码。": "Vous pouvez modifier vos informations d’inscription et demander un nouveau code.",
-  "注册验证码不正确，请检查邮件中的 8 位验证码。": "Code d’inscription incorrect. Vérifiez le code à 8 chiffres dans votre e-mail.",
   "验证码发送过于频繁，请等待冷却结束后重试。": "Les codes sont demandés trop fréquemment. Attendez la fin du délai avant de réessayer.",
   "此网络待验证的注册过多，请稍后再试。": "Trop d’inscriptions en attente sur ce réseau. Réessayez plus tard.",
   "注册已完成，请返回登录。": "L’inscription est déjà terminée. Revenez à la connexion.",
@@ -1323,5 +1319,11 @@
   "请重新通过 Apple 验证身份后再继续操作。": "Veuillez vérifier à nouveau votre identité avec Apple avant de continuer.",
   "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。": "L’identifiant Apple vérifié ne correspond pas à ce compte. Utilisez l’identifiant Apple associé à ce compte.",
   "请通过 Apple 验证身份后再修改用户名。": "Veuillez vérifier votre identité avec l’identifiant Apple avant de modifier votre nom d’utilisateur.",
-  "请通过 Apple 验证身份后再注销账号。": "Veuillez vérifier votre identité avec l’identifiant Apple avant de fermer votre compte."
+  "请通过 Apple 验证身份后再注销账号。": "Veuillez vérifier votre identité avec l’identifiant Apple avant de fermer votre compte.",
+  "邮箱验证码": "Code de vérification par e-mail",
+  "请输入邮件中的验证码。": "Saisissez le code reçu par e-mail.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Code d’inscription incorrect. Vérifiez le code dans votre e-mail.",
+  "有效期以邮件为准。": "La durée de validité est indiquée dans l’e-mail.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Si ce compte permet la réinitialisation du mot de passe par e-mail, nous enverrons un code. Consultez votre e-mail et définissez un nouveau mot de passe. La durée de validité est indiquée dans l’e-mail.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Un code a été envoyé à votre adresse e-mail enregistrée. La durée de validité est indiquée dans l’e-mail."
 }

@@ -43,7 +43,7 @@
     <x:String x:Key="Ui.Auto.A77794637B509E39">A Amazon precisa verificar sua conta. Solicite um código para continuar.</x:String>
     <x:String x:Key="Ui.Auto.58FA4D1128E61888">Conclua esta verificação na página oficial da Amazon.</x:String>
     <x:String x:Key="Ui.Auto.36C468B0A20928B6">Conectando à Amazon. Aguarde…</x:String>
-    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">Código por e-mail</x:String>
+    <x:String x:Key="Ui.Auto.3ACDD163E67A08CF">Código de verificação por e-mail</x:String>
     <x:String x:Key="Ui.Auto.BB015C60BAFC8A96">Código de verificação</x:String>
     <x:String x:Key="Ui.Auto.C725500ABCE15983">Verificando…</x:String>
     <x:String x:Key="Ui.Auto.1E2DF9C3075AE9E4">Entrar</x:String>
@@ -2852,8 +2852,8 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Account.ForgotPassword">Esqueceu a senha?</x:String>
     <x:String x:Key="Ui.Account.ResetPassword">Redefinir senha</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">Voltar ao login</x:String>
-    <x:String x:Key="Ui.Account.EmailCode">Código por e-mail</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8 dígitos, válido por 15 minutos</x:String>
+    <x:String x:Key="Ui.Account.EmailCode">Código de verificação por e-mail</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">Consulte a validade do código no e-mail.</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">Enviar código</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">Verificar</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">É necessário um e-mail para se registrar.</x:String>
@@ -2890,15 +2890,15 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Auto.B0293746786D5756">Seu e-mail ainda não foi verificado. Verifique para recuperar a senha.</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">Esta conta não tem e-mail cadastrado para verificação ou recuperação.</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">Enviando código…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">Se a conta tiver um e-mail de registro, um código foi enviado (válido por 15 minutos). Verifique sua caixa de entrada e defina uma nova senha.</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">Se esta conta permite recuperar a senha por e-mail, enviaremos um código. Confira seu e-mail e defina uma nova senha. Consulte a validade do código no e-mail.</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">Redefinindo senha…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">Senha redefinida. Entre com a nova senha.</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">Voltou ao login.</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">Enviando código por e-mail…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">Código enviado para seu e-mail cadastrado (válido por 15 min).</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">Um código foi enviado para seu e-mail cadastrado. Consulte a validade do código no e-mail.</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">Verificando e-mail…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">E-mail verificado.</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">Insira o código de 8 dígitos do e-mail.</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">Digite o código recebido por e-mail.</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">O código é inválido ou expirou. Solicite um novo.</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">O código de verificação do e-mail é inválido ou expirou. Solicite um novo.</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">O serviço de e-mail está temporariamente indisponível. Tente novamente mais tarde.</x:String>
@@ -3738,8 +3738,7 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Account.RegistrationBegin">Enviar código de cadastro</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">Código enviado. A conta só será criada e conectada após a verificação do e-mail.</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">Código enviado. A conta só será criada e conectada após a verificação do e-mail.</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">Código de verificação por e-mail (8 dígitos)</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">Código de verificação por e-mail (8 dígitos)</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">Código de verificação por e-mail</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">Verificar e concluir cadastro</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">Verificar e concluir cadastro</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">Reenviar código</x:String>
@@ -3749,7 +3748,7 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">O código expira em {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">Um novo código foi enviado. O código anterior não é mais válido.</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">Você pode editar os dados de cadastro e solicitar um novo código.</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">Código de cadastro incorreto. Confira o código de 8 dígitos no seu e-mail.</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">Código de cadastro incorreto. Confira o código no seu e-mail.</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">Os códigos foram solicitados com muita frequência. Aguarde o fim do intervalo e tente novamente.</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">Muitos cadastros pendentes nesta rede. Tente novamente mais tarde.</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">O cadastro já foi concluído. Volte para entrar.</x:String>

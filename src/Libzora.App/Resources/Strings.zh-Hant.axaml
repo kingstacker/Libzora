@@ -2853,7 +2853,7 @@
     <x:String x:Key="Ui.Account.ResetPassword">重置密碼</x:String>
     <x:String x:Key="Ui.Account.BackToLogin">返回登入</x:String>
     <x:String x:Key="Ui.Account.EmailCode">電子郵件驗證碼</x:String>
-    <x:String x:Key="Ui.Account.EmailCodeHint">8 位數字，15 分鐘內有效</x:String>
+    <x:String x:Key="Ui.Account.EmailCodeHint">有效期限請以郵件為準。</x:String>
     <x:String x:Key="Ui.Account.SendEmailCode">傳送驗證碼</x:String>
     <x:String x:Key="Ui.Account.ConfirmEmailCode">確認驗證</x:String>
     <x:String x:Key="Ui.Auto.AC4C75A4D90F5C6A">註冊時必須填寫電子郵件。</x:String>
@@ -2890,15 +2890,15 @@
     <x:String x:Key="Ui.Auto.B0293746786D5756">註冊電子郵件尚未驗證。驗證後可找回密碼。</x:String>
     <x:String x:Key="Ui.Auto.9D3E6139F5640B23">此帳號未設定註冊電子郵件，無法驗證或找回密碼。</x:String>
     <x:String x:Key="Ui.Auto.648526C32320FA60">正在傳送驗證碼…</x:String>
-    <x:String x:Key="Ui.Auto.7D57EE96597023C2">若該帳號已綁定電子郵件，驗證碼已發送（15 分鐘內有效）。請查收郵件並設定新密碼。</x:String>
+    <x:String x:Key="Ui.Auto.06E98F6CBD0F7053">若此帳戶可以透過電子郵件重設密碼，我們會傳送驗證碼。請查收郵件並設定新密碼，有效期限請以郵件為準。</x:String>
     <x:String x:Key="Ui.Auto.BD2DACD91BECE292">正在重置密碼…</x:String>
     <x:String x:Key="Ui.Auto.869F5BAD7E0E2DEE">密碼已重置，請使用新密碼登入。</x:String>
     <x:String x:Key="Ui.Auto.E39BB78053FC5A77">已返回登入。</x:String>
     <x:String x:Key="Ui.Auto.34B8DAEDE3C81BFE">正在傳送電子郵件驗證碼…</x:String>
-    <x:String x:Key="Ui.Auto.9729F6E858E3E8B7">驗證碼已傳送至註冊電子郵件（15 分鐘內有效）。</x:String>
+    <x:String x:Key="Ui.Auto.93B2475D66BAADA9">驗證碼已傳送至註冊電子郵件地址，有效期限請以郵件為準。</x:String>
     <x:String x:Key="Ui.Auto.FE19558434412A14">正在驗證電子郵件…</x:String>
     <x:String x:Key="Ui.Auto.C9EA2EAC744335FA">電子郵件驗證成功。</x:String>
-    <x:String x:Key="Ui.Auto.64D00CB934914D3F">請輸入郵件中的 8 位驗證碼。</x:String>
+    <x:String x:Key="Ui.Auto.FAABBC94055E43B6">請輸入郵件中的驗證碼。</x:String>
     <x:String x:Key="Ui.Auto.2B1896E63D9DBA73">驗證碼無效或已過期，請重新獲取。</x:String>
     <x:String x:Key="Ui.Auto.7DCB3BFA72C8329D">電子郵件驗證碼無效或已過期，請重新獲取。</x:String>
     <x:String x:Key="Ui.Auto.68728A4CA077B6D1">郵件服務暫不可用，請稍後再試。</x:String>
@@ -3738,8 +3738,7 @@
     <x:String x:Key="Ui.Account.RegistrationBegin">傳送註冊驗證碼</x:String>
     <x:String x:Key="Ui.Auto.8FB2ED20B8C56828">驗證碼已傳送，驗證電子郵件後才會建立帳號並登入。</x:String>
     <x:String x:Key="Ui.Account.RegistrationCodeNotice">驗證碼已傳送，驗證電子郵件後才會建立帳號並登入。</x:String>
-    <x:String x:Key="Ui.Auto.BB68259FB00792E1">電子郵件驗證碼（8 位）</x:String>
-    <x:String x:Key="Ui.Account.RegistrationCode">電子郵件驗證碼（8 位）</x:String>
+    <x:String x:Key="Ui.Account.RegistrationCode">電子郵件驗證碼</x:String>
     <x:String x:Key="Ui.Auto.0795D21B28AFB778">驗證並完成註冊</x:String>
     <x:String x:Key="Ui.Account.RegistrationConfirm">驗證並完成註冊</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">重新傳送驗證碼</x:String>
@@ -3749,7 +3748,7 @@
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">驗證碼剩餘 {0:00}:{1:00}</x:String>
     <x:String x:Key="Ui.Auto.781ECA96788967B5">驗證碼已重新傳送，舊驗證碼已失效。</x:String>
     <x:String x:Key="Ui.Auto.5C7C8F8DDF59AA8E">可修改註冊資訊後重新傳送驗證碼。</x:String>
-    <x:String x:Key="Ui.Auto.D349555BAC939CF0">註冊驗證碼不正確，請檢查電子郵件中的 8 位驗證碼。</x:String>
+    <x:String x:Key="Ui.Auto.7C09366B18945569">註冊驗證碼不正確，請檢查郵件中的驗證碼。</x:String>
     <x:String x:Key="Ui.Auto.3467A37AAAFA1171">驗證碼傳送過於頻繁，請等待冷卻結束後重試。</x:String>
     <x:String x:Key="Ui.Auto.2C7D44DDFE9D1952">此網路待驗證的註冊過多，請稍後再試。</x:String>
     <x:String x:Key="Ui.Auto.A32A441F4510B8A1">註冊已完成，請返回登入。</x:String>

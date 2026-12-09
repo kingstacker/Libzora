@@ -11,7 +11,6 @@
   "已在本机退出；服务器暂时不可用，远端会话将在到期后失效。": "Signed out on this device. The server is temporarily unavailable; the remote session will expire automatically.",
   "若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。": "If this account has a linked email address, a verification code has been sent. It is valid for 15 minutes.",
   "密码已重置，请使用新密码登录。": "Password reset. Sign in with your new password.",
-  "验证码已发送至注册邮箱（15 分钟内有效）。": "A verification code has been sent to your registered email address. It is valid for 15 minutes.",
   "设备已退出登录。": "Device signed out.",
   "密码错误": "Incorrect password",
   "账号服务不接收反馈、截图或日志，请使用 GitHub Issues。": "The account service does not accept feedback, screenshots, or logs. Please use GitHub Issues.",
@@ -274,5 +273,11 @@
   "请重新通过 Apple 验证身份后再继续操作。": "Verify your identity with Apple ID again before continuing.",
   "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。": "The verified Apple ID does not match this account. Sign in with the Apple ID linked to this account.",
   "请通过 Apple 验证身份后再修改用户名。": "Verify your identity with Apple ID before changing your username.",
-  "请通过 Apple 验证身份后再注销账号。": "Verify your identity with Apple ID before closing your account."
+  "请通过 Apple 验证身份后再注销账号。": "Verify your identity with Apple ID before closing your account.",
+  "邮箱验证码": "Email verification code",
+  "请输入邮件中的验证码。": "Enter the code from your email.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Incorrect registration code. Check the code in your email.",
+  "有效期以邮件为准。": "See the email for the code expiry.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "If this account supports email password recovery, we will send a code. Check your email and set a new password. See the email for the code expiry.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "A code has been sent to your registered email address. See the email for the code expiry."
 }

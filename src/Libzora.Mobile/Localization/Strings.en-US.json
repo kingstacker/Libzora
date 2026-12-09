@@ -14,8 +14,6 @@
   "使用用户名或邮箱登录同一账号。": "Sign in with your username or email.",
   "注册信息": "Create Your Account",
   "登录信息": "Sign In",
-  "邮箱验证码（8 位）": "Email verification code (8 digits)",
-  "验证码 15 分钟内有效。": "The code is valid for 15 minutes.",
   "新密码（8–128 位）": "New password (8–128 characters)",
   "登录密码（8–128 位）": "Password (8–128 characters)",
   "邮箱验证": "Email Verification",
@@ -645,7 +643,6 @@
   "{0} 秒后可重新发送": "Resend in {0} seconds",
   "验证码已重新发送，旧验证码已失效。": "A new code has been sent. The previous code is no longer valid.",
   "可修改注册信息后重新发送验证码。": "You can edit your registration details and request a new code.",
-  "注册验证码不正确，请检查邮件中的 8 位验证码。": "Incorrect registration code. Check the 8-digit code in your email.",
   "验证码发送过于频繁，请等待冷却结束后重试。": "Codes are being requested too frequently. Wait for the cooldown and try again.",
   "此网络待验证的注册过多，请稍后再试。": "Too many pending registrations on this network. Try again later.",
   "注册已完成，请返回登录。": "Registration is already complete. Return to sign in.",
@@ -708,5 +705,11 @@
   "请重新通过 Apple 验证身份后再继续操作。": "Verify your identity with Apple ID again before continuing.",
   "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。": "The verified Apple ID does not match this account. Sign in with the Apple ID linked to this account.",
   "请通过 Apple 验证身份后再修改用户名。": "Verify your identity with Apple ID before changing your username.",
-  "请通过 Apple 验证身份后再注销账号。": "Verify your identity with Apple ID before closing your account."
+  "请通过 Apple 验证身份后再注销账号。": "Verify your identity with Apple ID before closing your account.",
+  "邮箱验证码": "Email verification code",
+  "请输入邮件中的验证码。": "Enter the code from your email.",
+  "注册验证码不正确，请检查邮件中的验证码。": "Incorrect registration code. Check the code in your email.",
+  "有效期以邮件为准。": "See the email for the code expiry.",
+  "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "If this account supports email password recovery, we will send a code. Check your email and set a new password. See the email for the code expiry.",
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "A code has been sent to your registered email address. See the email for the code expiry."
 }

@@ -409,7 +409,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-            SetAccountStatus(UiText.Get("若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。请查收邮件并设置新密码。"));
+            SetAccountStatus(UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。"));
             ResetCodeBox.Focus();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -467,7 +467,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             EmailCodeBox.Text = "";
             PresentEmailVerification();
             EmailCodeBox.Focus();
-            SetAccountStatus(UiText.Get("验证码已发送至注册邮箱（15 分钟内有效）。"));
+            SetAccountStatus(UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)

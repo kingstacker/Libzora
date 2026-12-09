@@ -65,9 +65,9 @@
           </StackPanel>
           <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="10">
             <TextBlock Classes="muted" Text="验证码已发送，验证邮箱后才会创建账号并登录。" TextWrapping="Wrap" />
-            <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="邮箱验证码（8 位）"
+            <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="邮箱验证码"
                      TextInputOptions.ContentType="Digits" TextInputOptions.IsSensitive="True"
-                     AutomationProperties.Name="邮箱验证码（8 位）" />
+                     AutomationProperties.Name="邮箱验证码" />
             <TextBlock Name="RegistrationCountdownText" Classes="muted" TextWrapping="Wrap" />
             <Button Name="RegistrationConfirmButton" Classes="primary" Content="验证并完成注册" Click="OnRegistrationConfirmClick"
                     AutomationProperties.Name="验证并完成注册" />
@@ -98,10 +98,10 @@
           <Button Name="ForgotPasswordButton" Classes="secondary" Content="忘记密码？" Click="OnForgotPasswordClick" />
           <StackPanel Name="ResetPanel" IsVisible="False" Spacing="10">
             <TextBlock Classes="label" Text="邮箱验证码" />
-            <TextBox Name="ResetCodeBox" MaxLength="8" PlaceholderText="8 位数字"
+            <TextBox Name="ResetCodeBox" MaxLength="8" PlaceholderText="邮箱验证码"
                      TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
                      TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True" />
-            <TextBlock Classes="muted" FontSize="12" Text="验证码 15 分钟内有效" TextWrapping="Wrap" />
+            <TextBlock Classes="muted" FontSize="12" Text="有效期以邮件为准。" TextWrapping="Wrap" />
             <TextBlock Classes="label" Text="新密码" />
             <TextBox Name="ResetPasswordBox" PasswordChar="•" MaxLength="128"
                      TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"

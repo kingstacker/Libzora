@@ -74,12 +74,18 @@
           </Border>
         </c:NativeSegmentGroup>
 
-        <StackPanel Spacing="10" Margin="0,0,0,16">
+        <StackPanel Name="LibzoraAccountPanel" Spacing="10" Margin="0,0,0,16">
           <TextBlock Name="AccountSummaryText" Classes="muted" TextWrapping="Wrap" />
           <TextBlock Name="SyncStorageHelpText" Classes="muted" FontSize="12" Text="试用与买断使用自备 S3 / WebDAV，不提供官方云同步。两区账号与数据独立。" TextWrapping="Wrap" />
           <Button Classes="secondary" Content="登录 / 管理账号" Click="OnAccountClick" />
         </StackPanel>
 
+        <StackPanel Name="ICloudReadinessPanel" IsVisible="False" Spacing="8" Margin="0,0,0,16">
+          <TextBlock Name="ICloudReadinessTitleText" Classes="label" TextWrapping="Wrap" />
+          <TextBlock Name="ICloudReadinessDetailText" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          <TextBlock Name="ICloudAccountHintText" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          <Button Name="ICloudRecheckButton" Classes="secondary" Content="重新检查" Click="OnICloudRecheckClick" />
+        </StackPanel>
         <TextBlock Name="ICloudHelpText" Classes="muted" FontSize="12" Margin="0,0,0,16" IsVisible="False" TextWrapping="Wrap"
                    Text="在系统设置中开启 iCloud 云盘。iPhone、iPad 和 Mac 使用同一 Apple 账户、相同区域和目录前缀即可同步，无需填写服务器或密码。" />
         <StackPanel Name="WebDavFields" IsVisible="False">

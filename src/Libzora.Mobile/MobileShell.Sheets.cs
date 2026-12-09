@@ -117,6 +117,7 @@ public partial class MobileShell
         UiLanguage?.Refresh();
         if (_backupBlocked) return;
         (CurrentPage as ReaderPage)?.Resume();
+        if (CurrentPage is SyncSettingsPage syncSettings) _ = syncSettings.RefreshICloudReadinessAsync();
         RequestAutoSync(AutoSyncGap.OnResume);
     }
 

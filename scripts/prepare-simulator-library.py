@@ -23,7 +23,7 @@ TOOL = Path(__file__).resolve().parents[1] / "tools" / "Libzora.SimulatorLibrary
 
 
 def run(*command: str) -> str:
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def booted_simulators() -> list[str]:

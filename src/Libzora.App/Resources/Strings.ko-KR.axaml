@@ -1948,6 +1948,13 @@
     <x:String x:Key="Sync.ICloudHelp">시스템 설정에서 iCloud Drive를 켜세요. iPhone, iPad, Mac에서 동일한 Apple 계정, 리전, 경로 접두사를 사용하면 서버 주소나 비밀번호 없이 동기화할 수 있습니다.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">데이터는 사용자의 iCloud 저장 공간을 사용합니다. 다른 기기에 업데이트가 반영되기까지 잠시 걸릴 수 있습니다.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
+    <x:String x:Key="Ui.Auto.376CDA5048497BA1">iCloud 확인 중…</x:String>
+    <x:String x:Key="Ui.Auto.F74CD49978DB9314">iCloud 사용 준비 완료</x:String>
+    <x:String x:Key="Ui.Auto.DE145D11FCCC0D3E">iCloud에 로그인하지 않음</x:String>
+    <x:String x:Key="Ui.Auto.D12D6500FCB8C1C8">iCloud를 사용할 수 없음</x:String>
+    <x:String x:Key="Ui.Auto.6C57D38156083BB8">iCloud 계정이 변경됨</x:String>
+    <x:String x:Key="Sync.ICloudRecheck">다시 확인</x:String>
+    <x:String x:Key="Ui.Auto.EA79B0A1077DDF9E">iCloud 동기화는 시스템의 Apple 계정을 사용합니다. Libzora에 로그인할 필요가 없습니다.</x:String>
     <x:String x:Key="Ui.Auto.FCAB904D6E36C413">iCloud Drive 또는 개인 S3 / WebDAV 저장소로 도서, 읽기 진행률, 주석을 동기화하세요.</x:String>
     <x:String x:Key="Ui.Auto.88223DC1221F1064">사용 가능한 동기화 방법을 선택하세요.</x:String>
     <x:String x:Key="Ui.Auto.46DFFF055DCFBB71">현재 플랫폼에서는 이 동기화 방식을 지원하지 않습니다.</x:String>

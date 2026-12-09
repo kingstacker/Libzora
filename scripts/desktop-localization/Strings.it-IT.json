@@ -1,4 +1,11 @@
 {
+  "正在检查 iCloud…": "Verifica di iCloud…",
+  "iCloud 已就绪": "iCloud è pronto",
+  "未登录 iCloud": "Accesso a iCloud non effettuato",
+  "iCloud 暂不可用": "iCloud non è disponibile",
+  "iCloud 账户已更改": "L’account iCloud è cambiato",
+  "重新检查": "Verifica di nuovo",
+  "iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。": "La sincronizzazione iCloud usa l’account Apple del sistema. Non è necessario accedere a Libzora.",
   "删除自定义音色": "Elimina voce personalizzata",
   "将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。": "«{0}» verrà rimosso dall’elenco. La voce resta nel tuo account Fish Audio.",
   "音色已删除。": "Voce eliminata.",

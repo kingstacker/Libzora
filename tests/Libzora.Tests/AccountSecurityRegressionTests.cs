@@ -1,0 +1,310 @@
+using System.Net;
+using System.Net.Http.Json;
+using Libzora.Core;
+using Libzora.Infrastructure;
+
+namespace Libzora.Tests;
+
+public sealed class AccountSecurityRegressionTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "libzora-account-security-" + Guid.NewGuid().ToString("N"));
+    private static readonly AppleSignInCredential Credential = new() { IdentityToken = "fictional.apple.token", Nonce = "fictional-nonce" };
+
+    [Theory]
+    [InlineData("profile", "apple_token_invalid", true)]
+    [InlineData("close", "apple_token_invalid", true)]
+    [InlineData("bind", "apple_token_invalid", true)]
+    [InlineData("profile", "apple_reauth_required", true)]
+    [InlineData("close", "apple_account_mismatch", true)]
+    [InlineData("profile", null, false)]
+    [InlineData("close", null, false)]
+    [InlineData("bind", null, false)]
+    [InlineData("profile", "invalid_session", false)]
+    public async Task UnauthorizedAppleReauthPreservesSessionButInvalidBearerStillSignsOut(
+        string action, string? errorCode, bool remainsSignedIn)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/apple/login")) return Session(user);
+            var error = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if (errorCode is not null) error.Headers.Add("X-Libzora-Error", errorCode);
+            return error;
+        });
+        using var http = new HttpClient(handler);
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, new Protector(), http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        var sessionFile = Path.Combine(paths.Data, "account-session.json");
+        var before = await File.ReadAllBytesAsync(sessionFile);
+        var invalidations = 0;
+        service.DeviceInvalidated += (_, _) => invalidations++;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => action switch
+        {
+            "profile" => service.UpdateProfileAsync("updated_reader", "", appleCredential: Credential),
+            "close" => service.CloseAccountAsync("", "停用账号", appleCredential: Credential),
+            _ => service.BindAppleAsync(Credential)
+        });
+        Assert.Equal(remainsSignedIn, (await service.GetStatusAsync()).IsLoggedIn);
+        using var restored = new AccountService(paths, new Protector(), http);
+        Assert.Equal(remainsSignedIn, (await restored.GetStatusAsync()).IsLoggedIn);
+        Assert.Equal(remainsSignedIn ? 0 : 1, invalidations);
+        if (remainsSignedIn)
+        {
+            Assert.DoesNotContain("会话已失效", error.Message);
+            Assert.Equal(before, await File.ReadAllBytesAsync(sessionFile));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(true, true, true, true, true)]
+    [InlineData(false, false, true, true, true)]
+    [InlineData(false, true, false, true, true)]
+    [InlineData(false, true, true, false, true)]
+    public async Task AppleRevocationIsLocalAndOnlyClearsTheMatchingPasswordlessAccount(
+        bool hasPassword, bool linked, bool matchingId, bool matchingRegion, bool remainsSignedIn)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: linked, HasPassword: hasPassword);
+        using var handler = new Handler(_ => Session(user));
+        using var http = new HttpClient(handler);
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, new Protector(), http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        var invalidations = 0;
+        service.DeviceInvalidated += (_, _) => invalidations++;
+        handler.Offline = true;
+        var requests = handler.Requests;
+
+        var status = await service.InvalidateAppleCredentialAsync(matchingId ? user.Id : Guid.NewGuid(),
+            matchingRegion ? AccountRegion.International : AccountRegion.China);
+        Assert.Equal(remainsSignedIn, status.IsLoggedIn);
+        Assert.Equal(requests, handler.Requests); // No session validation or logout request, even offline.
+        Assert.Equal(remainsSignedIn ? 0 : 1, invalidations);
+        using var restored = new AccountService(paths, new Protector(), http);
+        Assert.Equal(remainsSignedIn, (await restored.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task RevocationDoesNotCopyOrClearTheOtherRegionsSession()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(request => Session(user,
+            request.Headers.GetValues("X-Libzora-Region").Single() == "china" ? AccountRegion.China : AccountRegion.International));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await service.SignInWithAppleAsync("https://international.example.test", Credential);
+        await service.SelectRegionAsync(AccountRegion.China);
+        await service.SignInWithAppleAsync("https://china.example.test", Credential);
+        Assert.False((await service.InvalidateAppleCredentialAsync(user.Id, AccountRegion.China)).IsLoggedIn);
+        Assert.True((await service.SelectRegionAsync(AccountRegion.International)).IsLoggedIn);
+        Assert.True((await service.InvalidateAppleCredentialAsync(user.Id, AccountRegion.China)).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task ProfileCommitSurvivesCancellationAfterSuccessfulResponse()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/apple/login")
+            ? Session(user) : new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(user with { Username = "updated_reader" }, AccountJsonContext.Default.AccountUser) });
+        using var http = new HttpClient(handler);
+        using var cancellation = new CancellationTokenSource();
+        var protector = new Protector();
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, protector, http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        protector.OnProtect = cancellation.Cancel;
+        var updated = await service.UpdateProfileAsync("updated_reader", "", cancellation.Token, Credential);
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.Equal("updated_reader", updated.User!.Username);
+        using var restored = new AccountService(paths, new Protector(), http);
+        Assert.Equal("updated_reader", (await restored.GetStatusAsync()).User!.Username);
+    }
+
+    [Fact]
+    public async Task SuccessfulClosureNotifiesNativeObserversWithoutNeedingAnotherStatusRequest()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/apple/login")
+            ? Session(user) : new HttpResponseMessage(HttpStatusCode.Accepted));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        var invalidations = 0;
+        AccountStatus? published = null;
+        service.DeviceInvalidated += (_, _) => invalidations++;
+        service.StatusChanged += (_, status) => published = status;
+        await service.CloseAccountAsync("", "停用账号", appleCredential: Credential);
+        Assert.Equal(0, invalidations); // A user-requested closure must not trigger a device-error popup.
+        Assert.NotNull(published);
+        Assert.False(published.IsLoggedIn);
+        Assert.Equal(AccountRegion.International, published.Region);
+        Assert.Equal("https://accounts.example.test", published.ServerUrl);
+        Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Theory]
+    [InlineData("password", "account")]
+    [InlineData("profile", "account")]
+    [InlineData("close", "account")]
+    [InlineData("bind", "account")]
+    [InlineData("unbind", "account")]
+    [InlineData("password", "region")]
+    [InlineData("profile", "region")]
+    [InlineData("close", "region")]
+    [InlineData("password", "server")]
+    [InlineData("profile", "server")]
+    [InlineData("close", "server")]
+    public async Task SecurityChangesRejectStaleTargetBeforeSendingAnAuthenticatedRequest(string action, string mismatch)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(_ => Session(user));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        var expected = new AccountChangeScope(mismatch == "account" ? Guid.NewGuid() : user.Id,
+            mismatch == "region" ? AccountRegion.China : AccountRegion.International,
+            mismatch == "server" ? "https://other.example.test" : "https://accounts.example.test");
+        var requests = handler.Requests;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action switch
+        {
+            "password" => service.ChangePasswordAsync("", "fictional-new-password", expectedScope: expected),
+            "profile" => service.UpdateProfileAsync("updated_reader", "", appleCredential: Credential, expectedScope: expected),
+            "close" => service.CloseAccountAsync("", "停用账号", appleCredential: Credential, expectedScope: expected),
+            "bind" => service.BindAppleAsync(Credential, expectedScope: expected),
+            _ => service.UnbindAppleAsync(expectedScope: expected)
+        });
+        Assert.Equal(requests, handler.Requests);
+        Assert.Equal(user, (await service.GetStatusAsync()).User);
+        Assert.True((await service.InvalidateAppleCredentialAsync(user.Id, AccountRegion.International,
+            expectedScope: expected)).IsLoggedIn);
+        Assert.Equal(requests, handler.Requests);
+    }
+
+    [Fact]
+    public async Task ChineseAccountClosurePublishesSignedOutChinaEndpointWithoutInvalidationPopup()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/apple/login")
+            ? Session(user, AccountRegion.China) : new HttpResponseMessage(HttpStatusCode.Accepted));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await service.SelectRegionAsync(AccountRegion.China);
+        await service.SignInWithAppleAsync("https://china.example.test", Credential);
+        AccountStatus? published = null;
+        service.StatusChanged += (_, status) => published = status;
+        await service.CloseAccountAsync("", "停用账号", appleCredential: Credential);
+        Assert.NotNull(published);
+        Assert.False(published.IsLoggedIn);
+        Assert.Equal(AccountRegion.China, published.Region);
+        // Keep the explicitly chosen endpoint after the session is removed.
+        Assert.Equal("https://china.example.test", published.ServerUrl);
+    }
+
+    [Fact]
+    public async Task DelayedRevocationCannotSignOutANewSessionForTheSameAccount()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        var logins = 0;
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new AccountSessionResponse
+            {
+                Region = AccountRegion.International, User = user, Token = new string(++logins == 1 ? 'A' : 'B', 43),
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
+            }, AccountJsonContext.Default.AccountSessionResponse)
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var old = await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        var expected = new AccountChangeScope(user.Id, old.Region, old.ServerUrl, old.SessionGeneration);
+        var current = await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        Assert.True(current.SessionGeneration > old.SessionGeneration);
+        Assert.True((await service.InvalidateAppleCredentialAsync(user.Id, old.Region, expectedScope: expected)).IsLoggedIn);
+        Assert.Equal(current.SessionGeneration, (await service.GetStatusAsync()).SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ChangePasswordAsync("", "fictional-new-password", expectedScope: expected));
+        Assert.Equal(2, logins);
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("profile")]
+    [InlineData("close")]
+    [InlineData("bind")]
+    [InlineData("unbind")]
+    public async Task SubmittedSecurityMutationPersistsDespiteViewCancellation(string action)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "apple_reader", AppleLinked: true, HasPassword: false);
+        using var cancellation = new CancellationTokenSource();
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/apple/login")) return Session(user);
+            cancellation.Cancel(); // Simulate removing the calling view after server submission.
+            return action switch
+            {
+                "close" => new HttpResponseMessage(HttpStatusCode.Accepted),
+                "password" => Session(user with { HasPassword = true }),
+                "profile" => new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = JsonContent.Create(user with { Username = "updated_reader" }, AccountJsonContext.Default.AccountUser) },
+                _ => new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = JsonContent.Create(user with { AppleLinked = action == "bind" }, AccountJsonContext.Default.AccountUser) }
+            };
+        });
+        using var http = new HttpClient(handler);
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, new Protector(), http);
+        await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
+        Task operation = action switch
+        {
+            "password" => service.ChangePasswordAsync("", "fictional-new-password", cancellation.Token),
+            "profile" => service.UpdateProfileAsync("updated_reader", "", cancellation.Token, Credential),
+            "close" => service.CloseAccountAsync("", "停用账号", cancellation.Token, Credential),
+            "bind" => service.BindAppleAsync(Credential, cancellation.Token),
+            _ => service.UnbindAppleAsync(cancellation.Token)
+        };
+        await operation;
+        Assert.True(cancellation.IsCancellationRequested);
+        using var restored = new AccountService(paths, new Protector(), http);
+        var status = await restored.GetStatusAsync();
+        Assert.Equal(action != "close", status.IsLoggedIn);
+        if (action == "password") Assert.True(status.User!.HasPassword);
+        if (action == "profile") Assert.Equal("updated_reader", status.User!.Username);
+        if (action == "unbind") Assert.False(status.User!.AppleLinked);
+    }
+
+    private static HttpResponseMessage Session(AccountUser user, AccountRegion region = AccountRegion.International) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new AccountSessionResponse
+            {
+                Region = region, User = user, Token = new string('S', 43), ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
+            }, AccountJsonContext.Default.AccountSessionResponse)
+        };
+
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+        public bool Offline { get; set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            if (Offline) throw new HttpRequestException("Offline fixture");
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    private sealed class Protector : ISecretProtector
+    {
+        public Action? OnProtect { get; set; }
+        public byte[] Protect(byte[] data) { OnProtect?.Invoke(); return data; }
+        public byte[] Unprotect(byte[] data) => data;
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+}

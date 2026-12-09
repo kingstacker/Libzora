@@ -3346,7 +3346,11 @@
                                             </Border>
                                             <Border x:Name="ICloudConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0" IsVisible="False">
                                                 <StackPanel Spacing="9">
-                                                    <TextBlock Text="iCloud" FontSize="15" FontWeight="SemiBold" />
+                                                    <TextBlock x:Name="ICloudReadinessTitleText" Text="iCloud" FontSize="15" FontWeight="SemiBold" />
+                                                    <TextBlock x:Name="ICloudReadinessDetailText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.EA79B0A1077DDF9E}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                    <Button x:Name="ICloudRecheckButton" Content="{DynamicResource Sync.ICloudRecheck}" Classes="quiet"
+                                                            HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource Sync.ICloudRecheck}" Click="ICloudRecheckButton_Click" />
                                                     <TextBlock Text="{DynamicResource Sync.ICloudHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                     <TextBlock Text="{DynamicResource Sync.ICloudStorageHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                 </StackPanel>

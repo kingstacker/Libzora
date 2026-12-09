@@ -15,6 +15,10 @@ internal sealed partial class IOSNativeFrontend
     private static readonly SemaphoreSlim DictionaryGate = new(1, 1);
     private static readonly WikipediaLookupService WikipediaLookup = new();
 
+    private static AccountChangeScope ExpectedAccountScope(JsonElement args) => new(
+        Guid.Parse(Text(args, "expectedAccountId")), (AccountRegion)args.GetProperty("expectedRegion").GetInt32(),
+        Text(args, "expectedServerUrl"), args.GetProperty("expectedSessionGeneration").GetInt64());
+
     private async Task<object> DispatchSettingsAsync(string command, JsonElement args, CancellationToken token)
     {
         if (command == "settings.speech.preview.stop")
@@ -31,6 +35,8 @@ internal sealed partial class IOSNativeFrontend
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;
+        if (TryICloudReadinessPreview(command, args, out var iCloudPreview)) return iCloudPreview;
+        if (await TryAccountSecurityPreviewAsync(command, args) is { } securityPreview) return securityPreview;
 #endif
         var modules = _shell.Modules;
         if (command is "dictionary.wikipedia" or "dictionary.ai")
@@ -62,9 +68,11 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.register.resend":
                 return await modules.Accounts.Service.ResendRegistrationAsync(Guid.Parse(Text(args, "registrationId")), token);
             case "settings.account.apple.login":
+            {
                 if (args.TryGetProperty("region", out var appleRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)appleRegion.GetInt32(), token);
-                return await modules.Accounts.Service.SignInWithAppleAsync(
+                token.ThrowIfCancellationRequested();
+                var updated = await modules.Accounts.Service.SignInWithAppleAsync(
                     Text(args, "serverUrl"),
                     new AppleSignInCredential
                     {
@@ -74,18 +82,32 @@ internal sealed partial class IOSNativeFrontend
                         Email = OptionalText(args, "email"),
                         DisplayName = OptionalText(args, "displayName")
                     },
-                    token);
+                    CancellationToken.None);
+                Publish(Data(("type", "appleCredential"), ("account", updated),
+                    ("appleUserIdentifier", Text(args, "appleUserIdentifier"))));
+                return updated;
+            }
             case "settings.account.apple.bind":
-                return await modules.Accounts.Service.BindAppleAsync(
+            {
+                token.ThrowIfCancellationRequested();
+                var updated = await modules.Accounts.Service.BindAppleAsync(
                     new AppleSignInCredential
                     {
                         IdentityToken = Text(args, "identityToken"),
                         AuthorizationCode = OptionalText(args, "authorizationCode"),
                         Nonce = OptionalText(args, "nonce")
                     },
-                    token);
+                    CancellationToken.None, ExpectedAccountScope(args));
+                Publish(Data(("type", "appleCredential"), ("account", updated),
+                    ("appleUserIdentifier", Text(args, "appleUserIdentifier"))));
+                return updated;
+            }
             case "settings.account.apple.unbind":
-                return await modules.Accounts.Service.UnbindAppleAsync(token);
+                return await modules.Accounts.Service.UnbindAppleAsync(token, ExpectedAccountScope(args));
+            case "settings.account.apple.revoked":
+                return await modules.Accounts.Service.InvalidateAppleCredentialAsync(
+                    Guid.Parse(Text(args, "accountId")), (AccountRegion)args.GetProperty("region").GetInt32(), token,
+                    ExpectedAccountScope(args));
             case "settings.account.logout":
                 var revoked = await modules.Accounts.Service.SignOutAsync(token);
                 return Data(("message", revoked ? UiText.Get("已退出登录。") : UiText.Get("已在本机退出；服务器暂时不可用，远端会话将在到期后失效。")));
@@ -101,17 +123,26 @@ internal sealed partial class IOSNativeFrontend
                         Nonce = OptionalText(args, "nonce")
                     };
                 }
-                return await modules.Accounts.Service.UpdateProfileAsync(
+                token.ThrowIfCancellationRequested();
+                // Once submitted, security mutations must finish and publish their result even
+                // if SwiftUI removes the sheet and cancels its reply continuation.
+                var updated = await modules.Accounts.Service.UpdateProfileAsync(
                     Text(args, "username"),
                     Text(args, "currentPassword", ""),
-                    token,
-                    credential);
+                    CancellationToken.None,
+                    credential, ExpectedAccountScope(args));
+                return updated;
             }
             case "settings.account.password":
-                return await modules.Accounts.Service.ChangePasswordAsync(
+            {
+                token.ThrowIfCancellationRequested();
+                var updated = await modules.Accounts.Service.ChangePasswordAsync(
                     Text(args, "currentPassword", ""),
                     Text(args, "newPassword"),
-                    token);
+                    CancellationToken.None, ExpectedAccountScope(args));
+                Publish(Data(("type", "accountDevicesChanged")));
+                return updated;
+            }
             case "settings.account.close":
             {
                 var confirmation = Text(args, "confirmation").Trim();
@@ -128,11 +159,12 @@ internal sealed partial class IOSNativeFrontend
                         Nonce = OptionalText(args, "nonce")
                     };
                 }
+                token.ThrowIfCancellationRequested();
                 await modules.Accounts.Service.CloseAccountAsync(
                     Text(args, "currentPassword", ""),
                     confirmation,
-                    token,
-                    credential);
+                    CancellationToken.None,
+                    credential, ExpectedAccountScope(args));
                 return Data(("message", UiText.Get("账号已注销并退出登录。")));
             }
             case "settings.account.reset.request":
@@ -197,11 +229,16 @@ internal sealed partial class IOSNativeFrontend
                 }
                 finally { await ResumeReaderCacheMaintenanceAsync(); }
             case "settings.sync.get":
-                var stored = await modules.Sync.Service.LoadSettingsAsync(token);
+                var stored = await Task.Run(() => modules.Sync.Service.LoadSettingsAsync(token), token);
                 _syncDraft = stored.Settings;
-                return Data(("settings", stored.Settings), ("summary", await SyncSummaryAsync(stored, token)),
+                return Data(("settings", stored.Settings), ("summary", await Task.Run(() => SyncSummaryAsync(stored, token), token)),
                     ("providers", modules.Sync.Service.AvailableProviders.Select(provider =>
                         Data(("provider", (int)provider.Provider), ("displayName", provider.DisplayName))).ToArray()));
+            case "settings.sync.readiness":
+                // Recheck only the existing draft: LoadSettingsAsync can bind a system account
+                // synchronously and must not run before the bounded background readiness probe.
+                return await modules.Sync.Service.CheckProviderReadinessAsync(
+                    ReadSyncSettings(args, _syncDraft ?? new S3SyncSettings()), token);
             case "settings.sync.save":
             case "settings.sync.test":
             case "settings.sync.run":

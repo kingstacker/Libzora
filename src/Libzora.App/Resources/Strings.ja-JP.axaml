@@ -1948,6 +1948,13 @@
     <x:String x:Key="Sync.ICloudHelp">システム設定で iCloud Drive を有効にしてください。iPhone・iPad・Mac で同じ Apple Account・リージョン・プレフィックスを使用すると、サーバーやパスワードなしで同期できます。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">データはあなたの iCloud ストレージを使用します。他の端末への反映には少し時間がかかる場合があります。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
+    <x:String x:Key="Ui.Auto.376CDA5048497BA1">iCloud を確認中…</x:String>
+    <x:String x:Key="Ui.Auto.F74CD49978DB9314">iCloud は利用可能です</x:String>
+    <x:String x:Key="Ui.Auto.DE145D11FCCC0D3E">iCloud にサインインしていません</x:String>
+    <x:String x:Key="Ui.Auto.D12D6500FCB8C1C8">iCloud を利用できません</x:String>
+    <x:String x:Key="Ui.Auto.6C57D38156083BB8">iCloud アカウントが変更されました</x:String>
+    <x:String x:Key="Sync.ICloudRecheck">再確認</x:String>
+    <x:String x:Key="Ui.Auto.EA79B0A1077DDF9E">iCloud 同期にはシステムの Apple アカウントを使用します。Libzora へのサインインは不要です。</x:String>
     <x:String x:Key="Ui.Auto.FCAB904D6E36C413">iCloud Drive または独自の S3 / WebDAV で書籍・進捗・注釈を同期できます。</x:String>
     <x:String x:Key="Ui.Auto.88223DC1221F1064">利用可能な同期方法を選択してください。</x:String>
     <x:String x:Key="Ui.Auto.46DFFF055DCFBB71">このプラットフォームではこの同期方法はサポートされていません。</x:String>

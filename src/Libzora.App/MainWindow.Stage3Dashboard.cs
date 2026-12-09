@@ -82,6 +82,7 @@ public partial class MainWindow
     {
         if (!IsLoaded || !LibraryRoot.IsVisible || ReaderRoot.IsVisible || _lifetimeCancellation.IsCancellationRequested)
             return;
+        if (SettingsPage.IsVisible) _ = RefreshICloudReadinessAsync();
         if (ReadingDashboardPage.IsVisible)
         {
             ScheduleReadingDashboardRefresh();

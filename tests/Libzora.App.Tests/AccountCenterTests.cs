@@ -524,11 +524,13 @@ public sealed partial class SettingsTests
         {
             MountAccountCenter(scope, dialog);
             await Until(() => Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Get<TextBox>("ProfileUsernameBox").Text = handler.UnavailableUsername;
             Get<TextBox>("ProfilePasswordBox").Text = MembershipHttpHandler.Password;
             Get<Button>("ProfileSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Border>("AccountSettingsCard").IsEnabled && Get<TextBlock>("StatusText").Text!.Contains("已注册"));
             Assert.Equal("fictional_member", (await accounts.GetStatusAsync()).User!.Username);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Get<TextBox>("ProfileUsernameBox").Text = "renamed_reader";
             Assert.True(Get<TextBox>("ProfileEmailBox").IsReadOnly);
             Get<TextBox>("ProfilePasswordBox").Text = MembershipHttpHandler.Password;
@@ -543,6 +545,7 @@ public sealed partial class SettingsTests
             Get<Button>("PasswordSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Border>("AccountSettingsCard").IsEnabled && Get<StackPanel>("DeviceListPanel").Children.Count == 1);
             Assert.Equal("", Get<TextBox>("CurrentPasswordBox").Text);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Assert.Single(Get<Grid>("CloseAccountRow").Children);
             Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(Get<Button>("CloseAccountButton"))?.ToString());
             Get<Button>("CloseAccountButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

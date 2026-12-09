@@ -101,7 +101,7 @@ struct NativeMembershipSections: View {
                                       claimTrial: { claimTrial() }) { perform { await refresh() } }
             }
         }
-        .task(id: store.account?.user?.id) {
+        .task(id: "\(store.account?.region ?? 1):\(store.account?.user?.id ?? ""):\(store.accountDevicesRevision)") {
             details = nil
             status = ""
             loadState = .loading

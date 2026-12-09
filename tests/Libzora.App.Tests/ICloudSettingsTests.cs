@@ -50,6 +50,7 @@ public sealed partial class SettingsTests
         Assert.Equal(initial.SecretKey, saved.SecretKey);
         Assert.Equal(initial.WebDavPassword, saved.WebDavPassword);
         Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        await Until(() => scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.True(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.Equal(SyncProvider.ICloud, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").Provider);
         providers.SelectedIndex = 1;

@@ -13,6 +13,9 @@ struct NativeSyncSettings: View {
     @State private var loading = true
     @State private var advanced = false
     @State private var actionTask: Task<Void, Never>?
+    @State private var iCloudReadiness = NativeSyncReadiness()
+    @State private var readinessTask: Task<Void, Never>?
+    @State private var readinessRevision = 0
     @State private var confirmEncryptionKey = ""
     @State private var savedEncryptionKey = ""
     @State private var showEncryptionKeyConfirmation = false
@@ -65,7 +68,9 @@ struct NativeSyncSettings: View {
                         }
                     }
                 )).tint(NativeTheme.systemSwitchTint)
+                    .disabled(form.provider == 3 && !form.enabled && !iCloudReadiness.canSaveEnabled)
                 Toggle(L("自动同步"), isOn: $form.automaticSyncEnabled).tint(NativeTheme.systemSwitchTint)
+                    .disabled(form.provider == 3 && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled)
             } footer: {
                 footerCaption(L("可使用 iCloud 云盘或自备 S3 / WebDAV 同步书籍、阅读进度和批注。"))
             }
@@ -85,10 +90,10 @@ struct NativeSyncSettings: View {
             Section {
                 Button { run("test") } label: {
                     HStack {
-                        Text(L("测试连接")).foregroundStyle(busy || loading ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                        Text(L("测试连接")).foregroundStyle(busy || loading || iCloudBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
                         Spacer()
                     }.frame(minHeight: 26).contentShape(Rectangle())
-                }
+                }.disabled(iCloudBlocked).accessibilityIdentifier("sync.test")
                 Button { run("save") } label: {
                     HStack {
                         Spacer()
@@ -96,7 +101,8 @@ struct NativeSyncSettings: View {
                             .foregroundStyle(busy || loading ? NativeTheme.muted : Color(uiColor: .systemBlue))
                         Spacer()
                     }.frame(minHeight: 26).contentShape(Rectangle())
-                }.accessibilityIdentifier("sync.save")
+                }.disabled(form.provider == 3 && form.enabled && !iCloudReadiness.canSaveEnabled)
+                    .accessibilityIdentifier("sync.save")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if busy { ProgressView().controlSize(.small) }
@@ -115,7 +121,11 @@ struct NativeSyncSettings: View {
             .modifier(NativeKeyboardDone())
             .task { await load() }
             .onChange(of: store.syncStatus) { status = $0 }
-            .onDisappear { actionTask?.cancel() }
+            .onChange(of: form.provider) { _ in refreshICloudReadiness() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                refreshICloudReadiness()
+            }
+            .onDisappear { actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1 }
             .alert(Text(form.encryptionKey.isEmpty ? L("清除同步密钥") : L("确认同步密钥")),
                    isPresented: $showEncryptionKeyConfirmation) {
                 Button(L("取消"), role: .cancel) { }
@@ -143,10 +153,19 @@ struct NativeSyncSettings: View {
                 field("Access Key", text: $form.accessKey)
                 secret("Secret Key", text: $form.secretKey)
             } else if form.provider == 3 {
-                Label(L("iCloud 云盘"), systemImage: "icloud")
-                    .font(NativeTheme.font()).accessibilityIdentifier("sync.icloud.info")
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(iCloudReadiness.title, systemImage: iCloudReadiness.canSync ? "checkmark.icloud" : "icloud")
+                        .font(NativeTheme.font()).accessibilityIdentifier("sync.icloud.info")
+                    if let message = iCloudReadiness.message { footerCaption(message) }
+                    if !iCloudReadiness.canSync {
+                        footerCaption(L("iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"))
+                    }
+                    Button(L("重新检查")) { refreshICloudReadiness(recheck: true) }
+                        .font(NativeTheme.font(13)).accessibilityIdentifier("sync.icloud.recheck")
+                }
             }
-            field(L("目录前缀"), text: $form.prefix)
+            NativeInlineTextField(title: L("目录前缀"), text: $form.prefix, identifier: "sync.prefix")
+                .textInputAutocapitalization(.never).disableAutocorrection(true)
         } header: {
             Text(L("连接信息"))
         } footer: {
@@ -186,10 +205,10 @@ struct NativeSyncSettings: View {
                 HStack {
                     Spacer()
                     Text(L("立即同步")).font(NativeTheme.font().weight(.semibold))
-                        .foregroundStyle(Color(uiColor: .systemBlue))
+                        .foregroundStyle(iCloudBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
                     Spacer()
                 }.frame(minHeight: 26).contentShape(Rectangle())
-            }.accessibilityIdentifier("sync.run")
+            }.disabled(iCloudBlocked).accessibilityIdentifier("sync.run")
         } footer: {
             if !summary.isEmpty { footerCaption(summary) }
         }
@@ -220,6 +239,29 @@ struct NativeSyncSettings: View {
     private func secret(_ title: String, text: Binding<String>) -> some View {
         NativeInlineTextField(title: title, text: text, secure: true).textInputAutocapitalization(.never).disableAutocorrection(true)
     }
+    private var iCloudBlocked: Bool { form.provider == 3 && !iCloudReadiness.canSync }
+
+    private func refreshICloudReadiness(recheck: Bool = false) {
+        readinessTask?.cancel()
+        readinessRevision += 1
+        guard formLoaded, form.provider == 3 else { return }
+        let revision = readinessRevision
+        let snapshot = form
+        iCloudReadiness = NativeSyncReadiness()
+        readinessTask = Task { @MainActor in
+            do {
+                let checked: NativeSyncReadiness = try await store.request("settings.sync.readiness",
+                    ["settings": try requestObject(snapshot), "recheck": recheck])
+                guard !Task.isCancelled, readinessRevision == revision, form.provider == 3 else { return }
+                iCloudReadiness = checked
+            } catch {
+                guard !Task.isCancelled, readinessRevision == revision, form.provider == 3 else { return }
+                iCloudReadiness = NativeSyncReadiness(state: 3, title: L("iCloud 暂不可用"),
+                    message: L("当前应用无法访问 iCloud 云盘，请检查 iCloud 设置和应用权限。"))
+            }
+        }
+    }
+
     private func loadSnapshot() async throws -> SyncForm {
         let value: SyncFormSnapshot = try await store.request("settings.sync.get")
         summary = value.summary
@@ -232,11 +274,16 @@ struct NativeSyncSettings: View {
             let saved = try await loadSnapshot()
             // This reruns on return from the account page; keep unsaved edits.
             if !formLoaded { form = saved; savedEncryptionKey = saved.encryptionKey; formLoaded = true }
+            refreshICloudReadiness()
             let account: AccountStatus = try await store.request("settings.account.get"); store.account = account
         }
         catch { if !Task.isCancelled { status = error.localizedDescription } }
     }
     private func run(_ operation: String) {
+        if (operation == "run" || operation == "test") && iCloudBlocked {
+            status = iCloudReadiness.message ?? iCloudReadiness.title
+            return
+        }
         let keyEmpty = form.encryptionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Clearing the key cannot succeed while sync is enabled, testing, or running;
         // let validation report the missing-key requirement directly.
@@ -256,6 +303,14 @@ struct NativeSyncSettings: View {
         }
     }
     private func perform(_ operation: String, encryptionKeyConfirmed: Bool = false) {
+        if (operation == "run" || operation == "test") && iCloudBlocked {
+            status = iCloudReadiness.message ?? iCloudReadiness.title
+            return
+        }
+        if operation == "save" && form.provider == 3 && form.enabled && !iCloudReadiness.canSaveEnabled {
+            status = iCloudReadiness.message ?? iCloudReadiness.title
+            return
+        }
         busy = true; status = operation == "run" ? L("正在同步…") : operation == "test" ? L("正在测试连接…") : ""
         actionTask = Task {
             defer { busy = false }
@@ -285,6 +340,7 @@ struct NativeSyncSettings: View {
                         confirmEncryptionKey = ""
                         status = L("已保存")
                         if let saved = try? await loadSnapshot() { form = saved }
+                        refreshICloudReadiness()
                         if store.preferences.showBookSyncStatus { try await store.refreshLibrary() }
                     }
                 }

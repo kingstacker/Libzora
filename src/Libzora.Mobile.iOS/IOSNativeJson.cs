@@ -129,6 +129,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(AccountStatus))]
 [JsonSerializable(typeof(DeviceFeatureStatus))]
 [JsonSerializable(typeof(S3SyncSettings))]
+[JsonSerializable(typeof(SyncProviderReadiness))]
 [JsonSerializable(typeof(AiConnectionSettings))]
 [JsonSerializable(typeof(List<AiConversationTurn>))]
 [JsonSerializable(typeof(NativeAiSource))]

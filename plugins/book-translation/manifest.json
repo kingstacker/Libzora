@@ -2,7 +2,7 @@
   "id": "com.libzora.book-translation",
   "name": "书籍翻译与注音",
   "version": "1.4.3",
-  "homepage": "https://libzora.stacker.beauty/",
+  "homepage": "https://libzora.org/",
   "apiVersion": 1,
   "author": "Libzora",
   "description": "整本书翻译和注音。翻译使用应用中配置的模型服务（支持本机模型），注音使用内置或 g2pW 引擎，结果直接加入书库。翻译书籍和注音书籍仅供本人学习使用，传播或公开使用产生的责任由用户承担。",

@@ -2,7 +2,7 @@
 
 [![Release](https://github.com/kingstacker/Libzora/actions/workflows/release.yml/badge.svg)](https://github.com/kingstacker/Libzora/actions/workflows/release.yml) [![最新版本](https://img.shields.io/github/v/release/kingstacker/Libzora)](https://github.com/kingstacker/Libzora/releases/latest)
 
-[官方网站](https://libzora.stacker.beauty)
+[官方网站](https://libzora.org)
 
 **简体中文** · [English](README.md)
 
@@ -33,7 +33,7 @@ Libzora 是一款基于 Avalonia 的跨平台电子书与 Kindle 管理器。它
 
 ## 下载
 
-通过[官网下载页](https://libzora.stacker.beauty/#downloads)获取 Windows、Linux 或 macOS 安装包；页面会自动选择最新稳定版。
+通过[官网下载页](https://libzora.org/#downloads)获取 Windows、Linux 或 macOS 安装包；页面会自动选择最新稳定版。
 
 备用下载：[GitHub Releases](https://github.com/kingstacker/Libzora/releases)。
 

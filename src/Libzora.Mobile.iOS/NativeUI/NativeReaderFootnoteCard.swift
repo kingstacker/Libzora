@@ -52,6 +52,9 @@ private struct NativeFootnoteNoteHeightKey: PreferenceKey {
 
 struct NativeReaderFootnoteCard: View {
     @Environment(\.locale) private var uiLocale
+    @Environment(\.nativeUiFont) private var uiFont
+    @ScaledMetric(relativeTo: .body) private var noteFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var captionFontSize: CGFloat = 13
     let footnote: ReaderFootnote
     let cardWidth: CGFloat
     let close: () -> Void
@@ -72,6 +75,7 @@ struct NativeReaderFootnoteCard: View {
 
     var body: some View {
         let _ = uiLocale
+        let _ = uiFont
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -193,20 +197,75 @@ struct NativeReaderFootnoteCard: View {
     }
 
     private func noteText(_ text: String) -> some View {
-        Text(text)
-            .font(NativeTheme.font(15))
-            .lineSpacing(5)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        NativeFootnoteJustifiedText(text: text, width: noteWidth,
+                                    font: NativeTheme.uiKitFont(noteFontSize),
+                                    color: UIColor(NativeTheme.ink), lineSpacing: 5)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: noteWidth, alignment: .leading)
     }
 
     private func captionText(_ text: String) -> some View {
-        Text(text)
-            .font(NativeTheme.font(13, relativeTo: .footnote))
-            .foregroundStyle(NativeTheme.secondary)
-            .lineSpacing(4)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        NativeFootnoteJustifiedText(text: text, width: noteWidth,
+                                    font: NativeTheme.uiKitFont(captionFontSize),
+                                    color: UIColor(NativeTheme.secondary), lineSpacing: 4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: noteWidth, alignment: .leading)
+    }
+}
+
+/// SwiftUI Text cannot justify wrapped lines. Use TextKit only for the card's
+/// plain text, retaining the existing SwiftUI sizing, scrolling and controls.
+private struct NativeFootnoteJustifiedText: UIViewRepresentable {
+    let text: String
+    let width: CGFloat
+    let font: UIFont
+    let color: UIColor
+    let lineSpacing: CGFloat
+
+    func makeUIView(context: Context) -> NativeFootnoteTextView {
+        let view = NativeFootnoteTextView()
+        view.backgroundColor = .clear
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = false
+        view.dataDetectorTypes = []
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.accessibilityIdentifier = "reader.footnote.text"
+        return view
+    }
+
+    func updateUIView(_ view: NativeFootnoteTextView, context: Context) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .justified
+        paragraph.baseWritingDirection = .natural
+        // TextKit preserves word boundaries, with character fallback for a word
+        // or URL wider than the column; no source text or offsets are rewritten.
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = lineSpacing
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+        ])
+        if view.attributedText?.isEqual(to: attributed) != true {
+            view.attributedText = attributed
+            view.accessibilityLabel = text
+        }
+        view.measuredWidth = width
+        view.invalidateIntrinsicContentSize()
+    }
+}
+
+private final class NativeFootnoteTextView: UITextView {
+    var measuredWidth: CGFloat = 1
+
+    // The card already knows its text width. Measuring with that same width
+    // also supports iOS 15, before UIViewRepresentable.sizeThatFits existed,
+    // and lets the hidden copy choose the existing short-note/scrolling cap.
+    override var intrinsicContentSize: CGSize {
+        let fitted = sizeThatFits(CGSize(width: max(1, measuredWidth),
+                                        height: .greatestFiniteMagnitude))
+        return CGSize(width: measuredWidth, height: ceil(fitted.height))
     }
 }
 

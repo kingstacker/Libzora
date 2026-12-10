@@ -36,6 +36,23 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertEqual(position.label, original)
     }
 
+    func testShortNoteKeepsTheTextInsideTheExistingCardInsets() {
+        let original = openBook("旧式锚点")
+        showFirstFootnote(x: 36)
+        let text = noteText("旧式锚点的完整注释。")
+        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+        let card = app.otherElements["reader.footnote.card"]
+        XCTAssertEqual(text.frame.minX - card.frame.minX, 14, accuracy: 1)
+        XCTAssertEqual(card.frame.maxX - text.frame.maxX, 14, accuracy: 1)
+        XCTAssertLessThan(text.frame.height, 220, "A short note must not grow to the scrolling cap")
+        XCTAssertLessThanOrEqual(text.frame.maxY, card.frame.maxY - 13)
+        XCTAssertEqual(position.label, original)
+        checkpoint("脚注回归-原生两端对齐文本保留内边距与短注高度")
+        app.buttons["reader.footnote.close"].tap()
+        XCTAssertTrue(waitUntil { !card.exists })
+        XCTAssertEqual(position.label, original)
+    }
+
     func testEarlyFootnoteSurvivesLateReaderLabelRefresh() {
         app.terminate()
         app.launchArguments = ["--libzora-disable-restore", "--libzora-test-late-footnote-labels"]
@@ -436,7 +453,7 @@ final class ReaderFootnoteTests: XCTestCase {
     }
 
     private func noteText(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.textViews.matching(NSPredicate(format: "identifier == 'reader.footnote.text' AND label CONTAINS %@", text)).firstMatch
     }
 
     private func showFirstFootnote(x: CGFloat = 76) {

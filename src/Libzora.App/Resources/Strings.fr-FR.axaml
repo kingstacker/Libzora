@@ -3877,4 +3877,9 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.2F46299D9059A897">Identifiant Apple dissocié.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">Ce compte n’a pas encore de mot de passe. Définissez d’abord un mot de passe avant de fermer le compte.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Saisissez « DELETE », puis confirmez votre identité avec l’identifiant Apple après l’envoi.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Terminez la vérification de sécurité pour continuer.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">La vérification de sécurité est invalide ou a expiré. Réessayez.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Trop de tentatives. Demandez un nouveau code plus tard.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Demande de code reçue. Consultez votre boîte de réception.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Impossible d’ouvrir la vérification de sécurité. Réessayez plus tard.</x:String>
 </ResourceDictionary>

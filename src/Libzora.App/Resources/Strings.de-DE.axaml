@@ -3877,4 +3877,9 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.2F46299D9059A897">Verknüpfung der Apple-ID aufgehoben.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">Für dieses Konto wurde noch kein Passwort festgelegt. Lege zuerst ein Passwort fest, bevor du dein Konto schließt.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Gib „DELETE“ ein und bestätige anschließend deine Identität per Apple-ID.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Schließe die Sicherheitsprüfung ab, um fortzufahren.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">Die Sicherheitsprüfung ist ungültig oder abgelaufen. Bitte versuche es erneut.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Zu viele Codeversuche. Fordere später einen neuen Code an.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Code angefordert. Bitte prüfe dein Postfach.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Die Sicherheitsprüfung konnte nicht geöffnet werden. Bitte versuche es später erneut.</x:String>
 </ResourceDictionary>

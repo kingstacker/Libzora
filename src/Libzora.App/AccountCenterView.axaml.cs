@@ -21,6 +21,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private bool _presenting;
     private bool _resetMode;
     private bool _emailCodeSent;
+    private readonly global::Libzora.AccountMailCooldown _mailCooldown = new();
     private Task? _refreshTask;
 
     internal event EventHandler<AccountStateChangedEventArgs>? AccountStateChanged;
@@ -44,6 +45,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         _registrationAvailable = registrationAvailable;
         _appleSignIn = appleSignIn;
         _accounts = accounts;
+        accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _avatarStore = new AccountAvatarStore(accounts.InstallationPaths);
         _membership = membership;
         PresentAccountSubtitles();
@@ -57,13 +59,18 @@ public partial class AccountCenterView : UserControl, IDisposable
     internal Task RefreshAsync()
     {
         if (_lifetime.IsCancellationRequested || _accounts is null) return Task.CompletedTask;
+        _accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         if (Bounds.Width > 0) ApplyResponsiveLayout(Bounds.Width);
         if (_busy) return _refreshTask is { IsCompleted: false } refreshing ? refreshing : Task.CompletedTask;
         return _refreshTask = LoadAsync();
     }
 
+    private Task<string?> ShowAccountCaptchaAsync(Uri page, CancellationToken token) => AccountCaptchaPresenter.ShowAsync(this, page, token);
+
     internal void Deactivate()
     {
+        _mailCooldown.Clear();
+        if (_accounts?.CaptchaProvider == ShowAccountCaptchaAsync) _accounts.CaptchaProvider = null;
         CloseAvatarPicker();
         CancelMembershipLoad();
         DevicesExpander.IsExpanded = false;
@@ -317,6 +324,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         SetAccountStatus("");
         try
         {
+            _mailCooldown.Clear();
             Present(await _accounts.SelectRegionAsync((AccountRegion)RegionBox.SelectedIndex, _lifetime.Token));
             Present(await _accounts.GetStatusAsync(true, _lifetime.Token));
             await AwaitAvatarOperationSafeAsync();
@@ -406,7 +414,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         SetAccountStatus(UiText.Get("正在发送验证码…"));
         try
         {
-            await _accounts.RequestPasswordResetAsync(_status?.ServerUrl ?? "", identifier, _lifetime.Token);
+            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(_status?.ServerUrl ?? "", identifier, _lifetime.Token));
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
@@ -414,6 +422,11 @@ public partial class AccountCenterView : UserControl, IDisposable
             ResetCodeBox.Focus();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AccountApiException failure)
+        {
+            _mailCooldown.Track(ForgotPasswordButton, failure.RetryAfterSeconds);
+            SetAccountStatus(UiText.Localize(failure.Message), isError: true);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             SetAccountStatus(UiText.Localize(exception.Message), isError: true);
@@ -463,7 +476,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         SetAccountStatus(UiText.Get("正在发送邮箱验证码…"));
         try
         {
-            await _accounts.RequestEmailVerificationAsync(_lifetime.Token);
+            _mailCooldown.Track(SendEmailCodeButton, await _accounts.RequestEmailVerificationAsync(_lifetime.Token));
             _emailCodeSent = true;
             EmailCodeBox.Text = "";
             PresentEmailVerification();
@@ -471,6 +484,11 @@ public partial class AccountCenterView : UserControl, IDisposable
             SetAccountStatus(UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AccountApiException failure)
+        {
+            _mailCooldown.Track(SendEmailCodeButton, failure.RetryAfterSeconds);
+            SetAccountStatus(UiText.Localize(failure.Message), isError: true);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             SetAccountStatus(UiText.Localize(exception.Message), isError: true);

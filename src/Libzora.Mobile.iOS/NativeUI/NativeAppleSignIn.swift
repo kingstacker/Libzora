@@ -4,69 +4,45 @@ import Security
 import SwiftUI
 import UIKit
 
-struct NativeAppleSignInButton: UIViewRepresentable {
+/// Custom presentation only; the action still starts Apple's native authorization.
+/// AccountAppleLogo uses unmodified Apple artwork with its original padding.
+struct NativeAppleSignInButton: View {
     let registerMode: Bool
     let colorScheme: ColorScheme
+    var cornerRadius: CGFloat = 26
     var action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.nativeUiFont) private var uiFont
 
-    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+    private var title: String { registerMode ? L("通过 Apple 注册") : L("通过 Apple 登录") }
 
-    func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .clear
-        installButton(in: container, coordinator: context.coordinator)
-        return container
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.action = action
-        installButton(in: uiView, coordinator: context.coordinator)
-        context.coordinator.button?.isEnabled = isEnabled
-        context.coordinator.button?.alpha = isEnabled ? 1.0 : 0.45
-    }
-
-    @available(iOS 16.0, *)
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 280, height: 44)
-    }
-
-    private func installButton(in container: UIView, coordinator: Coordinator) {
-        let expectedType: ASAuthorizationAppleIDButton.ButtonType = registerMode ? .signUp : .signIn
-        let expectedStyle: ASAuthorizationAppleIDButton.Style = colorScheme == .dark ? .white : .black
-        if coordinator.currentType == expectedType && coordinator.currentStyle == expectedStyle,
-           coordinator.button != nil {
-            return
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Image("AccountAppleLogo")
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    // The supplied artwork is 24 × 44, including built-in padding.
+                    .frame(width: 52 * 24 / 44, height: 52)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(NativeAccountActionTypography.font(useSystem: uiFont == 1))
+                    .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(colorScheme == .dark ? Color.black : Color.white,
+                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
-        container.subviews.forEach { $0.removeFromSuperview() }
-        let button = ASAuthorizationAppleIDButton(authorizationButtonType: expectedType, authorizationButtonStyle: expectedStyle)
-        button.cornerRadius = 10
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityIdentifier = "account.apple.signin"
-        button.accessibilityLabel = L("通过 Apple 登录")
-        button.addTarget(coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        container.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: container.topAnchor),
-            button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            button.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
-        ])
-        coordinator.button = button
-        coordinator.currentType = expectedType
-        coordinator.currentStyle = expectedStyle
-    }
-
-    final class Coordinator: NSObject {
-        var action: () -> Void
-        var currentType: ASAuthorizationAppleIDButton.ButtonType?
-        var currentStyle: ASAuthorizationAppleIDButton.Style?
-        weak var button: ASAuthorizationAppleIDButton?
-
-        init(action: @escaping () -> Void) { self.action = action }
-
-        @objc func tapped() { action() }
+        .buttonStyle(NativeAccountPressStyle())
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("account.apple.signin")
     }
 }
 

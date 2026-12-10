@@ -3877,4 +3877,9 @@
     <x:String x:Key="Ui.Auto.2F46299D9059A897">已解綁 Apple ID。</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">目前帳號尚未設定登入密碼，請先設定登入密碼後再註銷帳號。</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">請輸入「DELETE」確認文字，送出後將透過 Apple ID 驗證身分。</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">請完成人機驗證後再繼續。</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">人機驗證無效或已過期，請重試。</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">驗證碼嘗試次數過多，請稍後重新取得。</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">驗證碼傳送請求已受理，請查收郵件。</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">無法開啟人機驗證頁面，請稍後再試。</x:String>
 </ResourceDictionary>

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Local pre-commit secret scan for Libzora.
+#
+# Enable once per clone:
+#   git config core.hooksPath .githooks
+#
+# Bypass a single commit only when you are sure:
+#   SKIP_SECRET_SCAN=1 git commit ...
+set -euo pipefail
+
+if [ "${SKIP_SECRET_SCAN:-0}" = "1" ]; then
+  echo "pre-commit: secret scan skipped (SKIP_SECRET_SCAN=1)" >&2
+  exit 0
+fi
+
+ROOT="$(git rev-parse --show-toplevel)"
+CONFIG="$ROOT/.gitleaks.toml"
+
+GITLEAKS="$(command -v gitleaks 2>/dev/null || true)"
+if [ -z "$GITLEAKS" ] && [ -x "$HOME/.local/bin/gitleaks" ]; then
+  GITLEAKS="$HOME/.local/bin/gitleaks"
+fi
+if [ -z "$GITLEAKS" ]; then
+  echo "pre-commit: gitleaks not found; refusing to commit." >&2
+  echo "Install gitleaks, or bypass once with SKIP_SECRET_SCAN=1." >&2
+  exit 1
+fi
+
+args=(git --pre-commit --staged --redact --no-banner --verbose)
+if [ -f "$CONFIG" ]; then
+  args+=(--config "$CONFIG")
+fi
+
+exec "$GITLEAKS" "${args[@]}"

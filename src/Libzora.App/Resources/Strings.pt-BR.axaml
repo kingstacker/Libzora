@@ -3877,4 +3877,9 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.2F46299D9059A897">ID Apple desvinculado.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">Esta conta ainda não tem uma senha definida. Defina uma senha antes de encerrá-la.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Digite «DELETE» e verifique sua identidade com o ID Apple após enviar.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Conclua a verificação de segurança para continuar.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">A verificação de segurança é inválida ou expirou. Tente novamente.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Muitas tentativas. Solicite um novo código mais tarde.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Solicitação recebida. Verifique seu e-mail.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Não foi possível abrir a verificação de segurança. Tente novamente mais tarde.</x:String>
 </ResourceDictionary>

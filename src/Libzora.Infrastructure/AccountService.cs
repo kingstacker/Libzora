@@ -90,6 +90,8 @@ public sealed partial class AccountService : IDisposable
             await InvalidateAsync(token);
             throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
         }
+        if (SecurityApiMessage(code) is { } securityMessage)
+            throw new AccountApiException(securityMessage, code!, RetrySeconds(response));
         var message = ApiMessage(code);
         if (code is "membership_required" or "plus_required") throw new DeviceFeatureRequiredException(message!);
         throw new InvalidOperationException(message ?? "账号服务暂时不可用，请稍后重试。");
@@ -236,7 +238,7 @@ public sealed partial class AccountService : IDisposable
     }
 
     public async Task<AccountStatus> SignInAsync(string serverUrl, string username, string password,
-        bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null)
+        bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null, string? captcha = null)
     {
         // Fail closed for callers of the former immediate-registration API.
         if (register) throw new InvalidOperationException("请先完成邮箱验证码验证后再登录。");
@@ -256,7 +258,7 @@ public sealed partial class AccountService : IDisposable
             using var request = Request(HttpMethod.Post, endpoint, "login");
             request.Content = JsonContent.Create(new AccountCredentials { Username = username, Email = email, Password = password,
                 Region = _region,
-                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform },
+                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha },
                 AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
             EnsureSuccess(response, register: false);
@@ -496,7 +498,7 @@ public sealed partial class AccountService : IDisposable
     }
 
     /// <summary>Asks the server to email a reset code. Unknown accounts get the same answer.</summary>
-    public async Task RequestPasswordResetAsync(string serverUrl, string username, CancellationToken token = default)
+    public async Task<int?> RequestPasswordResetAsync(string serverUrl, string username, CancellationToken token = default, string? captcha = null)
     {
         var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
         username = username.Trim();
@@ -507,10 +509,12 @@ public sealed partial class AccountService : IDisposable
         {
             await LoadAsync(token);
             using var request = Request(HttpMethod.Post, endpoint, "password-reset/request");
-            request.Content = JsonContent.Create(new AccountPasswordResetRequest { Username = username },
+            var device = await _identity.GetAsync(token);
+            request.Content = JsonContent.Create(new AccountPasswordResetRequest { Username = username, TurnstileToken = captcha, DeviceId = device.DeviceId },
                 AccountJsonContext.Default.AccountPasswordResetRequest);
             using var response = await SendAsync(request, token);
             EnsureSuccess(response, register: false);
+            return RetrySeconds(response);
         }
         finally { _gate.Release(); }
     }
@@ -546,7 +550,8 @@ public sealed partial class AccountService : IDisposable
         finally { _gate.Release(); }
     }
 
-    public Task RequestEmailVerificationAsync(CancellationToken token = default) => MemberActionAsync("email/verify/request", token);
+    public Task<int?> RequestEmailVerificationAsync(CancellationToken token = default, string? captcha = null,
+        AccountChangeScope? expectedScope = null) => RequestEmailCaptchaAsync(captcha, token, expectedScope);
 
     /// <summary>Confirms the emailed code and marks the registered email as verified.</summary>
     public async Task<AccountStatus> ConfirmEmailVerificationAsync(string code, CancellationToken token = default)
@@ -734,7 +739,7 @@ public sealed partial class AccountService : IDisposable
 
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        try { return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
+        try { return await SendCaptchaAwareAsync(request, token); }
         catch (HttpRequestException) { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。"); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
@@ -745,6 +750,8 @@ public sealed partial class AccountService : IDisposable
         if (response.IsSuccessStatusCode) return;
         if (response.Headers.TryGetValues("X-Libzora-Error", out var values) && values.Contains("account_banned"))
             throw new InvalidOperationException("此账号已被封禁，请联系管理员。");
+        if (response.Headers.TryGetValues("X-Libzora-Error", out values) && SecurityApiMessage(values.FirstOrDefault()) is { } securityMessage)
+            throw new AccountApiException(securityMessage, values.First(), RetrySeconds(response));
         if (response.Headers.TryGetValues("X-Libzora-Error", out values) && ApiMessage(values.FirstOrDefault()) is { } message)
             throw new InvalidOperationException(message);
         throw new InvalidOperationException(response.StatusCode switch

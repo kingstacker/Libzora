@@ -1,7 +1,10 @@
 namespace Libzora.Core;
 
 /// <summary>Anonymous pending registration, not an account or a session.</summary>
-public sealed record AccountRegistrationPending(Guid RegistrationId, DateTimeOffset ExpiresAt);
+public sealed record AccountRegistrationPending(Guid RegistrationId, DateTimeOffset ExpiresAt)
+{
+    public int? RetryAfterSeconds { get; init; }
+}
 
 // A code is secret-bearing: do not use a record whose ToString exposes it.
 public sealed class AccountRegistrationConfirm
@@ -13,6 +16,7 @@ public sealed class AccountRegistrationConfirm
 public sealed class AccountRegistrationResend
 {
     public Guid RegistrationId { get; init; }
+    public string? TurnstileToken { get; init; }
 }
 
 /// <summary>Transient UI state; never persists credentials or crosses an account region.</summary>
@@ -23,7 +27,12 @@ public sealed class AccountRegistrationProgress
     public void Update(AccountRegistrationPending pending, DateTimeOffset now)
     {
         Pending = pending;
-        ResendAt = now.AddSeconds(60);
+        ResendAt = now.AddSeconds(Math.Clamp(pending.RetryAfterSeconds ?? 60, 1, 86400));
+    }
+    public void ApplyRetryAfter(int seconds, DateTimeOffset now)
+    {
+        var next = now.AddSeconds(Math.Clamp(seconds, 1, 86400));
+        if (next > ResendAt) ResendAt = next;
     }
     public void Clear() { Pending = null; ResendAt = default; }
     public bool IsExpired(DateTimeOffset now) => Pending is null || Pending.ExpiresAt <= now;

@@ -91,6 +91,8 @@
     <!-- Preserve original third-party notices in the native app bundle too. -->
     <BundleResource Include="../../LICENSE" LogicalName="LICENSE" />
     <BundleResource Include="../../THIRD-PARTY-NOTICES.md" LogicalName="THIRD-PARTY-NOTICES.md" />
+    <!-- Apple-owned Sign in with Apple artwork is licensed separately from this repository. -->
+    <BundleResource Include="Assets/SignInWithApple-LICENSE.txt" LogicalName="ThirdParty/SignInWithApple/LICENSE.txt" />
     <BundleResource Include="../Libzora.Infrastructure/ThirdParty/Notices/**/*"
                     LogicalName="ThirdParty/Notices/%(RecursiveDir)%(Filename)%(Extension)" />
     <BundleResource Include="../Libzora.Infrastructure/ThirdParty/MdxParser/*.md;../Libzora.Infrastructure/ThirdParty/MdxParser/*.txt;../Libzora.Infrastructure/ThirdParty/MdxParser/*.html"

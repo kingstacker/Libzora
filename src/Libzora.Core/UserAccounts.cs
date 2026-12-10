@@ -37,6 +37,8 @@ public sealed class AccountCredentials
     public Guid DeviceId { get; init; }
     public string DeviceName { get; init; } = "";
     public string Platform { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TurnstileToken { get; init; }
 }
 
 public sealed class AccountProfileUpdate
@@ -72,6 +74,9 @@ public sealed class AccountPasswordResetRequest
 {
     /// <summary>Username or registered email.</summary>
     public string Username { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TurnstileToken { get; init; }
+    public Guid DeviceId { get; init; }
 }
 
 public sealed class AccountPasswordResetConfirm
@@ -184,6 +189,8 @@ public static class AccountValidation
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(AccountCaptchaConfiguration))]
+[JsonSerializable(typeof(AccountCaptchaRequest))]
 [JsonSerializable(typeof(AccountCredentials))]
 [JsonSerializable(typeof(AccountRegistrationPending))]
 [JsonSerializable(typeof(AccountRegistrationConfirm))]

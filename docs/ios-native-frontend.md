@@ -79,9 +79,12 @@ iOS 26 起筛选卡片和按钮使用系统玻璃材质，导航按钮使用系�
 不强制把原页首另起一页，也不因段落必须保留两行而提前换页；手机端按剩余行数续排。
 竖排点击左侧前进、右侧返回，右滑前进、左滑返回，翻页动画方向同步反转。
 
-iOS 主图标与 macOS 共用 `scripts/macos/Libzora.icon` 的 Icon Composer 图层，
-由 ACTool 生成 `Libzora` 图标栈及浅色、深色、着色外观。iOS 26 使用分层液态玻璃图标，
-旧系统使用同源生成的平面回退图标。各平台“关于”均已移除咖啡支持入口及二维码弹层。
+iOS 主图标使用独立的 `scripts/ios/Libzora.icon` 黑白 B 版 Icon Composer 图层：
+白色底板、前后两个深度组，每组分别包含页片与黑色轮廓 SVG。阴影、高光和半透明由系统渲染，
+不画入素材。ACTool 生成 `Libzora` 图标栈及默认、深色、透明和着色外观，旧系统使用同源生成的
+平面回退图标。macOS 继续使用 `scripts/macos/Libzora.icon` 的极简图标，
+`generate_app_icons.py` 不会覆盖 iOS 分层 B 资源。结构回归见 `scripts/test_ios_layered_icon.py`。
+各平台“关于”均已移除咖啡支持入口及二维码弹层。
 
 C# 的 `ApplicationModules` 继续负责书库、SQLite、阅读记录、同步、AI、词典、
 Kindle 邮箱和备份。数据目录、书籍文件、同步协议和已有设置文件保持兼容。

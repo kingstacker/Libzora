@@ -3,6 +3,7 @@ import Foundation
 struct NativeRegistrationPending: Decodable {
     let registrationId: String
     let expiresAt: String
+    var retryAfterSeconds: Int? = nil
 
     var expiry: Date? {
         let formatter = ISO8601DateFormatter()
@@ -20,9 +21,15 @@ struct NativeRegistrationPolicy {
 
     mutating func update(_ pending: NativeRegistrationPending, now: Date) {
         self.pending = pending
-        resendAt = now.addingTimeInterval(60)
+        resendAt = now.addingTimeInterval(TimeInterval(min(86400, max(1, pending.retryAfterSeconds ?? 60))))
+    }
+    mutating func applyRetry(after seconds: Int, now: Date) {
+        resendAt = max(resendAt, now.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
     }
     mutating func clear() { pending = nil; resendAt = .distantPast }
+    /// Editing credentials invalidates the code, not the server's resend limit.
+    mutating func invalidatePending() { pending = nil }
+    func canRequestCode(_ now: Date) -> Bool { resendSeconds(now) == 0 }
     func remainingSeconds(_ now: Date) -> Int {
         guard let expiry = pending?.expiry else { return 0 }
         return max(0, Int(ceil(expiry.timeIntervalSince(now))))

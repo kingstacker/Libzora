@@ -49,6 +49,9 @@ internal sealed partial class IOSNativeFrontend
         }
         switch (command)
         {
+            case "settings.account.captcha":
+                return await modules.Accounts.Service.GetCaptchaRequestAsync(Text(args, "serverUrl"), Text(args, "action"), token,
+                    Guid.TryParse(OptionalText(args, "registrationId"), out var pendingId) ? pendingId : null);
             case "settings.account.get":
                 return await modules.Accounts.Service.GetStatusAsync(Flag(args, "validateSession"), token);
             case "settings.account.select":
@@ -57,16 +60,16 @@ internal sealed partial class IOSNativeFrontend
                 if (args.TryGetProperty("region", out var loginRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)loginRegion.GetInt32(), token);
                 return await modules.Accounts.Service.SignInAsync(Text(args, "serverUrl"), Text(args, "username"),
-                    Text(args, "password"), cancellationToken: token);
+                    Text(args, "password"), cancellationToken: token, captcha: OptionalText(args, "turnstileToken"));
             case "settings.account.register":
                 if (args.TryGetProperty("region", out var registrationRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)registrationRegion.GetInt32(), token);
                 return await modules.Accounts.Service.BeginRegistrationAsync(Text(args, "serverUrl"), Text(args, "username"),
-                    Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token);
+                    Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token, OptionalText(args, "turnstileToken"));
             case "settings.account.register.confirm":
                 return await modules.Accounts.Service.ConfirmRegistrationAsync(Guid.Parse(Text(args, "registrationId")), Text(args, "code"), token);
             case "settings.account.register.resend":
-                return await modules.Accounts.Service.ResendRegistrationAsync(Guid.Parse(Text(args, "registrationId")), token);
+                return await modules.Accounts.Service.ResendRegistrationAsync(Guid.Parse(Text(args, "registrationId")), token, OptionalText(args, "turnstileToken"));
             case "settings.account.apple.login":
             {
                 if (args.TryGetProperty("region", out var appleRegion))
@@ -170,15 +173,16 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.reset.request":
                 if (args.TryGetProperty("region", out var recoveryRegion))
                     await modules.Accounts.Service.SelectRegionAsync((AccountRegion)recoveryRegion.GetInt32(), token);
-                await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token);
-                return Data(("message", UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。")));
+                var resetRetry = await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token, OptionalText(args, "turnstileToken"));
+                return Data(("message", UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。")), ("retryAfterSeconds", resetRetry));
             case "settings.account.reset.confirm":
                 await modules.Accounts.Service.ResetPasswordAsync(Text(args, "serverUrl"), Text(args, "username"),
                     Text(args, "code"), Text(args, "newPassword"), Text(args, "confirmPassword"), token);
                 return Data(("message", UiText.Get("密码已重置，请使用新密码登录。")));
             case "settings.account.email.request":
-                await modules.Accounts.Service.RequestEmailVerificationAsync(token);
-                return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")));
+                var verifyRetry = await modules.Accounts.Service.RequestEmailVerificationAsync(token, OptionalText(args, "turnstileToken"),
+                    args.ValueKind == JsonValueKind.Object && args.TryGetProperty("expectedAccountId", out _) ? ExpectedAccountScope(args) : null);
+                return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")), ("retryAfterSeconds", verifyRetry));
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token);
             case "settings.membership.get": return await modules.Accounts.Membership.RefreshAsync(token);

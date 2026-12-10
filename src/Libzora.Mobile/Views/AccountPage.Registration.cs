@@ -77,10 +77,14 @@ public partial class AccountPage
         try
         {
             BeginRegistrationVerification(await _accounts.ResendRegistrationAsync(pending.RegistrationId, _lifetime.Token));
-            ShowStatus("验证码已重新发送，旧验证码已失效。");
+            ShowStatus("验证码发送请求已受理，请查收邮件。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException) { ShowStatus(error.Message); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (error is AccountApiException { RetryAfterSeconds: { } retry }) _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+            ShowStatus(error.Message);
+        }
         finally { SetBusy(false); }
     }
 

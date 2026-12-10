@@ -60,7 +60,7 @@ struct ReflectionCitation: Decodable, Identifiable, Equatable {
     let updatedAt: String
     let displayText: String
 }
-struct MessageResult: Decodable { let message: String; let warning: String? }
+struct MessageResult: Decodable { let message: String; let warning: String?; var retryAfterSeconds: Int? = nil }
 struct TextResult: Decodable { let text: String }
 struct AiSource: Decodable, Identifiable, Equatable {
     let id: String

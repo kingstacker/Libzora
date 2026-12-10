@@ -3871,4 +3871,9 @@
     <x:String x:Key="Ui.Auto.2F46299D9059A897">已解绑 Apple ID。</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">当前账号尚未设置登录密码，请先设置登录密码后再注销账号。</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">请输入“注销账号”确认文字，提交后将通过 Apple ID 验证身份。</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">请完成人机验证后再继续。</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">人机验证无效或已过期，请重试。</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">验证码尝试次数过多，请稍后重新获取。</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">验证码发送请求已受理，请查收邮件。</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">人机验证页面无法打开，请稍后再试。</x:String>
 </ResourceDictionary>

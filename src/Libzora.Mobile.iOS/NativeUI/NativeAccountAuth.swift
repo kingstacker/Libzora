@@ -1,0 +1,752 @@
+import SwiftUI
+
+/// Signed-out sign-in and registration surface. It mirrors the compact
+/// account typography: one centred masthead, a two-option mode switch, a
+/// single inset field card, one primary action and an optional Apple action.
+struct NativeAccountAuthView: View {
+    @ObservedObject var store: NativeStore
+    let serverUrl: String
+    let loading: Bool
+    let registrationAvailable: Bool
+    var loadError = ""
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @State private var register = false
+    @State private var username = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var registration = NativeRegistrationPolicy()
+    @State private var registrationCode = ""
+    @State private var registrationNow = Date()
+    @State private var resetMode = false
+    @State private var resetCode = ""
+    @State private var resetPassword = ""
+    @State private var resetConfirmation = ""
+    @State private var resetResendAt = Date.distantPast
+    @State private var showPassword = false
+    @State private var showConfirmation = false
+    @State private var showResetPassword = false
+    @State private var showResetConfirmation = false
+    @State private var busy = false
+    @State private var status = ""
+    @State private var actionTask: Task<Void, Never>?
+    @FocusState private var codeFocused: Bool
+    private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var activeServerUrl: String { store.account?.serverUrl ?? serverUrl }
+    private var region: Int { store.account?.region ?? 1 }
+    private var displayStatus: String { status.isEmpty ? loadError : status }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                header
+                modeSwitch
+                    .padding(.top, 22)
+                regionRow
+                    .padding(.top, 20)
+                if store.account?.requiresDataRestart == true {
+                    Text(L("区域已切换，请重新打开应用后使用该区域的独立书库和同步。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.warning)
+                        .accessibilityIdentifier("account.restart")
+                        .padding(.top, 8)
+                }
+                fieldCard
+                    .disabled(busy)
+                    .padding(.top, 18)
+                secondaryAction
+                    .padding(.top, 10)
+                if register && !registrationAvailable {
+                    Text(L("注册暂未上线。当前版本无需注册即可免费使用全部功能。"))
+                        .font(NativeTheme.font(12.5, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.warning)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("account.registrationUnavailable")
+                        .padding(.top, 12)
+                }
+                if !displayStatus.isEmpty {
+                    Text(displayStatus)
+                        .font(NativeTheme.font(12.5, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("account.status")
+                        .padding(.top, 12)
+                }
+                primaryButton
+                    .padding(.top, 18)
+                if !resetMode {
+                    orDivider
+                        .padding(.top, 20)
+                    appleButton
+                        .padding(.top, 16)
+                }
+                legalFooter
+                    .padding(.top, 18)
+                    .padding(.bottom, 28)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 62)
+        }
+        .scrollDismissesKeyboardIfAvailable()
+        .background(background)
+        .overlay(alignment: .topLeading) {
+            backCircle
+                .padding(.leading, 20)
+                .padding(.top, 8)
+        }
+        .textInputAutocapitalization(.never)
+        .disableAutocorrection(true)
+        .disabled(loading)
+        .id("account.signed-out")
+        .onReceive(clock) { registrationNow = $0 }
+        .onChange(of: email) { _ in invalidatePendingIfNeeded() }
+        .onChange(of: username) { _ in invalidatePendingIfNeeded() }
+        .onChange(of: password) { _ in invalidatePendingIfNeeded() }
+        .onChange(of: confirmation) { _ in invalidatePendingIfNeeded() }
+        .onDisappear {
+            actionTask?.cancel()
+            clearSecrets()
+        }
+    }
+
+    private var background: some View {
+        Group {
+            if store.preferences.colorfulMode {
+                NativeAmbientBackground()
+            } else {
+                NativeTheme.page
+                    .overlay(Color.black.opacity(colorScheme == .dark ? 0 : 0.025))
+                    .ignoresSafeArea()
+            }
+        }
+    }
+
+    private var backCircle: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(NativeTheme.ink)
+                .frame(width: 38, height: 38)
+                .background(NativeTheme.surface, in: Circle())
+                .overlay(Circle().stroke(NativeTheme.divider.opacity(0.7), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("返回"))
+        .accessibilityIdentifier("account.back")
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            Text("Libzora")
+                .font(NativeTheme.font(32, relativeTo: .largeTitle, useSystem: true).weight(.bold))
+                .foregroundStyle(NativeTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(NativeTheme.font(13.5, relativeTo: .subheadline))
+                .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var subtitle: String {
+        if resetMode { return L("输入发送到注册邮箱的验证码，然后设置新密码。") }
+        return register ? L("创建账号，开启阅读之旅") : L("登录你的个人数字书库")
+    }
+
+    private var modeSwitch: some View {
+        HStack(spacing: 0) {
+            modeButton(L("登录"), selected: !register, identifier: "account.mode.login") { changeMode(false) }
+            modeButton(L("注册"), selected: register, identifier: "account.mode.register") { changeMode(true) }
+        }
+        .padding(4)
+        .background(NativeTheme.strong.opacity(0.45), in: Capsule())
+        .disabled(resetMode || busy)
+        .opacity(resetMode ? 0.5 : 1)
+    }
+
+    private func modeButton(_ title: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(NativeTheme.font(15).weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? NativeTheme.ink : NativeTheme.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background {
+                    if selected {
+                        Capsule().fill(NativeTheme.surface)
+                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.045), radius: 5, y: 2)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var regionRow: some View {
+        HStack(spacing: 12) {
+            Text(L("账号区域"))
+                .font(NativeTheme.font(14).weight(.medium))
+                .foregroundStyle(NativeTheme.ink)
+            Spacer(minLength: 12)
+            Menu {
+                Button { selectRegion(0) } label: { regionMenuLabel(L("中国区"), selected: region == 0) }
+                Button { selectRegion(1) } label: { regionMenuLabel(L("国际区"), selected: region == 1) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityHidden(true)
+                    Text(region == 0 ? L("中国区") : L("国际区"))
+                        .font(NativeTheme.font(14))
+                        .foregroundStyle(NativeTheme.ink)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .modifier(NativeLiquidGlassSurface(shape: Capsule(), tint: NativeTheme.surface.opacity(0.35)))
+                .contentShape(Capsule())
+            }
+            .disabled(loading || busy)
+            .accessibilityIdentifier("account.region")
+            .accessibilityLabel(L("账号区域"))
+            .accessibilityValue(region == 0 ? L("中国区") : L("国际区"))
+        }
+        .frame(minHeight: 36)
+    }
+
+    private func regionMenuLabel(_ title: String, selected: Bool) -> some View {
+        HStack {
+            Text(title)
+            if selected { Image(systemName: "checkmark") }
+        }
+    }
+
+    private var fieldCard: some View {
+        VStack(spacing: 0) {
+            if resetMode {
+                textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
+                        identifier: "account.usernameField")
+                rowDivider
+                textRow(icon: "number", placeholder: L("邮箱验证码"), text: $resetCode,
+                        identifier: "account.reset.code", contentType: .oneTimeCode, keyboard: .numberPad)
+                rowDivider
+                secureRow(icon: "lock", placeholder: L("新密码（8–128 位）"), text: $resetPassword,
+                          shown: $showResetPassword, identifier: "account.reset.password", contentType: .newPassword)
+                rowDivider
+                secureRow(icon: "lock", placeholder: L("确认新密码"), text: $resetConfirmation,
+                          shown: $showResetConfirmation, identifier: "account.reset.confirmation", contentType: .newPassword)
+            } else if register {
+                textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
+                        identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                rowDivider
+                textRow(icon: "person", placeholder: L("用户名"), text: $username,
+                        identifier: "account.usernameField", contentType: .username)
+                rowDivider
+                registrationCodeRow
+                rowDivider
+                secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
+                          shown: $showPassword, identifier: "account.password", contentType: .newPassword)
+                rowDivider
+                secureRow(icon: "lock", placeholder: L("再次确认密码"), text: $confirmation,
+                          shown: $showConfirmation, identifier: "account.confirmation", contentType: .newPassword)
+            } else {
+                textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
+                        identifier: "account.usernameField")
+                rowDivider
+                secureRow(icon: "lock", placeholder: L("密码"), text: $password,
+                          shown: $showPassword, identifier: "account.password", contentType: .password)
+            }
+        }
+        .background(NativeTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(NativeTheme.ink.opacity(colorScheme == .dark ? 0.10 : 0.055), lineWidth: 0.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.12 : 0.035), radius: 16, y: 6)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(NativeTheme.ink.opacity(0.075))
+            .frame(height: 0.5)
+            .padding(.leading, 52)
+            .padding(.trailing, 18)
+    }
+
+    private func textRow(icon: String, placeholder: String, text: Binding<String>, identifier: String,
+                         contentType: UITextContentType? = nil, keyboard: UIKeyboardType = .default) -> some View {
+        NativeAccountTextField(icon: icon, title: placeholder, text: text, identifier: identifier,
+                               contentType: contentType, keyboard: keyboard)
+    }
+
+    private func secureRow(icon: String, placeholder: String, text: Binding<String>, shown: Binding<Bool>,
+                           identifier: String, contentType: UITextContentType? = nil) -> some View {
+        NativeAccountPasswordField(icon: icon, title: placeholder, text: text, shown: shown,
+                                   identifier: identifier, contentType: contentType)
+    }
+
+    private var registrationCodeRow: some View {
+        NativeAccountFieldRow(icon: "checkmark.shield", focused: codeFocused) {
+            TextField("", text: $registrationCode,
+                      prompt: Text(L("邮箱验证码")).foregroundColor(NativeTheme.secondary))
+                .font(NativeTheme.font(15))
+                .foregroundStyle(NativeTheme.ink)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .focused($codeFocused)
+                .onChange(of: registrationCode) { value in
+                    registrationCode = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8))
+                }
+                .accessibilityLabel(L("邮箱验证码"))
+                .accessibilityIdentifier("account.registration.code")
+            Button { sendRegistrationCode() } label: {
+                Text(sendCodeTitle)
+                    .font(NativeTheme.font(11.5, relativeTo: .caption))
+                    .foregroundStyle(canSendCode ? NativeTheme.ink : NativeTheme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(NativeTheme.sunk, in: Capsule())
+                    .overlay(Capsule().stroke(NativeTheme.strong.opacity(0.65), lineWidth: 0.5))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(NativeAccountPressStyle())
+            .disabled(!canSendCode)
+            .accessibilityIdentifier("account.registration.resend")
+        }
+    }
+
+    private var sendCodeTitle: String {
+        let seconds = registration.resendSeconds(registrationNow)
+        if seconds > 0 {
+            return L("{0} 秒后重发").replacingOccurrences(of: "{0}", with: String(seconds))
+        }
+        return registration.pending == nil ? L("发送验证码") : L("重新发送验证码")
+    }
+
+    private var canSendCode: Bool {
+        !busy && !loading && registrationAvailable && registration.canRequestCode(registrationNow)
+    }
+
+    @ViewBuilder private var secondaryAction: some View {
+        HStack {
+            Spacer(minLength: 0)
+            if resetMode {
+                Button { cancelReset() } label: {
+                    Text(L("返回登录"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityIdentifier("account.reset.cancel")
+            } else if !register {
+                Button { beginReset() } label: {
+                    Text(mailActionTitle(L("忘记密码？"), until: resetResendAt))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy || resetResendAt > registrationNow)
+                .accessibilityIdentifier("account.forgot")
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 18)
+    }
+
+    private var primaryButton: some View {
+        Button { submit() } label: {
+            HStack(spacing: 9) {
+                if busy { ProgressView().tint(NativeTheme.page) }
+                Text(primaryTitle)
+                    .font(NativeAccountActionTypography.font())
+            }
+            .foregroundStyle(NativeTheme.page)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(NativeTheme.ink, in: Capsule())
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.09), radius: 8, y: 3)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(NativeAccountPressStyle())
+        .disabled(!primaryEnabled)
+        .opacity(primaryEnabled ? 1 : 0.5)
+        .accessibilityIdentifier(primaryIdentifier)
+    }
+
+    private var primaryTitle: String {
+        if resetMode { return L("重置密码") }
+        return register ? L("注册") : L("登录")
+    }
+
+    private var primaryIdentifier: String {
+        if resetMode { return "account.reset.submit" }
+        if register && registration.pending != nil { return "account.registration.confirm" }
+        return "account.submit"
+    }
+
+    private var primaryEnabled: Bool {
+        guard !loading, !busy else { return false }
+        if resetMode { return true }
+        if register { return registrationAvailable }
+        return true
+    }
+
+    private var orDivider: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(NativeTheme.divider).frame(height: 0.5)
+            Text(L("或"))
+                .font(NativeTheme.font(12, relativeTo: .caption))
+                .foregroundStyle(NativeTheme.secondary)
+            Rectangle().fill(NativeTheme.divider).frame(height: 0.5)
+        }
+    }
+
+    private var appleButton: some View {
+        NativeAppleSignInButton(
+            registerMode: register && registrationAvailable,
+            colorScheme: colorScheme,
+            cornerRadius: 26
+        ) { signInWithApple() }
+        .frame(height: 52)
+        .overlay(Capsule().stroke(NativeTheme.strong, lineWidth: 0.8).allowsHitTesting(false))
+        .disabled(busy || loading || (register && !registrationAvailable))
+    }
+
+    private var legalFooter: some View {
+        HStack(spacing: NativeLocalization.isCjk ? 0 : 4) {
+            Text(L("继续使用即表示同意"))
+            NavigationLink { NativeLegalDocumentPage(store: store, kind: .terms) } label: {
+                Text(L("《用户协议》")).foregroundStyle(NativeTheme.ink)
+            }
+            Text(L("和"))
+            NavigationLink { NativeLegalDocumentPage(store: store, kind: .privacy) } label: {
+                Text(L("《隐私政策》")).foregroundStyle(NativeTheme.ink)
+            }
+        }
+        .font(NativeTheme.font(11.5, relativeTo: .caption2))
+        .foregroundStyle(NativeTheme.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func changeMode(_ toRegister: Bool) {
+        guard !busy, !resetMode else { return }
+        register = toRegister
+        codeFocused = false
+        registration.invalidatePending(); registrationCode = ""
+        password = ""; confirmation = ""
+        resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+        status = ""
+    }
+
+    private func invalidatePendingIfNeeded() {
+        guard registration.pending != nil else { return }
+        registration.invalidatePending(); registrationCode = ""
+        status = ""
+    }
+
+    private func submit() {
+        guard !busy else { return }
+        if resetMode { submitReset(); return }
+        if register {
+            if registration.pending != nil { confirmRegistration() } else { beginRegistration() }
+        } else {
+            login()
+        }
+    }
+
+    private func beginRegistration() {
+        guard !busy else { return }
+        guard registrationAvailable else {
+            status = L("注册暂未上线。当前版本无需注册即可免费使用全部功能。")
+            return
+        }
+        if let message = registrationValidationMessage() {
+            status = message
+            return
+        }
+        guard registration.canRequestCode(Date()) else {
+            status = mailActionTitle(L("发送验证码"), until: registration.resendAt)
+            return
+        }
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true; status = L("正在发送验证码…")
+        let args: [String: Any] = [
+            "serverUrl": activeServerUrl, "username": name, "email": address,
+            "password": password, "confirmPassword": confirmation, "region": region
+        ]
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let pending: NativeRegistrationPending = try await store.requestWithCaptcha("settings.account.register", args)
+                guard !Task.isCancelled else { return }
+                registrationNow = Date(); registration.update(pending, now: registrationNow)
+                registrationCode = ""
+                status = L("验证码已发送，验证邮箱后才会创建账号并登录。")
+                focusRegistrationCode()
+            } catch is CancellationError {
+                if !Task.isCancelled { status = "" }
+            } catch {
+                if !Task.isCancelled {
+                    if let retry = (error as? NativeFailure)?.retryAfterSeconds {
+                        registrationNow = Date(); registration.applyRetry(after: retry, now: registrationNow)
+                    }
+                    status = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func focusRegistrationCode() {
+        // Focus after the request task finishes and SwiftUI re-enables the field.
+        let pendingId = registration.pending?.registrationId
+        codeFocused = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            guard !busy, register, let pendingId, registration.pending?.registrationId == pendingId else { return }
+            codeFocused = true
+        }
+    }
+
+    private func sendRegistrationCode() {
+        guard canSendCode else { return }
+        if registration.pending != nil && registration.remainingSeconds(registrationNow) == 0 {
+            registration.clear()
+        }
+        if registration.pending == nil { beginRegistration() } else { resendRegistration() }
+    }
+
+    private func resendRegistration() {
+        guard !busy, let pending = registration.pending, registration.canResend(Date()) else { return }
+        busy = true; status = L("正在发送验证码…")
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let renewed: NativeRegistrationPending = try await store.requestWithCaptcha(
+                    "settings.account.register.resend", ["registrationId": pending.registrationId])
+                guard !Task.isCancelled else { return }
+                registrationNow = Date(); registration.update(renewed, now: registrationNow)
+                registrationCode = ""
+                status = L("验证码发送请求已受理，请查收邮件。")
+                focusRegistrationCode()
+            } catch is CancellationError {
+                if !Task.isCancelled { status = "" }
+            } catch {
+                if !Task.isCancelled {
+                    if let retry = (error as? NativeFailure)?.retryAfterSeconds {
+                        registrationNow = Date(); registration.applyRetry(after: retry, now: registrationNow)
+                    }
+                    status = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func confirmRegistration() {
+        guard !busy, let pending = registration.pending else { return }
+        guard registration.canConfirm(registrationCode, now: registrationNow) else {
+            status = registration.remainingSeconds(registrationNow) == 0
+                ? L("注册验证已过期，请重新发送验证码。")
+                : L("请输入邮件中的验证码。")
+            return
+        }
+        busy = true; status = L("正在验证邮箱…")
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let account: AccountStatus = try await store.request(
+                    "settings.account.register.confirm",
+                    ["registrationId": pending.registrationId, "code": registrationCode])
+                guard !Task.isCancelled else { return }
+                registration.clear(); registrationCode = ""; clearSecrets()
+                store.account = account; status = ""
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func login() {
+        guard !busy else { return }
+        let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
+        guard !password.isEmpty else { status = L("密码需为 8–128 位，且不能全部为空格。"); return }
+        busy = true; status = L("正在登录…")
+        actionTask = Task {
+            defer { busy = false; password = "" }
+            do {
+                let account: AccountStatus = try await store.requestWithCaptcha(
+                    "settings.account.login",
+                    ["serverUrl": activeServerUrl, "username": identifier, "password": password, "region": region])
+                guard !Task.isCancelled else { return }
+                store.account = account; status = ""; password = ""
+            } catch is CancellationError {
+                if !Task.isCancelled { status = "" }
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func beginReset() {
+        guard resetResendAt <= Date(), !busy, !register else { return }
+        let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
+        busy = true; status = L("正在发送验证码…")
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let result: MessageResult = try await store.requestWithCaptcha(
+                    "settings.account.reset.request",
+                    ["serverUrl": activeServerUrl, "username": identifier, "region": region])
+                guard !Task.isCancelled else { return }
+                resetMode = true; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+                resetResendAt = mailRetryDate(result.retryAfterSeconds, previous: resetResendAt)
+                status = result.message
+            } catch is CancellationError {
+                if !Task.isCancelled { status = "" }
+            } catch {
+                if !Task.isCancelled {
+                    resetResendAt = mailRetryDate((error as? NativeFailure)?.retryAfterSeconds, previous: resetResendAt)
+                    status = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func submitReset() {
+        guard !busy else { return }
+        if resetPassword != resetConfirmation {
+            status = L("两次输入的密码不一致。")
+            return
+        }
+        busy = true; status = L("正在重置密码…")
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let result: MessageResult = try await store.request(
+                    "settings.account.reset.confirm",
+                    ["serverUrl": activeServerUrl, "username": username, "code": resetCode,
+                     "newPassword": resetPassword, "confirmPassword": resetConfirmation])
+                guard !Task.isCancelled else { return }
+                resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+                password = ""; confirmation = ""; status = result.message
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func cancelReset() {
+        resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+        status = L("已返回登录。")
+    }
+
+    private func selectRegion(_ selected: Int) {
+        guard !loading, !busy, selected != region else { return }
+        busy = true
+        registration.clear(); registrationCode = ""
+        username = ""; email = ""; password = ""; confirmation = ""
+        resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+        resetResendAt = .distantPast; status = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let account: AccountStatus = try await store.request("settings.account.select", ["region": selected])
+                guard !Task.isCancelled else { return }
+                store.account = account
+                let validated: AccountStatus = try await store.request("settings.account.get", ["validateSession": true])
+                guard !Task.isCancelled else { return }
+                store.account = validated
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func signInWithApple() {
+        guard !busy else { return }
+        busy = true; status = L("正在通过 Apple 登录…")
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                    status = ""
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                var args = credential.bridgeArguments
+                args["serverUrl"] = activeServerUrl
+                args["region"] = region
+                let account: AccountStatus = try await store.request("settings.account.apple.login", args)
+                guard !Task.isCancelled else { return }
+                store.rememberAppleCredential(credential, for: account)
+                status = ""
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func registrationValidationMessage() -> String? {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if address.isEmpty { return L("请输入有效的邮箱地址。") }
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !NativeAccountSecurityPolicy.isUsername(name) {
+            return L("用户名需为 3–32 位字母、数字、点、下划线或连字符。")
+        }
+        if !NativeAccountSecurityPolicy.isPassword(password) {
+            return L("密码需为 8–128 位，且不能全部为空格。")
+        }
+        if !NativeAccountSecurityPolicy.passwordsMatch(password, confirmation) {
+            return L("两次输入的密码不一致。")
+        }
+        return nil
+    }
+
+    private func mailActionTitle(_ original: String, until: Date) -> String {
+        let seconds = Int(ceil(until.timeIntervalSince(registrationNow)))
+        return seconds <= 0 ? original : L("{0} 秒后可重新发送").replacingOccurrences(of: "{0}", with: String(seconds))
+    }
+
+    private func mailRetryDate(_ seconds: Int?, previous: Date) -> Date {
+        guard let seconds else { return previous }
+        registrationNow = Date()
+        return max(previous, registrationNow.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
+    }
+
+    private func clearSecrets() {
+        password = ""; confirmation = ""
+        resetPassword = ""; resetConfirmation = ""
+    }
+}
+
+private extension View {
+    @ViewBuilder func scrollDismissesKeyboardIfAvailable() -> some View {
+        if #available(iOS 16.0, *) {
+            scrollDismissesKeyboard(.interactively)
+        } else {
+            self
+        }
+    }
+}

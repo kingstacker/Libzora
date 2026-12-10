@@ -33,7 +33,7 @@ final class NativeRegistrationTests: XCTestCase {
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
-        app = XCUIApplication()
+        app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
             "--libzora-enable-registration", "--libzora-test-registration"]
         app.launch()
@@ -43,37 +43,171 @@ final class NativeRegistrationTests: XCTestCase {
     func testPendingWrongCodeReturnAndConfirmOnlyThenSignsIn() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
-        let mode = app.segmentedControls["account.mode"]
-        XCTAssertTrue(mode.waitForExistence(timeout: 15))
-        mode.buttons["注册"].tap()
+        let loginTab = app.buttons["account.mode.login"]
+        XCTAssertTrue(loginTab.waitForExistence(timeout: 15))
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-登录")
+        Thread.sleep(forTimeInterval: 1)
+        let registerTab = app.buttons["account.mode.register"]
+        registerTab.tap()
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-注册")
+        Thread.sleep(forTimeInterval: 1)
         fill("reader@example.invalid")
         reveal(app.buttons["account.submit"]); app.buttons["account.submit"].tap()
         let code = app.textFields["account.registration.code"]
-        XCTAssertTrue(code.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["account.registration.confirm"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Code entry should focus automatically.")
         XCTAssertFalse(app.staticTexts["account.email.verified"].exists)
         XCTAssertFalse(app.buttons["account.registration.resend"].isEnabled)
-        code.tap(); code.typeText("00000000"); dismissKeyboard()
+        code.typeText("00000000"); dismissKeyboard()
+        print("LIBZORA_VISUAL_CHECKPOINT:注册-验证码")
+        Thread.sleep(forTimeInterval: 1)
         app.buttons["account.registration.confirm"].tap()
         let status = app.staticTexts["account.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         XCTAssertTrue(wait { status.label.contains("注册验证码不正确") })
         XCTAssertFalse(app.staticTexts["account.email.verified"].exists)
-        app.buttons["account.registration.back"].tap()
-        XCTAssertTrue(app.textFields["account.emailField"].waitForExistence(timeout: 10))
         let email = app.textFields["account.emailField"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10))
         XCTAssertEqual(email.value as? String, "reader@example.invalid")
         email.tap(); email.press(forDuration: 1)
         if app.menuItems["全选"].exists { app.menuItems["全选"].tap() }
         else if app.menuItems["Select All"].exists { app.menuItems["Select All"].tap() }
         email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 254))
         email.typeText("changed@example.invalid"); dismissKeyboard()
-        fillPasswords()
+        XCTAssertTrue(app.buttons["account.submit"].exists)
+        // Changing registration details must not bypass the mail cooldown.
+        let resend = app.buttons["account.registration.resend"]
+        XCTAssertFalse(resend.isEnabled)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in resend.isEnabled }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 65), .completed)
         reveal(app.buttons["account.submit"]); app.buttons["account.submit"].tap()
-        XCTAssertTrue(code.waitForExistence(timeout: 15))
-        code.tap(); code.typeText("12345678"); dismissKeyboard()
+        XCTAssertTrue(app.buttons["account.registration.confirm"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        code.typeText("123456"); dismissKeyboard()
         app.buttons["account.registration.confirm"].tap()
         XCTAssertTrue(app.staticTexts["account.email.verified"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.textFields["account.registration.code"].exists)
+    }
+
+    func testConfirmationPasswordVisibilityAndModeSwitch() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let registerTab = app.buttons["account.mode.register"]
+        XCTAssertTrue(registerTab.waitForExistence(timeout: 15))
+        registerTab.tap()
+        fill("reader@example.invalid")
+        let confirmation = app.secureTextFields["account.confirmation"]
+        XCTAssertEqual(confirmation.label, "再次确认密码")
+        confirmation.tap(); confirmation.typeText("-different"); dismissKeyboard()
+        reveal(app.buttons["account.submit"]); app.buttons["account.submit"].tap()
+        let status = app.staticTexts["account.status"]
+        XCTAssertTrue(wait { status.exists && status.label.contains("两次输入的密码不一致") })
+        XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
+        XCTAssertTrue(app.buttons["account.registration.resend"].isEnabled)
+        let revealPassword = app.buttons.matching(NSPredicate(format: "label == %@", "显示密码")).firstMatch
+        reveal(revealPassword); revealPassword.tap()
+        XCTAssertEqual(app.textFields["account.password"].value as? String, "fictional-ui-password")
+        app.buttons.matching(NSPredicate(format: "label == %@", "隐藏密码")).firstMatch.tap()
+        XCTAssertTrue(app.secureTextFields["account.password"].exists)
+        let login = app.buttons["account.mode.login"]
+        for _ in 0..<6 { if login.isHittable { break }; app.swipeDown() }
+        login.tap()
+        XCTAssertFalse(app.textFields["account.emailField"].exists)
+        XCTAssertFalse(app.secureTextFields["account.confirmation"].exists)
+        app.buttons["account.back"].tap()
+        XCTAssertTrue(app.buttons["profile.account"].waitForExistence(timeout: 10))
+    }
+
+    func testRegionMenuClearsRegistrationDraft() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        XCTAssertTrue(app.buttons["account.mode.register"].waitForExistence(timeout: 15))
+        app.buttons["account.mode.register"].tap()
+        let email = app.textFields["account.emailField"]
+        email.tap(); email.typeText("draft@example.invalid"); dismissKeyboard()
+        let region = app.buttons["account.region"]
+        XCTAssertTrue(wait { ["中国区", "国际区"].contains(region.value as? String ?? "") })
+        let target = region.value as? String == "国际区" ? "中国区" : "国际区"
+        region.tap()
+        let option = app.buttons.matching(NSPredicate(format: "label == %@", target)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+        XCTAssertTrue(wait {
+            let value = email.value as? String ?? ""
+            return value.isEmpty || value == email.placeholderValue || value == "邮箱地址"
+        }, "Target region: \(target); current: \(String(describing: region.value)); email: \(String(describing: email.value)); placeholder: \(String(describing: email.placeholderValue))")
+        XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
+        XCTAssertTrue(app.buttons["account.registration.resend"].isEnabled)
+    }
+
+    func testAccountAppearanceInLightAndDark() throws {
+        app.tabBars.buttons["我的"].tap()
+        let theme = app.buttons["profile.theme"]
+        XCTAssertTrue(theme.waitForExistence(timeout: 15))
+        let originalTheme = try XCTUnwrap(theme.value as? String)
+        defer {
+            if app.buttons["account.back"].exists { app.buttons["account.back"].tap() }
+            if app.navigationBars["外观"].exists { app.navigationBars["外观"].buttons.firstMatch.tap() }
+            if theme.waitForExistence(timeout: 10), theme.value as? String != originalTheme {
+                reveal(theme); theme.tap(); app.buttons[originalTheme].tap()
+                app.navigationBars["外观"].buttons.firstMatch.tap()
+            }
+        }
+        for appearance in ["浅色", "深色"] {
+            reveal(theme); theme.tap()
+            let option = app.buttons[appearance]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            app.navigationBars["外观"].buttons.firstMatch.tap()
+            XCTAssertTrue(wait { theme.exists && theme.value as? String == appearance })
+            let account = app.buttons["profile.account"]
+            for _ in 0..<6 { if account.isHittable { break }; app.swipeDown() }
+            account.tap()
+            XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
+            let apple = app.buttons["account.apple.signin"]
+            XCTAssertTrue(apple.isHittable)
+            XCTAssertEqual(apple.label, "通过 Apple 登录")
+            print("LIBZORA_VISUAL_CHECKPOINT:Apple字体-登录-\(appearance)")
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["account.mode.register"].tap()
+            XCTAssertTrue(app.secureTextFields["account.confirmation"].exists)
+            XCTAssertTrue(app.buttons["《用户协议》"].isHittable)
+            XCTAssertEqual(apple.label, "通过 Apple 注册")
+            print("LIBZORA_VISUAL_CHECKPOINT:Apple字体-注册-\(appearance)")
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["account.back"].tap()
+        }
+    }
+
+    func testAppleButtonUsesBothInterfaceFonts() throws {
+        app.tabBars.buttons["我的"].tap()
+        let setting = app.buttons["profile.uiFont"]
+        XCTAssertTrue(setting.waitForExistence(timeout: 15))
+        let original = try XCTUnwrap(setting.value as? String)
+        let originalId = original == "系统默认" ? 1 : 0
+        defer {
+            if app.buttons["account.back"].exists { app.buttons["account.back"].tap() }
+            if app.navigationBars["界面字体"].exists { app.navigationBars["界面字体"].buttons.firstMatch.tap() }
+            reveal(setting); setting.tap()
+            app.buttons["profile.uiFont.option.\(originalId)"].tap()
+            app.navigationBars["界面字体"].buttons.firstMatch.tap()
+        }
+        for (id, name) in [(0, "京华老宋体"), (1, "系统默认")] {
+            reveal(setting); setting.tap()
+            app.buttons["profile.uiFont.option.\(id)"].tap()
+            app.navigationBars["界面字体"].buttons.firstMatch.tap()
+            XCTAssertTrue(wait { setting.exists && setting.value as? String == name })
+            let account = app.buttons["profile.account"]
+            for _ in 0..<6 { if account.isHittable { break }; app.swipeDown() }
+            account.tap()
+            XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
+            app.buttons["account.mode.register"].tap()
+            XCTAssertEqual(app.buttons["account.apple.signin"].label, "通过 Apple 注册")
+            XCTAssertTrue(app.buttons["account.apple.signin"].isHittable)
+            print("LIBZORA_VISUAL_CHECKPOINT:Apple字体-\(name)")
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["account.back"].tap()
+        }
     }
 
     private func fill(_ email: String) {
@@ -226,7 +360,7 @@ final class NativeAccountSecurityTests: XCTestCase {
         confirm.tap()
         dragSheetDown()
         XCTAssertTrue(app.textFields["account.close.confirmation"].exists)
-        XCTAssertTrue(app.segmentedControls["account.mode"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
     }
 
     private func fillSecure(_ id: String, _ value: String) {

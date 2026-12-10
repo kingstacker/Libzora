@@ -3877,4 +3877,9 @@
     <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID の連携を解除しました。</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">このアカウントにはまだパスワードが設定されていません。アカウントを閉鎖する前にパスワードを設定してください。</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">確認のため「DELETE」と入力してください。送信後に Apple ID で本人確認を行います。</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">続行するにはセキュリティ確認を完了してください。</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">セキュリティ確認が無効か期限切れです。もう一度お試しください。</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">確認コードの試行回数が多すぎます。しばらく待ってから新しいコードを取得してください。</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">確認コードの送信を受け付けました。メールをご確認ください。</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">セキュリティ確認を開けませんでした。しばらくしてからお試しください。</x:String>
 </ResourceDictionary>

@@ -80,10 +80,14 @@ public partial class AccountCenterView
         try
         {
             BeginRegistrationVerification(await _accounts.ResendRegistrationAsync(pending.RegistrationId, _lifetime.Token));
-            SetAccountStatus(UiText.Get("验证码已重新发送，旧验证码已失效。"));
+            SetAccountStatus(UiText.Get("验证码发送请求已受理，请查收邮件。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException) { SetAccountStatus(UiText.Localize(error.Message), isError: true); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (error is AccountApiException { RetryAfterSeconds: { } retry }) _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+            SetAccountStatus(UiText.Localize(error.Message), isError: true);
+        }
         finally { SetBusy(false); }
     }
 

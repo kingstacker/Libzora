@@ -3877,4 +3877,9 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID desvinculado.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">Esta cuenta aún no tiene contraseña. Configura una contraseña antes de cerrarla.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Escribe «DELETE» y verifica tu identidad con Apple ID tras enviar.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Completa la comprobación de seguridad para continuar.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">La comprobación de seguridad no es válida o ha caducado. Inténtalo de nuevo.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Demasiados intentos. Solicita un código nuevo más tarde.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Solicitud recibida. Revisa tu correo electrónico.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">No se pudo abrir la comprobación de seguridad. Inténtalo más tarde.</x:String>
 </ResourceDictionary>

@@ -1,0 +1,8 @@
+{
+  "请先登录当前区域的账号。": "Inicia sesión primero en una cuenta de la región actual.",
+  "账号服务暂时不可用，请稍后重试。": "El servicio de cuentas no está disponible temporalmente. Inténtalo de nuevo más tarde.",
+  "密码需为 8–128 位，且不能全部为空格。": "La contraseña debe tener entre 8 y 128 caracteres y no puede contener solo espacios en blanco.",
+  "当前密码不正确。": "La contraseña actual es incorrecta.",
+  "请输入“注销账号”确认文字。": "Introduce el texto de confirmación de cierre de la cuenta.",
+  "登录密码已设置。": "Contraseña de acceso configurada."
+}

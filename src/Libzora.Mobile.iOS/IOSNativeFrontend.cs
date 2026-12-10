@@ -67,7 +67,8 @@ internal sealed partial class IOSNativeFrontend
         shell.NativeLibraryChanged = () => Publish(Data(("type", "libraryChanged")));
         shell.Preferences.Changed += (_, _) =>
             Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
-        shell.Modules.Accounts.Service.DeviceInvalidated += (_, _) => Publish(Data(("type", "accountInvalidated")));
+        shell.Modules.Accounts.Service.StatusChanged += (_, status) =>
+            Publish(Data(("type", "accountChanged"), ("account", status)));
         shell.DeveloperModeChanged += (_, _) => Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         UiText.LanguageChanged += (_, _) =>
         {
@@ -269,6 +270,12 @@ internal sealed partial class IOSNativeFrontend
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         Publish(Data(("type", "syncEntitlements"), ("enabled", AccountAvailability.EnforceSyncEntitlements)));
+        var registrationAvailable = AccountAvailability.RegistrationAvailableForDevelopment
+#if LIBZORA_ENABLE_REGISTRATION
+            || true
+#endif
+            ;
+        Publish(Data(("type", "registrationAvailability"), ("enabled", registrationAvailable)));
 #if DEBUG
         Console.WriteLine("Libzora native: SwiftUI root created.");
 #endif

@@ -1,0 +1,154 @@
+import AuthenticationServices
+import Combine
+import Foundation
+import Security
+import UIKit
+
+/// Apple identifiers stay in this app's device-only Keychain, never in preferences,
+/// account-server requests, library data, sync objects or backups. Each endpoint/region/account is separate.
+@MainActor
+enum NativeAppleCredentialStore {
+    private static var service: String {
+        (Bundle.main.bundleIdentifier ?? "libzora") + ".apple-credential"
+    }
+
+    private static func query(_ scope: NativeAccountScope) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: "\(scope.region):\(scope.serverUrl):\(scope.accountId.lowercased())"]
+    }
+
+    static func remember(_ identifier: String, for scope: NativeAccountScope) {
+        guard !identifier.isEmpty else { return }
+        let data = Data(identifier.utf8)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrSynchronizable as String: false
+        ]
+        if SecItemUpdate(query(scope) as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query(scope).merging(attributes) { _, value in value } as CFDictionary, nil)
+        }
+    }
+
+    static func identifier(for scope: NativeAccountScope) -> String? {
+        var request = query(scope)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let value = String(data: data, encoding: .utf8), !value.isEmpty else { return nil }
+        return value
+    }
+
+    static func forget(_ scope: NativeAccountScope) {
+        SecItemDelete(query(scope) as CFDictionary)
+    }
+
+    static func state(for identifier: String) async -> NativeAppleCredentialState {
+        await withCheckedContinuation { continuation in
+            ASAuthorizationAppleIDProvider().getCredentialState(forUserID: identifier) { state, error in
+                guard error == nil else {
+                    continuation.resume(returning: .unavailable)
+                    return
+                }
+                switch state {
+                case .authorized: continuation.resume(returning: .authorized)
+                case .revoked: continuation.resume(returning: .revoked)
+                case .notFound: continuation.resume(returning: .notFound)
+                case .transferred: continuation.resume(returning: .transferred)
+                @unknown default: continuation.resume(returning: .unavailable)
+                }
+            }
+        }
+    }
+}
+
+extension NativeStore {
+    func observeAppleCredentials() -> AnyCancellable {
+        Publishers.Merge(
+            NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)
+                .map { _ in true },
+            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+                .map { _ in false }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] revoked in self?.refreshAccountForCredentialCheck(revocationNotification: revoked) }
+    }
+
+    func refreshAccountForCredentialCheck(revocationNotification: Bool = false) {
+        pendingAppleRevocation = pendingAppleRevocation || revocationNotification
+        accountRefreshTask?.cancel()
+        let revision = accountRevision
+        accountRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                // Load protected local state even on the shelf/reader. This never validates over HTTP.
+                let status: AccountStatus = try await self.request("settings.account.get")
+                guard !Task.isCancelled else { return }
+                if self.accountRevision == revision { self.account = status }
+                self.validateAppleCredential()
+            } catch {
+                // An unavailable local store is not evidence that Apple revoked a credential.
+            }
+        }
+    }
+
+    func accountDidChange(from previous: AccountStatus?) {
+        if previous?.scope != nil, previous?.scope != account?.scope {
+            pendingAppleRevocation = false // Never carry an old notification into a newly authorized session.
+        }
+        if previous?.scope == account?.scope,
+           previous?.user?.appleLinked == account?.user?.appleLinked,
+           previous?.user?.passwordConfigured == account?.user?.passwordConfigured { return }
+        if let scope = previous?.scope, scope == account?.scope,
+           previous?.user?.appleLinked == true, account?.user?.appleLinked != true {
+            NativeAppleCredentialStore.forget(scope)
+        }
+        validateAppleCredential()
+    }
+
+    func rememberAppleCredential(_ credential: NativeAppleSignInCredential, for status: AccountStatus) {
+        rememberAppleCredentialIdentifier(credential.userIdentifier, for: status)
+    }
+
+    func rememberAppleCredentialIdentifier(_ identifier: String, for status: AccountStatus) {
+        if let scope = status.scope, status.user?.appleLinked == true {
+            NativeAppleCredentialStore.remember(identifier, for: scope)
+            if account?.scope == scope { validateAppleCredential() }
+        }
+    }
+
+    func validateAppleCredential() {
+        appleCredentialCheckTask?.cancel()
+        guard let current = account else { return }
+        guard let scope = current.scope, current.user?.appleLinked == true,
+              current.user?.passwordConfigured == false else { pendingAppleRevocation = false; return }
+        let identifier = NativeAppleCredentialStore.identifier(for: scope)
+        // Legacy sessions lack a credential identifier. After an explicit app-credential
+        // revocation notification, conservatively require a fresh login; absence alone
+        // or a failed foreground/network check never signs the user out.
+        guard identifier != nil || pendingAppleRevocation else { return }
+        appleCredentialCheckTask = Task { @MainActor [weak self] in
+            let state = if let identifier { await NativeAppleCredentialStore.state(for: identifier) }
+                else { NativeAppleCredentialState.revoked }
+            guard let self, !Task.isCancelled, self.account?.scope == scope,
+                  NativeAppleCredentialStore.identifier(for: scope) == identifier else { return }
+            if state == .unavailable { return } // Keep a pending revocation until a definitive check completes.
+            self.pendingAppleRevocation = false
+            guard NativeAccountSecurityPolicy.shouldInvalidateAppleCredential(
+                hasPassword: self.account?.user?.passwordConfigured ?? true,
+                appleLinked: self.account?.user?.appleLinked == true, state: state) else { return }
+            do {
+                // This command clears protected local state without contacting the account server.
+                let updated: AccountStatus = try await self.request("settings.account.apple.revoked",
+                    scope.bridgeArguments.merging(["accountId": scope.accountId, "region": scope.region]) { _, value in value })
+                if self.account?.scope == scope { self.account = updated }
+            } catch {
+                if self.account?.scope == scope { self.pendingAppleRevocation = true }
+                if !Task.isCancelled { self.showToast(error.localizedDescription) }
+            }
+        }
+    }
+}

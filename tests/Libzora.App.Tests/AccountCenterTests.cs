@@ -524,11 +524,13 @@ public sealed partial class SettingsTests
         {
             MountAccountCenter(scope, dialog);
             await Until(() => Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Get<TextBox>("ProfileUsernameBox").Text = handler.UnavailableUsername;
             Get<TextBox>("ProfilePasswordBox").Text = MembershipHttpHandler.Password;
             Get<Button>("ProfileSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Border>("AccountSettingsCard").IsEnabled && Get<TextBlock>("StatusText").Text!.Contains("已注册"));
             Assert.Equal("fictional_member", (await accounts.GetStatusAsync()).User!.Username);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Get<TextBox>("ProfileUsernameBox").Text = "renamed_reader";
             Assert.True(Get<TextBox>("ProfileEmailBox").IsReadOnly);
             Get<TextBox>("ProfilePasswordBox").Text = MembershipHttpHandler.Password;
@@ -543,6 +545,7 @@ public sealed partial class SettingsTests
             Get<Button>("PasswordSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Border>("AccountSettingsCard").IsEnabled && Get<StackPanel>("DeviceListPanel").Children.Count == 1);
             Assert.Equal("", Get<TextBox>("CurrentPasswordBox").Text);
+            Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Assert.Single(Get<Grid>("CloseAccountRow").Children);
             Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(Get<Button>("CloseAccountButton"))?.ToString());
             Get<Button>("CloseAccountButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1080,6 +1083,103 @@ public sealed partial class SettingsTests
             app.ApplyLanguage("zh-CN");
         }
     });
+
+    [Fact]
+    public Task AccountClosureWindowAcceptsDeleteInEnglishAndSupportsPasswordlessReauth() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var app = (Libzora.App)Application.Current!;
+        try
+        {
+            app.ApplyLanguage("en-US");
+            var withPassword = new AccountClosureWindow();
+            withPassword.Show(scope.Window);
+            await Render();
+            Assert.True(withPassword.FindControl<TextBox>("ClosurePasswordBox")!.IsVisible);
+            withPassword.FindControl<TextBox>("ClosurePasswordBox")!.Text = MembershipHttpHandler.Password;
+            withPassword.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "delete";
+            Assert.True(withPassword.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
+            withPassword.Close(false);
+
+            var passwordless = new AccountClosureWindow(requiresPassword: false);
+            passwordless.Show(scope.Window);
+            await Render();
+            Assert.False(passwordless.FindControl<TextBlock>("ClosurePasswordLabel")!.IsVisible);
+            Assert.False(passwordless.FindControl<TextBox>("ClosurePasswordBox")!.IsVisible);
+            Assert.Contains("Apple ID", passwordless.FindControl<TextBlock>("ClosureTypeHintText")!.Text);
+            Assert.False(passwordless.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
+            passwordless.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "DELETE";
+            Assert.True(passwordless.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
+            passwordless.Close(false);
+        }
+        finally
+        {
+            app.ApplyLanguage("zh-CN");
+        }
+    });
+
+    [Fact]
+    public Task AccountCenterSupportsAppleSignInPasswordlessInitialPasswordAndUnbind() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new MembershipHttpHandler { AppleSignInStartsPasswordless = true };
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        var appleProvider = new FakeAppleSignInProvider();
+        var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts), appleSignIn: appleProvider);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<StackPanel>("AppleSignInPanel").IsVisible);
+
+            Get<Button>("AppleSignInButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<StackPanel>("DeviceListPanel").Children.Count == 1);
+            Assert.False(Get<StackPanel>("CurrentPasswordPanel").IsVisible);
+            Assert.False(Get<StackPanel>("ProfilePasswordPanel").IsVisible);
+            Assert.True(Get<TextBlock>("ProfileNoPasswordHintText").IsVisible);
+            Assert.Equal(UiText.Get("设置登录密码"), Get<Expander>("PasswordExpander").Header);
+            Assert.True(Get<Border>("AppleLinkBorder").IsVisible);
+            Assert.True(Get<Button>("AppleUnbindButton").IsVisible);
+            Assert.False(Get<Button>("AppleBindButton").IsVisible);
+
+            Get<Button>("AppleUnbindButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<Expander>("PasswordExpander").IsExpanded);
+            Assert.DoesNotContain("apple/unbind", handler.RequestedActions);
+
+            Get<TextBox>("NewPasswordBox").Text = "fictional-apple-password";
+            Get<TextBox>("ConfirmNewPasswordBox").Text = "fictional-apple-password";
+            Get<Button>("PasswordSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<StackPanel>("CurrentPasswordPanel").IsVisible);
+            Assert.True(Get<StackPanel>("ProfilePasswordPanel").IsVisible);
+            Assert.False(Get<TextBlock>("ProfileNoPasswordHintText").IsVisible);
+
+            Get<Button>("AppleUnbindButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<Button>("AppleBindButton").IsVisible && !Get<Button>("AppleUnbindButton").IsVisible);
+
+            Get<Button>("AppleBindButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<Button>("AppleUnbindButton").IsVisible && !Get<Button>("AppleBindButton").IsVisible);
+            Assert.Contains("apple/login", handler.RequestedActions);
+            Assert.Contains("apple/unbind", handler.RequestedActions);
+            Assert.Contains("apple/bind", handler.RequestedActions);
+        }
+        finally
+        {
+            UnmountAccountCenter(scope, page);
+        }
+    });
+
+    private sealed class FakeAppleSignInProvider : IAppleSignInProvider
+    {
+        public bool IsSupported => true;
+        public Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<AppleSignInCredential?>(new AppleSignInCredential
+            {
+                IdentityToken = "apple.jwt.test",
+                AuthorizationCode = "apple.code.test",
+                Nonce = "apple-nonce-test"
+            });
+    }
 
     private sealed class ConfigurableMembershipHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {

@@ -84,6 +84,8 @@ public sealed class AccountRegistrationTests : IDisposable
     [InlineData("registration_expired", "注册验证已过期")]
     [InlineData("email_rate_limited", "等待冷却")]
     [InlineData("registration_pending_limit", "待验证的注册过多")]
+    [InlineData("registration_disabled", "注册暂未上线")]
+    [InlineData("registration_not_allowed", "受邀邮箱")]
     [InlineData("registration_already_completed", "注册已完成")]
     public async Task RegistrationErrorsUseTheCode_NotTheStatus(string code, string message)
     {
@@ -120,11 +122,24 @@ public sealed class AccountRegistrationTests : IDisposable
     [InlineData("1234567")]
     [InlineData("１２３４５６７８")]
     [InlineData("1234567a")]
-    public async Task EightAsciiDigitsAreRequiredBeforeAnyConfirmRequest(string code)
+    public async Task InvalidCodeLengthsAndNonAsciiDigitsAreRejectedBeforeConfirm(string code)
     {
         var pending = await Begin();
         await Assert.ThrowsAsync<ArgumentException>(() => _service.ConfirmRegistrationAsync(pending.RegistrationId, code));
         Assert.Equal(0, _handler.ConfirmRequests);
+    }
+
+    [Fact]
+    public async Task SixDigitCodesAreConfirmedAndRequestsCarryTheClientLanguage()
+    {
+        var pending = await Begin();
+        Assert.Contains(_handler.LastRequestLanguage, UiText.SupportedLanguages);
+        Assert.Equal(6, AccountHttpHandler.RegistrationCode.Length);
+        Assert.True((await _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode)).IsLoggedIn);
+        Assert.True(AccountRegistrationProgress.IsCode("123456"));
+        Assert.True(AccountRegistrationProgress.IsCode("12345678")); // Existing server codes during a rolling upgrade.
+        Assert.False(AccountRegistrationProgress.IsCode("12345"));
+        Assert.False(AccountRegistrationProgress.IsCode("１２３４５６"));
     }
 
     [Fact]

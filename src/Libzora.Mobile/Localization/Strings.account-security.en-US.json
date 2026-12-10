@@ -1,0 +1,8 @@
+{
+  "请先登录当前区域的账号。": "Sign in to an account in the current region first.",
+  "账号服务暂时不可用，请稍后重试。": "The account service is temporarily unavailable. Please try again later.",
+  "密码需为 8–128 位，且不能全部为空格。": "Password must be 8–128 characters and cannot contain only whitespace.",
+  "当前密码不正确。": "The current password is incorrect.",
+  "请输入“注销账号”确认文字。": "Enter the account closure confirmation text.",
+  "登录密码已设置。": "Sign-in password set."
+}

@@ -12,6 +12,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public const string ResetCode = "12345678";
     public const string EmailVerificationCode = "87654321";
     public AccountUser User { get; private set; } = new(Guid.NewGuid(), "fictional_member", "member@example.invalid");
+    public bool AppleSignInStartsPasswordless { get; set; }
     private string _password = Password;
     private readonly string _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
@@ -60,6 +61,26 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
                 { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
         }
+        if (action == "apple/login")
+        {
+            var apple = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AppleSignInRequest, token))!;
+            if (string.IsNullOrWhiteSpace(apple.IdentityToken)) return Error(HttpStatusCode.Unauthorized, "invalid_apple_token");
+            if (AppleSignInStartsPasswordless)
+            {
+                _password = "";
+                User = User with { AppleLinked = true, HasPassword = false };
+            }
+            else
+            {
+                User = User with { AppleLinked = true };
+            }
+            CurrentDeviceId = apple.DeviceId;
+            Revoked = false;
+            Devices.Clear();
+            Devices.Add(new(CurrentDeviceId, apple.DeviceName, apple.Platform, "active", Now, Now));
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
+                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+        }
         if (action == "password-reset/request")
         {
             PasswordResetRequests++;
@@ -83,10 +104,31 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         if (action == "session") return new(HttpStatusCode.OK) { Content = JsonContent.Create(
             new AccountSessionInfo(User, Now.AddDays(30), region), AccountJsonContext.Default.AccountSessionInfo) };
         if (action == "logout") { Revoked = true; return new(HttpStatusCode.NoContent); }
+        if (action == "apple/bind")
+        {
+            var bind = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AppleBindRequest, token))!;
+            if (string.IsNullOrWhiteSpace(bind.IdentityToken)) return Error(HttpStatusCode.Unauthorized, "invalid_apple_token");
+            User = User with { AppleLinked = true };
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+        }
+        if (action == "apple/unbind")
+        {
+            if (!User.AppleLinked) return Error(HttpStatusCode.Conflict, "apple_not_bound");
+            if (!User.HasPassword) return Error(HttpStatusCode.Conflict, "apple_unbind_requires_password");
+            User = User with { AppleLinked = false };
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+        }
         if (action == "profile")
         {
             var profile = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountProfileUpdate, token))!;
-            if (profile.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
+            if (User.HasPassword)
+            {
+                if (profile.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
+            }
+            else if (string.IsNullOrWhiteSpace(profile.AppleIdentityToken))
+            {
+                return Error(HttpStatusCode.BadRequest, "apple_reauth_required");
+            }
             if (profile.Username == UnavailableUsername) return Error(HttpStatusCode.Conflict, "username_exists");
             User = User with { Username = profile.Username };
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
@@ -94,8 +136,9 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         if (action == "password")
         {
             var change = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountPasswordChange, token))!;
-            if (change.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
+            if (User.HasPassword && change.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
             _password = change.NewPassword;
+            User = User with { HasPassword = true };
             for (var index = 0; index < Devices.Count; index++)
                 if (Devices[index].DeviceId != CurrentDeviceId) Devices[index] = Devices[index] with { State = "signed_out" };
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
@@ -118,7 +161,14 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         {
             var closure = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountClosureRequest, token))!;
             if (closure.Confirmation != "停用账号") return Error(HttpStatusCode.BadRequest, "confirmation_required");
-            if (closure.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
+            if (User.HasPassword)
+            {
+                if (closure.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
+            }
+            else if (string.IsNullOrWhiteSpace(closure.AppleIdentityToken))
+            {
+                return Error(HttpStatusCode.BadRequest, "apple_reauth_required");
+            }
             AccountClosed = true; Revoked = true;
             return new(HttpStatusCode.Accepted);
         }

@@ -165,6 +165,8 @@ def check(root: Path) -> int:
     backend_count = 0
     backend_paths = list((root / "src/Libzora.Mobile.iOS").glob("IOSNativeFrontend*.cs"))
     backend_paths += list((root / "src/Libzora.Mobile/Views").glob("ReaderPage*.cs"))
+    backend_paths += list((root / "src/Libzora.Mobile/Views").glob("AccountPage*.cs"))
+    backend_paths += list((root / "src/Libzora.Mobile/Views").glob("SyncSettingsPage*.cs"))
     for path in sorted(backend_paths):
         text = path.read_text(encoding="utf-8")
         for match in re.finditer(r'\bUiText\.Get\(\s*("(?:[^"\\]|\\.)*")', text):

@@ -17,7 +17,7 @@ macOS 自动发布另行使用 GitHub Actions Secrets 保管签名和公证凭�
 | --- | --- | --- |
 | Container | `iCloud.com.kingstacker.libzora` | iCloud Documents 共享容器 |
 | App Group | `group.com.kingstacker.libzora` | iOS 主应用与小组件共享快照 |
-| App ID（主应用） | `com.kingstacker.libzora` | 勾选 **iCloud Documents**（关联上述容器）与 **App Groups**（关联上述 Group）；首版未开启账号入口时无需勾选 Sign in with Apple |
+| App ID（主应用） | `com.kingstacker.libzora` | 勾选 **iCloud Documents**（关联上述容器）与 **App Groups**（关联上述 Group）；如需开启 Apple 登录，同时勾选 **Sign in with Apple** |
 | App ID（小组件） | `com.kingstacker.libzora.widgets` | 勾选 **App Groups**（关联 `group.com.kingstacker.libzora`） |
 | Certificate | `Apple Distribution` | 导出并导入本机登录钥匙串，供 `.ipa` 正式签名 |
 | Provisioning Profile（主应用） | **App Store Connect** 分发描述文件 | 绑定 `com.kingstacker.libzora`；包含 `beta-reports-active = true` |
@@ -61,8 +61,20 @@ APPLE_NOTARY_KEY_PATH="/path/to/AuthKey_<KEY_ID>.p8" \
 - `APPLE_IOS_SIGNING_IDENTITY`：可选；未指定时自动选取钥匙串中首个 `Apple Distribution:` 证书。
 - `APPLE_IOS_PROVISIONING_PROFILE` / `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`：可传入 `.mobileprovision` 文件路径，也可直接传入 UUID（将从 `~/Library/Developer/Xcode/UserData/Provisioning Profiles` 查找）。
 - `ENABLE_ACCOUNT_UI`：Release 构建默认为 `false`（隐藏尚未部署公网服务的登录/注册入口，保留 iCloud / S3 / WebDAV 云同步入口）；Debug 构建默认为 `true`。
-- `ENABLE_APPLE_SIGNIN`：默认为 `false`；后续启用账号系统并勾选 Apple 登录能力时再设为 `true`。
+- `ENABLE_APPLE_SIGNIN`：默认为 `false`；启用账号系统并在 Apple Developer 后台给 `com.kingstacker.libzora` 勾选 Sign in with Apple（重新生成分发描述文件）后设为 `true`。
+- `ENABLE_REGISTRATION`：默认为 `false`；供内测启用注册表单时设为 `true`。
 - `IOS_TESTFLIGHT_USE_LLVM`：默认为 `true`。本地内部测试可设为 `false` 以缩短 Intel Mac 上的打包时间，Release 构建仍使用 AOT 编译。
+
+内测账号系统与 Apple 登录示例命令（同时需部署 `Libzora_server` 并配置 HTTPS 域名与 `Server__Apple__Audiences__0=com.kingstacker.libzora`；若需在注销/解绑时吊销 Apple 令牌，还需在服务端配置 Sign in with Apple 的 Key ID、Team ID 与 `.p8` 私钥路径，并在 Apple Developer 后台配置 Email Communication 域名以支持隐藏邮件地址转发）：
+
+```bash
+ENABLE_ACCOUNT_UI=true \
+ENABLE_APPLE_SIGNIN=true \
+ENABLE_REGISTRATION=true \
+APPLE_IOS_PROVISIONING_PROFILE="/path/to/Libzora_AppStore.mobileprovision" \
+APPLE_IOS_WIDGET_PROVISIONING_PROFILE="/path/to/Libzora_Widgets_AppStore.mobileprovision" \
+  bash scripts/build-ios-testflight.sh 1.1.8 16 artifacts/ios-testflight
+```
 
 ## 3. 首次上传的出口加密合规提示（Export Compliance）
 

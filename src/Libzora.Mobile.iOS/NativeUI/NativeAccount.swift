@@ -21,23 +21,23 @@ struct NativeAccountPage: View {
     @State private var emailCode = ""
     @State private var emailCodeSent = false
     @State private var confirmUnbindApple = false
+    @State private var showingEditProfile = false
+    @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
-    @State private var closePassword = ""
-    @State private var closeConfirmation = ""
-    @State private var closeError = ""
     @State private var loading = true
     @State private var busy = false
     @State private var status = ""
     @State private var actionTask: Task<Void, Never>?
 
     /// Mirrors Libzora.Core.AccountAvailability.RegistrationAvailable. UI tests
-    /// opt in with --libzora-enable-registration; distributed builds stay closed.
+    /// opt in with --libzora-enable-registration; release builds follow C# config.
     private var registrationAvailable: Bool {
 #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--libzora-enable-registration")
-#else
-        false
+        if ProcessInfo.processInfo.arguments.contains("--libzora-enable-registration") {
+            return true
+        }
 #endif
+        return store.registrationAvailable
     }
 
     var body: some View {
@@ -47,6 +47,7 @@ struct NativeAccountPage: View {
                 NativeMembershipSections(store: store, onSignOut: { signOut() },
                                          signingOut: busy, accountStatus: status)
                 emailVerificationSection
+                accountSecuritySection
                 appleLinkSection
                 closeAccountSection
             } else if registration.pending != nil {
@@ -78,7 +79,7 @@ struct NativeAccountPage: View {
                                  identifier: "account.usernameField")
                         .textContentType(.username)
                     if resetMode {
-                        accountField(L("邮箱验证码（8 位）"), text: $resetCode, identifier: "account.reset.code")
+                        accountField(L("邮箱验证码"), text: $resetCode, identifier: "account.reset.code")
                             .textContentType(.oneTimeCode)
                         accountField(L("新密码（8–128 位）"), text: $resetPassword, secure: true,
                                      identifier: "account.reset.password")
@@ -107,12 +108,12 @@ struct NativeAccountPage: View {
                             accountFooterText(L("3–32 位字母、数字、点、下划线或连字符"))
                         }
                     } else if resetMode {
-                        accountFooterText(L("验证码 15 分钟内有效。"))
+                        accountFooterText(L("有效期以邮件为准。"))
                     }
                 }
                 regionSection
                 actionSection
-                if !resetMode {
+                if !resetMode && (!register || registrationAvailable) {
                     appleSignInSection
                 }
             }
@@ -127,10 +128,21 @@ struct NativeAccountPage: View {
             } message: {
                 Text(L("解绑后将无法再使用此 Apple ID 直接登录当前账号。"))
             }
-            .sheet(isPresented: $showingCloseAccount, onDismiss: {
-                closePassword = ""; closeConfirmation = ""; closeError = ""
-            }) {
-                closeAccountSheet
+            .sheet(isPresented: $showingEditProfile) {
+                NativeEditProfileSheet(store: store, isPresented: $showingEditProfile) { message in
+                    status = message
+                }
+            }
+            .sheet(isPresented: $showingPasswordSheet) {
+                NativePasswordSheet(store: store, isPresented: $showingPasswordSheet) { message in
+                    status = message
+                }
+            }
+            .sheet(isPresented: $showingCloseAccount) {
+                NativeCloseAccountSheet(store: store, isPresented: $showingCloseAccount) { message in
+                    serverUrl = store.account?.serverUrl ?? serverUrl
+                    status = message
+                }
             }
             .task { await load() }
             .onReceive(registrationClock) { registrationNow = $0 }
@@ -251,7 +263,7 @@ struct NativeAccountPage: View {
     }
 
     /// The registered email can only be verified while signed in; recovery and
-    /// verification share the same 8-digit, 15-minute code.
+    /// verification use the server's code policy and expiry.
     @ViewBuilder private var emailVerificationSection: some View {
         Section {
             if let user = store.account?.user {
@@ -263,7 +275,7 @@ struct NativeAccountPage: View {
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                         .accessibilityIdentifier("account.email.missing")
                 } else if emailCodeSent {
-                    accountField(L("邮箱验证码（8 位）"), text: $emailCode, identifier: "account.email.code")
+                    accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
                         .textContentType(.oneTimeCode)
                     Button { verifyEmail() } label: {
                         centeredActionLabel(L("确认验证"), tint: Color(uiColor: .systemBlue))
@@ -279,7 +291,7 @@ struct NativeAccountPage: View {
             Text(L("邮箱验证"))
         } footer: {
             if let user = store.account?.user, user.emailVerified != true, user.email != nil {
-                Text(emailCodeSent ? L("验证码已发送至注册邮箱（15 分钟内有效）。") : L("注册邮箱尚未验证。验证后可找回密码。"))
+                Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
                     .font(NativeTheme.font(12, relativeTo: .caption))
                     .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
@@ -424,26 +436,51 @@ struct NativeAccountPage: View {
 
     @ViewBuilder private var appleSignInSection: some View {
         Section {
-            Button {
+            NativeAppleSignInButton(
+                registerMode: register && registrationAvailable,
+                colorScheme: colorScheme
+            ) {
                 signInWithApple()
-            } label: {
-                HStack(spacing: 7) {
-                    Spacer(minLength: 0)
-                    Image(systemName: "apple.logo")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(L("通过 Apple 登录"))
-                        .font(NativeTheme.font().weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(NativeTheme.ink)
-                .frame(minHeight: 26)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("通过 Apple 登录"))
-            .accessibilityIdentifier("account.apple.signin")
+            .disabled(busy)
+            .frame(height: 44)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
         } footer: {
             accountFooterText(L("使用 Apple ID 登录或自动创建当前区域账号，也可在登录后与已有账号绑定。"))
+        }
+    }
+
+    @ViewBuilder private var accountSecuritySection: some View {
+        if let user = store.account?.user {
+            Section {
+                Button {
+                    showingEditProfile = true
+                } label: {
+                    NativeSettingsRow(title: L("修改用户名"), value: user.username, verticalPadding: 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("account.profile.open")
+
+                Button {
+                    showingPasswordSheet = true
+                } label: {
+                    NativeSettingsRow(
+                        title: user.passwordConfigured ? L("修改登录密码") : L("设置登录密码"),
+                        value: user.passwordConfigured ? "" : L("未设置"),
+                        detailColor: user.passwordConfigured ? NativeTheme.muted : NativeTheme.warning,
+                        verticalPadding: 4
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("account.password.open")
+            } header: {
+                Text(L("账号资料与安全"))
+            } footer: {
+                if !user.passwordConfigured {
+                    accountFooterText(L("当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。"))
+                }
+            }
         }
     }
 
@@ -461,7 +498,11 @@ struct NativeAccountPage: View {
                     }
                     .accessibilityIdentifier("account.apple.linked")
                     Button(role: .destructive) {
-                        confirmUnbindApple = true
+                        if !user.passwordConfigured {
+                            status = L("请先设置登录密码后再解绑 Apple ID，以免无法登录。")
+                        } else {
+                            confirmUnbindApple = true
+                        }
                     } label: {
                         HStack {
                             Text(L("解绑 Apple ID"))
@@ -511,7 +552,8 @@ struct NativeAccountPage: View {
                 args["region"] = store.account?.region ?? 1
                 let account: AccountStatus = try await store.request("settings.account.apple.login", args)
                 guard !Task.isCancelled else { return }
-                store.account = account; status = ""
+                store.rememberAppleCredential(credential, for: account)
+                status = ""
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
@@ -519,7 +561,7 @@ struct NativeAccountPage: View {
     }
 
     private func bindAppleId() {
-        guard !busy else { return }
+        guard !busy, let expectedScope = store.account?.scope else { return }
         busy = true; status = L("正在绑定 Apple ID…")
         actionTask = Task {
             defer { busy = false }
@@ -531,10 +573,10 @@ struct NativeAccountPage: View {
                 guard !Task.isCancelled else { return }
                 let account: AccountStatus = try await store.request(
                     "settings.account.apple.bind",
-                    credential.bridgeArguments
+                    credential.bridgeArguments.merging(expectedScope.bridgeArguments) { _, value in value }
                 )
                 guard !Task.isCancelled else { return }
-                store.account = account
+                store.rememberAppleCredential(credential, for: account)
                 status = L("Apple ID 绑定成功。")
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -543,14 +585,13 @@ struct NativeAccountPage: View {
     }
 
     private func unbindAppleId() {
-        guard !busy else { return }
+        guard !busy, let expectedScope = store.account?.scope else { return }
         busy = true; status = L("正在解绑 Apple ID…")
         actionTask = Task {
             defer { busy = false }
             do {
-                let account: AccountStatus = try await store.request("settings.account.apple.unbind")
+                let _: AccountStatus = try await store.request("settings.account.apple.unbind", expectedScope.bridgeArguments)
                 guard !Task.isCancelled else { return }
-                store.account = account
                 status = L("已解绑 Apple ID。")
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -561,9 +602,6 @@ struct NativeAccountPage: View {
     @ViewBuilder private var closeAccountSection: some View {
         Section {
             Button(role: .destructive) {
-                closePassword = ""
-                closeConfirmation = ""
-                closeError = ""
                 showingCloseAccount = true
             } label: {
                 HStack {
@@ -573,105 +611,14 @@ struct NativeAccountPage: View {
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("account.close.open")
-        } header: {
-            Text(L("账号安全"))
         } footer: {
             accountFooterText(L("注销后当前账号不可再使用，所有已登录设备将下线，此操作不可撤销；本机已保存的书籍不会被删除。"))
         }
     }
 
-    private var closeConfirmationMatches: Bool {
-        let trimmed = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed == (NativeLocalization.language == "zh-CN" ? L("注销账号") : L("注销确认文字"))
-    }
-
-    private var canSubmitCloseAccount: Bool {
-        !busy && closePassword.count >= 8 && closeConfirmationMatches
-    }
-
-    private var closeAccountSheet: some View {
-        NavigationView {
-            NativeForm {
-                Section {
-                    Text(L("注销后此账号不可再使用，所有已登录设备会立即退出且无法恢复。本机书库中的本地书籍会保留。"))
-                        .font(NativeTheme.font(13))
-                        .foregroundStyle(NativeTheme.secondary)
-                }
-                Section {
-                    accountField(L("当前登录密码"), text: $closePassword, secure: true,
-                                 identifier: "account.close.password")
-                        .textContentType(.password)
-                    accountField(L("输入“注销账号”确认"), text: $closeConfirmation,
-                                 identifier: "account.close.confirmation")
-                } header: {
-                    Text(L("安全验证"))
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        accountFooterText(L("请输入当前密码并输入“注销账号”以确认注销。"))
-                        if !closeError.isEmpty {
-                            Text(closeError)
-                                .font(NativeTheme.font(12, relativeTo: .caption))
-                                .foregroundStyle(Color(uiColor: .systemRed))
-                                .accessibilityIdentifier("account.close.error")
-                        }
-                    }
-                }
-                Section {
-                    Button(role: .destructive) {
-                        submitCloseAccount()
-                    } label: {
-                        centeredActionLabel(
-                            busy ? L("正在注销账号…") : L("确认注销账号"),
-                            tint: canSubmitCloseAccount ? Color(uiColor: .systemRed) : NativeTheme.muted
-                        )
-                    }
-                    .disabled(!canSubmitCloseAccount)
-                    .accessibilityIdentifier("account.close.confirm")
-                }
-            }
-            .textInputAutocapitalization(.never)
-            .disableAutocorrection(true)
-            .navigationTitle(L("注销账号"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("取消")) { showingCloseAccount = false }
-                        .disabled(busy)
-                }
-            }
-        }
-        .navigationViewStyle(.stack)
-        .font(NativeTheme.font())
-        .foregroundStyle(NativeTheme.ink)
-        .tint(NativeTheme.ink)
-    }
-
-    private func submitCloseAccount() {
-        guard canSubmitCloseAccount else { return }
-        busy = true; closeError = ""
-        let currentPassword = closePassword
-        actionTask = Task {
-            defer { busy = false }
-            do {
-                let result: MessageResult = try await store.request("settings.account.close", [
-                    "currentPassword": currentPassword,
-                    "confirmation": closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
-                ])
-                let account: AccountStatus = try await store.request("settings.account.get")
-                guard !Task.isCancelled else { return }
-                closePassword = ""; closeConfirmation = ""; closeError = ""
-                showingCloseAccount = false
-                store.account = account; serverUrl = account.serverUrl
-                status = result.message
-            } catch {
-                if !Task.isCancelled { closeError = error.localizedDescription }
-            }
-        }
-    }
-
     @ViewBuilder private var registrationSection: some View {
         Section {
-            accountField(L("邮箱验证码（8 位）"), text: $registrationCode, identifier: "account.registration.code")
+            accountField(L("邮箱验证码"), text: $registrationCode, identifier: "account.registration.code")
                 .textContentType(.oneTimeCode).keyboardType(.numberPad)
                 .onChange(of: registrationCode) { value in
                     registrationCode = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8))

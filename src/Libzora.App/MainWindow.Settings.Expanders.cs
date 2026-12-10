@@ -42,6 +42,8 @@ public partial class MainWindow
                 await RefreshPlatformDiagnosticsAsync();
             else if (ReferenceEquals(sender, SettingsLocalResourcesExpander))
                 await RefreshManagedResourcesAsync(_lifetimeCancellation.Token);
+            else if (ReferenceEquals(sender, SettingsS3Expander))
+                await RefreshICloudReadinessAsync();
             else if (ReferenceEquals(sender, SettingsStorageUsageExpander))
                 await RefreshStorageUsageAsync();
             else if (ReferenceEquals(sender, SettingsMcpExpander))
@@ -140,6 +142,8 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(SettingsSearchBox.Text))
             SettingsSearchBox_TextChanged(null, new TextChangedEventArgs(TextBox.TextChangedEvent));
         UpdateAccountSyncPresentation();
+        if (iCloud && IsLoaded) _ = RefreshICloudReadinessAsync();
+        else if (!iCloud) { _iCloudReadinessCancellation?.Cancel(); _iCloudReadinessVersion++; }
 
         static void SetProviderVisibility(Control control, bool visible)
         {
@@ -243,10 +247,13 @@ public partial class MainWindow
         S3SyncNowButton.Classes.Set("quiet", true);
         S3SaveSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && (_s3SettingsDirty || requiresProviderConfirmation);
         S3DiscardSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && _s3SettingsDirty;
+        S3SyncEnabledCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving;
+        S3AutomaticSyncCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving;
         S3TestConnectionButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && _s3TestConnectionCancellation is null;
         S3SyncNowButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && !_s3SettingsDirty
             && saved.IsConfigured && saved.HasChosenCustomProvider
             && _s3SyncService.AvailableProviders.Any(provider => provider.Provider == saved.Provider);
+        UpdateICloudReadinessControls();
     }
 
     private void S3DiscardSettingsButton_Click(object? sender, RoutedEventArgs e)

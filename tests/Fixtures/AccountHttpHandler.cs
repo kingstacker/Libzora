@@ -15,7 +15,8 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     public int CredentialRequests { get; private set; }
     public int ConfirmRequests { get; private set; }
     public int ResendRequests { get; private set; }
-    public const string RegistrationCode = "12345678";
+    public const string RegistrationCode = "123456";
+    public string? LastRequestLanguage { get; private set; }
     public string? NextRegistrationError { get; set; }
     public bool ReturnLegacyRegistrationSession { get; set; }
     public string? LastRegistrationAction { get; private set; }
@@ -32,6 +33,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         RequestCount++;
+        LastRequestLanguage = request.Headers.AcceptLanguage.FirstOrDefault()?.Value;
         var region = request.Headers.GetValues("X-Libzora-Region").Single() == "international" ? AccountRegion.International : AccountRegion.China;
         LastRequestRegion = region;
         var session = _sessions[region];

@@ -29,7 +29,7 @@ public sealed class AccountRegistrationProgress
     public bool IsExpired(DateTimeOffset now) => Pending is null || Pending.ExpiresAt <= now;
     public int RemainingSeconds(DateTimeOffset now) => Pending is null ? 0 : Seconds(Pending.ExpiresAt, now);
     public int ResendSeconds(DateTimeOffset now) => Seconds(ResendAt, now);
-    public static bool IsCode(string? code) => code is { Length: 8 } && code.All(char.IsAsciiDigit);
+    public static bool IsCode(string? code) => code is { Length: 6 or 8 } && code.All(char.IsAsciiDigit);
     private static int Seconds(DateTimeOffset until, DateTimeOffset now) =>
         (int)Math.Clamp(Math.Ceiling((until - now).TotalSeconds), 0, int.MaxValue);
 }

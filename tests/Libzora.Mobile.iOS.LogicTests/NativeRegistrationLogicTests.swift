@@ -28,9 +28,18 @@ struct NativeRegistrationLogicTests {
         policy.update(renewed, now: now.addingTimeInterval(60))
         precondition(policy.remainingSeconds(now.addingTimeInterval(60)) == 900)
         precondition(!policy.canResend(now.addingTimeInterval(60)))
-        policy.clear()
+        policy.invalidatePending()
         precondition(policy.pending == nil)
-        precondition(!policy.canConfirm("12345678", now: now))
-        print("Native registration logic: pending, six digits and legacy compatibility, expiry, resend cooldown and return passed")
+        precondition(!policy.canConfirm("12345678", now: now.addingTimeInterval(60)))
+        precondition(!policy.canRequestCode(now.addingTimeInterval(60)))
+        precondition(policy.canRequestCode(now.addingTimeInterval(120)))
+        policy.clear()
+        precondition(policy.canRequestCode(now))
+        // A rejected first request still enforces Retry-After with no pending ID.
+        policy.applyRetry(after: 90, now: now)
+        precondition(policy.pending == nil)
+        precondition(!policy.canRequestCode(now.addingTimeInterval(89)))
+        precondition(policy.canRequestCode(now.addingTimeInterval(90)))
+        print("Native registration logic: pending, six digits and legacy compatibility, expiry, resend cooldown, editing and Retry-After passed")
     }
 }

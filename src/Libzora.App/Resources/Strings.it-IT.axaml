@@ -3877,4 +3877,9 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.2F46299D9059A897">ID Apple scollegato.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">Questo account non ha ancora una password. Impostane una prima di chiudere l’account.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Digita «DELETE», poi verifica la tua identità con l’ID Apple dopo l’invio.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Completa la verifica di sicurezza per continuare.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">La verifica di sicurezza non è valida o è scaduta. Riprova.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Troppi tentativi. Richiedi un nuovo codice più tardi.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Richiesta del codice ricevuta. Controlla la posta.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Impossibile aprire la verifica di sicurezza. Riprova più tardi.</x:String>
 </ResourceDictionary>

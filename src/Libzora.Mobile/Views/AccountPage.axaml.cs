@@ -20,6 +20,7 @@ public partial class AccountPage : UserControl, IShellPage
     private bool _presentingTrial;
     private bool _resetMode;
     private bool _emailCodeSent;
+    private readonly global::Libzora.AccountMailCooldown _mailCooldown = new();
     private AccountStatus? _status;
     private DeviceFeatureStatus? _memberStatus;
     private MembershipLoadState _membershipState;
@@ -39,6 +40,7 @@ public partial class AccountPage : UserControl, IShellPage
         bool registrationAvailable = false)
     {
         _accounts = accounts;
+        accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _membership = membership;
         _shell = shell;
         _registrationAvailable = registrationAvailable;
@@ -214,6 +216,7 @@ public partial class AccountPage : UserControl, IShellPage
         ShowStatus(null);
         try
         {
+            _mailCooldown.Clear();
             Present(await _accounts.SelectRegionAsync(region, _lifetime.Token));
             Present(await _accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token));
             await LoadMembershipAsync(sectionOnly: false);
@@ -376,7 +379,7 @@ public partial class AccountPage : UserControl, IShellPage
         ShowStatus("正在发送验证码…");
         try
         {
-            await _accounts.RequestPasswordResetAsync(ServerUrlBox.Text ?? "", identifier, _lifetime.Token);
+            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(ServerUrlBox.Text ?? "", identifier, _lifetime.Token));
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
@@ -384,6 +387,11 @@ public partial class AccountPage : UserControl, IShellPage
             ResetCodeBox.Focus();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AccountApiException failure)
+        {
+            _mailCooldown.Track(ForgotPasswordButton, failure.RetryAfterSeconds);
+            ShowStatus(failure.Message);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
         finally { SetBusy(false); }
     }
@@ -427,7 +435,7 @@ public partial class AccountPage : UserControl, IShellPage
         ShowStatus("正在发送邮箱验证码…");
         try
         {
-            await _accounts.RequestEmailVerificationAsync(_lifetime.Token);
+            _mailCooldown.Track(SendEmailCodeButton, await _accounts.RequestEmailVerificationAsync(_lifetime.Token));
             _emailCodeSent = true;
             EmailCodeBox.Text = "";
             PresentEmailVerification();
@@ -435,6 +443,11 @@ public partial class AccountPage : UserControl, IShellPage
             ShowStatus("验证码已发送至注册邮箱，有效期以邮件为准。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AccountApiException failure)
+        {
+            _mailCooldown.Track(SendEmailCodeButton, failure.RetryAfterSeconds);
+            ShowStatus(failure.Message);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
         finally { SetBusy(false); }
     }
@@ -464,8 +477,12 @@ public partial class AccountPage : UserControl, IShellPage
 
     private void OnBackClick(object? sender, RoutedEventArgs e) => _shell?.GoBack();
 
+    private Task<string?> ShowAccountCaptchaAsync(Uri page, CancellationToken token) => global::Libzora.AccountCaptchaPresenter.ShowAsync(this, page, token);
+
     public void OnClosed()
     {
+        _mailCooldown.Clear();
+        if (_accounts?.CaptchaProvider == ShowAccountCaptchaAsync) _accounts.CaptchaProvider = null;
         UiText.LanguageChanged -= OnSecurityLanguageChanged;
         if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated;
         CancelMembershipLoad();

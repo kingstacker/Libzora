@@ -13,7 +13,7 @@ public sealed partial class AccountService
         AccountRegion Region, string Email);
 
     public async Task<AccountRegistrationPending> BeginRegistrationAsync(string serverUrl, string username,
-        string password, string email, string confirmPassword, CancellationToken cancellationToken = default)
+        string password, string email, string confirmPassword, CancellationToken cancellationToken = default, string? captcha = null)
     {
         var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
         username = username.Trim(); email = email.Trim();
@@ -32,7 +32,7 @@ public sealed partial class AccountService
             using var request = Request(HttpMethod.Post, endpoint, "register");
             request.Content = JsonContent.Create(new AccountCredentials { Username = username, Email = email,
                 Password = password, ConfirmPassword = confirmPassword, Region = _region,
-                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform },
+                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha },
                 AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
             EnsureSuccess(response, register: true);
@@ -77,7 +77,7 @@ public sealed partial class AccountService
     }
 
     public async Task<AccountRegistrationPending> ResendRegistrationAsync(Guid registrationId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? captcha = null)
     {
         await _gate.WaitAsync(cancellationToken);
         try
@@ -85,7 +85,7 @@ public sealed partial class AccountService
             await LoadAsync(cancellationToken);
             var scope = RegistrationScope(registrationId);
             using var request = Request(HttpMethod.Post, scope.Endpoint, "register/resend");
-            request.Content = JsonContent.Create(new AccountRegistrationResend { RegistrationId = registrationId },
+            request.Content = JsonContent.Create(new AccountRegistrationResend { RegistrationId = registrationId, TurnstileToken = captcha },
                 AccountJsonContext.Default.AccountRegistrationResend);
             using var response = await SendAsync(request, cancellationToken);
             EnsureSuccess(response, register: true);

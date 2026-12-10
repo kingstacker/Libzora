@@ -3882,4 +3882,9 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.2F46299D9059A897">Apple ID unlinked.</x:String>
     <x:String x:Key="Ui.Auto.92EFD583786B3794">This account does not have a password yet. Set a password before closing your account.</x:String>
     <x:String x:Key="Ui.Auto.989B9A7F01C9F0D3">Type DELETE, then verify your identity with Apple ID after submitting.</x:String>
+    <x:String x:Key="Ui.Auto.CA8119AEAC7AF082">Complete the security check to continue.</x:String>
+    <x:String x:Key="Ui.Auto.7C6720747F743FA3">The security check was invalid or expired. Please try again.</x:String>
+    <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Too many code attempts. Request a new code later.</x:String>
+    <x:String x:Key="Ui.Auto.07C83629AFF5906A">Code request received. Check your email.</x:String>
+    <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">The security check could not open. Please try again later.</x:String>
 </ResourceDictionary>

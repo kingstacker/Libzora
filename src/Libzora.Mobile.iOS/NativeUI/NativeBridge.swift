@@ -7,6 +7,11 @@ public typealias ManagedRequest = @convention(c) (Int64, UnsafePointer<CChar>?) 
 
 struct NativeFailure: LocalizedError {
     let message: String
+    let code: String?
+    let retryAfterSeconds: Int?
+    init(message: String, code: String? = nil, retryAfterSeconds: Int? = nil) {
+        self.message = message; self.code = code; self.retryAfterSeconds = retryAfterSeconds
+    }
     var errorDescription: String? { message }
 }
 
@@ -14,6 +19,8 @@ private struct Reply<Value: Decodable>: Decodable {
     let ok: Bool
     let result: Value?
     let error: String?
+    let errorCode: String?
+    let retryAfterSeconds: Int?
 }
 
 struct Done: Decodable {}
@@ -381,7 +388,7 @@ final class NativeStore: ObservableObject {
                     do {
                         let reply = try JSONDecoder().decode(Reply<Value>.self, from: data)
                         if reply.ok, let value = reply.result { continuation.resume(returning: value) }
-                        else { continuation.resume(throwing: NativeFailure(message: reply.error ?? L("操作失败"))) }
+                        else { continuation.resume(throwing: NativeFailure(message: reply.error ?? L("操作失败"), code: reply.errorCode, retryAfterSeconds: reply.retryAfterSeconds)) }
                     } catch { continuation.resume(throwing: error) }
                 }
                 if Task.isCancelled { cancel(id); return }

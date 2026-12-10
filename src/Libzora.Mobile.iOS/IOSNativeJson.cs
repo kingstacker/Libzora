@@ -127,6 +127,8 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(ReadingPeriodBucket[]))]
 [JsonSerializable(typeof(ReadingMedal[]))]
 [JsonSerializable(typeof(AccountStatus))]
+[JsonSerializable(typeof(AccountRegistrationPending))]
+[JsonSerializable(typeof(AccountCaptchaRequest))]
 [JsonSerializable(typeof(DeviceFeatureStatus))]
 [JsonSerializable(typeof(S3SyncSettings))]
 [JsonSerializable(typeof(SyncProviderReadiness))]

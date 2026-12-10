@@ -8,7 +8,7 @@ namespace Libzora.Core;
 public static class AccountServerEndpoints
 {
     public const string ChinaDefaultServerUrl = "http://127.0.0.1:5088";
-    public const string InternationalDefaultServerUrl = "http://127.0.0.1:5089";
+    public const string InternationalDefaultServerUrl = "https://api.libzora.org";
 
     public const string ChinaEnvironmentVariable = "LIBZORA_ACCOUNT_SERVER_CHINA";
     public const string InternationalEnvironmentVariable = "LIBZORA_ACCOUNT_SERVER_INTERNATIONAL";

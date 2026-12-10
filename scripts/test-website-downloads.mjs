@@ -212,5 +212,5 @@ test('the no-JavaScript build uses the same GitHub package URLs, never mirror UR
   const packages = snapshot.assets.filter(asset => /\.(exe|zip|dmg|deb|tar\.gz)$/i.test(asset.name));
   assert.equal(urls.length, 8);
   assert.deepEqual(urls.sort(), packages.map(asset => asset.browser_download_url).sort());
-  assert(!result.stdout.includes('libzora.stacker.beauty/dl/'));
+  assert(!result.stdout.includes('libzora.org/dl/'));
 });

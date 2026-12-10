@@ -17,10 +17,10 @@
 
 所有客户端前端共用 `src/Libzora.Core/AccountServerEndpoints.cs`：
 
-| 字段 | 当前本机默认值 | 正式部署时修改为 |
+| 字段 | 当前默认值 | 说明 |
 | --- | --- | --- |
-| `ChinaDefaultServerUrl` | `http://127.0.0.1:5088` | 中国区账号服务的 HTTPS 基址 |
-| `InternationalDefaultServerUrl` | `http://127.0.0.1:5089` | 国际区账号服务的 HTTPS 基址 |
+| `ChinaDefaultServerUrl` | `http://127.0.0.1:5088` | 中国区配置保持不变，正式部署时使用独立 HTTPS 基址 |
+| `InternationalDefaultServerUrl` | `https://api.libzora.org` | 国际区账号服务的 HTTPS 基址 |
 
 修改这两个常量后重新构建要分发的客户端即可；不需要在桌面、共享移动端和原生 iOS 前端
 分别搜索替换地址。它们是直接编译的 C# 值，不依赖程序集反射或运行时读取外部配置文件。

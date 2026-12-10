@@ -72,7 +72,7 @@ public sealed class CalibreSetupServiceTests
                         "http" => throw new HttpRequestException("offline"),
                         _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(scenario == "json" ? "{broken" : manifest) }
                     };
-                Assert.Equal("libzora.stacker.beauty", uri.Host);
+                Assert.Equal("libzora.org", uri.Host);
                 return scenario == "file404" ? new HttpResponseMessage(HttpStatusCode.NotFound) : Bytes(mirror);
             }));
             await service.DownloadCalibreArtifactAsync(target, officialUri, destination, 1024, null, CancellationToken.None);
@@ -82,7 +82,7 @@ public sealed class CalibreSetupServiceTests
             if (success)
             {
                 Assert.Equal(2, requests.Count);
-                Assert.All(requests, uri => Assert.Equal("libzora.stacker.beauty", uri.Host));
+                Assert.All(requests, uri => Assert.Equal("libzora.org", uri.Host));
             }
             else Assert.Equal(officialUri, requests.Last());
         }
@@ -90,7 +90,7 @@ public sealed class CalibreSetupServiceTests
     }
 
     [Theory]
-    [InlineData("https://libzora.stacker.beauty/dl/file")]
+    [InlineData("https://libzora.org/dl/file")]
     [InlineData("https://calibre-ebook.com/dist/win64")]
     [InlineData("https://download.calibre-ebook.com/file")]
     [InlineData("https://github.com/file")]
@@ -99,7 +99,7 @@ public sealed class CalibreSetupServiceTests
 
     [Theory]
     [InlineData("https://unknown.test/file")]
-    [InlineData("http://libzora.stacker.beauty/file")]
+    [InlineData("http://libzora.org/file")]
     public void RejectsUntrustedUri(string uri) => Assert.Throws<InvalidDataException>(() => CalibreSetupService.EnsureTrustedDownloadUri(new Uri(uri)));
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class CalibreSetupServiceTests
             using var service = new CalibreSetupService(new StubHandler(request =>
             {
                 requests++;
-                Assert.Equal("libzora.stacker.beauty", request.RequestUri!.Host);
+                Assert.Equal("libzora.org", request.RequestUri!.Host);
                 return request.RequestUri == CalibreSetupService.MirrorManifestUri
                     ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) }
                     : Bytes(payload);

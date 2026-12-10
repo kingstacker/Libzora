@@ -115,6 +115,8 @@ public sealed partial class AccountService : IDisposable
             => MemberEntitlements.AccountCloudRequirement,
         "invalid_membership" => "账号服务返回了无效的响应。",
         "rate_limited" => "请求过于频繁，请稍后再试。",
+        "registration_disabled" => "注册暂未上线，当前版本无需注册即可免费使用全部功能。",
+        "registration_not_allowed" => "当前仅开放受邀邮箱注册，请联系管理员。",
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
         "invalid_registration_code" => "注册验证码不正确，请检查邮件中的验证码。",

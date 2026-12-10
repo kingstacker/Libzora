@@ -99,11 +99,25 @@ struct ReaderFontOption: Decodable, Identifiable, Equatable {
 struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption] }
 struct ReaderFontInstall: Decodable { let key: String; let path: String; let previewName: String }
 struct ProfileSummary: Decodable { let version: String; let sync: String; let ai: String; let kindle: String; let storage: String; let account: AccountStatus }
-struct AccountUser: Decodable { let id: String; let username: String; let email: String?; let emailVerified: Bool?; let appleLinked: Bool? }
+struct AccountUser: Decodable {
+    let id: String
+    let username: String
+    let email: String?
+    let emailVerified: Bool?
+    let appleLinked: Bool?
+    let hasPassword: Bool?
+    var passwordConfigured: Bool { hasPassword ?? true }
+}
 struct AccountStatus: Decodable {
     let serverUrl: String; let user: AccountUser?; let expiresAt: String?; let isLoggedIn: Bool
     let region: Int; let requiresDataRestart: Bool
+    var sessionGeneration: Int64? = nil
     var regionName: String { region == 1 ? L("国际区") : L("中国区") }
+    var scope: NativeAccountScope? {
+        guard isLoggedIn, let user else { return nil }
+        return NativeAccountScope(region: region, accountId: user.id, serverUrl: serverUrl,
+                                  sessionGeneration: sessionGeneration ?? 0)
+    }
 }
 
 struct AccountDevice: Decodable, Identifiable {
@@ -225,6 +239,14 @@ struct NativeSyncProviderOption: Decodable, Identifiable {
     let displayName: String
     var id: Int { provider }
 }
+struct NativeSyncReadiness: Decodable {
+    var state = 1
+    var title = L("正在检查 iCloud…")
+    var message: String?
+    var canSync = false
+    var canSaveEnabled = false
+}
+
 struct SyncFormSnapshot: Decodable {
     let settings: SyncForm
     let summary: String

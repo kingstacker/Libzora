@@ -35,6 +35,8 @@
     <EnableICloud Condition="'$(EnableICloud)' == ''">true</EnableICloud>
     <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
     <EnableAppleSignIn Condition="'$(EnableAppleSignIn)' == ''">false</EnableAppleSignIn>
+    <EnableRegistration Condition="'$(EnableRegistration)' == ''">false</EnableRegistration>
+    <DefineConstants Condition="'$(EnableRegistration)' == 'true'">$(DefineConstants);LIBZORA_ENABLE_REGISTRATION</DefineConstants>
     <EnableAccountUi Condition="'$(EnableAccountUi)' == '' And '$(Configuration)' == 'Debug'">true</EnableAccountUi>
     <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">false</EnableAccountUi>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>

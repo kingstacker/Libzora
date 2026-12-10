@@ -29,7 +29,11 @@ public partial class AccountPage : UserControl, IShellPage
 
     public TimeSpan MembershipLoadTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
-    public AccountPage() => InitializeComponent();
+    public AccountPage()
+    {
+        InitializeComponent();
+        ApplySecurityLocalization();
+    }
 
     public AccountPage(AccountService accounts, MobileShell shell, DeviceMembershipService? membership = null,
         bool registrationAvailable = false)
@@ -39,6 +43,8 @@ public partial class AccountPage : UserControl, IShellPage
         _shell = shell;
         _registrationAvailable = registrationAvailable;
         InitializeComponent();
+        ApplySecurityLocalization();
+        UiText.LanguageChanged += OnSecurityLanguageChanged;
         accounts.DeviceInvalidated += OnDeviceInvalidated;
         KeyboardAvoidance.Attach(this, FormScroller, ActionBar);
         Loaded += async (_, _) =>
@@ -69,6 +75,21 @@ public partial class AccountPage : UserControl, IShellPage
             finally { SetBusy(false); }
         };
     }
+
+    private void ApplySecurityLocalization()
+    {
+        SetPasswordTitleText.Text = UiText.Get("设置登录密码");
+        SetPasswordHintText.Text = UiText.Get("当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。");
+        SetPasswordBox.PlaceholderText = UiText.Get("新密码（8–128 位）");
+        SetPasswordConfirmBox.PlaceholderText = UiText.Get("确认新密码");
+        SetPasswordButton.Content = UiText.Get("设置登录密码");
+    }
+
+    private void OnSecurityLanguageChanged(object? sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!_lifetime.IsCancellationRequested) ApplySecurityLocalization();
+        });
 
     private void OnDeviceInvalidated(object? sender, AccountDeviceInvalidatedEventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
@@ -102,8 +123,10 @@ public partial class AccountPage : UserControl, IShellPage
         RegionPanel.IsVisible = !status.IsLoggedIn;
         ApplyResetMode();
         SignOutButton.IsVisible = status.IsLoggedIn;
+        var hasPassword = status.User?.HasPassword ?? true;
+        SetPasswordSection.IsVisible = status.IsLoggedIn && !hasPassword;
         CloseAccountSection.IsVisible = status.IsLoggedIn;
-        if (!status.IsLoggedIn)
+        if (!status.IsLoggedIn || !hasPassword)
         {
             CloseAccountFormBorder.IsVisible = false;
             ClosePasswordBox.Text = "";
@@ -160,6 +183,7 @@ public partial class AccountPage : UserControl, IShellPage
         SignInPanel.IsEnabled = !value;
         SubmitButton.IsEnabled = !value && !(_register && !_registrationAvailable);
         SignOutButton.IsEnabled = !value;
+        SetPasswordSection.IsEnabled = !value;
         CloseAccountSection.IsEnabled = !value;
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
@@ -201,7 +225,7 @@ public partial class AccountPage : UserControl, IShellPage
 
     private void ShowStatus(string? message)
     {
-        StatusText.Text = message;
+        StatusText.Text = string.IsNullOrEmpty(message) ? message : UiText.Localize(message);
         StatusText.IsVisible = !string.IsNullOrEmpty(message);
     }
 
@@ -269,10 +293,38 @@ public partial class AccountPage : UserControl, IShellPage
     private void OnOpenCloseAccountClick(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        if (_status?.User?.HasPassword == false)
+        {
+            ShowStatus(UiText.Get("请先设置登录密码后再注销账号。"));
+            SetPasswordBox.Focus();
+            return;
+        }
         ClosePasswordBox.Text = "";
         CloseConfirmationBox.Text = "";
         CloseAccountFormBorder.IsVisible = true;
         ClosePasswordBox.Focus();
+    }
+
+    private async void OnSetPasswordClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _accounts is null) return;
+        if (SetPasswordBox.Text != SetPasswordConfirmBox.Text)
+        {
+            ShowStatus("两次输入的密码不一致。");
+            return;
+        }
+        CancelMembershipLoad();
+        SetBusy(true);
+        ShowStatus("正在保存…");
+        try
+        {
+            Present(await _accounts.ChangePasswordAsync("", SetPasswordBox.Text ?? "", _lifetime.Token));
+            ShowStatus("登录密码已设置。");
+            await LoadMembershipAsync(sectionOnly: false);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
+        finally { ClearPasswords(); SetBusy(false); }
     }
 
     private void OnCancelCloseAccountClick(object? sender, RoutedEventArgs e)
@@ -328,7 +380,7 @@ public partial class AccountPage : UserControl, IShellPage
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-            ShowStatus("若该账号已绑定邮箱，验证码已发送（15 分钟内有效）。请查收邮件并设置新密码。");
+            ShowStatus("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。");
             ResetCodeBox.Focus();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -380,7 +432,7 @@ public partial class AccountPage : UserControl, IShellPage
             EmailCodeBox.Text = "";
             PresentEmailVerification();
             EmailCodeBox.Focus();
-            ShowStatus("验证码已发送至注册邮箱（15 分钟内有效）。");
+            ShowStatus("验证码已发送至注册邮箱，有效期以邮件为准。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
@@ -407,12 +459,14 @@ public partial class AccountPage : UserControl, IShellPage
     {
         PasswordBox.Text = ""; ConfirmPasswordBox.Text = "";
         ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
+        SetPasswordBox.Text = ""; SetPasswordConfirmBox.Text = "";
     }
 
     private void OnBackClick(object? sender, RoutedEventArgs e) => _shell?.GoBack();
 
     public void OnClosed()
     {
+        UiText.LanguageChanged -= OnSecurityLanguageChanged;
         if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated;
         CancelMembershipLoad();
         _lifetime.Cancel();

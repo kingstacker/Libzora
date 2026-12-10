@@ -171,84 +171,6 @@ struct ReaderFootnote: Decodable, Equatable, Identifiable {
     var isMedia: Bool { mediaKind == "image" || mediaKind == "table" }
 }
 
-private struct NativeEvent: Decodable {
-    let type: String
-    let message: String?
-    let reader: ReaderSnapshot?
-    let prompt: NativePrompt?
-    let preferences: MobilePreferences?
-    let language: String?
-    let id: Int64?
-    let dialog: ReaderDialog?
-    let media: ReaderMedia?
-    let footnote: ReaderFootnote?
-    let search: ReaderSearchBatch?
-    let txtImport: TxtReview?
-    let busy: Bool?
-    let channel: String?
-    let sessionId: String?
-    let text: String?
-    let reasoning: String?
-    let status: String?
-    let sources: [AiSource]?
-    let enabled: Bool?
-    let bookId: String?
-    let tab: Int?
-}
-
-/// Reader state changes on page turns and speech progress. Only the reader
-/// observes it, so the library tabs below are not re-rendered.
-@MainActor
-final class NativeReaderSession: ObservableObject {
-    @Published var state = ReaderSnapshot()
-    @Published var dialog: ReaderDialog?
-    @Published var media: ReaderMedia?
-    @Published var footnote: ReaderFootnote?
-    @Published var searchBatch: ReaderSearchBatch?
-    /// Delivers every progressive search batch synchronously on the main actor
-    /// so back-to-back incremental deltas are never coalesced away.
-    let searchBatches = PassthroughSubject<ReaderSearchBatch, Never>()
-    private var aiChats: [String: NativeAiChatModel] = [:]
-    var appearanceSessionId = ""
-    /// Monotonic per reading session. SwiftUI may recreate the reader view
-    /// (resetting @State) while the renderer keeps the last revision, so an
-    /// older-looking counter would make the renderer ignore appearance changes.
-    var appearanceRevision = 0
-    var appearanceColorScheme: ColorScheme?
-
-    func aiChat(for bookId: String) -> NativeAiChatModel {
-        if let existing = aiChats[bookId] { return existing }
-        let created = NativeAiChatModel(bookId: bookId)
-        aiChats[bookId] = created
-        return created
-    }
-
-    func receiveAiStream(
-        sessionId: String,
-        text: String,
-        reasoning: String,
-        status: String,
-        sources: [AiSource]
-    ) {
-        for chat in aiChats.values where chat.activeStreamId == sessionId {
-            chat.applyStreamUpdate(text: text, reasoning: reasoning, status: status, sources: sources)
-        }
-    }
-
-    func reset() {
-        state = ReaderSnapshot()
-        dialog = nil
-        media = nil
-        footnote = nil
-        searchBatch = nil
-        for chat in aiChats.values { chat.cancelAndDispose() }
-        aiChats.removeAll()
-        appearanceSessionId = ""
-        appearanceRevision = 0
-        appearanceColorScheme = nil
-    }
-}
-
 @MainActor
 final class NativeStore: ObservableObject {
     let handler: ManagedRequest
@@ -338,7 +260,15 @@ final class NativeStore: ObservableObject {
     @Published var restoringReader = false
     @Published var developerMode = false
     @Published var syncEntitlementsEnforced = false
-    @Published var account: AccountStatus?
+    @Published var registrationAvailable = false
+    @Published var account: AccountStatus? {
+        didSet { accountRevision += 1; accountDidChange(from: oldValue) }
+    }
+    var accountRevision = 0
+    @Published var accountDevicesRevision = 0
+    var accountRefreshTask: Task<Void, Never>?
+    var pendingAppleRevocation = false
+    var appleCredentialCheckTask: Task<Void, Never>?
     let session = NativeReaderSession()
     @Published var prompt: NativePrompt?
     @Published var toast: String?
@@ -389,6 +319,7 @@ final class NativeStore: ObservableObject {
     var pendingBookRefreshTask: Task<Void, Never>?
     private var launchStarted = false
     private var libraryChangedDuringLaunch = false
+    private var appleRevokedCancellable: AnyCancellable?
 
     init(handler: @escaping ManagedRequest, readerController: UIViewController) {
         self.handler = handler
@@ -399,6 +330,8 @@ final class NativeStore: ObservableObject {
         launchBrandStartedNs = DispatchTime.now().uptimeNanoseconds
         pendingReaderRestore = savedReader
         restoringReader = savedReader != nil
+        appleRevokedCancellable = observeAppleCredentials()
+        refreshAccountForCredentialCheck()
 #if DEBUG
         // XCTest.open(URL) can omit launch arguments. This isolated fixture
         // hook enters the same widget pipeline before the first library load.
@@ -496,6 +429,7 @@ final class NativeStore: ObservableObject {
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
         case "developer": developerMode = event.enabled ?? false
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
+        case "registrationAvailability": registrationAvailable = event.enabled ?? false
         case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "libraryChanged":
             // Keep a single owner for the first snapshot. A sync notification
@@ -537,7 +471,19 @@ final class NativeStore: ObservableObject {
             restartRequired = true
             dismissLaunchBrandCover()
         case "toast": showToast(event.message ?? "")
-        case "accountInvalidated": account = nil
+        case "accountChanged":
+            if let updated = event.account { account = updated }
+        case "accountDevicesChanged": accountDevicesRevision += 1
+        case "appleCredential":
+            if let identifier = event.appleUserIdentifier, let updated = event.account {
+                rememberAppleCredentialIdentifier(identifier, for: updated)
+            }
+        case "accountInvalidated":
+            // Legacy/fixture events still preserve the selected region and endpoint.
+            account = event.account ?? account.map {
+                AccountStatus(serverUrl: $0.serverUrl, user: nil, expiresAt: nil, isLoggedIn: false,
+                              region: $0.region, requiresDataRestart: $0.requiresDataRestart)
+            }
         case "openBook", "openWidgetBook":
             if let id = event.bookId {
                 openRequestedBook(id, source: event.type == "openWidgetBook" ? .widget : .external)

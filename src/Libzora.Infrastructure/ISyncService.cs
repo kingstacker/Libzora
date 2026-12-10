@@ -8,6 +8,11 @@ public interface ISyncService
     /// <summary>Only providers registered by this platform's composition root.</summary>
     IReadOnlyList<SyncProviderDescriptor> AvailableProviders => SyncProviderRegistry.CreateDefault().Descriptors;
 
+    /// <summary>Checks local system-account/container prerequisites without saving or syncing.</summary>
+    Task<SyncProviderReadiness> CheckProviderReadinessAsync(S3SyncSettings settings, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SyncProviderReadiness(settings.Provider == SyncProvider.ICloud
+            ? SyncProviderReadinessState.Unsupported : SyncProviderReadinessState.Ready));
+
     event EventHandler? RemoteSettingsApplied;
     Task<S3SyncStoredSettings> LoadSettingsAsync(CancellationToken cancellationToken = default);
     Task SaveSettingsAsync(string deviceId, S3SyncSettings settings, CancellationToken cancellationToken = default);

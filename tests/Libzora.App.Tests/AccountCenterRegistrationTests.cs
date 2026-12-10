@@ -15,6 +15,8 @@ public sealed partial class SettingsTests
     [InlineData("registration_expired", "注册验证已过期")]
     [InlineData("email_rate_limited", "等待冷却")]
     [InlineData("registration_pending_limit", "待验证的注册过多")]
+    [InlineData("registration_disabled", "注册暂未上线")]
+    [InlineData("registration_not_allowed", "受邀邮箱")]
     [InlineData("registration_already_completed", "注册已完成")]
     public Task RegistrationPendingCanShowErrorsResendAndReturnToEditableDetails(string errorCode, string message) => Run(async () =>
     {

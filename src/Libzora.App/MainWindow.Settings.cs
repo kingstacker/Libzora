@@ -89,6 +89,7 @@ public partial class MainWindow
         // by hand) should show its new version and pages without restarting.
         RefreshPluginContributions();
         ShowSettingsSection(_activeSettingsCategory);
+        await RefreshICloudReadinessAsync();
     }
 
     private void InitializeSettingsToolTips()

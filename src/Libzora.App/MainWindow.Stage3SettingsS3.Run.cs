@@ -75,6 +75,16 @@ public partial class MainWindow
         {
             if (_s3SettingsSaveTask is { IsCompleted: false } saving && !await saving) return false;
             _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(token);
+            if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.ICloud)
+            {
+                var readiness = await _s3SyncService.CheckProviderReadinessAsync(_s3SyncStoredSettings.Settings, token);
+                _iCloudReadiness = readiness;
+                if (!readiness.CanSync)
+                {
+                    if (!silent) SetS3SyncStatus(() => UiText.Localize(readiness.Message ?? readiness.Title), silent: false);
+                    return false;
+                }
+            }
 
             var settings = _s3SyncStoredSettings.Settings;
             if (!settings.HasChosenCustomProvider)

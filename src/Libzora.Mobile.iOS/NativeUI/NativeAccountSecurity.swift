@@ -1,0 +1,454 @@
+import SwiftUI
+
+struct NativeEditProfileSheet: View {
+    @ObservedObject var store: NativeStore
+    @Binding var isPresented: Bool
+    var onSaved: (String) -> Void
+
+    @State private var username = ""
+    @State private var currentPassword = ""
+    @State private var busy = false
+    @State private var error = ""
+    @State private var actionTask: Task<Void, Never>?
+
+    private var user: AccountUser? { store.account?.user }
+    private var passwordConfigured: Bool { user?.passwordConfigured ?? true }
+    private var appleLinked: Bool { user?.appleLinked == true }
+
+    private var canSubmit: Bool {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, NativeAccountSecurityPolicy.isUsername(trimmed) else { return false }
+        if passwordConfigured { return NativeAccountSecurityPolicy.isPassword(currentPassword) }
+        return appleLinked
+    }
+
+    var body: some View {
+        NavigationView {
+            NativeForm {
+                Section {
+                    HStack {
+                        Text(L("用户名"))
+                            .font(NativeTheme.font())
+                        Spacer(minLength: 12)
+                        TextField(L("用户名"), text: $username)
+                            .multilineTextAlignment(.trailing)
+                            .font(NativeTheme.font())
+                            .textContentType(.username)
+                            .accessibilityIdentifier("account.profile.username")
+                    }
+                    if let email = user?.email, !email.isEmpty {
+                        HStack {
+                            Text(L("邮箱"))
+                                .font(NativeTheme.font())
+                            Spacer(minLength: 12)
+                            Text(email)
+                                .font(NativeTheme.font(13))
+                                .foregroundStyle(NativeTheme.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                } header: {
+                    Text(L("账号资料"))
+                } footer: {
+                    Text(L("3–32 位字母、数字、点、下划线或连字符"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+
+                if passwordConfigured {
+                    Section {
+                        SecureField(L("当前登录密码"), text: $currentPassword)
+                            .font(NativeTheme.font())
+                            .textContentType(.password)
+                            .accessibilityIdentifier("account.profile.password")
+                    } header: {
+                        Text(L("安全验证"))
+                    }
+                } else {
+                    Section {
+                        Text(appleLinked
+                             ? L("修改用户名需要通过 Apple ID 重新验证身份。")
+                             : L("请先设置登录密码后再修改用户名。"))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                    } header: {
+                        Text(L("安全验证"))
+                    }
+                }
+
+                if !error.isEmpty {
+                    Section {
+                        Text(error)
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(Color(uiColor: .systemRed))
+                            .accessibilityIdentifier("account.profile.error")
+                    }
+                }
+
+                Section {
+                    Button {
+                        submit()
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Text(busy ? L("正在保存…") : L("保存资料"))
+                                .font(NativeTheme.font().weight(.semibold))
+                                .foregroundStyle(canSubmit ? Color(uiColor: .systemBlue) : NativeTheme.muted)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("account.profile.save")
+                }
+            }
+            .disabled(busy)
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(true)
+            .modifier(NativeKeyboardDone())
+            .navigationTitle(L("修改资料"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("取消")) { isPresented = false }.disabled(busy)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
+        .font(NativeTheme.font())
+        .foregroundStyle(NativeTheme.ink)
+        .tint(NativeTheme.ink)
+        .onAppear {
+            username = user?.username ?? ""
+            currentPassword = ""
+            error = ""
+        }
+        .onDisappear {
+            actionTask?.cancel()
+            currentPassword = ""
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let password = currentPassword
+        let needsApple = !passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
+        busy = true
+        error = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                var args = expectedScope.bridgeArguments
+                args["username"] = trimmed
+                args["currentPassword"] = password
+                if needsApple {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                        return
+                    }
+                    args["identityToken"] = credential.identityToken
+                    args["nonce"] = credential.nonce
+                }
+                guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                let _: AccountStatus = try await store.request("settings.account.profile", args)
+                guard !Task.isCancelled else { return }
+                currentPassword = ""
+                isPresented = false
+                onSaved(L("账号资料已更新。"))
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+struct NativePasswordSheet: View {
+    @ObservedObject var store: NativeStore
+    @Binding var isPresented: Bool
+    var onSaved: (String) -> Void
+
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var busy = false
+    @State private var error = ""
+    @State private var actionTask: Task<Void, Never>?
+
+    private var passwordConfigured: Bool { store.account?.user?.passwordConfigured ?? true }
+
+    private var canSubmit: Bool {
+        guard !busy, NativeAccountSecurityPolicy.isPassword(newPassword),
+              NativeAccountSecurityPolicy.passwordsMatch(newPassword, confirmPassword) else { return false }
+        return !passwordConfigured || NativeAccountSecurityPolicy.isPassword(currentPassword)
+    }
+
+    var body: some View {
+        NavigationView {
+            NativeForm {
+                if passwordConfigured {
+                    Section {
+                        SecureField(L("当前登录密码"), text: $currentPassword)
+                            .font(NativeTheme.font())
+                            .textContentType(.password)
+                            .accessibilityIdentifier("account.password.current")
+                    } header: {
+                        Text(L("当前密码"))
+                    }
+                }
+
+                Section {
+                    SecureField(L("新密码（8–128 位）"), text: $newPassword)
+                        .font(NativeTheme.font())
+                        .textContentType(.newPassword)
+                        .accessibilityIdentifier("account.password.new")
+                    SecureField(L("确认新密码"), text: $confirmPassword)
+                        .font(NativeTheme.font())
+                        .textContentType(.newPassword)
+                        .accessibilityIdentifier("account.password.confirm")
+                } header: {
+                    Text(passwordConfigured ? L("新密码") : L("设置登录密码"))
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(passwordConfigured
+                             ? L("修改密码后，本机将继续保持登录，其他设备会立即退出登录。")
+                             : L("设置密码后可使用用户名或邮箱在桌面端和 Android 登录，也可安全解绑 Apple ID。"))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                        if !error.isEmpty {
+                            Text(error)
+                                .font(NativeTheme.font(12, relativeTo: .caption))
+                                .foregroundStyle(Color(uiColor: .systemRed))
+                                .accessibilityIdentifier("account.password.error")
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        submit()
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Text(busy ? L("正在保存…") : (passwordConfigured ? L("修改登录密码") : L("设置登录密码")))
+                                .font(NativeTheme.font().weight(.semibold))
+                                .foregroundStyle(canSubmit ? Color(uiColor: .systemBlue) : NativeTheme.muted)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("account.password.save")
+                }
+            }
+            .disabled(busy)
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(true)
+            .modifier(NativeKeyboardDone())
+            .navigationTitle(passwordConfigured ? L("修改登录密码") : L("设置登录密码"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("取消")) { isPresented = false }.disabled(busy)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
+        .font(NativeTheme.font())
+        .foregroundStyle(NativeTheme.ink)
+        .tint(NativeTheme.ink)
+        .onAppear {
+            currentPassword = ""; newPassword = ""; confirmPassword = ""; error = ""
+        }
+        .onDisappear {
+            actionTask?.cancel()
+            currentPassword = ""; newPassword = ""; confirmPassword = ""
+        }
+    }
+
+    private func submit() {
+        guard !busy else { return }
+        if !NativeAccountSecurityPolicy.passwordsMatch(newPassword, confirmPassword) {
+            error = L("两次输入的密码不一致。"); return
+        }
+        guard canSubmit else { return }
+        let current = passwordConfigured ? currentPassword : ""
+        let target = newPassword
+        let wasConfigured = passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
+        busy = true
+        error = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let _: AccountStatus = try await store.request("settings.account.password",
+                    expectedScope.bridgeArguments.merging([
+                        "currentPassword": current, "newPassword": target
+                    ]) { _, value in value })
+                guard !Task.isCancelled else { return }
+                currentPassword = ""; newPassword = ""; confirmPassword = ""; error = ""
+                isPresented = false
+                onSaved(wasConfigured ? L("密码已修改，其他设备已退出登录。") : L("登录密码已设置。"))
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+struct NativeCloseAccountSheet: View {
+    @ObservedObject var store: NativeStore
+    @Binding var isPresented: Bool
+    var onClosed: (String) -> Void
+
+    @State private var closePassword = ""
+    @State private var closeConfirmation = ""
+    @State private var closeError = ""
+    @State private var busy = false
+    @State private var actionTask: Task<Void, Never>?
+
+    private var user: AccountUser? { store.account?.user }
+    private var passwordConfigured: Bool { user?.passwordConfigured ?? true }
+    private var appleLinked: Bool { user?.appleLinked == true }
+
+    private var closeConfirmationMatches: Bool {
+        let trimmed = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == (NativeLocalization.language == "zh-CN" ? L("注销账号") : L("注销确认文字"))
+    }
+
+    private var canSubmit: Bool {
+        guard !busy, closeConfirmationMatches else { return false }
+        if passwordConfigured { return NativeAccountSecurityPolicy.isPassword(closePassword) }
+        return appleLinked
+    }
+
+    var body: some View {
+        NavigationView {
+            NativeForm {
+                Section {
+                    Text(L("注销后此账号不可再使用，所有已登录设备会立即退出且无法恢复。本机书库中的本地书籍会保留。"))
+                        .font(NativeTheme.font(13))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+
+                Section {
+                    if passwordConfigured {
+                        SecureField(L("当前登录密码"), text: $closePassword)
+                            .font(NativeTheme.font())
+                            .frame(minHeight: 26)
+                            .textContentType(.password)
+                            .accessibilityLabel(L("当前登录密码"))
+                            .accessibilityIdentifier("account.close.password")
+                    }
+                    TextField(L("输入“注销账号”确认"), text: $closeConfirmation)
+                        .font(NativeTheme.font())
+                        .frame(minHeight: 26)
+                        .accessibilityLabel(L("输入“注销账号”确认"))
+                        .accessibilityIdentifier("account.close.confirmation")
+                } header: {
+                    Text(L("安全验证"))
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(passwordConfigured
+                             ? L("请输入当前密码并输入“注销账号”以确认注销。")
+                             : (appleLinked
+                                ? L("请输入“注销账号”确认文字；提交时将通过 Apple ID 验证身份。")
+                                : L("请先设置登录密码后再注销账号。")))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        if !closeError.isEmpty {
+                            Text(closeError)
+                                .font(NativeTheme.font(12, relativeTo: .caption))
+                                .foregroundStyle(Color(uiColor: .systemRed))
+                                .accessibilityIdentifier("account.close.error")
+                        }
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        submit()
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Text(busy ? L("正在注销账号…") : L("确认注销账号"))
+                                .font(NativeTheme.font().weight(.semibold))
+                                .foregroundStyle(canSubmit ? Color(uiColor: .systemRed) : NativeTheme.muted)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("account.close.confirm")
+                }
+            }
+            .disabled(busy)
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(true)
+            .modifier(NativeKeyboardDone())
+            .navigationTitle(L("注销账号"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("取消")) { isPresented = false }
+                        .disabled(busy)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
+        .font(NativeTheme.font())
+        .foregroundStyle(NativeTheme.ink)
+        .tint(NativeTheme.ink)
+        .onAppear {
+            closePassword = ""; closeConfirmation = ""; closeError = ""
+        }
+        .onDisappear {
+            actionTask?.cancel()
+            closePassword = ""; closeConfirmation = ""; closeError = ""
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        let currentPassword = passwordConfigured ? closePassword : ""
+        let confirmation = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needsApple = !passwordConfigured
+        guard let expectedScope = store.account?.scope else { return }
+        busy = true
+        closeError = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                var args = expectedScope.bridgeArguments
+                args["currentPassword"] = currentPassword
+                args["confirmation"] = confirmation
+                if needsApple {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                        return
+                    }
+                    args["identityToken"] = credential.identityToken
+                    args["nonce"] = credential.nonce
+                    if let authCode = credential.authorizationCode, !authCode.isEmpty {
+                        args["authorizationCode"] = authCode
+                    }
+                }
+                guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                let result: MessageResult = try await store.request("settings.account.close", args)
+                guard !Task.isCancelled else { return }
+                // Managed completion publishes canonical signed-out status even if this sheet disappears.
+                closePassword = ""; closeConfirmation = ""; closeError = ""
+                isPresented = false
+                onClosed(result.message)
+            } catch {
+                if !Task.isCancelled { closeError = error.localizedDescription }
+            }
+        }
+    }
+}

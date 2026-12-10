@@ -48,6 +48,25 @@ public sealed class NativeFrontendContractTests
         Assert.True(preferences.RootElement.GetProperty("showBookRating").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(SyncProviderReadinessState.Ready, true, true)]
+    [InlineData(SyncProviderReadinessState.Checking, false, false)]
+    [InlineData(SyncProviderReadinessState.SignedOut, false, false)]
+    [InlineData(SyncProviderReadinessState.Unavailable, false, false)]
+    [InlineData(SyncProviderReadinessState.AccountChanged, false, true)]
+    public void ICloudReadinessUsesNativeFieldNamesWithoutExposingAccountIdentity(
+        SyncProviderReadinessState state, bool canSync, bool canSave)
+    {
+        using var document = JsonDocument.Parse(Serialize(new SyncProviderReadiness(state, "Fictional status message")));
+        var root = document.RootElement;
+        Assert.Equal((int)state, root.GetProperty("state").GetInt32());
+        Assert.Equal(canSync, root.GetProperty("canSync").GetBoolean());
+        Assert.Equal(canSave, root.GetProperty("canSaveEnabled").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("title").GetString()));
+        Assert.False(root.TryGetProperty("accountIdentity", out _));
+        Assert.False(root.TryGetProperty("directory", out _));
+    }
+
     [Fact]
     public void ReaderMediaEventUsesSwiftFieldNames()
     {

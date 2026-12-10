@@ -23,7 +23,7 @@ public sealed record CalibreSetupResult(string ExecutablePath, string Message);
 /// </summary>
 public sealed class CalibreSetupService : IDisposable
 {
-    internal static readonly Uri MirrorManifestUri = new("https://libzora.stacker.beauty/calibre.json");
+    internal static readonly Uri MirrorManifestUri = new("https://libzora.org/calibre.json");
     internal static readonly Uri WindowsDownloadUri = new("https://calibre-ebook.com/dist/win64");
     internal static readonly Uri MacOSDownloadUri = new("https://calibre-ebook.com/dist/osx");
     internal static readonly Uri LinuxInstallerUri = new("https://download.calibre-ebook.com/linux-installer.sh");
@@ -485,7 +485,7 @@ public sealed class CalibreSetupService : IDisposable
             || host.EndsWith(".calibre-ebook.com", StringComparison.OrdinalIgnoreCase)
             || host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("libzora.stacker.beauty", StringComparison.OrdinalIgnoreCase);
+            || host.Equals("libzora.org", StringComparison.OrdinalIgnoreCase);
         if (!trusted) throw new InvalidDataException($"下载被重定向到未受信任的主机：{host}");
     }
 

@@ -131,6 +131,7 @@ async function applyLanguage(language, { persist = true } = {}) {
 
   const languageSelect = document.querySelector("#language-select");
   if (languageSelect) languageSelect.value = currentLanguage;
+  syncLanguagePicker();
 
   if (copy.pageTitle) document.title = copy.pageTitle;
   if (copy.metaDescription) {
@@ -332,6 +333,114 @@ async function loadLatestRelease() {
   }
 }
 
+function syncLanguagePicker() {
+  const select = document.querySelector("#language-select");
+  const trigger = document.querySelector("#language-trigger");
+  if (!select || !trigger) return;
+  trigger.querySelector(".language-current").textContent = select.selectedOptions[0]?.textContent || "";
+  trigger.setAttribute("aria-label", select.getAttribute("aria-label") || "");
+  document.querySelectorAll("[data-language-option]").forEach(option => {
+    option.setAttribute("aria-pressed", String(option.dataset.languageOption === select.value));
+  });
+}
+
+function setupLanguagePicker() {
+  const select = document.querySelector("#language-select");
+  const header = document.querySelector(".site-header");
+  if (!select || !header) return;
+
+  // Keep the native select as the language source and a no-JS fallback.
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.id = "language-trigger";
+  trigger.className = "language-trigger";
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", "language-panel");
+  const current = document.createElement("span");
+  current.className = "language-current";
+  const arrow = document.createElement("span");
+  arrow.className = "language-arrow";
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = "↓";
+  trigger.append(current, arrow);
+
+  // An in-flow header row pushes the page down instead of covering the hero.
+  const panel = document.createElement("div");
+  panel.id = "language-panel";
+  panel.className = "wrap language-panel";
+  panel.hidden = true;
+  const options = document.createElement("div");
+  options.className = "language-options";
+  panel.append(options);
+  const close = (restoreFocus = false) => {
+    panel.hidden = true;
+    document.documentElement.classList.remove("language-picker-open");
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  };
+  const align = () => {
+    const end = panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingRight);
+    panel.style.setProperty("--language-end", `${Math.max(0, end - trigger.getBoundingClientRect().right)}px`);
+  };
+  const open = () => {
+    document.querySelectorAll(".platform-download[open]").forEach(menu => { menu.open = false; });
+    document.querySelector("#main-nav")?.classList.remove("is-open");
+    document.querySelector("#menu-toggle")?.setAttribute("aria-expanded", "false");
+    document.documentElement.classList.add("language-picker-open");
+    panel.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    align();
+  };
+
+  Array.from(select.options).forEach(item => {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "language-option";
+    option.dataset.languageOption = item.value;
+    option.lang = item.value;
+    option.textContent = item.textContent;
+    option.addEventListener("click", () => {
+      select.value = item.value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      close(true);
+    });
+    options.append(option);
+  });
+  select.after(trigger);
+  header.append(panel);
+  select.hidden = true;
+  syncLanguagePicker();
+
+  trigger.addEventListener("click", () => panel.hidden ? open() : close());
+  trigger.addEventListener("keydown", event => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    open();
+    options.querySelector('[aria-pressed="true"]')?.focus();
+  });
+  options.addEventListener("keydown", event => {
+    const items = Array.from(options.children);
+    const index = items.indexOf(document.activeElement);
+    let next;
+    if (event.key === "ArrowDown") next = items[(index + 1) % items.length];
+    else if (event.key === "ArrowUp") next = items[(index - 1 + items.length) % items.length];
+    else if (event.key === "Home") next = items[0];
+    else if (event.key === "End") next = items[items.length - 1];
+    if (next) { event.preventDefault(); next.focus(); }
+  });
+  document.addEventListener("click", event => {
+    if (!trigger.contains(event.target) && !panel.contains(event.target)) close();
+  });
+  document.addEventListener("focusin", event => {
+    if (!trigger.contains(event.target) && !panel.contains(event.target)) close();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) { event.preventDefault(); close(true); }
+  });
+  window.addEventListener("resize", () => { if (!panel.hidden) align(); });
+  window.addEventListener("scroll", () => close(), { passive: true });
+}
+
 function setupNavigation() {
   const toggle = document.querySelector("#menu-toggle");
   const nav = document.querySelector("#main-nav");
@@ -440,6 +549,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupQQGroupCopy();
   setupMembershipRegions();
   setupPlatformDownloads();
+  setupLanguagePicker();
 
   document.querySelector("#language-select")?.addEventListener("change", async (event) => {
     await applyLanguage(event.target.value);

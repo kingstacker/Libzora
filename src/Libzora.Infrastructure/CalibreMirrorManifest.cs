@@ -45,10 +45,10 @@ internal sealed class CalibreMirrorFile
         if (Size <= 0 || Sha256 is not { Length: 64 } || !Sha256.All(Uri.IsHexDigit)
             || string.IsNullOrWhiteSpace(Url))
             throw new InvalidDataException("Calibre 镜像下载项无效。");
-        var value = Url.StartsWith('/') ? "https://libzora.stacker.beauty" + Url : Url;
+        var value = Url.StartsWith('/') ? "https://libzora.org" + Url : Url;
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
             || uri.Scheme != Uri.UriSchemeHttps
-            || !uri.IdnHost.Equals("libzora.stacker.beauty", StringComparison.OrdinalIgnoreCase)
+            || !uri.IdnHost.Equals("libzora.org", StringComparison.OrdinalIgnoreCase)
             || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
             throw new InvalidDataException("Calibre 镜像地址无效。");
         return uri;

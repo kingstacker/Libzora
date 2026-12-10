@@ -9,8 +9,8 @@ namespace Libzora.Infrastructure;
 
 public sealed class UpdateService : IDisposable
 {
-    private const string MirrorManifestUrl = "https://libzora.stacker.beauty/update-manifest.json";
-    private const string MirrorDevelopmentManifestUrl = "https://libzora.stacker.beauty/update-manifest-dev.json";
+    private const string MirrorManifestUrl = "https://libzora.org/update-manifest.json";
+    private const string MirrorDevelopmentManifestUrl = "https://libzora.org/update-manifest-dev.json";
     private const string LatestManifestUrl = "https://github.com/kingstacker/Libzora/releases/latest/download/update-manifest.json";
     private const string LatestReleasePageUrl = "https://github.com/kingstacker/Libzora/releases/latest";
     private const string LatestReleaseUrl = "https://api.github.com/repos/kingstacker/Libzora/releases/latest";
@@ -283,7 +283,7 @@ public sealed class UpdateService : IDisposable
         CancellationToken cancellationToken)
     {
         // 墙内拉不到 api.github.com：开发版先读自建镜像清单
-        // （libzora.stacker.beauty/update-manifest-dev.json，由 VPS 定时同步 GitHub 生成），
+        // （libzora.org/update-manifest-dev.json，由 VPS 定时同步 GitHub 生成），
         // 只有镜像不可用 / 清单里的版本不比当前新 / 清单里没有本平台安装包时才回退 GitHub API。
         if (await TryGetReleaseFromManifestAsync(MirrorDevelopmentManifestUrl, cancellationToken)
                 is { } mirroredRelease

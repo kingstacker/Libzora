@@ -2,7 +2,7 @@
 
 [![Release](https://github.com/kingstacker/Libzora/actions/workflows/release.yml/badge.svg)](https://github.com/kingstacker/Libzora/actions/workflows/release.yml) [![Latest release](https://img.shields.io/github/v/release/kingstacker/Libzora)](https://github.com/kingstacker/Libzora/releases/latest)
 
-[Official website](https://libzora.stacker.beauty)
+[Official website](https://libzora.org)
 
 [简体中文](README.zh-CN.md) · **English**
 
@@ -33,7 +33,7 @@ The preview is captured from the macOS app and shows six public-domain books fro
 
 ## Download
 
-Download the latest Windows, Linux, or macOS package from the [official site](https://libzora.stacker.beauty/#downloads); it automatically selects the latest stable release.
+Download the latest Windows, Linux, or macOS package from the [official site](https://libzora.org/#downloads); it automatically selects the latest stable release.
 
 Backup download: [GitHub Releases](https://github.com/kingstacker/Libzora/releases).
 

@@ -23,7 +23,7 @@ python3 -m http.server -d website 8765
 2. 把最新更新日志写入 `website/index.html`；
 3. 输出可部署目录 `artifacts/website/`（不包含 `dev/` 调试页）。
 
-把 `artifacts/website/` 部署到 `libzora.stacker.beauty` 即可。`_release.json` 必须一并部署：页面先显示这份同源快照，再向 GitHub 复核最新稳定版；GitHub API 被限流或暂时不可用时保留快照并显示提示。安装包、校验文件、更新清单和对应标签的源码归档均直链 GitHub，暂不使用本站镜像。macOS 分别提供 Apple Silicon（ARM64）与 Intel（x64）的 DMG；Linux 明确区分 amd64（Intel / AMD x64）和 ARM64。
+把 `artifacts/website/` 部署到 `libzora.org` 即可。`_release.json` 必须一并部署：页面先显示这份同源快照，再向 GitHub 复核最新稳定版；GitHub API 被限流或暂时不可用时保留快照并显示提示。安装包、校验文件、更新清单和对应标签的源码归档均直链 GitHub，暂不使用本站镜像。macOS 分别提供 Apple Silicon（ARM64）与 Intel（x64）的 DMG；Linux 明确区分 amd64（Intel / AMD x64）和 ARM64。
 
 ## 图片资源
 

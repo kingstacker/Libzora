@@ -67,11 +67,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Share the real Icon Composer layers with macOS. ACTool emits the
-         Liquid Glass rendition and the fallback for iOS 15–25 together. -->
+    <!-- iOS uses the black-and-white layered B icon independently of macOS.
+         ACTool emits Liquid Glass and the older-system fallback together. -->
     <ImageAsset Remove="Assets.xcassets/AppIcon.appiconset/**" />
-    <ImageAsset Include="../../scripts/macos/Libzora.icon/**/*"
-                Exclude="../../scripts/macos/Libzora.icon/**/.DS_Store"
+    <ImageAsset Include="../../scripts/ios/Libzora.icon/**/*"
+                Exclude="../../scripts/ios/Libzora.icon/**/.DS_Store"
                 Link="Libzora.icon/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- The reader's typesetter opens this font by filesystem path. An
          AvaloniaResource alone embeds it in an assembly, not in the app bundle. -->

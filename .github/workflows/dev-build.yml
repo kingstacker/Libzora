@@ -94,6 +94,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Install release toolchain
         shell: pwsh
         run: |
@@ -137,6 +139,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Build amd64 packages
         run: bash scripts/build-linux-release.sh "$DEV_VERSION" artifacts/development-linux linux-x64
       - name: Build arm64 packages
@@ -201,6 +205,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Check macOS toolchain
         id: xcode
         shell: bash

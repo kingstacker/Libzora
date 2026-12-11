@@ -55,6 +55,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Run quick portable tests
         timeout-minutes: 15
         run: >-

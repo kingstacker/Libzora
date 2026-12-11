@@ -69,12 +69,26 @@ The macOS head matches the Windows build beyond device access:
 
 ## Build and package
 
-Install the exact .NET SDK version pinned by the repository root `global.json`
-before building. Release scripts run from the repository root and refuse other
-SDK versions so Linux, macOS and Windows packages are produced by the same SDK.
+Install the exact .NET SDK and workload set versions pinned by the repository
+root `global.json` before building. SDK 10.0.405 includes .NET / ASP.NET Core
+runtime 10.0.16, which fixes CVE-2026-128145 (GHSA-jhxf-6qff-p2jg); the matching
+workload set also selects Mono runtime 10.0.16 for embedded mobile runtimes.
+SDK roll-forward remains disabled. Release scripts refuse other SDK/workload
+versions so Linux, macOS and Windows packages use the same toolchain.
+
+Initialize the pinned manifests with `dotnet workload restore Libzora.sln`,
+even on desktop-only hosts; this does not install iOS/Android workloads. For
+mobile builds, additionally run `dotnet workload restore Libzora.Mobile.sln`.
+The pinned mobile set uses iOS 27.2.10000 and Android 36.1.118; check Xcode and
+Android SDK prerequisites before building. An older workload set can override
+the SDK's Mono runtime with a vulnerable version. The existing CI desktop jobs
+restore only the desktop solution after their NuGet cache step; no mobile CI or
+release trigger is added.
 
 ```sh
-dotnet --version # must print 10.0.400
+dotnet --version # must print 10.0.405
+dotnet workload restore Libzora.sln
+dotnet workload --version # must print 10.0.405
 dotnet build src/Libzora.Desktop.Linux/Libzora.Desktop.Linux.csproj -c Release
 dotnet build src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj -c Release
 bash scripts/build-linux-release.sh 1.1.3 artifacts/linux linux-x64

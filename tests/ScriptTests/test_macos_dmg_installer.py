@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -361,6 +362,63 @@ class MacOSDmgInstallerTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Shared\\.Pkg"):
                 MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+
+    def test_merge_mcp_payload_rejects_pkcs_runtime_pack_bytes_at_same_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_payload, mcp_publish = root / "app", root / "mcp"
+            app_payload.mkdir()
+            mcp_publish.mkdir()
+            (mcp_publish / "Libzora.McpServer").write_bytes(b"mcp-host")
+            (app_payload / "System.Security.Cryptography.Pkcs.dll").write_bytes(b"nuget-il")
+            (mcp_publish / "System.Security.Cryptography.Pkcs.dll").write_bytes(b"runtime-pack-r2r")
+            target = ".NETCoreApp,Version=v10.0/linux-x64"
+            (app_payload / "Libzora.deps.json").write_text(json.dumps({"targets": {target: {
+                "System.Security.Cryptography.Pkcs/10.0.16": {"runtime": {
+                    "lib/net10.0/System.Security.Cryptography.Pkcs.dll": {"assemblyVersion": "10.0.0.0"}}}}}}))
+            (mcp_publish / "Libzora.McpServer.deps.json").write_text(json.dumps({"targets": {target: {
+                "runtimepack.Microsoft.AspNetCore.App.Runtime.linux-x64/10.0.16": {"runtime": {
+                    "System.Security.Cryptography.Pkcs.dll": {"assemblyVersion": "10.0.0.0"}}}}}}))
+            self.assertNotIn("System.Security.Cryptography.Pkcs.dll", MERGE_MCP.ALLOWED_APP_PRECEDENCE_FILES)
+            self.assertNotIn("System.Security.Cryptography.Pkcs", MERGE_MCP.ALLOWED_VERSION_DIFFERENCE_PACKAGES)
+            with self.assertRaisesRegex(ValueError, "Conflicting file.*System.Security.Cryptography.Pkcs.dll"):
+                MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+            self.assertEqual((app_payload / "System.Security.Cryptography.Pkcs.dll").read_bytes(), b"nuget-il")
+
+    def test_merge_mcp_payload_deduplicates_aligned_pkcs_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_payload, mcp_publish = root / "app", root / "mcp"
+            app_payload.mkdir()
+            mcp_publish.mkdir()
+            (mcp_publish / "Libzora.McpServer").write_bytes(b"mcp-host")
+            deps = json.dumps({"targets": {".NETCoreApp,Version=v10.0/linux-x64": {
+                "System.Security.Cryptography.Pkcs/10.0.16": {}}}})
+            for directory, name in ((app_payload, "Libzora.deps.json"),
+                                    (mcp_publish, "Libzora.McpServer.deps.json")):
+                (directory / name).write_text(deps)
+                (directory / "System.Security.Cryptography.Pkcs.dll").write_bytes(b"shared-patched-pkcs")
+            stats = MERGE_MCP.merge_mcp_payload(app_payload, mcp_publish)
+            self.assertEqual(stats["deduplicated_files"], 1)
+            self.assertEqual((app_payload / "System.Security.Cryptography.Pkcs.dll").read_bytes(), b"shared-patched-pkcs")
+            self.assertEqual((app_payload / "mcp/Libzora.McpServer").resolve(), (app_payload / "Libzora.McpServer").resolve())
+
+    def test_merge_mcp_payload_project_prefers_the_shared_pinned_pkcs_package(self):
+        mcp = ET.parse(ROOT / "src/Libzora.McpServer/Libzora.McpServer.csproj").getroot()
+        infrastructure = ET.parse(ROOT / "src/Libzora.Infrastructure/Libzora.Infrastructure.csproj").getroot()
+        package = "System.Security.Cryptography.Pkcs"
+        mcp_pin = mcp.find(f".//PackageReference[@Include='{package}']")
+        infrastructure_pin = infrastructure.find(f".//PackageReference[@Include='{package}']")
+        self.assertIsNotNone(mcp_pin)
+        self.assertIsNotNone(infrastructure_pin)
+        self.assertEqual(mcp_pin.get("Version"), "10.0.16")
+        self.assertEqual(mcp_pin.get("Version"), infrastructure_pin.get("Version"))
+        preference = mcp.find(".//Target[@Name='PreferSharedPkcsPackage']")
+        self.assertIsNotNone(preference)
+        self.assertEqual(preference.get("AfterTargets"), "ResolveTargetingPackAssets")
+        self.assertEqual(preference.get("Condition"), "'$(SelfContained)' == 'true'")
+        self.assertEqual(preference.findtext("./PropertyGroup/PackageConflictPreferredPackages"),
+                         package + ";$(PackageConflictPreferredPackages)")
 
     def test_font_resources_are_not_duplicated_in_app_and_mobile_assemblies(self):
         app_csproj = (ROOT / "src/Libzora.App/Libzora.App.csproj").read_text(encoding="utf-8")

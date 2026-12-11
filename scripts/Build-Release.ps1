@@ -52,6 +52,23 @@ function Assert-RepositoryDotnetSdk {
     if ($actualSdk -ne $requiredSdk) {
         throw "Libzora uses one .NET SDK version: $requiredSdk from global.json; found $actualSdk."
     }
+
+    # Workload manifests can override the SDK's patched Mono runtime version.
+    # The desktop solution initializes the pinned set without mobile workloads.
+    $requiredWorkload = ((Get-Content -LiteralPath $globalJsonPath -Raw) | ConvertFrom-Json).sdk.workloadVersion
+    if ([string]::IsNullOrWhiteSpace($requiredWorkload)) {
+        throw "Could not read .NET workload version from $globalJsonPath"
+    }
+    Push-Location $RepositoryRoot
+    try {
+        $actualWorkload = (& dotnet workload --version 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $actualWorkload -ne $requiredWorkload) {
+            throw "Install workload set $requiredWorkload from global.json with: dotnet workload restore Libzora.sln"
+        }
+    }
+    finally {
+        Pop-Location
+    }
 }
 
 Assert-RepositoryDotnetSdk -RepositoryRoot $repositoryRoot

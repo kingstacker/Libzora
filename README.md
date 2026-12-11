@@ -72,11 +72,12 @@ The [公版书](公版书/README.md) folder contains the six EPUBs shown in the 
 
 ## Run from source
 
-Requires the exact [.NET SDK 10.0.400](https://dotnet.microsoft.com/download/dotnet/10.0) pinned by `global.json`.
+Requires the exact [.NET SDK 10.0.405](https://dotnet.microsoft.com/download/dotnet/10.0) and matching workload set pinned by `global.json`.
 
 Windows (PowerShell):
 
 ```powershell
+dotnet workload restore Libzora.sln
 dotnet restore Libzora.sln -p:Platform=x64
 dotnet build Libzora.sln -p:Platform=x64
 dotnet test Libzora.sln --no-build -p:Platform=x64
@@ -88,6 +89,7 @@ dotnet run --project src\Libzora.Desktop.Windows\Libzora.Desktop.Windows.csproj 
 macOS:
 
 ```bash
+dotnet workload restore Libzora.sln
 dotnet build src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj
 dotnet test tests/Libzora.Tests/Libzora.Tests.csproj
 dotnet run --project src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj

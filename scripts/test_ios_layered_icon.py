@@ -81,12 +81,14 @@ class IOSLayeredIconTests(unittest.TestCase):
             self.assertEqual(values[3], 1)
         self.assertEqual(self.config["fill-specializations"][0]["value"]["solid"], "srgb:1.000000,1.000000,1.000000,1.0")
 
-    def test_macOS_minimalist_document_is_still_independent(self):
-        macos = json.loads((ROOT / "scripts/macos/Libzora.icon/icon.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(macos["groups"]), 1)
-        self.assertEqual(macos["groups"][0]["layers"][0]["image-name"], "Mark.svg")
-        self.assertFalse(macos["groups"][0]["specular"])
-        self.assertFalse(macos["groups"][0]["translucency"]["enabled"])
+    def test_macos_document_matches_ios_layered_b_icon(self):
+        macos_doc = ROOT / "scripts/macos/Libzora.icon"
+        macos = json.loads((macos_doc / "icon.json").read_text(encoding="utf-8"))
+        self.assertEqual(macos, self.config)
+        expected = {layer["image-name"] for group in self.config["groups"] for layer in group["layers"]}
+        self.assertEqual({file.name for file in (macos_doc / "Assets").iterdir()}, expected)
+        for name in expected:
+            self.assertEqual((macos_doc / "Assets" / name).read_bytes(), (DOCUMENT / "Assets" / name).read_bytes())
 
 
 if __name__ == "__main__":

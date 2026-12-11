@@ -82,8 +82,9 @@ iOS 26 起筛选卡片和按钮使用系统玻璃材质，导航按钮使用系�
 iOS 主图标使用独立的 `scripts/ios/Libzora.icon` 黑白 B 版 Icon Composer 图层：
 白色底板、前后两个深度组，每组分别包含页片与黑色轮廓 SVG。阴影、高光和半透明由系统渲染，
 不画入素材。ACTool 生成 `Libzora` 图标栈及默认、深色、透明和着色外观，旧系统使用同源生成的
-平面回退图标。macOS 继续使用 `scripts/macos/Libzora.icon` 的极简图标，
-`generate_app_icons.py` 不会覆盖 iOS 分层 B 资源。结构回归见 `scripts/test_ios_layered_icon.py`。
+平面回退图标。macOS 主图标在 `scripts/macos/Libzora.icon` 中使用同一套黑白分层 B 版图层
+（松散 Debug 图标同步到 `src/Libzora.App/Assets/Icons/libzora-dock.png`），
+`generate_app_icons.py` 不会覆盖 iOS/macOS 分层 B 资源。结构回归见 `scripts/test_ios_layered_icon.py`。
 各平台“关于”均已移除咖啡支持入口及二维码弹层。
 
 C# 的 `ApplicationModules` 继续负责书库、SQLite、阅读记录、同步、AI、词典、

@@ -9,17 +9,18 @@ import json
 import math
 from pathlib import Path
 import runpy
+import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 API = runpy.run_path(str(Path(__file__).with_name("generate_app_icons.py")))
 ROOT = API["ROOT"]
 CANVAS = API["CANVAS"]
 IOS = next(t for t in API["TEMPLATES"] if t.path.endswith("AppIcon.png"))
-DOCK = next(t for t in API["TEMPLATES"] if t.path.endswith("libzora-dock.png"))
 TOUCH = next(t for t in API["TEMPLATES"] if t.path == API["TOUCH_ICON"])
 TRAY = next(t for t in API["TEMPLATES"] if t.kind == "solid-stencil")
 ANDROID_FG = next(t for t in API["TEMPLATES"] if t.path.endswith("app_icon_foreground.png"))
@@ -157,16 +158,28 @@ class AppIconGenerationTests(unittest.TestCase):
         self.assertEqual(clipped_super5, 0)
         self.assertEqual(clipped_super4, 0)
 
-    def test_macos_dock_icon_uses_824_plate_and_margins(self):
-        dock = API["render_icon"](DOCK)
+    def test_macos_dock_icon_uses_824_plate_margins_and_clean_png_chunks(self):
+        dock_path = ROOT / API["MACOS_DOCK_ICON"]
+        raw = dock_path.read_bytes()
+        self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+        pos = 8
+        chunk_types = set()
+        while pos < len(raw):
+            length, ctype = struct.unpack(">I4s", raw[pos:pos + 8])
+            chunk_types.add(ctype.decode("ascii"))
+            pos += 12 + length
+        self.assertTrue(chunk_types.isdisjoint({"eXIf", "tEXt", "iTXt", "zTXt"}))
+
+        with Image.open(dock_path) as dock:
+            dock = dock.copy()
         self.assertEqual((dock.size, dock.mode), ((1024, 1024), "RGBA"))
-        plate_box = dock.getchannel("A").point(lambda v: 255 if v >= 128 else 0).getbbox()
+        plate_box = dock.getchannel("A").point(lambda v: 255 if v >= 200 else 0).getbbox()
         self.assertEqual(plate_box, (100, 100, 924, 924))
         plate_w = plate_box[2] - plate_box[0]
         plate_h = plate_box[3] - plate_box[1]
         for point in ((100, 100), (924, 100), (924, 924), (100, 924)):
             self.assertEqual(dock.getpixel(point)[3], 0)
-        self.assertEqual(dock.getpixel((512, 112)), (*API["PLATE_RGB"], 255))
+        self.assertEqual(dock.getpixel((512, 140)), (*API["PLATE_RGB"], 255))
 
         ink_coords = [
             (x, y)
@@ -192,38 +205,91 @@ class AppIconGenerationTests(unittest.TestCase):
             self.assertGreaterEqual(margin, 0.18)
             self.assertLessEqual(margin, 0.22)
 
-    def test_mark_svg_is_valid_three_contour_evenodd_vector(self):
-        svg_text = (ROOT / API["MARK_SVG"]).read_text(encoding="utf-8")
-        self.assertEqual(svg_text, API["mark_svg_document"]())
-        root = ET.fromstring(svg_text)
-        self.assertEqual(root.attrib["viewBox"], "0 0 1024 1024")
-        paths = [child for child in root if child.tag.endswith("path")]
-        self.assertEqual(len(paths), 1)
-        path = paths[0]
-        self.assertEqual(path.attrib["fill"], API["INK_HEX"])
-        self.assertEqual(path.attrib["fill-rule"], "evenodd")
-        self.assertEqual(path.attrib["d"].count("Z"), 3)
+    def test_macos_icon_document_matches_ios_layered_b_icon(self):
+        macos_doc = ROOT / API["MACOS_ICON_DOCUMENT"]
+        ios_doc = ROOT / API["IOS_ICON_DOCUMENT"]
+        macos_config = json.loads((macos_doc / "icon.json").read_text(encoding="utf-8"))
+        ios_config = json.loads((ios_doc / "icon.json").read_text(encoding="utf-8"))
+        self.assertEqual(macos_config, ios_config)
 
-    def test_composer_config_handles_light_dark_and_tinted_appearances(self):
-        config = json.loads((ROOT / API["COMPOSER_CONFIG"]).read_text(encoding="utf-8"))
-        self.assertEqual(config, API["composer_config"]())
-        fill_apps = {entry.get("appearance", "light"): entry["value"]["solid"] for entry in config["fill-specializations"]}
-        self.assertIn("light", fill_apps)
-        self.assertIn("dark", fill_apps)
-        self.assertTrue(fill_apps["light"].startswith("srgb:1.000000,1.000000,1.000000"))
+        expected_svgs = {
+            "01-Back-Glass.svg",
+            "02-Back-Ink.svg",
+            "03-Front-Glass.svg",
+            "04-Front-Ink.svg",
+        }
+        macos_assets = {p.name for p in (macos_doc / "Assets").iterdir() if p.is_file()}
+        self.assertEqual(macos_assets, expected_svgs)
+        for name in expected_svgs:
+            self.assertEqual(
+                (macos_doc / "Assets" / name).read_bytes(),
+                (ios_doc / "Assets" / name).read_bytes(),
+            )
 
-        group = config["groups"][0]
-        self.assertEqual(group["shadow"], {"kind": "neutral", "opacity": 0.0})
-        self.assertFalse(group["specular"])
-        self.assertEqual(group["translucency"], {"enabled": False, "value": 0.0})
+        release_script = (ROOT / "scripts/build-macos-release.sh").read_text(encoding="utf-8")
+        self.assertIn('icon_source="$repo_root/scripts/macos/Libzora.icon"', release_script)
+        self.assertIn('cp "$icon_output/Libzora.icns" "$app_root/Contents/Resources/Libzora.icns"', release_script)
+        self.assertIn('cp "$icon_output/Assets.car" "$app_root/Contents/Resources/Assets.car"', release_script)
 
-        layers = group["layers"]
-        self.assertEqual(len(layers), 1)
-        layer = layers[0]
-        self.assertEqual(layer["image-name"], "Mark.svg")
-        self.assertEqual(layer["position"], {"scale": 1, "translation-in-points": [0, 0]})
-        layer_apps = {entry.get("appearance", "light"): entry["value"]["solid"] for entry in layer["fill-specializations"]}
-        self.assertEqual(set(layer_apps), {"light", "dark", "tinted"})
+    def test_macos_sync_uses_repo_source_and_strips_export_metadata(self):
+        calls = []
+
+        def render_export(command, *, check):
+            self.assertTrue(check)
+            calls.append(command)
+            if command[:2] == ["xcrun", "actool"]:
+                self.assertEqual(Path(command[-1]), ROOT / API["MACOS_ICON_DOCUMENT"])
+                compiled = Path(command[command.index("--compile") + 1])
+                (compiled / "Libzora.icns").write_bytes(b"icns")
+                (compiled / "Assets.car").write_bytes(b"catalog")
+            else:
+                self.assertEqual(command[0], "iconutil")
+                iconset = Path(command[command.index("--output") + 1])
+                iconset.mkdir()
+                metadata = PngImagePlugin.PngInfo()
+                metadata.add_text("Comment", "tool metadata")
+                Image.new("RGBA", (1024, 1024), "white").save(
+                    iconset / "icon_512x512@2x.png", pnginfo=metadata,
+                    exif=b"Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00",
+                )
+
+        with tempfile.TemporaryDirectory(prefix="libzora-dock-sync-test-") as directory:
+            with patch("subprocess.run", side_effect=render_export), contextlib.redirect_stdout(StringIO()):
+                target = API["sync_macos_dock_icon"](Path(directory))
+            self.assertEqual(target, Path(directory) / API["MACOS_DOCK_ICON"])
+            with Image.open(target) as image:
+                self.assertEqual((image.size, image.mode), ((1024, 1024), "RGBA"))
+                self.assertEqual(image.info, {})
+        self.assertEqual(len(calls), 2)
+
+    def test_macos_sync_rejects_incomplete_actool_output(self):
+        with tempfile.TemporaryDirectory(prefix="libzora-dock-sync-test-") as directory:
+            with patch("subprocess.run") as run:
+                with self.assertRaisesRegex(RuntimeError, "Libzora.icns and Assets.car"):
+                    API["sync_macos_dock_icon"](Path(directory))
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse((Path(directory) / API["MACOS_DOCK_ICON"]).exists())
+
+    def test_macos_sync_and_read_only_check_are_mutually_exclusive(self):
+        with patch("sys.argv", ["generate_app_icons.py", "--check", "--sync-macos-dock"]):
+            with contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                API["main"]()
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_flat_generation_preserves_both_apple_layered_documents_and_dock(self):
+        with tempfile.TemporaryDirectory(prefix="libzora-layered-preservation-") as directory:
+            root = Path(directory)
+            paths = [root / API["MACOS_DOCK_ICON"]]
+            for name in ("MACOS_ICON_DOCUMENT", "IOS_ICON_DOCUMENT"):
+                paths.extend([root / API[name] / "icon.json", root / API[name] / "Assets/Ink.svg"])
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"independently maintained")
+            with contextlib.redirect_stdout(StringIO()):
+                API["generate"](root)
+                self.assertEqual(API["generate"](root, check=True), [])
+            for path in paths:
+                self.assertEqual(path.read_bytes(), b"independently maintained")
 
     def test_ios_and_touch_icons_are_opaque_rgb_on_pure_white(self):
         for template, size in ((IOS, 1024), (TOUCH, 180)):
@@ -360,33 +426,11 @@ class AppIconGenerationTests(unittest.TestCase):
             self.assertEqual(
                 set(missing),
                 {template.path for template in API["TEMPLATES"]}
-                | {path for path, _, _ in API["ICO_VARIANTS"]}
-                | {API["MARK_SVG"], API["COMPOSER_CONFIG"]},
+                | {path for path, _, _ in API["ICO_VARIANTS"]},
             )
             API["generate"](root)
-            obsolete = root / API["COMPOSER_ASSETS"] / "Page.png"
-            obsolete.write_bytes(b"stale")
-            self.assertEqual(API["generate"](root, check=True), [f"{API['COMPOSER_ASSETS']}/Page.png"])
-            API["generate"](root)
-            self.assertFalse(obsolete.exists())
-
-    def test_checker_reports_svg_and_composer_config_drift(self):
-        with tempfile.TemporaryDirectory(prefix="libzora-icon-config-test-") as directory, contextlib.redirect_stdout(StringIO()):
-            root = Path(directory)
-            API["generate"](root)
-
-            svg_path = root / API["MARK_SVG"]
-            svg_path.write_text("<svg/>", encoding="utf-8")
-            self.assertEqual(API["generate"](root, check=True), [API["MARK_SVG"]])
-            API["generate"](root)
-
-            config_path = root / API["COMPOSER_CONFIG"]
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            config["groups"][0]["layers"][0]["position"]["scale"] = 1.2
-            config_path.write_text(json.dumps(config), encoding="utf-8")
-            self.assertEqual(API["generate"](root, check=True), [API["COMPOSER_CONFIG"]])
-            config_path.write_text("invalid json", encoding="utf-8")
-            self.assertEqual(API["generate"](root, check=True), [API["COMPOSER_CONFIG"]])
+            self.assertFalse((root / API["MACOS_ICON_DOCUMENT"]).exists())
+            self.assertFalse((root / API["MACOS_DOCK_ICON"]).exists())
 
     def test_all_checked_in_exports_match_the_generator(self):
         self.assertEqual(API["generate"](ROOT, check=True), [])

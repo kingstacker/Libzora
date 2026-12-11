@@ -3891,4 +3891,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Could not obtain Apple sign-in credentials. Please try again.</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">Sign in with Apple</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Sign up with Apple</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">Send code</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">Resend in {0}s</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Register</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">The registration verification expired. Request a new code.</x:String>
 </ResourceDictionary>

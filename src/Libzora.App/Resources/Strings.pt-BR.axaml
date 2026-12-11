@@ -3886,4 +3886,8 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Não foi possível obter credenciais Apple. Tente novamente.</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">Entrar com a Apple</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Cadastre-se com Apple</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">Enviar código</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">Reenviar em {0}s</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Cadastrar</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">A verificação do registro expirou. Solicite um novo código.</x:String>
 </ResourceDictionary>

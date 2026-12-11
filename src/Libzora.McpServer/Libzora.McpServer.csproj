@@ -10,10 +10,21 @@
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
     <ProjectReference Include="..\Libzora.Platform.Common\Libzora.Platform.Common.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+  <!-- ASP.NET's self-contained runtime pack also contains Pkcs 10.0.16,
+       but its ReadyToRun DLL differs from the desktop's NuGet DLL. Prefer
+       the shared pinned package so payload deduplication keeps one assembly.
+       The SDK computes this list in ResolveTargetingPackAssets. -->
+  <Target Name="PreferSharedPkcsPackage" AfterTargets="ResolveTargetingPackAssets"
+          Condition="'$(SelfContained)' == 'true'">
+    <PropertyGroup>
+      <PackageConflictPreferredPackages>System.Security.Cryptography.Pkcs;$(PackageConflictPreferredPackages)</PackageConflictPreferredPackages>
+    </PropertyGroup>
+  </Target>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
     <ProjectReference Include="..\Libzora.Platform.Windows\Libzora.Platform.Windows.csproj" />
   </ItemGroup>

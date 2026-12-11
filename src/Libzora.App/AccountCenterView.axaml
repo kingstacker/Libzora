@@ -365,6 +365,9 @@
                           Click="OnRegistrationResendClick" />
                 </Grid>
                 <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
+                <Button Name="RegistrationBackButton" Content="{DynamicResource Ui.Account.RegistrationBack}"
+                        Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
+                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />
               </StackPanel>
               <StackPanel Name="LoginPasswordPanel" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.LoginPassword}" FontSize="13" />

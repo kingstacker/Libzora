@@ -3886,4 +3886,8 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Credenziali Apple non ottenute. Riprova.</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">Accedi con Apple</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Registrati con Apple</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">Invia codice</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">Invia di nuovo tra {0}s</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrati</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">La verifica della registrazione è scaduta. Richiedi un nuovo codice.</x:String>
 </ResourceDictionary>

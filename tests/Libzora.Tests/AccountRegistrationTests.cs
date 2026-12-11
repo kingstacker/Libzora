@@ -153,7 +153,17 @@ public sealed class AccountRegistrationTests : IDisposable
         Assert.Equal(0, progress.ResendSeconds(now.AddSeconds(60)));
         Assert.Equal(900, progress.RemainingSeconds(now));
         Assert.True(progress.IsExpired(now.AddMinutes(15)));
+        progress.InvalidatePending();
+        Assert.Null(progress.Pending);
+        Assert.False(progress.CanRequestCode(now.AddSeconds(59)));
+        Assert.True(progress.CanRequestCode(now.AddSeconds(60)));
         progress.Clear(); Assert.Null(progress.Pending);
+        Assert.True(progress.CanRequestCode(now));
+        // A rejected first request still enforces Retry-After with no pending ID.
+        progress.ApplyRetryAfter(90, now);
+        Assert.Null(progress.Pending);
+        Assert.False(progress.CanRequestCode(now.AddSeconds(89)));
+        Assert.True(progress.CanRequestCode(now.AddSeconds(90)));
     }
 
     public void Dispose() { _service.Dispose(); _http.Dispose(); if (Directory.Exists(_root)) Directory.Delete(_root, true); }

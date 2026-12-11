@@ -2665,6 +2665,8 @@ Cette exécution s'est arrêtée prématurément car le service en ligne a deman
     <x:String x:Key="Ui.Account.Server">URL du serveur de compte</x:String>
     <x:String x:Key="Ui.Account.Username">Nom d’utilisateur</x:String>
     <x:String x:Key="Ui.Account.Password">Mot de passe</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Afficher le mot de passe</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Masquer le mot de passe</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Confirmer le mot de passe</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 lettres, chiffres, points, tirets bas ou traits d’union</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8 à 128 caractères, sensible à la casse</x:String>
@@ -3000,7 +3002,6 @@ Cette exécution s'est arrêtée prématurément car le service en ligne a deman
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Chaque compte peut réclamer l'essai une seule fois, par choix.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Gérez votre compte, vos appareils et les droits de synchronisation de votre propre stockage</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Connectez-vous pour gérer votre compte et jusqu'à 6 appareils. Réclamez l'essai ou achetez la version à vie selon vos besoins.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Créez un compte pour réclamer un essai de 7 jours de la synchronisation entre appareils avec votre propre stockage.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">La version gratuite offre la lecture locale. L'essai de 7 jours et la version à vie débloquent les mêmes fonctions de synchronisation pour votre propre stockage.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">Les achats à vie ne sont pas encore disponibles dans la région internationale. La lecture locale et les droits existants ne sont pas affectés.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Lecture locale, gratuite à vie</x:String>

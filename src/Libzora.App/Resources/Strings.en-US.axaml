@@ -2668,6 +2668,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.Server">Account server URL</x:String>
     <x:String x:Key="Ui.Account.Username">Username</x:String>
     <x:String x:Key="Ui.Account.Password">Password</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Show password</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Hide password</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Confirm password</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 letters, numbers, dots, underscores or hyphens</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8–128 characters, case sensitive</x:String>
@@ -3010,7 +3012,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Each account can claim Trial once, by choice.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Manage your account, devices and sync rights for your own storage</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Sign in to manage your account and up to 6 devices. Claim Trial or purchase Lifetime when you need it.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Create an account to claim one 7-day Trial of sync across devices with your own storage.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">Free provides local reading. The 7-day Trial and Lifetime unlock the same sync features for your own storage.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">Lifetime purchases are not yet available in the international region. Local reading and existing rights are unaffected.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Local reading, free forever</x:String>

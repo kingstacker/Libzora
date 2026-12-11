@@ -75,6 +75,39 @@
     <Style Selector="Grid.settingsPage Button.accountInlineRetry:disabled">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
+    <Style Selector="Button.appleSignInAction">
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:pointerover">
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="Opacity" Value="0.88" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:pressed">
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="Opacity" Value="0.76" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
     <Style Selector="Button.accountTextAction">
       <Setter Property="FontSize" Value="13" />
       <Setter Property="MinHeight" Value="35" />
@@ -345,8 +378,19 @@
               <Button Name="ForgotPasswordButton" Content="{DynamicResource Ui.Account.ForgotPassword}" Classes="accountTextAction"
                       HorizontalAlignment="Left" Click="OnForgotPasswordClick" />
               <StackPanel Name="AppleSignInPanel" IsVisible="False" Spacing="8">
-                <Button Name="AppleSignInButton" Content="{DynamicResource Ui.Account.AppleSignIn}" Classes="settingsActionCancel"
-                        HorizontalAlignment="Stretch" Click="OnAppleSignInClick" />
+                <!-- Unmodified Apple logo artwork with original 24x44 padding; see src/Libzora.Mobile.iOS/Assets/SignInWithApple-LICENSE.txt. -->
+                <Button Name="AppleSignInButton" Classes="appleSignInAction"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="{Binding Text, ElementName=AppleSignInButtonText}"
+                        Click="OnAppleSignInClick">
+                  <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image Name="AppleSignInIcon" Source="avares://Libzora.App/Assets/Icons/apple-logo-black.png"
+                           Width="20.73" Height="38" Stretch="Uniform" VerticalAlignment="Center"
+                           IsHitTestVisible="False" />
+                    <TextBlock Name="AppleSignInButtonText" Text="{DynamicResource Ui.Account.AppleSignIn}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
                 <TextBlock Text="{DynamicResource Ui.Account.AppleSignInHint}" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
               </StackPanel>
               <StackPanel Name="ResetPanel" Spacing="7" IsVisible="False">

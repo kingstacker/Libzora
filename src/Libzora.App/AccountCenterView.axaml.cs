@@ -365,6 +365,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             ? (_registrationAvailable ? "发送注册验证码" : "注册暂未上线")
             : "登录");
         SubmitButton.IsEnabled = !_busy && !(Register && !_registrationAvailable);
+        AppleSignInButtonText.Text = UiText.Get(Register ? "通过 Apple 注册" : "通过 Apple 登录");
     }
 
     private async void OnSubmitClick(object? sender, RoutedEventArgs e)

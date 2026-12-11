@@ -3884,4 +3884,6 @@
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">보안 확인 페이지를 열 수 없습니다. 나중에 다시 시도하세요.</x:String>
     <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Apple 로그인에 실패했습니다. 다시 시도해 주세요.</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Apple 로그인 자격 증명을 가져오지 못했습니다. 다시 시도해 주세요.</x:String>
+    <x:String x:Key="Ui.Auto.13F023392C869618">Apple로 로그인</x:String>
+    <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Apple로 등록</x:String>
 </ResourceDictionary>

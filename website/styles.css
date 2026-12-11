@@ -395,24 +395,27 @@ a {
   transform: rotate(180deg);
 }
 
-/* Preserve the scroll position while the in-flow header grows. */
-html.language-picker-open {
-  overflow-anchor: none;
+.language-picker {
+  position: relative;
+  display: flex;
+  flex: none;
 }
 
 .language-panel {
-  padding-bottom: 12px;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: var(--language-offset, 0px);
+  z-index: 1;
+  width: 420px;
+  max-width: var(--language-width, calc(100vw - 32px));
 }
 
 .language-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  width: 420px;
-  max-width: calc(100% - var(--language-end, 0px));
-  max-height: calc(100dvh - var(--header-h) - 24px);
-  margin-left: auto;
-  margin-right: var(--language-end, 0px);
+  width: 100%;
+  max-height: var(--language-height, calc(100dvh - var(--header-h) - 24px));
   padding: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;

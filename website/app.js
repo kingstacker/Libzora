@@ -364,29 +364,32 @@ function setupLanguagePicker() {
   arrow.textContent = "↓";
   trigger.append(current, arrow);
 
-  // An in-flow header row pushes the page down instead of covering the hero.
+  // Anchor the overlay to the trigger without adding a row to the header.
+  const picker = document.createElement("div");
+  picker.className = "language-picker";
   const panel = document.createElement("div");
   panel.id = "language-panel";
-  panel.className = "wrap language-panel";
+  panel.className = "language-panel";
   panel.hidden = true;
   const options = document.createElement("div");
   options.className = "language-options";
   panel.append(options);
   const close = (restoreFocus = false) => {
     panel.hidden = true;
-    document.documentElement.classList.remove("language-picker-open");
     trigger.setAttribute("aria-expanded", "false");
     if (restoreFocus) trigger.focus();
   };
   const align = () => {
-    const end = panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingRight);
-    panel.style.setProperty("--language-end", `${Math.max(0, end - trigger.getBoundingClientRect().right)}px`);
+    const bounds = trigger.getBoundingClientRect();
+    const offset = Math.max(0, bounds.right - document.documentElement.clientWidth + 16);
+    panel.style.setProperty("--language-offset", `${offset}px`);
+    panel.style.setProperty("--language-width", `${Math.max(0, bounds.right - offset - 16)}px`);
+    panel.style.setProperty("--language-height", `${Math.max(0, window.innerHeight - bounds.bottom - 24)}px`);
   };
   const open = () => {
     document.querySelectorAll(".platform-download[open]").forEach(menu => { menu.open = false; });
     document.querySelector("#main-nav")?.classList.remove("is-open");
     document.querySelector("#menu-toggle")?.setAttribute("aria-expanded", "false");
-    document.documentElement.classList.add("language-picker-open");
     panel.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
     align();
@@ -406,8 +409,8 @@ function setupLanguagePicker() {
     });
     options.append(option);
   });
-  select.after(trigger);
-  header.append(panel);
+  select.before(picker);
+  picker.append(select, trigger, panel);
   select.hidden = true;
   syncLanguagePicker();
 
@@ -438,6 +441,8 @@ function setupLanguagePicker() {
     if (event.key === "Escape" && !panel.hidden) { event.preventDefault(); close(true); }
   });
   window.addEventListener("resize", () => { if (!panel.hidden) align(); });
+  // Responsive padding can settle after the window resize event.
+  new ResizeObserver(() => { if (!panel.hidden) align(); }).observe(header.querySelector(".header-inner") || header);
   window.addEventListener("scroll", () => close(), { passive: true });
 }
 

@@ -109,7 +109,8 @@ def validate_distribution_profile(profile: dict) -> dict:
 
 def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
     runtime = {key: value for key, value in base.items()
-               if not key.startswith(("com.apple.developer.icloud-", "com.apple.developer.ubiquity-"))}
+               if not key.startswith(("com.apple.developer.icloud-", "com.apple.developer.ubiquity-"))
+               and key != "com.apple.developer.applesignin"}
     if profile is None:
         # Restricted iCloud entitlements without an Apple profile can prevent
         # an ad-hoc bundle from launching. Diagnostic builds remain runnable.
@@ -128,6 +129,10 @@ def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
         raise ValueError("The iCloud profile must authorize the CloudDocuments service.")
 
     app = dict(base)
+    # Restricted authorization is profile-owned, not claimed by diagnostic builds.
+    app.pop("com.apple.developer.applesignin", None)
+    if allowed.get("com.apple.developer.applesignin") == ["Default"]:
+        app["com.apple.developer.applesignin"] = ["Default"]
     app["com.apple.application-identifier"] = app_id
     app["com.apple.developer.team-identifier"] = team_id
     # Production/Development is chosen by Apple's profile, not guessed by the

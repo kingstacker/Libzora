@@ -208,6 +208,7 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(modules);
         ObjectDisposedException.ThrowIf(modules.IsDisposed, modules);
         _modules = modules;
+        _appleSignInProvider = services?.AppleSignInProvider;
         _mcpRuntime = services?.McpProcessHost is { } mcpHost ? new(mcpHost) : null;
         _paths = modules.Paths;
         _pluginManager = modules.Plugins;

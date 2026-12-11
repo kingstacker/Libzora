@@ -3882,4 +3882,6 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Troppi tentativi. Richiedi un nuovo codice più tardi.</x:String>
     <x:String x:Key="Ui.Auto.07C83629AFF5906A">Richiesta del codice ricevuta. Controlla la posta.</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Impossibile aprire la verifica di sicurezza. Riprova più tardi.</x:String>
+    <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Accesso con Apple non riuscito. Riprova.</x:String>
+    <x:String x:Key="Ui.Auto.2C81C017F172336D">Credenziali Apple non ottenute. Riprova.</x:String>
 </ResourceDictionary>

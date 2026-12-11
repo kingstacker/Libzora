@@ -956,7 +956,8 @@ public sealed partial class SettingsTests(SettingsUiSession session)
 
         public static async Task<TestWindow> Create(AppSettings? settings = null, IBookFormatConverter? formatConverter = null,
             IReaderHostFactory? readerHostFactory = null, ISyncService? syncService = null,
-            SyncProviderRegistry? syncProviders = null, S3SyncSettings? initialSyncSettings = null)
+            SyncProviderRegistry? syncProviders = null, S3SyncSettings? initialSyncSettings = null,
+            IAppleSignInProvider? appleSignInProvider = null)
         {
             ((Libzora.App)Application.Current!).ApplyLanguage("zh-CN");
             var directory = Path.Combine(Path.GetTempPath(), "libzora-settings-tests", Guid.NewGuid().ToString("N"));
@@ -975,9 +976,10 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             if (initialSyncSettings is not null)
                 await new S3SyncSettingsStore(paths, new TestSecretProtector()).SaveAsync(
                     Guid.NewGuid().ToString("N"), initialSyncSettings);
-            var services = readerHostFactory is null && syncService is null && syncProviders is null ? null
+            var services = readerHostFactory is null && syncService is null && syncProviders is null && appleSignInProvider is null ? null
                 : new AppServices(new TestSecretProtector(), _ => null,
-                    FormatReaderHostFactory: readerHostFactory, SyncService: syncService, SyncProviders: syncProviders);
+                    FormatReaderHostFactory: readerHostFactory, SyncService: syncService, SyncProviders: syncProviders,
+                    AppleSignInProvider: appleSignInProvider);
             var window = new MainWindow(paths, library, formatConverter: formatConverter,
                 startupSettings: initial, services: services) { Width = 1294, Height = 818 };
             var scope = new TestWindow(window, paths, directory);

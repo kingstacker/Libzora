@@ -61,6 +61,37 @@ public sealed partial class SettingsTests
         finally { UnmountAccountCenter(scope, page); }
     });
 
+    [Fact]
+    public Task AppleSignInButtonShowsOfficialIconAndSwitchesLabelWithMode() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new MembershipHttpHandler();
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        var provider = new CancelingAppleProvider(true);
+        var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts),
+            registrationAvailable: true, appleSignIn: provider);
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => page.FindControl<StackPanel>("AppleSignInPanel")!.IsVisible);
+            var icon = page.FindControl<Image>("AppleSignInIcon")!;
+            var label = page.FindControl<TextBlock>("AppleSignInButtonText")!;
+            Assert.NotNull(icon.Source);
+            Assert.Equal(UiText.Get("通过 Apple 登录"), label.Text);
+
+            page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = 1;
+            await Render();
+            Assert.True(page.FindControl<StackPanel>("AppleSignInPanel")!.IsVisible);
+            Assert.Equal(UiText.Get("通过 Apple 注册"), label.Text);
+
+            page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = 0;
+            await Render();
+            Assert.Equal(UiText.Get("通过 Apple 登录"), label.Text);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
     private sealed class CancelingAppleProvider(bool supported, bool fail = false) : IAppleSignInProvider
     {
         public bool IsSupported => supported;

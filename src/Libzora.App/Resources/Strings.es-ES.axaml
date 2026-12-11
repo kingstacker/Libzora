@@ -3882,4 +3882,6 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Demasiados intentos. Solicita un código nuevo más tarde.</x:String>
     <x:String x:Key="Ui.Auto.07C83629AFF5906A">Solicitud recibida. Revisa tu correo electrónico.</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">No se pudo abrir la comprobación de seguridad. Inténtalo más tarde.</x:String>
+    <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Error al iniciar sesión con Apple. Inténtalo de nuevo.</x:String>
+    <x:String x:Key="Ui.Auto.2C81C017F172336D">No se obtuvieron credenciales de Apple. Inténtalo de nuevo.</x:String>
 </ResourceDictionary>

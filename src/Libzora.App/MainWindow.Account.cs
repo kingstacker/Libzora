@@ -6,6 +6,7 @@ namespace Libzora;
 
 public partial class MainWindow
 {
+    private readonly IAppleSignInProvider? _appleSignInProvider;
     private AccountCenterView? _accountCenterView;
     private bool _deviceChecksStarted;
     private AccountStatus? _syncAccountStatus;
@@ -18,7 +19,7 @@ public partial class MainWindow
         if (_accountCenterView is null)
         {
             _accountCenterView = new AccountCenterView(_modules.Accounts.Service, _modules.Accounts.Membership,
-                AccountAvailability.RegistrationAvailableForDevelopment);
+                AccountAvailability.RegistrationAvailableForDevelopment, appleSignIn: _appleSignInProvider);
             _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;

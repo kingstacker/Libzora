@@ -3887,4 +3887,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.E233D1CB466C28AB">Too many code attempts. Request a new code later.</x:String>
     <x:String x:Key="Ui.Auto.07C83629AFF5906A">Code request received. Check your email.</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">The security check could not open. Please try again later.</x:String>
+    <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Sign in with Apple failed. Please try again.</x:String>
+    <x:String x:Key="Ui.Auto.2C81C017F172336D">Could not obtain Apple sign-in credentials. Please try again.</x:String>
 </ResourceDictionary>

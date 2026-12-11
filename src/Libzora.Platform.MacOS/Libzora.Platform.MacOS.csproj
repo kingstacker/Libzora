@@ -6,6 +6,7 @@
     <ICloudNativeRuntimeIdentifier Condition="'$(ICloudNativeRuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</ICloudNativeRuntimeIdentifier>
     <ICloudNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(ICloudNativeRuntimeIdentifier)/native-icloud</ICloudNativeOutput>
     <ICloudNativeSourceRoot>$(MSBuildProjectDirectory)/../Libzora.Platform.Common/Apple</ICloudNativeSourceRoot>
+    <AppleSignInNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(ICloudNativeRuntimeIdentifier)/native-apple-signin</AppleSignInNativeOutput>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Libzora.Platform.Common\Libzora.Platform.Common.csproj" />
@@ -14,11 +15,21 @@
     <InternalsVisibleTo Include="Libzora.Platform.Common.Tests" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <None Include="$(AppleSignInNativeOutput)/libLibzoraAppleSignIn.dylib"
+          Link="libLibzoraAppleSignIn.dylib" TargetPath="libLibzoraAppleSignIn.dylib"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Content metadata propagates the dylib to the desktop head's output and publish. -->
     <None Include="$(ICloudNativeOutput)/libLibzoraICloud.dylib"
           Link="libLibzoraICloud.dylib" TargetPath="libLibzoraICloud.dylib"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BuildAppleSignInHelper"
+          BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(DesignTimeBuild)' != 'true'"
+          Inputs="$(MSBuildProjectDirectory)/Apple/LibzoraAppleSignIn.m;$(MSBuildProjectDirectory)/Apple/build-apple-signin.sh"
+          Outputs="$(AppleSignInNativeOutput)/libLibzoraAppleSignIn.dylib">
+    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/Apple/build-apple-signin.sh&quot; &quot;$(ICloudNativeRuntimeIdentifier)&quot; &quot;$(AppleSignInNativeOutput)&quot; &quot;$(Configuration)&quot;" />
+  </Target>
   <Target Name="BuildICloudFoundationHelper"
           BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
           Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(DesignTimeBuild)' != 'true'"

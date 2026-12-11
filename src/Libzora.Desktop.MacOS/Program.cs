@@ -199,7 +199,8 @@ internal static class Program
             RootConfigurationDirectory: configurationDirectory,
             SyncProviders: SyncProviderRegistry.CreateDefault()
                 .Register(new ICloudSyncProviderFactory(new AppleICloudSyncFileSystem())),
-            McpProcessHost: new Libzora.Platform.Common.McpProcessHost());
+            McpProcessHost: new Libzora.Platform.Common.McpProcessHost(),
+            AppleSignInProvider: new MacOSAppleSignInProvider());
     }
 
     /// <summary>

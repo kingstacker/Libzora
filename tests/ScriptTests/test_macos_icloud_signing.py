@@ -38,6 +38,23 @@ class MacOSICloudSigningTests(unittest.TestCase):
         self.assertFalse(any(key.startswith("com.apple.developer.icloud-") for key in app))
         self.assertFalse(any(key.startswith("com.apple.developer.ubiquity-") for key in app))
 
+    def test_apple_signin_is_only_added_to_main_app_when_profile_authorizes_it(self):
+        key = "com.apple.developer.applesignin"
+        base = dict(self.base, **{key: ["Default"]})
+        for profile in (None, self.profile):
+            runtime, app = SIGNING.prepare(base, profile)
+            self.assertNotIn(key, runtime)
+            self.assertNotIn(key, app)
+        profile = copy.deepcopy(self.profile)
+        profile["Entitlements"][key] = ["Default"]
+        runtime, app = SIGNING.prepare(self.base, profile)
+        self.assertNotIn(key, runtime)
+        self.assertEqual(["Default"], app[key])
+        for invalid in (True, "Default", ["Unsupported"]):
+            profile["Entitlements"][key] = invalid
+            _, app = SIGNING.prepare(base, profile)
+            self.assertNotIn(key, app)
+
     def test_distribution_profile_adds_exact_app_team_and_cloud_authorization(self):
         original = copy.deepcopy(self.base)
         runtime, app = SIGNING.prepare(self.base, self.profile)

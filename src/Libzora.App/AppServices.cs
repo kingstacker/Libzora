@@ -30,4 +30,5 @@ public sealed record AppServices(
     ISyncService? SyncService = null,
     SyncProviderRegistry? SyncProviders = null,
     IMcpProcessHost? McpProcessHost = null,
-    Func<ISystemTrayTheme?>? CreateSystemTrayTheme = null);
+    Func<ISystemTrayTheme?>? CreateSystemTrayTheme = null,
+    IAppleSignInProvider? AppleSignInProvider = null);

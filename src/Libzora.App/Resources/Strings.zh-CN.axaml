@@ -3876,4 +3876,6 @@
     <x:String x:Key="Ui.Auto.E233D1CB466C28AB">验证码尝试次数过多，请稍后重新获取。</x:String>
     <x:String x:Key="Ui.Auto.07C83629AFF5906A">验证码发送请求已受理，请查收邮件。</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">人机验证页面无法打开，请稍后再试。</x:String>
+    <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Apple 登录失败，请重试。</x:String>
+    <x:String x:Key="Ui.Auto.2C81C017F172336D">未能获取 Apple 登录凭证，请重试。</x:String>
 </ResourceDictionary>

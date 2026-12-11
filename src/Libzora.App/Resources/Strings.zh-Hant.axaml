@@ -3882,4 +3882,6 @@
     <x:String x:Key="Ui.Auto.E233D1CB466C28AB">驗證碼嘗試次數過多，請稍後重新取得。</x:String>
     <x:String x:Key="Ui.Auto.07C83629AFF5906A">驗證碼傳送請求已受理，請查收郵件。</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">無法開啟人機驗證頁面，請稍後再試。</x:String>
+    <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Apple 登入失敗，請重試。</x:String>
+    <x:String x:Key="Ui.Auto.2C81C017F172336D">未能獲取 Apple 登入憑證，請重試。</x:String>
 </ResourceDictionary>

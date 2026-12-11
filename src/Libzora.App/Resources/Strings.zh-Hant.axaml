@@ -2665,6 +2665,8 @@
     <x:String x:Key="Ui.Account.Server">帳號服務地址</x:String>
     <x:String x:Key="Ui.Account.Username">使用者名</x:String>
     <x:String x:Key="Ui.Account.Password">密碼</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">顯示密碼</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">隱藏密碼</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">確認密碼</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 位字母、數字、點、下劃線或連字元</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8–128 位，區分大小寫</x:String>
@@ -3000,7 +3002,6 @@
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">每個帳號僅可主動領取一次。</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">管理帳號、設備與自備存儲同步權益</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">登入後管理帳號與最多 6 臺設備，按需領取試用或購買永久買斷。</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">創建帳號後可主動領取一次 7 天試用，體驗自備存儲多端同步。</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">Free 免費本地閱讀；7 天試用與永久買斷享有相同的自備存儲同步功能。</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">國際區永久買斷暫未開放，本地閱讀與已有權益不受影響。</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">永久免費本地閱讀</x:String>

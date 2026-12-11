@@ -2665,6 +2665,8 @@
     <x:String x:Key="Ui.Account.Server">계정 서버 URL</x:String>
     <x:String x:Key="Ui.Account.Username">사용자 이름</x:String>
     <x:String x:Key="Ui.Account.Password">비밀번호</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">비밀번호 표시</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">비밀번호 숨기기</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">비밀번호 확인</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">영문, 숫자, 마침표, 밑줄, 하이픈 3–32자</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8~128자, 대소문자 구분</x:String>
@@ -3000,7 +3002,6 @@
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">각 계정은 원할 때 한 번만 체험을 받을 수 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">계정, 기기, 직접 소유한 스토리지의 동기화 권한을 관리하세요</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">로그인하여 계정과 최대 6대의 기기를 관리하세요. 필요할 때 체험을 받거나 Lifetime을 구매하세요.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">계정을 만들면 직접 소유한 스토리지로 기기 간 동기화를 7일간 체험할 수 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">무료 버전은 로컬 읽기를 제공합니다. 7일 체험과 Lifetime은 직접 소유한 스토리지에 대해 동일한 동기화 기능을 제공합니다.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">국제 지역에서는 Lifetime 구매를 아직 사용할 수 없습니다. 로컬 읽기와 기존 권한은 영향을 받지 않습니다.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">로컬 읽기, 영구 무료</x:String>

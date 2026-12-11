@@ -268,7 +268,6 @@ public partial class AccountCenterView
             : IsRegistrationAvailable
                 ? "管理账号、设备与自备存储同步权益"
                 : "账号注册暂未上线，当前版本全部功能免费使用。");
-        RegisterSubtitle.Text = UiText.Get("创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。");
     }
 
     private void PublishAccountState()

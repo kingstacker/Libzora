@@ -2665,6 +2665,8 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Account.Server">URL del servidor de cuenta</x:String>
     <x:String x:Key="Ui.Account.Username">Usuario</x:String>
     <x:String x:Key="Ui.Account.Password">Contraseña</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Mostrar contraseña</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Ocultar contraseña</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Confirmar contraseña</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 letras, números, puntos, guiones bajos o guiones</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">De 8 a 128 caracteres, distingue mayúsculas y minúsculas</x:String>
@@ -3000,7 +3002,6 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Cada cuenta puede reclamar la prueba una sola vez, por decisión propia.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Gestiona tu cuenta, tus dispositivos y los derechos de sincronización de tu propio almacenamiento</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Inicia sesión para gestionar tu cuenta y hasta 6 dispositivos. Reclama la prueba o compra la versión de por vida cuando lo necesites.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Crea una cuenta para reclamar una prueba de 7 días de sincronización entre dispositivos con tu propio almacenamiento.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">La versión gratuita ofrece lectura local. La prueba de 7 días y la versión de por vida desbloquean las mismas funciones de sincronización para tu propio almacenamiento.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">Las compras de por vida aún no están disponibles en la región internacional. La lectura local y los derechos existentes no se ven afectados.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Lectura local, gratis para siempre</x:String>

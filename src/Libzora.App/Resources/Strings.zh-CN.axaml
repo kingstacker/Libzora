@@ -2665,6 +2665,8 @@
     <x:String x:Key="Ui.Account.Server">账号服务地址</x:String>
     <x:String x:Key="Ui.Account.Username">用户名</x:String>
     <x:String x:Key="Ui.Account.Password">密码</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">显示密码</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">隐藏密码</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">确认密码</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 位字母、数字、点、下划线或连字符</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8–128 位，区分大小写</x:String>
@@ -3000,7 +3002,6 @@
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">每个账号仅可主动领取一次。</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">管理账号、设备与自备存储同步权益</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">登录后管理账号与最多 6 台设备，按需领取试用或购买永久买断。</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">Free 免费本地阅读；7 天试用与永久买断享有相同的自备存储同步功能。</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">国际区永久买断暂未开放，本地阅读与已有权益不受影响。</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">永久免费本地阅读</x:String>

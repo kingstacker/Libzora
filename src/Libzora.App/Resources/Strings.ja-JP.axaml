@@ -2665,6 +2665,8 @@
     <x:String x:Key="Ui.Account.Server">アカウントサーバーのURL</x:String>
     <x:String x:Key="Ui.Account.Username">ユーザー名</x:String>
     <x:String x:Key="Ui.Account.Password">パスワード</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">パスワードを表示</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">パスワードを隠す</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">パスワードを確認</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3〜32文字の英数字・ピリオド・アンダースコア・ハイフン</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8～128文字、大文字と小文字を区別します</x:String>
@@ -3000,7 +3002,6 @@
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">各アカウントは任意で一度だけトライアルを取得できます。</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">アカウント、デバイス、ご自身のストレージの同期権を管理します</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">サインインしてアカウントと最大6台のデバイスを管理します。必要に応じてトライアルを取得するか、Lifetimeを購入してください。</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">アカウントを作成すると、ご自身のストレージを使ったデバイス間同期の7日間トライアルを取得できます。</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">無料版ではローカル閲覧が可能です。7日間トライアルとLifetimeでは、ご自身のストレージ向けの同じ同期機能が利用できます。</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">国際地域ではLifetimeの購入はまだご利用いただけません。ローカル閲覧と既存の権利には影響しません。</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">ローカル閲覧、永久無料</x:String>

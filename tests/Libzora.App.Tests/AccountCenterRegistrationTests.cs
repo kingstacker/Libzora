@@ -1,6 +1,13 @@
 using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Libzora.Core;
 using Libzora.Infrastructure;
 using Libzora.TestFixtures;
@@ -179,7 +186,7 @@ public sealed partial class SettingsTests
         Get<ComboBox>("ModeBox").SelectedIndex = 1;
         await Render();
         Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
-        Assert.True(Get<TextBlock>("RegisterSubtitle").IsVisible);
+        Assert.Null(page.FindControl<TextBlock>("RegisterSubtitle"));
         Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
         Assert.True(Get<StackPanel>("RegistrationCodePanel").IsVisible);
         Assert.True(Get<TextBox>("RegistrationEmailBox").IsEnabled);
@@ -200,7 +207,7 @@ public sealed partial class SettingsTests
         Assert.Contains("中国区账号功能暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
         Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
         Assert.Contains("中国区账号注册与登录功能暂未上线", Get<TextBlock>("RegistrationNoticeText").Text);
-        Assert.False(Get<TextBlock>("RegisterSubtitle").IsVisible);
+        Assert.Null(page.FindControl<TextBlock>("RegisterSubtitle"));
         Assert.False(Get<TextBox>("RegistrationEmailBox").IsEnabled);
         Assert.False(Get<TextBox>("UsernameBox").IsEnabled);
         Assert.False(Get<TextBox>("RegistrationCodeBox").IsEnabled);
@@ -320,6 +327,218 @@ public sealed partial class SettingsTests
             Click("SubmitButton");
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
             Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
+    [Theory]
+    [InlineData("zh-CN", AppTheme.Classic, 1120)]
+    [InlineData("en-US", AppTheme.Classic, 1024)]
+    [InlineData("de-DE", AppTheme.Beige, 720)]
+    public Task AccountCenterCompactCopyAndPasswordVisibilityPreserveInput(string language, AppTheme theme, int width) => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var app = (Libzora.App)Application.Current!;
+        app.ApplyLanguage(language);
+        app.ApplyTheme(theme);
+        scope.Window.Width = width;
+        scope.Window.Height = 818;
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var page = new AccountCenterView(service);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Assert.Null(page.FindControl<TextBlock>("RegisterSubtitle"));
+            Assert.Null(page.FindControl<TextBlock>("UsernameHintText"));
+            AssertCompactCopy();
+            var password = Get<TextBox>("PasswordBox");
+            var toggle = Get<ToggleButton>("PasswordVisibilityButton");
+            Assert.Same(toggle, password.InnerRightContent);
+            Assert.True(toggle.Focusable);
+            Assert.False(password.RevealPassword);
+            Assert.Equal(Text("ShowPassword"), AutomationProperties.GetName(toggle));
+            Assert.True(password.Focus());
+            scope.Window.KeyTextInput(AccountHttpHandler.TestPassword);
+            Assert.Equal(AccountHttpHandler.TestPassword, password.Text);
+            password.CaretIndex = 7;
+            password.SelectionStart = 2;
+            password.SelectionEnd = 7;
+            var caret = password.CaretIndex;
+            var start = password.SelectionStart;
+            var end = password.SelectionEnd;
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.Same(toggle, scope.Window.FocusManager!.GetFocusedElement());
+            Press(Key.Enter, PhysicalKey.Enter);
+            Assert.True(password.RevealPassword);
+            Assert.True(toggle.IsChecked);
+            Assert.Equal(Text("HidePassword"), AutomationProperties.GetName(toggle));
+            Assert.Equal(Text("HidePassword"), ToolTip.GetTip(toggle));
+            Assert.Equal(AccountHttpHandler.TestPassword, password.Text);
+            Assert.Equal(caret, password.CaretIndex);
+            Assert.Equal(start, password.SelectionStart);
+            Assert.Equal(end, password.SelectionEnd);
+            Press(Key.Space, PhysicalKey.Space);
+            Assert.False(password.RevealPassword);
+            Assert.False(toggle.IsChecked);
+            Assert.Equal(Text("ShowPassword"), AutomationProperties.GetName(toggle));
+            Assert.Equal(caret, password.CaretIndex);
+            Assert.Equal(start, password.SelectionStart);
+            Assert.Equal(end, password.SelectionEnd);
+            Assert.Equal(0, handler.RequestCount);
+            password.Focus();
+            password.CaretIndex = 10;
+            password.SelectionStart = 3;
+            password.SelectionEnd = 10;
+            await Render();
+            var point = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2), scope.Window)!.Value;
+            scope.Window.MouseDown(point, MouseButton.Left);
+            scope.Window.MouseUp(point, MouseButton.Left);
+            Assert.True(password.RevealPassword);
+            Assert.Equal(10, password.CaretIndex);
+            Assert.Equal(3, password.SelectionStart);
+            Assert.Equal(10, password.SelectionEnd);
+            scope.Window.MouseDown(point, MouseButton.Left);
+            scope.Window.MouseUp(point, MouseButton.Left);
+            Assert.False(password.RevealPassword);
+            Assert.Equal(AccountHttpHandler.TestPassword, password.Text);
+
+            Get<ComboBox>("ModeBox").SelectedIndex = 1;
+            await Render();
+            AssertCompactCopy();
+            var code = Get<TextBox>("RegistrationCodeBox");
+            Assert.True(string.IsNullOrEmpty(code.PlaceholderText));
+            Assert.Equal(Text("RegistrationCode"), AutomationProperties.GetName(code));
+            Assert.Single(Get<StackPanel>("RegistrationCodePanel").GetVisualDescendants().OfType<TextBlock>(),
+                text => text.IsEffectivelyVisible && text.Text == Text("RegistrationCode"));
+            Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
+            Get<TextBox>("UsernameBox").Text = "test_reader";
+            password.Text = AccountHttpHandler.TestPassword;
+            var confirm = Get<TextBox>("ConfirmPasswordBox");
+            confirm.Text = AccountHttpHandler.TestPassword;
+            var confirmToggle = Get<ToggleButton>("ConfirmPasswordVisibilityButton");
+            Assert.Same(confirmToggle, confirm.InnerRightContent);
+            confirm.Focus();
+            confirm.CaretIndex = 9;
+            confirm.SelectionStart = 4;
+            confirm.SelectionEnd = 9;
+            var confirmCaret = confirm.CaretIndex;
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.Same(confirmToggle, scope.Window.FocusManager.GetFocusedElement());
+            Press(Key.Space, PhysicalKey.Space);
+            Assert.True(confirm.RevealPassword);
+            Assert.False(password.RevealPassword);
+            Assert.Equal(confirmCaret, confirm.CaretIndex);
+            Assert.Equal(4, confirm.SelectionStart);
+            Assert.Equal(9, confirm.SelectionEnd);
+            Press(Key.Enter, PhysicalKey.Enter);
+            Assert.False(confirm.RevealPassword);
+            Assert.Equal(AccountHttpHandler.TestPassword, confirm.Text);
+            Get<Button>("RegistrationResendButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<TextBlock>("RegistrationCountdownText").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            var progress = (AccountRegistrationProgress)typeof(AccountCenterView)
+                .GetField("_registration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var pending = progress.Pending;
+            await Render();
+            var cooldown = Get<Button>("RegistrationResendButton").Content;
+            code.Text = AccountHttpHandler.RegistrationCode;
+            Assert.True(toggle.Focus());
+            Assert.Same(toggle, scope.Window.FocusManager.GetFocusedElement());
+            Press(Key.Space, PhysicalKey.Space);
+            Assert.True(toggle.IsChecked);
+            Assert.True(confirmToggle.Focus());
+            Assert.Same(confirmToggle, scope.Window.FocusManager.GetFocusedElement());
+            Press(Key.Space, PhysicalKey.Space);
+            Assert.True(confirmToggle.IsChecked);
+            Assert.True(password.RevealPassword);
+            Assert.True(confirm.RevealPassword);
+            Assert.Same(pending, progress.Pending);
+            Assert.Equal(AccountHttpHandler.RegistrationCode, code.Text);
+            Assert.Equal(cooldown, Get<Button>("RegistrationResendButton").Content);
+            Assert.Equal(1, handler.CredentialRequests);
+            Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
+            Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(1, handler.ConfirmRequests);
+            Assert.False(password.RevealPassword);
+            Assert.False(confirm.RevealPassword);
+            Assert.Equal("", password.Text);
+            Assert.Equal("", confirm.Text);
+
+            Get<Button>("SignOutButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            Get<ComboBox>("ModeBox").SelectedIndex = 0;
+            Get<TextBox>("UsernameBox").Text = "reader@example.invalid";
+            password.Text = AccountHttpHandler.TestPassword;
+            toggle.Focus();
+            Press(Key.Enter, PhysicalKey.Enter);
+            Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
+            Assert.Equal(2, handler.CredentialRequests);
+            Assert.False(password.RevealPassword);
+            Assert.Equal("", password.Text);
+        }
+        finally
+        {
+            UnmountAccountCenter(scope, page);
+            app.ApplyLanguage("zh-CN");
+            app.ApplyTheme(AppTheme.Classic);
+        }
+        string Text(string suffix)
+        {
+            Assert.True(app.TryGetResource("Ui.Account." + suffix, app.ActualThemeVariant, out var value));
+            return Assert.IsType<string>(value);
+        }
+        void Press(Key key, PhysicalKey physical)
+        {
+            scope.Window.KeyPress(key, RawInputModifiers.None, physical, null);
+            scope.Window.KeyRelease(key, RawInputModifiers.None, physical, null);
+        }
+        void AssertCompactCopy()
+        {
+            var visible = Get<StackPanel>("SignInPanel").GetVisualDescendants().OfType<TextBlock>()
+                .Where(text => text.IsEffectivelyVisible).Select(text => text.Text).ToArray();
+            foreach (var source in new[]
+            {
+                "使用用户名或邮箱登录同一个账号", "8–128 位，区分大小写", "注册邮箱不可修改。",
+                "3–32 位字母、数字、点、下划线或连字符",
+                "创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。"
+            }) Assert.DoesNotContain(UiText.Get(source), visible);
+        }
+    });
+
+    [Fact]
+    public Task LeavingAccountCenterAndSwitchingModeAlwaysMaskPasswords() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var page = new AccountCenterView(service);
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
+            var password = page.FindControl<TextBox>("PasswordBox")!;
+            var toggle = page.FindControl<ToggleButton>("PasswordVisibilityButton")!;
+            toggle.IsChecked = true;
+            password.Text = AccountHttpHandler.TestPassword;
+            page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = 1;
+            Assert.False(password.RevealPassword);
+            Assert.False(toggle.IsChecked);
+            Assert.Equal("", password.Text);
+            toggle.IsChecked = true;
+            password.Text = AccountHttpHandler.TestPassword;
+            page.Deactivate();
+            Assert.False(password.RevealPassword);
+            Assert.False(toggle.IsChecked);
+            Assert.Equal("", password.Text);
+            Assert.Equal(0, handler.RequestCount);
         }
         finally { UnmountAccountCenter(scope, page); }
     });

@@ -2665,6 +2665,8 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Account.Server">URL do servidor de conta</x:String>
     <x:String x:Key="Ui.Account.Username">Usuário</x:String>
     <x:String x:Key="Ui.Account.Password">Senha</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Mostrar senha</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Ocultar senha</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Confirmar senha</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 letras, números, pontos, sublinhados ou hífens</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8 a 128 caracteres, diferencia maiúsculas de minúsculas</x:String>
@@ -3000,7 +3002,6 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Cada conta pode resgatar o teste uma única vez, por escolha.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Gerencie sua conta, seus dispositivos e os direitos de sincronização do seu próprio armazenamento</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Entre para gerenciar sua conta e até 6 dispositivos. Resgate o teste ou compre a versão vitalícia quando precisar.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Crie uma conta para resgatar um teste de 7 dias da sincronização entre dispositivos com seu próprio armazenamento.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">A versão gratuita oferece leitura local. O teste de 7 dias e a versão vitalícia desbloqueiam as mesmas funções de sincronização para seu próprio armazenamento.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">As compras vitalícias ainda não estão disponíveis na região internacional. A leitura local e os direitos existentes não são afetados.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Leitura local, grátis para sempre</x:String>

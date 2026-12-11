@@ -2665,6 +2665,8 @@ Questa esecuzione si è interrotta in anticipo perché il servizio online ha ric
     <x:String x:Key="Ui.Account.Server">URL del server dell'account</x:String>
     <x:String x:Key="Ui.Account.Username">Nome utente</x:String>
     <x:String x:Key="Ui.Account.Password">Password</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Mostra password</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Nascondi password</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Conferma password</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 lettere, numeri, punti, trattini bassi o trattini</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">Da 8 a 128 caratteri, distinzione tra maiuscole e minuscole</x:String>
@@ -3000,7 +3002,6 @@ Questa esecuzione si è interrotta in anticipo perché il servizio online ha ric
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Ogni account può richiedere la prova una sola volta, per scelta.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Gestisci il tuo account, i tuoi dispositivi e i diritti di sincronizzazione per il tuo spazio</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Accedi per gestire il tuo account e fino a 6 dispositivi. Richiedi la prova o acquista la versione a vita quando ti serve.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Crea un account per richiedere una prova di 7 giorni della sincronizzazione tra dispositivi con il tuo spazio.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">La versione gratuita offre la lettura locale. La prova di 7 giorni e la versione a vita sbloccano le stesse funzioni di sincronizzazione per il tuo spazio.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">Gli acquisti a vita non sono ancora disponibili nella regione internazionale. La lettura locale e i diritti esistenti non sono interessati.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Lettura locale, gratuita per sempre</x:String>

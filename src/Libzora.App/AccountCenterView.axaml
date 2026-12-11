@@ -160,6 +160,48 @@
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="7,6" />
+      <Setter Property="Margin" Value="4,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="True" />
+      <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+      <Setter Property="AutomationProperties.Name" Value="{DynamicResource Ui.Account.ShowPassword}" />
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Ui.Account.ShowPassword}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:checked">
+      <Setter Property="AutomationProperties.Name" Value="{DynamicResource Ui.Account.HidePassword}" />
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Ui.Account.HidePassword}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:pressed">
+      <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:disabled">
+      <Setter Property="Opacity" Value="0.5" />
+    </Style>
+    <Style Selector="Path.accountPasswordIcon">
+      <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+      <Setter Property="StrokeThickness" Value="1.6" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="Fill" Value="{x:Null}" />
+    </Style>
     <Style Selector="Path.accountIcon, Path.accountDeviceIcon">
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
@@ -329,11 +371,10 @@
             </Grid>
           </Border>
           <Border Classes="accountSection" Padding="8,14,8,0">
-            <StackPanel Spacing="16">
+            <StackPanel Spacing="14">
               <StackPanel Spacing="6">
                 <TextBlock Name="SignInHeading" Text="{DynamicResource Ui.Account.Welcome}" FontSize="20" FontWeight="SemiBold" />
                 <TextBlock Name="RegisterHeading" Text="{DynamicResource Ui.Account.CreateAccount}" FontSize="20" FontWeight="SemiBold" IsVisible="False" />
-                <TextBlock Name="RegisterSubtitle" Classes="accountMuted" IsVisible="False" />
               </StackPanel>
               <local:LocalizedComboBox Name="ModeBox" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="OnModeChanged">
                 <ComboBoxItem Content="{DynamicResource Ui.Account.Login}" />
@@ -343,18 +384,16 @@
                 <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
                 <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
                          TextChanged="OnRegistrationCredentialChanged" />
-                <TextBlock Text="{DynamicResource Ui.Account.EmailImmutable}" Classes="accountMuted" FontSize="11" />
               </StackPanel>
               <StackPanel Name="LoginIdentifierPanel" Spacing="7">
                 <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />
                 <TextBox Name="UsernameBox" MaxLength="254" TextInputOptions.IsSensitive="True"
                          TextChanged="OnRegistrationCredentialChanged" />
-                <TextBlock Name="UsernameHintText" Text="{DynamicResource Ui.Account.LoginIdentifierHint}" Classes="accountMuted" FontSize="11" />
               </StackPanel>
               <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.RegistrationCode}" FontSize="13" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="{DynamicResource Ui.Account.RegistrationCode}"
+                  <TextBox Name="RegistrationCodeBox" MaxLength="8"
                            TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
                            TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True"
                            AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationCode}"
@@ -373,14 +412,37 @@
                 <TextBlock Text="{DynamicResource Ui.Account.LoginPassword}" FontSize="13" />
                 <TextBox Name="PasswordBox" PasswordChar="•" MaxLength="128"
                          TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
-                         TextChanged="OnRegistrationCredentialChanged" />
-                <TextBlock Text="{DynamicResource Ui.Account.PasswordHint}" Classes="accountMuted" FontSize="11" />
+                         TextChanged="OnRegistrationCredentialChanged">
+                  <TextBox.InnerRightContent>
+                    <ToggleButton Name="PasswordVisibilityButton" Classes="accountPasswordVisibility" IsChecked="False">
+                      <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                        <Canvas Width="24" Height="24">
+                          <Path Classes="accountPasswordIcon" Data="M2,12 C6,5 18,5 22,12 C18,19 6,19 2,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12" />
+                          <Path Classes="accountPasswordIcon" Data="M3,3 L21,21"
+                                IsVisible="{Binding IsChecked, ElementName=PasswordVisibilityButton}" />
+                        </Canvas>
+                      </Viewbox>
+                    </ToggleButton>
+                  </TextBox.InnerRightContent>
+                </TextBox>
               </StackPanel>
               <StackPanel Name="ConfirmPasswordPanel" IsVisible="False" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.ConfirmLoginPassword}" FontSize="13" />
                 <TextBox Name="ConfirmPasswordBox" PasswordChar="•" MaxLength="128"
                          TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
-                         TextChanged="OnRegistrationCredentialChanged" />
+                         TextChanged="OnRegistrationCredentialChanged">
+                  <TextBox.InnerRightContent>
+                    <ToggleButton Name="ConfirmPasswordVisibilityButton" Classes="accountPasswordVisibility" IsChecked="False">
+                      <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                        <Canvas Width="24" Height="24">
+                          <Path Classes="accountPasswordIcon" Data="M2,12 C6,5 18,5 22,12 C18,19 6,19 2,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12" />
+                          <Path Classes="accountPasswordIcon" Data="M3,3 L21,21"
+                                IsVisible="{Binding IsChecked, ElementName=ConfirmPasswordVisibilityButton}" />
+                        </Canvas>
+                      </Viewbox>
+                    </ToggleButton>
+                  </TextBox.InnerRightContent>
+                </TextBox>
               </StackPanel>
               <Button Name="SubmitButton" Content="{DynamicResource Ui.Account.Login}" Classes="settingsActionCancel"
                       HorizontalAlignment="Left" Click="OnSubmitClick" IsEnabled="False" />

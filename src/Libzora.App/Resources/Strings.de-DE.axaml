@@ -2665,6 +2665,8 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Account.Server">Konto-Server-URL</x:String>
     <x:String x:Key="Ui.Account.Username">Benutzername</x:String>
     <x:String x:Key="Ui.Account.Password">Passwort</x:String>
+    <x:String x:Key="Ui.Account.ShowPassword">Passwort anzeigen</x:String>
+    <x:String x:Key="Ui.Account.HidePassword">Passwort ausblenden</x:String>
     <x:String x:Key="Ui.Account.ConfirmPassword">Passwort bestätigen</x:String>
     <x:String x:Key="Ui.Account.UsernameHint">3–32 Buchstaben, Ziffern, Punkte, Unterstriche oder Bindestriche</x:String>
     <x:String x:Key="Ui.Account.PasswordHint">8–128 Zeichen, Groß-/Kleinschreibung beachten</x:String>
@@ -3000,7 +3002,6 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Auto.E4DDCB6E5C575A3F">Jedes Konto kann die Testversion einmal nach eigener Wahl anfordern.</x:String>
     <x:String x:Key="Ui.Auto.42D31CDB0698F115">Verwalten Sie Ihr Konto, Ihre Geräte und die Synchronisierungsrechte für Ihren eigenen Speicher</x:String>
     <x:String x:Key="Ui.Auto.5CEC28964A7B6B68">Melden Sie sich an, um Ihr Konto und bis zu 6 Geräte zu verwalten. Fordern Sie bei Bedarf die Testversion an oder kaufen Sie Lifetime.</x:String>
-    <x:String x:Key="Ui.Auto.6D82972AB136DBA7">Erstellen Sie ein Konto, um eine 7-tägige Testversion der geräteübergreifenden Synchronisierung mit Ihrem eigenen Speicher anzufordern.</x:String>
     <x:String x:Key="Ui.Auto.64F84E6E12400CD5">Die kostenlose Version bietet lokales Lesen. Die 7-tägige Testversion und Lifetime schalten dieselben Synchronisierungsfunktionen für Ihren eigenen Speicher frei.</x:String>
     <x:String x:Key="Ui.Auto.7CB4A7B2841BC416">Lifetime-Käufe sind in der internationalen Region noch nicht verfügbar. Lokales Lesen und bestehende Rechte sind nicht betroffen.</x:String>
     <x:String x:Key="Ui.Auto.7F8183E1D8475401">Lokales Lesen, dauerhaft kostenlos</x:String>

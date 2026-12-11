@@ -35,6 +35,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     public AccountCenterView()
     {
         InitializeComponent();
+        InitializePasswordVisibility();
         PresentAccountSubtitles();
         MembershipAvatarIcon.Data = AccountVisuals.User;
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
@@ -337,16 +338,13 @@ public partial class AccountCenterView : UserControl, IDisposable
         var registrationAvailable = IsRegistrationAvailable;
         SignInHeading.IsVisible = !Register;
         RegisterHeading.IsVisible = Register;
-        RegisterSubtitle.IsVisible = Register && registrationAvailable;
         RegistrationNoticeBorder.IsVisible = !regionAvailable || (Register && !registrationAvailable);
         RegistrationNoticeText.Text = UiText.Get(!regionAvailable
             ? "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"
             : "注册暂未上线。当前版本无需注册即可免费使用全部功能。");
-        RegisterSubtitle.Text = UiText.Get("创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。");
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         LoginIdentifierLabel.Text = UiText.Get(Register ? "用户名" : "用户名或邮箱");
-        UsernameHintText.Text = UiText.Get(Register ? "3–32 位字母、数字、点、下划线或连字符" : "使用用户名或邮箱登录同一个账号");
         UsernameBox.MaxLength = Register ? 32 : 254;
         SubmitButton.Content = UiText.Get(!regionAvailable
             ? "暂未上线"
@@ -542,6 +540,7 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     private void ClearPasswords()
     {
+        ResetPasswordVisibility();
         PasswordBox.Text = ""; ConfirmPasswordBox.Text = ""; ProfilePasswordBox.Text = "";
         CurrentPasswordBox.Text = ""; NewPasswordBox.Text = ""; ConfirmNewPasswordBox.Text = "";
         ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";

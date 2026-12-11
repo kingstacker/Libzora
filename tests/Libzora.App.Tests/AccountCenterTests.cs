@@ -195,7 +195,7 @@ public sealed partial class SettingsTests
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
             Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
             Assert.Contains("注册暂未上线", Get<TextBlock>("RegistrationNoticeText").Text);
-            Assert.False(Get<TextBlock>("RegisterSubtitle").IsVisible);
+            Assert.Null(dialog.FindControl<TextBlock>("RegisterSubtitle"));
             Assert.Contains("注册暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
             Assert.False(Get<Button>("SubmitButton").IsEnabled);
             Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
@@ -1104,6 +1104,7 @@ public sealed partial class SettingsTests
             Assert.True(withPassword.FindControl<TextBox>("ClosurePasswordBox")!.IsVisible);
             withPassword.FindControl<TextBox>("ClosurePasswordBox")!.Text = MembershipHttpHandler.Password;
             withPassword.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "delete";
+            await Render();
             Assert.True(withPassword.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             withPassword.Close(false);
 
@@ -1115,6 +1116,7 @@ public sealed partial class SettingsTests
             Assert.Contains("Apple ID", passwordless.FindControl<TextBlock>("ClosureTypeHintText")!.Text);
             Assert.False(passwordless.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             passwordless.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "DELETE";
+            await Render();
             Assert.True(passwordless.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             passwordless.Close(false);
         }

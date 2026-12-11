@@ -799,6 +799,25 @@
       ]
     },
     {
+      "id": "Microsoft.AspNetCore.App.Runtime.linux-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://asp.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
       "id": "Microsoft.AspNetCore.App.Runtime.linux-x64",
       "version": "10.0.11",
       "licenseType": "expression",
@@ -818,6 +837,25 @@
       ]
     },
     {
+      "id": "Microsoft.AspNetCore.App.Runtime.linux-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://asp.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
       "id": "Microsoft.AspNetCore.App.Runtime.osx-arm64",
       "version": "10.0.11",
       "licenseType": "expression",
@@ -828,6 +866,25 @@
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
         "commit": "e2f47b0110ed922f21a1522da67279133ce28f32"
+      },
+      "projectUrl": "https://asp.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.AspNetCore.App.Runtime.osx-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://asp.net/",
       "developmentOnly": false,
@@ -866,6 +923,25 @@
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
         "commit": "e2f47b0110ed922f21a1522da67279133ce28f32"
+      },
+      "projectUrl": "https://asp.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.AspNetCore.App.Runtime.osx-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://asp.net/",
       "developmentOnly": false,
@@ -904,6 +980,25 @@
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
         "commit": "e2f47b0110ed922f21a1522da67279133ce28f32"
+      },
+      "projectUrl": "https://asp.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.win-x64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.AspNetCore.App.Runtime.win-x64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.AspNetCore.App.Runtime.win-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://asp.net/",
       "developmentOnly": false,
@@ -1707,6 +1802,25 @@
       ]
     },
     {
+      "id": "Microsoft.NET.ILLink.Tasks",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.Bcl.Cryptography/10.0.13/LICENSE.TXT",
+        "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
       "id": "Microsoft.NETCore.App.Runtime.linux-arm64",
       "version": "10.0.11",
       "licenseType": "expression",
@@ -1726,6 +1840,25 @@
       ]
     },
     {
+      "id": "Microsoft.NETCore.App.Runtime.linux-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
       "id": "Microsoft.NETCore.App.Runtime.linux-x64",
       "version": "10.0.11",
       "licenseType": "expression",
@@ -1742,6 +1875,120 @@
       "documents": [
         "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
         "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.linux-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.Mono.android-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.Mono.android-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.Mono.ios-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.Mono.iossimulator-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.Mono.iossimulator-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -1784,6 +2031,25 @@
     },
     {
       "id": "Microsoft.NETCore.App.Runtime.osx-arm64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.osx-arm64",
       "version": "8.0.30",
       "licenseType": "expression",
       "license": "MIT",
@@ -1822,6 +2088,25 @@
     },
     {
       "id": "Microsoft.NETCore.App.Runtime.osx-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.osx-x64",
       "version": "8.0.30",
       "licenseType": "expression",
       "license": "MIT",
@@ -1856,6 +2141,25 @@
       "documents": [
         "packages/Microsoft.AspNetCore.App.Runtime.win-x64/10.0.11/LICENSE.txt",
         "packages/Microsoft.Bcl.Cryptography/10.0.13/THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.win-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.AspNetCore.App.Runtime.win-x64/10.0.11/LICENSE.txt",
+        "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -1902,6 +2206,24 @@
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
         "commit": "e2f47b0110ed922f21a1522da67279133ce28f32"
+      },
+      "projectUrl": "https://dot.net/",
+      "developmentOnly": false,
+      "documents": [
+        "packages/Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.11/LICENSE"
+      ]
+    },
+    {
+      "id": "Microsoft.WindowsDesktop.App.Runtime.win-x64",
+      "version": "10.0.16",
+      "licenseType": "expression",
+      "license": "MIT",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "authors": "Microsoft",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://dot.net/",
       "developmentOnly": false,
@@ -4579,7 +4901,20 @@
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/10.0.11/microsoft.netcore.app.runtime.osx-arm64.10.0.11.nupkg#LICENSE.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/8.0.30/microsoft.netcore.app.runtime.osx-arm64.8.0.30.nupkg#LICENSE.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-x64/10.0.11/microsoft.netcore.app.runtime.osx-x64.10.0.11.nupkg#LICENSE.TXT",
-        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-x64/8.0.30/microsoft.netcore.app.runtime.osx-x64.8.0.30.nupkg#LICENSE.TXT"
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-x64/8.0.30/microsoft.netcore.app.runtime.osx-x64.8.0.30.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-arm64/10.0.16/microsoft.aspnetcore.app.runtime.linux-arm64.10.0.16.nupkg#LICENSE.txt",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/10.0.16/microsoft.aspnetcore.app.runtime.linux-x64.10.0.16.nupkg#LICENSE.txt",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/10.0.16/microsoft.aspnetcore.app.runtime.osx-arm64.10.0.16.nupkg#LICENSE.txt",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-x64/10.0.16/microsoft.aspnetcore.app.runtime.osx-x64.10.0.16.nupkg#LICENSE.txt",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-arm64/10.0.16/microsoft.netcore.app.runtime.linux-arm64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-x64/10.0.16/microsoft.netcore.app.runtime.linux-x64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.android-arm64/10.0.16/microsoft.netcore.app.runtime.mono.android-arm64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.android-x64/10.0.16/microsoft.netcore.app.runtime.mono.android-x64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.ios-arm64/10.0.16/microsoft.netcore.app.runtime.mono.ios-arm64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.iossimulator-arm64/10.0.16/microsoft.netcore.app.runtime.mono.iossimulator-arm64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.iossimulator-x64/10.0.16/microsoft.netcore.app.runtime.mono.iossimulator-x64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/10.0.16/microsoft.netcore.app.runtime.osx-arm64.10.0.16.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-x64/10.0.16/microsoft.netcore.app.runtime.osx-x64.10.0.16.nupkg#LICENSE.TXT"
       ]
     },
     {
@@ -4591,7 +4926,11 @@
         "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/10.0.11/microsoft.aspnetcore.app.runtime.osx-arm64.10.0.11.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/8.0.30/microsoft.aspnetcore.app.runtime.osx-arm64.8.0.30.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-x64/10.0.11/microsoft.aspnetcore.app.runtime.osx-x64.10.0.11.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-x64/8.0.30/microsoft.aspnetcore.app.runtime.osx-x64.8.0.30.nupkg#THIRD-PARTY-NOTICES.TXT"
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-x64/8.0.30/microsoft.aspnetcore.app.runtime.osx-x64.8.0.30.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-arm64/10.0.16/microsoft.aspnetcore.app.runtime.linux-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/10.0.16/microsoft.aspnetcore.app.runtime.linux-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/10.0.16/microsoft.aspnetcore.app.runtime.osx-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-x64/10.0.16/microsoft.aspnetcore.app.runtime.osx-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -4605,7 +4944,9 @@
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.11/microsoft.netcore.app.runtime.win-x64.10.0.11.nupkg#LICENSE.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/8.0.30/microsoft.netcore.app.runtime.win-x64.8.0.30.nupkg#LICENSE.TXT",
         "https://api.nuget.org/v3-flatcontainer/system.numerics.tensors/9.0.0/system.numerics.tensors.9.0.0.nupkg#LICENSE.TXT",
-        "https://api.nuget.org/v3-flatcontainer/system.runtime.interopservices.nfloat.internal/6.0.1/system.runtime.interopservices.nfloat.internal.6.0.1.nupkg#LICENSE.TXT"
+        "https://api.nuget.org/v3-flatcontainer/system.runtime.interopservices.nfloat.internal/6.0.1/system.runtime.interopservices.nfloat.internal.6.0.1.nupkg#LICENSE.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/10.0.16/microsoft.aspnetcore.app.runtime.win-x64.10.0.16.nupkg#LICENSE.txt",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.16/microsoft.netcore.app.runtime.win-x64.10.0.16.nupkg#LICENSE.TXT"
       ]
     },
     {
@@ -4613,7 +4954,8 @@
       "sha256": "307d014f65d8482314f1400ddeae7a0cbabb96c2207bcc77f6233cc10588e5d9",
       "sources": [
         "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/10.0.11/microsoft.aspnetcore.app.runtime.win-x64.10.0.11.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/8.0.30/microsoft.aspnetcore.app.runtime.win-x64.8.0.30.nupkg#THIRD-PARTY-NOTICES.TXT"
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/8.0.30/microsoft.aspnetcore.app.runtime.win-x64.8.0.30.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/10.0.16/microsoft.aspnetcore.app.runtime.win-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -4668,7 +5010,9 @@
       "sources": [
         "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.cryptography/10.0.16/microsoft.bcl.cryptography.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/system.formats.asn1/10.0.16/system.formats.asn1.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/system.security.cryptography.pkcs/10.0.16/system.security.cryptography.pkcs.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
+        "https://api.nuget.org/v3-flatcontainer/system.security.cryptography.pkcs/10.0.16/system.security.cryptography.pkcs.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.net.illink.tasks/10.0.16/microsoft.net.illink.tasks.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.16/microsoft.netcore.app.runtime.win-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -4738,6 +5082,21 @@
       ]
     },
     {
+      "path": "packages/Microsoft.NETCore.App.Runtime.linux-arm64/10.0.16/THIRD-PARTY-NOTICES.TXT",
+      "sha256": "3f444ebe8821cd7f1ed6c574ac29fff8c5b13424da97f9b72894812b5c390d46",
+      "sources": [
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-arm64/10.0.16/microsoft.netcore.app.runtime.linux-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-x64/10.0.16/microsoft.netcore.app.runtime.linux-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.android-arm64/10.0.16/microsoft.netcore.app.runtime.mono.android-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.android-x64/10.0.16/microsoft.netcore.app.runtime.mono.android-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.ios-arm64/10.0.16/microsoft.netcore.app.runtime.mono.ios-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.iossimulator-arm64/10.0.16/microsoft.netcore.app.runtime.mono.iossimulator-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.iossimulator-x64/10.0.16/microsoft.netcore.app.runtime.mono.iossimulator-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/10.0.16/microsoft.netcore.app.runtime.osx-arm64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-x64/10.0.16/microsoft.netcore.app.runtime.osx-x64.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
       "path": "packages/Microsoft.NETCore.App.Runtime.osx-arm64/8.0.30/THIRD-PARTY-NOTICES.TXT",
       "sha256": "97c1a7b3da6a4c6ad516448719f45114b41a4d4c5aa300a944476e2e4f5da438",
       "sources": [
@@ -4764,7 +5123,8 @@
       "sha256": "a89886665765362eb77e0f8e26602c924520041d1711b2eedc136434fe4d01ab",
       "sources": [
         "https://api.nuget.org/v3-flatcontainer/microsoft.windowsdesktop.app.runtime.win-x64/10.0.11/microsoft.windowsdesktop.app.runtime.win-x64.10.0.11.nupkg#LICENSE",
-        "https://api.nuget.org/v3-flatcontainer/microsoft.windowsdesktop.app.runtime.win-x64/8.0.30/microsoft.windowsdesktop.app.runtime.win-x64.8.0.30.nupkg#LICENSE"
+        "https://api.nuget.org/v3-flatcontainer/microsoft.windowsdesktop.app.runtime.win-x64/8.0.30/microsoft.windowsdesktop.app.runtime.win-x64.8.0.30.nupkg#LICENSE",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.windowsdesktop.app.runtime.win-x64/10.0.16/microsoft.windowsdesktop.app.runtime.win-x64.10.0.16.nupkg#LICENSE"
       ]
     },
     {

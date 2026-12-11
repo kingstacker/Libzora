@@ -119,6 +119,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
 
       - name: Resolve and validate version
         id: version
@@ -178,6 +180,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Resolve version
         id: version
         shell: bash
@@ -250,6 +254,8 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Resolve version
         id: version
         shell: bash

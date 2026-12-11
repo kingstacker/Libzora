@@ -79,10 +79,15 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
 
 ## 5. Build, test & known gotchas
 
-The .NET SDK version is pinned in `global.json` (currently **10.0.400**, with
-roll-forward disabled); Avalonia package versions are specified in the project
-files (currently **12.1.1**). Run `dotnet --list-sdks` to check the available
-SDKs and install the pinned SDK if missing. A repository-local `.dotnet`
+The .NET SDK and workload set are pinned in `global.json` (currently both
+**10.0.405**, with SDK roll-forward disabled), selecting .NET runtime **10.0.16**
+including the mobile Mono packs; Avalonia package versions are specified in the
+project files (currently **12.1.1**). Run `dotnet --list-sdks` to check the available
+SDKs and install the pinned SDK if missing. Before any build, run
+`dotnet workload restore Libzora.sln` to initialize the pinned manifests without
+installing mobile workloads. For iOS/Android, additionally run
+`dotnet workload restore Libzora.Mobile.sln`; an older installed workload set can
+override the SDK's patched Mono runtime. A repository-local `.dotnet`
 installation is optional and is not present in every checkout.
 
 Choose projects and tests according to the changed code and the requested target,

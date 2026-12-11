@@ -9,6 +9,22 @@
 对应原有 Avalonia/UIKit 界面。2026-11-08 已在 iPhone 16 上完成新 SwiftUI 前端的
 Debug 签名构建、保数据覆盖安装和启动检查；完整真机交互回归仍需单独执行。
 
+## 构建前恢复锁定的工具链
+
+先安装 `global.json` 锁定的 .NET SDK **10.0.405**，并在仓库根目录执行：
+
+```bash
+dotnet workload restore Libzora.sln
+dotnet workload restore Libzora.Mobile.sln
+dotnet workload --version # 10.0.405
+```
+
+第一个命令只初始化桌面所需的 workload manifest set；第二个命令安装移动
+项目所需的 workload。该 set 使用 iOS **27.2.10000**、Android **36.1.118**
+和 Mono runtime **10.0.16**，避免旧 workload 覆盖 SDK 的安全修复。
+这不代表下方历史真机验证已在新工具链上重新执行；仍须检查当前 Xcode、
+签名和目标设备条件，不要直接复用历史构建的验证结论。
+
 ## 当前验证环境
 
 以下是 2026-11-06 在 iPhone 16 + Xcode 26.5 上验证通过的流程。设备 ID、

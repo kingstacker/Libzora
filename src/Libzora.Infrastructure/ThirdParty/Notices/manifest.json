@@ -933,7 +933,7 @@
     },
     {
       "id": "Microsoft.Bcl.Cryptography",
-      "version": "10.0.13",
+      "version": "10.0.16",
       "licenseType": "expression",
       "license": "MIT",
       "copyright": "© Microsoft Corporation. All rights reserved.",
@@ -941,13 +941,13 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "4099f83977f4d29604a9aeb971fb0a7bc1d5f699"
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://dot.net/",
       "developmentOnly": false,
       "documents": [
         "packages/Microsoft.Bcl.Cryptography/10.0.13/LICENSE.TXT",
-        "packages/Microsoft.Bcl.Cryptography/10.0.13/THIRD-PARTY-NOTICES.TXT"
+        "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -2699,7 +2699,7 @@
     },
     {
       "id": "System.Formats.Asn1",
-      "version": "10.0.13",
+      "version": "10.0.16",
       "licenseType": "expression",
       "license": "MIT",
       "copyright": "© Microsoft Corporation. All rights reserved.",
@@ -2707,13 +2707,13 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "4099f83977f4d29604a9aeb971fb0a7bc1d5f699"
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://dot.net/",
       "developmentOnly": false,
       "documents": [
         "packages/Microsoft.Bcl.Cryptography/10.0.13/LICENSE.TXT",
-        "packages/Microsoft.Bcl.Cryptography/10.0.13/THIRD-PARTY-NOTICES.TXT"
+        "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -2756,7 +2756,7 @@
     },
     {
       "id": "System.Security.Cryptography.Pkcs",
-      "version": "10.0.13",
+      "version": "10.0.16",
       "licenseType": "expression",
       "license": "MIT",
       "copyright": "© Microsoft Corporation. All rights reserved.",
@@ -2764,13 +2764,13 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "4099f83977f4d29604a9aeb971fb0a7bc1d5f699"
+        "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
       },
       "projectUrl": "https://dot.net/",
       "developmentOnly": false,
       "documents": [
         "packages/Microsoft.Bcl.Cryptography/10.0.13/LICENSE.TXT",
-        "packages/Microsoft.Bcl.Cryptography/10.0.13/THIRD-PARTY-NOTICES.TXT"
+        "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {
@@ -4620,7 +4620,7 @@
       "path": "packages/Microsoft.Bcl.Cryptography/10.0.13/LICENSE.TXT",
       "sha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
       "sources": [
-        "https://raw.githubusercontent.com/dotnet/dotnet/4099f83977f4d29604a9aeb971fb0a7bc1d5f699/LICENSE.TXT",
+        "https://raw.githubusercontent.com/dotnet/dotnet/70751fcf866e05a69b085a8d9e233b5da81aef80/LICENSE.TXT",
         "https://raw.githubusercontent.com/dotnet/dotnet/e2f47b0110ed922f21a1522da67279133ce28f32/LICENSE.TXT",
         "https://raw.githubusercontent.com/dotnet/dotnet/f7d90799ce4ef09a0bb257852a57248d2a8fb8dd/LICENSE.TXT"
       ]
@@ -4629,7 +4629,6 @@
       "path": "packages/Microsoft.Bcl.Cryptography/10.0.13/THIRD-PARTY-NOTICES.TXT",
       "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21",
       "sources": [
-        "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.cryptography/10.0.13/microsoft.bcl.cryptography.10.0.13.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.caching.abstractions/10.0.10/microsoft.extensions.caching.abstractions.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.configuration/10.0.10/microsoft.extensions.configuration.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.configuration.abstractions/10.0.10/microsoft.extensions.configuration.abstractions.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT",
@@ -4660,9 +4659,16 @@
         "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.primitives/10.0.10/microsoft.extensions.primitives.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.net.illink.tasks/10.0.11/microsoft.net.illink.tasks.10.0.11.nupkg#THIRD-PARTY-NOTICES.TXT",
         "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.11/microsoft.netcore.app.runtime.win-x64.10.0.11.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/system.diagnostics.eventlog/10.0.10/system.diagnostics.eventlog.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/system.formats.asn1/10.0.13/system.formats.asn1.10.0.13.nupkg#THIRD-PARTY-NOTICES.TXT",
-        "https://api.nuget.org/v3-flatcontainer/system.security.cryptography.pkcs/10.0.13/system.security.cryptography.pkcs.10.0.13.nupkg#THIRD-PARTY-NOTICES.TXT"
+        "https://api.nuget.org/v3-flatcontainer/system.diagnostics.eventlog/10.0.10/system.diagnostics.eventlog.10.0.10.nupkg#THIRD-PARTY-NOTICES.TXT"
+      ]
+    },
+    {
+      "path": "packages/Microsoft.Bcl.Cryptography/10.0.16/THIRD-PARTY-NOTICES.TXT",
+      "sha256": "30223b42688d7bd349b4dcf0008ee14b4f2364a6a7fc504ee2e4276f873c7e20",
+      "sources": [
+        "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.cryptography/10.0.16/microsoft.bcl.cryptography.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/system.formats.asn1/10.0.16/system.formats.asn1.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT",
+        "https://api.nuget.org/v3-flatcontainer/system.security.cryptography.pkcs/10.0.16/system.security.cryptography.pkcs.10.0.16.nupkg#THIRD-PARTY-NOTICES.TXT"
       ]
     },
     {

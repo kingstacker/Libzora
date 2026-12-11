@@ -3884,4 +3884,6 @@
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">セキュリティ確認を開けませんでした。しばらくしてからお試しください。</x:String>
     <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Apple サインインに失敗しました。もう一度お試しください。</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Apple サインインの認証情報を取得できませんでした。もう一度お試しください。</x:String>
+    <x:String x:Key="Ui.Auto.13F023392C869618">Apple でサインイン</x:String>
+    <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Apple で登録</x:String>
 </ResourceDictionary>

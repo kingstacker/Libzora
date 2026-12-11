@@ -3889,4 +3889,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">The security check could not open. Please try again later.</x:String>
     <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Sign in with Apple failed. Please try again.</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Could not obtain Apple sign-in credentials. Please try again.</x:String>
+    <x:String x:Key="Ui.Auto.13F023392C869618">Sign in with Apple</x:String>
+    <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Sign up with Apple</x:String>
 </ResourceDictionary>

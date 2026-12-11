@@ -3884,4 +3884,6 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">Impossibile aprire la verifica di sicurezza. Riprova più tardi.</x:String>
     <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Accesso con Apple non riuscito. Riprova.</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Credenziali Apple non ottenute. Riprova.</x:String>
+    <x:String x:Key="Ui.Auto.13F023392C869618">Accedi con Apple</x:String>
+    <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Registrati con Apple</x:String>
 </ResourceDictionary>

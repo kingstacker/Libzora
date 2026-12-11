@@ -3884,4 +3884,6 @@
     <x:String x:Key="Ui.Auto.F181CCB83F8ADF26">無法開啟人機驗證頁面，請稍後再試。</x:String>
     <x:String x:Key="Ui.Auto.6ECC37356987C3EB">Apple 登入失敗，請重試。</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">未能獲取 Apple 登入憑證，請重試。</x:String>
+    <x:String x:Key="Ui.Auto.13F023392C869618">通過 Apple 登入</x:String>
+    <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">透過 Apple 註冊</x:String>
 </ResourceDictionary>

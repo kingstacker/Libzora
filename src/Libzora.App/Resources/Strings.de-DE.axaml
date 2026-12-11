@@ -3886,4 +3886,8 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.2C81C017F172336D">Apple-Anmeldedaten konnten nicht abgerufen werden. Bitte erneut versuchen.</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">Mit Apple anmelden</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Mit Apple registrieren</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">Code senden</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">Erneut senden in {0}s</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrieren</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">Die Registrierungsbestätigung ist abgelaufen. Fordere einen neuen Code an.</x:String>
 </ResourceDictionary>

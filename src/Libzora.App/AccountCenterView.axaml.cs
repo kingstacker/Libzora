@@ -225,18 +225,16 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     private void ApplyResetMode()
     {
-        var pending = _registration.Pending is not null;
-        ResetPanel.IsVisible = _resetMode && !pending;
-        RegistrationCodePanel.IsVisible = pending;
-        SubmitButton.IsVisible = !_resetMode && !pending && _status?.IsLoggedIn != true;
-        ForgotPasswordButton.IsVisible = !_resetMode && !pending && !Register;
-        AppleSignInPanel.IsVisible = _appleSignIn?.IsSupported == true && !_resetMode && !pending && (!Register || _registrationAvailable);
-        LoginIdentifierPanel.IsVisible = !pending;
-        LoginPasswordPanel.IsVisible = !_resetMode && !pending;
-        ConfirmPasswordPanel.IsVisible = !_resetMode && !pending && Register;
-        RegistrationEmailPanel.IsVisible = !_resetMode && !pending && Register;
-        ModeBox.IsEnabled = !_resetMode && !pending;
-        if (pending) _registrationTimer?.Start();
+        ResetPanel.IsVisible = _resetMode;
+        RegistrationCodePanel.IsVisible = !_resetMode && Register;
+        SubmitButton.IsVisible = !_resetMode && _status?.IsLoggedIn != true;
+        ForgotPasswordButton.IsVisible = !_resetMode && !Register;
+        AppleSignInPanel.IsVisible = _appleSignIn?.IsSupported == true && !_resetMode && (!Register || _registrationAvailable);
+        LoginIdentifierPanel.IsVisible = true;
+        LoginPasswordPanel.IsVisible = !_resetMode;
+        ConfirmPasswordPanel.IsVisible = !_resetMode && Register;
+        RegistrationEmailPanel.IsVisible = !_resetMode && Register;
+        ModeBox.IsEnabled = !_resetMode;
         UpdateRegistrationCountdown();
     }
 
@@ -259,7 +257,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private void SetBusy(bool value)
     {
         _busy = value;
-        RegionPanel.IsEnabled = !value && _registration.Pending is null;
+        RegionPanel.IsEnabled = !value;
         SignInPanel.IsEnabled = !value;
         SubmitButton.IsEnabled = !value && !(Register && !_registrationAvailable);
         SignOutButton.IsEnabled = !value;
@@ -341,7 +339,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private void OnModeChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (ConfirmPasswordPanel is null || _busy) return;
-        ClearRegistration();
+        InvalidateRegistrationPending(clearStatus: false);
         ConfirmPasswordPanel.IsVisible = Register;
         PresentLoginMode();
         ApplyResetMode();
@@ -357,39 +355,39 @@ public partial class AccountCenterView : UserControl, IDisposable
         RegistrationNoticeBorder.IsVisible = Register && !_registrationAvailable;
         RegistrationNoticeText.Text = UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
         RegisterSubtitle.Text = UiText.Get("创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。");
-        RegistrationEmailPanel.IsVisible = Register;
+        RegistrationEmailPanel.IsVisible = !_resetMode && Register;
+        RegistrationCodePanel.IsVisible = !_resetMode && Register;
         LoginIdentifierLabel.Text = UiText.Get(Register ? "用户名" : "用户名或邮箱");
         UsernameHintText.Text = UiText.Get(Register ? "3–32 位字母、数字、点、下划线或连字符" : "使用用户名或邮箱登录同一个账号");
         UsernameBox.MaxLength = Register ? 32 : 254;
         SubmitButton.Content = UiText.Get(Register
-            ? (_registrationAvailable ? "发送注册验证码" : "注册暂未上线")
+            ? (_registrationAvailable ? "注册" : "注册暂未上线")
             : "登录");
         SubmitButton.IsEnabled = !_busy && !(Register && !_registrationAvailable);
         AppleSignInButtonText.Text = UiText.Get(Register ? "通过 Apple 注册" : "通过 Apple 登录");
+        UpdateRegistrationCountdown();
     }
 
     private async void OnSubmitClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
-        if (Register && !_registrationAvailable)
+        if (Register)
         {
-            SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
-            return;
-        }
-        if (Register && PasswordBox.Text != ConfirmPasswordBox.Text)
-        { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
-        SetBusy(true);
-        SetAccountStatus(UiText.Get(Register ? "正在注册…" : "正在登录…"));
-        try
-        {
-            if (Register)
+            if (!_registrationAvailable)
             {
-                var pending = await _accounts.BeginRegistrationAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "",
-                    PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
-                BeginRegistrationVerification(pending);
-                SetAccountStatus(UiText.Get("验证码已发送，验证邮箱后才会创建账号并登录。"));
+                SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
                 return;
             }
+            if (_registration.Pending is { } pending)
+                await ConfirmRegistrationAsync(pending);
+            else
+                await BeginRegistrationAsync();
+            return;
+        }
+        SetBusy(true);
+        SetAccountStatus(UiText.Get("正在登录…"));
+        try
+        {
             Present(await _accounts.SignInAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "", cancellationToken: _lifetime.Token));
             await AwaitAvatarOperationSafeAsync();
             SetAccountStatus(UiText.Get("登录成功。"));

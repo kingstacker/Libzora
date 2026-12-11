@@ -35,6 +35,9 @@ public sealed class AccountRegistrationProgress
         if (next > ResendAt) ResendAt = next;
     }
     public void Clear() { Pending = null; ResendAt = default; }
+    /// <summary>Editing credentials invalidates the pending code, not the server's resend limit.</summary>
+    public void InvalidatePending() => Pending = null;
+    public bool CanRequestCode(DateTimeOffset now) => ResendSeconds(now) == 0;
     public bool IsExpired(DateTimeOffset now) => Pending is null || Pending.ExpiresAt <= now;
     public int RemainingSeconds(DateTimeOffset now) => Pending is null ? 0 : Seconds(Pending.ExpiresAt, now);
     public int ResendSeconds(DateTimeOffset now) => Seconds(ResendAt, now);

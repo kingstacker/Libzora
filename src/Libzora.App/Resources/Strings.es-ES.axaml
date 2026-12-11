@@ -3886,4 +3886,8 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.2C81C017F172336D">No se obtuvieron credenciales de Apple. Inténtalo de nuevo.</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">Iniciar sesión con Apple</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">Registrarse con Apple</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">Enviar código</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">Reenviar en {0}s</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrarse</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">La verificación del registro ha caducado. Solicita un código nuevo.</x:String>
 </ResourceDictionary>

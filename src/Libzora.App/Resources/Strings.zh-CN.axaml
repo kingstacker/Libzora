@@ -3880,4 +3880,8 @@
     <x:String x:Key="Ui.Auto.2C81C017F172336D">未能获取 Apple 登录凭证，请重试。</x:String>
     <x:String x:Key="Ui.Auto.13F023392C869618">通过 Apple 登录</x:String>
     <x:String x:Key="Ui.Auto.E1BECDC07AD391FD">通过 Apple 注册</x:String>
+    <x:String x:Key="Ui.Auto.4656FED515AE8F99">发送验证码</x:String>
+    <x:String x:Key="Ui.Auto.86F74551364D2D7E">{0} 秒后重发</x:String>
+    <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">注册</x:String>
+    <x:String x:Key="Ui.Auto.A18839441022023A">注册验证已过期，请重新发送验证码。</x:String>
 </ResourceDictionary>

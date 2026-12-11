@@ -1,6 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
+using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora;
 
@@ -8,55 +13,185 @@ public partial class AccountCenterView
 {
     private readonly AccountRegistrationProgress _registration = new();
     private DispatcherTimer? _registrationTimer;
+    private bool _sanitizingRegistrationCode;
+    private byte[]? _pendingCredentialsDigest;
 
-    private void BeginRegistrationVerification(AccountRegistrationPending pending)
+    private void EnsureRegistrationTimer()
     {
         if (_lifetime.IsCancellationRequested) return;
-        _registration.Update(pending, DateTimeOffset.UtcNow);
-        RegistrationCodeBox.Text = "";
         _registrationTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => UpdateRegistrationCountdown());
-        _registrationTimer.Start();
-        ApplyResetMode();
+        if (!_registrationTimer.IsEnabled) _registrationTimer.Start();
+    }
+
+    private void BeginRegistrationVerification(AccountRegistrationPending pending, byte[]? credentialsDigest = null)
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        if (credentialsDigest is not null) _pendingCredentialsDigest = credentialsDigest;
+        _registration.Update(pending, DateTimeOffset.UtcNow);
+        SetRegistrationCodeText("");
+        EnsureRegistrationTimer();
+        UpdateRegistrationCountdown();
         RegistrationCodeBox.Focus();
     }
 
     private void ClearRegistration()
     {
         _registration.Clear();
+        _pendingCredentialsDigest = null;
         _registrationTimer?.Stop();
-        RegistrationCodeBox.Text = "";
+        SetRegistrationCodeText("");
+        UpdateRegistrationCountdown();
+    }
+
+    private void InvalidateRegistrationPending(bool clearStatus)
+    {
+        _registration.InvalidatePending();
+        _pendingCredentialsDigest = null;
+        SetRegistrationCodeText("");
+        if (clearStatus) SetAccountStatus("");
+        UpdateRegistrationCountdown();
+    }
+
+    private void SetRegistrationCodeText(string value)
+    {
+        if (RegistrationCodeBox is null) return;
+        _sanitizingRegistrationCode = true;
+        try { RegistrationCodeBox.Text = value; }
+        finally { _sanitizingRegistrationCode = false; }
+    }
+
+    private void OnRegistrationCodeChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_sanitizingRegistrationCode || RegistrationCodeBox is null) return;
+        var raw = RegistrationCodeBox.Text ?? "";
+        var filtered = new string(raw.Where(char.IsAsciiDigit).Take(8).ToArray());
+        if (filtered == raw) return;
+        _sanitizingRegistrationCode = true;
+        try
+        {
+            var caret = Math.Min(RegistrationCodeBox.CaretIndex, filtered.Length);
+            RegistrationCodeBox.Text = filtered;
+            RegistrationCodeBox.CaretIndex = caret;
+        }
+        finally { _sanitizingRegistrationCode = false; }
+    }
+
+    private void OnRegistrationCredentialChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_busy || !Register || _registration.Pending is null || _pendingCredentialsDigest is not { } submitted) return;
+        if (CryptographicOperations.FixedTimeEquals(ComputeRegistrationCredentialsDigest(), submitted)) return;
+        InvalidateRegistrationPending(clearStatus: true);
+    }
+
+    private byte[] ComputeRegistrationCredentialsDigest()
+    {
+        var email = RegistrationEmailBox.Text ?? "";
+        var username = UsernameBox.Text ?? "";
+        var password = PasswordBox.Text ?? "";
+        var confirm = ConfirmPasswordBox.Text ?? "";
+        return SHA256.HashData(Encoding.UTF8.GetBytes($"{email.Length}:{email}\0{username.Length}:{username}\0{password.Length}:{password}\0{confirm.Length}:{confirm}"));
     }
 
     private void UpdateRegistrationCountdown()
     {
         if (_lifetime.IsCancellationRequested) { _registrationTimer?.Stop(); return; }
-        if (RegistrationCodePanel is null || _registration.Pending is null) return;
+        if (RegistrationCodePanel is null || RegistrationResendButton is null || RegistrationCountdownText is null) return;
         var now = DateTimeOffset.UtcNow;
-        var expired = _registration.IsExpired(now);
-        var seconds = _registration.RemainingSeconds(now);
+        var pending = _registration.Pending;
         var cooldown = _registration.ResendSeconds(now);
-        RegistrationCountdownText.Text = expired
-            ? UiText.Get("注册验证已过期，请返回修改并重新注册。")
-            : UiText.Get("验证码剩余 {0:00}:{1:00}", seconds / 60, seconds % 60);
-        RegistrationConfirmButton.IsEnabled = !_busy && !expired;
-        RegistrationResendButton.IsEnabled = !_busy && !expired && cooldown == 0;
-        RegistrationResendButton.Content = cooldown > 0
-            ? UiText.Get("{0} 秒后可重新发送", cooldown) : UiText.Get("重新发送验证码");
-        RegistrationBackButton.IsEnabled = !_busy;
-        RegionPanel.IsEnabled = !_busy && _registration.Pending is null;
+        var expired = pending is not null && _registration.IsExpired(now);
+        if (pending is null && cooldown == 0)
+            _registrationTimer?.Stop();
+        else if (Register && !_resetMode)
+            EnsureRegistrationTimer();
+
+        RegistrationResendButton.IsEnabled = !_busy && _registrationAvailable && _registration.CanRequestCode(now);
+        var buttonText = cooldown > 0
+            ? UiText.Get("{0} 秒后重发", cooldown)
+            : pending is null ? UiText.Get("发送验证码") : UiText.Get("重新发送验证码");
+        RegistrationResendButton.Content = buttonText;
+        AutomationProperties.SetName(RegistrationResendButton, buttonText);
+
+        RegistrationCountdownText.IsVisible = Register && !_resetMode && pending is not null;
+        if (pending is not null)
+        {
+            var seconds = _registration.RemainingSeconds(now);
+            RegistrationCountdownText.Text = expired
+                ? UiText.Get("注册验证已过期，请重新发送验证码。")
+                : UiText.Get("验证码剩余 {0:00}:{1:00}", seconds / 60, seconds % 60);
+        }
+        else
+        {
+            RegistrationCountdownText.Text = "";
+        }
     }
 
-    private async void OnRegistrationConfirmClick(object? sender, RoutedEventArgs e)
+    private async Task BeginRegistrationAsync()
     {
-        if (_busy || _accounts is null || _registration.Pending is not { } pending) return;
-        if (_registration.IsExpired(DateTimeOffset.UtcNow))
-        { UpdateRegistrationCountdown(); return; }
+        if (_busy || _accounts is null) return;
+        if (!_registrationAvailable)
+        {
+            SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        if (!_registration.CanRequestCode(now))
+        {
+            UpdateRegistrationCountdown();
+            SetAccountStatus(UiText.Get("{0} 秒后可重新发送", _registration.ResendSeconds(now)), isError: true);
+            return;
+        }
+        if ((PasswordBox.Text ?? "") != (ConfirmPasswordBox.Text ?? ""))
+        {
+            SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true);
+            return;
+        }
+        SetBusy(true);
+        SetAccountStatus(UiText.Get("正在发送验证码…"));
+        try
+        {
+            var digest = ComputeRegistrationCredentialsDigest();
+            var pending = await _accounts.BeginRegistrationAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "",
+                PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
+            BeginRegistrationVerification(pending, digest);
+            SetAccountStatus(UiText.Get("验证码已发送，验证邮箱后才会创建账号并登录。"));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (error is AccountApiException { RetryAfterSeconds: { } retry })
+            {
+                _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+                EnsureRegistrationTimer();
+            }
+            SetAccountStatus(UiText.Localize(error.Message), isError: true);
+        }
+        finally { SetBusy(false); }
+    }
+
+    private async Task ConfirmRegistrationAsync(AccountRegistrationPending pending)
+    {
+        if (_busy || _accounts is null) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_registration.IsExpired(now))
+        {
+            UpdateRegistrationCountdown();
+            SetAccountStatus(UiText.Get("注册验证已过期，请重新发送验证码。"), isError: true);
+            return;
+        }
+        var code = (RegistrationCodeBox.Text ?? "").Trim();
+        if (!AccountRegistrationProgress.IsCode(code))
+        {
+            SetAccountStatus(UiText.Get("请输入邮件中的验证码。"), isError: true);
+            RegistrationCodeBox.Focus();
+            return;
+        }
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在验证邮箱…"));
         try
         {
-            var status = await _accounts.ConfirmRegistrationAsync(pending.RegistrationId, RegistrationCodeBox.Text ?? "", _lifetime.Token);
+            var status = await _accounts.ConfirmRegistrationAsync(pending.RegistrationId, code, _lifetime.Token);
             ClearRegistration();
             Present(status);
             await AwaitAvatarOperationSafeAsync();
@@ -67,16 +202,31 @@ public partial class AccountCenterView
                 AccountSignedIn?.Invoke(this, new(_status, member.Membership));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException) { SetAccountStatus(UiText.Localize(error.Message), isError: true); }
-        finally { RegistrationCodeBox.Text = ""; SetBusy(false); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            SetAccountStatus(UiText.Localize(error.Message), isError: true);
+        }
+        finally { SetBusy(false); }
     }
 
     private async void OnRegistrationResendClick(object? sender, RoutedEventArgs e)
     {
-        if (_busy || _accounts is null || _registration.Pending is not { } pending) return;
-        if (_registration.IsExpired(DateTimeOffset.UtcNow) || _registration.ResendSeconds(DateTimeOffset.UtcNow) > 0)
-        { UpdateRegistrationCountdown(); return; }
+        if (_busy || _accounts is null || !Register || !_registrationAvailable) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_registration.Pending is not null && _registration.IsExpired(now))
+            InvalidateRegistrationPending(clearStatus: false);
+        if (!_registration.CanRequestCode(now))
+        {
+            UpdateRegistrationCountdown();
+            return;
+        }
+        if (_registration.Pending is not { } pending)
+        {
+            await BeginRegistrationAsync();
+            return;
+        }
         SetBusy(true);
+        SetAccountStatus(UiText.Get("正在发送验证码…"));
         try
         {
             BeginRegistrationVerification(await _accounts.ResendRegistrationAsync(pending.RegistrationId, _lifetime.Token));
@@ -85,20 +235,13 @@ public partial class AccountCenterView
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (error is AccountApiException { RetryAfterSeconds: { } retry }) _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+            if (error is AccountApiException { RetryAfterSeconds: { } retry })
+            {
+                _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+                EnsureRegistrationTimer();
+            }
             SetAccountStatus(UiText.Localize(error.Message), isError: true);
         }
         finally { SetBusy(false); }
-    }
-
-    private void OnRegistrationBackClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        ClearRegistration();
-        ClearPasswords();
-        ApplyResetMode();
-        RegionPanel.IsEnabled = true;
-        SetAccountStatus(UiText.Get("可修改注册信息后重新发送验证码。"));
-        RegistrationEmailBox.Focus();
     }
 }

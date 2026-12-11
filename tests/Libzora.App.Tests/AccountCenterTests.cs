@@ -81,6 +81,8 @@ public sealed partial class SettingsTests
             Assert.Null(dialog.FindControl<TextBox>("ServerUrlBox"));
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
+            Assert.True(Get<StackPanel>("RegistrationCodePanel").IsVisible);
+            Assert.True(Get<Button>("RegistrationResendButton").IsEnabled);
             Assert.True(Get<TextBlock>("RegisterHeading").IsVisible);
             Assert.False(Get<TextBlock>("SignInHeading").IsVisible);
             await Render();
@@ -94,13 +96,13 @@ public sealed partial class SettingsTests
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
-            Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            Get<Button>("RegistrationResendButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<TextBlock>("RegistrationCountdownText").IsVisible && Get<Button>("SubmitButton").IsEnabled);
             Assert.False((await service.GetStatusAsync()).IsLoggedIn);
             Assert.False(Get<StackPanel>("AccountPanel").IsVisible);
             Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
-            Get<Button>("RegistrationConfirmButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
             Assert.Equal("test_reader", Get<TextBlock>("UsernameText").Text);
             Assert.Equal(Libzora.Core.AccountRegion.International, (await service.GetStatusAsync()).Region);
@@ -155,12 +157,12 @@ public sealed partial class SettingsTests
             Assert.Equal(0, handler.CredentialRequests);
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            await Until(() => Get<TextBlock>("RegistrationCountdownText").IsVisible && Get<Button>("SubmitButton").IsEnabled);
             Assert.False((await service.GetStatusAsync()).IsLoggedIn);
             Assert.False(Get<StackPanel>("AccountPanel").IsVisible);
             Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
-            Get<Button>("RegistrationConfirmButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
             Assert.Equal("reader@example.invalid", (await service.GetStatusAsync()).User!.Email);
             Get<Button>("SignOutButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -194,6 +196,7 @@ public sealed partial class SettingsTests
             Assert.False(Get<TextBlock>("RegisterSubtitle").IsVisible);
             Assert.Contains("注册暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
             Assert.False(Get<Button>("SubmitButton").IsEnabled);
+            Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
             Assert.Contains("注册暂未上线", Get<Button>("SubmitButton").Content!.ToString());
             await Render();
             Capture(scope.Window, "account-registration-unavailable");

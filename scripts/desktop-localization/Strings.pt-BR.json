@@ -2950,5 +2950,10 @@
   "注册验证码不正确，请检查邮件中的验证码。": "Código de cadastro incorreto. Confira o código no seu e-mail.",
   "有效期以邮件为准。": "Consulte a validade do código no e-mail.",
   "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Se esta conta permite recuperar a senha por e-mail, enviaremos um código. Confira seu e-mail e defina uma nova senha. Consulte a validade do código no e-mail.",
-  "验证码已发送至注册邮箱，有效期以邮件为准。": "Um código foi enviado para seu e-mail cadastrado. Consulte a validade do código no e-mail."
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Um código foi enviado para seu e-mail cadastrado. Consulte a validade do código no e-mail.",
+  "中国区账号暂未上线": "Contas da região China ainda não estão disponíveis",
+  "中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。": "O login e o cadastro para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão sem conta. Mude para a região Internacional se precisar de recursos de conta.",
+  "中国区账号功能暂未上线，当前版本全部本地功能免费使用。": "Os recursos de conta para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão.",
+  "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。": "O login e o cadastro para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão sem conta.",
+  "暂未上线": "Ainda não disponível"
 }

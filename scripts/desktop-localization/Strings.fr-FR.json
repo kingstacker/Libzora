@@ -2950,5 +2950,10 @@
   "注册验证码不正确，请检查邮件中的验证码。": "Code d’inscription incorrect. Vérifiez le code dans votre e-mail.",
   "有效期以邮件为准。": "La durée de validité est indiquée dans l’e-mail.",
   "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "Si ce compte permet la réinitialisation du mot de passe par e-mail, nous enverrons un code. Consultez votre e-mail et définissez un nouveau mot de passe. La durée de validité est indiquée dans l’e-mail.",
-  "验证码已发送至注册邮箱，有效期以邮件为准。": "Un code a été envoyé à votre adresse e-mail enregistrée. La durée de validité est indiquée dans l’e-mail."
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "Un code a été envoyé à votre adresse e-mail enregistrée. La durée de validité est indiquée dans l’e-mail.",
+  "中国区账号暂未上线": "Les comptes de la région Chine ne sont pas encore disponibles",
+  "中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。": "La connexion et l'inscription pour la région Chine ne sont pas encore disponibles. Toutes les fonctionnalités locales sont gratuites sans compte dans cette version. Passez à la région Internationale pour utiliser un compte.",
+  "中国区账号功能暂未上线，当前版本全部本地功能免费使用。": "Les fonctionnalités de compte pour la région Chine ne sont pas encore disponibles. Toutes les fonctionnalités locales sont gratuites dans cette version.",
+  "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。": "La connexion et l'inscription pour la région Chine ne sont pas encore disponibles. Toutes les fonctionnalités locales sont gratuites sans compte dans cette version.",
+  "暂未上线": "Indisponible"
 }

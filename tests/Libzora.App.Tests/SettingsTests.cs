@@ -957,32 +957,43 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         public static async Task<TestWindow> Create(AppSettings? settings = null, IBookFormatConverter? formatConverter = null,
             IReaderHostFactory? readerHostFactory = null, ISyncService? syncService = null,
             SyncProviderRegistry? syncProviders = null, S3SyncSettings? initialSyncSettings = null,
-            IAppleSignInProvider? appleSignInProvider = null)
+            IAppleSignInProvider? appleSignInProvider = null, AccountRegion initialAccountRegion = AccountRegion.China)
         {
             ((Libzora.App)Application.Current!).ApplyLanguage("zh-CN");
             var directory = Path.Combine(Path.GetTempPath(), "libzora-settings-tests", Guid.NewGuid().ToString("N"));
             var paths = new AppPaths(directory);
             paths.EnsureDirectories();
-            // This fixture injects the installation-root library (the saved China region).
-            await File.WriteAllTextAsync(Path.Combine(paths.Data, "account-session.json"), "{\"activeRegion\":0}");
+            // This fixture injects the region-matched library (defaulting to the saved China region).
+            await File.WriteAllTextAsync(Path.Combine(paths.Data, "account-session.json"), $"{{\"activeRegion\":{(int)initialAccountRegion}}}");
+            var dataPaths = AccountRegionPaths.ForRegion(paths, initialAccountRegion);
+            dataPaths.EnsureDirectories();
             var initial = settings ?? new AppSettings
             {
                 UiLanguage = "zh-CN", OnboardingCompleted = true, NetworkEnabled = false,
                 AutoUpdateCheckEnabled = false, AutoConnectDevice = false, GridGalleryDisplay = false
             };
-            await new AppSettingsStore(paths).SaveAsync(initial);
-            var library = new SqliteBookLibraryService(paths, new BookMetadataService());
-            await library.InitializeAsync();
+            await new AppSettingsStore(dataPaths).SaveAsync(initial);
+            SqliteBookLibraryService? library = null;
+            if (initialAccountRegion == AccountRegion.China)
+            {
+                library = new SqliteBookLibraryService(dataPaths, new BookMetadataService());
+                await library.InitializeAsync();
+            }
             if (initialSyncSettings is not null)
-                await new S3SyncSettingsStore(paths, new TestSecretProtector()).SaveAsync(
+                await new S3SyncSettingsStore(dataPaths, new TestSecretProtector()).SaveAsync(
                     Guid.NewGuid().ToString("N"), initialSyncSettings);
             var services = readerHostFactory is null && syncService is null && syncProviders is null && appleSignInProvider is null ? null
                 : new AppServices(new TestSecretProtector(), _ => null,
                     FormatReaderHostFactory: readerHostFactory, SyncService: syncService, SyncProviders: syncProviders,
                     AppleSignInProvider: appleSignInProvider);
-            var window = new MainWindow(paths, library, formatConverter: formatConverter,
-                startupSettings: initial, services: services) { Width = 1294, Height = 818 };
+            var window = library is not null
+                ? new MainWindow(paths, library, formatConverter: formatConverter,
+                    startupSettings: initial, services: services) { Width = 1294, Height = 818 }
+                : new MainWindow(DesktopApplicationBootstrap.Create(paths, library: null, formatConverter: formatConverter,
+                    services: services, startupSettings: initial), services) { Width = 1294, Height = 818 };
             var scope = new TestWindow(window, paths, directory);
+            if (library is null)
+                await scope.Field<IBookLibraryService>("_library").InitializeAsync();
             window.Closed += (_, _) => scope._closed = true;
             scope.Set("_s3SyncStoredSettings", await scope.Sync.LoadSettingsAsync());
             // Keep UI tests independent of the plugins bundled with the app.

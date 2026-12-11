@@ -20,6 +20,7 @@ public sealed partial class SettingsTests
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
         var upgrades = 0;

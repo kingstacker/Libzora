@@ -19,14 +19,17 @@ public partial class MainWindow
         if (_accountCenterView is null)
         {
             _accountCenterView = new AccountCenterView(_modules.Accounts.Service, _modules.Accounts.Membership,
-                AccountAvailability.RegistrationAvailableForDevelopment, appleSignIn: _appleSignInProvider);
+                appleSignIn: _appleSignInProvider, showNoticeDialog: ShowAccountNoticeAsync);
             _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;
         }
         ShowStage3Page(AccountCenterHost, AccountNavigationButton);
         await _accountCenterView.RefreshAsync();
+        _accountCenterView.NotifyUnavailableAccountEntry();
     }
+
+    internal Task ShowAccountNoticeAsync(string title, string message) => ShowMessageAsync(title, message);
 
     private void StartDeviceChecks()
     {

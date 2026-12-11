@@ -15,7 +15,7 @@ public sealed partial class SettingsTests
     public Task MainWindowPassesRegisteredAppleProviderAndGatesButton(bool supported) => Run(async () =>
     {
         var provider = new CancelingAppleProvider(supported);
-        await using var scope = await TestWindow.Create(appleSignInProvider: provider);
+        await using var scope = await TestWindow.Create(appleSignInProvider: provider, initialAccountRegion: AccountRegion.International);
         Assert.Same(provider, scope.Field<IAppleSignInProvider>("_appleSignInProvider"));
         scope.Get<Button>("AccountNavigationButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => scope.Get<ContentControl>("AccountCenterHost").Content is AccountCenterView);
@@ -47,6 +47,7 @@ public sealed partial class SettingsTests
         using var handler = new MembershipHttpHandler();
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
         var provider = new CancelingAppleProvider(true, fail);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts), appleSignIn: provider);
         try
@@ -68,6 +69,7 @@ public sealed partial class SettingsTests
         using var handler = new MembershipHttpHandler();
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
         var provider = new CancelingAppleProvider(true);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts),
             registrationAvailable: true, appleSignIn: provider);

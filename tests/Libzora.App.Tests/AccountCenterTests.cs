@@ -130,6 +130,7 @@ public sealed partial class SettingsTests
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
         var dialog = new AccountCenterView(service, registrationAvailable: true);
         T Get<T>(string name) where T : Control => dialog.FindControl<T>(name)!;
         try
@@ -184,6 +185,7 @@ public sealed partial class SettingsTests
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
         var dialog = new AccountCenterView(service, registrationAvailable: false);
         T Get<T>(string name) where T : Control => dialog.FindControl<T>(name)!;
         try
@@ -309,6 +311,7 @@ public sealed partial class SettingsTests
         };
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => dialog.FindControl<T>(name)!;
         try
@@ -720,7 +723,7 @@ public sealed partial class SettingsTests
     [InlineData("lifetime")]
     public Task AccountLoginPreservesTheConfiguredSelfHostedProvider(string tier) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         using var handler = new MembershipHttpHandler
         {
             LifetimeFeatures = tier == "lifetime", ProExpiresAt = tier == "trial" ? DateTimeOffset.UtcNow.AddDays(7) : null
@@ -1128,6 +1131,7 @@ public sealed partial class SettingsTests
         using var handler = new MembershipHttpHandler { AppleSignInStartsPasswordless = true };
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
         var appleProvider = new FakeAppleSignInProvider();
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts), appleSignIn: appleProvider);
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;

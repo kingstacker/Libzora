@@ -23,6 +23,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var handler = new AccountHttpHandler(); using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
         var page = new AccountCenterView(service, registrationAvailable: true);
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
         void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -48,6 +49,9 @@ public sealed partial class SettingsTests
             // Form fields remain visible and editable inline, matching iOS.
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
             Assert.True(Get<StackPanel>("LoginPasswordPanel").IsVisible);
+            Assert.Equal(UiText.Get("验证并完成注册"), Get<Button>("SubmitButton").Content);
+            Assert.True(Get<Button>("RegistrationBackButton").IsVisible);
+            Assert.True(Get<Button>("RegistrationBackButton").IsEnabled);
             Assert.Contains("秒后", Get<Button>("RegistrationResendButton").Content!.ToString());
             Click("RegistrationResendButton"); Assert.Equal(0, handler.ResendRequests);
 
@@ -109,6 +113,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var handler = new AccountHttpHandler(); using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
         var page = new AccountCenterView(service, registrationAvailable: true);
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
         void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -151,4 +156,182 @@ public sealed partial class SettingsTests
         }
         finally { UnmountAccountCenter(scope, page); }
     });
+
+    [Fact]
+    public Task MainWindowAccountCenterFollowsRegionAvailabilityAndShowsChinaPopup() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        scope.Get<Button>("AccountNavigationButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var host = scope.Get<ContentControl>("AccountCenterHost");
+        await Until(() => host.Content is AccountCenterView && host.IsVisible);
+        var page = Assert.IsType<AccountCenterView>(host.Content);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        await Until(() => Get<Button>("SubmitButton").IsEnabled);
+        Assert.Equal((int)AccountRegion.International, Get<ComboBox>("RegionBox").SelectedIndex);
+        Assert.DoesNotContain("暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
+        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.Equal(UiText.Get("登录"), Get<Button>("SubmitButton").Content);
+        Assert.True(Get<Button>("ForgotPasswordButton").IsVisible);
+
+        // International registration works inline by default without dev override.
+        Get<ComboBox>("ModeBox").SelectedIndex = 1;
+        await Render();
+        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.True(Get<TextBlock>("RegisterSubtitle").IsVisible);
+        Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
+        Assert.True(Get<StackPanel>("RegistrationCodePanel").IsVisible);
+        Assert.True(Get<TextBox>("RegistrationEmailBox").IsEnabled);
+        Assert.True(Get<TextBox>("UsernameBox").IsEnabled);
+        Assert.True(Get<TextBox>("RegistrationCodeBox").IsEnabled);
+        Assert.True(Get<Button>("RegistrationResendButton").IsEnabled);
+        Assert.Equal(UiText.Get("注册"), Get<Button>("SubmitButton").Content);
+        Assert.True(Get<Button>("SubmitButton").IsEnabled);
+
+        // Switching to China shows the unavailable modal dialog and gates auth controls.
+        Get<ComboBox>("RegionBox").SelectedIndex = (int)AccountRegion.China;
+        await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
+        Assert.Contains("中国区账号暂未上线", scope.Get<TextBlock>("MessageTitleText").Text);
+        Assert.Contains("中国区账号注册与登录功能暂未上线", scope.Get<TextBlock>("MessageBodyText").Text);
+        scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !scope.Get<Control>("MessageOverlay").IsVisible);
+
+        Assert.Contains("中国区账号功能暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
+        Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.Contains("中国区账号注册与登录功能暂未上线", Get<TextBlock>("RegistrationNoticeText").Text);
+        Assert.False(Get<TextBlock>("RegisterSubtitle").IsVisible);
+        Assert.False(Get<TextBox>("RegistrationEmailBox").IsEnabled);
+        Assert.False(Get<TextBox>("UsernameBox").IsEnabled);
+        Assert.False(Get<TextBox>("RegistrationCodeBox").IsEnabled);
+        Assert.False(Get<TextBox>("PasswordBox").IsEnabled);
+        Assert.False(Get<TextBox>("ConfirmPasswordBox").IsEnabled);
+        Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
+        Assert.Equal(UiText.Get("暂未上线"), Get<Button>("SubmitButton").Content);
+        Assert.True(Get<Button>("SubmitButton").IsEnabled);
+
+        // Attempting to submit in China region re-opens the popup.
+        Click("SubmitButton");
+        await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
+        scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !scope.Get<Control>("MessageOverlay").IsVisible);
+
+        // Login mode in China also stays gated and shows the popup on attempt.
+        Get<ComboBox>("ModeBox").SelectedIndex = 0;
+        await Render();
+        Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.False(Get<Button>("ForgotPasswordButton").IsVisible);
+        Assert.Equal(UiText.Get("暂未上线"), Get<Button>("SubmitButton").Content);
+        Click("SubmitButton");
+        await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
+        scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !scope.Get<Control>("MessageOverlay").IsVisible);
+
+        // Switching back to International restores login and registration controls.
+        Get<ComboBox>("RegionBox").SelectedIndex = (int)AccountRegion.International;
+        await Until(() => Get<TextBox>("UsernameBox").IsEnabled && Get<Button>("SubmitButton").IsEnabled);
+        Assert.False(scope.Get<Control>("MessageOverlay").IsVisible);
+        Assert.DoesNotContain("暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
+        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.True(Get<Button>("ForgotPasswordButton").IsVisible);
+        Assert.Equal(UiText.Get("登录"), Get<Button>("SubmitButton").Content);
+    });
+
+    [Fact]
+    public Task ChinaRegionBlocksAuthRequestsWhileInternationalCompletesInlineRegistrationAndLogin() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var appleProvider = new CountingAppleSignInProvider();
+        var notices = new List<(string Title, string Message)>();
+        var page = new AccountCenterView(service, appleSignIn: appleProvider,
+            showNoticeDialog: (title, message) => { notices.Add((title, message)); return Task.CompletedTask; });
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Assert.True(Get<StackPanel>("AppleSignInPanel").IsVisible);
+
+            // Switch to China and attempt login, register mode, submit, resend, forgot password, and Apple sign-in.
+            Get<ComboBox>("RegionBox").SelectedIndex = (int)AccountRegion.China;
+            await Until(() => notices.Count == 1 && Get<Button>("SubmitButton").IsEnabled);
+            Assert.False(Get<StackPanel>("AppleSignInPanel").IsVisible);
+
+            Click("SubmitButton");
+            Assert.Equal(2, notices.Count);
+
+            Get<ComboBox>("ModeBox").SelectedIndex = 1;
+            await Render();
+            Assert.Equal(3, notices.Count);
+
+            Click("SubmitButton");
+            Assert.Equal(4, notices.Count);
+            Click("RegistrationResendButton");
+            Assert.Equal(5, notices.Count);
+            Click("AppleSignInButton");
+            Assert.Equal(6, notices.Count);
+
+            Get<ComboBox>("ModeBox").SelectedIndex = 0;
+            await Render();
+            Click("ForgotPasswordButton");
+            Assert.Equal(7, notices.Count);
+
+            Assert.Equal(0, handler.RequestCount);
+            Assert.Equal(0, appleProvider.Calls);
+            Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+
+            // Switch back to International and verify inline registration + login via existing AccountService endpoints.
+            Get<ComboBox>("RegionBox").SelectedIndex = (int)AccountRegion.International;
+            await Until(() => Get<TextBox>("UsernameBox").IsEnabled && Get<Button>("SubmitButton").IsEnabled);
+            Assert.True(Get<StackPanel>("AppleSignInPanel").IsVisible);
+
+            Get<ComboBox>("ModeBox").SelectedIndex = 1;
+            await Render();
+            Get<TextBox>("RegistrationEmailBox").Text = "intl@example.invalid";
+            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
+            Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
+            Click("RegistrationResendButton");
+            await Until(() => Get<TextBlock>("RegistrationCountdownText").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
+            Assert.True(Get<StackPanel>("RegistrationCodePanel").IsVisible);
+            Assert.True(Get<StackPanel>("LoginPasswordPanel").IsVisible);
+            Assert.True(Get<StackPanel>("ConfirmPasswordPanel").IsVisible);
+
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click("SubmitButton");
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
+            Assert.Equal(AccountRegion.International, (await service.GetStatusAsync()).Region);
+            Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+            Assert.Equal("intl@example.invalid", (await service.GetStatusAsync()).User!.Email);
+
+            // Sign out and sign back in on International via /api/accounts/login.
+            Click("SignOutButton");
+            await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            Get<ComboBox>("ModeBox").SelectedIndex = 0;
+            await Render();
+            Get<TextBox>("UsernameBox").Text = "intl@example.invalid";
+            Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
+            Click("SubmitButton");
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
+            Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
+    private sealed class CountingAppleSignInProvider : IAppleSignInProvider
+    {
+        public bool IsSupported => true;
+        public int Calls { get; private set; }
+        public Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<AppleSignInCredential?>(null);
+        }
+    }
 }

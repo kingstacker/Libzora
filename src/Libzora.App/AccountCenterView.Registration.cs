@@ -32,7 +32,6 @@ public partial class AccountCenterView
         SetRegistrationCodeText("");
         EnsureRegistrationTimer();
         UpdateRegistrationCountdown();
-        RegistrationCodeBox.Focus();
     }
 
     private void ClearRegistration()
@@ -106,7 +105,7 @@ public partial class AccountCenterView
         else if (Register && !_resetMode)
             EnsureRegistrationTimer();
 
-        RegistrationResendButton.IsEnabled = !_busy && _registrationAvailable && _registration.CanRequestCode(now);
+        RegistrationResendButton.IsEnabled = !_busy && IsRegistrationAvailable && _registration.CanRequestCode(now);
         var buttonText = cooldown > 0
             ? UiText.Get("{0} 秒后重发", cooldown)
             : pending is null ? UiText.Get("发送验证码") : UiText.Get("重新发送验证码");
@@ -125,12 +124,34 @@ public partial class AccountCenterView
         {
             RegistrationCountdownText.Text = "";
         }
+        RegistrationBackButton.IsVisible = Register && !_resetMode && pending is not null && IsRegistrationAvailable;
+        RegistrationBackButton.IsEnabled = !_busy;
+        if (Register && IsRegistrationAvailable)
+        {
+            var submitText = UiText.Get(pending is null ? "注册" : "验证并完成注册");
+            SubmitButton.Content = submitText;
+            AutomationProperties.SetName(SubmitButton, submitText);
+        }
+    }
+
+    private void OnRegistrationBackClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || !Register || !IsRegistrationAvailable) return;
+        // Return to editing in place without circumventing the server cooldown.
+        InvalidateRegistrationPending(clearStatus: false);
+        SetAccountStatus(UiText.Get("可修改注册信息后重新发送验证码。"));
+        RegistrationEmailBox.Focus();
     }
 
     private async Task BeginRegistrationAsync()
     {
         if (_busy || _accounts is null) return;
-        if (!_registrationAvailable)
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
+        if (!IsRegistrationAvailable)
         {
             SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
             return;
@@ -149,6 +170,7 @@ public partial class AccountCenterView
         }
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在发送验证码…"));
+        var focusCode = false;
         try
         {
             var digest = ComputeRegistrationCredentialsDigest();
@@ -156,6 +178,7 @@ public partial class AccountCenterView
                 PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
             BeginRegistrationVerification(pending, digest);
             SetAccountStatus(UiText.Get("验证码已发送，验证邮箱后才会创建账号并登录。"));
+            focusCode = true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -168,11 +191,18 @@ public partial class AccountCenterView
             SetAccountStatus(UiText.Localize(error.Message), isError: true);
         }
         finally { SetBusy(false); }
+        if (focusCode && !_lifetime.IsCancellationRequested && RegistrationCodeBox.IsEnabled)
+            RegistrationCodeBox.Focus();
     }
 
     private async Task ConfirmRegistrationAsync(AccountRegistrationPending pending)
     {
         if (_busy || _accounts is null) return;
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         if (_registration.IsExpired(now))
         {
@@ -211,7 +241,13 @@ public partial class AccountCenterView
 
     private async void OnRegistrationResendClick(object? sender, RoutedEventArgs e)
     {
-        if (_busy || _accounts is null || !Register || !_registrationAvailable) return;
+        if (_busy || _accounts is null || !Register) return;
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
+        if (!IsRegistrationAvailable) return;
         var now = DateTimeOffset.UtcNow;
         if (_registration.Pending is not null && _registration.IsExpired(now))
             InvalidateRegistrationPending(clearStatus: false);
@@ -227,10 +263,12 @@ public partial class AccountCenterView
         }
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在发送验证码…"));
+        var focusCode = false;
         try
         {
             BeginRegistrationVerification(await _accounts.ResendRegistrationAsync(pending.RegistrationId, _lifetime.Token));
             SetAccountStatus(UiText.Get("验证码发送请求已受理，请查收邮件。"));
+            focusCode = true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -243,5 +281,7 @@ public partial class AccountCenterView
             SetAccountStatus(UiText.Localize(error.Message), isError: true);
         }
         finally { SetBusy(false); }
+        if (focusCode && !_lifetime.IsCancellationRequested && RegistrationCodeBox.IsEnabled)
+            RegistrationCodeBox.Focus();
     }
 }

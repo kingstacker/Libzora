@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -13,10 +14,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private readonly AccountService? _accounts;
     private readonly DeviceMembershipService? _membership;
     private readonly IAppleSignInProvider? _appleSignIn;
-    private readonly bool _registrationAvailable;
+    private readonly bool? _registrationAvailableOverride;
+    private readonly Func<string, string, Task>? _showNoticeDialog;
     private readonly CancellationTokenSource _lifetime = new();
     private AccountStatus? _status;
     private DeviceFeatureStatus? _memberStatus;
+    private bool _loaded;
     private bool _busy;
     private bool _presenting;
     private bool _resetMode;
@@ -32,7 +35,6 @@ public partial class AccountCenterView : UserControl, IDisposable
     public AccountCenterView()
     {
         InitializeComponent();
-        _registrationAvailable = false;
         PresentAccountSubtitles();
         MembershipAvatarIcon.Data = AccountVisuals.User;
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
@@ -40,10 +42,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     }
 
     public AccountCenterView(AccountService accounts, DeviceMembershipService? membership = null,
-        bool registrationAvailable = false, IAppleSignInProvider? appleSignIn = null) : this()
+        bool? registrationAvailable = null, IAppleSignInProvider? appleSignIn = null,
+        Func<string, string, Task>? showNoticeDialog = null) : this()
     {
-        _registrationAvailable = registrationAvailable;
+        _registrationAvailableOverride = registrationAvailable;
         _appleSignIn = appleSignIn;
+        _showNoticeDialog = showNoticeDialog;
         _accounts = accounts;
         accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _avatarStore = new AccountAvatarStore(accounts.InstallationPaths);
@@ -136,7 +140,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             if (_status?.IsLoggedIn == true && _membership is not null && _memberStatus is null)
                 MarkMembershipUnavailable(localized);
         }
-        finally { SetBusy(false); }
+        finally { _loaded = true; SetBusy(false); }
     }
 
     private void Present(AccountStatus status)
@@ -159,6 +163,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             AccountScrollViewer.ScrollToHome();
         }
         _status = status;
+        _loaded = true;
         if (status.IsLoggedIn) { _resetMode = false; ClearRegistration(); }
         if (status.User is null || status.User.EmailVerified) _emailCodeSent = false;
         _presenting = true;
@@ -169,6 +174,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         AccountPanel.IsVisible = status.IsLoggedIn;
         AccountSettingsCard.IsVisible = status.IsLoggedIn;
         SignInPanel.IsVisible = !status.IsLoggedIn;
+        PresentAccountSubtitles();
+        PresentLoginMode();
         ApplyResetMode();
         SignOutButton.IsVisible = status.IsLoggedIn;
         MembershipRefreshButton.IsVisible = status.IsLoggedIn && _accounts is not null;
@@ -225,16 +232,18 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     private void ApplyResetMode()
     {
+        var regionAvailable = IsRegionAccountAvailable;
         ResetPanel.IsVisible = _resetMode;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         SubmitButton.IsVisible = !_resetMode && _status?.IsLoggedIn != true;
-        ForgotPasswordButton.IsVisible = !_resetMode && !Register;
-        AppleSignInPanel.IsVisible = _appleSignIn?.IsSupported == true && !_resetMode && (!Register || _registrationAvailable);
+        ForgotPasswordButton.IsVisible = !_resetMode && !Register && regionAvailable;
+        AppleSignInPanel.IsVisible = _appleSignIn?.IsSupported == true && !_resetMode && regionAvailable && (!Register || IsRegistrationAvailable);
         LoginIdentifierPanel.IsVisible = true;
         LoginPasswordPanel.IsVisible = !_resetMode;
         ConfirmPasswordPanel.IsVisible = !_resetMode && Register;
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         ModeBox.IsEnabled = !_resetMode;
+        UpdateAuthInputState();
         UpdateRegistrationCountdown();
     }
 
@@ -259,12 +268,13 @@ public partial class AccountCenterView : UserControl, IDisposable
         _busy = value;
         RegionPanel.IsEnabled = !value;
         SignInPanel.IsEnabled = !value;
-        SubmitButton.IsEnabled = !value && !(Register && !_registrationAvailable);
+        SubmitButton.IsEnabled = CanSubmitCurrentAuthAction;
         SignOutButton.IsEnabled = !value;
         AvatarPickerButton.IsEnabled = !value;
         if (value) CloseAvatarPicker();
         AccountSettingsCard.IsEnabled = !value;
         LoadingIndicator.IsVisible = value;
+        UpdateAuthInputState();
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
         PresentSecuritySections();
@@ -308,34 +318,6 @@ public partial class AccountCenterView : UserControl, IDisposable
         SignInPanel.Width = Math.Min(460, Math.Max(240, width - 76));
     }
 
-    private async void OnRegionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_presenting || _busy || RegionPanel is null || _accounts is null || RegionBox.SelectedIndex < 0) return;
-        CancelMembershipLoad();
-        SetBusy(true);
-        _resetMode = false;
-        ClearRegistration();
-        _emailCodeSent = false;
-        ClearPasswords();
-        UsernameBox.Text = "";
-        RegistrationEmailBox.Text = "";
-        SetAccountStatus("");
-        try
-        {
-            _mailCooldown.Clear();
-            Present(await _accounts.SelectRegionAsync((AccountRegion)RegionBox.SelectedIndex, _lifetime.Token));
-            Present(await _accounts.GetStatusAsync(true, _lifetime.Token));
-            await AwaitAvatarOperationSafeAsync();
-            await LoadMembershipAsync(sectionOnly: false);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
-        }
-        finally { SetBusy(false); }
-    }
-
     private void OnModeChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (ConfirmPasswordPanel is null || _busy) return;
@@ -345,35 +327,50 @@ public partial class AccountCenterView : UserControl, IDisposable
         ApplyResetMode();
         ClearPasswords();
         SetAccountStatus("");
+        if (_loaded && !_presenting && !IsRegionAccountAvailable && _status?.IsLoggedIn != true && Register)
+            ShowChinaAccountUnavailableNotice(openDialog: true);
     }
 
     private void PresentLoginMode()
     {
+        var regionAvailable = IsRegionAccountAvailable;
+        var registrationAvailable = IsRegistrationAvailable;
         SignInHeading.IsVisible = !Register;
         RegisterHeading.IsVisible = Register;
-        RegisterSubtitle.IsVisible = Register && _registrationAvailable;
-        RegistrationNoticeBorder.IsVisible = Register && !_registrationAvailable;
-        RegistrationNoticeText.Text = UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
+        RegisterSubtitle.IsVisible = Register && registrationAvailable;
+        RegistrationNoticeBorder.IsVisible = !regionAvailable || (Register && !registrationAvailable);
+        RegistrationNoticeText.Text = UiText.Get(!regionAvailable
+            ? "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"
+            : "注册暂未上线。当前版本无需注册即可免费使用全部功能。");
         RegisterSubtitle.Text = UiText.Get("创建账号后可主动领取一次 7 天试用，体验自备存储多端同步。");
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         LoginIdentifierLabel.Text = UiText.Get(Register ? "用户名" : "用户名或邮箱");
         UsernameHintText.Text = UiText.Get(Register ? "3–32 位字母、数字、点、下划线或连字符" : "使用用户名或邮箱登录同一个账号");
         UsernameBox.MaxLength = Register ? 32 : 254;
-        SubmitButton.Content = UiText.Get(Register
-            ? (_registrationAvailable ? "注册" : "注册暂未上线")
-            : "登录");
-        SubmitButton.IsEnabled = !_busy && !(Register && !_registrationAvailable);
+        SubmitButton.Content = UiText.Get(!regionAvailable
+            ? "暂未上线"
+            : Register
+                ? (registrationAvailable ? "注册" : "注册暂未上线")
+                : "登录");
+        SubmitButton.IsEnabled = CanSubmitCurrentAuthAction;
+        AutomationProperties.SetName(SubmitButton, SubmitButton.Content?.ToString());
         AppleSignInButtonText.Text = UiText.Get(Register ? "通过 Apple 注册" : "通过 Apple 登录");
+        UpdateAuthInputState();
         UpdateRegistrationCountdown();
     }
 
     private async void OnSubmitClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
         if (Register)
         {
-            if (!_registrationAvailable)
+            if (!IsRegistrationAvailable)
             {
                 SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
                 return;
@@ -406,6 +403,11 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnForgotPasswordClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || Register) return;
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
         var identifier = (UsernameBox.Text ?? "").Trim();
         if (!AccountValidation.IsLogin(identifier))
         { SetAccountStatus(UiText.Get("请输入有效的用户名或邮箱。"), isError: true); return; }
@@ -436,6 +438,11 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnResetSubmitClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
         if ((ResetPasswordBox.Text ?? "") != (ResetConfirmPasswordBox.Text ?? ""))
         { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
         SetBusy(true);
@@ -607,7 +614,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnAppleSignInClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
-        if (Register && !_registrationAvailable)
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
+        if (Register && !IsRegistrationAvailable)
         {
             SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
             return;

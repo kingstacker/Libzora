@@ -2740,6 +2740,11 @@ Esta execução parou antes do fim porque o serviço online solicitou uma verifi
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">O cadastro ainda não está disponível. Todos os recursos são gratuitos sem conta nesta versão.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">O registro ainda não está disponível. Todos os recursos são gratuitos nesta versão.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Cadastro indisponível</x:String>
+    <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">Contas da região China ainda não estão disponíveis</x:String>
+    <x:String x:Key="Ui.Auto.DB294E0DFE340693">O login e o cadastro para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão sem conta. Mude para a região Internacional se precisar de recursos de conta.</x:String>
+    <x:String x:Key="Ui.Auto.39D1C2D066152E36">Os recursos de conta para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão.</x:String>
+    <x:String x:Key="Ui.Auto.E0AB51D8958BFD16">O login e o cadastro para a região China ainda não estão disponíveis. Todos os recursos locais são gratuitos nesta versão sem conta.</x:String>
+    <x:String x:Key="Ui.Auto.88FE137FC3D9DDC2">Ainda não disponível</x:String>
     <x:String x:Key="Ui.Account.SignedInDevices">Seus dispositivos</x:String>
     <x:String x:Key="Ui.Account.NoDevices">Nenhum dispositivo está conectado.</x:String>
     <x:String x:Key="Ui.Account.Plans">Planos</x:String>

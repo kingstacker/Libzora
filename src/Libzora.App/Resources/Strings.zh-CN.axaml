@@ -2740,6 +2740,11 @@
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">注册暂未上线。当前版本无需注册即可免费使用全部功能。</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">账号注册暂未上线，当前版本全部功能免费使用。</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">注册暂未上线</x:String>
+    <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">中国区账号暂未上线</x:String>
+    <x:String x:Key="Ui.Auto.DB294E0DFE340693">中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。</x:String>
+    <x:String x:Key="Ui.Auto.39D1C2D066152E36">中国区账号功能暂未上线，当前版本全部本地功能免费使用。</x:String>
+    <x:String x:Key="Ui.Auto.E0AB51D8958BFD16">中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。</x:String>
+    <x:String x:Key="Ui.Auto.88FE137FC3D9DDC2">暂未上线</x:String>
     <x:String x:Key="Ui.Account.SignedInDevices">已登录设备</x:String>
     <x:String x:Key="Ui.Account.NoDevices">暂无已登录设备</x:String>
     <x:String x:Key="Ui.Account.Plans">会员方案</x:String>

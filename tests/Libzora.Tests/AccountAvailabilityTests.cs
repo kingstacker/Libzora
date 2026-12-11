@@ -29,6 +29,17 @@ public sealed class AccountAvailabilityTests
     }
 
     [Fact]
+    public void AccountAndRegistrationAvailabilityFollowServerRegion()
+    {
+        Assert.True(AccountAvailability.IsAccountAvailable(AccountRegion.International));
+        Assert.True(AccountAvailability.IsRegistrationAvailable(AccountRegion.International));
+        Assert.False(AccountAvailability.IsAccountAvailable(AccountRegion.China));
+        Assert.False(AccountAvailability.IsRegistrationAvailable(AccountRegion.China));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AccountAvailability.IsAccountAvailable((AccountRegion)99));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AccountAvailability.IsRegistrationAvailable((AccountRegion)99));
+    }
+
+    [Fact]
     public async Task FreeSyncAccessAllowsUserProvidedStorageOnly()
     {
         await AllowAllDeviceFeatureAccess.Instance.EnsureFeatureAsync(DeviceFeature.CustomS3);

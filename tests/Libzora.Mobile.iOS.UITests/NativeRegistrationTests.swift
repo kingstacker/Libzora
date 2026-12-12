@@ -70,7 +70,7 @@ final class NativeRegistrationTests: XCTestCase {
                 .withOffset(CGVector(dx: -23, dy: 0))
         }
         icon(user).tap()
-        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        assertDefaultKeyboard()
         user.typeText("a_b.c-d\n")
         password.typeText("p\n")
         XCTAssertTrue(wait { !keyboard.exists })
@@ -78,10 +78,9 @@ final class NativeRegistrationTests: XCTestCase {
 
         modes.buttons["注册"].tap()
         icon(user).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertFalse(keyboard.keys["@"].exists)
+        assertDefaultKeyboard()
         user.typeText("\n")
-        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        assertDefaultKeyboard()
         email.typeText("x@example.invalid\n")
         password.typeText("a\n")
         confirmation.typeText("b\n")
@@ -93,8 +92,7 @@ final class NativeRegistrationTests: XCTestCase {
         // callback must not move the next keystroke away from the last row.
         let emailIcon = icon(email), codeIcon = icon(code)
         emailIcon.tap(); codeIcon.tap(); emailIcon.tap(); codeIcon.tap()
-        XCTAssertTrue(keyboard.keys["1"].waitForExistence(timeout: 5))
-        XCTAssertFalse(keyboard.keys["@"].exists)
+        assertDefaultKeyboard()
         code.typeText("37")
         XCTAssertEqual(code.value as? String, "37")
         XCTAssertEqual(email.value as? String, "x@example.invalid")
@@ -115,6 +113,36 @@ final class NativeRegistrationTests: XCTestCase {
         XCTAssertFalse(code.exists)
         XCTAssertFalse(confirmation.exists)
         XCTAssertFalse(app.textFields["account.password"].exists)
+    }
+
+    func testPasswordResetKeepsPreferredKeyboardThroughCodeEntry() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let user = app.textFields["account.usernameField"]
+        XCTAssertTrue(user.waitForExistence(timeout: 15))
+        user.tap(); user.typeText("test_reader"); dismissKeyboard()
+        app.buttons["account.forgot"].tap()
+        let code = app.textFields["account.reset.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        user.tap()
+        assertDefaultKeyboard()
+        user.typeText("\n")
+        assertDefaultKeyboard()
+        code.typeText("37\n")
+        XCTAssertEqual(code.value as? String, "37")
+        app.secureTextFields["account.reset.password"].typeText("a\n")
+        app.secureTextFields["account.reset.confirmation"].typeText("a\n")
+        XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
+        XCTAssertTrue(app.buttons["account.reset.submit"].exists)
+    }
+
+    private func assertDefaultKeyboard() {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        // Compare against the regular keyboard on this test iPhone, not the
+        // dedicated email layout (an @ key) or an OTP number pad (no space).
+        XCTAssertFalse(keyboard.keys["@"].exists)
+        XCTAssertTrue(keyboard.keys[" "].exists)
     }
 
     func testRegistrationFieldOrderAndExplicitContinuation() {
@@ -360,7 +388,7 @@ final class NativeRegistrationTests: XCTestCase {
     }
     private func dismissKeyboard() {
         guard app.keyboards.firstMatch.exists else { return }
-        // The form's left margin stays clear even when the keypad is visible.
+        // The form's left margin stays clear even when the keyboard is visible.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.30)).tap()
         XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
     }

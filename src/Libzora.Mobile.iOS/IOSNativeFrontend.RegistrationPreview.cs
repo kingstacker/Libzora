@@ -29,6 +29,9 @@ internal sealed partial class IOSNativeFrontend
                 _registrationPreviewGeneration++;
                 _registrationPreviewPending = null; _registrationPreviewUser = null;
                 result = PreviewStatus(); return true;
+            case "settings.account.reset.request":
+                // Open the reset form for keyboard tests. Never send mail or accept a reset.
+                result = Data(("message", ""), ("retryAfterSeconds", 60)); return true;
             case "settings.account.register":
             {
                 var targetRegion = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("region", out var regionArg)

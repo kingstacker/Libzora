@@ -68,7 +68,17 @@ struct NativeCompanionSettings: View {
 
     @ViewBuilder private func icon(_ role: ReadingCompanion) -> some View {
         if role == .tree {
-            NativeTreeBookplate()
+            // Match the WidgetKit gallery, not the user's private reading history.
+            // Scale the completed scene so minimum stroke widths shrink with it.
+            let profile = KkReadingTreeProfile(snapshot: .sample(language: Self.language), isPreview: true)
+            let canvas = KkTreeSkeleton.canonicalCanvasSize
+            GeometryReader { proxy in
+                KkReadingTreeCanvas(profile: profile)
+                    .frame(width: canvas.width, height: canvas.height)
+                    .scaleEffect(min(proxy.size.width / canvas.width, proxy.size.height / canvas.height))
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            }
+            .clipped()
         } else {
             Canvas { context, size in
                 CompanionPortrait(character: role, reading: true)
@@ -87,67 +97,6 @@ struct NativeCompanionSettings: View {
             UISelectionFeedbackGenerator().selectionChanged()
         } catch {
             failed = true
-        }
-    }
-}
-
-/// The settings portrait sits on the same baseline as the book-reading pets.
-/// No timeline, growth state or WidgetKit art is needed for this small mark.
-@available(iOS 17.0, *)
-private struct NativeTreeBookplate: View {
-    var body: some View {
-        Canvas { context, size in
-            let unit = min(size.width, size.height) / 60
-            context.translateBy(x: size.width / 2, y: size.height / 2)
-            context.scaleBy(x: unit, y: unit)
-            context.translateBy(x: -30, y: -30)
-
-            let ink = NativeTheme.ink
-            let pen = StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-
-            let crown = Path { p in
-                p.move(to: point(29, 32))
-                p.addCurve(to: point(16, 19), control1: point(16, 39), control2: point(6, 25))
-                p.addCurve(to: point(24, 12), control1: point(16, 14), control2: point(19, 11))
-                p.addCurve(to: point(39, 15), control1: point(29, 4), control2: point(39, 7))
-                p.addCurve(to: point(44, 22), control1: point(43, 15), control2: point(45, 18))
-                p.addCurve(to: point(29, 32), control1: point(53, 30), control2: point(40, 39))
-                p.closeSubpath()
-            }
-            context.fill(crown, with: .color(ink.opacity(0.14)))
-            context.stroke(crown, with: .color(ink), style: pen)
-
-            let drawing = Path { p in
-                // The trunk meets the spine of the open book.
-                p.move(to: point(30, 41))
-                p.addQuadCurve(to: point(30, 20), control: point(28, 30))
-                p.move(to: point(29, 29))
-                p.addQuadCurve(to: point(21, 23), control: point(24, 27))
-                p.move(to: point(29.5, 26))
-                p.addQuadCurve(to: point(37, 21), control: point(35, 24))
-                for side: CGFloat in [-1, 1] {
-                    p.move(to: point(30, 41))
-                    p.addQuadCurve(to: point(30 + 16 * side, 38), control: point(30 + 7 * side, 36))
-                    p.addLine(to: point(30 + 16 * side, 47))
-                    p.addQuadCurve(to: point(30, 50), control: point(30 + 7 * side, 46))
-                    p.move(to: point(30 + 19 * side, 41))
-                    p.addLine(to: point(30 + 19 * side, 50))
-                    p.addQuadCurve(to: point(30, 53), control: point(30 + 8 * side, 49))
-                }
-                p.move(to: point(30, 41))
-                p.addLine(to: point(30, 50))
-            }
-            context.stroke(drawing, with: .color(ink), style: pen)
-            let ribbon = Path { p in
-                p.move(to: point(37, 47.5))
-                p.addLine(to: point(37, 54))
-                p.addLine(to: point(39, 52))
-                p.addLine(to: point(41, 53.5))
-                p.addLine(to: point(41, 47))
-                p.closeSubpath()
-            }
-            context.fill(ribbon, with: .color(ink))
         }
     }
 }

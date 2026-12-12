@@ -9,6 +9,9 @@ native_configuration="$3"
 enable_account_ui="${4:-}"
 enable_apple_signin="${5:-false}"
 native_source_dir="${0:A:h}"
+widget_shared="$native_source_dir/../../Libzora.Widgets/Shared"
+# Reuse the illustration without linking the widget entry view into the host.
+tree_sources=("$widget_shared"/WidgetReadingTree*.swift)
 
 case "$native_rid" in
   ios-arm64) native_sdk=iphoneos; native_target=arm64-apple-ios15.0 ;;
@@ -35,6 +38,6 @@ xcrun --sdk "$native_sdk" swiftc \
   -parse-as-library -emit-library -static -module-name LibzoraNativeUI \
   -module-cache-path "$native_output/module-cache" \
   "${native_flags[@]}" "$native_source_dir"/*.swift \
-  "$native_source_dir/../../Libzora.Widgets/Shared/WidgetCompanion.swift" \
-  "$native_source_dir/../../Libzora.Widgets/Shared/WidgetModels.swift" \
+  "$widget_shared/WidgetCompanion.swift" "$widget_shared/WidgetTheme.swift" \
+  "$widget_shared/WidgetModels.swift" "${(@)tree_sources:#*/WidgetReadingTreeView.swift}" \
   -o "$native_output/libLibzoraNativeUI.a"

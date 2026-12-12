@@ -386,6 +386,8 @@
                 <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
                 <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
                          TextChanged="OnRegistrationCredentialChanged" />
+                <Button Name="RegistrationResumeButton" Classes="accountTextAction" HorizontalAlignment="Left"
+                        IsVisible="False" Click="OnRegistrationResumeClick" />
               </StackPanel>
               <StackPanel Name="LoginIdentifierPanel" Spacing="7">
                 <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />

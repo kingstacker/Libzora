@@ -259,19 +259,40 @@ struct NativeAccountAuthView: View {
                 secureRow(icon: "lock", placeholder: L("确认新密码"), text: $resetConfirmation,
                           shown: $showResetConfirmation, identifier: "account.reset.confirmation", contentType: .newPassword)
             } else if register {
-                textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
-                        identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                HStack(spacing: 0) {
+                    textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
+                            identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                    if registrationAvailable && (registration.pending == nil || registration.isResumed) {
+                        Button {
+                            if registration.isResumed { invalidatePendingIfNeeded() } else { resumeRegistration() }
+                        } label: {
+                            Label(registration.isResumed ? L("返回修改注册信息") : L("邮箱验证"),
+                                  systemImage: registration.isResumed ? "chevron.backward" : "arrow.turn.down.right")
+                                .font(NativeTheme.font(12, relativeTo: .caption))
+                                .foregroundStyle(NativeTheme.secondary)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("account.registration.resume")
+                        .padding(.trailing, 14)
+                    }
+                }
                 rowDivider
-                textRow(icon: "person", placeholder: L("用户名"), text: $username,
-                        identifier: "account.usernameField", contentType: .username)
-                rowDivider
+                if !registration.isResumed {
+                    textRow(icon: "person", placeholder: L("用户名"), text: $username,
+                            identifier: "account.usernameField", contentType: .username)
+                    rowDivider
+                }
                 registrationCodeRow
-                rowDivider
-                secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
-                          shown: $showPassword, identifier: "account.password", contentType: .newPassword)
-                rowDivider
-                secureRow(icon: "lock", placeholder: L("再次确认密码"), text: $confirmation,
-                          shown: $showConfirmation, identifier: "account.confirmation", contentType: .newPassword)
+                if !registration.isResumed {
+                    rowDivider
+                    secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
+                              shown: $showPassword, identifier: "account.password", contentType: .newPassword)
+                    rowDivider
+                    secureRow(icon: "lock", placeholder: L("再次确认密码"), text: $confirmation,
+                              shown: $showConfirmation, identifier: "account.confirmation", contentType: .newPassword)
+                }
             } else {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
                         identifier: "account.usernameField")
@@ -514,6 +535,30 @@ struct NativeAccountAuthView: View {
         }
     }
 
+    private func resumeRegistration() {
+        guard !busy, registrationAvailable, let account = store.account else { return }
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { status = L("请输入有效的邮箱地址。"); return }
+        let args: [String: Any] = [
+            "serverUrl": activeServerUrl, "email": address, "region": region,
+            "expectedSessionGeneration": account.sessionGeneration ?? 0
+        ]
+        busy = true; status = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                let pending: NativeRegistrationPending = try await store.request("settings.account.register.resume", args)
+                guard !Task.isCancelled, register, account.sessionGeneration == store.account?.sessionGeneration else { return }
+                registrationNow = Date()
+                registration.update(pending, now: registrationNow, resumed: true)
+                status = L("请输入邮件中的验证码。")
+                focusRegistrationCode()
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+        }
+    }
+
     private func beginRegistration() {
         guard !busy else { return }
         guard accountAvailable else { showingRegionUnavailableAlert = true; return }
@@ -543,7 +588,7 @@ struct NativeAccountAuthView: View {
                 guard !Task.isCancelled else { return }
                 registrationNow = Date(); registration.update(pending, now: registrationNow)
                 registrationCode = ""
-                status = L("验证码已发送，验证邮箱后才会创建账号并登录。")
+                status = L("验证码发送请求已受理，请查收邮件。")
                 focusRegistrationCode()
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }

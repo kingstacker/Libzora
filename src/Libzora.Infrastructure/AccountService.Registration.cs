@@ -6,11 +6,34 @@ namespace Libzora.Infrastructure;
 
 public sealed partial class AccountService
 {
-    // In memory only. A pending ID is bound to the exact endpoint and region
-    // that received the credentials, never to a later default-server override.
+    private readonly PendingRegistrationStore _registrationStore;
     private PendingRegistrationScope? _pendingRegistration;
     private sealed record PendingRegistrationScope(AccountRegistrationPending Pending, string Endpoint,
-        AccountRegion Region, string Email);
+        AccountRegion Region, Guid Device, string Email, DateTimeOffset ResendAt);
+
+    /// <summary>Explicit continuation only. A new form submission must never silently reuse old credentials.</summary>
+    public async Task<AccountRegistrationPending?> TryResumeRegistrationAsync(string serverUrl, string email,
+        CancellationToken cancellationToken = default, AccountRegion? expectedRegion = null, long? expectedSessionGeneration = null)
+    {
+        var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
+        email = email.Trim();
+        if (!AccountValidation.IsEmail(email)) throw new ArgumentException("请输入有效的邮箱地址。");
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await LoadAsync(cancellationToken);
+            RequireAuthenticationScope(endpoint, expectedRegion, expectedSessionGeneration);
+            if (_session is not null) throw new InvalidOperationException("请先退出当前账号后再注册。");
+            var device = await _identity.GetAsync(cancellationToken);
+            var now = _clock.GetUtcNow();
+            var pending = _registrationStore.Read(_region, endpoint, device.DeviceId, email, now);
+            if (pending is null) return null;
+            _pendingRegistration = new(pending, endpoint, _region, device.DeviceId, email,
+                now.AddSeconds(pending.RetryAfterSeconds ?? 0));
+            return pending;
+        }
+        finally { _gate.Release(); }
+    }
 
     public async Task<AccountRegistrationPending> BeginRegistrationAsync(string serverUrl, string username,
         string password, string email, string confirmPassword, CancellationToken cancellationToken = default, string? captcha = null,
@@ -44,7 +67,7 @@ public sealed partial class AccountService
             if (response.StatusCode != HttpStatusCode.Accepted) throw new InvalidOperationException("账号服务返回了无效的响应。");
             var pending = await ReadAsync(response, AccountJsonContext.Default.AccountRegistrationPending, cancellationToken);
             ValidatePending(pending);
-            _pendingRegistration = new(pending, endpoint, _region, email);
+            RememberRegistration(pending, endpoint, device.DeviceId, email);
             return pending;
         }
         finally { _gate.Release(); }
@@ -65,13 +88,12 @@ public sealed partial class AccountService
             request.Content = JsonContent.Create(new AccountRegistrationConfirm { RegistrationId = registrationId, Code = code },
                 AccountJsonContext.Default.AccountRegistrationConfirm);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, AccountErrorContext.Registration);
+            CheckPendingResponse(response, scope);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, scope.Region);
             if (!session.User.EmailVerified || !string.Equals(session.User.Email, scope.Email, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
             await SetAsync(scope.Endpoint, session, CancellationToken.None);
-            _pendingRegistration = null;
             return Status();
         }
         finally { _gate.Release(); }
@@ -90,20 +112,57 @@ public sealed partial class AccountService
             request.Content = JsonContent.Create(new AccountRegistrationResend { RegistrationId = registrationId, TurnstileToken = captcha },
                 AccountJsonContext.Default.AccountRegistrationResend);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, AccountErrorContext.Registration);
+            CheckPendingResponse(response, scope);
             var pending = await ReadAsync(response, AccountJsonContext.Default.AccountRegistrationPending, cancellationToken);
             ValidatePending(pending);
             if (pending.RegistrationId != registrationId) throw new InvalidOperationException("账号服务返回了无效的响应。");
-            _pendingRegistration = scope with { Pending = pending };
+            RememberRegistration(pending, scope.Endpoint, scope.Device, scope.Email);
             return pending;
         }
         finally { _gate.Release(); }
+    }
+
+    private void RememberRegistration(AccountRegistrationPending pending, string endpoint, Guid device, string email)
+    {
+        var resendAt = _clock.GetUtcNow().AddSeconds(Math.Clamp(pending.RetryAfterSeconds ?? 60, 1, 86400));
+        _pendingRegistration = new(pending, endpoint, _region, device, email, resendAt);
+        _registrationStore.Save(_region, endpoint, device, email, pending, resendAt);
+    }
+
+    private void ForgetRegistration()
+    {
+        _pendingRegistration = null;
+        _registrationStore.Forget(_region);
+    }
+
+    private void CheckPendingResponse(HttpResponseMessage response, PendingRegistrationScope scope)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            if (TryGetHeaderErrorCode(response) is "registration_expired" or "registration_already_completed")
+                _registrationStore.Forget(scope.Region);
+            else if (RetrySeconds(response) is { } seconds)
+            {
+                var until = _clock.GetUtcNow().AddSeconds(Math.Clamp(seconds, 1, 86400));
+                if (until > scope.ResendAt)
+                {
+                    _pendingRegistration = scope with { ResendAt = until };
+                    _registrationStore.Save(scope.Region, scope.Endpoint, scope.Device, scope.Email, scope.Pending, until);
+                }
+            }
+        }
+        EnsureSuccess(response, AccountErrorContext.Registration);
     }
 
     private PendingRegistrationScope RegistrationScope(Guid id)
     {
         if (_pendingRegistration is not { } scope || id == Guid.Empty || scope.Pending.RegistrationId != id || scope.Region != _region)
             throw new InvalidOperationException("注册验证已过期，请返回修改并重新注册。");
+        if (scope.Pending.ExpiresAt <= _clock.GetUtcNow())
+        {
+            ForgetRegistration();
+            throw new InvalidOperationException("注册验证已过期，请返回修改并重新注册。");
+        }
         return scope;
     }
 

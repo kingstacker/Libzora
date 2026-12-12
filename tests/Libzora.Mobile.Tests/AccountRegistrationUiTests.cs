@@ -11,6 +11,44 @@ namespace Libzora.Mobile.Tests;
 
 public sealed partial class AccountAndReadingDataTests
 {
+    [Fact]
+    public Task ResumeByEmailAfterReopeningDoesNotSendAnotherCode() => session.Session.Dispatch(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-registration-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root); var protector = new TestProtector();
+        using var handler = new AccountHttpHandler(); using var http = new HttpClient(handler);
+        using (var first = new AccountService(paths, protector, http))
+        {
+            var status = await first.SelectRegionAsync(AccountRegion.International);
+            await first.BeginRegistrationAsync(status.ServerUrl, "test_reader", AccountHttpHandler.TestPassword,
+                "reader@example.invalid", AccountHttpHandler.TestPassword);
+        }
+        using var accounts = new AccountService(paths, protector, http);
+        var services = Services(paths, protector); using var modules = MobileComposition.Create(services);
+        var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
+        var page = new AccountPage(accounts, shell, registrationAvailable: true);
+        var window = new Window { Width = 411, Height = 880, Content = page };
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            window.Show(); await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Click(Get<Button>("RegisterModeButton"));
+            Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
+            var requests = handler.RequestCount;
+            Click(Get<Button>("RegistrationResumeButton"));
+            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            Assert.Equal(requests, handler.RequestCount);
+            Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click(Get<Button>("RegistrationConfirmButton"));
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
+            Assert.True((await accounts.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(0, handler.ResendRequests);
+        }
+        finally { page.OnClosed(); window.Close(); SqliteConnection.ClearAllPools(); if (Directory.Exists(root)) Directory.Delete(root, true); }
+        return true;
+    }, CancellationToken.None);
+
     [Theory]
     [InlineData("invalid_registration_code", "注册验证码不正确")]
     [InlineData("registration_expired", "注册验证已过期")]

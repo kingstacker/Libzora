@@ -18,6 +18,45 @@ namespace Libzora.Ui.Tests;
 
 public sealed partial class SettingsTests
 {
+    [Fact]
+    public Task ContinueAfterReopeningWithOnlyEmailAndOriginalCode() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using (var first = new AccountService(scope.Paths, new AccountTestProtector(), http))
+        {
+            var status = await first.SelectRegionAsync(AccountRegion.International);
+            await first.BeginRegistrationAsync(status.ServerUrl, "test_reader", AccountHttpHandler.TestPassword,
+                "reader@example.invalid", AccountHttpHandler.TestPassword);
+        }
+        using var restarted = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        var page = new AccountCenterView(restarted, registrationAvailable: true);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Get<ComboBox>("ModeBox").SelectedIndex = 1;
+            Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
+            Assert.True(Get<Button>("RegistrationResumeButton").IsVisible);
+            var requests = handler.RequestCount;
+            Click("RegistrationResumeButton");
+            await Until(() => Get<Button>("RegistrationBackButton").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            Assert.False(Get<StackPanel>("LoginPasswordPanel").IsVisible);
+            Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
+            Assert.Equal(requests, handler.RequestCount);
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click("SubmitButton");
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
+            Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(1, handler.ConfirmRequests);
+            Assert.Equal(0, handler.ResendRequests);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
     [Theory]
     [InlineData("invalid_registration_code", "注册验证码不正确")]
     [InlineData("registration_expired", "注册验证已过期")]
@@ -54,6 +93,7 @@ public sealed partial class SettingsTests
             Fill("reader@example.invalid"); Click("RegistrationResendButton");
             await Until(() => Get<TextBlock>("RegistrationCountdownText").IsVisible && Get<Button>("SubmitButton").IsEnabled);
             Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(UiText.Get("验证码发送请求已受理，请查收邮件。"), Get<TextBlock>("StatusText").Text);
             // Form fields remain visible and editable inline, matching iOS.
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
             Assert.True(Get<StackPanel>("LoginPasswordPanel").IsVisible);

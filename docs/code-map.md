@@ -244,7 +244,6 @@ Large services are split by responsibility so one change opens one file:
   `NativeReaderHighlightPalette.swift`,
   `NativeReaderAdvancedTypography.swift`, `NativeReaderLatinFontPicker.swift`),
   settings, account, membership, theme, widgets.
-- `NativeUI/NativeNetworkChoice.swift` — first-launch online/offline choice; NativeDataSafetyPolicy and IOSMobileHost keep the installation preference separate from the legal agreement and regional backups.
 - `NativeUI/NativeBridge.swift` — store, bridge requests/events, preferences and library refresh;
   `NativeBridge.Events.swift` — typed events and reader-session state;
   `NativeBridge.Account.swift` — region/account-scoped device-only Apple credential identifiers, foreground/revocation checks and offline local invalidation;
@@ -255,6 +254,7 @@ Large services are split by responsibility so one change opens one file:
   `NativeBridge.WidgetReader.swift` — widget reader intents and outgoing-first, latest-intent snapshot handoffs;
   `NativeReaderOpenPolicy.swift` — revision-safe latest-intent queue and active-open deduplication;
   `NativeBridge.Footnotes.swift` — session-scoped footnote event routing and isolated late-footer-refresh regression hooks.
+- `NativeUI/NativeNetworkChoice.swift` — first-launch online/offline choice; NativeDataSafetyPolicy and IOSMobileHost keep the installation preference separate from the legal agreement and regional backups.
 - `NativeReaderEntryPresentation.swift`, `NativeReaderPresentationPolicy.swift` — first-drawn-frame and viewport acknowledgement gating, stable loading cover and cancellation.
 - `NativeReaderFooterTapTarget.swift` — transparent native footer input without merging chapter/position accessibility labels or opening a book illustration.
 - `NativeReaderOpenDiagnostics.swift` — opt-in Debug request/first-frame/error-frame/3D-flight timing without book identifiers or content (`--libzora-test-reader-open-metrics`); `tests/Libzora.Mobile.iOS.UITests/analyze-reader-open-timings.py` pairs stages with externally numbered real-book attempts.

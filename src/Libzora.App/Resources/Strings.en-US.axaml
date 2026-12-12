@@ -61,7 +61,7 @@
     <x:String x:Key="Ui.Auto.42C5F20B078AED73">The Amazon page needs attention. Open it to review the message.</x:String>
     <x:String x:Key="Ui.Auto.D2EDDBAE2D2191AE">The page timed out. Check your connection or open the Amazon page.</x:String>
     <x:String x:Key="Ui.Auto.6A1D2B103BA190D0">Send with Send to Kindle</x:String>
-    <x:String x:Key="Ui.Auto.8FDEEC855B094363">Send to Kindle Web</x:String>
+    <x:String x:Key="Ui.Auto.8FDEEC855B094363">Kindle via web</x:String>
     <x:String x:Key="Ui.Auto.7BBF53D17EC47977">Some books have no supported files. Convert them to EPUB or PDF first.</x:String>
     <x:String x:Key="Ui.Auto.24721FE7BBEEB22A">Enable network access in settings to use Send to Kindle.</x:String>
     <x:String x:Key="Ui.Auto.B804D4E4807A4942">Checking your Amazon sign-in…</x:String>
@@ -249,7 +249,7 @@
     <x:String x:Key="Ui.Auto.94B8975CA71011A2">Bookmarks</x:String>
     <x:String x:Key="Ui.Auto.7B77D050A183CB98">Bookmarks / annotations</x:String>
     <x:String x:Key="Ui.Auto.70B1291920CFED90">Books and reading records are stored on this device; backup packages can be copied to other devices.</x:String>
-    <x:String x:Key="Ui.Auto.FB55F8EAEF4BB602">Book management</x:String>
+    <x:String x:Key="Ui.Auto.FB55F8EAEF4BB602">Library</x:String>
     <x:String x:Key="Ui.Auto.326DE7898C2A6278">Book details</x:String>
     <x:String x:Key="Ui.Auto.D1FAE402E43C95D6">Reading reflection</x:String>
     <x:String x:Key="Ui.Auto.051836569928A9F9">Edit</x:String>
@@ -257,8 +257,8 @@
     <x:String x:Key="Ui.Auto.9E6E1895FBB20883">Updated: {0}</x:String>
     <x:String x:Key="Ui.Auto.D84ED132DAB019E5">QR code reserved</x:String>
     <x:String x:Key="Ui.Auto.97F24E62001955CC">KingHwa Old Song</x:String>
-    <x:String x:Key="Ui.Auto.F740B51A0AB65B6D">Current device only</x:String>
-    <x:String x:Key="Ui.Auto.AAAAB2436F31B66E">Remove from library</x:String>
+    <x:String x:Key="Ui.Auto.F740B51A0AB65B6D">Device only</x:String>
+    <x:String x:Key="Ui.Auto.AAAAB2436F31B66E">Remove book</x:String>
     <x:String x:Key="Ui.Auto.C2F860918778ACC8">Match book information with online</x:String>
     <x:String x:Key="Ui.Auto.B341B84A73883BDA">Task progress</x:String>
     <x:String x:Key="Ui.Auto.324225EEF1D76994">Task complete</x:String>
@@ -396,7 +396,7 @@
     <x:String x:Key="Ui.Auto.CA89D89196E9F0EB">Connect automatically when a device is found</x:String>
     <x:String x:Key="Ui.Auto.EDECF0AE6E5144F9">Send</x:String>
     <x:String x:Key="Ui.Auto.4528DB10180F641B">Send to device</x:String>
-    <x:String x:Key="Ui.Auto.8F043961C898554D">Send to Kindle email</x:String>
+    <x:String x:Key="Ui.Auto.8F043961C898554D">Email to Kindle</x:String>
     <x:String x:Key="Ui.Auto.2CD0F3BE8738A86C">Cancel</x:String>
     <x:String x:Key="Ui.Auto.74966E20DF2EA9FD">Clear selection</x:String>
     <x:String x:Key="Ui.Auto.F97DE1B381D60005">Background</x:String>
@@ -557,7 +557,7 @@
     <x:String x:Key="Ui.Auto.4CC0023B765B0A72">Show or hide the compact Zen-mode table of contents</x:String>
     <x:String x:Key="Ui.Auto.0289E5BA6BFEA5E2">Show or hide filters</x:String>
     <x:String x:Key="Ui.Auto.90298AE01BB88F61">Show or hide reading assistant</x:String>
-    <x:String x:Key="Ui.Auto.B543AF1F9821E137">Show compact table of contents</x:String>
+    <x:String x:Key="Ui.Auto.B543AF1F9821E137">Show contents</x:String>
     <x:String x:Key="Ui.Auto.E0467D21F32857C0">Show vertical-writing debug frame</x:String>
     <x:String x:Key="Ui.Auto.38844B135CF70DFC">More</x:String>
     <x:String x:Key="Ui.Auto.7E1BB8CB2E864B77">Update title</x:String>
@@ -590,7 +590,7 @@
     <x:String x:Key="Ui.Auto.DA3968C80FE7A060">Current references</x:String>
     <x:String x:Key="Ui.Auto.A488E93D69CC1296">Source</x:String>
     <x:String x:Key="Ui.Auto.606C52C9D9ACCF69">Release to import books or folders</x:String>
-    <x:String x:Key="Ui.Auto.73C9B3F7F3A16007">Compact table of contents</x:String>
+    <x:String x:Key="Ui.Auto.73C9B3F7F3A16007">Compact TOC</x:String>
     <x:String x:Key="Ui.Auto.74433F289DA5E5AD">Find in current text…</x:String>
     <x:String x:Key="Ui.Auto.A748CC074F78DE00">View details</x:String>
     <x:String x:Key="Ui.Auto.A6F23A1728A8C25E">View reading progress, time, and annotation statistics</x:String>
@@ -625,7 +625,7 @@
     <x:String x:Key="Ui.Auto.BDDE3C3FF3DD4E89">Dotted line  ···</x:String>
     <x:String x:Key="Ui.Auto.DC730979055D9FEF">Version unknown</x:String>
     <x:String x:Key="Ui.Auto.365742C670872BDF">E-ink refresh</x:String>
-    <x:String x:Key="Ui.Auto.50890E7E9E083DF7">Computer and current device</x:String>
+    <x:String x:Key="Ui.Auto.50890E7E9E083DF7">Both libraries</x:String>
     <x:String x:Key="Ui.Auto.FAFE70E30BE14271">Computer library</x:String>
     <x:String x:Key="Ui.Auto.CFEEF6870D35C4EA">The computer library is still empty</x:String>
     <x:String x:Key="Ui.Auto.AA12555D73B23489">Computer library: locally imported books</x:String>
@@ -689,7 +689,7 @@
     <x:String x:Key="Ui.Auto.E1506406A5BD8F02">Device</x:String>
     <x:String x:Key="Ui.Auto.13E641A3EA2095DF">Device model</x:String>
     <x:String x:Key="Ui.Auto.BD94EEB3FD1C6354">Device connected</x:String>
-    <x:String x:Key="Ui.Auto.7E708DD49F0A4215">Device management</x:String>
+    <x:String x:Key="Ui.Auto.7E708DD49F0A4215">Devices</x:String>
     <x:String x:Key="Ui.Auto.854581A8F04CE575">Dictionary</x:String>
     <x:String x:Key="Ui.Auto.5935BB8194ABA677">Look up</x:String>
     <x:String x:Key="Ui.Auto.138FACD84448FED4">Wikipedia (online)</x:String>
@@ -768,7 +768,7 @@
     <x:String x:Key="Ui.Auto.E9231DA68EEEB9EF">The reading data reset record is invalid.</x:String>
     <x:String x:Key="Ui.Auto.CAF07AC99C9DE865">Reading status</x:String>
     <x:String x:Key="Ui.Auto.863C2A1656503DF6">Reading settings</x:String>
-    <x:String x:Key="Ui.Auto.7EDB884BEE9690C4">Reading materials</x:String>
+    <x:String x:Key="Ui.Auto.7EDB884BEE9690C4">Reading</x:String>
     <x:String x:Key="Ui.Auto.C89EA308CEDC2ECC">Reading progress distribution</x:String>
     <x:String x:Key="Ui.Auto.A0994B78FD83CF3A">Reading progress range distribution</x:String>
     <x:String x:Key="Ui.Auto.1DD7FE5E8D54B499">Hide the table of contents and reading assistant to maximize the text area</x:String>
@@ -924,7 +924,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.5C55A67935AF8F45">All</x:String>
     <x:String x:Key="Ui.Auto.F89283C877155B85">{0} files in total. Choose per item whether to add EPUB and AZW3 after import; original files are always kept.</x:String>
     <x:String x:Key="Ui.Auto.49103112DCB1D84C">{0} books in total</x:String>
-    <x:String x:Key="Ui.Auto.5F6A1F0CA2967CC3">Close compact table of contents</x:String>
+    <x:String x:Key="Ui.Auto.5F6A1F0CA2967CC3">Hide contents</x:String>
     <x:String x:Key="Ui.Auto.1BEC495DAB73D147">Preparing to convert {0} to {1}...</x:String>
     <x:String x:Key="Ui.Auto.185BA372FB8B18F1">Failed to prepare reading cache: {0}</x:String>
     <x:String x:Key="Ui.Auto.96ADA6B434D99C5A">Publication year: {0}</x:String>
@@ -2342,9 +2342,9 @@ The update package is saved. Retry installation. Installer log: {1}</x:String>
     <x:String x:Key="Library.Filter.All0">All authors</x:String>
     <x:String x:Key="Library.Filter.All1">All tags</x:String>
     <x:String x:Key="Library.Filter.All2">All formats</x:String>
-    <x:String x:Key="Library.Filter.All3">All categories</x:String>
-    <x:String x:Key="Library.Filter.All4">Any reading status</x:String>
-    <x:String x:Key="Library.Filter.All5">Any favorite status</x:String>
+    <x:String x:Key="Library.Filter.All3">Category</x:String>
+    <x:String x:Key="Library.Filter.All4">Progress</x:String>
+    <x:String x:Key="Library.Filter.All5">Fav. status</x:String>
     <x:String x:Key="Ui.Auto.FECA3F325B0C08CC">Checking for updates timed out. Check your network or proxy settings and try again.</x:String>
     <x:String x:Key="Ui.Reader.TocFontSize">Table of contents font size</x:String>
     <x:String x:Key="Ui.Reader.Hyphenation">English hyphenation</x:String>

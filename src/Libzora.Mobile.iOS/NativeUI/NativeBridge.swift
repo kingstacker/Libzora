@@ -670,7 +670,10 @@ final class NativeStore: ObservableObject {
         let accepted = preferenceEdits.confirmed.onboardingAccepted
         guard accepted != onboardingConfirmed else { return }
         onboardingConfirmed = accepted
+        // Local snapshots and the confirmed preferences can arrive in either order.
+        syncPurchase.bind(self)
         if accepted {
+            validateAppleCredential()
             openPendingReaderIfNeeded()
             openQueuedReaderIfNeeded()
             restorePendingReaderIfNeeded()

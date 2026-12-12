@@ -28,8 +28,11 @@ public sealed class SyncBuyoutTests : IDisposable
         Prefix = "fixture", EncryptionKey = Guid.NewGuid().ToString("N"), Enabled = true
     };
 
-    public SyncBuyoutTests()
+    private readonly MobileUiSession _session;
+
+    public SyncBuyoutTests(MobileUiSession session)
     {
+        _session = session;
         _root.EnsureDirectories();
         var protector = new Protector();
         _http = new HttpClient(_server);
@@ -219,6 +222,57 @@ public sealed class SyncBuyoutTests : IDisposable
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(_settings));
         Assert.Equal(0, _store.Opens);
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task NativeLifecycleStaysLocalUntilConsentAndExplicitAutoSync(bool configured, bool automatic) =>
+        _session.Session.Dispatch(async () =>
+        {
+            var services = _host with { UsesNativeRoot = true };
+            using var modules = MobileComposition.Create(services);
+            var preferences = new MobilePreferencesStore(modules.Paths);
+            preferences.Load();
+            var shell = new MobileShell(modules, services, preferences);
+            var sync = modules.Sync.Service;
+            if (configured)
+            {
+                var device = (await sync.LoadSettingsAsync()).DeviceId;
+                await sync.SaveSettingsAsync(device, _settings with { AutomaticSyncEnabled = automatic });
+            }
+            // An interrupted setup may already have configured a provider, but
+            // neither activation nor a reader pause should contact it yet.
+            _store.Finish.TrySetResult();
+            var before = _store.Opens;
+            shell.StartNativeServices();
+            shell.OnAppPaused();
+            shell.OnAppResumed();
+            await shell.CheckDevicesIfDueAsync();
+            shell.RequestAutoSync(MobileShell.AutoSyncGap.AfterReading);
+            await DrainAsync();
+            Assert.Equal(before, _store.Opens);
+
+            preferences.UpdateAndSave(value => value with { OnboardingAccepted = true });
+            shell.StartNativeServices();
+            await DrainAsync();
+            Assert.Equal(configured && automatic, _store.Opens > before);
+            var afterStart = _store.Opens;
+            shell.OnAppPaused();
+            shell.OnAppResumed();
+            await DrainAsync();
+            if (!automatic) Assert.Equal(afterStart, _store.Opens);
+            // Even an unavailable provider cannot block the local library.
+            Assert.Empty(await modules.Library.Books.SearchAsync());
+            return true;
+
+            static async Task DrainAsync()
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var lease = await MobileDataCoordinator.BeginRestoreAsync(timeout.Token);
+                Assert.NotNull(lease);
+            }
+        }, default);
 
     [Fact]
     public async Task DefaultBuildRemainsFreeButOptInBackgroundAndManualRunsRequireLogin()

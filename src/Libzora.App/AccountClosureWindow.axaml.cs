@@ -9,19 +9,31 @@ public partial class AccountClosureWindow : Window
 {
     private bool _accepted;
     private readonly bool _requiresPassword;
+    private readonly string _phrase;
     internal string CurrentPassword => ClosurePasswordBox.Text ?? "";
 
     public AccountClosureWindow() : this(requiresPassword: true) { }
 
-    public AccountClosureWindow(bool requiresPassword)
+    public AccountClosureWindow(bool requiresPassword, int reviewDays = 0, string? target = null, bool appleLinked = false)
     {
         _requiresPassword = requiresPassword;
+        var copy = AccountRemovalText.For(reviewDays);
+        var deleting = reviewDays > 0;
+        _phrase = deleting ? copy.DeleteToken : copy.DisableToken;
         InitializeComponent();
+        ClosureTargetText.Text = target;
+        ClosureTargetText.IsVisible = !string.IsNullOrEmpty(target);
+        Title = deleting ? copy.DeleteTitle : copy.DisableTitle;
+        ClosureQuestionText.Text = Title;
+        ClosureConfirmButton.Content = Title;
+        ClosureSummaryText.IsVisible = !deleting;
+        ClosureWarningText.Text = deleting ? copy.DeleteWarning : copy.DisableWarning;
+        ClosureTypeHintText.Text = string.Format(copy.ConfirmHint, _phrase)
+            + (!requiresPassword || (deleting && appleLinked) ? " " + copy.AppleRequired : "");
         if (!requiresPassword)
         {
             ClosurePasswordLabel.IsVisible = false;
             ClosurePasswordBox.IsVisible = false;
-            ClosureTypeHintText.Text = UiText.Get("请输入“注销账号”确认文字，提交后将通过 Apple ID 验证身份。");
         }
         Closed += (_, _) => { if (!_accepted) ClearPassword(); };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(false); } };
@@ -32,9 +44,7 @@ public partial class AccountClosureWindow : Window
         get
         {
             var trimmed = (ClosureConfirmationBox.Text ?? "").Trim();
-            if (trimmed == "注销账号") return true;
-            return UiText.CurrentLanguage != "zh-CN"
-                && string.Equals(trimmed, "DELETE", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(trimmed, _phrase, StringComparison.OrdinalIgnoreCase);
         }
     }
 

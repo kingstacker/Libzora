@@ -3898,4 +3898,18 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Reenviar em {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Cadastrar</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">A verificação do registro expirou. Solicite um novo código.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Desativar conta</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Todos os dispositivos serão desconectados e você não poderá entrar novamente. A conta, os registros de direitos e a biblioteca local serão mantidos. A conta não será excluída.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Conta desativada e sessão encerrada.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Excluir conta</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">A conta e os dados pessoais associados serão excluídos permanentemente e todos os dispositivos desconectados. Compras vitalícias e direitos anteriores exigem análise manual (meta: {0} dias). Registros exigidos por lei, livros locais e seu armazenamento próprio serão mantidos.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Confirme com o ID Apple vinculado.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Use um dispositivo compatível com Iniciar sessão com a Apple.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Verificar solicitações de exclusão deste dispositivo</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Conta excluída.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Solicitação enviada para análise manual.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Exclusão em andamento.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Resultado incerto. Consulte novamente neste dispositivo mais tarde.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Digite “{0}” para confirmar.</x:String>
 </ResourceDictionary>

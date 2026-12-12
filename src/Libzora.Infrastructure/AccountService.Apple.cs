@@ -15,7 +15,7 @@ public sealed partial class AccountService
         long? expectedSessionGeneration = null,
         AccountChangeScope? expectedScope = null)
     {
-        if (action is not ("login" or "bind" or "password" or "profile" or "close"))
+        if (action is not ("login" or "bind" or "password" or "profile" or "close" or "delete"))
             throw new ArgumentException("无效的 Apple 验证操作。", nameof(action));
         var isLogin = action == "login";
         string? normalizedServer = null;

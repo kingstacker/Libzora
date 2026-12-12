@@ -3898,4 +3898,18 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Reenviar en {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrarse</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">La verificación del registro ha caducado. Solicita un código nuevo.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Desactivar cuenta</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Se cerrará la sesión en todos los dispositivos y no podrás volver a entrar. Se conservan la cuenta, los registros de derechos y la biblioteca local. La cuenta no se eliminará.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Cuenta desactivada y sesión cerrada.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Eliminar cuenta</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">La cuenta y sus datos personales se eliminarán sin posibilidad de recuperación y se cerrarán todas las sesiones. Las compras vitalicias y los derechos anteriores requieren revisión manual (objetivo: {0} días). Se conservan los registros exigidos por ley, los libros locales y tu almacenamiento propio.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Verifica tu identidad con el ID de Apple vinculado.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Usa un dispositivo compatible con Iniciar sesión con Apple.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Consultar solicitudes de eliminación de este dispositivo</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Cuenta eliminada.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Solicitud enviada a revisión manual.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Eliminación en curso.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Resultado incierto. Vuelve a consultarlo en este dispositivo.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Escribe «{0}» para confirmar.</x:String>
 </ResourceDictionary>

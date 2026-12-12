@@ -390,6 +390,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
     [InlineData("password")]
     [InlineData("profile")]
     [InlineData("close")]
+    [InlineData("delete")]
     public async Task AppleChallengeUsesActionRegionAndBearerWithoutInventingNonce(string action)
     {
         var user = new AccountUser(Guid.NewGuid(), "fixture_reader");
@@ -445,6 +446,125 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         Assert.Contains("服务端更新", error.Message);
         Assert.Equal(1, handler.Requests);
     }
+
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(true, 91)]
+    [InlineData(true, 30)]
+    [InlineData(true, -1)]
+    public async Task DeletionUnavailableOrChangedPolicyNeverFallsBackToClose(bool enabled, int days)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "reader");
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.EndsWith("/deletion-request", request.RequestUri.AbsolutePath);
+            return days == -1 ? new(HttpStatusCode.NotFound) : Policy(enabled, days);
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var signedIn = await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var scope = new AccountChangeScope(user.Id, signedIn.Region, signedIn.ServerUrl, signedIn.SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RequestDeletionAsync(scope, 7, "申请删除账号", "fixture-password"));
+        Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+        Assert.False(service.HasDeletionReceipt(signedIn));
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("deleted", false, true)]
+    [InlineData("review", true, true)]
+    [InlineData("pending", true, false)]
+    [InlineData("unknown", false, true)]
+    public async Task DeletionScopesReauthAndReceiptRecoveryWithoutReplayingMutation(string outcome, bool apple, bool password)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "reader", AppleLinked: apple, HasPassword: password);
+        var mutations = 0;
+        var checks = 0;
+        var receipt = Guid.Empty;
+        var finished = false;
+        using var handler = new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/login")) return Session(user);
+            Assert.Equal("international", request.Headers.GetValues("X-Libzora-Region").Single());
+            if (request.Method == HttpMethod.Get) return Policy(true, 7);
+            using var body = System.Text.Json.JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var data = body.RootElement;
+            if (path.EndsWith("/deletion-status"))
+            {
+                checks++;
+                Assert.Null(request.Headers.Authorization);
+                Assert.Single(data.EnumerateObject());
+                Assert.Equal(receipt, data.GetProperty("requestId").GetGuid());
+                return finished ? Result("deleted") : new(HttpStatusCode.NotFound);
+            }
+            Assert.EndsWith("/deletion-request", path);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            mutations++;
+            receipt = data.GetProperty("requestId").GetGuid();
+            Assert.Equal(4, receipt.Version);
+            Assert.Equal("申请删除账号", data.GetProperty("confirmation").GetString());
+            Assert.Equal(password ? "fixture-password" : "", data.GetProperty("currentPassword").GetString());
+            if (apple)
+            {
+                Assert.Equal(Credential.AuthorizationCode, data.GetProperty("appleAuthorizationCode").GetString());
+                Assert.Equal(Credential.IdentityToken, data.GetProperty("appleIdentityToken").GetString());
+                Assert.Equal(Credential.Nonce, data.GetProperty("appleNonce").GetString());
+            }
+            if (outcome == "unknown") throw new HttpRequestException();
+            return Result(outcome);
+        });
+        using var http = new HttpClient(handler);
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, new Protector(), http);
+        var state = await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var scope = new AccountChangeScope(user.Id, state.Region, state.ServerUrl, state.SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RequestDeletionAsync(scope with { SessionGeneration = -1 }, 7, "申请删除账号", "fixture-password", Credential));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.RequestDeletionAsync(scope, 7, "停用账号", "fixture-password", Credential));
+        if (apple)
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.RequestDeletionAsync(scope, 7, "申请删除账号", "fixture-password"));
+        if (password)
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.RequestDeletionAsync(scope, 7, "申请删除账号", "", Credential));
+        Assert.Equal(1, handler.Requests);
+
+        Assert.Equal(outcome, await service.RequestDeletionAsync(scope, 7, "申请删除账号",
+            password ? "fixture-password" : "", apple ? Credential : null));
+        Assert.Equal(outcome == "unknown", (await service.GetStatusAsync()).IsLoggedIn);
+        Assert.Equal(outcome == "unknown" ? 1 : 0, checks);
+        finished = true;
+        using var restored = new AccountService(paths, new Protector(), http);
+        var current = await restored.GetStatusAsync();
+        Assert.Equal(outcome != "deleted", restored.HasDeletionReceipt(current));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restored.CheckDeletionStatusAsync(AccountRegion.China, current.ServerUrl, current.SessionGeneration));
+        if (outcome != "deleted")
+            Assert.Equal("deleted", Assert.Single(await restored.CheckDeletionStatusAsync(current.Region,
+                current.ServerUrl, current.SessionGeneration)));
+        Assert.False((await restored.GetStatusAsync()).IsLoggedIn);
+        Assert.False(restored.HasDeletionReceipt(current));
+        Assert.Equal(1, mutations);
+    }
+
+    private static HttpResponseMessage Policy(bool enabled, int days) => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new AccountDeletionCapability(enabled, days),
+            AccountJsonContext.Default.AccountDeletionCapability)
+    };
+
+    private static HttpResponseMessage Result(string status) =>
+        new(status == "deleted" ? HttpStatusCode.OK : HttpStatusCode.Accepted)
+        {
+            Content = JsonContent.Create(new AccountDeletionResult(status), AccountJsonContext.Default.AccountDeletionResult)
+        };
 
     private static HttpResponseMessage Session(AccountUser user, AccountRegion region = AccountRegion.International, bool rotated = false) =>
         new(HttpStatusCode.OK)

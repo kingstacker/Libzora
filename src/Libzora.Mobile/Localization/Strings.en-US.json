@@ -738,5 +738,20 @@
   "注册验证已过期，请重新发送验证码。": "The registration verification expired. Request a new code.",
   "无法保存 Apple 授权状态，请解锁设备后重试。": "Could not save Apple authorization status. Unlock your device and try again.",
   "找回密码信息已变更，请重新获取验证码。": "Your recovery details changed. Request a new code.",
-  "请通过 Apple 验证身份后再设置登录密码。": "Verify your identity with Apple before setting a password."
+  "请通过 Apple 验证身份后再设置登录密码。": "Verify your identity with Apple before setting a password.",
+  "停用账号": "Deactivate account",
+  "停用后无法再登录，所有设备将退出。账号记录、权益记录及本地书库将保留。这不是删除账号。": "Deactivation permanently blocks sign-in and signs out all devices. Your account, entitlement records and local library are kept. This does not delete your account.",
+  "账号已停用并退出登录。": "Account deactivated. You have been signed out.",
+  "删除账号": "Delete account",
+  "申请删除账号": "DELETE",
+  "删除账号和关联个人数据后无法恢复，所有设备将退出。买断或有历史权益的账号需人工审核，预计 {0} 天内处理。依法需保留的记录、本地书库和自备存储不受影响。": "Deletion permanently removes your account and associated personal data and signs out all devices. Lifetime purchases and past entitlements require manual review (target: {0} days). Legally required records, local books and your own storage are retained.",
+  "请使用绑定的 Apple ID 验证身份。": "Verify with your linked Apple ID.",
+  "请在支持 Apple 登录的设备上验证身份。": "Verify on a device that supports Sign in with Apple.",
+  "查询本机的删除申请": "Check deletion requests from this device",
+  "账号已删除。": "Account deleted.",
+  "删除申请已提交，等待人工审核。": "Deletion submitted for manual review.",
+  "删除申请正在处理。": "Deletion is being processed.",
+  "暂时无法确认删除结果，请稍后在本机查询。": "Deletion status is uncertain. Check again on this device later.",
+  "请输入“{0}”确认。": "Type “{0}” to confirm.",
+  "请求已取消。": "Request canceled."
 }

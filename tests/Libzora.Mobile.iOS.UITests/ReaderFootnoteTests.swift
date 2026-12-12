@@ -401,6 +401,23 @@ final class ReaderFootnoteTests: XCTestCase {
         checkpoint("小组件快跳-取消慢打开后保持数据页")
     }
 
+    func testWidgetBookCanRetryFailedColdLibraryLoad() throws {
+        let id = try XCTUnwrap(UUID(uuidString: String(libraryBook("跨文件多段").identifier.dropFirst("book.".count))))
+        app.terminate()
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-launch-library-failure",
+                               "--libzora-test-cold-widget-book", id.uuidString]
+        app.launch()
+        let retry = app.buttons["library.retry"]
+        XCTAssertTrue(waitUntil(timeout: 15) { retry.isHittable })
+        XCTAssertFalse(app.descendants(matching: .any)["launch.brand"].exists)
+        retry.tap()
+        XCTAssertTrue(waitUntil(timeout: 40) {
+            self.position.isHittable && !self.app.descendants(matching: .any)["reader.entry.cover"].exists
+        })
+        showReaderChrome()
+        XCTAssertTrue(app.otherElements["reader.topToolbar"].staticTexts["脚注回归·跨文件多段"].isHittable)
+    }
+
     func testWidgetColdBookShowsTheIconBeforeItsRenderedPage() throws {
         guard #available(iOS 16.4, *) else { throw XCTSkip("URL launch requires iOS 16.4") }
         let id = try XCTUnwrap(UUID(uuidString: String(libraryBook("跨文件多段").identifier.dropFirst("book.".count))))

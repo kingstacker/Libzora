@@ -77,6 +77,12 @@ struct NativeProfilePage: View {
                 cardDivider()
                 languageRow
                 cardDivider()
+                if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
+                    NavigationLink { NativeCompanionSettings() } label: {
+                        profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
+                    }.accessibilityIdentifier("profile.companion")
+                    cardDivider()
+                }
                 NavigationLink { NativeLibrarySettings(store: store) } label: {
                     profileRow(title: L("书库设置"))
                 }.accessibilityIdentifier("profile.librarySettings")
@@ -450,9 +456,6 @@ struct NativeBackupPage: View {
 struct NativeAboutPage: View {
     @ObservedObject var store: NativeStore
     let version: String
-    @State private var developer = false
-    @State private var versionTaps = 0
-    @State private var firstVersionTap = Date.distantPast
 
     var body: some View {
         NativeForm {
@@ -476,28 +479,18 @@ struct NativeAboutPage: View {
                 }.accessibilityIdentifier("profile.about.privacy")
             }
             Section {
-                Button { tapVersion() } label: {
-                    NativeSettingsRow(title: L("版本"), value: version, chevron: false, verticalPadding: 2)
-                }.buttonStyle(.plain).accessibilityIdentifier("profile.about.version")
+                NativeSettingsRow(title: L("版本"), value: version, chevron: false, verticalPadding: 2)
+                    .accessibilityIdentifier("profile.about.version")
+#if DEBUG
+                Button(L("开发者模式")) {
+                    store.perform { try await store.command("settings.developer.toggle") }
+                }
+#endif
                 NativeSettingsRow(title: L("开发者"), value: "kingstacker", chevron: false, verticalPadding: 2)
             }
         }
         .navigationTitle(L("关于")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
         .nativeBackButton()
-        .sheet(isPresented: $developer) {
-            NativeNameSheet(store: store, title: L("开发者模式"), initial: "", button: L("进入"), isSecure: true) { password in
-                try await store.command("settings.developer.toggle", ["password": password])
-            }
-        }
-    }
-
-    private func tapVersion() {
-        let now = Date()
-        if versionTaps == 0 || now.timeIntervalSince(firstVersionTap) > 3 { versionTaps = 0; firstVersionTap = now }
-        versionTaps += 1
-        guard versionTaps >= 5 else { return }; versionTaps = 0
-        if store.developerMode { store.perform { try await store.command("settings.developer.toggle") } }
-        else { developer = true }
     }
 }
 

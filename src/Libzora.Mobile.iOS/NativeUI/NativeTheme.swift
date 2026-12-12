@@ -548,54 +548,77 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     var tint: Color? = nil
-    var legacyTint: Color? = nil
-    var usesReaderGlass = false
 
-    /// A shared ultra-thin material keeps the reader's capsule and taller
-    /// panel equally translucent; clear glass preserves the system outline.
-    static func readerToolbar(shape: S) -> Self {
-        Self(
-            shape: shape,
-            interactive: false,
-            tint: NativeTheme.surface.opacity(0.12),
-            legacyTint: NativeTheme.surface.opacity(0.35),
-            usesReaderGlass: true
-        )
+    /// Reader surfaces keep the native lens and specular rim, with more
+    /// diffusion behind the controls so page text does not compete with them.
+    static func readerToolbar(shape: S) -> some ViewModifier {
+        NativeReaderToolbarSurface(shape: shape)
+    }
+
+    fileprivate static var forceLegacyMaterial: Bool {
+        #if DEBUG
+        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
+        return Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
+            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
+        #else
+        return false
+        #endif
     }
 
     @ViewBuilder func body(content: Content) -> some View {
-        #if DEBUG
-        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
-        let forceLegacyMaterial = Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
-            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
-        #else
-        let forceLegacyMaterial = false
-        #endif
-        if #available(iOS 26.0, *), !forceLegacyMaterial {
-            if usesReaderGlass {
-                content
-                    .clipShape(shape)
-                    .background {
-                        shape.fill(.ultraThinMaterial)
-                            .opacity(0.5)
-                            .overlay { shape.fill(tint ?? .clear) }
-                    }
-                    .glassEffect(.clear, in: shape)
-            } else {
-                let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-                content
-                    .clipShape(shape)
-                    .glassEffect(interactive ? glass.interactive() : glass, in: shape)
-            }
+        if #available(iOS 26.0, *), !Self.forceLegacyMaterial {
+            let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            content
+                .clipShape(shape)
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .clipShape(shape)
                 .background {
                     shape.fill(.regularMaterial)
-                        .overlay { shape.fill(legacyTint ?? tint ?? .clear) }
+                        .overlay { shape.fill(tint ?? .clear) }
                 }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+        }
+    }
+}
+
+private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let strongContrast = contrast == .increased
+        if #available(iOS 26.0, *), !reduceTransparency, !NativeLiquidGlassSurface<S>.forceLegacyMaterial {
+            content
+                .clipShape(shape)
+                .background {
+                    shape.fill(.thinMaterial)
+                        .opacity(strongContrast ? 0.7 : 0.32)
+                        .allowsHitTesting(false)
+                }
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .clipShape(shape)
+                .background {
+                    Group {
+                        if reduceTransparency {
+                            shape.fill(NativeTheme.surface)
+                        } else {
+                            shape.fill(.regularMaterial)
+                                .overlay { shape.fill(NativeTheme.surface.opacity(strongContrast ? 0.45 : 0.35)) }
+                        }
+                    }
+                    .overlay {
+                        shape.stroke(NativeTheme.ink.opacity(strongContrast ? 0.35 : 0.10), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.10), radius: 10, y: 3)
+                    .allowsHitTesting(false)
+                }
         }
     }
 }

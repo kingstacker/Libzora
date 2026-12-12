@@ -12,55 +12,94 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task ImportBooksAsync(CancellationToken token)
     {
-        var files = await _shell.Services.ImportSource.PickFilesAsync(token);
-        try { await ImportFileBatchAsync(files, fromExternalOpen: false, token); }
-        finally { _shell.Services.ImportSource.ReleaseFiles(files); }
+        var source = _shell.Services.ImportSource;
+        var batch = new IOSImportBatch();
+        if (source is IOSFileImportSource picker)
+            batch = await picker.PickBatchAsync(booksOnly: true, token);
+        else
+            batch.Files.AddRange(await source.PickFilesAsync(token));
+        try { await ImportFileBatchAsync(batch, fromExternalOpen: false, token); }
+        finally { source.ReleaseFiles(batch.Files); }
     }
 
-    private async Task ImportExternalFilesAsync(IReadOnlyList<string> files)
+    private async Task ImportExternalFilesAsync(IReadOnlyList<Task<IOSImportBatch>> incoming)
     {
-        try { await ImportFileBatchAsync(files, fromExternalOpen: true, CancellationToken.None); }
-        catch (Exception exception) { _shell.ShowToast(UiText.Localize(exception.Message)); }
-        finally { IOSFileImportSource.DeleteFiles(files); }
-    }
-
-    private async Task ImportFileBatchAsync(IReadOnlyList<string> files, bool fromExternalOpen, CancellationToken token)
-    {
-        if (files.Count == 0) return;
-        await _importGate.WaitAsync(token);
-        try { await ImportFileBatchCoreAsync(files, fromExternalOpen, token); }
-        finally { _importGate.Release(); }
-    }
-
-    private async Task ImportFileBatchCoreAsync(IReadOnlyList<string> files, bool fromExternalOpen, CancellationToken token)
-    {
-        using var operation = BeginOperation();
-        if (fromExternalOpen && files.All(path => Path.GetExtension(path).Equals(".mdx", StringComparison.OrdinalIgnoreCase)))
+        var batch = new IOSImportBatch();
+        try
         {
-            await DictionaryGate.WaitAsync(token);
-            try
+            foreach (var task in incoming)
             {
-                var imported = await ImportDictionaryFilesAsync(_shell.Modules.Library.Dictionary, files, token);
-                if (imported.Count == 1) _shell.ShowToast(UiText.Get("已导入词典：{0}", imported[0]));
-                else if (imported.Count > 1) _shell.ShowToast(UiText.Get("已导入 {0} 本词典", imported.Count));
+                var item = await task;
+                batch.Files.AddRange(item.Files);
+                batch.Failures.AddRange(item.Failures);
             }
-            finally { DictionaryGate.Release(); }
-            return;
+            await ImportFileBatchAsync(batch, fromExternalOpen: true, CancellationToken.None);
         }
-        var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".epub", ".pdf", ".mobi", ".azw3", ".txt" };
-        if (files.Any(path => !supported.Contains(Path.GetExtension(path))))
-            throw new InvalidOperationException(UiText.Get("请选择 EPUB、PDF、MOBI、AZW3 或 TXT 文件。"));
-        var chosenFiles = files.ToList();
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _shell.ShowToast(UiText.Localize(exception.Message));
+        }
+        finally { IOSImportBatch.DeleteFiles(batch.Files); }
+    }
+
+    private async Task ImportFileBatchAsync(IOSImportBatch batch, bool fromExternalOpen, CancellationToken token)
+    {
+        await _importGate.WaitAsync(token);
+        try
+        {
+            var added = 0;
+            if (batch.Files.Count > 0)
+            {
+                using var operation = BeginOperation();
+                if (fromExternalOpen)
+                {
+                    foreach (var file in batch.Files.Where(IsDictionary))
+                    {
+                        await DictionaryGate.WaitAsync(token);
+                        try
+                        {
+                            var imported = await ImportDictionaryFilesAsync(_shell.Modules.Library.Dictionary, [file], token);
+                            if (imported.Count > 0) _shell.ShowToast(UiText.Get("已导入词典：{0}", imported[0]));
+                        }
+                        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+                        {
+                            batch.ImportFailed(file);
+                        }
+                        finally { DictionaryGate.Release(); }
+                    }
+                }
+                var books = batch.Files.Where(path => !IsDictionary(path)).ToList();
+                if (books.Count > 0) added = await ImportBooksCoreAsync(batch, books, fromExternalOpen, token);
+            }
+            if (batch.Failures.Count > 0)
+            {
+                // One queued native alert, not transient toasts that overwrite
+                // each other. A retry needs a fresh grant from the picker.
+                var ok = UiText.Get("好");
+                var title = UiText.Get("已导入 {0} 本，{1} 个文件失败", added, batch.Failures.Count);
+                var message = batch.FailureReport();
+                Publish(Data(("type", "confirm"), ("prompt", Data(("id", ++_promptId),
+                    ("title", title), ("message", message), ("confirm", ok),
+                    ("choices", new[] { Data(("id", "confirm"), ("title", ok), ("cancel", false)) })))));
+            }
+        }
+        finally { _importGate.Release(); }
+
+        static bool IsDictionary(string path) => Path.GetExtension(path).Equals(".mdx", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<int> ImportBooksCoreAsync(IOSImportBatch batch, List<string> chosenFiles, bool fromExternalOpen, CancellationToken token)
+    {
         var rules = new Dictionary<string, TxtImportRules>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in files.Where(path => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var path in chosenFiles.Where(path => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
         {
             var selected = _shell.Preferences.Current.PreviewTxtImport
                 ? await ChooseTxtRulesAsync(path, token) : TxtImportRules.Default;
             if (selected is null) chosenFiles.RemoveAll(file => string.Equals(file, path, StringComparison.OrdinalIgnoreCase));
             else rules[path] = selected;
         }
-        if (chosenFiles.Count == 0) { _shell.ShowToast(UiText.Get("已取消导入。")); return; }
+        if (chosenFiles.Count == 0) { _shell.ShowToast(UiText.Get("已取消导入。")); return 0; }
         await _shell.Modules.Library.Books.InitializeAsync(token);
         var result = await Task.Run(() => _shell.Modules.Library.Books.ImportAsync(chosenFiles,
             cancellationToken: token, txtImportRules: rules,
@@ -68,18 +107,17 @@ internal sealed partial class IOSNativeFrontend
         UpdateReaderCacheWarmupState();
         _readerCacheWarmup.Enqueue(result.Items.Where(item => item.Succeeded && item.BookId is not null)
             .Select(item => item.BookId!.Value));
-        _shell.ShowToast(result.FailureCount > 0
-            ? UiText.Get("已导入 {0} 本，{1} 个文件失败", result.AddedCount, result.FailureCount)
-            : result.AddedCount == 0 ? UiText.Get("所选书籍已在书库中") : UiText.Get("已导入 {0} 本", result.AddedCount));
-        if (fromExternalOpen)
+        batch.RecordFailures(result);
+        if (batch.Failures.Count == 0)
+            _shell.ShowToast(result.AddedCount == 0 ? UiText.Get("所选书籍已在书库中") : UiText.Get("已导入 {0} 本", result.AddedCount));
+        if (fromExternalOpen && !IOSNativeBookLibraryPolicy.ImportFailedCompletely(result))
         {
             Publish(Data(("type", "libraryChanged")));
-            if (result.Items.FirstOrDefault(item => item.Succeeded && item.BookId is not null)?.BookId is { } bookId && files.Count == 1)
+            if (batch.Files.Count == 1 && batch.Failures.Count == 0 &&
+                result.Items.FirstOrDefault(item => item.Succeeded && item.BookId is not null)?.BookId is { } bookId)
                 Publish(Data(("type", "openBook"), ("bookId", bookId.ToString())));
         }
-        if (IOSNativeBookLibraryPolicy.ImportFailedCompletely(result)
-            && result.Items.FirstOrDefault(item => !item.Succeeded) is { } failed)
-            throw new InvalidOperationException(failed.Message);
+        return result.AddedCount;
     }
 
     private async Task<TxtImportRules?> ChooseTxtRulesAsync(string path, CancellationToken token)

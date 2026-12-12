@@ -455,18 +455,28 @@ public partial class ReaderPage
     private void SetNavigationFragmentsFor(NativeReaderHost host, Uri target) =>
         host.SetNavigationFragments(NavigationFragmentsFor(target));
 
+    private Dictionary<string, string[]>? _navigationFragmentsByDocument;
+
     private string[] NavigationFragmentsFor(Uri target)
     {
-        var fragments = new List<string>(_tocEntries.Count);
-        foreach (var entry in _tocEntries)
+        // Current + previous + next used to reparse the entire TOC for each
+        // handoff. Index once per TOC, matching TargetsSameDocument exactly.
+        static string Key(Uri uri) => uri.GetComponents(
+            UriComponents.SchemeAndServer | UriComponents.Path | UriComponents.Query, UriFormat.SafeUnescaped);
+        if (_navigationFragmentsByDocument is null)
         {
-            if (string.IsNullOrWhiteSpace(entry.Target)) continue;
-            if (!Uri.TryCreate(entry.Target, UriKind.Absolute, out var uri)) continue;
-            if (!ReaderNavigationLocationPolicy.TargetsSameDocument(uri, target)) continue;
-            if (uri.Fragment.Length <= 1) continue;
-            fragments.Add(uri.Fragment);
+            var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _tocEntries)
+            {
+                if (!Uri.TryCreate(entry.Target, UriKind.Absolute, out var uri) || uri.Fragment.Length <= 1) continue;
+                var key = Key(uri);
+                if (!groups.TryGetValue(key, out var fragments)) groups[key] = fragments = [];
+                fragments.Add(uri.Fragment);
+            }
+            _navigationFragmentsByDocument = groups.ToDictionary(
+                group => group.Key, group => group.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
         }
-        return fragments.ToArray();
+        return _navigationFragmentsByDocument.GetValueOrDefault(Key(target)) ?? [];
     }
 
     private async Task ObserveEpubCompletionAsync(EpubProgressiveSession session)
@@ -494,13 +504,13 @@ public partial class ReaderPage
                 // The completed index knows which spine documents are note
                 // containers and may disagree with the opening estimate.
                 InvalidateBookPageCounts();
+                BuildEpubToc();
                 if (_readerHost is NativeReaderHost host)
                 {
                     SyncScrollNextChapterPath(host, _chapterIndex);
                     if (host.Source is { } source)
                         SetNavigationFragmentsFor(host, source);
                 }
-                BuildEpubToc();
                 UpdateEpubLabels();
                 NotifyNativeState();
             }, DispatcherPriority.Background);

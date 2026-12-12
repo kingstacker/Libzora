@@ -25,7 +25,7 @@ struct NativeBookShelf: View {
     @StateObject private var destinations: NativeShelfBookDestinations
     let books: [LibraryBook]
     let pageWidth: CGFloat
-    let tracksVisibleCovers: Bool
+    let ambientScroll: NativeLibraryScrollState?
     private let stackSeries: Bool
     private let selectionMode: Bool
     private let selectedBookIds: Set<String>
@@ -34,7 +34,7 @@ struct NativeBookShelf: View {
     private let expandSeries: (NativeBookSeries.ID, CGRect?) -> Void
     private let actions: (LibraryBook) -> [NativeBookMenuItem]
 
-    init(store: NativeStore, books: [LibraryBook], pageWidth: CGFloat, tracksVisibleCovers: Bool = false,
+    init(store: NativeStore, books: [LibraryBook], pageWidth: CGFloat, ambientScroll: NativeLibraryScrollState? = nil,
          stackSeries: Bool = false,
          selectionMode: Bool = false,
          selectedBookIds: Set<String> = [],
@@ -44,7 +44,7 @@ struct NativeBookShelf: View {
          destinations: NativeShelfBookDestinations? = nil,
          actions: @escaping (LibraryBook) -> [NativeBookMenuItem]) {
         self.store = store; self.books = books; self.pageWidth = pageWidth
-        self.tracksVisibleCovers = tracksVisibleCovers; self.stackSeries = stackSeries
+        self.ambientScroll = ambientScroll; self.stackSeries = stackSeries
         self.selectionMode = selectionMode; self.selectedBookIds = selectedBookIds
         self.onToggleSelect = onToggleSelect; self.onToggleSeriesSelect = onToggleSeriesSelect
         self.actions = actions
@@ -61,15 +61,18 @@ struct NativeBookShelf: View {
     private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
 
     var body: some View {
+        let list = store.preferences.listView
+        let entries = stackSeries && !list ? NativeBookSeries.entries(books) : nil
+        let spacing: CGFloat = list ? 0 : galleryMode ? 18 : 26
         Group {
-            if store.preferences.listView {
+            if list {
                 LazyVStack(spacing: 0) { ForEach(books) { book in bookLink(book) } }
             } else {
                 let column = GridItem(.fixed(coverWidth), spacing: Self.columnSpacing, alignment: .topLeading)
                 LazyVGrid(columns: Array(repeating: column, count: columns),
-                          alignment: .leading, spacing: galleryMode ? 18 : 26) {
-                    if stackSeries {
-                        ForEach(NativeBookSeries.entries(books)) { entry in
+                          alignment: .leading, spacing: spacing) {
+                    if let entries {
+                        ForEach(entries) { entry in
                             switch entry {
                             case .book(let book): bookLink(book)
                             case .series(let series): seriesLink(series)
@@ -82,6 +85,28 @@ struct NativeBookShelf: View {
             }
         }.accessibilityElement(children: .contain)
             .accessibilityIdentifier(store.preferences.listView ? "books.list" : "books.grid")
+            .background {
+                if let ambientScroll {
+                    // Reuse exactly the sorted / filtered entries displayed above.
+                    // Measure against the stationary content, not the scrolling window.
+                    let covers = entries?.map { entry -> NativeVisibleCover? in
+                        switch entry {
+                        case .book(let book): return NativeVisibleCover(book)
+                        case .series(let series): return store.frontBook(for: series).flatMap { NativeVisibleCover($0) }
+                        }
+                    } ?? books.map { NativeVisibleCover($0) }
+                    let count = list ? 1 : columns
+                    let rows = max(1, (covers.count + count - 1) / count)
+                    GeometryReader { geometry in
+                        let shelf = NativeAmbientShelf(covers: covers, columns: count,
+                            top: geometry.frame(in: .named(NativeLibraryScrollState.contentSpace)).minY,
+                            stride: (geometry.size.height + spacing) / CGFloat(rows))
+                        Color.clear
+                            .onAppear { ambientScroll.setAmbientShelf(shelf) }
+                            .onChange(of: shelf) { ambientScroll.setAmbientShelf($0) }
+                    }
+                }
+            }
             .background {
                 NavigationLink(isActive: $destinations.showingDetail) {
                     if let id = destinations.detailBookID { NativeBookDetailPage(store: store, bookId: id) }

@@ -17,5 +17,5 @@ struct NativeReaderPresentationPolicy {
     }
 
     static let loadingFeedbackDelay: UInt64 = 750_000_000
-    static let widgetTransitionDuration = 0.24
+    static let widgetTransitionDuration = 0.16
 }

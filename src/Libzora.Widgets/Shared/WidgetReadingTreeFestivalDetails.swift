@@ -10,6 +10,9 @@ extension KkReadingTreeCanvas {
             var layer = context
             layer.translateBy(x: rect.minX, y: rect.minY)
             layer.scaleBy(x: rect.width / 134, y: rect.height / 129)
+            if companion != .tree {
+                layer.concatenate(scene.petTransform)
+            }
             switch scene.motif {
             case .fireworks:
                 festivalFirework(in: &layer, center: CGPoint(x: 29, y: 15), radius: 10, palette: palette)

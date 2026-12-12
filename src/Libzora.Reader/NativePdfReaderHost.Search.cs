@@ -16,6 +16,7 @@ public sealed partial class NativePdfReaderHost
 {
     public void SelectRange(int start, int end)
     {
+        _touchPages = null;
         _selectionRanges = null;
         var text = PageContent?.Text ?? string.Empty;
         start = Math.Clamp(start, 0, text.Length);
@@ -89,6 +90,7 @@ public sealed partial class NativePdfReaderHost
 
         var (start, end) = ReaderWordSelection.GetRange(text, best.Offset);
         if (end <= start) return false;
+        _touchPages = null;
         _selectionRanges = null;
         start = Math.Clamp(start, 0, text.Length);
         end = Math.Clamp(end, start, text.Length);

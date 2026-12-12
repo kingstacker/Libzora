@@ -1,11 +1,30 @@
 import CoreGraphics
 
+struct NativeSelectionHandle: Decodable, Equatable {
+    let x, y, dx, dy: Double
+    var offscreen: Bool?
+}
+
 struct NativeSelectionBounds: Decodable, Equatable {
     let x: Double
     let y: Double
     let bottom: Double
     let viewportWidth: Double
     let viewportHeight: Double
+    var start: NativeSelectionHandle?
+    var end: NativeSelectionHandle?
+    var inkRGB: Int?
+    var blocksMarkup: Bool?
+
+    // The ink surface can extend above the content safe area. Convert the
+    // toolbar anchor into content coordinates without stretching its Y axis.
+    func inContent(topOffset: CGFloat, height: CGFloat) -> Self {
+        guard let start, let end else { return self }
+        return Self(x: x, y: min(y, start.y + start.dy, end.y + end.dy) + topOffset - 16,
+                    bottom: max(bottom, start.y + start.dy, end.y + end.dy) + topOffset + 16,
+                    viewportWidth: viewportWidth, viewportHeight: height, start: start, end: end,
+                    inkRGB: inkRGB, blocksMarkup: blocksMarkup)
+    }
 }
 
 enum NativeSelectionToolbarLayout {
@@ -74,7 +93,12 @@ enum NativeSelectionToolbarLayout {
             top = CGFloat(bounds.y) * scaleY - height - 10
             if top < minTop {
                 let below = CGFloat(bounds.bottom) * scaleY + 10
-                top = below <= maxTop ? below : minTop
+                if below <= maxTop { top = below }
+                else if bounds.start != nil {
+                    // A full-screen selection leaves no outside room. Keep
+                    // the toolbar away from both grips rather than covering one.
+                    top = (minTop + maxTop) / 2
+                } else { top = minTop }
             }
         }
         left = min(max(8, left), max(8, size.width - width - 8))

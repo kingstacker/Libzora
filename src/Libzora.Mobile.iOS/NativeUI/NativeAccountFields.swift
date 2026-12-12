@@ -87,7 +87,9 @@ struct NativeAccountPasswordField: View {
             }
             .font(NativeTheme.font(15))
             .foregroundStyle(NativeTheme.ink)
-            .textContentType(contentType)
+            // Only the first field creates a password. Asking iOS to generate a
+            // second one can expose typed confirmation text on refocus.
+            .textContentType(confirmation ? nil : contentType)
             .focused(focus, equals: input)
             .submitLabel(next == nil ? .done : .next)
             .onSubmit { focus.wrappedValue = next }

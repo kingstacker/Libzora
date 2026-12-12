@@ -83,7 +83,7 @@ final class NativeRegistrationTests: XCTestCase {
         assertDefaultKeyboard()
         email.typeText("x@example.invalid\n")
         typeNewPassword("a\n", into: password)
-        confirmation.typeText("b\n")
+        typeNewPassword("b\n", into: confirmation)
         XCTAssertTrue(wait { !keyboard.exists })
         XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
         XCTAssertFalse(app.staticTexts["account.status"].exists)
@@ -132,8 +132,20 @@ final class NativeRegistrationTests: XCTestCase {
         code.typeText("37\n")
         XCTAssertEqual(code.value as? String, "37")
         typeNewPassword("a\n", into: app.secureTextFields["account.reset.password"])
-        app.secureTextFields["account.reset.confirmation"].typeText("a\n")
+        let confirmation = app.secureTextFields["account.reset.confirmation"]
+        typeNewPassword("a\n", into: confirmation)
         XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
+        confirmation.tap()
+        // Refocusing alone must not expose or replace the confirmation.
+        typeNewPassword("\n", into: confirmation)
+        XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
+        let eye = app.buttons.matching(NSPredicate(format: "label == %@", "显示密码")).element(boundBy: 1)
+        eye.tap()
+        let visible = app.textFields["account.reset.confirmation"]
+        XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        XCTAssertEqual(visible.value as? String, "a")
+        app.buttons["隐藏密码"].tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["account.reset.submit"].exists)
     }
 
@@ -250,7 +262,7 @@ final class NativeRegistrationTests: XCTestCase {
         fill("reader@example.invalid")
         let confirmation = app.secureTextFields["account.confirmation"]
         XCTAssertEqual(confirmation.label, "再次确认密码")
-        confirmation.tap(); confirmation.typeText("-different"); dismissKeyboard()
+        confirmation.tap(); typeNewPassword("-different", into: confirmation); dismissKeyboard()
         reveal(app.buttons["account.submit"]); app.buttons["account.submit"].tap()
         let status = app.staticTexts["account.status"]
         XCTAssertTrue(wait { status.exists && status.label.contains("两次输入的密码不一致") })
@@ -382,28 +394,23 @@ final class NativeRegistrationTests: XCTestCase {
         fillPasswords()
     }
     private func typeNewPassword(_ value: String, into field: XCUIElement) {
-        // iOS can offer a generated password on focus or the first character.
-        // Decline the system sheet before continuing with the test input.
+        // Do not inject input through an iOS password suggestion. Decline
+        // the sheet and verify the field remains secure before typing.
         let suggestion = app.staticTexts["使用强密码？"]
-        let first = String(value.prefix(1))
-        field.typeText(first)
-        if suggestion.waitForExistence(timeout: 2) {
+        if suggestion.waitForExistence(timeout: 3) {
             let close = app.buttons.matching(NSPredicate(format: "label IN {'关闭', 'Close', '取消', 'Cancel'}")).firstMatch
             XCTAssertTrue(close.exists)
             close.tap()
             XCTAssertTrue(wait { !suggestion.exists })
-            // iOS may have discarded the initial character on dismissal.
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
-            field.typeText(value)
-        } else {
-            field.typeText(String(value.dropFirst()))
         }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists)
+        field.typeText(value)
     }
     private func fillPasswords() {
         for id in ["account.password", "account.confirmation"] {
             let field = app.secureTextFields[id]; reveal(field); field.tap()
-            if id == "account.password" { typeNewPassword("fictional-ui-password", into: field) }
-            else { field.typeText("fictional-ui-password") }
+            typeNewPassword("fictional-ui-password", into: field)
             dismissKeyboard()
         }
     }

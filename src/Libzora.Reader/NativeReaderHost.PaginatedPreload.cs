@@ -135,6 +135,7 @@ public sealed partial class NativeReaderHost
 
     private void InvalidatePaginatedPreload()
     {
+        EndChapterDragPreview();
         ++_paginatedPreloadGeneration;
         foreach (var worker in _paginatedWorkers.ToArray()) worker.Cancellation.Cancel();
         _paginatedWork = null;

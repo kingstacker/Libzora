@@ -6,6 +6,7 @@ import WidgetKit
 /// vitality accents are all driven deterministically by `KkReadingTreeProfile`.
 struct KkReadingTreeCanvas: View {
     let profile: KkReadingTreeProfile
+    var companion: ReadingCompanion = .tree
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetRenderingMode) private var renderingMode
 
@@ -23,20 +24,27 @@ struct KkReadingTreeCanvas: View {
             let centerX = rect.midX - rect.width * 0.018
             let sun = KkTreeSkeleton.sunPlacement(in: size)
 
-            drawGround(in: &context, rect: rect, groundY: groundY, palette: palette)
+            if companion != .tree {
+                let festive = profile.atmosphere.enabled && !profile.atmosphere.festivals.isEmpty
+                CompanionPortrait(character: companion, reading: profile.hasReadToday, fullColor: isFullColor,
+                                  milestone: profile.stage.petMilestone, festive: festive)
+                    .draw(in: context, frame: rect)
+            } else {
+                drawGround(in: &context, rect: rect, groundY: groundY, palette: palette)
 
-            switch profile.stage {
-            case .seed:
-                drawSeed(in: &context, centerX: centerX, groundY: groundY, unit: treeUnit, palette: palette)
-            case .sprout:
-                drawSprout(in: &context, centerX: centerX, groundY: groundY, unit: treeUnit, palette: palette)
-            case .seedling, .sapling, .leafy, .lush, .ancient:
-                drawTree(in: &context, size: size, unit: treeUnit, sun: sun, palette: palette)
-            }
+                switch profile.stage {
+                case .seed:
+                    drawSeed(in: &context, centerX: centerX, groundY: groundY, unit: treeUnit, palette: palette)
+                case .sprout:
+                    drawSprout(in: &context, centerX: centerX, groundY: groundY, unit: treeUnit, palette: palette)
+                case .seedling, .sapling, .leafy, .lush, .ancient:
+                    drawTree(in: &context, size: size, unit: treeUnit, sun: sun, palette: palette)
+                }
 
-            if profile.isThriving && profile.stage.rawValue >= KkTreeStage.seedling.rawValue
-                && profile.atmosphere.phenology.foliageRetention >= 0.4 {
-                drawFloatingMotes(in: &context, rect: rect, groundY: groundY, unit: unit, sun: sun, palette: palette)
+                if profile.isThriving && profile.stage.rawValue >= KkTreeStage.seedling.rawValue
+                    && profile.atmosphere.phenology.foliageRetention >= 0.4 {
+                    drawFloatingMotes(in: &context, rect: rect, groundY: groundY, unit: unit, sun: sun, palette: palette)
+                }
             }
 
             if profile.atmosphere.enabled {

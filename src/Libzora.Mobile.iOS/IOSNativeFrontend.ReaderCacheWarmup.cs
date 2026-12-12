@@ -16,6 +16,7 @@ internal sealed partial class IOSNativeFrontend
     private bool _readerCacheForeground;
     private int _readerCacheMaintenance;
     private bool _readerFontCatalogWarmed;
+    private CancellationTokenSource? _readerWarmupPlan;
 
     private void InitializeReaderCacheWarmup()
     {
@@ -39,18 +40,53 @@ internal sealed partial class IOSNativeFrontend
 
     private void PlanLibraryReaderWarmup(IReadOnlyList<Book> books, IReadOnlyList<ReadingDashboardBook> reading)
     {
-        var recent = reading.GroupBy(book => book.BookId)
-            .ToDictionary(group => group.Key, group => group.Max(book => book.UpdatedAt));
-        var indent = _shell.Preferences.Current.ReaderParagraphIndent;
-        _readerCacheCatalog.Update(books
-            .Where(book => book.Files.Any(file => file.Format.Trim().TrimStart('.').ToLowerInvariant() is "epub" or "azw3" or "mobi" or "txt"))
-            .OrderByDescending(book => recent.GetValueOrDefault(book.Id))
-            .ThenByDescending(book => book.UpdatedAt)
-            .Select(book => (book.Id, $"{indent}:{recent.GetValueOrDefault(book.Id):O}:"
-                + string.Join(';', book.Files.Select(file => $"{file.Id}:{file.Sha256}:{file.RelativePath}:{file.Size}:"
-                    + IsReaderCacheFilePresent(file))))));
+        // Resolving paths and probing every file must not block library.get or a
+        // widget's first page. Only the latest shelf snapshot may replace the plan.
+        _readerWarmupPlan?.Cancel();
+        var plan = new CancellationTokenSource();
+        _readerWarmupPlan = plan;
+        _ = PrepareReaderWarmupPlanAsync(books, reading, plan);
+    }
 
-        UpdateReaderCacheWarmupState();
+    private async Task PrepareReaderWarmupPlanAsync(IReadOnlyList<Book> books,
+        IReadOnlyList<ReadingDashboardBook> reading, CancellationTokenSource plan)
+    {
+        var token = plan.Token;
+        var indent = _shell.Preferences.Current.ReaderParagraphIndent;
+        try
+        {
+            using var operation = MobileDataCoordinator.TryBeginOperation();
+            if (operation is null) return;
+            var candidates = await Task.Run(() =>
+            {
+                var recent = reading.GroupBy(book => book.BookId)
+                    .ToDictionary(group => group.Key, group => group.Max(book => book.UpdatedAt));
+                return books.Where(book => book.Files.Any(file =>
+                        file.Format.Trim().TrimStart('.').ToLowerInvariant() is "epub" or "azw3" or "mobi" or "txt"))
+                    .OrderByDescending(book => recent.GetValueOrDefault(book.Id))
+                    .ThenByDescending(book => book.UpdatedAt)
+                    .Select(book =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        return (book.Id, $"{indent}:{recent.GetValueOrDefault(book.Id):O}:"
+                            + string.Join(';', book.Files.Select(file => $"{file.Id}:{file.Sha256}:{file.RelativePath}:{file.Size}:"
+                                + IsReaderCacheFilePresent(file))));
+                    }).ToArray();
+            }, token);
+            if (token.IsCancellationRequested || _readerWarmupPlan != plan) return;
+            _readerCacheCatalog.Update(candidates);
+            UpdateReaderCacheWarmupState();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Prewarming is optional. A foreground open still validates the file.
+        }
+        finally
+        {
+            if (_readerWarmupPlan == plan) _readerWarmupPlan = null;
+            plan.Dispose();
+        }
     }
 
     private bool IsReaderCacheFilePresent(BookFile file)

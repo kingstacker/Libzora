@@ -99,7 +99,7 @@ struct ReaderFontOption: Decodable, Identifiable, Equatable {
 struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption] }
 struct ReaderFontInstall: Decodable { let key: String; let path: String; let previewName: String }
 struct ProfileSummary: Decodable { let version: String; let sync: String; let ai: String; let kindle: String; let storage: String; let account: AccountStatus }
-struct AccountUser: Decodable {
+struct AccountUser: Decodable, Equatable {
     let id: String
     let username: String
     let email: String?
@@ -108,7 +108,7 @@ struct AccountUser: Decodable {
     let hasPassword: Bool?
     var passwordConfigured: Bool { hasPassword ?? true }
 }
-struct AccountStatus: Decodable {
+struct AccountStatus: Decodable, Equatable {
     let serverUrl: String; let user: AccountUser?; let expiresAt: String?; let isLoggedIn: Bool
     let region: Int; let requiresDataRestart: Bool
     var sessionGeneration: Int64? = nil

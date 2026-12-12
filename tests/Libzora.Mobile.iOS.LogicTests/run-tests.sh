@@ -85,3 +85,10 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeAccountSecurityLogicTests.swift" \
   -o "$output/native-account-security-tests"
 "$output/native-account-security-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAccountSecurityPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeStoreKitPolicy.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeStoreKitLogicTests.swift" \
+  -o "$output/native-storekit-tests"
+"$output/native-storekit-tests"

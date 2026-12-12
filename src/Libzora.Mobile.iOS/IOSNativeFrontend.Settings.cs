@@ -247,9 +247,17 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token, ExpectedAccountScope(args));
             case "settings.membership.get": return await modules.Accounts.Membership.RefreshAsync(token);
+#if LIBZORA_IOS_SYNC_BUYOUT
+            case "settings.membership.storekit.configuration":
+                return await modules.Accounts.Service.GetStoreKitConfigurationAsync(ExpectedAccountScope(args), token);
+            case "settings.membership.storekit.verify":
+                return await modules.Accounts.Service.VerifyStoreKitTransactionAsync(ExpectedAccountScope(args),
+                    Text(args, "productId"), Text(args, "transactionId"), token);
+#elif DEBUG
             case "settings.membership.trialClaim":
                 await modules.Accounts.Membership.ClaimTrialAsync(token);
                 return await modules.Accounts.Membership.RefreshAsync(token);
+#endif
             case "settings.membership.kick":
                 await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);
                 return Data(("message", UiText.Get("设备已退出登录。")));

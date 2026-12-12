@@ -132,6 +132,8 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(AccountRemovalText))]
 [JsonSerializable(typeof(AccountCaptchaRequest))]
 [JsonSerializable(typeof(DeviceFeatureStatus))]
+[JsonSerializable(typeof(StoreKitConfiguration))]
+[JsonSerializable(typeof(AccountMembership))]
 [JsonSerializable(typeof(S3SyncSettings))]
 [JsonSerializable(typeof(SyncProviderReadiness))]
 [JsonSerializable(typeof(AiConnectionSettings))]

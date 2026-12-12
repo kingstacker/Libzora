@@ -18,6 +18,13 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
 "$output/native-library-tests"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeLibraryModels.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAmbientSampling.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeAmbientLogicTests.swift" \
+  -o "$output/native-ambient-tests"
+"$output/native-ambient-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativePreferenceEdits.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReaderSearchCursor.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeBookOpenTransitionPolicy.swift" \

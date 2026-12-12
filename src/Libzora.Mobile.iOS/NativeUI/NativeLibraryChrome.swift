@@ -1,16 +1,47 @@
 import SwiftUI
 import UIKit
 
-struct NativeVisibleCover: Hashable {
-    let path: String
-    let version: String
-}
+/// Cached layout is independent of SwiftUI's view invalidation. A scroll tick
+/// neither sorts the library nor publishes changes to the shelf or its cells.
+@MainActor
+final class NativeAmbientTracker {
+    private var shelf: NativeAmbientShelf?
+    private var fields: [NativeVisibleCover] = []
+    private var task: Task<Void, Never>?
+    private weak var ambient: NativeAmbientState?
+    private var active = false
 
-struct NativeAmbientCoverRegion: Equatable {
-    let cover: NativeVisibleCover
-    let column: Int
-    let row: Int
-    let visibility: Double
+    func setActive(_ value: Bool, ambient: NativeAmbientState) {
+        self.ambient = ambient
+        active = value
+        if !active {
+            task?.cancel()
+            fields = []
+            shelf = nil
+        }
+    }
+
+    func setShelf(_ layout: NativeAmbientShelf) {
+        shelf = layout
+    }
+
+    func update(offset: CGFloat, height: CGFloat) {
+        guard active, let shelf, let ambient else { return }
+        let next = shelf.fields(offset: offset, height: height)
+        guard next != fields else { return }
+        fields = next
+        task?.cancel()
+        let sampler = ambient.sampler
+        task = Task(priority: .utility) { [weak ambient] in
+            // Ignore short-lived rows in a fling. Cancellation propagates
+            // through the actor call and is checked between thumbnail decodes.
+            do { try await Task.sleep(nanoseconds: 85_000_000) } catch { return }
+            let colors = await sampler.regional(next)
+            guard !Task.isCancelled, let ambient, ambient.sampler === sampler,
+                  ambient.visibleColors != colors else { return }
+            ambient.visibleColors = colors
+        }
+    }
 }
 
 /// Narrow observable state observed only by the lightweight header/glass overlays
@@ -22,11 +53,24 @@ final class NativeLibraryChromeState: ObservableObject {
 
 /// Tracks scroll offset so the floating masthead and its fade mask follow
 /// finger movement 1:1 when appearing and hiding.
+@MainActor
 final class NativeLibraryScrollState: ObservableObject {
     static let space = "library.scroll"
     let chrome = NativeLibraryChromeState()
     var offset: CGFloat { policy.offset }
-    var onScrollBucketChanged: ((CGFloat) -> Void)?
+    static let contentSpace = "library.content"
+    private let tracker = NativeAmbientTracker()
+    private var height: CGFloat = 0
+
+    func setAmbientShelf(_ shelf: NativeAmbientShelf) {
+        tracker.setShelf(shelf)
+        tracker.update(offset: offset, height: height)
+    }
+
+    func setAmbientActive(_ active: Bool, ambient: NativeAmbientState) {
+        tracker.setActive(active, ambient: ambient)
+        tracker.update(offset: offset, height: height)
+    }
     private var policy = NativeLibraryScrollChromePolicy()
     private var anchor: CGFloat?
     private var lastAmbientBucket = -1
@@ -37,7 +81,9 @@ final class NativeLibraryScrollState: ObservableObject {
     }
 
     func updateBounds(contentHeight: CGFloat, viewportHeight: CGFloat) {
+        height = viewportHeight
         policy.updateBounds(contentHeight: contentHeight, viewportHeight: viewportHeight)
+        tracker.update(offset: offset, height: height)
         publishChrome(animated: false)
     }
 
@@ -56,13 +102,14 @@ final class NativeLibraryScrollState: ObservableObject {
             let bucket = Int(max(0, policy.offset) / 64)
             if bucket != lastAmbientBucket {
                 lastAmbientBucket = bucket
-                onScrollBucketChanged?(policy.offset)
+                tracker.update(offset: offset, height: height)
             }
         }
     }
 
     /// Gently settles a partially revealed header once scrolling comes to a complete stop.
     func settleIfIdle() {
+        tracker.update(offset: offset, height: height)
         guard policy.settleTarget() != nil else { return }
         publishChrome(animated: true)
     }

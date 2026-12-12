@@ -106,6 +106,7 @@ final class NativeReviewRegressionTests: XCTestCase {
         let ai = app.buttons["profile.ai"]
         reveal(ai)
         ai.tap()
+        if app.alerts["AI 助手隐私授权"].waitForExistence(timeout: 1) { app.alerts["AI 助手隐私授权"].buttons["同意并继续"].tap() }
         XCTAssertTrue(app.textFields["ai.baseUrl"].waitForExistence(timeout: 10))
     }
 

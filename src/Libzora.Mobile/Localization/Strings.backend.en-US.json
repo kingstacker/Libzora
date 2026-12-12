@@ -1,4 +1,11 @@
 {
+  "AI 助手隐私授权": "AI Assistant Privacy",
+  "打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段可能会发给所配置的 AI 服务（{0}）生成回答。首次发送前还会单独确认。可在“我的 → AI 助手”撤销。": "Opening the assistant does not send book text. To answer questions, your configured AI service ({0}) may receive your question, conversation context and selected or relevant excerpts. Sending requires separate confirmation. Revoke in Profile → AI Assistant.",
+  "听书隐私授权": "Read Aloud Privacy",
+  "在线听书会使用你的 API Key，将所选文字或连续朗读的正文片段（含预读）和语音设置发给 Fish Audio（api.fish.audio）合成语音，可能产生费用。可在“我的 → 朗读设置”撤销或改用系统语音。": "Online reading uses your API key to send selected text or consecutive passages (including prefetch) and voice settings to Fish Audio (api.fish.audio) for speech synthesis. Charges may apply. Revoke or switch to system voices in Profile → Read Aloud Settings.",
+  "系统语音会在本机处理所选文字或连续朗读的正文，用于合成及缓存语音。Libzora 不会将正文发送给在线语音服务。切换到 Fish Audio 后会另行确认。可在“我的 → 朗读设置”撤销。": "System voices process selected text or consecutive passages on this device to generate and cache speech. Libzora does not send book text to online speech services. Switching to Fish Audio requires separate consent. Revoke in Profile → Read Aloud Settings.",
+  "在线试听隐私授权": "Online Voice Preview Privacy",
+  "试听会使用你的 API Key 将示例文本和语音设置发送至 Fish Audio（api.fish.audio）生成语音，可能产生费用。不会发送书籍正文，也不会授权听书。": "Preview uses your API key to send sample text and voice settings to Fish Audio (api.fish.audio) for speech synthesis. Charges may apply. No book text is sent. This does not authorize reading aloud.",
   "当前为离线模式。请在“我的”中开启“允许联网”后重试。": "You’re offline. Turn on Allow Network Access in Profile, then try again.",
   "无法连接服务，请检查网络连接和本应用的联网权限后重试。": "Cannot connect to the service. Check your connection and this app’s network access, then try again.",
   "请先阅读并同意用户协议与隐私政策。": "Please read and agree to the User Agreement and Privacy Policy first.",

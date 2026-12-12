@@ -380,6 +380,8 @@ internal sealed partial class IOSNativeFrontend
                     ?? throw new InvalidDataException(UiText.Get("无效的 AI 设置。"));
                 if (!Uri.TryCreate(ai.BaseUrl, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https"))
                     throw new InvalidOperationException(UiText.Get("请输入有效的接口地址。"));
+                if (command != "settings.ai.save" && !await AuthorizeAssistantAsync(ai, token))
+                    throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
                 if (command == "settings.ai.models")
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);

@@ -15,6 +15,8 @@ struct NativeSpeechSettingsPage: View {
 struct NativeSpeechSettings: View {
     @ObservedObject var store: NativeStore
     let close: () -> Void
+    @AppStorage("libzora.privacy.speech.v1") private var speechConsent = ""
+    @AppStorage("libzora.privacy.fishPreview.v1") private var previewConsent = ""
     @State private var voices: [SpeechVoice] = []
     @State private var fishVoices: [SpeechVoice] = []
     @State private var customVoices: [SpeechVoice] = []
@@ -149,6 +151,16 @@ struct NativeSpeechSettings: View {
             } footer: {
                 Text(L("切换引擎后请重新开始朗读；语音和语速修改立即生效，支持锁屏和后台听书。"))
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+            }
+            if !speechConsent.isEmpty || !previewConsent.isEmpty {
+                Section {
+                    Button(L("撤销听书和试听授权"), role: .destructive) {
+                        store.perform {
+                            try await store.command("settings.speech.revoke")
+                            store.showToast(L("下次听书或在线试听时会重新确认。"))
+                        }
+                    }.accessibilityIdentifier("speech.revokeConsent")
+                }
             }
         }
         .modifier(NativeKeyboardDone())

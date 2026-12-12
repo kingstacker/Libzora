@@ -17,6 +17,7 @@ struct NativeProfilePage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var summary: ProfileSummary?
+    @State private var showingAiSettings = false
     @State private var membership: AccountMembership?
 
     private var account: AccountStatus? { store.account }
@@ -96,9 +97,21 @@ struct NativeProfilePage: View {
 
             groupLabel(L("服务与扩展"))
             profileCard {
-                NavigationLink { NativeAiSettings(store: store) } label: {
+                Button {
+                    store.perform {
+                        let allowed: Bool = try await store.request("settings.ai.enter")
+                        if allowed && !Task.isCancelled { showingAiSettings = true }
+                    }
+                } label: {
                     profileRow(title: L("AI 助手"), value: summary?.ai ?? "")
-                }.accessibilityIdentifier("profile.ai")
+                }
+                .buttonStyle(NativeProfileCardRowButtonStyle())
+                .accessibilityIdentifier("profile.ai")
+                .background {
+                    NavigationLink(isActive: $showingAiSettings) {
+                        NativeAiSettings(store: store)
+                    } label: { EmptyView() }.hidden()
+                }
                 cardDivider()
                 NavigationLink { NativeEmailSettings(store: store) } label: {
                     profileRow(title: L("发送到 Kindle"), value: summary?.kindle ?? "")
@@ -575,6 +588,7 @@ struct NativeAiSettings: View {
     @State private var loading = true
     @State private var status = ""
     @State private var authorizedDestination = ""
+    @AppStorage("libzora.privacy.assistant.v1") private var entryScope = ""
     @State private var fetchedModels: [String] = []
     @State private var showModelPicker = false
     @State private var providerTask: Task<Void, Never>?
@@ -629,12 +643,14 @@ struct NativeAiSettings: View {
                     }
                 }
             }
-            if !authorizedDestination.isEmpty {
+            if !authorizedDestination.isEmpty || !entryScope.isEmpty {
                 Section {
                     Button(role: .destructive) {
-                        UserDefaults.standard.removeObject(forKey: Self.aiConsentKey)
-                        authorizedDestination = ""
-                        status = L("已撤销 AI 授权，下次使用 AI 功能时会重新确认。")
+                        store.perform {
+                            try await store.command("settings.ai.revoke")
+                            authorizedDestination = ""
+                            status = L("已撤销 AI 授权，下次使用 AI 功能时会重新确认。")
+                        }
                     } label: {
                         HStack {
                             Spacer()
@@ -643,7 +659,7 @@ struct NativeAiSettings: View {
                         }.frame(minHeight: 26).contentShape(Rectangle())
                     }.accessibilityIdentifier("ai.revokeConsent")
                 } footer: {
-                    Text(L("已授权向 {0} 发送阅读问题与相关片段。", authorizedDestination))
+                    Text(authorizedDestination.isEmpty ? L("尚未授权发送阅读内容。") : L("已授权向 {0} 发送阅读问题与相关片段。", authorizedDestination))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }

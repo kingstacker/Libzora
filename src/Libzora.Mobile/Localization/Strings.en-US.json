@@ -1,4 +1,7 @@
 {
+  "尚未授权发送阅读内容。": "Sharing book text has not been authorized.",
+  "撤销听书和试听授权": "Revoke Read Aloud and Preview Consent",
+  "下次听书或在线试听时会重新确认。": "You’ll be asked again next time you read aloud or preview online.",
   "允许 Libzora 联网吗？": "Allow Libzora to go online?",
   "联网后可使用账号、云同步和在线服务。已开启的自动同步会按设置运行。": "Going online enables account features, cloud sync and online services. Automatic sync will run if you’ve enabled it.",
   "不联网也能导入和阅读本地书籍。稍后可在“我的”中更改。": "You can import and read local books offline. Change this later in Profile.",

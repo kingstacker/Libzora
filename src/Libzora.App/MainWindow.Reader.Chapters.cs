@@ -113,7 +113,12 @@ public partial class MainWindow
                     return true;
                 },
                 token,
-                holdOutgoingPage: true);
+                // Two native prose hosts swap only after the hidden page is
+                // positioned. With animation off, the visible host itself holds
+                // the old page. Animated turns still take the normal snapshot.
+                holdOutgoingPage: ReferenceEquals(host, outgoingHost) || host is not NativeReaderHost
+                    || outgoingHost is not NativeReaderHost { IsPaginated: true }
+                    || IsReaderMangaMode || IsLinuxReaderTextFallbackActive());
             LogReaderChapterTiming("move.transition", chapterTiming);
             FocusCurrentReaderHost();
             PrimeReaderContinuousEdgeTracking();

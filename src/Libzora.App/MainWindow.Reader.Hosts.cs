@@ -193,7 +193,27 @@ public partial class MainWindow
             // is not guaranteed to raise NavigationCompleted, so reuse the
             // loaded document and let ApplyReaderLocationAsync perform the
             // exact anchor/offset jump after the host swap.
-            if (ReaderHostHasLoadedDocument(host, target))
+            var reuse = ReaderHostHasLoadedDocument(host, target);
+            if (host is NativeReaderHost { PaginatedChapterPreloadEnabled: true } paged && target.IsFile)
+            {
+                // Move the pending window before navigation. A matching in-flight
+                // layout stays adoptable until the destination is actually installed.
+                paged.SetPaginatedChapterNeighbors(target.LocalPath, null, null, null, null);
+                if (reuse && !ReferenceEquals(host, CurrentReaderHost) && IsNativeReaderPaginated && !IsReaderMangaMode)
+                {
+                    reuse = paged.CanReusePaginatedChapter(target.LocalPath, _readerLayout,
+                        ShouldShowReaderVerticalDebugBoxes(), ReaderChapterFragments(target));
+                    if (reuse && !isPreload && string.IsNullOrEmpty(target.Fragment))
+                    {
+                        // No settings or restore work on the hidden peer. Refresh
+                        // annotations, but keep its already-rendered boundary page.
+                        await ApplySavedAnnotationsAsync(host, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return true;
+                    }
+                }
+            }
+            if (reuse)
             {
                 await ConfigureReaderHostAsync(host, cancellationToken);
                 return true;
@@ -268,10 +288,7 @@ public partial class MainWindow
         {
             // Each host can hold a different spine document. Only its own
             // TOC anchors participate in reading-position tracking.
-            nativeReader.SetNavigationFragments(_readerTocItems
-                .Select(item => Uri.TryCreate(item.Target, UriKind.Absolute, out var uri) ? uri : null)
-                .Where(uri => uri is not null && ReaderNavigationLocationPolicy.TargetsSameDocument(uri, target))
-                .Select(uri => uri!.Fragment));
+            nativeReader.SetNavigationFragments(ReaderChapterFragments(target));
             if (host is NativeReaderHost nativeHost)
                 nativeHost.SetSpreadCompanionChapterPath(ResolveSpreadCompanionChapterPath(target));
             nativeReader.Navigate(target, _readerLayout, ShouldShowReaderVerticalDebugBoxes());
@@ -299,6 +316,11 @@ public partial class MainWindow
         return true;
     }
 
+    private IEnumerable<string> ReaderChapterFragments(Uri target) => _readerTocItems
+        .Select(item => Uri.TryCreate(item.Target, UriKind.Absolute, out var uri) ? uri : null)
+        .Where(uri => uri is not null && ReaderNavigationLocationPolicy.TargetsSameDocument(uri, target))
+        .Select(uri => uri!.Fragment);
+
     private string? ResolveSpreadCompanionChapterPath(Uri target)
     {
         if (_readerDocument is null || !target.IsFile) return null;
@@ -317,12 +339,28 @@ public partial class MainWindow
         var document = _readerDocument;
         var sourceChapterIndex = _readerChapterIndex;
         var step = CurrentReaderHost is NativeReaderHost { IsShowingCompanionSpread: true } ? 2 : 1;
-        if (document is null
-            || HiddenReaderHost is not { } host
-            || !IsReaderHostReady(host)
-            || sourceChapterIndex + step >= document.Chapters.Count) return;
+        if (document is null || HiddenReaderHost is not { } host || !IsReaderHostReady(host)
+            || cancellationToken.IsCancellationRequested) return;
 
         var targetChapterIndex = sourceChapterIndex + step;
+        Uri? alternate = null;
+        var paged = host as NativeReaderHost;
+        var bidirectional = IsNativeReaderPaginated && !IsReaderMangaMode
+            && paged is { PaginatedChapterPreloadEnabled: true, PowerSavingMode: false };
+        if (bidirectional)
+        {
+            // Keep the just-read neighbour installed for an immediate reversal.
+            // Warm the other side on the same hidden host, not a third surface.
+            var previous = ResolveReadingReaderChapter(sourceChapterIndex - 1, -1);
+            var next = ResolveReadingReaderChapter(sourceChapterIndex + 1, 1);
+            if (previous >= 0 && (next >= document.Chapters.Count
+                || ReaderHostHasLoadedDocument(host, new Uri(document.Chapters[previous]))))
+                (next, previous) = (previous, next);
+            targetChapterIndex = next;
+            if (previous >= 0 && previous < document.Chapters.Count)
+                alternate = new Uri(document.Chapters[previous]);
+        }
+        if (targetChapterIndex >= document.Chapters.Count) return;
         var target = new Uri(document.Chapters[targetChapterIndex]);
         CancelReaderChapterPreload();
         using var preloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -330,11 +368,11 @@ public partial class MainWindow
         _readerChapterPreloadTarget = target;
         try
         {
-            var loaded = await NavigateReaderHostAndWaitAsync(
-                host,
-                target,
-                preloadCancellation.Token,
-                isPreload: true);
+            // Don't reconfigure a just-hidden neighbour (or clear its raster)
+            // until the user actually returns; the foreground path revalidates it.
+            var retained = bidirectional && ReaderHostHasLoadedDocument(host, target);
+            var loaded = retained || await NavigateReaderHostAndWaitAsync(
+                host, target, preloadCancellation.Token, isPreload: true);
             if (loaded
                 && (!ReferenceEquals(document, _readerDocument)
                     || (_readerChapterIndex != sourceChapterIndex
@@ -348,6 +386,14 @@ public partial class MainWindow
                     _readerLoadedHostSources.Remove(host);
                     host.Stop();
                 }
+            }
+            else if (loaded && bidirectional && !preloadCancellation.IsCancellationRequested
+                && ReferenceEquals(host, HiddenReaderHost) && paged is not null)
+            {
+                // Both first and last pages are legal destinations. Use the
+                // complete-layout slot rather than a next-chapter prefix.
+                paged.SetPaginatedChapterNeighbors(target.LocalPath, alternate?.LocalPath,
+                    alternate is null ? null : ReaderChapterFragments(alternate), null, null);
             }
         }
         catch (OperationCanceledException) when (preloadCancellation.IsCancellationRequested)

@@ -76,8 +76,11 @@ public sealed partial class NativeReaderHost
             // A warm turn copies pixels, but does not paint text or borrow fonts.
             using var frame = _bitmap.Lock();
             var rowBytes = pixelWidth * 4;
-            for (var row = 0; row < pixelHeight; ++row)
-                Marshal.Copy(pixels, row * rowBytes, IntPtr.Add(frame.Address, row * frame.RowBytes), rowBytes);
+            if (frame.RowBytes == rowBytes)
+                Marshal.Copy(pixels, 0, frame.Address, pixels.Length);
+            else
+                for (var row = 0; row < pixelHeight; ++row)
+                    Marshal.Copy(pixels, row * rowBytes, IntPtr.Add(frame.Address, row * frame.RowBytes), rowBytes);
             return true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

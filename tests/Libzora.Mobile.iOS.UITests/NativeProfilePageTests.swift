@@ -60,6 +60,36 @@ final class NativeProfilePageTests: XCTestCase {
         openProfile()
     }
 
+    /// Capture the actual gallery portrait beside both pets, without changing the chosen role.
+    func testWidgetCompanionPortraitsAcrossThemes() throws {
+        openProfile()
+        let row = app.buttons["profile.companion"]
+        guard row.waitForExistence(timeout: 5) else {
+            throw XCTSkip("Requires the widget extension on iOS 17 or later.")
+        }
+        let original = try XCTUnwrap(app.buttons["profile.theme"].value as? String)
+        defer { selectTheme(original) }
+
+        for mode in ["浅色", "深色"] {
+            selectTheme(mode)
+            if !row.isHittable { app.swipeUp() }
+            XCTAssertEqual(row.label, "小组件")
+            row.tap()
+            let bar = app.navigationBars["阅读伙伴"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 10))
+            let tree = app.buttons["profile.companion.option.tree"]
+            XCTAssertEqual(tree.label, "小树")
+            for pet in ["cat", "dog"] {
+                let option = app.buttons["profile.companion.option.\(pet)"]
+                XCTAssertTrue(option.isHittable)
+                XCTAssertEqual(tree.frame.height, option.frame.height, accuracy: 1)
+            }
+            capture("阅读伙伴-\(mode)")
+            bar.buttons.firstMatch.tap()
+            openProfile()
+        }
+    }
+
     /// The About page must offer the user agreement and privacy policy and keep
     /// both reachable without any network or account state.
     func testAboutPageOpensLegalDocumentsInApp() {
@@ -146,11 +176,14 @@ final class NativeProfilePageTests: XCTestCase {
     private func selectTheme(_ label: String) {
         let theme = app.buttons["profile.theme"]
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        if theme.value as? String == label { return }
         theme.tap()
         let option = app.buttons[label]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         option.tap()
-        XCTAssertTrue(waitUntil { theme.value as? String == label })
+        let choices = app.navigationBars["外观"]
+        if choices.exists { choices.buttons.firstMatch.tap() }
+        XCTAssertTrue(waitUntil { theme.exists && theme.value as? String == label })
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {

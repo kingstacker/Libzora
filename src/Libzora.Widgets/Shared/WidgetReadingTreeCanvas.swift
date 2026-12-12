@@ -1,6 +1,15 @@
 import SwiftUI
 import WidgetKit
 
+private extension EnvironmentValues {
+    // The iOS host also builds this canvas for the companion picker, with
+    // a deployment target older than WidgetKit's rendering-mode API.
+    var kkTreeFullColor: Bool {
+        if #available(iOS 16.0, *) { return widgetRenderingMode == .fullColor }
+        return true
+    }
+}
+
 /// Botanical ink-and-paper tree rendered with SwiftUI Canvas. Growth stages,
 /// foliage fullness, flower-to-fruit progression ("花果同枝"), and daily/streak
 /// vitality accents are all driven deterministically by `KkReadingTreeProfile`.
@@ -8,9 +17,7 @@ struct KkReadingTreeCanvas: View {
     let profile: KkReadingTreeProfile
     var companion: ReadingCompanion = .tree
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var isFullColor: Bool { renderingMode == .fullColor }
+    @Environment(\.kkTreeFullColor) private var isFullColor
 
     var body: some View {
         Canvas { context, size in

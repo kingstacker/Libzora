@@ -140,6 +140,9 @@
     <SwiftFrontendSource Include="NativeUI/*.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetCompanion.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetModels.swift" />
+    <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetTheme.swift" />
+    <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetReadingTree*.swift"
+                         Exclude="../Libzora.Widgets/Shared/WidgetReadingTreeView.swift" />
     <!-- SwiftUI and C# resolve the same Chinese source keys and mobile overrides. -->
     <BundleResource Include="../Libzora.App/Resources/Strings.zh-CN.axaml" LogicalName="Localization/Shared.zh-CN.axaml" />
     <BundleResource Include="../Libzora.App/Resources/Strings.en-US.axaml" LogicalName="Localization/Shared.en-US.axaml" />

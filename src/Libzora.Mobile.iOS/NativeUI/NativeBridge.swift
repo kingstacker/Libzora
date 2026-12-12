@@ -210,7 +210,6 @@ final class NativeStore: ObservableObject {
     weak var rootViewController: UIViewController?
     var launchBrandOverlay: UIView?
     var widgetEntrySnapshotCover: UIView?
-    var launchBrandStartedNs: UInt64?
     var pendingWidgetReaderSnapshot: UIImage?
     @Published var closingReader = false
     @Published var readerChromeVisible = false
@@ -351,7 +350,6 @@ final class NativeStore: ObservableObject {
         let savedReader = ProcessInfo.processInfo.arguments.contains("--libzora-disable-restore")
             ? nil : UserDefaults.standard.string(forKey: Self.lastReaderKey)
         launchBrandActive = true
-        launchBrandStartedNs = DispatchTime.now().uptimeNanoseconds
         pendingReaderRestore = savedReader
         restoringReader = savedReader != nil
         appleRevokedCancellable = observeAppleCredentials()
@@ -533,6 +531,12 @@ final class NativeStore: ObservableObject {
         launchStarted = true
         keepLaunchBrandOverlayOnTop()
         do {
+#if DEBUG
+            if Bundle.main.bundleIdentifier == "com.kingstacker.libzora.readerfootnotepreview",
+               ProcessInfo.processInfo.arguments.contains("--libzora-test-launch-library-failure") {
+                throw NativeFailure(message: L("操作失败"))
+            }
+#endif
             try await refreshLibrary(timeoutNanoseconds: 30_000_000_000)
             try Task.checkCancellation()
         } catch {
@@ -541,12 +545,6 @@ final class NativeStore: ObservableObject {
             }
         }
         let snapshotBooks = library
-        let snapshotFolders = folders
-        let snapshotPreferences = preferences
-        let snapshotContinueBookId = continueBookId
-        if libraryLoaded {
-            startInitialAmbientPreparation(viewport: viewport)
-        }
         let canRestoreBook = canOpenReader
             && libraryLoaded
             && pendingOpenBookId == nil
@@ -554,28 +552,33 @@ final class NativeStore: ObservableObject {
             && txtReview == nil
             && !txtPresentationActive
             && pendingReaderRestore.flatMap { id in snapshotBooks.first(where: { $0.id == id }) } != nil
-        if libraryLoaded && !snapshotBooks.isEmpty && pendingOpenBookId == nil && !canRestoreBook {
-            Task {
-                await NativeCoverCache.prepareLibrary(
-                    books: snapshotBooks,
-                    folders: snapshotFolders,
-                    preferences: snapshotPreferences,
-                    continueBookId: snapshotContinueBookId,
-                    viewport: viewport)
+        let destination = NativeWidgetNavigationPolicy.launchDestination(
+            libraryLoaded: libraryLoaded, cancelled: Task.isCancelled, requestedTab: requestedTab,
+            hasReader: canRestoreBook || (canOpenReader && pendingOpenBookId != nil)
+        )
+        if destination == .retry {
+            // Do not strand a widget under its cover. Keep the pending target
+            // through Retry; only a fresh snapshot can resolve it.
+            preparingLibrary = false
+            dismissLaunchBrandCover()
+            releaseLaunchRestore()
+        } else if destination == .shelf {
+            // The palette is decorative. Its worker can finish after the first
+            // usable frame, and must not hold an explicit widget link hostage.
+            startInitialAmbientPreparation(viewport: viewport)
+            if !snapshotBooks.isEmpty {
+                let snapshotFolders = folders
+                let snapshotPreferences = preferences
+                let snapshotContinueBookId = continueBookId
+                Task {
+                    await NativeCoverCache.prepareLibrary(
+                        books: snapshotBooks,
+                        folders: snapshotFolders,
+                        preferences: snapshotPreferences,
+                        continueBookId: snapshotContinueBookId,
+                        viewport: viewport)
+                }
             }
-        }
-        let enteringMainUi = !canRestoreBook
-            && requestedTab == nil
-            && (!canOpenReader || pendingOpenBookId == nil)
-        if enteringMainUi {
-            await waitForMinimumLaunchBrandHold()
-            await waitForInitialAmbientColorsIfNeeded()
-        }
-        let stillEnteringMainUi = !Task.isCancelled
-            && !canRestoreBook
-            && requestedTab == nil
-            && (!canOpenReader || pendingOpenBookId == nil)
-        if stillEnteringMainUi {
             if libraryLoaded && !snapshotBooks.isEmpty,
                let restoreId = pendingReaderRestore,
                !snapshotBooks.contains(where: { $0.id == restoreId }) {
@@ -597,18 +600,13 @@ final class NativeStore: ObservableObject {
                 await handoff?.show(
                     navigationWindow?.rootViewController?.view,
                     animation: .slide,
-                    duration: NativeBookOpenTransitionPolicy.pageTransitionDuration
+                    duration: NativeWidgetNavigationPolicy.launchTransitionDuration
                 )
             }
         } else {
             preparingLibrary = false
-            if libraryLoaded && !Task.isCancelled {
-                openPendingReaderIfNeeded()
-                restorePendingReaderIfNeeded()
-            } else if pendingOpenBookId == nil && requestedTab == nil {
-                dismissLaunchBrandCover()
-                releaseLaunchRestore()
-            }
+            openPendingReaderIfNeeded()
+            restorePendingReaderIfNeeded()
         }
         if libraryChangedDuringLaunch {
             libraryChangedDuringLaunch = false

@@ -333,7 +333,9 @@ internal sealed partial class IOSNativeFrontend
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             var api = exception as Libzora.Core.AccountApiException;
-            ResolveRequest(id, Serialize(Data(("ok", false), ("error", UiText.Localize(exception.Message)),
+            var message = exception is DeviceFeatureRequiredException
+                ? SyncAccessMessage(exception.Message) : UiText.Localize(exception.Message);
+            ResolveRequest(id, Serialize(Data(("ok", false), ("error", message),
                 ("errorCode", api?.Code), ("retryAfterSeconds", api?.RetryAfterSeconds))));
         }
         finally

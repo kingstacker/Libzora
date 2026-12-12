@@ -69,6 +69,8 @@
   "请输入 0 到 10 之间的评分，或留空清除评分。": "Enter a rating from 0 to 10, or leave it blank to clear the rating.",
   "请先在“我的”中设置发送邮箱。": "Set up your sending email account in Profile → Send to Kindle first.",
   "Kindle 邮箱只接收 EPUB 或 PDF。": "Kindle email only accepts EPUB or PDF files.",
+  "备份中的书籍文件或清单不完整，当前书库未更改。请换用完整备份。": "The backup has missing or invalid book files or counts. Your library is unchanged. Choose a complete backup.",
+  "有 {0} 个书籍文件缺失或校验失败。请开启“同步时下载书籍文件”并同步，或重新导入原书后再备份。": "Missing or invalid book files: {0}. Turn on “Download Book Files During Sync” and sync, or reimport the originals, then try backing up again.",
   "书籍文件不在本机，请先打开一次以下载。": "The book file is not on this device. Open the book first to download it.",
   "已发送到 {0}": "Sent to {0}",
   "第 {0} 页": "Page {0}",

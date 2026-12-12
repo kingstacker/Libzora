@@ -98,11 +98,17 @@ final class NativeBookCloseTransition: UIView {
 
     func prepare(_ transition: NativeBookOpenTransition) {
         self.transition = transition
-        leaf.image = transition.coverImage
+        // Use the tile's own cached pixel size, rather than swapping the
+        // centered-flight thumbnail for a different sample on the last frame.
+        let restingCover = transition.sourceKey == nil ? nil : transition.book.coverPath.flatMap {
+            NativeCoverCache.cachedImage(path: $0, version: transition.book.updatedAt,
+                                         pixels: Int(transition.sourceFrame.width * 3))
+        }
+        leaf.image = restingCover ?? transition.coverImage
         placeholder.text = String(transition.book.title.prefix(1))
-        placeholder.isHidden = transition.coverImage != nil
+        placeholder.isHidden = leaf.image != nil
         // A missing cover still closes into a stable card, not an empty hole.
-        leaf.backgroundColor = transition.coverImage == nil ? UIColor(NativeTheme.sunk) : .clear
+        leaf.backgroundColor = leaf.image == nil ? UIColor(NativeTheme.sunk) : .clear
         update(progress: 1)
     }
 
@@ -116,14 +122,14 @@ final class NativeBookCloseTransition: UIView {
                      onComplete: onFinished)
     }
 
-    func fadeLandedCover() async {
-        guard progress == 0, transition?.sourceKey != nil, window != nil else { return }
-        await withCheckedContinuation { continuation in
-            UIView.animate(withDuration: 0.08, delay: 0, options: .curveEaseOut) {
-                self.alpha = 0
-            } completion: { _ in
-                continuation.resume()
-            }
+    /// Transfer the shadow with the model change, not after a second fade.
+    /// Keep the leaf opaque until the live shelf commits underneath it.
+    func handOffLandedCover() {
+        guard let transition, transition.sourceKey != nil, window != nil else { return }
+        driver.cancel()
+        if progress != 0 { update(progress: 0) }
+        UIView.performWithoutAnimation {
+            shadow.isHidden = true
         }
     }
 

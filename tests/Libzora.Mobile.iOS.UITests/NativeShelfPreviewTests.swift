@@ -81,6 +81,39 @@ final class NativeShelfPreviewTests: XCTestCase {
         XCTAssertTrue(wait { !self.app.buttons["book.action.details"].exists && front.isHittable })
     }
 
+    func testSeriesVolumePreviewKeepsCoverCenter() throws {
+        let badge = try XCTUnwrap(app.buttons.matching(identifier: "books.series.公版阅读选集")
+            .allElementsBoundByIndex.first { $0.isHittable })
+        badge.tap()
+        let panel = app.descendants(matching: .any)["books.series.detail"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 10))
+        settle()
+        let prefix = "books.series.volume."
+        let volumes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        let width = app.frame.width
+        let volume = try XCTUnwrap(volumes.allElementsBoundByIndex.last {
+            $0.isHittable && $0.frame.minX > 8 && $0.frame.maxX < width - 8
+        })
+        let id = String(volume.identifier.dropFirst(prefix.count))
+        let source = volume.frame
+        // The button includes title and author. Only the artwork is 1:1.45.
+        func centerY(_ frame: CGRect) -> CGFloat { frame.minY + frame.width * 1.45 / 2 }
+        volume.press(forDuration: 0.85)
+        XCTAssertTrue(app.buttons["book.action.details"].waitForExistence(timeout: 10))
+        settle()
+        let preview = app.descendants(matching: .any)["book.preview.\(id)"]
+        XCTAssertTrue(preview.exists)
+        XCTAssertEqual(preview.frame.midX, source.midX, accuracy: 1)
+        XCTAssertEqual(centerY(preview.frame), centerY(source), accuracy: 1)
+        let y = source.midY < app.frame.midY ? 0.08 : 0.87
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: y)).tap()
+        XCTAssertTrue(wait { !preview.exists && volume.isHittable })
+        XCTAssertTrue(panel.exists)
+        XCTAssertEqual(volume.frame.midX, source.midX, accuracy: 1)
+        XCTAssertEqual(centerY(volume.frame), centerY(source), accuracy: 1)
+        app.buttons["books.series.close"].tap()
+    }
+
     func testSeriesBadgeSurvivesOtherBookNavigationAndRefresh() {
         let front = findSeries()
         let badge = app.buttons.matching(identifier: "books.series.公版阅读选集")

@@ -45,6 +45,10 @@ struct NativeProfilePage: View {
         .background { profileBackground }
         .navigationBarHidden(true)
         .overlay(alignment: .top) { NativeStatusBarGlass() }
+        .task(id: "\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision)") {
+            membership = nil
+            if showAccountEntry { await loadMembership() }
+        }
         .task(id: store.uiLanguage) {
             do {
                 let revision = store.accountRevision
@@ -53,7 +57,6 @@ struct NativeProfilePage: View {
                 summary = result; store.acceptSnapshot(result.account, revision: revision)
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
-            if showAccountEntry && !Task.isCancelled { await loadMembership() }
         }
     }
 
@@ -320,15 +323,15 @@ struct NativeProfilePage: View {
         guard let membership else { return region }
         switch membership.plan {
         case "trial": return region + L(" · 试用订阅 · ") + membership.planExpiryText
-        case "lifetime": return region + L(" · 买断订阅 · 永久有效")
+        case "lifetime": return region + " · " + L("永久买断")
         default: return membership.isTrialExpired ? region + L(" · 试用订阅已到期") : region + L(" · 免费账户")
         }
     }
 
     private func loadMembership() async {
-        guard store.account?.isLoggedIn == true else { membership = nil; return }
+        guard let scope = store.account?.scope else { membership = nil; return }
         let value: DeviceFeatureStatus? = try? await store.request("settings.membership.get")
-        if !Task.isCancelled { membership = value?.membership }
+        if !Task.isCancelled, scope == store.account?.scope { membership = value?.membership }
     }
 }
 

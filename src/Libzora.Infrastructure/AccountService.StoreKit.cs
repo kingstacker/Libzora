@@ -1,0 +1,74 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+public sealed partial class AccountService
+{
+    public async Task<StoreKitConfiguration> GetStoreKitConfigurationAsync(AccountChangeScope scope,
+        CancellationToken token = default)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            RequireStoreKitScope(scope);
+            return await ReadStoreKitConfigurationAsync(token);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // Revalidate the exact session and server-selected product under the same lock as the POST.
+    // The server fetches and verifies Apple's transaction; never submit a local grant or price.
+    public async Task<AccountMembership> VerifyStoreKitTransactionAsync(AccountChangeScope scope,
+        string productId, string transactionId, CancellationToken token = default)
+    {
+        if (!ulong.TryParse(transactionId, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            || id == 0 || id.ToString(CultureInfo.InvariantCulture) != transactionId)
+            throw new ArgumentException("请求已取消。");
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            RequireStoreKitScope(scope);
+            var config = await ReadStoreKitConfigurationAsync(token);
+            if (!config.Enabled || config.ProductId != productId) throw new InvalidOperationException("请求已取消。");
+
+            using var request = Request(HttpMethod.Post, _serverUrl, "storekit/transactions", _session!.Token);
+            request.Content = JsonContent.Create(new StoreKitTransactionRequest(transactionId),
+                AccountJsonContext.Default.StoreKitTransactionRequest);
+            using var response = await SendAsync(request, token);
+            await EnsureMemberSuccessAsync(response, token);
+            var member = await ReadAsync(response, AccountJsonContext.Default.AccountMembership, token);
+            if (response.StatusCode != HttpStatusCode.OK || member.AccountId != scope.AccountId
+                || member.Region != scope.Region || member.Tier is not ("free" or "trial" or "pro" or "lifetime")
+                || (member.Tier == "lifetime" && !member.HasLifetimeFeatures)
+                || ((member.AppleStoreKitLifetime || member.ManualLifetime) && member.Tier != "lifetime"))
+                throw new InvalidOperationException("账号服务返回了无效的会员或设备状态。");
+            return member;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private void RequireStoreKitScope(AccountChangeScope scope)
+    {
+        if (scope?.SessionGeneration is null || scope.AccountId == Guid.Empty || !MatchesAccountScope(scope)
+            || Status().RequiresDataRestart) throw new InvalidOperationException("请求已取消。");
+    }
+
+    private async Task<StoreKitConfiguration> ReadStoreKitConfigurationAsync(CancellationToken token)
+    {
+        using var request = Request(HttpMethod.Get, _serverUrl, "storekit", _session!.Token);
+        using var response = await SendAsync(request, token);
+        if (response.StatusCode == HttpStatusCode.NotFound) return new(false, null, null);
+        await EnsureMemberSuccessAsync(response, token);
+        var config = await ReadAsync(response, AccountJsonContext.Default.StoreKitConfiguration, token);
+        if (response.StatusCode != HttpStatusCode.OK || !config.Enabled || config.AppAccountToken != _session!.User.Id
+            || config.ProductId is not { Length: > 0 and <= 100 } sku
+            || !sku.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+            return new(false, null, null);
+        return config;
+    }
+}

@@ -94,7 +94,9 @@ public sealed record AccountMembership(Guid AccountId, AccountRegion Region, str
     DateTimeOffset? TrialClaimedAt = null, DateTimeOffset? TrialExpiresAt = null,
     [property: JsonPropertyName("featureExpiresAt")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    DateTimeOffset? EntitlementExpiresAt = null)
+    DateTimeOffset? EntitlementExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AppleStoreKitLifetime = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ManualLifetime = false)
 {
     /// <summary>The activation API's expiry is authoritative; old responses retain their original limited period.</summary>
     [JsonIgnore]
@@ -118,6 +120,9 @@ public sealed class DeviceEnrollmentRequest
     public string DeviceName { get; init; } = "";
     public string Platform { get; init; } = "";
 }
+
+public sealed record StoreKitConfiguration(bool Enabled, string? ProductId, Guid? AppAccountToken);
+public sealed record StoreKitTransactionRequest(string TransactionId);
 
 public sealed record MembershipProduct(string Id, string Name, string Kind, int PriceMinor, string Currency,
     int DurationDays, long Bytes, string Description);

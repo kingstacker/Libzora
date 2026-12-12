@@ -208,8 +208,9 @@ struct NativeSyncEntitlements: View {
 
         Section {
             Text(!enforced ? L("S3 / WebDAV 多端同步免费使用，无需注册。")
+                 : status.canUseFeatures && status.membership.tier == "lifetime" ? L("Libzora 多端同步已解锁")
                  : status.canUseFeatures ? L("自备 S3 / WebDAV 多端同步已解锁")
-                 : L("领取试用或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。"))
+                 : L("本地阅读和备份免费，多端同步需永久买断。"))
                 .font(NativeTheme.font(13)).accessibilityIdentifier("membership.sync.features")
         } header: {
             Text(L("同步功能"))

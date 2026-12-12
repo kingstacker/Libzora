@@ -735,6 +735,8 @@ public sealed class DeviceMembershipTests
         using var test = await AccountScope.CreateAsync();
         var scope = await StoreScope(test);
         var id = ulong.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var notices = new List<(AccountStatus Scope, AccountMembership Member)>();
+        test.Accounts.StoreKitMembershipVerified += (status, member) => notices.Add((status, member));
         HttpContent? body = null;
         test.Handler.StoreKitReply = (request, member) =>
         {
@@ -752,6 +754,10 @@ public sealed class DeviceMembershipTests
         Assert.Equal(scope.AccountId, config.AppAccountToken);
         var result = await test.Accounts.VerifyStoreKitTransactionAsync(scope, config.ProductId!, id);
         Assert.Equal(tier, result.Tier);
+        var notice = Assert.Single(notices);
+        Assert.Equal(scope.AccountId, notice.Scope.User!.Id);
+        Assert.Equal(scope.SessionGeneration, notice.Scope.SessionGeneration);
+        Assert.Same(result, notice.Member);
         Assert.Equal(apple, result.AppleStoreKitLifetime);
         Assert.Equal(manual, result.ManualLifetime);
         Assert.IsType<JsonContent>(body);
@@ -794,6 +800,21 @@ public sealed class DeviceMembershipTests
     }
 
     [Fact]
+    public async Task StoreKitNeverUsesAnAlternateServerEvenWhenItMatchesTheSession()
+    {
+        using var test = await AccountScope.CreateAsync();
+        await test.Accounts.SignOutAsync();
+        await test.Accounts.SignInAsync("https://alternate.invalid", test.Handler.User.Username,
+            MembershipHttpHandler.Password, email: test.Handler.User.Email);
+        var scope = await StoreScope(test);
+        Assert.Equal("https://alternate.invalid", scope.ServerUrl);
+        test.Handler.RequestedActions.Clear();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        Assert.Empty(test.Handler.RequestedActions);
+    }
+
+    [Fact]
     public async Task StoreKitUnavailableOrChangedProductNeverSendsTransaction()
     {
         using var test = await AccountScope.CreateAsync();
@@ -813,6 +834,8 @@ public sealed class DeviceMembershipTests
     {
         using var test = await AccountScope.CreateAsync();
         var scope = await StoreScope(test);
+        var notices = 0;
+        test.Accounts.StoreKitMembershipVerified += (_, _) => notices++;
         foreach (var failure in new[] { "wrong-account", "wrong-region", "invalid-tier", "conflict", "unavailable" })
         {
             test.Handler.StoreKitReply = (request, member) => request.Method == HttpMethod.Get
@@ -832,6 +855,7 @@ public sealed class DeviceMembershipTests
         }
         test.Handler.Revoked = true;
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        Assert.Equal(0, notices);
         Assert.False((await test.Accounts.GetStatusAsync()).IsLoggedIn);
     }
 

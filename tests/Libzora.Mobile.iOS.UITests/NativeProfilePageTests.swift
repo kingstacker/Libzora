@@ -176,11 +176,14 @@ final class NativeProfilePageTests: XCTestCase {
     private func selectTheme(_ label: String) {
         let theme = app.buttons["profile.theme"]
         XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        if theme.value as? String == label { return }
         theme.tap()
         let option = app.buttons[label]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         option.tap()
-        XCTAssertTrue(waitUntil { theme.value as? String == label })
+        let choices = app.navigationBars["外观"]
+        if choices.exists { choices.buttons.firstMatch.tap() }
+        XCTAssertTrue(waitUntil { theme.exists && theme.value as? String == label })
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {

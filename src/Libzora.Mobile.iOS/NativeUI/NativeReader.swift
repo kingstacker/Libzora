@@ -912,7 +912,7 @@ struct NativeReaderPage: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.disabled(jumpingToSearch).accessibilityLabel(L("退出搜索条目导航")).accessibilityIdentifier("reader.search.navigation.close")
         }.font(.system(size: 17)).buttonStyle(.plain)
-            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 16, style: .continuous), compact: true))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.search.navigation")
     }
 
@@ -958,7 +958,7 @@ struct NativeReaderPage: View {
             }
                 .disabled(!reader.ready).accessibilityLabel(L("书签")).accessibilityIdentifier("reader.bookmark")
         }.font(.system(size: 19, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(4)
-            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
+            .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.topToolbar")
             .padding(.horizontal, chromeSideInset).padding(.top, 8)
     }
@@ -1052,7 +1052,7 @@ struct NativeReaderPage: View {
                 }
             }
         }
-        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.selection.toolbar")
     }
     private func selectionAction(

@@ -551,8 +551,8 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
 
     /// Reader surfaces keep the native lens and specular rim, with more
     /// diffusion behind the controls so page text does not compete with them.
-    static func readerToolbar(shape: S) -> some ViewModifier {
-        NativeReaderToolbarSurface(shape: shape)
+    static func readerToolbar(shape: S, compact: Bool = false) -> some ViewModifier {
+        NativeReaderToolbarSurface(shape: shape, compact: compact)
     }
 
     fileprivate static var forceLegacyMaterial: Bool {
@@ -589,6 +589,7 @@ private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     let shape: S
+    let compact: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
         let strongContrast = contrast == .increased
@@ -596,8 +597,12 @@ private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
             content
                 .clipShape(shape)
                 .background {
+                    // Regular glass diffuses less in a short capsule than in the
+                    // tall progress panel. Strengthen only the material inside
+                    // the lens, without blurring its rim, labels or controls.
+                    let diffusion = compact ? (strongContrast ? 0.94 : 0.82) : (strongContrast ? 0.7 : 0.32)
                     shape.fill(.thinMaterial)
-                        .opacity(strongContrast ? 0.7 : 0.32)
+                        .opacity(diffusion)
                         .allowsHitTesting(false)
                 }
                 .glassEffect(.regular, in: shape)

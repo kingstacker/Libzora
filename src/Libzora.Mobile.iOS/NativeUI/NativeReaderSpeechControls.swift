@@ -186,7 +186,7 @@ struct NativeReaderSpeechControls: View {
                 .onTapGesture { interaction += 1 }
                 .accessibilityHidden(true)
         }
-        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.speech.bar")
     }
@@ -198,7 +198,7 @@ struct NativeReaderSpeechControls: View {
         } label: {
             dockIcon
                 .frame(width: 26, height: 42)
-                .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape()))
+                .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape(), compact: true))
                 .frame(width: 44, height: 48, alignment: .trailing)
                 .contentShape(Rectangle())
         }

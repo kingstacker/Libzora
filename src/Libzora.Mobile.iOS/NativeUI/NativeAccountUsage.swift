@@ -24,8 +24,8 @@ struct NativeAccountHeader: View {
     private var plan: String { membership?.plan ?? "free" }
     private var accent: Color { NativeTheme.planAccent(plan) }
     private var summary: String {
-        if membership != nil && loadState == .loaded {
-            return syncUnlocked ? L("永久买断 · 自备存储同步已解锁") : L("本地阅读和备份免费，多端同步需永久买断。")
+        if let membership, loadState == .loaded {
+            return syncUnlocked ? membership.planSummary + " · " + L("Libzora 多端同步已解锁") : L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。")
         }
         switch loadState {
         case .timedOut: return L("会员信息读取超时")
@@ -187,7 +187,7 @@ struct NativeSyncEntitlements: View {
 
         Section {
             Text(unlocked ? L("Libzora 多端同步已解锁")
-                 : L("本地阅读和备份免费，多端同步需永久买断。"))
+                 : L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。"))
                 .font(NativeTheme.font(13)).accessibilityIdentifier("membership.sync.features")
         } header: {
             Text(L("同步功能"))

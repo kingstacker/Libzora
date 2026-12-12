@@ -10,6 +10,7 @@ public sealed class SyncBuyoutSession : IDisposable
     private readonly AccountStatus _initial;
     private readonly DeviceFeature _feature;
     private readonly CancellationTokenSource _stop;
+    private readonly ITimer _expiry;
 
     private SyncBuyoutSession(AccountService accounts, DeviceMembershipService membership,
         AccountStatus initial, DeviceFeature feature, CancellationToken token)
@@ -19,6 +20,9 @@ public sealed class SyncBuyoutSession : IDisposable
         _initial = initial;
         _feature = feature;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _expiry = accounts.Clock.CreateTimer(static state => ((SyncBuyoutSession)state!).Stop(),
+            this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        LimitTo(initial.ExpiresAt);
         accounts.StatusChanged += AccountChanged;
         accounts.MembershipChecked += MembershipChecked;
         // A verified refund is effective even if the next device refresh goes offline.
@@ -27,7 +31,7 @@ public sealed class SyncBuyoutSession : IDisposable
 
     public CancellationToken Token => _stop.Token;
     // As with MemberEntitlements, the mobile presentation boundary localizes these source messages.
-    public const string Requirement = "本地阅读和备份免费，多端同步需永久买断。";
+    public const string Requirement = "本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。";
     public const string Unavailable = "此区域的账号同步功能尚未开放，本地阅读不受影响。";
     public const string WrongAccount = "请登录保存此连接的原 Libzora 账号。";
     public const string Unbound = "同步已暂停。请确认并保存设置，将此连接绑定至当前账号。";
@@ -48,7 +52,6 @@ public sealed class SyncBuyoutSession : IDisposable
             // Close the gap between capturing the identity and installing event handlers.
             var current = await accounts.GetStatusAsync(cancellationToken: token);
             if (!session.Matches(current)) throw new DeviceFeatureRequiredException(Requirement);
-            session.LimitTo(current.ExpiresAt);
             session.Token.ThrowIfCancellationRequested();
             return session;
         }
@@ -83,20 +86,27 @@ public sealed class SyncBuyoutSession : IDisposable
     }
 
     // Transfer callers authorize after the queue, never from cached UI state.
-    public async Task AuthorizeAsync()
+    public async Task<DateTimeOffset?> AuthorizeAsync()
     {
         var status = await _membership.RefreshAsync(Token);
-        if (!status.CanUseFeatures || !Allows(status.Membership)) throw new DeviceFeatureRequiredException(Requirement);
+        if (!status.IsCurrentDeviceActive || !Allows(status.Membership))
+            throw new DeviceFeatureRequiredException(Requirement);
+        // Refresh also publishes the verified decision to all observers,
+        // arming their expiry timers before this operation can reach storage.
         Token.ThrowIfCancellationRequested();
+        return status.Membership.EntitlementExpiresAt;
     }
 
     private void LimitTo(DateTimeOffset? expiry)
     {
         if (expiry is null) return;
-        var remaining = expiry.Value - DateTimeOffset.UtcNow;
+        var remaining = expiry.Value - _accounts.Clock.GetUtcNow();
         if (remaining <= TimeSpan.Zero) { Stop(); return; }
-        // A single operation should never outlast the platform timer range.
-        try { _stop.CancelAfter(remaining > TimeSpan.FromDays(48) ? TimeSpan.FromDays(48) : remaining); }
+        try
+        {
+            _expiry.Change(remaining > TimeSpan.FromDays(48) ? TimeSpan.FromDays(48) : remaining,
+                Timeout.InfiniteTimeSpan);
+        }
         catch (ObjectDisposedException) { }
     }
 
@@ -104,13 +114,22 @@ public sealed class SyncBuyoutSession : IDisposable
         current.SessionGeneration == _initial.SessionGeneration && current.User?.Id == _initial.User?.Id
         && current.Region == _initial.Region && current.ServerUrl == _initial.ServerUrl && !current.RequiresDataRestart;
 
-    // The activation API also sets HasLifetimeFeatures for trials. Legacy
-    // permanent grants omit the optional StoreKit/manual provenance fields;
-    // the authenticated device response is authoritative, not a local plan.
+    // The service also labels legacy timed plans "trial". Only the explicit
+    // seven-day claim qualifies. Never extend the server's feature deadline
+    // using historical trial dates or a client-calculated grace period.
+    public static bool IncludesSync(AccountMembership member, DateTimeOffset now)
+    {
+        if (!member.HasLifetimeFeatures || member.TrialAvailable || member.ProExpiresAt is not null) return false;
+        if (member.Tier == "lifetime") return member.EntitlementExpiresAt is null;
+        return member is { Tier: "trial", TrialClaimed: true, AppleStoreKitLifetime: false, ManualLifetime: false,
+                   TrialClaimedAt: { } start, TrialExpiresAt: { } end, EntitlementExpiresAt: { } deadline }
+            && end - start == TimeSpan.FromDays(MemberEntitlements.TrialDays)
+            && start <= now && now < deadline && deadline <= end;
+    }
+
     private bool Allows(AccountMembership member) =>
         member.AccountId == _initial.User?.Id && member.Region == _initial.Region
-        && member is { Tier: "lifetime", HasLifetimeFeatures: true, TrialAvailable: false,
-            EntitlementExpiresAt: null, ProExpiresAt: null }
+        && IncludesSync(member, _accounts.Clock.GetUtcNow())
         && _feature is DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav or DeviceFeature.ICloud;
 
     private void AccountChanged(object? sender, AccountStatus current)
@@ -130,7 +149,10 @@ public sealed class SyncBuyoutSession : IDisposable
     {
         if (!Matches(scope)) return;
         if (!Allows(member)) { Stop(); return; }
-        LimitTo(scope.ExpiresAt);
+        // Neither a session renewal nor another device check may move a
+        // trial beyond its server deadline. An actual purchase removes it.
+        LimitTo(member.EntitlementExpiresAt is { } trial && (scope.ExpiresAt is null || trial < scope.ExpiresAt)
+            ? trial : scope.ExpiresAt);
     }
 
     private void Stop()
@@ -146,6 +168,7 @@ public sealed class SyncBuyoutSession : IDisposable
         _accounts.StatusChanged -= AccountChanged;
         _accounts.MembershipChecked -= MembershipChecked;
         _accounts.StoreKitMembershipVerified -= EntitlementChecked;
+        _expiry.Dispose();
         _stop.Dispose();
     }
 }

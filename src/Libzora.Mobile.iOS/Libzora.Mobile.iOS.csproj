@@ -36,7 +36,7 @@
     <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
     <EnableAppleSignIn Condition="'$(EnableAppleSignIn)' == ''">false</EnableAppleSignIn>
     <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">true</EnableAccountUi>
-    <!-- StoreKit checkout only. IOSMobileHost always requires verified permanent sync access. -->
+    <!-- StoreKit checkout only. IOSMobileHost always requires verified sync access. -->
     <EnableIosSyncBuyout Condition="'$(EnableIosSyncBuyout)' == ''">false</EnableIosSyncBuyout>
     <DefineConstants Condition="'$(EnableIosSyncBuyout)' == 'true'">$(DefineConstants);LIBZORA_IOS_SYNC_BUYOUT</DefineConstants>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>

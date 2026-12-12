@@ -52,6 +52,7 @@ public sealed partial class AccountService : IDisposable
         _enforceRegionalAvailability = enforceRegionalAvailability;
     }
 
+    internal TimeProvider Clock => _clock;
     public AppPaths InstallationPaths => _paths;
     /// <summary>True when memory session was cleared but the disk write failed; next mutation retries persistence.</summary>
     public bool HasPendingLocalClear => _localClearPending;

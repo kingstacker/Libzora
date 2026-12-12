@@ -781,7 +781,7 @@
   "请输入“{0}”确认。": "Type “{0}” to confirm.",
   "请求已取消。": "Request canceled.",
   "Libzora 多端同步已解锁": "Libzora cross-device sync is unlocked",
-  "本地阅读和备份免费，多端同步需永久买断。": "Local reading and backups are free. Cross-device sync requires a one-time purchase.",
+  "本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。": "Local reading and backups are free. The 7-day trial includes the same cross-device sync features as Lifetime.",
   "购买并永久解锁 · {0}": "Unlock permanently · {0}",
   "恢复购买": "Restore Purchases",
   "购买绑定当前 Libzora 账号（{0} · {1}）。换机请登录原账号，并使用购买时的 Apple 账户恢复。": "Linked to this Libzora account ({0} · {1}). On a new device, sign in to the same account and restore with the original Apple Account.",

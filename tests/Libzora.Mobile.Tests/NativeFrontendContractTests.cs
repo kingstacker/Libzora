@@ -408,7 +408,15 @@ public sealed class NativeFrontendContractTests
         var member = new AccountMembership(user, AccountRegion.International, "lifetime", true, null, 6, 1, 1,
             128, 1024, 64, 2048, 1024, 256, 4096, null);
         var status = new DeviceFeatureStatus(member, [new(device, "Fictional native device", "iOS", "active", now, now)], device);
-        using var document = JsonDocument.Parse(Serialize(status));
+        using var document = JsonDocument.Parse(Serialize(MembershipSnapshot(status, now)));
+        Assert.Equal(0L, document.RootElement.GetProperty("syncUntil").GetInt64());
+        var end = now.AddDays(MemberEntitlements.TrialDays);
+        var trial = status with { Membership = member with { Tier = "trial", TrialClaimed = true,
+            TrialClaimedAt = now, TrialExpiresAt = end, EntitlementExpiresAt = end } };
+        using var active = JsonDocument.Parse(Serialize(MembershipSnapshot(trial, now)));
+        Assert.Equal(end.ToUnixTimeMilliseconds(), active.RootElement.GetProperty("syncUntil").GetInt64());
+        Assert.Null(MembershipSnapshot(trial, end)["syncUntil"]);
+        Assert.Null(MembershipSnapshot(trial with { Devices = [] }, now)["syncUntil"]);
         Assert.Equal(1, document.RootElement.GetProperty("membership").GetProperty("region").GetInt32());
         Assert.Equal(6, document.RootElement.GetProperty("membership").GetProperty("deviceLimit").GetInt32());
         Assert.True(document.RootElement.GetProperty("isCurrentDeviceActive").GetBoolean());

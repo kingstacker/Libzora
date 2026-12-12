@@ -892,7 +892,7 @@ final class NativeFrontendTests: XCTestCase {
             XCTAssertFalse(providers.isEnabled)
             let run = app.buttons["sync.run"]
             reveal(run); XCTAssertFalse(run.isEnabled)
-            attachScreenshot("Free-自备同步需永久买断")
+            attachScreenshot("Free-自备同步需试用或买断")
             tapAccountElement(app.navigationBars["同步"].buttons.firstMatch)
         }
     }
@@ -935,11 +935,11 @@ final class NativeFrontendTests: XCTestCase {
         reveal(tier)
         XCTAssertTrue(tier.waitForExistence(timeout: 20))
         XCTAssertEqual(tier.label, "Free")
-        XCTAssertTrue(app.staticTexts["membership.sync"].label.contains("多端同步需永久买断"))
+        XCTAssertTrue(app.staticTexts["membership.sync"].label.contains("7 天试用期内与永久买断"))
         let features = app.staticTexts["membership.sync.features"]
         reveal(features)
         XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("多端同步需永久买断"))
+        XCTAssertTrue(features.label.contains("7 天试用期内与永久买断"))
         XCTAssertFalse(app.staticTexts["membership.storage.quota"].exists)
         XCTAssertFalse(app.staticTexts["membership.download.quota"].exists)
         attachScreenshot("会员-Free自备同步权益")
@@ -1018,7 +1018,7 @@ final class NativeFrontendTests: XCTestCase {
         let features = app.staticTexts["membership.sync.features"]
         reveal(features)
         XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("多端同步需永久买断"))
+        XCTAssertTrue(features.label.contains("7 天试用期内与永久买断"))
         XCTAssertEqual(app.staticTexts["membership.tier"].label, "Free")
         XCTAssertFalse(app.switches["membership.trial.toggle"].exists)
         XCTAssertFalse(app.buttons["membership.trial.claim"].exists)

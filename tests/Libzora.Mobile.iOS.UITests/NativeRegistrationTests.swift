@@ -82,7 +82,7 @@ final class NativeRegistrationTests: XCTestCase {
         user.typeText("\n")
         assertDefaultKeyboard()
         email.typeText("x@example.invalid\n")
-        password.typeText("a\n")
+        typeNewPassword("a\n", into: password)
         confirmation.typeText("b\n")
         XCTAssertTrue(wait { !keyboard.exists })
         XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
@@ -104,6 +104,7 @@ final class NativeRegistrationTests: XCTestCase {
         eye.tap()
         let visible = app.textFields["account.password"]
         XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        XCTAssertEqual(visible.value as? String, "a")
         visible.typeText("b")
         XCTAssertEqual(visible.value as? String, "ab")
         app.buttons["隐藏密码"].tap()
@@ -130,7 +131,7 @@ final class NativeRegistrationTests: XCTestCase {
         assertDefaultKeyboard()
         code.typeText("37\n")
         XCTAssertEqual(code.value as? String, "37")
-        app.secureTextFields["account.reset.password"].typeText("a\n")
+        typeNewPassword("a\n", into: app.secureTextFields["account.reset.password"])
         app.secureTextFields["account.reset.confirmation"].typeText("a\n")
         XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
         XCTAssertTrue(app.buttons["account.reset.submit"].exists)
@@ -380,10 +381,30 @@ final class NativeRegistrationTests: XCTestCase {
         field.tap(); field.typeText(email); dismissKeyboard()
         fillPasswords()
     }
+    private func typeNewPassword(_ value: String, into field: XCUIElement) {
+        // iOS can offer a generated password on focus or the first character.
+        // Decline the system sheet before continuing with the test input.
+        let suggestion = app.staticTexts["使用强密码？"]
+        let first = String(value.prefix(1))
+        field.typeText(first)
+        if suggestion.waitForExistence(timeout: 2) {
+            let close = app.buttons.matching(NSPredicate(format: "label IN {'关闭', 'Close', '取消', 'Cancel'}")).firstMatch
+            XCTAssertTrue(close.exists)
+            close.tap()
+            XCTAssertTrue(wait { !suggestion.exists })
+            // iOS may have discarded the initial character on dismissal.
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            field.typeText(value)
+        } else {
+            field.typeText(String(value.dropFirst()))
+        }
+    }
     private func fillPasswords() {
         for id in ["account.password", "account.confirmation"] {
             let field = app.secureTextFields[id]; reveal(field); field.tap()
-            field.typeText("fictional-ui-password"); dismissKeyboard()
+            if id == "account.password" { typeNewPassword("fictional-ui-password", into: field) }
+            else { field.typeText("fictional-ui-password") }
+            dismissKeyboard()
         }
     }
     private func dismissKeyboard() {

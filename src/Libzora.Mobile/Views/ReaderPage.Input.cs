@@ -651,6 +651,24 @@ public partial class ReaderPage
         }
         else if (!_pressMoved && Math.Abs(dx) <= TapSlop && Math.Abs(dy) <= TapSlop)
         {
+            var (viewportLeft, viewportWidth) = ResolveTapViewport();
+            var ratio = MobileReaderPagingPolicy.TapRatio(end.X, viewportLeft, viewportWidth);
+            // Like desktop, a fitted comic reserves its edges for paging, even on
+            // repeated taps. Keep double-tap zoom in the middle and reset anywhere
+            // when zoomed. Let links and annotations claim the release first.
+            if (_usesNativeFrontend && IsMangaMode && !IsMangaPannable && !IsChromeVisible
+                && MobileReaderPagingPolicy.TapDirection(ratio, false) != 0)
+            {
+                CancelPendingDelayedTap();
+                _lastPdfTapAt = DateTimeOffset.MinValue;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_disposed && !_tapConsumed && !IsChromeVisible && IsMangaMode && !IsMangaPannable)
+                        HandleTap(ratio);
+                }, DispatcherPriority.Input);
+                ResumePendingSpeechRestartIfIdle();
+                return;
+            }
             // Double-tap zooms to 2x at the tapped point or resets back to fit on PDF/Manga.
             var now = DateTimeOffset.UtcNow;
             if ((_isPdf || IsMangaMode) && !IsChromeVisible && (now - _lastPdfTapAt).TotalMilliseconds <= 300
@@ -667,8 +685,6 @@ public partial class ReaderPage
 
             // The host reports link, annotation and figure hits after this
             // tunnel handler, but only a gesture that stayed a tap reaches it.
-            var (viewportLeft, viewportWidth) = ResolveTapViewport();
-            var ratio = MobileReaderPagingPolicy.TapRatio(end.X, viewportLeft, viewportWidth);
             if ((_isPdf || IsMangaMode) && !IsChromeVisible)
             {
                 _lastPdfTapAt = now;

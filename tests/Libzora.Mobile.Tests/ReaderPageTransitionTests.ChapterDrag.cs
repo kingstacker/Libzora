@@ -3,8 +3,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Libzora.Core;
 using Libzora.Infrastructure;
 using Libzora.Layout;
+using SkiaSharp;
 using Xunit;
 
 namespace Libzora.Mobile.Tests;
@@ -80,6 +82,171 @@ public sealed partial class ReaderPageTransitionTests
         await f.Reader.TurnAsync(1);
         Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
         Assert.Equal(0, f.Host.CurrentPage);
+        return true;
+    }, CancellationToken.None);
+
+    private static async Task PrepareComic(ScrollFixture f, int direction, bool preload = true)
+    {
+        for (var index = 0; index < f.Chapters.Length; ++index)
+        {
+            using var bitmap = new SKBitmap(540, 810);
+            bitmap.Erase(new SKColor((byte)(45 + index * 10), 80, 95));
+            using var image = SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Jpeg, 85);
+            await File.WriteAllBytesAsync(Path.Combine(f.Root, $"page-{index}.jpg"), data.ToArray());
+            await File.WriteAllTextAsync(f.Chapters[index],
+                $"<html><body><p><img src='page-{index}.jpg'/></p></body></html>");
+        }
+        GetField<MobileShell>(f.Reader, "_shell").Preferences.Update(p => p with
+        {
+            MangaMode = true, MangaDirection = direction, MangaAutoCrop = true,
+            ReaderPageAnimation = MobilePageAnimation.None
+        });
+        var settings = GetField<ReaderLayoutSettings>(f.Reader, "_layout") with
+        {
+            MangaMode = true, MangaAutoCrop = true
+        };
+        SetField(f.Reader, "_layout", settings);
+        SetField(f, "_layout", settings);
+        f.Host.ReaderObjectsEnabled = true;
+        f.Host.PaginatedMangaPreloadEnabled = preload;
+        // ScrollFixture initially navigates as prose. Install the comic settings
+        // before enabling preload so an old prose worker cannot skew the probe.
+        await f.Navigate(0);
+        f.Host.PaginatedChapterPreloadEnabled = true;
+        await f.Navigate(0);
+    }
+
+    // Headless MouseDown also exercises the desktop host's distinct double-click
+    // handler. Route touch through the mobile surface and child host instead.
+    private static void ComicTouch(ScrollFixture f, int x)
+    {
+        var point = new Point(x, 420);
+        var pointer = new Avalonia.Input.Pointer(Avalonia.Input.Pointer.GetNextFreeId(), PointerType.Touch, isPrimary: true);
+        f.Host.RaiseEvent(new PointerPressedEventArgs(f.Host, pointer, f.Window, point, 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+            KeyModifiers.None, 1));
+        f.Host.RaiseEvent(new PointerReleasedEventArgs(f.Host, pointer, f.Window, point, 1,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+            KeyModifiers.None, MouseButton.Left));
+    }
+
+    [Theory]
+    [InlineData(0, 50)]
+    [InlineData(1, 340)]
+    public Task NativeFittedComicTurnsAtTheEdgeWithoutWaitingForZoom(int direction, int edge) =>
+        session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0, 0, 0], flow: 1);
+        await PrepareComic(f, direction);
+        await WaitUntil(() => f.Host.CanPreviewChapterDrag(1));
+        var original = GetField<ChapterLayout>(f.Host, "_layout");
+        var neighbor = CachedPaginatedLayout(f.Host, f.Chapters[1]);
+        Assert.Single(neighbor!.Pages[0].Images);
+        Assert.True(f.Host.TryBeginChapterDragPreview(1));
+        f.Host.EndChapterDragPreview();
+        Assert.Equal(f.Chapters[0], f.Host.LoadedChapterPath);
+        for (var i = 1; i <= 2; i++)
+        {
+            ComicTouch(f, edge);
+            // The immediate action is posted at input priority after object hits.
+            // No wall-clock assertion: the zoom gesture timer must stay disarmed.
+            await Render();
+            Assert.Equal(DateTimeOffset.MinValue, GetField<DateTimeOffset>(f.Reader, "_lastPdfTapAt"));
+            await WaitUntil(() => f.Host.LoadedChapterPath == f.Chapters[i]
+                && !GetField<bool>(f.Reader, "_turning"));
+            Assert.Equal(1, f.Host.MangaZoom);
+            if (i == 1)
+            {
+                Assert.Same(neighbor, GetField<ChapterLayout>(f.Host, "_layout"));
+                Assert.Same(original, CachedPaginatedLayout(f.Host, f.Chapters[0]));
+            }
+        }
+        await f.Reader.TurnAsync(-1);
+        Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ComicDoubleTapZoomStillWorksAtCenterAndResetsAtEdge() =>
+        session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0, 0], flow: 1);
+        await PrepareComic(f, direction: 1);
+        await Render();
+        ComicTouch(f, 195);
+        ComicTouch(f, 195);
+        Assert.Equal(2, f.Host.MangaZoom);
+        ComicTouch(f, 340);
+        ComicTouch(f, 340);
+        Assert.Equal(1, f.Host.MangaZoom);
+        await Render();
+        Assert.Equal(f.Chapters[0], f.Host.LoadedChapterPath);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public async Task ComicImagePinsKeepSharedDecodedPixelsAliveUnderEvictionPressure()
+    {
+        var resolve = typeof(NativeReaderHost).GetMethod("ResolveImage", BindingFlags.NonPublic | BindingFlags.Static)!
+            .CreateDelegate<Func<string, SKImage?>>();
+        var root = Directory.CreateTempSubdirectory("libzora-image-pins-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "shared.png");
+            using var pin = NativeReaderHost.PinImages([path]);
+            Assert.Null(resolve(path)); // A failed decode must not poison the next attempt.
+            var expected = new SKColor(40, 120, 210);
+            using (var source = new SKBitmap(32, 32))
+            {
+                source.Erase(expected);
+                using var pixels = source.Encode(SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(path, pixels.ToArray());
+            }
+            var images = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => resolve(path))));
+            var shared = Assert.IsType<SKImage>(images[0]);
+            Assert.All(images, image => Assert.Same(shared, image));
+            // Exceed the 24-image cache while holding only the original pinned.
+            for (var i = 0; i < 25; ++i)
+            {
+                var copy = Path.Combine(root.FullName, $"{i}.png");
+                File.Copy(path, copy);
+                using var temporary = NativeReaderHost.PinImages([copy]);
+                Assert.NotNull(resolve(copy));
+            }
+            Assert.Same(shared, resolve(path));
+            // DecodeImageScaled has disposed its SKBitmap by this point.
+            using var output = new SKBitmap(32, 32);
+            using var canvas = new SKCanvas(output);
+            canvas.DrawImage(shared, 0, 0);
+            Assert.Equal(expected, output.GetPixel(16, 16));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, true, false)]
+    [InlineData(1, false, false)]
+    [InlineData(1, true, true)]
+    public Task ComicPreloadRequiresOptInFittedModeAndPower(int flow, bool enabled, bool powerSaving) =>
+        session.Session.Dispatch<bool>(async () =>
+    {
+        var started = 0;
+        await using var f = await ScrollFixture.Create([0, 0, 0], flow: flow);
+        f.Host.SetPowerSavingMode(powerSaving);
+        f.Host.PaginatedComposeStarting = (path, _, _) =>
+        {
+            if (Path.GetFileName(path) == "chapter-1.xhtml") Interlocked.Increment(ref started);
+        };
+        await PrepareComic(f, flow == 0 ? 2 : 1, enabled);
+        await Render();
+        await f.Host.PaginatedPreloadIdleTask;
+        Assert.Equal(0, started);
+        Assert.Equal((0, 0L), f.Host.PaginatedPreloadSnapshot);
+        Assert.False(f.Host.CanPreviewChapterDrag(1));
         return true;
     }, CancellationToken.None);
 

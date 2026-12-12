@@ -148,6 +148,9 @@ internal static class ReaderTablePreviewRenderer
                     cancellationToken.ThrowIfCancellationRequested();
                     canvas.Save();
                     canvas.Translate(0f, y);
+                    // The same byte-bounded image cache also feeds concurrent
+                    // comic preloads. Keep this segment's images alive through paint.
+                    using var pins = NativeReaderHost.PinImages(page.Images.Select(image => image.Path));
                     painter.Paint(canvas, page);
                     canvas.Restore();
                     y += bottom;

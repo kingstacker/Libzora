@@ -174,6 +174,20 @@ struct NativeLibraryLogicTests {
     static func main() {
         testAdaptiveLayout()
         testReadingFormats()
+        for cardHeight: CGFloat in [183, 205, 248] {
+            let cover = CGRect(x: 14.5, y: 320.25, width: 100, height: 145)
+            let touch = CGRect(x: 18, y: 326, width: 100, height: cardHeight)
+            let frame = NativeSeriesPresentationPolicy.volumePreviewFrame(card: touch, cover: cover, width: 100)
+            let pivot = NativeSeriesPresentationPolicy.volumePreviewAnchorY(frame: frame)
+            check(frame.origin == cover.origin && frame.height == cardHeight, "Freeze the scrolled volume, not the transformed button")
+            for zoom: CGFloat in [1, 1.05, 1.1, 1.12] {
+                let top = frame.minY - frame.height * pivot * (zoom - 1)
+                check(abs(top + cover.height * zoom / 2 - cover.midY) < 0.001,
+                      "One or two metadata lines cannot move the cover centre during preview")
+            }
+            check(NativeSeriesPresentationPolicy.volumePreviewFrame(card: touch, cover: nil, width: 100) == touch,
+                  "A disconnected anchor retains the captured press frame")
+        }
         check(NativeSeriesPresentationPolicy.duration(reduceMotion: false) == 0.26,
               "Panel and badge share a 260ms animation and teardown boundary")
         check(NativeSeriesPresentationPolicy.duration(reduceMotion: true) == 0.12,

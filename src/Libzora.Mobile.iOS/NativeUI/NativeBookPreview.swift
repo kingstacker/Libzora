@@ -46,13 +46,13 @@ final class NativeBookPreviewCenter: ObservableObject {
 
     func dismiss(immediate: Bool = false) {
         guard let current = request else { return }
+        guard immediate || !isDismissing else { return }
         dismissTask?.cancel()
         if immediate {
             isDismissing = false
             request = nil
             return
         }
-        guard !isDismissing else { return }
         isDismissing = true
         let dismissingId = current.id
         let duration = UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.36
@@ -95,13 +95,16 @@ struct NativeBookPreviewOverlay: View {
             let scale: CGFloat = reduceMotion ? 1 : (request.isListRow ? 1.03 : Self.scale)
             let sourceX = request.sourceFrame.midX - origin.x
             let halfWidth = (request.isListRow ? request.sourceFrame.width : request.coverWidth) * scale / 2
-            let centerX = min(max(sourceX, halfWidth), max(halfWidth, proxy.size.width - halfWidth))
+            let volume = request.source == .seriesVolume
+            let pivot = volume ? NativeSeriesPresentationPolicy.volumePreviewAnchorY(frame: request.sourceFrame) : 0.5
+            let centerX = volume ? sourceX : min(max(sourceX, halfWidth), max(halfWidth, proxy.size.width - halfWidth))
             let centerPoint = CGPoint(x: centerX, y: request.sourceFrame.midY - origin.y)
             // The local size is measured before scaleEffect.
             let defaultHeight = request.isListRow ? max(66, request.sourceFrame.height) : request.coverWidth * 1.45
-            let height = (cardHeight > 0 ? cardHeight : defaultHeight) * scale
-            let below = centerPoint.y + height / 2 + Self.gap
-            let above = centerPoint.y - height / 2 - Self.gap
+            let height = volume ? request.sourceFrame.height : (cardHeight > 0 ? cardHeight : defaultHeight)
+            let pivotY = centerPoint.y + (pivot - 0.5) * height
+            let below = pivotY + height * (1 - pivot) * scale + Self.gap
+            let above = pivotY - height * pivot * scale - Self.gap
             let bounds = NativeAdaptiveLayout.popupBounds(in: proxy.size,
                 safeArea: safeArea.offsetBy(dx: -origin.x, dy: -origin.y),
                 bottomBarInset: NativeTheme.bottomTabBarInset)
@@ -156,7 +159,8 @@ struct NativeBookPreviewOverlay: View {
                     .onTapGesture {}
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("book.preview.\(request.book.id)")
-                    .scaleEffect(expanded ? scale : 1)
+                    .frame(height: volume ? request.sourceFrame.height : nil, alignment: .top)
+                    .scaleEffect(expanded ? scale : 1, anchor: UnitPoint(x: 0.5, y: pivot))
                     .position(x: centerPoint.x, y: centerPoint.y)
 
                 NativeBookPreviewMenu(actions: request.actions, width: menuWidth, height: menuHeight,

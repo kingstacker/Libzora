@@ -225,6 +225,52 @@ public sealed class ICloudSyncTests
     }
 
     [Fact]
+    public async Task IncompleteMetadataBlocksPublicationAndBaselineUntilTheNextCompleteGather()
+    {
+        using var fileSystem = new FakeICloudFileSystem();
+        await using var a = await Device.CreateAsync(fileSystem);
+        await using var b = await Device.CreateAsync(fileSystem);
+        var book = await a.AddBookAsync();
+        Assert.False((await a.SyncAsync()).IsPartial); // A completed gather can be genuinely empty.
+        var snapshot = fileSystem.PathFor($"regions/china/libzora/devices/{b.Id}/snapshot.bin");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gather = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fileSystem.BeforeRefresh = token =>
+        {
+            started.TrySetResult();
+            return gather.Task.WaitAsync(token);
+        };
+
+        var firstSync = b.SyncAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(firstSync.IsCompleted);
+        Assert.False(File.Exists(snapshot));
+        gather.SetException(new TimeoutException("metadata fixture still pending"));
+        await Assert.ThrowsAsync<TimeoutException>(() => firstSync);
+        Assert.False(File.Exists(snapshot));
+        Assert.Null((await b.Service.GetStatusAsync(b.Id, b.Settings)).LastSyncAt);
+        Assert.Empty(await b.Library.SearchAsync());
+
+        fileSystem.BeforeRefresh = null;
+        Assert.Equal(1, (await b.SyncAsync()).BooksAdded);
+        var imported = Assert.Single(await b.Library.SearchAsync());
+        var path = await b.Service.EnsureBookFileDownloadedAsync(b.Id, b.Settings, Assert.Single(imported.Files));
+        Assert.Equal(book.Bytes, await File.ReadAllBytesAsync(path));
+        var previous = await File.ReadAllBytesAsync(snapshot);
+        var baseline = await b.Service.GetStatusAsync(b.Id, b.Settings);
+        Assert.NotNull(baseline.LastSyncAt);
+
+        await b.Library.DeleteAsync(book.BookId);
+        fileSystem.BeforeRefresh = _ => throw new IOException("metadata fixture failed to start");
+        await Assert.ThrowsAsync<IOException>(() => b.SyncAsync());
+        Assert.Equal(previous, await File.ReadAllBytesAsync(snapshot));
+        Assert.Equal(baseline, await b.Service.GetStatusAsync(b.Id, b.Settings));
+        fileSystem.BeforeRefresh = null;
+        await a.SyncAsync();
+        Assert.Single(await a.Library.SearchAsync());
+    }
+
+    [Fact]
     public async Task TwoDevicesUseTheExistingBookProgressAnnotationEncryptionAndDeletionProtocol()
     {
         using var fileSystem = new FakeICloudFileSystem();
@@ -361,6 +407,9 @@ public sealed class ICloudSyncTests
         public string? AccountIdentity { get; set; } = "fictional-apple-account-fingerprint";
         public List<ICloudSyncFileAccess> Accesses { get; } = [];
         public IOException? CoordinationFailure { get; set; }
+        public Func<CancellationToken, Task>? BeforeRefresh { get; set; }
+        public Task RefreshDirectoryAsync(string directoryPath, CancellationToken cancellationToken)
+            => BeforeRefresh?.Invoke(cancellationToken) ?? Task.CompletedTask;
         public Func<string, CancellationToken, Task>? BeforeDownload { get; set; }
         public Func<string, CancellationToken, Task>? BeforeUpload { get; set; }
         public string PathFor(string key) => Path.Combine(Root, key.Replace('/', Path.DirectorySeparatorChar));

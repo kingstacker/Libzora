@@ -11,8 +11,19 @@ public sealed class AppleICloudSyncFileSystem : IICloudSyncFileSystem
 {
     private static readonly NativeAccessor AccessorCallback = InvokeAccessor;
     private static readonly TimeSpan DownloadPollInterval = TimeSpan.FromMilliseconds(250);
-    private static readonly TimeSpan MetadataRefreshCooldown = TimeSpan.FromSeconds(10);
-    private long _lastMetadataRefreshTicks;
+    private readonly Func<double, (int Status, string? Error)> _refreshMetadata;
+
+    public AppleICloudSyncFileSystem() : this(RefreshMetadata) { }
+
+    internal AppleICloudSyncFileSystem(Func<double, (int Status, string? Error)> refreshMetadata)
+        => _refreshMetadata = refreshMetadata;
+
+    private static (int Status, string? Error) RefreshMetadata(double timeoutSeconds)
+    {
+        RequireApple();
+        var status = Native.RefreshMetadata(timeoutSeconds, out var error);
+        return (status, TakeString(error));
+    }
 
     public string ContainerIdentifier => ICloudSyncContainer.Identifier;
 
@@ -64,21 +75,21 @@ public sealed class AppleICloudSyncFileSystem : IICloudSyncFileSystem
 
     public Task RefreshDirectoryAsync(string directoryPath, CancellationToken cancellationToken)
     {
-        RequireApple();
         cancellationToken.ThrowIfCancellationRequested();
-        var now = DateTimeOffset.UtcNow.Ticks;
-        var previous = Volatile.Read(ref _lastMetadataRefreshTicks);
-        if (now - previous < MetadataRefreshCooldown.Ticks
-            || Interlocked.CompareExchange(ref _lastMetadataRefreshTicks, now, previous) != previous)
-        {
-            return Task.CompletedTask;
-        }
-
+        // The query is a listing barrier, not a best-effort prefetch. Another
+        // scan (possibly for a previous account) cannot satisfy this listing.
         return Task.Run(() =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            _ = Native.RefreshMetadata(2.0, out var error);
-            _ = TakeString(error);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (status, error) = _refreshMetadata(attempt == 0 ? 2.0 : 5.0);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (error is not null) throw FileOperationFailure(error);
+                if (status == 0) return;
+                if (status != 3) throw FileOperationFailure(null);
+            }
+            throw new TimeoutException(UiText.Get("等待 iCloud 文件超时，请检查网络连接后重试。"));
         }, cancellationToken).WaitAsync(cancellationToken);
     }
 

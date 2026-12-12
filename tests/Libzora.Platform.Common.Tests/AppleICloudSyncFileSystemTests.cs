@@ -7,6 +7,53 @@ namespace Libzora.Platform.Common.Tests;
 public sealed class AppleICloudSyncFileSystemTests
 {
     [Fact]
+    public async Task PendingMetadataHasABoundedRetryAndNeverCachesFailure()
+    {
+        var timeouts = new List<double>();
+        var fileSystem = new AppleICloudSyncFileSystem(seconds =>
+        {
+            timeouts.Add(seconds);
+            return (timeouts.Count <= 3 ? 3 : 0, null);
+        });
+
+        await Assert.ThrowsAsync<TimeoutException>(() => fileSystem.RefreshDirectoryAsync("fixture", CancellationToken.None));
+        Assert.Equal(new[] { 2.0, 5.0 }, timeouts);
+        await fileSystem.RefreshDirectoryAsync("fixture", CancellationToken.None);
+        Assert.Equal(new[] { 2.0, 5.0, 2.0, 5.0 }, timeouts);
+    }
+
+    [Theory]
+    [InlineData(2, "start failed")]
+    [InlineData(0, "native error")]
+    [InlineData(1, null)]
+    public async Task MetadataFailureCannotBeMistakenForAnEmptyDirectory(int status, string? error)
+    {
+        var calls = 0;
+        var fileSystem = new AppleICloudSyncFileSystem(_ => ++calls == 1 ? (status, error) : (0, null));
+        await Assert.ThrowsAsync<IOException>(() => fileSystem.RefreshDirectoryAsync("fixture", CancellationToken.None));
+        await fileSystem.RefreshDirectoryAsync("fixture", CancellationToken.None);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task CancelledGatherDoesNotRetryOrSatisfyAnotherListing()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        var fileSystem = new AppleICloudSyncFileSystem(_ =>
+        {
+            if (Interlocked.Increment(ref calls) != 1) return (0, null);
+            cancellation.Cancel();
+            return (3, null);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fileSystem.RefreshDirectoryAsync("fixture", cancellation.Token));
+        await fileSystem.RefreshDirectoryAsync("fixture", CancellationToken.None);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public void NativeCoordinationPreservesManagedExceptionsAndSupportsReadWriteAndIdempotentDelete()
     {
         if (!OperatingSystem.IsMacOS()) return;

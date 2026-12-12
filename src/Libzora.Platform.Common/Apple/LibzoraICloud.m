@@ -5,7 +5,7 @@
 
 #define LZ_EXPORT __attribute__((visibility("default")))
 // Strings crossing the ABI are malloc-owned UTF-8, freed by lz_icloud_free.
-// Operation results: 0 = success/ready, 1 = missing, 2 = error, 3 = downloading.
+// Operation results: 0 = success/ready, 1 = missing, 2 = error, 3 = pending (download/upload/metadata).
 typedef int (*LZAccessor)(void *context, const char *coordinatedPath);
 
 static void LZError(char **output, NSString *message)
@@ -281,9 +281,12 @@ LZ_EXPORT int lz_icloud_refresh_metadata(double timeoutSeconds, char **error)
 {
     if (error) *error = NULL;
     @autoreleasepool { @try {
-        if (!NSFileManager.defaultManager.ubiquityIdentityToken) return 0;
+        if (!NSFileManager.defaultManager.ubiquityIdentityToken) {
+            LZError(error, @"iCloud identity is unavailable.");
+            return 2;
+        }
         double clamped = timeoutSeconds < 0.2 ? 0.2 : (timeoutSeconds > 5.0 ? 5.0 : timeoutSeconds);
-        __block BOOL finished = NO;
+        __block NSString *startError = nil;
         NSMetadataQuery *query = [[NSMetadataQuery alloc] init];
         query.searchScopes = @[NSMetadataQueryUbiquitousDocumentsScope];
         query.predicate = [NSPredicate predicateWithFormat:@"%K LIKE '*'", NSMetadataItemFSNameKey];
@@ -297,20 +300,26 @@ LZ_EXPORT int lz_icloud_refresh_metadata(double timeoutSeconds, char **error)
                         object:query
                          queue:queue
                     usingBlock:^(__unused NSNotification *note) {
-                        finished = YES;
                         dispatch_semaphore_signal(signal);
                     }];
         [queue addOperationWithBlock:^{
-            if (![query startQuery]) {
-                dispatch_semaphore_signal(signal);
+            @try {
+                if ([query startQuery]) return;
+                startError = @"The iCloud metadata query could not start.";
+            } @catch (NSException *exception) {
+                startError = exception.reason ?: @"The iCloud metadata query failed.";
             }
+            dispatch_semaphore_signal(signal);
         }];
-        dispatch_semaphore_wait(signal, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(clamped * NSEC_PER_SEC)));
+        long timedOut = dispatch_semaphore_wait(signal,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(clamped * NSEC_PER_SEC)));
         [NSNotificationCenter.defaultCenter removeObserver:observer];
-        [queue addOperationWithBlock:^{
-            [query stopQuery];
-        }];
-        [queue waitUntilAllOperationsAreFinished];
-        return finished ? 0 : 0;
+        // Cleanup stays on the query queue. Do not wait past the deadline
+        // for a blocked start, or let a late notification turn into success.
+        [queue addOperationWithBlock:^{ [query stopQuery]; }];
+        if (timedOut) return 3;
+        if (startError) { LZError(error, startError); return 2; }
+        // Only DidFinishGathering is success, including zero results.
+        return 0;
     } @catch (NSException *exception) { LZError(error, exception.reason); return 2; } }
 }

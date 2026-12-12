@@ -421,7 +421,8 @@ struct NativeFeedback: ViewModifier {
         content.overlay(alignment: .bottom) {
             let message = active ? store.toast : nil
             let tabHeight = message == nil ? 0 : NativeTheme.bottomTabBarInset - store.windowSafeAreaInsets.bottom
-            NativeToast(message: message, bottomInset: max(34, tabHeight + 12))
+            // Keep the detail page’s fixed Read action clear even when it hides the tab bar.
+            NativeToast(message: message, bottomInset: max(80, tabHeight + 12))
         }
     }
 }

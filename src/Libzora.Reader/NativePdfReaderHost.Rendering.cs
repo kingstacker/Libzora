@@ -268,11 +268,13 @@ public sealed partial class NativePdfReaderHost
             if (_speechHighlight is { } speech && speech.Page == pageNumber)
                 foreach (var rect in GetLocalRangeBounds(pageNumber, speech.Start, speech.Start + speech.Length))
                     context.FillRectangle(new SolidColorBrush(Color.FromArgb(65, 100, 160, 95)), rect.Inflate(1));
-            if (_selectionPage == pageNumber)
+            var selectedRanges = _selectionPage == pageNumber
+                ? _selectionRanges ?? [new(_selectionStart, _selectionEnd)]
+                : TouchRangesOnPage(pageNumber);
+            if (selectedRanges is not null)
             {
                 var selection = new GeometryGroup { FillRule = FillRule.NonZero };
-                foreach (var rect in (_selectionRanges ?? [new(_selectionStart, _selectionEnd)])
-                    .SelectMany(range => GetLocalRangeBounds(pageNumber, range.Start, range.End)))
+                foreach (var rect in selectedRanges.SelectMany(range => GetLocalRangeBounds(pageNumber, range.Start, range.End)))
                     selection.Children.Add(new RectangleGeometry(rect.Inflate(1)));
                 if (selection.Children.Count > 0)
                 {

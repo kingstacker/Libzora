@@ -426,13 +426,13 @@ public sealed partial class NativePdfReaderHost
         return true;
     }
 
-    private void ActivatePage(int page, bool emitPage = true)
+    private void ActivatePage(int page, bool emitPage = true, bool preserveSelection = false)
     {
         page = Math.Clamp(page, 1, Math.Max(1, PageCount));
         if (PageNumber == page) return;
         PageNumber = page;
         if (_documentPath is not null) Source = new Uri(new Uri(_documentPath).AbsoluteUri + $"#page={page}");
-        ClearSelection();
+        if (!preserveSelection) ClearSelection();
         _speechHighlight = null;
         RebuildSearch(_searchQuery);
         if (emitPage) EmitPage();

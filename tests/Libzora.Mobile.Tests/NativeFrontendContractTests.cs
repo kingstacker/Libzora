@@ -41,7 +41,7 @@ public sealed class NativeFrontendContractTests
         var state = new NativeReaderState(true, true, false, "测试书", "第一章", "3 / 9", 32.5,
             false, null, TtsPlaybackState.Paused, "已暂停", "所选文字")
         {
-            SelectionBounds = new(16, 120, 180, 390, 760)
+            SelectionBounds = new(16, 120, 180, 390, 760, new(16, 130, 0, -16), new(93, 170, 0, 16))
         };
         using var document = JsonDocument.Parse(Serialize(Data(("type", "reader"), ("reader", state))));
         var reader = document.RootElement.GetProperty("reader");
@@ -56,6 +56,8 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(180, bounds.GetProperty("bottom").GetDouble());
         Assert.Equal(390, bounds.GetProperty("viewportWidth").GetDouble());
         Assert.Equal(760, bounds.GetProperty("viewportHeight").GetDouble());
+        Assert.Equal(-16, bounds.GetProperty("start").GetProperty("dy").GetDouble());
+        Assert.Equal(93, bounds.GetProperty("end").GetProperty("x").GetDouble());
         Assert.Equal(JsonValueKind.Null, reader.GetProperty("error").ValueKind);
 
         using var preferences = JsonDocument.Parse(Serialize(new MobilePreferences

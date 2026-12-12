@@ -122,6 +122,7 @@ public partial class ReaderPage
         _selection = selection;
         if (_usesNativeFrontend)
         {
+            _handles = (_readerHost as IReaderTouchSelectionHost)?.TouchHandles();
             NotifyNativeState();
             return;
         }
@@ -133,6 +134,8 @@ public partial class ReaderPage
 
     private void HideSelectionBar()
     {
+        _selectionDrag = null;
+        _handles = null;
         _selection = null;
         SelectionLayer.IsVisible = false;
         NotifyNativeState();

@@ -297,7 +297,7 @@ public partial class ReaderPage
             // A tap outside the floating toolbar dismisses the selection
             // instead of turning the page or toggling the chrome.
             CancelPress();
-            ClearSelection();
+            if (!TryPressSelection(e)) ClearSelection();
             e.Handled = true;
             return;
         }
@@ -341,6 +341,7 @@ public partial class ReaderPage
 
     private void CancelPress()
     {
+        _selectionDrag = null;
         _longPress.Stop();
         _pressPoint = null;
         _selectionArmed = false;
@@ -383,6 +384,7 @@ public partial class ReaderPage
     /// <summary>Stops the host from treating a finger drag as a text selection.</summary>
     private void OnSurfaceMoved(object? sender, PointerEventArgs e)
     {
+        if (DragSelection(e)) return;
         if (TrackTouchMoved(e))
         {
             e.Handled = true;
@@ -559,6 +561,7 @@ public partial class ReaderPage
 
     private void OnSurfaceReleased(object? sender, PointerReleasedEventArgs e)
     {
+        DragSelection(e);
         if (TrackTouchReleased(e))
         {
             CancelInteractiveDragImmediate();

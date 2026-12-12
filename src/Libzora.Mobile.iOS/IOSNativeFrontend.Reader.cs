@@ -175,6 +175,10 @@ internal sealed partial class IOSNativeFrontend
                         Number(args, "minutes", 0),
                         Flag(args, "afterChapter", false));
                     break;
+                case "reader.adjustSelection":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        reader.NativeAdjustSelection(Flag(args, "start", false), Number(args, "step"));
+                    break;
                 case "reader.clearSelection": reader.NativeClearSelection(); break;
                 case "reader.footnoteDismiss": reader.NativeDismissFootnote(); break;
                 case "reader.footnoteJump": await reader.NativeJumpFootnoteAsync(); break;

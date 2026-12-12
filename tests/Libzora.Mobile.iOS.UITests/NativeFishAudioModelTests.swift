@@ -25,7 +25,9 @@ final class NativeFishAudioModelTests: XCTestCase {
         engine.buttons["Fish Audio"].tap()
         let model = app.buttons["speech.fish.model"]
         XCTAssertTrue(model.waitForExistence(timeout: 10))
-        XCTAssertEqual(model.value as? String, "S3 Pro Free")
+        waitForModel("S3 Pro Free")
+        let fees = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '模型可用性与费用'")).firstMatch
+        XCTAssertTrue(fees.waitForExistence(timeout: 5))
         capture("Fish模型-原生选择器")
         model.tap()
         for title in ["S3 Pro Free", "S3 Pro", "Drama 3"] {
@@ -57,7 +59,8 @@ final class NativeFishAudioModelTests: XCTestCase {
 
     private func waitForModel(_ name: String) {
         let selected = app.buttons["speech.fish.model"]
-        let predicate = NSPredicate(format: "value == %@ AND enabled == true", name)
+        // Native pickers can expose the selected option as a separate value or in the label.
+        let predicate = NSPredicate(format: "(value == %@ OR label ENDSWITH %@) AND enabled == true", name, name)
         let updated = XCTNSPredicateExpectation(predicate: predicate, object: selected)
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
     }

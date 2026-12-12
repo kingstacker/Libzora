@@ -36,6 +36,7 @@ struct NativeSpeechSettings: View {
     @State private var previewing = false
 
     private var isFish: Bool { provider == "fish-audio" }
+    private var selectedModel: SpeechModel? { fishModels.first(where: { $0.id == fishModel }) }
     private var selectedVoiceCulture: String {
         if isFish { return "zh-CN" }
         if systemVoice == "zh-CN-XiaoxiaoNeural" { return detectedLanguage == "en" ? "en-US" : "zh-CN" }
@@ -64,13 +65,15 @@ struct NativeSpeechSettings: View {
                         }
                     }
                     .accessibilityIdentifier("speech.fish.model")
+                    .accessibilityLabel(L("Fish Audio 模型"))
+                    .accessibilityValue(Text(selectedModel?.name ?? fishModel))
                 } footer: {
-                    if let selected = fishModels.first(where: { $0.id == fishModel }) {
-                        Text(L(selected.description))
-                            .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let selectedModel { Text(L(selectedModel.description)) }
+                        Text(L("模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。"))
                     }
-                    Text(L("模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。"))
-                        .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+                    .font(NativeTheme.font(12, relativeTo: .caption))
+                    .foregroundStyle(NativeTheme.secondary)
                 }
                 Section {
                     SecureField(hasApiKey ? L("已保存，留空保持不变") : "API Key", text: $apiKey)

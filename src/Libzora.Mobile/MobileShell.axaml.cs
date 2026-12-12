@@ -131,12 +131,14 @@ public partial class MobileShell : UserControl
 
     // The iOS shell mounts behind its welcome screen. A Loaded or foreground
     // event is not consent, even if a restored regional session already exists.
-    private bool CanRunAutomaticServices => !_services.UsesNativeRoot || Preferences.Current.OnboardingAccepted;
+    private bool CanRunAutomaticServices => !_services.UsesNativeRoot ||
+        (Preferences.Current.OnboardingAccepted && !_services.NetworkPermit.IsCancellationRequested);
 
     public void StartNativeServices()
     {
         if (!CanRunAutomaticServices || MobileDataCoordinator.IsRestartRequired) return;
-        StartDeviceChecks();
+        if (_deviceChecksStarted) _ = CheckDevicesIfDueAsync();
+        else StartDeviceChecks();
         RequestAutoSync(AutoSyncGap.OnStart);
     }
 
@@ -159,13 +161,15 @@ public partial class MobileShell : UserControl
             if (_modules.IsDisposed) return;
             await ConfirmAsync("会员即将到期", args.Message, "知道了");
         });
-        _modules.Accounts.Monitor.Start();
+        _modules.Accounts.Monitor.Start(() => _services.NetworkPermit);
     }
 
     public async Task CheckDevicesIfDueAsync()
     {
         if (!CanRunAutomaticServices) return;
-        try { await _modules.Accounts.Monitor.CheckIfDueAsync(); }
+        var permit = _services.NetworkPermit;
+        try { await _modules.Accounts.Monitor.CheckIfDueAsync(permit); }
+        catch (OperationCanceledException) when (permit.IsCancellationRequested) { }
         catch (Exception error) when (error is InvalidOperationException or IOException) { }
     }
 

@@ -35,6 +35,17 @@ struct NativeShell: View {
     }
 
     var body: some View {
+        if store.needsNetworkChoice && !store.restartRequired {
+            // Do not mount the shelf, reader, modal presenters or launch task
+            // until a decision is saved. The store still holds widget intents.
+            NativeNetworkChoiceView(store: store)
+                .onAppear { store.dismissLaunchBrandCover() }
+        } else {
+            mainShell
+        }
+    }
+
+    @ViewBuilder private var mainShell: some View {
         let activeSeries = seriesCenter.request.flatMap { request in
             store.seriesSnapshot(for: request.seriesID).map { (request, $0) }
         }

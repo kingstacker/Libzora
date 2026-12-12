@@ -123,7 +123,7 @@ public sealed class IOSFileImportSource : IFileImportSource
                 if (failure is not null) throw failure;
                 if (error is not null || !copied) throw new IOException();
                 if (url.Path is { } source) CleanupInboxCopyIfNeeded(source);
-            });
+            }, IOSMobileHost.WaitForChoiceAsync());
 
     private static void CleanupInboxCopyIfNeeded(string sourcePath)
     {

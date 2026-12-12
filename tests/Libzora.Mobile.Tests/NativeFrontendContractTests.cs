@@ -35,6 +35,33 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(gated, IOSNativeRequestPolicy.RequiresConsent(command, args.RootElement));
     }
 
+    [Theory]
+    [InlineData("settings.network.set", "{}", false, false)]
+    [InlineData("settings.profile", "{}", false, false)]
+    [InlineData("settings.account.get", "{}", false, false)]
+    [InlineData("settings.account.get", "{\"validateSession\":true}", false, true)]
+    [InlineData("settings.account.login", "{}", false, true)]
+    [InlineData("settings.membership.storekit.verify", "{}", false, true)]
+    [InlineData("settings.sync.run", "{}", false, true)]
+    [InlineData("settings.sync.readiness", "{}", false, true)]
+    [InlineData("reader.open", "{}", false, false)]
+    [InlineData("reader.translate", "{}", false, true)]
+    [InlineData("reader.ai", "{}", false, true)]
+    [InlineData("reader.speech", "{}", true, true)]
+    [InlineData("reader.speech", "{}", false, false)]
+    [InlineData("reader.selectionSpeech", "{}", true, true)]
+    [InlineData("settings.speech.preview", "{\"provider\":\"fish-audio\"}", false, true)]
+    [InlineData("settings.speech.preview", "{\"provider\":\"system\"}", false, false)]
+    [InlineData("book.export", "{}", false, false)]
+    [InlineData("book.kindle", "{}", false, true)]
+    [InlineData("dictionary.wikipedia", "{}", false, true)]
+    [InlineData("library.import", "{}", false, false)]
+    public void OfflineReadingDoesNotImplyPermissionToUseAProvider(string command, string json, bool remoteVoice, bool expected)
+    {
+        using var args = JsonDocument.Parse(json);
+        Assert.Equal(expected, IOSNativeRequestPolicy.RequiresNetwork(command, args.RootElement, remoteVoice));
+    }
+
     [Fact]
     public void ReaderEventUsesSwiftFieldNamesAndNumericEnums()
     {

@@ -15,7 +15,7 @@ internal sealed class IOSImportBatch
     // Acquire access inside the URL callback, but never probe or copy the provider's
     // file there. Keep the URL (not a reconstructed path) alive until the read ends.
     internal static async Task<IOSImportBatch> StageExternalAsync(
-        string? name, Func<bool> start, Action stop, Action<string> copy)
+        string? name, Func<bool> start, Action stop, Action<string> copy, Task? beforeRead = null)
     {
         var batch = new IOSImportBatch();
         if (!Books.Contains(Path.GetExtension(name) ?? "") &&
@@ -30,6 +30,9 @@ internal sealed class IOSImportBatch
             var scoped = start();
             try
             {
+                // Keep the security scope alive but do not coordinate a provider
+                // read under the first-launch choice screen.
+                if (beforeRead is not null) await beforeRead.ConfigureAwait(false);
                 await ExternalCopies.WaitAsync().ConfigureAwait(false);
                 try
                 {

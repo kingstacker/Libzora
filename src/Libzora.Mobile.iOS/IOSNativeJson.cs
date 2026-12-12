@@ -162,10 +162,22 @@ internal partial class IOSNativeJsonContext : JsonSerializerContext;
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy
 {
+    // Opening/exporting existing local files stays available. Their lazy
+    // cloud downloads check the live permit only if a file is missing.
+    internal static bool RequiresNetwork(string command, JsonElement args, bool onlineVoice) => command switch
+    {
+        "reader.open" or "book.export" => false,
+        "reader.speech" or "reader.selectionSpeech" => onlineVoice,
+        "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&
+            args.TryGetProperty("provider", out var provider) && provider.GetString() == FishAudioTtsEngine.ProviderId,
+        _ => RequiresConsent(command, args)
+    };
+
     internal static bool RequiresConsent(string command, JsonElement args) => command switch
     {
         "settings.account.get" => args.ValueKind == JsonValueKind.Object
             && args.TryGetProperty("validateSession", out var validate) && validate.ValueKind == JsonValueKind.True,
+        "reader.ai" or "reader.translate" or "reader.speech" or "reader.selectionSpeech" or
         "reader.open" or "reader.fontDownload" or "book.export" or "book.kindle" or
         "dictionary.wikipedia" or "dictionary.ai" or "settings.speech.preview" or
         "settings.ai.test" or "settings.ai.models" => true,

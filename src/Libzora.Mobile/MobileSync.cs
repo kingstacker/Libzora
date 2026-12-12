@@ -75,6 +75,9 @@ public sealed class MobileSync(ApplicationModules modules)
     {
         using var operation = MobileDataCoordinator.TryBeginOperation();
         if (operation is null) return;
+        using var permitted = CancellationTokenSource.CreateLinkedTokenSource(services.NetworkPermit, cancellationToken);
+        if (permitted.IsCancellationRequested) return;
+        cancellationToken = permitted.Token;
         using var modules = MobileComposition.Create(services);
         // Initialization completes any interrupted import before settings are read.
         await modules.Library.Books.InitializeAsync(cancellationToken);

@@ -244,6 +244,7 @@ Large services are split by responsibility so one change opens one file:
   `NativeReaderHighlightPalette.swift`,
   `NativeReaderAdvancedTypography.swift`, `NativeReaderLatinFontPicker.swift`),
   settings, account, membership, theme, widgets.
+- `NativeUI/NativeNetworkChoice.swift` — first-launch online/offline choice; NativeDataSafetyPolicy and IOSMobileHost keep the installation preference separate from the legal agreement and regional backups.
 - `NativeUI/NativeBridge.swift` — store, bridge requests/events, preferences and library refresh;
   `NativeBridge.Events.swift` — typed events and reader-session state;
   `NativeBridge.Account.swift` — region/account-scoped device-only Apple credential identifiers, foreground/revocation checks and offline local invalidation;

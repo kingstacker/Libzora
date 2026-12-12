@@ -86,6 +86,7 @@ public partial class MobileShell
     public async void RequestAutoSync(TimeSpan minimumGap)
     {
         if (!CanRunAutomaticServices || _backupBlocked || DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
+        var permit = _services.NetworkPermit;
         // Defer automatic background sync while reading in power-saving mode to
         // avoid waking Wi-Fi/cellular radios; sync resumes when leaving the reader.
         if (VisibleReaderPage is { IsPowerSavingActive: true }) return;
@@ -97,7 +98,7 @@ public partial class MobileShell
             await EnsureReaderDataAsync();
             var stored = await _modules.Sync.Service.LoadSettingsAsync();
             if (stored.Settings is not { Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true }) return;
-            var result = await Sync.RunAsync(stored, null, (_, _) => Task.FromResult(false), CancellationToken.None, operation);
+            var result = await Sync.RunAsync(stored, null, (_, _) => Task.FromResult(false), permit, operation);
             if (result is null) ShowToast("同步发现待确认的删除，请到 S3 同步页处理");
             else
             {

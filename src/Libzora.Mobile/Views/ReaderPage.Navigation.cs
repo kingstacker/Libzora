@@ -135,6 +135,7 @@ public partial class ReaderPage
             UseCachedScrollRendering = _usesNativeFrontend,
             PaginatedChapterPreloadEnabled = _usesNativeFrontend
         };
+        host.PaginatedMangaPreloadEnabled = _usesNativeFrontend;
         _readerHost = host;
         AttachNativePresentationFrameHost();
         RefreshReaderAppearance();
@@ -586,13 +587,14 @@ public partial class ReaderPage
             }
             else if (type.GetString() == "readerObject" && _usesNativeFrontend)
             {
-                _tapConsumed = true;
                 var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
                 if (IsMangaMode && kind is "imageTap" or "image")
                 {
-                    // Manga mode handles taps, double-tap zoom, and pinch in-place.
+                    // No viewer consumed this tap. Let the surface finish its
+                    // own page turn or in-place zoom, including over an image.
                     return;
                 }
+                _tapConsumed = true;
                 if (kind == "imageTap")
                 {
                     var ratio = root.TryGetProperty("ratio", out var ratioElement) && ratioElement.ValueKind == JsonValueKind.Number

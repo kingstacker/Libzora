@@ -3,7 +3,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Libzora.Core;
 using Libzora.Infrastructure;
+using SkiaSharp;
 using Libzora.Layout;
 using Xunit;
 
@@ -80,6 +82,96 @@ public sealed partial class ReaderPageTransitionTests
         await f.Reader.TurnAsync(1);
         Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
         Assert.Equal(0, f.Host.CurrentPage);
+        return true;
+    }, CancellationToken.None);
+
+    private static async Task PrepareComic(ScrollFixture f, int direction, bool preload = true)
+    {
+        for (var index = 0; index < f.Chapters.Length; ++index)
+        {
+            using var bitmap = new SKBitmap(540, 810);
+            bitmap.Erase(new SKColor((byte)(45 + index * 10), 80, 95));
+            using var image = SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Jpeg, 85);
+            await File.WriteAllBytesAsync(Path.Combine(f.Root, $"page-{index}.jpg"), data.ToArray());
+            await File.WriteAllTextAsync(f.Chapters[index],
+                $"<html><body><p><img src='page-{index}.jpg'/></p></body></html>");
+        }
+        GetField<MobileShell>(f.Reader, "_shell").Preferences.Update(p => p with
+        {
+            MangaMode = true, MangaDirection = direction, MangaAutoCrop = true,
+            ReaderPageAnimation = MobilePageAnimation.None
+        });
+        var settings = GetField<ReaderLayoutSettings>(f.Reader, "_layout") with
+        {
+            MangaMode = true, MangaAutoCrop = true
+        };
+        SetField(f.Reader, "_layout", settings);
+        SetField(f, "_layout", settings);
+        f.Host.ReaderObjectsEnabled = true;
+        f.Host.PaginatedMangaPreloadEnabled = preload;
+        f.Host.PaginatedChapterPreloadEnabled = true;
+        await f.Navigate(0);
+    }
+
+    [Theory]
+    [InlineData(0, 50)]
+    [InlineData(1, 340)]
+    public Task NativeFittedComicTurnsAtTheEdgeWithoutWaitingForZoom(int direction, int edge) =>
+        session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0, 0, 0], flow: 1);
+        await PrepareComic(f, direction);
+        await WaitUntil(() => f.Host.CanPreviewChapterDrag(1));
+        var original = GetField<ChapterLayout>(f.Host, "_layout");
+        var neighbor = CachedPaginatedLayout(f.Host, f.Chapters[1]);
+        Assert.Single(neighbor!.Pages[0].Images);
+        Assert.True(f.Host.TryBeginChapterDragPreview(1));
+        f.Host.EndChapterDragPreview();
+        Assert.Equal(f.Chapters[0], f.Host.LoadedChapterPath);
+        for (var i = 1; i <= 2; i++)
+        {
+            var point = new Point(edge, 420);
+            f.Window.MouseDown(point, MouseButton.Left);
+            f.Window.MouseUp(point, MouseButton.Left);
+            // The immediate action is posted at input priority after object hits.
+            // No wall-clock assertion: the zoom gesture timer must stay disarmed.
+            await Render();
+            Assert.Equal(DateTimeOffset.MinValue, GetField<DateTimeOffset>(f.Reader, "_lastPdfTapAt"));
+            await WaitUntil(() => f.Host.LoadedChapterPath == f.Chapters[i]
+                && !GetField<bool>(f.Reader, "_turning"));
+            Assert.Equal(1, f.Host.MangaZoom);
+            if (i == 1)
+            {
+                Assert.Same(neighbor, GetField<ChapterLayout>(f.Host, "_layout"));
+                Assert.Same(original, CachedPaginatedLayout(f.Host, f.Chapters[0]));
+            }
+        }
+        await f.Reader.TurnAsync(-1);
+        Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
+        return true;
+    }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(0, true, false)]
+    [InlineData(1, false, false)]
+    [InlineData(1, true, true)]
+    public Task ComicPreloadRequiresOptInFittedModeAndPower(int flow, bool enabled, bool powerSaving) =>
+        session.Session.Dispatch<bool>(async () =>
+    {
+        var started = 0;
+        await using var f = await ScrollFixture.Create([0, 0, 0], flow: flow);
+        f.Host.SetPowerSavingMode(powerSaving);
+        f.Host.PaginatedComposeStarting = (path, _, _) =>
+        {
+            if (Path.GetFileName(path) == "chapter-1.xhtml") Interlocked.Increment(ref started);
+        };
+        await PrepareComic(f, flow == 0 ? 2 : 1, enabled);
+        await Render();
+        await f.Host.PaginatedPreloadIdleTask;
+        Assert.Equal(0, started);
+        Assert.Equal((0, 0L), f.Host.PaginatedPreloadSnapshot);
+        Assert.False(f.Host.CanPreviewChapterDrag(1));
         return true;
     }, CancellationToken.None);
 

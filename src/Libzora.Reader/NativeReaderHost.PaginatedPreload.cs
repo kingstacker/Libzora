@@ -39,8 +39,11 @@ public sealed partial class NativeReaderHost
         }
     }
 
+    /// <summary>Opt into neighboring image chapters in single-page mode; never spreads or Webtoon.</summary>
+    public bool PaginatedMangaPreloadEnabled { get; set; }
+
     private bool CanPreloadPaginatedChapter => _paginatedPreloadEnabled && !_disposed
-        && IsPaginated && !_settings.MangaMode;
+        && IsPaginated && (!_settings.MangaMode || PaginatedMangaPreloadEnabled && !IsSpread && !PowerSavingMode);
 
     // Desktop alternates two live hosts. A previously visible chapter is reusable
     // only under the same conditions as a prepared layout, with no transient ink.
@@ -202,6 +205,9 @@ public sealed partial class NativeReaderHost
                 token.ThrowIfCancellationRequested();
                 var content = NativeReaderChapterContentCache.Shared.Load(target.Path, settings.ParagraphIndent, null, token);
                 if (EstimatePaginatedWeight(content, null) > PaginatedPreloadMaximumWeight) return null;
+                // Image-only EPUBs often store each sheet as its own chapter.
+                // Do not speculatively lay out a full album or scan all its borders.
+                if (settings.MangaMode && content.Blocks.Sum(block => block.Items.Count) > 8) return null;
                 composeStarting?.Invoke(target.Path, target.Complete, token);
                 token.ThrowIfCancellationRequested();
                 using var engine = new TypesetEngine(fonts, ownsFonts: false);
@@ -211,6 +217,17 @@ public sealed partial class NativeReaderHost
                 var stop = target.Complete ? null : ResolveInitialComposeStop(content, null, null, null);
                 var layout = engine.Compose(content, options, token, stopAfterTextOffset: stop);
                 token.ThrowIfCancellationRequested();
+                if (settings.MangaMode)
+                {
+                    if (layout.Pages.Count == 0) return null;
+                    var edge = target.Complete ? layout.Pages[^1] : layout.Pages[0];
+                    if (edge.Images.Count != 1) return null;
+                    var path = edge.Images[0].Path;
+                    if (!CanWarmComicImage(path)) return null;
+                    using var pin = PinImages([path]);
+                    if (ResolveImage(path) is null) return null;
+                    token.ThrowIfCancellationRequested();
+                }
                 return new PaginatedChapter(identity, content, layout, EstimatePaginatedWeight(content, layout));
             }, work.Cancellation.Token);
             _ = PublishPaginatedWorkAsync(work);

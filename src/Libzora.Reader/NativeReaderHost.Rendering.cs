@@ -228,8 +228,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     private TypesetFontLibrary FontsForPainting => Engine.Fonts;
 
+    // All callers pin their paths until they have finished painting or warming.
+    // Share a decode when a fast turn overtakes prefetch without holding the
+    // cache lock during file IO or making unrelated images wait.
+    private static readonly Dictionary<string, Lazy<SKImage?>> PendingImageDecodes = new(StringComparer.OrdinalIgnoreCase);
+
     private static SKImage? ResolveImage(string path)
     {
+        Lazy<SKImage?> decode;
         lock (ImageCacheLock)
         {
             if (ImageCache.TryGetValue(path, out var cached))
@@ -237,8 +243,20 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 ImageCache[path] = (cached.Image, ++_imageCacheTick);
                 return cached.Image;
             }
+            if (!PendingImageDecodes.TryGetValue(path, out decode!))
+                PendingImageDecodes[path] = decode = new(() => DecodeAndCacheImage(path));
         }
+        try { return decode.Value; }
+        finally
+        {
+            lock (ImageCacheLock)
+                if (PendingImageDecodes.GetValueOrDefault(path) == decode)
+                    PendingImageDecodes.Remove(path);
+        }
+    }
 
+    private static SKImage? DecodeAndCacheImage(string path)
+    {
         SKImage? image;
         try
         {
@@ -253,21 +271,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
         lock (ImageCacheLock)
         {
-            if (ImageCache.TryGetValue(path, out var raced))
-            {
-                // Another reader finished the same decode while we were busy.
-                image.Dispose();
-                ImageCache[path] = (raced.Image, ++_imageCacheTick);
-                return raced.Image;
-            }
-
             ImageCache[path] = (image, ++_imageCacheTick);
+            _decodedImageBytes += (long)image.Width * image.Height * 4;
             TrimImageCacheLocked();
         }
         return image;
     }
 
-    private static IDisposable PinImages(IEnumerable<string> paths)
+    internal static IDisposable PinImages(IEnumerable<string> paths)
     {
         var pinned = paths
             .Where(path => !string.IsNullOrWhiteSpace(path))
@@ -286,9 +297,23 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return new ImagePin(pinned);
     }
 
+    // Some codecs (e.g. PNG) ignore the requested subsampling dimensions.
+    // Do not decode an oversized scan just to prepare an optional neighbour.
+    private static bool CanWarmComicImage(string path)
+    {
+        using var codec = SKCodec.Create(path);
+        if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0
+            || (long)codec.Info.Width * codec.Info.Height > 16_000_000) return false;
+        var target = ScaledImageInfo(codec, codec.Info, ImageDecodeMaxDimension);
+        return (long)target.Width * target.Height * 4 <= MobileImageBudget / 4;
+    }
+
+    private static long _decodedImageBytes;
+    private const long MobileImageBudget = 64L * 1024 * 1024;
+
     private static void TrimImageCacheLocked()
     {
-        while (ImageCache.Count > ImageCacheCapacity)
+        while (ImageCache.Count > ImageCacheCapacity || OperatingSystem.IsIOS() && _decodedImageBytes > MobileImageBudget)
         {
             string? oldestKey = null;
             var oldestUse = long.MaxValue;
@@ -299,6 +324,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 oldestKey = entry.Key;
             }
             if (oldestKey is null || !ImageCache.Remove(oldestKey, out var stale)) break;
+            _decodedImageBytes -= (long)stale.Image.Width * stale.Image.Height * 4;
             stale.Image.Dispose();
         }
     }
@@ -370,9 +396,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private static SKImage? DecodeImageScaled(string path)
     {
         using var bitmap = DecodeSkBitmap(path, ImageDecodeMaxDimension);
-        return bitmap is null
-            ? null
-            : SKImage.FromPixelCopy(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes);
+        if (bitmap is null) return null;
+        // An immutable bitmap lets Skia share its pixel storage with the cached
+        // image. The image keeps that storage alive after disposal of the bitmap.
+        bitmap.SetImmutable();
+        return SKImage.FromBitmap(bitmap);
     }
 
     private static SKBitmap? DecodeSkBitmap(string path, int maxDimension)

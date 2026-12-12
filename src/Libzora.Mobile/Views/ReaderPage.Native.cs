@@ -205,6 +205,7 @@ public partial class ReaderPage
         if (_readerHost is NativeReaderHost native)
         {
             native.ReaderObjectsEnabled = true;
+            native.PaginatedMangaPreloadEnabled = true;
             native.PaginatedChapterPreloadEnabled = true;
             SyncScrollNextChapterPath(native, _chapterIndex);
         }

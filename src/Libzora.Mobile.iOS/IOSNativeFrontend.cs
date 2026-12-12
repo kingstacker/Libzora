@@ -69,7 +69,6 @@ internal sealed partial class IOSNativeFrontend
             Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         shell.Modules.Accounts.Service.StatusChanged += (_, status) =>
             Publish(Data(("type", "accountChanged"), ("account", status)));
-        shell.DeveloperModeChanged += (_, _) => Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         UiText.LanguageChanged += (_, _) =>
         {
             Publish(Data(("type", "language"), ("language", UiText.CurrentLanguage)));
@@ -268,7 +267,6 @@ internal sealed partial class IOSNativeFrontend
         // first frame, so an early native tap never saves Swift's placeholders
         // over the user's existing reading and appearance settings.
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
-        Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
         Publish(Data(("type", "syncEntitlements"), ("enabled", AccountAvailability.EnforceSyncEntitlements)));
         Publish(Data(("type", "accountAvailability"),
             ("china", AccountAvailability.IsAccountAvailable(AccountRegion.China)),

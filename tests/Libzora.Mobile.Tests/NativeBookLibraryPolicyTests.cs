@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Libzora.Core;
+using Libzora.Infrastructure;
 using Libzora.iOSHead;
 using Xunit;
 using static Libzora.iOSHead.IOSNativeJson;
@@ -8,6 +9,48 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeBookLibraryPolicyTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KindleSendsOnlyTheApprovedBookAndDestination(bool approve)
+    {
+        var settings = new KindleEmailSettings { KindleEmailAddress = "reader@example.invalid", SmtpHost = "mail.example.invalid" };
+        var sent = 0;
+        var result = await IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+            settings, "private/book.epub", "Fiction", (_, summary, _) =>
+            {
+                Assert.Contains(settings.KindleEmailAddress, summary);
+                Assert.Contains(settings.SmtpHost, summary);
+                Assert.Contains("Fiction", summary);
+                Assert.Contains("book.epub", summary);
+                Assert.DoesNotContain("private/", summary);
+                settings.KindleEmailAddress = "other@example.invalid";
+                return Task.FromResult(approve);
+            }, (delivery, path, title, _) =>
+            {
+                Assert.Equal("reader@example.invalid", delivery.KindleEmailAddress);
+                Assert.Equal("private/book.epub", path);
+                Assert.Equal("Fiction", title);
+                sent++;
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+        Assert.Equal(approve, result);
+        Assert.Equal(approve ? 1 : 0, sent);
+    }
+
+    [Fact]
+    public async Task CancellingKindleWhilePromptIsVisibleNeverSends()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+                new KindleEmailSettings(), "book.pdf", "Fiction", (_, _, _) =>
+                {
+                    cancellation.Cancel();
+                    return Task.FromResult(true);
+                }, (_, _, _, _) => throw new InvalidOperationException("Unexpected send"), cancellation.Token));
+    }
+
     [Theory]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]

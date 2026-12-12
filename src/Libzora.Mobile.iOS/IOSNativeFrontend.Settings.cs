@@ -196,13 +196,13 @@ internal sealed partial class IOSNativeFrontend
                 var days = args.GetProperty("reviewDays").GetInt32();
                 var copy = AccountRemovalText.For(days);
                 if (Text(args, "confirmation").Trim() != copy.DeleteToken) throw new InvalidOperationException("请求已取消。");
-                var result = await modules.Accounts.Service.RequestDeletionAsync(ExpectedAccountScope(args), days,
+                var deletionStatus = await modules.Accounts.Service.RequestDeletionAsync(ExpectedAccountScope(args), days,
                     "申请删除账号", Text(args, "currentPassword", ""), new AppleSignInCredential
                     {
                         IdentityToken = Text(args, "identityToken", ""), Nonce = OptionalText(args, "nonce"),
                         AuthorizationCode = OptionalText(args, "authorizationCode")
                     }, token);
-                return Data(("message", copy.Describe(result)), ("status", result));
+                return Data(("message", copy.Describe(deletionStatus)), ("status", deletionStatus));
             }
             case "settings.account.close":
             {

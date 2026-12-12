@@ -751,6 +751,11 @@ internal sealed partial class IOSNativeFrontend
         args.TryGetProperty(name, out var value) && value.TryGetInt32(out var number) ? number : fallback;
     private static double ReadDouble(JsonElement args, string name, double fallback = 0) =>
         args.TryGetProperty(name, out var value) && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : fallback;
+    // State travels separately from the localized text. A canceled, failed
+    // or informational shell toast must never inherit a success check.
+    private static void PublishSuccessToast(string message) =>
+        Publish(Data(("type", "toast"), ("message", message), ("status", "success")));
+
     private static void Publish(object value)
     {
         var json = Serialize(value);

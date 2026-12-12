@@ -350,14 +350,67 @@ struct NativeTabLabel: View {
     }
 }
 
+struct NativeToastMessage {
+    let text: String
+    let success: Bool
+}
+
+/// The desktop SettingsSavedCapsule, constrained to the current iOS viewport.
+/// Only the capsule moves; the surrounding reader and tab controls stay fixed.
 struct NativeToast: View {
     @Environment(\.nativeUiFont) private var uiFont
-    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let message: NativeToastMessage?
+    let bottomInset: CGFloat
+
+    private var transition: AnyTransition {
+        let fade = AnyTransition.opacity.animation(.linear(duration: 0.18))
+        if reduceMotion { return fade }
+        return fade.combined(with: .offset(y: 12).animation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.24)))
+    }
+
     var body: some View {
         let _ = uiFont
-        Text(text).font(NativeTheme.font(14, relativeTo: .subheadline)).padding(.horizontal, 18).padding(.vertical, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal, 20).allowsHitTesting(false)
+        VStack(spacing: 0) {
+            if let message {
+                HStack(spacing: 8) {
+                    if message.success {
+                        Path { path in
+                            path.move(to: CGPoint(x: 1, y: 5.5))
+                            path.addLine(to: CGPoint(x: 4.5, y: 9))
+                            path.addLine(to: CGPoint(x: 11, y: 1.5))
+                        }
+                        .stroke(lineWidth: 2)
+                        .frame(width: 12, height: 11)
+                        .accessibilityHidden(true)
+                    }
+                    Text(verbatim: message.text)
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("feedback.toast.message")
+                }
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 9)
+                .background {
+                    // A pill on one line; cap the radius so wrapped text and
+                    // larger accessibility fonts stay inside the rounded ends.
+                    RoundedRectangle(cornerRadius: 20, style: .circular)
+                        .fill(Color(uiColor: .label))
+                        .shadow(color: .black.opacity(0.15), radius: 9, y: 6)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(message.success ? "feedback.toast.success" : "feedback.toast.info")
+                .frame(maxWidth: message.success ? 520 : 500)
+                .padding(.horizontal, 16)
+                .padding(.bottom, bottomInset)
+                .transition(transition)
+            }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.18 : 0.24), value: message != nil)
+        .allowsHitTesting(false)
     }
 }
 
@@ -366,7 +419,9 @@ struct NativeFeedback: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if active, let toast = store.toast { NativeToast(text: toast).padding(.bottom, 80) }
+            let message = active ? store.toast : nil
+            let tabHeight = message == nil ? 0 : NativeTheme.bottomTabBarInset - store.windowSafeAreaInsets.bottom
+            NativeToast(message: message, bottomInset: max(34, tabHeight + 12))
         }
     }
 }

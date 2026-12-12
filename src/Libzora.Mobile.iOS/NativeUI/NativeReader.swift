@@ -1018,7 +1018,7 @@ struct NativeReaderPage: View {
         let reason = blocked ? L("跨页 PDF 选区暂不支持划线和笔记。") : ""
         let actions = HStack(spacing: 0) {
             selectionAction(L("复制"), "doc.on.doc", identifier: "reader.复制") {
-                UIPasteboard.general.string = text; run("clearSelection"); store.showToast(L("已复制"))
+                UIPasteboard.general.string = text; run("clearSelection"); store.showToast(L("已复制"), success: true)
             }
             selectionUnderlineAction(
                 action: {
@@ -1276,10 +1276,7 @@ struct NativeReaderPage: View {
             Spacer(minLength: 0)
             if openTransition == nil {
                 // Toasts sit above whichever reader toolbars are showing instead of covering them.
-                if let toast = store.toast {
-                    NativeToast(text: toast)
-                        .padding(.bottom, 12)
-                }
+                NativeToast(message: store.toast, bottomInset: 12)
                 if speechActive {
                     NativeReaderSpeechControls(state: reader.speechState, status: reader.speechStatus,
                         speed: reader.speechSpeed,
@@ -1982,7 +1979,7 @@ private struct NativeReaderFontPicker: View {
                 CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: install.path) as CFURL, .process, nil)
                 await load()
                 apply(install.key)
-                store.showToast(L("已下载并应用 {0}", option.name))
+                store.showToast(L("已下载并应用 {0}", option.name), success: true)
                 close()
             } catch {
                 self.error = error.localizedDescription

@@ -87,7 +87,7 @@ struct NativeBookFilePicker: View {
             defer { busy = false }
             do {
                 let result: ExportResult = try await store.request("book.export", ["bookId": bookId, "bookFileId": file.id])
-                if result.shared { store.showToast(L("原书已导出。")); dismiss() }
+                if result.shared { store.showToast(L("原书已导出。"), success: true); dismiss() }
             } catch { self.error = error.localizedDescription }
         }
     }

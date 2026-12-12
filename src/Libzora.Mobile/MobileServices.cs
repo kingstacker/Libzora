@@ -78,7 +78,8 @@ public sealed record MobileServices(
     SyncProviderRegistry? SyncProviders = null,
     Func<bool>? IsSystemLowPowerMode = null,
     string? TtsCacheDirectory = null,
-    FishAudioSettingsStore? FishAudioSettings = null);
+    FishAudioSettingsStore? FishAudioSettings = null,
+    bool RequireSyncBuyout = false);
 
 /// <summary>Fallback for hosts without a document picker (designer, preview).</summary>
 public sealed class NoFileImportSource : IFileImportSource

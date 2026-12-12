@@ -555,6 +555,13 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
     {
+        if (_shell.Services.RequireSyncBuyout)
+        {
+            var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+            if (!AccountAvailability.IsAccountAvailable(account.Region)) return UiText.Get(SyncBuyoutSession.Unavailable);
+            if (account.RequiresDataRestart) return UiText.Get("区域已切换，请重新打开应用后使用该区域的独立书库和同步。");
+            if (!account.IsLoggedIn) return UiText.Get(SyncBuyoutSession.SignIn);
+        }
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
         var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
         return status.LastSyncAt is { } last

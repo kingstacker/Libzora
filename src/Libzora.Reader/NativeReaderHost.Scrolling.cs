@@ -40,10 +40,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
         if (IsScroll)
         {
-            if (toEnd && IsContinuousProseScroll)
+            if (toEnd && UsesContinuousChapterScroll)
             {
                 var pageHeight = Math.Max(1.0, Bounds.Height);
-                SetScrollOffset(Math.Max(0, ComputeContinuousContentHeight() + 48.0 - pageHeight));
+                SetScrollOffset(Math.Max(0, ComputeContinuousContentHeight() + ContinuousEndPadding - pageHeight));
             }
             else
             {
@@ -143,7 +143,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private double ScrollOffsetForFragment(int page, string? fragmentId)
     {
         var pageTop = Math.Max(0, page) * ScrollPageHeight;
-        if (page < 0 || fragmentId is null || _layout is null || !_layout.Options.ContinuousScroll)
+        if (page < 0 || fragmentId is null || _layout is null || !UsesContinuousChapterScroll)
             return pageTop;
 
         if (_layout.FragmentTops.TryGetValue(fragmentId, out var top))
@@ -269,10 +269,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var rawNext = IsContinuousScrollHandoffPending
             ? _activeHandoffScrollOrigin + _activeHandoffScrollDelta + delta
             : _scrollOffset + delta + _partialScrollOverflow;
-        var next = IsContinuousProseScroll ? ClampLiveScrollOffset(rawNext) : ClampScrollOffset(rawNext);
+        var next = UsesContinuousChapterScroll ? ClampLiveScrollOffset(rawNext) : ClampScrollOffset(rawNext);
         // A composed prefix is not the end of the chapter. Keep the gesture's
         // overflow until background completion extends the runway.
-        _partialScrollOverflow = !IsContinuousScrollHandoffPending && IsContinuousProseScroll
+        _partialScrollOverflow = !IsContinuousScrollHandoffPending && UsesContinuousChapterScroll
             && (_layout?.IsComplete == false || (rawNext < next && _scrollPreviousChapterPath is not null))
                 ? rawNext - next : 0;
         var edge = rawNext < 0 && delta < 0
@@ -282,10 +282,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     ? 1 : 0;
         var carryOffset = edge > 0
             ? Math.Max(0.0, rawNext - (hasNextPreview ? ContinuousNextChapterStartY : MaxScrollOffset)) : 0.0;
-        var carryUpDelta = edge < 0 && IsContinuousProseScroll ? Math.Max(0.0, -rawNext) : 0.0;
+        var carryUpDelta = edge < 0 && UsesContinuousChapterScroll ? Math.Max(0.0, -rawNext) : 0.0;
         if (_activeHandoffDirection != 0) _activeHandoffScrollDelta += delta;
 
-        SetScrollOffset(next, allowNextChapterRunway: IsContinuousProseScroll, userInitiated: userInitiated);
+        SetScrollOffset(next, allowNextChapterRunway: UsesContinuousChapterScroll, userInitiated: userInitiated);
         if (edge != 0 && _activeHandoffDirection != edge)
         {
             // Chapter edge reached while scrolling: hand the direction to the

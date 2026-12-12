@@ -74,7 +74,7 @@ public partial class ReaderPage
     {
         _positionTitle = title;
         _positionPages = position;
-        if (deferNativePresentation && _usesNativeFrontend && IsEpubScrollMode && _ready)
+        if (deferNativePresentation && _usesNativeFrontend && UsesContinuousChapterScroll && _ready)
         {
             ScheduleScrollPositionPresentation();
             return;

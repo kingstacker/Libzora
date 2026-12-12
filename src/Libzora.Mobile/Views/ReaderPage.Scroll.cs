@@ -27,7 +27,7 @@ public partial class ReaderPage
 
     private void RefreshNativeScrollPosition(bool notifyNative)
     {
-        if (_usesNativeFrontend && IsEpubScrollMode && CanUseCommittedEpubPosition()
+        if (_usesNativeFrontend && UsesContinuousChapterScroll && CanUseCommittedEpubPosition()
             && _readerHost is NativeReaderHost host)
             ApplyScrollUpdate(host.GetScrollState().Position, 0, saveProgress: false);
         FlushScrollPositionPresentation(notifyNative);

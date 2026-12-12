@@ -192,7 +192,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _viewportReadingAnchor = null;
             _viewportReadingState = null;
         }
-        if (completingPartialLayout && IsContinuousProseScroll && _partialScrollOverflow != 0)
+        if (completingPartialLayout && UsesContinuousChapterScroll && _partialScrollOverflow != 0)
         {
             var pendingDelta = _partialScrollOverflow;
             _partialScrollOverflow = 0;

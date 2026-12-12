@@ -138,9 +138,15 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     private bool IsScroll => _presentation == ReaderPresentation.Scroll;
 
+    /// <summary>The iOS shell can hand webtoon drags across adjacent spine documents.</summary>
+    public bool SeamlessWebtoonChapters { get; set; }
     private bool IsContinuousProseScroll => IsScroll && !_settings.MangaMode;
+    private bool UsesContinuousChapterScroll => IsScroll && (!_settings.MangaMode || SeamlessWebtoonChapters);
 
-    private const double ContinuousChapterGap = 52.0;
+    // Webtoon slices are already edge-to-edge. Neither inter-chapter space nor
+    // the prose footer belongs between panels or below the last image.
+    private double ContinuousChapterGap => _settings.MangaMode ? 0 : 52.0;
+    private double ContinuousEndPadding => _settings.MangaMode ? 0 : 48.0;
 
     private double ScrollPageHeight =>
         _options?.ViewportHeight is > 1 ? _options.ViewportHeight : Math.Max(1.0, Bounds.Height);
@@ -219,11 +225,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             if (_layout is null || _layout.Pages.Count == 0) return 0;
             var pageHeight = ScrollPageHeight;
-            if (!IsContinuousProseScroll)
+            if (!UsesContinuousChapterScroll)
                 return Math.Max(0, _layout.Pages.Count * pageHeight - pageHeight);
             if (HasNextContinuousPreview)
                 return Math.Max(0, ContinuousNextChapterStartY);
-            return Math.Max(0, ComputeContinuousContentHeight() + 48.0 - pageHeight);
+            return Math.Max(0, ComputeContinuousContentHeight() + ContinuousEndPadding - pageHeight);
         }
     }
 

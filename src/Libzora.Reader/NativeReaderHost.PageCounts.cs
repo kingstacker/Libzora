@@ -558,7 +558,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             var height = ScrollPageHeight;
             if (image is not null)
             {
-                var targetY = anchor.RunY > 0.01 ? anchor.RunY : Math.Min(height * 0.12, 48.0);
+                // A webtoon slice is often partially above the viewport. Its
+                // signed distance to the top is the actual in-panel position.
+                var targetY = (_settings.MangaMode && SeamlessWebtoonChapters) || anchor.RunY > 0.01
+                    ? anchor.RunY : Math.Min(height * 0.12, 48.0);
                 _scrollOffset = ClampScrollOffset(page * height + image.Rect.Top - targetY);
             }
             else if (anchor.TextOffset >= 0 && anchor.RunY <= 0.01 && anchor.SliceFraction <= 0.0001)

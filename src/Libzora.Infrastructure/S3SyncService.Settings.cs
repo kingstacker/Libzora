@@ -138,7 +138,8 @@ public sealed partial class S3SyncService : ISyncService
             await _accounts!.EnsureSyncRegionAsync(dataRegion, cancellationToken);
             normalized = normalized with { AccountRegion = dataRegion };
         }
-        await _syncGate.WaitAsync(cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken, saving: true);
+        cancellationToken = session?.Token ?? cancellationToken;
         try
         {
             var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
@@ -188,8 +189,8 @@ public sealed partial class S3SyncService : ISyncService
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
 
-        await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(normalized.Provider), cancellationToken);
-        await _syncGate.WaitAsync(cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        cancellationToken = session?.Token ?? cancellationToken;
         try
         {
             ResetEncryptionSession();
@@ -262,18 +263,16 @@ public sealed partial class S3SyncService : ISyncService
         ArgumentNullException.ThrowIfNull(file);
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
-        await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(normalized.Provider), cancellationToken);
-        if (!IsSha256(file.Sha256))
-            throw new InvalidDataException("同步文件缺少有效的 SHA-256 校验值。");
-
-        var targetPath = ResolveDataPath(file.RelativePath);
-        if (targetPath is null)
-            throw new InvalidDataException("同步文件目标路径无效。");
-
-        deviceId = NormalizeDeviceId(deviceId);
-        await _syncGate.WaitAsync(cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        cancellationToken = session?.Token ?? cancellationToken;
         try
         {
+            if (!IsSha256(file.Sha256))
+                throw new InvalidDataException("同步文件缺少有效的 SHA-256 校验值。");
+            var targetPath = ResolveDataPath(file.RelativePath);
+            if (targetPath is null)
+                throw new InvalidDataException("同步文件目标路径无效。");
+            deviceId = NormalizeDeviceId(deviceId);
             ResetEncryptionSession();
             _encryptionSession = normalized.EncryptionKey.Length == 0
                 ? null

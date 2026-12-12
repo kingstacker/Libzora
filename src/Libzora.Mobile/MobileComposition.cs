@@ -28,6 +28,7 @@ public static class MobileComposition
             MetadataService = services.MetadataService,
             FormatConverter = services.FormatConverter,
             SyncProviders = services.SyncProviders,
+            RequireSyncBuyout = services.RequireSyncBuyout,
             StartupSettings = settings,
             TtsCacheDirectory = services.TtsCacheDirectory
         });

@@ -41,6 +41,17 @@ struct NativeSyncSettings: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
             .listRowBackground(Color.clear)
 
+#if LIBZORA_ENABLE_ACCOUNT_UI
+            if store.syncEntitlementsEnforced, let account = store.account,
+               !account.requiresDataRestart, store.isAccountAvailable(for: account.region) {
+                Section {
+                    NavigationLink { NativeAccountPage(store: store) } label: {
+                        Label((account.isLoggedIn ? L("用户账号") : L("登录 / 注册")) + " · " + L("永久买断"),
+                              systemImage: "person.crop.circle")
+                    }.accessibilityIdentifier("sync.account")
+                }
+            }
+#endif
             Section {
                 Toggle(L("启用同步"), isOn: Binding(
                     get: { form.enabled },
@@ -68,7 +79,7 @@ struct NativeSyncSettings: View {
                         }
                     }
                 )).tint(NativeTheme.systemSwitchTint)
-                    .disabled(form.provider == 3 && !form.enabled && !iCloudReadiness.canSaveEnabled)
+                    .disabled(!form.enabled && (accountBlocked || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
                 Toggle(L("自动同步"), isOn: $form.automaticSyncEnabled).tint(NativeTheme.systemSwitchTint)
                     .disabled(form.provider == 3 && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled)
             } footer: {
@@ -90,10 +101,10 @@ struct NativeSyncSettings: View {
             Section {
                 Button { run("test") } label: {
                     HStack {
-                        Text(L("测试连接")).foregroundStyle(busy || loading || iCloudBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                        Text(L("测试连接")).foregroundStyle(busy || loading || transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
                         Spacer()
                     }.frame(minHeight: 26).contentShape(Rectangle())
-                }.disabled(iCloudBlocked).accessibilityIdentifier("sync.test")
+                }.disabled(transferBlocked).accessibilityIdentifier("sync.test")
                 Button { run("save") } label: {
                     HStack {
                         Spacer()
@@ -101,7 +112,7 @@ struct NativeSyncSettings: View {
                             .foregroundStyle(busy || loading ? NativeTheme.muted : Color(uiColor: .systemBlue))
                         Spacer()
                     }.frame(minHeight: 26).contentShape(Rectangle())
-                }.disabled(form.provider == 3 && form.enabled && !iCloudReadiness.canSaveEnabled)
+                }.disabled(form.enabled && (accountBlocked || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
                     .accessibilityIdentifier("sync.save")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -156,8 +167,10 @@ struct NativeSyncSettings: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(iCloudReadiness.title, systemImage: iCloudReadiness.canSync ? "checkmark.icloud" : "icloud")
                         .font(NativeTheme.font()).accessibilityIdentifier("sync.icloud.info")
-                    if let message = iCloudReadiness.message { footerCaption(message) }
-                    if !iCloudReadiness.canSync {
+                    if let message = iCloudReadiness.message, !store.syncEntitlementsEnforced || !iCloudReadiness.canSync {
+                        footerCaption(message)
+                    }
+                    if !iCloudReadiness.canSync && !store.syncEntitlementsEnforced {
                         footerCaption(L("iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"))
                     }
                     Button(L("重新检查")) { refreshICloudReadiness(recheck: true) }
@@ -205,10 +218,10 @@ struct NativeSyncSettings: View {
                 HStack {
                     Spacer()
                     Text(L("立即同步")).font(NativeTheme.font().weight(.semibold))
-                        .foregroundStyle(iCloudBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                        .foregroundStyle(transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
                     Spacer()
                 }.frame(minHeight: 26).contentShape(Rectangle())
-            }.disabled(iCloudBlocked).accessibilityIdentifier("sync.run")
+            }.disabled(transferBlocked).accessibilityIdentifier("sync.run")
         } footer: {
             if !summary.isEmpty { footerCaption(summary) }
         }
@@ -239,7 +252,15 @@ struct NativeSyncSettings: View {
     private func secret(_ title: String, text: Binding<String>) -> some View {
         NativeInlineTextField(title: title, text: text, secure: true).textInputAutocapitalization(.never).disableAutocorrection(true)
     }
-    private var iCloudBlocked: Bool { form.provider == 3 && !iCloudReadiness.canSync }
+    // A saved connection may always be switched off, even if the account is gone.
+    // A running transfer must still verify its own device and provider grant.
+    private var accountBlocked: Bool {
+        guard store.syncEntitlementsEnforced else { return false }
+        guard let account = store.account else { return true }
+        return !account.isLoggedIn || account.requiresDataRestart || !store.isAccountAvailable(for: account.region)
+    }
+
+    private var transferBlocked: Bool { accountBlocked || (form.provider == 3 && !iCloudReadiness.canSync) }
 
     private func refreshICloudReadiness(recheck: Bool = false) {
         readinessTask?.cancel()
@@ -280,8 +301,8 @@ struct NativeSyncSettings: View {
         catch { if !Task.isCancelled { status = error.localizedDescription } }
     }
     private func run(_ operation: String) {
-        if (operation == "run" || operation == "test") && iCloudBlocked {
-            status = iCloudReadiness.message ?? iCloudReadiness.title
+        if (operation == "run" || operation == "test") && transferBlocked {
+            status = accountBlocked ? summary : (iCloudReadiness.message ?? iCloudReadiness.title)
             return
         }
         let keyEmpty = form.encryptionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -303,12 +324,12 @@ struct NativeSyncSettings: View {
         }
     }
     private func perform(_ operation: String, encryptionKeyConfirmed: Bool = false) {
-        if (operation == "run" || operation == "test") && iCloudBlocked {
-            status = iCloudReadiness.message ?? iCloudReadiness.title
+        if (operation == "run" || operation == "test") && transferBlocked {
+            status = accountBlocked ? summary : (iCloudReadiness.message ?? iCloudReadiness.title)
             return
         }
         if operation == "save" && form.provider == 3 && form.enabled && !iCloudReadiness.canSaveEnabled {
-            status = iCloudReadiness.message ?? iCloudReadiness.title
+            status = accountBlocked ? summary : (iCloudReadiness.message ?? iCloudReadiness.title)
             return
         }
         busy = true; status = operation == "run" ? L("正在同步…") : operation == "test" ? L("正在测试连接…") : ""

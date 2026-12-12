@@ -35,6 +35,9 @@ internal static class IOSMobileHost
             // until replaced by an in-process converter.
             new UnavailableBookFormatConverter(),
             new IOSFileImportSource(),
+#if LIBZORA_IOS_SYNC_BUYOUT
+            RequireSyncBuyout: true,
+#endif
             CreateTtsEngine: IOSFishAudioSettings.CreateEngine,
             CreateTtsPlayer: () => new IOSTtsAudioPlayer(),
             TabBar: tabBar,

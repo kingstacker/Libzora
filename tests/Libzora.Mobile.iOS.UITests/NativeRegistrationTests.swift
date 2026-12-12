@@ -34,9 +34,22 @@ final class NativeRegistrationTests: XCTestCase {
         super.setUp()
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
-        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
-            "--libzora-test-registration"]
+        // Exercise the actual account entry on an empty, isolated preview.
+        // Skipping the welcome UI alone does not make online features available.
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-registration",
+            "-libzora.network.choice.v1", "allowed"]
         app.launch()
+        let profile = app.tabBars.buttons["我的"]
+        let skip = app.buttons["welcome.skip"]
+        XCTAssertTrue(wait { profile.exists || skip.exists })
+        if skip.exists {
+            skip.tap()
+            let agree = app.buttons["welcome.agree.toggle"]
+            XCTAssertTrue(agree.waitForExistence(timeout: 10))
+            agree.tap()
+            app.buttons["welcome.accept"].tap()
+            XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        }
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 

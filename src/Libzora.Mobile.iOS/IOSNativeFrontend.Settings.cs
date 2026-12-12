@@ -64,6 +64,10 @@ internal sealed partial class IOSNativeFrontend
                 return await modules.Accounts.Service.BeginRegistrationAsync(Text(args, "serverUrl"), Text(args, "username"),
                     Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token, OptionalText(args, "turnstileToken"),
                     expectedRegion: (AccountRegion)args.GetProperty("region").GetInt32(), expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64());
+            case "settings.account.register.resume":
+                return await modules.Accounts.Service.TryResumeRegistrationAsync(Text(args, "serverUrl"), Text(args, "email"), token,
+                    (AccountRegion)args.GetProperty("region").GetInt32(), args.GetProperty("expectedSessionGeneration").GetInt64())
+                    ?? throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
             case "settings.account.register.confirm":
                 return await modules.Accounts.Service.ConfirmRegistrationAsync(Guid.Parse(Text(args, "registrationId")), Text(args, "code"), token);
             case "settings.account.register.resend":

@@ -24,11 +24,11 @@ public partial class AccountCenterView
         if (!_registrationTimer.IsEnabled) _registrationTimer.Start();
     }
 
-    private void BeginRegistrationVerification(AccountRegistrationPending pending, byte[]? credentialsDigest = null)
+    private void BeginRegistrationVerification(AccountRegistrationPending pending, byte[]? credentialsDigest = null, bool resumed = false)
     {
         if (_lifetime.IsCancellationRequested) return;
         if (credentialsDigest is not null) _pendingCredentialsDigest = credentialsDigest;
-        _registration.Update(pending, DateTimeOffset.UtcNow);
+        _registration.Update(pending, DateTimeOffset.UtcNow, resumed);
         SetRegistrationCodeText("");
         EnsureRegistrationTimer();
         UpdateRegistrationCountdown();
@@ -132,6 +132,13 @@ public partial class AccountCenterView
         {
             RegistrationCountdownText.Text = "";
         }
+        RegistrationResumeButton.IsVisible = Register && !_resetMode && pending is null && IsRegistrationAvailable;
+        RegistrationResumeButton.IsEnabled = !_busy;
+        RegistrationResumeButton.Content = $"{UiText.Get("继续")} → {UiText.Get("输入验证码")}";
+        if (Register && !_resetMode)
+        {
+            LoginIdentifierPanel.IsVisible = LoginPasswordPanel.IsVisible = ConfirmPasswordPanel.IsVisible = !_registration.IsResumed;
+        }
         RegistrationBackButton.IsVisible = Register && !_resetMode && pending is not null && IsRegistrationAvailable;
         RegistrationBackButton.IsEnabled = !_busy;
         if (Register && IsRegistrationAvailable)
@@ -140,6 +147,30 @@ public partial class AccountCenterView
             SubmitButton.Content = submitText;
             AutomationProperties.SetName(SubmitButton, submitText);
         }
+    }
+
+    private async void OnRegistrationResumeClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || !Register || _resetMode || !IsRegistrationAvailable || _accounts is null || _status is null) return;
+        SetBusy(true);
+        try
+        {
+            var pending = await _accounts.TryResumeRegistrationAsync(_status.ServerUrl, RegistrationEmailBox.Text ?? "",
+                _lifetime.Token, _status.Region, _status.SessionGeneration);
+            if (pending is null)
+            {
+                SetAccountStatus(UiText.Get("没有找到匹配的内容。"), isError: true);
+                return;
+            }
+            ClearPasswords();
+            BeginRegistrationVerification(pending, ComputeRegistrationCredentialsDigest(), resumed: true);
+            SetAccountStatus(UiText.Get("请输入邮件中的验证码。"));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { SetAccountStatus(UiText.Localize(error.Message), isError: true); }
+        finally { SetBusy(false); }
+        if (!_lifetime.IsCancellationRequested && _registration.IsResumed) RegistrationCodeBox.Focus();
     }
 
     private void OnRegistrationBackClick(object? sender, RoutedEventArgs e)
@@ -185,7 +216,7 @@ public partial class AccountCenterView
             var pending = await _accounts.BeginRegistrationAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "",
                 PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
             BeginRegistrationVerification(pending, digest);
-            SetAccountStatus(UiText.Get("验证码已发送，验证邮箱后才会创建账号并登录。"));
+            SetAccountStatus(UiText.Get("验证码发送请求已受理，请查收邮件。"));
             focusCode = true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

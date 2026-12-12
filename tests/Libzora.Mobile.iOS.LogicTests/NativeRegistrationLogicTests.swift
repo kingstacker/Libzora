@@ -40,6 +40,18 @@ struct NativeRegistrationLogicTests {
         precondition(policy.pending == nil)
         precondition(!policy.canRequestCode(now.addingTimeInterval(89)))
         precondition(policy.canRequestCode(now.addingTimeInterval(90)))
+        // Local continuation restores the remaining cooldown, never another full minute.
+        policy.clear()
+        var saved = pending
+        saved.retryAfterSeconds = 0
+        policy.update(saved, now: now, resumed: true)
+        precondition(policy.isResumed && policy.canResend(now) && policy.canConfirm("123456", now: now))
+        policy.update(renewed, now: now)
+        precondition(policy.isResumed && !policy.canResend(now))
+        policy.invalidatePending()
+        precondition(!policy.isResumed)
+        policy.update(saved, now: now, resumed: true)
+        precondition(policy.resendSeconds(now) == 60)
         // Regional availability: International is open by default; China and unknown regions fail closed.
         precondition(NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion))
         precondition(NativeAccountRegionPolicy.isRegistrationAvailable(region: NativeAccountRegionPolicy.internationalRegion))

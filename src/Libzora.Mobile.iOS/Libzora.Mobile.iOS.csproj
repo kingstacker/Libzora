@@ -64,7 +64,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- iOS uses the black-and-white layered B icon independently of macOS.
+    <!-- iOS uses its own layered porcelain icon document, matching macOS.
          ACTool emits Liquid Glass and the older-system fallback together. -->
     <ImageAsset Remove="Assets.xcassets/AppIcon.appiconset/**" />
     <ImageAsset Include="../../scripts/ios/Libzora.icon/**/*"

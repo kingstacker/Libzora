@@ -259,6 +259,7 @@ final class NativeTabletLayoutTests: XCTestCase {
         let aiButton = app.buttons["reader.AI"]
         XCTAssertTrue(aiButton.waitForExistence(timeout: 10))
         aiButton.tap()
+        if app.alerts["AI 助手隐私授权"].waitForExistence(timeout: 1) { app.alerts["AI 助手隐私授权"].buttons["同意并继续"].tap() }
         let closeSidebar = app.buttons["reader.assistant.close"]
         XCTAssertTrue(closeSidebar.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(timeout: 5) { !self.element("reader.toolbar").exists },

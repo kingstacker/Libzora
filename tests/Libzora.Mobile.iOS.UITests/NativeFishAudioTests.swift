@@ -48,6 +48,7 @@ final class NativeFishAudioTests: XCTestCase {
         reveal(listen, app: app)
         XCTAssertTrue(listen.waitForExistence(timeout: 5))
         listen.tap()
+        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
         let dock = app.buttons["reader.speech.dock"]
         let pause = app.buttons["reader.speech.pause"]
         // The pause icon also exists while generating. Only a successful pause
@@ -167,6 +168,7 @@ final class NativeFishAudioTests: XCTestCase {
         XCTAssertTrue(listen.exists && listen.isHittable)
         print("LIBZORA_TTS_CLICK_UNIX_MS:\(Int64(Date().timeIntervalSince1970 * 1000))")
         listen.tap()
+        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
         XCTAssertTrue(app.buttons["reader.speech.pause"].waitForExistence(timeout: 10))
         // Ten 800ms tone files; allow synthesis and platform scheduling overhead.
         RunLoop.current.run(until: Date().addingTimeInterval(14))

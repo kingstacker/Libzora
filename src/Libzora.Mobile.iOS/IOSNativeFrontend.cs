@@ -371,11 +371,37 @@ internal sealed partial class IOSNativeFrontend
             throw new InvalidOperationException(UiText.Get("请完全关闭并重新打开应用后继续使用。"));
         var onlineVoice = (command is "reader.speech" or "reader.selectionSpeech") && IOSFishAudioSettings.Selected;
         if (IOSNativeRequestPolicy.RequiresConsent(command, args)) RequireOnboardingAcceptance();
+        if (command is "reader.speech" or "reader.selectionSpeech")
+        {
+            var current = _reader;
+            using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
+                _readerCancellation?.Token ?? CancellationToken.None);
+            if (current is null || !await AuthorizeSpeechAsync(onlineVoice, preview: false, session.Token)
+                || !ReferenceEquals(current, _reader) || onlineVoice != IOSFishAudioSettings.Selected)
+                return Data();
+            session.Token.ThrowIfCancellationRequested();
+        }
+        if (command == "settings.speech.preview" && Text(args, "provider") == FishAudioTtsEngine.ProviderId
+            && !await AuthorizeSpeechAsync(fish: true, preview: true, token))
+            return Data();
         using var network = IOSNativeRequestPolicy.RequiresNetwork(command, args, onlineVoice)
             ? NetworkOperation(token) : null;
         token = network?.Token ?? token;
         switch (command)
         {
+            case "settings.ai.enter":
+                return await AuthorizeAssistantAsync(await _shell.Modules.Ai.Settings.LoadAsync(token), token);
+            case "settings.ai.revoke":
+                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.AssistantKey);
+                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.AiSendKey);
+                NSUserDefaults.StandardUserDefaults.RemoveObject(AiConsentDestinationKey);
+                return Data();
+            case "settings.speech.revoke":
+                CancelSpeechPreview();
+                if (_reader is { } reading) await reading.NativeStopSpeechAsync();
+                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.SpeechKey);
+                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.PreviewKey);
+                return Data();
             case "settings.network.set":
             {
                 var allowed = args.GetProperty("allowed").GetBoolean();

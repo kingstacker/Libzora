@@ -245,6 +245,7 @@ final class NativeShelfPreviewTests: XCTestCase {
             }
             capture("\(prefix)-\(appearance)-idle")
             app.buttons["reader.听书"].tap()
+            if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
             let pause = app.buttons["reader.speech.pause"]
             XCTAssertTrue(pause.waitForExistence(timeout: 20))
             // Starting playback hides ordinary chrome. Reveal it before comparing

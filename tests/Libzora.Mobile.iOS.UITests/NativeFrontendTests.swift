@@ -1,5 +1,72 @@
 import XCTest
 
+/// Install the isolated --international EPUB fixture with prepare-reader-footnote-preview.py
+/// and --bundle-id com.kingstacker.libzora.privacyreview on a fresh simulator.
+/// No service configuration, credentials or live requests are required.
+final class ReaderFeaturePrivacyTests: XCTestCase {
+    func testFirstEntryChoicesAreIndependent() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.privacyreview")
+        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS '旧式锚点'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 30))
+        book.tap()
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 30))
+        let ai = app.buttons["reader.AI"]
+        let listen = app.buttons["reader.听书"]
+        let close = app.navigationBars["AI 助手"].buttons["关闭"]
+        let pause = app.buttons["reader.speech.pause"]
+        func reveal(_ button: XCUIElement) {
+            if !button.waitForExistence(timeout: 1) {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            }
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+        }
+        func choose(_ title: String, _ answer: String) {
+            let prompt = app.alerts[title]
+            XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+            XCTAssertFalse(close.exists)
+            XCTAssertFalse(pause.exists)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = title + answer
+            capture.lifetime = .keepAlways
+            add(capture)
+            prompt.buttons[answer].tap()
+        }
+        reveal(ai)
+        // Opening the toolbar replaces the footer with the visible seek percentage.
+        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "%")).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 4))
+        let before = progress.label
+        ai.tap()
+        choose("AI 助手隐私授权", "取消")
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        XCTAssertFalse(close.exists)
+        XCTAssertEqual(before, progress.label)
+        ai.tap()
+        choose("AI 助手隐私授权", "同意并继续")
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        reveal(ai)
+        ai.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        reveal(listen)
+        listen.tap()
+        choose("听书隐私授权", "取消")
+        XCTAssertTrue(listen.waitForExistence(timeout: 5))
+        XCTAssertFalse(pause.exists)
+        XCTAssertEqual(before, progress.label)
+        listen.tap()
+        choose("听书隐私授权", "同意并继续")
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+    }
+}
+
 /// Runs against an installed, isolated copy of the real .NET + SwiftUI app.
 /// The copy has books/reader data but no credentials or sync configuration.
 final class NativeFrontendTests: XCTestCase {
@@ -182,6 +249,7 @@ final class NativeFrontendTests: XCTestCase {
         let pause = app.buttons["reader.speech.pause"]
         let stop = app.buttons["reader.speech.stop"]
         app.buttons["reader.听书"].tap()
+        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
         XCTAssertTrue(pause.waitForExistence(timeout: 15))
         attachScreenshot("朗读-展开")
         XCTAssertTrue(dock.waitForExistence(timeout: 8), "Speech progress must not keep the controls expanded.")

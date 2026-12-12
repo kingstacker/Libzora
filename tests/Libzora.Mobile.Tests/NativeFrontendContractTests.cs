@@ -37,7 +37,53 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(gated, IOSNativeRequestPolicy.RequiresConsent(command, args.RootElement));
     }
 
+    [Fact]
+    public async Task ReaderEntryConsentIsScopedLocalRevocableAndNeverAuthorizesSending()
+    {
+        Dictionary<string, string> saved = new();
+        var asks = 0;
+        Task<bool> Approve(string key, string scope, bool choice) =>
+            IOSReaderPrivacy.AuthorizeAsync(key, scope, k => saved.GetValueOrDefault(k),
+                (k, value) => saved[k] = value, () => { asks++; return Task.FromResult(choice); }, default);
+        var service = new AiConnectionSettings { Provider = "custom", BaseUrl = "https://fixture.invalid/private/path?x=hidden" };
+        var ai = IOSReaderPrivacy.AssistantScope(service);
+        Assert.Equal("custom|https://fixture.invalid", ai);
+        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
+        Assert.Empty(saved);
+        Assert.True(await Approve(IOSReaderPrivacy.AssistantKey, ai, true));
+        Assert.True(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
+        Assert.Equal(2, asks);
+        Assert.DoesNotContain(IOSReaderPrivacy.AiSendKey, saved.Keys);
+        service.Provider = "openai";
+        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, IOSReaderPrivacy.AssistantScope(service), false));
+        service.BaseUrl = "https://other.invalid";
+        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, IOSReaderPrivacy.AssistantScope(service), false));
+        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey + ".next", ai, false));
+        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, false));
+        Assert.True(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, true));
+        Assert.True(await Approve(IOSReaderPrivacy.PreviewKey, IOSReaderPrivacy.Fish, true));
+        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Fish, false));
+        Assert.Equal(IOSReaderPrivacy.Local, saved[IOSReaderPrivacy.SpeechKey]);
+        Assert.True(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Fish, true));
+        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, false));
+        saved.Remove(IOSReaderPrivacy.AssistantKey);
+        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
+    }
+
+    [Fact]
+    public async Task DismissedReaderCannotPersistConsentWhilePromptIsPending()
+    {
+        using var token = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => IOSReaderPrivacy.AuthorizeAsync(
+            IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, _ => null,
+            (_, _) => throw new InvalidOperationException("Unexpected consent save"),
+            () => { token.Cancel(); return Task.FromResult(true); }, token.Token));
+    }
+
     [Theory]
+    [InlineData("settings.ai.enter", "{}", false, false)]
+    [InlineData("settings.ai.revoke", "{}", false, false)]
+    [InlineData("settings.speech.revoke", "{}", false, false)]
     [InlineData("settings.network.set", "{}", false, false)]
     [InlineData("settings.profile", "{}", false, false)]
     [InlineData("settings.account.get", "{}", false, false)]

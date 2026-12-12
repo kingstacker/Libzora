@@ -42,6 +42,7 @@ struct NativeReaderPage: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var panel: ReaderPanel?
     @State private var assistantOpen = false
+    @State private var openingAssistant = false
     @State private var dialog: ReaderDialog?
     @State private var noteRequest: ReaderNoteRequest?
     @State private var dictionaryTerm: String?
@@ -991,7 +992,7 @@ struct NativeReaderPage: View {
             HStack(spacing: 0) {
                 tool(L("目录"), "list.bullet", identifier: "reader.目录") { panel = .toc }
                 tool(reader.speechState == 0 || reader.speechState == 4 ? L("听书") : L("停止"), "headphones",
-                     identifier: reader.speechState == 0 || reader.speechState == 4 ? "reader.听书" : "reader.停止") { run("speech") }
+                     identifier: reader.speechState == 0 || reader.speechState == 4 ? "reader.听书" : "reader.停止") { run(speechActive ? "speechStop" : "speech") }
                 tool("AI", "sparkles", identifier: "reader.AI") { openAssistant(with: "") }
                 tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版") { panel = .typography }
                     .popover(isPresented: typographyPopover, arrowEdge: .bottom) {
@@ -1514,13 +1515,15 @@ struct NativeReaderPage: View {
     }
 
     private func openAssistant(with selection: String) {
-        selectedText = selection
-        if reader.chromeVisible {
-            store.perform {
-                try? await store.command("reader.hideChrome")
-                assistantOpen = true
-            }
-        } else {
+        guard !openingAssistant else { return }
+        openingAssistant = true
+        store.perform {
+            defer { openingAssistant = false }
+            let accepted: Bool = try await store.request("settings.ai.enter")
+            guard accepted, !Task.isCancelled, !closing, session.appearanceSessionId == appearanceSessionId else { return }
+            if reader.chromeVisible { try await store.command("reader.hideChrome") }
+            guard !Task.isCancelled, !closing, session.appearanceSessionId == appearanceSessionId else { return }
+            selectedText = selection
             assistantOpen = true
         }
     }

@@ -158,6 +158,31 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(TxtChapterPreviewItem[]))]
 internal partial class IOSNativeJsonContext : JsonSerializerContext;
 
+// Local, versioned permissions. A preview, a local voice and a remote reading
+// session are different purposes. No passage, model credential or URL path is stored.
+internal static class IOSReaderPrivacy
+{
+    internal const string AssistantKey = "libzora.privacy.assistant.v1";
+    internal const string SpeechKey = "libzora.privacy.speech.v1";
+    internal const string PreviewKey = "libzora.privacy.fishPreview.v1";
+    internal const string AiSendKey = "libzora.ai.consent.scope.v2";
+    internal const string Fish = "fish-audio";
+    internal const string Local = "system";
+    internal static string AssistantScope(AiConnectionSettings settings) =>
+        $"{settings.Provider.Trim().ToLowerInvariant()}|{settings.Destination.Trim().ToLowerInvariant()}";
+
+    internal static async Task<bool> AuthorizeAsync(string key, string scope,
+        Func<string, string?> read, Action<string, string> write, Func<Task<bool>> ask, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (string.Equals(read(key), scope, StringComparison.Ordinal)) return true;
+        if (!await ask()) return false;
+        token.ThrowIfCancellationRequested();
+        write(key, scope);
+        return true;
+    }
+}
+
 // Request categories that can reach a remote provider. Opening a reader or
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy

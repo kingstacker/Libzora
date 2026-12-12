@@ -474,7 +474,10 @@ internal sealed partial class IOSNativeFrontend
                     var preferredFileId = await ResolveReaderFileAsync(book, args, jump, token);
                     _readerCancellation = new CancellationTokenSource();
                     _readerSessionId = Text(args, "sessionId");
-                    _reader = new ReaderPage(book, _shell.Modules, _shell, jump, preferredFileId);
+                    _reader = new ReaderPage(book, _shell.Modules, _shell, jump, preferredFileId)
+                    {
+                        UserRequestedDownload = Flag(args, "userRequestedDownload")
+                    };
                     var sessionId = _readerSessionId;
                     _reader.NativeStateChanged += state =>
                     {

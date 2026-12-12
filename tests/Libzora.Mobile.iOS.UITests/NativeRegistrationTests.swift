@@ -70,7 +70,7 @@ final class NativeRegistrationTests: XCTestCase {
                 .withOffset(CGVector(dx: -23, dy: 0))
         }
         icon(user).tap()
-        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        assertDefaultKeyboard()
         user.typeText("a_b.c-d\n")
         password.typeText("p\n")
         XCTAssertTrue(wait { !keyboard.exists })
@@ -78,13 +78,12 @@ final class NativeRegistrationTests: XCTestCase {
 
         modes.buttons["注册"].tap()
         icon(user).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertFalse(keyboard.keys["@"].exists)
+        assertDefaultKeyboard()
         user.typeText("\n")
-        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        assertDefaultKeyboard()
         email.typeText("x@example.invalid\n")
-        password.typeText("a\n")
-        confirmation.typeText("b\n")
+        typeNewPassword("a\n", into: password)
+        typeNewPassword("b\n", into: confirmation)
         XCTAssertTrue(wait { !keyboard.exists })
         XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
         XCTAssertFalse(app.staticTexts["account.status"].exists)
@@ -93,8 +92,7 @@ final class NativeRegistrationTests: XCTestCase {
         // callback must not move the next keystroke away from the last row.
         let emailIcon = icon(email), codeIcon = icon(code)
         emailIcon.tap(); codeIcon.tap(); emailIcon.tap(); codeIcon.tap()
-        XCTAssertTrue(keyboard.keys["1"].waitForExistence(timeout: 5))
-        XCTAssertFalse(keyboard.keys["@"].exists)
+        assertDefaultKeyboard()
         code.typeText("37")
         XCTAssertEqual(code.value as? String, "37")
         XCTAssertEqual(email.value as? String, "x@example.invalid")
@@ -106,6 +104,7 @@ final class NativeRegistrationTests: XCTestCase {
         eye.tap()
         let visible = app.textFields["account.password"]
         XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        XCTAssertEqual(visible.value as? String, "a")
         visible.typeText("b")
         XCTAssertEqual(visible.value as? String, "ab")
         app.buttons["隐藏密码"].tap()
@@ -115,6 +114,48 @@ final class NativeRegistrationTests: XCTestCase {
         XCTAssertFalse(code.exists)
         XCTAssertFalse(confirmation.exists)
         XCTAssertFalse(app.textFields["account.password"].exists)
+    }
+
+    func testPasswordResetKeepsPreferredKeyboardThroughCodeEntry() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let user = app.textFields["account.usernameField"]
+        XCTAssertTrue(user.waitForExistence(timeout: 15))
+        user.tap(); user.typeText("test_reader"); dismissKeyboard()
+        app.buttons["account.forgot"].tap()
+        let code = app.textFields["account.reset.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        user.tap()
+        assertDefaultKeyboard()
+        user.typeText("\n")
+        assertDefaultKeyboard()
+        code.typeText("37\n")
+        XCTAssertEqual(code.value as? String, "37")
+        typeNewPassword("a\n", into: app.secureTextFields["account.reset.password"])
+        let confirmation = app.secureTextFields["account.reset.confirmation"]
+        typeNewPassword("a\n", into: confirmation)
+        XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
+        confirmation.tap()
+        // Refocusing alone must not expose or replace the confirmation.
+        typeNewPassword("\n", into: confirmation)
+        XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
+        let eye = app.buttons.matching(NSPredicate(format: "label == %@", "显示密码")).element(boundBy: 1)
+        eye.tap()
+        let visible = app.textFields["account.reset.confirmation"]
+        XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        XCTAssertEqual(visible.value as? String, "a")
+        app.buttons["隐藏密码"].tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["account.reset.submit"].exists)
+    }
+
+    private func assertDefaultKeyboard() {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        // Compare against the regular keyboard on this test iPhone, not the
+        // dedicated email layout (an @ key) or an OTP number pad (no space).
+        XCTAssertFalse(keyboard.keys["@"].exists)
+        XCTAssertTrue(keyboard.keys[" "].exists)
     }
 
     func testRegistrationFieldOrderAndExplicitContinuation() {
@@ -221,7 +262,7 @@ final class NativeRegistrationTests: XCTestCase {
         fill("reader@example.invalid")
         let confirmation = app.secureTextFields["account.confirmation"]
         XCTAssertEqual(confirmation.label, "再次确认密码")
-        confirmation.tap(); confirmation.typeText("-different"); dismissKeyboard()
+        confirmation.tap(); typeNewPassword("-different", into: confirmation); dismissKeyboard()
         reveal(app.buttons["account.submit"]); app.buttons["account.submit"].tap()
         let status = app.staticTexts["account.status"]
         XCTAssertTrue(wait { status.exists && status.label.contains("两次输入的密码不一致") })
@@ -352,15 +393,30 @@ final class NativeRegistrationTests: XCTestCase {
         field.tap(); field.typeText(email); dismissKeyboard()
         fillPasswords()
     }
+    private func typeNewPassword(_ value: String, into field: XCUIElement) {
+        // Do not inject input through an iOS password suggestion. Decline
+        // the sheet and verify the field remains secure before typing.
+        let suggestion = app.staticTexts["使用强密码？"]
+        if suggestion.waitForExistence(timeout: 3) {
+            let close = app.buttons.matching(NSPredicate(format: "label IN {'关闭', 'Close', '取消', 'Cancel'}")).firstMatch
+            XCTAssertTrue(close.exists)
+            close.tap()
+            XCTAssertTrue(wait { !suggestion.exists })
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists)
+        field.typeText(value)
+    }
     private func fillPasswords() {
         for id in ["account.password", "account.confirmation"] {
             let field = app.secureTextFields[id]; reveal(field); field.tap()
-            field.typeText("fictional-ui-password"); dismissKeyboard()
+            typeNewPassword("fictional-ui-password", into: field)
+            dismissKeyboard()
         }
     }
     private func dismissKeyboard() {
         guard app.keyboards.firstMatch.exists else { return }
-        // The form's left margin stays clear even when the keypad is visible.
+        // The form's left margin stays clear even when the keyboard is visible.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.30)).tap()
         XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
     }

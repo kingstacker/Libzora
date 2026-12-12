@@ -43,7 +43,6 @@ struct NativeAccountTextField: View {
     let input: NativeAccountInput
     let next: NativeAccountInput?
     let contentType: UITextContentType
-    var keyboard: UIKeyboardType = .default
 
     var body: some View {
         NativeAccountFieldRow(icon: icon, focus: { focus.wrappedValue = input }) {
@@ -51,7 +50,8 @@ struct NativeAccountTextField: View {
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
                 .textContentType(contentType)
-                .keyboardType(keyboard)
+                // Keep AutoFill hints without requesting a field-specific layout.
+                .keyboardType(.default)
                 .focused(focus, equals: input)
                 .submitLabel(next == nil ? .done : .next)
                 .onSubmit { focus.wrappedValue = next }
@@ -87,7 +87,9 @@ struct NativeAccountPasswordField: View {
             }
             .font(NativeTheme.font(15))
             .foregroundStyle(NativeTheme.ink)
-            .textContentType(contentType)
+            // Only the first field creates a password. Asking iOS to generate a
+            // second one can expose typed confirmation text on refocus.
+            .textContentType(confirmation ? nil : contentType)
             .focused(focus, equals: input)
             .submitLabel(next == nil ? .done : .next)
             .onSubmit { focus.wrappedValue = next }

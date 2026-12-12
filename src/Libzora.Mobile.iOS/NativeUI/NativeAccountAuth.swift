@@ -201,11 +201,11 @@ struct NativeAccountAuthView: View {
             if resetMode {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
                         identifier: "account.usernameField", input: .identifier, next: .resetCode,
-                        contentType: .username, keyboard: .emailAddress)
+                        contentType: .username)
                 rowDivider
                 textRow(icon: "number", placeholder: L("邮箱验证码"), text: $resetCode,
                         identifier: "account.reset.code", input: .resetCode, next: .password(shown: showResetPassword),
-                        contentType: .oneTimeCode, keyboard: .numberPad)
+                        contentType: .oneTimeCode)
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("新密码（8–128 位）"), text: $resetPassword,
                           shown: $showResetPassword, identifier: "account.reset.password",
@@ -218,13 +218,13 @@ struct NativeAccountAuthView: View {
                 if !registration.isResumed {
                     textRow(icon: "person", placeholder: L("用户名"), text: $username,
                             identifier: "account.usernameField", input: .username, next: .email,
-                            contentType: .username, keyboard: .asciiCapable)
+                            contentType: .username)
                     rowDivider
                 }
                 textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
                         identifier: "account.emailField", input: .email,
                         next: registration.pending == nil ? .password(shown: showPassword) : .registrationCode,
-                        contentType: .emailAddress, keyboard: .emailAddress)
+                        contentType: .emailAddress)
                 rowDivider
                 registrationCodeRow
                 if !registration.isResumed {
@@ -239,7 +239,7 @@ struct NativeAccountAuthView: View {
             } else {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
                         identifier: "account.usernameField", input: .identifier, next: .password(shown: showPassword),
-                        contentType: .username, keyboard: .emailAddress)
+                        contentType: .username)
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("密码"), text: $password,
                           shown: $showPassword, identifier: "account.password", contentType: .password)
@@ -263,9 +263,9 @@ struct NativeAccountAuthView: View {
     }
 
     private func textRow(icon: String, placeholder: String, text: Binding<String>, identifier: String,
-                         input: NativeAccountInput, next: NativeAccountInput, contentType: UITextContentType, keyboard: UIKeyboardType) -> some View {
+                         input: NativeAccountInput, next: NativeAccountInput, contentType: UITextContentType) -> some View {
         NativeAccountTextField(icon: icon, title: placeholder, text: text, identifier: identifier,
-                               focus: $focusedInput, input: input, next: next, contentType: contentType, keyboard: keyboard)
+                               focus: $focusedInput, input: input, next: next, contentType: contentType)
     }
 
     private func secureRow(icon: String, placeholder: String, text: Binding<String>, shown: Binding<Bool>,
@@ -282,14 +282,13 @@ struct NativeAccountAuthView: View {
                       prompt: Text(L("邮箱验证码")).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
-                .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
+                .keyboardType(.default)
                 .focused($focusedInput, equals: .registrationCode)
                 .submitLabel(.done)
                 .onSubmit { focusedInput = nil }
-                .onChange(of: registrationCode) { value in
-                    registrationCode = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8))
-                }
+                // Do not rewrite marked text while the IME is composing.
+                // NativeRegistrationPolicy validates ASCII digits before use.
                 .accessibilityLabel(L("邮箱验证码"))
                 .accessibilityIdentifier("account.registration.code")
             Button { sendRegistrationCode() } label: {

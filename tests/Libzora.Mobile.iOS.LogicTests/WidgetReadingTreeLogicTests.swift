@@ -10,7 +10,84 @@ struct WidgetReadingTreeLogicTests {
         guard condition() else { fatalError("Regression failed: \(message)") }
     }
 
+    private static func checkCompanions() throws {
+        check(ReadingCompanion.widgetKind == "LibzoraTree", "Keep previously placed widgets")
+        check(WidgetLocalization.companionTitle(.zhCN) == "阅读伙伴", "iOS gallery title")
+        check(WidgetLocalization.companionTitle(.zhHant) == "閱讀夥伴", "Traditional Chinese title")
+        check(WidgetLocalization.companionTitle(.enUS) == "Reading Companion", "English gallery title")
+        check(WidgetLocalization.treeTitle(.zhCN) == "阅读之树", "Tree remains a character")
+
+        // Host settings resolve the chosen app language, whereas WidgetKit
+        // resolves the system language. The two use the same vocabulary.
+        let app = WidgetLocalization.resolve(["zh-Hant"])
+        let device = WidgetLocalization.resolve(["en-GB"])
+        check(WidgetLocalization.companionName(.cat, app) == "小貓", "Picker follows the app override")
+        check(WidgetLocalization.companionName(.cat, device) == "Kitten", "Widget follows device language")
+        check(WidgetLocalization.companionSettingsTitle(.zhCN) == "阅读伙伴小组件", "Settings row")
+        check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
+        check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
+
+        var marks = Set<ReadingCompanion.Milestone>()
+        var previousSize: CGFloat = 0
+        for stage in KkTreeStage.allCases {
+            let profile = KkReadingTreeProfile(totalSeconds: stage.minimumSeconds,
+                                               todaySeconds: 0, streakDays: 0, booksFinished: 0, annotationCount: 0)
+            check(profile.stage == stage, "Pet and tree thresholds match")
+            check(marks.insert(profile.stage.petMilestone).inserted, "Distinct portrait at each threshold")
+            check(stage.petMilestone.scale > previousSize, "Pet grows monotonically")
+            previousSize = stage.petMilestone.scale
+            for language in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                check(!stage.petTitle(language).isEmpty, "Localized pet stage")
+                if let next = profile.nextStage {
+                    check(profile.petHint(language).contains(next.petTitle(language)), "Pet-specific next target")
+                } else {
+                    check(!profile.petHint(language).isEmpty, "Final milestone has a completion message")
+                }
+            }
+        }
+        check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
+        let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
+        for festival in KkTreeFestival.allCases where festival != .none {
+            let scene = KkTreeFestivalScene.forFestival(festival)!
+            let bounds = scene.primaryBounds.applying(scene.petTransform)
+            check(CGRect(x: 0, y: 0, width: 134, height: 129).contains(bounds), "Keep holiday motif inside portrait")
+            check(!bounds.intersects(eyes), "Festival art leaves room for facial features")
+        }
+
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        check(ReadingCompanion.load(from: nil) == .tree, "No App Group")
+        check(ReadingCompanion.load(from: root) == .tree, "No saved role on upgrade")
+        var reloads = 0
+        try ReadingCompanion.dog.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .dog, "Dog selection available to widget")
+        let snapshot = root.appendingPathComponent("snapshot.json")
+        let marker = Data("unchanged".utf8)
+        try marker.write(to: snapshot)
+        try ReadingCompanion.dog.select(in: root) { reloads += 1 }
+        check(reloads == 1, "Repeated selections don't reload")
+        try ReadingCompanion.cat.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .cat, "Switch from dog to cat")
+        try ReadingCompanion.tree.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .tree, "Switch back to tree")
+        check((try? Data(contentsOf: snapshot)) == marker, "Never replace reading progress")
+        let file = root.appendingPathComponent("companion.txt")
+        try Data("unknown".utf8).write(to: file)
+        check(ReadingCompanion.load(from: root) == .tree, "Unknown roles fall back to tree")
+        try Data([0xff]).write(to: file)
+        check(ReadingCompanion.load(from: root) == .tree, "Malformed choice falls back to tree")
+        do {
+            try ReadingCompanion.dog.select(in: snapshot) { reloads += 1 }
+            check(false, "Expected unwritable directory to fail")
+        } catch {
+            check(reloads == 3, "Failed writes don't reload")
+        }
+    }
+
     static func main() throws {
+        try checkCompanions()
+
         // Stage boundary thresholds.
         check(KkTreeStage.stage(forTotalSeconds: -100) == .seed, "Negative duration clamps to seed")
         check(KkTreeStage.stage(forTotalSeconds: 0) == .seed, "Zero seconds is seed")

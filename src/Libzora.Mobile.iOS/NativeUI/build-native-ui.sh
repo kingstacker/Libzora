@@ -35,4 +35,6 @@ xcrun --sdk "$native_sdk" swiftc \
   -parse-as-library -emit-library -static -module-name LibzoraNativeUI \
   -module-cache-path "$native_output/module-cache" \
   "${native_flags[@]}" "$native_source_dir"/*.swift \
+  "$native_source_dir/../../Libzora.Widgets/Shared/WidgetCompanion.swift" \
+  "$native_source_dir/../../Libzora.Widgets/Shared/WidgetModels.swift" \
   -o "$native_output/libLibzoraNativeUI.a"

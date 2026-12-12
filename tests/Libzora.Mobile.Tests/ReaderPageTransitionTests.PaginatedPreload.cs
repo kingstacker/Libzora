@@ -10,8 +10,10 @@ namespace Libzora.Mobile.Tests;
 
 public sealed partial class ReaderPageTransitionTests
 {
+    // Keep the dispatcher alive through the last assertion; the untyped
+    // overload returns Task<Task> and silently loses failures after await.
     [Fact]
-    public Task PaginatedBoundaryTurnsReuseNeighborsAndTheOutgoingLastPage() => session.Session.Dispatch(async () =>
+    public Task PaginatedBoundaryTurnsReuseNeighborsAndTheOutgoingLastPage() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -30,10 +32,11 @@ public sealed partial class ReaderPageTransitionTests
         var saved = await fixture.Modules.Reader.Data.GetProgressAsync(fixture.FileId);
         Assert.NotNull(saved);
         Assert.Equal(0, saved.ChapterIndex);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedNextPrefixIsReusedWithoutRequiringFullComposition() => session.Session.Dispatch(async () =>
+    public Task PaginatedNextPrefixIsReusedWithoutRequiringFullComposition() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 300, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -45,10 +48,11 @@ public sealed partial class ReaderPageTransitionTests
         await fixture.Reader.TurnAsync(1);
         Assert.Same(prefix, GetField<ChapterLayout>(fixture.Host, "_layout"));
         Assert.False(fixture.Host.IsLayoutComplete);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedImmediateReverseDoesNotCompleteTheOutgoingLongChapter() => session.Session.Dispatch(async () =>
+    public Task PaginatedImmediateReverseDoesNotCompleteTheOutgoingLongChapter() => session.Session.Dispatch<bool>(async () =>
     {
         var completePasses = 0;
         await using var fixture = await ScrollFixture.Create([28, 300, 28], flow: 1, configureHost: host =>
@@ -67,10 +71,11 @@ public sealed partial class ReaderPageTransitionTests
         Assert.Equal(0, completePasses);
         Assert.Equal(fixture.Chapters[0], fixture.Host.LoadedChapterPath);
         Assert.Same(prefix, CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]));
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedColdBackwardTurnComposesFullChapterOnlyOnce() => session.Session.Dispatch(async () =>
+    public Task PaginatedColdBackwardTurnComposesFullChapterOnlyOnce() => session.Session.Dispatch<bool>(async () =>
     {
         var compositions = new ConcurrentQueue<bool>();
         await using var fixture = await ScrollFixture.Create([300, 28, 28], flow: 1, configureHost: host =>
@@ -89,10 +94,11 @@ public sealed partial class ReaderPageTransitionTests
         Assert.True(fixture.Host.IsLayoutComplete);
         Assert.Equal(fixture.Host.PageCount - 1, fixture.Host.CurrentPage);
         Assert.Equal((0, 0L), fixture.Host.PaginatedPreloadSnapshot);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedMatchingInflightPreparationIsAdoptedWithoutDuplicateComposition() => session.Session.Dispatch(async () =>
+    public Task PaginatedMatchingInflightPreparationIsAdoptedWithoutDuplicateComposition() => session.Session.Dispatch<bool>(async () =>
     {
         using var release = new ManualResetEventSlim();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,10 +126,11 @@ public sealed partial class ReaderPageTransitionTests
             Assert.Equal(fixture.Chapters[1], fixture.Host.LoadedChapterPath);
         }
         finally { release.Set(); }
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedUnrelatedBlockedWarmupCannotBlockForegroundOrPublishAfterStop() => session.Session.Dispatch(async () =>
+    public Task PaginatedUnrelatedBlockedWarmupCannotBlockForegroundOrPublishAfterStop() => session.Session.Dispatch<bool>(async () =>
     {
         using var release = new ManualResetEventSlim();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -152,10 +159,11 @@ public sealed partial class ReaderPageTransitionTests
             Assert.Equal((0, 0L), fixture.Host.PaginatedPreloadSnapshot);
         }
         finally { release.Set(); }
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedPrefixWorkCannotSatisfyABackwardFullLayoutRequest() => session.Session.Dispatch(async () =>
+    public Task PaginatedPrefixWorkCannotSatisfyABackwardFullLayoutRequest() => session.Session.Dispatch<bool>(async () =>
     {
         using var release = new ManualResetEventSlim();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -178,10 +186,11 @@ public sealed partial class ReaderPageTransitionTests
             Assert.Equal(1, fullPasses);
         }
         finally { release.Set(); }
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedCachedLayoutRejectsChangedSourceAndExpandedNotes() => session.Session.Dispatch(async () =>
+    public Task PaginatedCachedLayoutRejectsChangedSourceAndExpandedNotes() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -195,10 +204,11 @@ public sealed partial class ReaderPageTransitionTests
         Assert.True(fixture.Host.HasLoadedFootnoteFragment);
         Assert.NotSame(ordinary, GetField<ChapterLayout>(fixture.Host, "_layout"));
         Assert.Null(GetField<object?>(fixture.Host, "_installedPaginatedChapter"));
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedWindowIsTwoSidedAndByteBounded() => session.Session.Dispatch(async () =>
+    public Task PaginatedWindowIsTwoSidedAndByteBounded() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -213,10 +223,11 @@ public sealed partial class ReaderPageTransitionTests
         fixture.Host.PaginatedChapterPreloadEnabled = true;
         await Render();
         Assert.Equal((0, 0L), fixture.Host.PaginatedPreloadSnapshot);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedSettingsChangeDiscardsOldNeighborsAndKeepsTheTextPosition() => session.Session.Dispatch(async () =>
+    public Task PaginatedSettingsChangeDiscardsOldNeighborsAndKeepsTheTextPosition() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -229,10 +240,11 @@ public sealed partial class ReaderPageTransitionTests
         await WaitUntil(() => CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]) is { } cached
             && !ReferenceEquals(cached, old));
         Assert.NotSame(old, CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]));
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedMobileNeighborsSkipAuxiliaryChapters() => session.Session.Dispatch(async () =>
+    public Task PaginatedMobileNeighborsSkipAuxiliaryChapters() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -245,10 +257,11 @@ public sealed partial class ReaderPageTransitionTests
         fixture.Host.SeekToBoundary(true);
         await fixture.Reader.TurnAsync(1);
         Assert.Equal(fixture.Chapters[2], fixture.Host.LoadedChapterPath);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedViewportChangeCannotReuseAnOldWidth() => session.Session.Dispatch(async () =>
+    public Task PaginatedViewportChangeCannotReuseAnOldWidth() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -258,10 +271,11 @@ public sealed partial class ReaderPageTransitionTests
         await WaitUntil(() => CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]) is { } current
             && current.Options.ViewportWidth != old.Options.ViewportWidth);
         Assert.NotSame(old, CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]));
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedTargetNavigationAnchorsArePartOfTheCacheIdentity() => session.Session.Dispatch(async () =>
+    public Task PaginatedTargetNavigationAnchorsArePartOfTheCacheIdentity() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -271,10 +285,11 @@ public sealed partial class ReaderPageTransitionTests
         var current = GetField<ChapterLayout>(fixture.Host, "_layout");
         Assert.NotSame(old, current);
         Assert.Contains("note", current.Options.NavigationFragments!);
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedMissingNextNeighborDoesNotPreventPreviousPreparation() => session.Session.Dispatch(async () =>
+    public Task PaginatedMissingNextNeighborDoesNotPreventPreviousPreparation() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
@@ -283,16 +298,18 @@ public sealed partial class ReaderPageTransitionTests
         await WaitUntil(() => CachedPaginatedLayout(fixture.Host, fixture.Chapters[2]) is not null);
         Assert.Equal(fixture.Chapters[0], fixture.Host.LoadedChapterPath);
         Assert.Null(CachedPaginatedLayout(fixture.Host, fixture.Chapters[1]));
+        return true;
     }, CancellationToken.None);
 
     [Fact]
-    public Task PaginatedGeometryReflowCannotBlessChangedSourceAsTheOldText() => session.Session.Dispatch(async () =>
+    public Task PaginatedGeometryReflowCannotBlessChangedSourceAsTheOldText() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([28, 28, 28], flow: 1,
             configureHost: host => host.PaginatedChapterPreloadEnabled = true);
         await File.AppendAllTextAsync(fixture.Chapters[0], "<!-- changed current source -->");
         await fixture.Host.Configure(new ReaderLayoutSettings { FlowMode = 1, FontScale = 1.7 }, 0, null, false, false);
         Assert.Null(GetField<object?>(fixture.Host, "_installedPaginatedChapter"));
+        return true;
     }, CancellationToken.None);
 
     private static ChapterLayout? CachedPaginatedLayout(NativeReaderHost host, string path)

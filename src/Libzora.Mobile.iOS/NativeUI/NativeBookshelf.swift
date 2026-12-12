@@ -22,6 +22,7 @@ struct NativeLibraryPage: View {
     @StateObject private var bookDestinations = NativeShelfBookDestinations()
     @StateObject private var scrollState = NativeLibraryScrollState()
     @State private var mastheadHeight: CGFloat = NativeAdaptiveLayout.mastheadTopInset + NativeAdaptiveLayout.mastheadHeight + 4
+    private var showingSearchField: Bool { searching && !selection.active }
     private var tracksAmbient: Bool {
         isActive && store.readerBook == nil && store.preferences.colorfulMode && !store.preferences.collectionsView
     }
@@ -62,7 +63,13 @@ struct NativeLibraryPage: View {
                 VStack(spacing: 0) {
                     NativeLibraryScrollReader(state: scrollState)
                     NativeLibraryInlineMastheadHost(chrome: scrollState.chrome) {
-                        masthead(floating: false)
+                        // The inline and floating hosts normally coexist. While searching
+                        // reserve this space without creating a second, hidden editor.
+                        if showingSearchField {
+                            Color.clear.frame(height: mastheadHeight)
+                        } else {
+                            masthead
+                        }
                     }
                     .background {
                         GeometryReader { proxy in
@@ -101,17 +108,15 @@ struct NativeLibraryPage: View {
                 .accessibilityIdentifier(store.libraryLoaded ? "library.ready" : "library.loading")
                 .coordinateSpace(name: NativeLibraryScrollState.space)
                 .overlay(alignment: .top) {
-                    NativeLibraryFloatingMastheadHost(chrome: scrollState.chrome, slideDistance: mastheadHeight) {
-                        masthead(floating: true)
-                            .frame(width: pageWidth)
-                            .frame(maxWidth: .infinity)
-                            .background {
-                                NativeMastheadGlass(chrome: scrollState.chrome, colors: nil)
-                                    .padding(.bottom, -64)
-                                    .ignoresSafeArea(edges: .top)
-                            }
+                    if showingSearchField {
+                        // Keep one stable editor when filtering shortens a scrolled shelf.
+                        topMasthead(width: pageWidth)
+                    } else {
+                        NativeLibraryFloatingMastheadHost(chrome: scrollState.chrome, slideDistance: mastheadHeight) {
+                            topMasthead(width: pageWidth)
+                        }
+                        .zIndex(1)
                     }
-                    .zIndex(1)
                 }
         }.background(NativeAmbientBackground()).navigationBarHidden(true)
         .overlay(alignment: .top) {
@@ -143,8 +148,16 @@ struct NativeLibraryPage: View {
         .onChange(of: store.library.map(\.id)) { ids in
             selection.prune(validIds: Set(ids))
         }
+        .onChange(of: searching) { opened in
+            // Request focus after insertion, only for an explicit open. Returning
+            // to the tab or updating search results must not summon the keyboard.
+            searchFocused = opened && isActive
+        }
         .onChange(of: isActive) { active in
-            if !active { NativeBookSeriesCenter.shared.dismiss() }
+            if !active {
+                searchFocused = false
+                NativeBookSeriesCenter.shared.dismiss()
+            }
         }
         .sheet(isPresented: $creatingFolder) {
             NativeNameSheet(store: store, title: L("新建收藏夹"), initial: "", button: L("创建")) { name in
@@ -166,11 +179,26 @@ struct NativeLibraryPage: View {
             }
         }
         .onAppear { scrollState.setAmbientActive(tracksAmbient, ambient: store.ambient) }
-        .onDisappear { scrollState.setAmbientActive(false, ambient: store.ambient) }
+        .onDisappear {
+            searchFocused = false
+            scrollState.setAmbientActive(false, ambient: store.ambient)
+        }
         .onChange(of: tracksAmbient) { scrollState.setAmbientActive($0, ambient: store.ambient) }
         .task(id: filterRequest) { await updateFilterResults(for: filterRequest) }
     }
-    private func masthead(floating: Bool) -> some View {
+    private func topMasthead(width: CGFloat) -> some View {
+        masthead
+            .frame(width: width)
+            .frame(maxWidth: .infinity)
+            .background {
+                NativeMastheadGlass(chrome: scrollState.chrome, colors: nil)
+                    .padding(.bottom, -64)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var masthead: some View {
         HStack(spacing: 0) {
             if selection.active && !store.preferences.collectionsView {
                 let visibleIds = books.map(\.id)
@@ -207,11 +235,12 @@ struct NativeLibraryPage: View {
                     Spacer(minLength: 0)
                 }
                 Button {
-                    searching.toggle(); searchFocused = searching
+                    searching.toggle()
                     if !searching { query = "" }
                 } label: {
                     Image(systemName: searching ? "xmark" : "magnifyingglass").font(.system(size: 20, weight: .regular))
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(searching ? L("关闭搜索") : L("搜索书库"))
                     .accessibilityIdentifier("library.search.toggle")
                 Button {

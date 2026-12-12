@@ -239,6 +239,22 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse(app.textFields["library.search"].exists)
     }
 
+    func testLibrarySearchFocusOnOpenAndReopen() throws {
+        showLibrary()
+        let toggles = app.buttons.matching(identifier: "library.search.toggle")
+        let field = app.textFields["library.search"]
+        XCTAssertFalse(field.exists)
+        for query in ["abc", "def"] {
+            try XCTUnwrap(toggles.allElementsBoundByIndex.first(where: { $0.isHittable })).tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            // Deliberately don't tap the field: the visible editor must own the caret.
+            field.typeText(query)
+            XCTAssertTrue(waitUntil { field.value as? String == query })
+            try XCTUnwrap(toggles.allElementsBoundByIndex.first(where: { $0.isHittable })).tap()
+            XCTAssertTrue(waitUntil { !field.exists && !self.app.keyboards.firstMatch.exists })
+        }
+    }
+
     /// The custom back button must pop on long press too and keep edge-swipe back.
     func testAccountBackButtonLongPressAndSwipeBack() {
         openLibrarySettings()
@@ -390,7 +406,13 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(!book.exists || book.frame.minY < originalY - 30)
         attachScreenshot("书库-下滑恢复标题栏")
         search.allElementsBoundByIndex.first(where: { $0.isHittable })?.tap()
-        XCTAssertTrue(app.textFields["library.search"].waitForExistence(timeout: 5))
+        let field = app.textFields["library.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        // Filtering down to an empty shelf hands the scroll position back to the top.
+        field.typeText("zzzz")
+        XCTAssertTrue(waitUntil { field.value as? String == "zzzz" })
+        field.typeText("abc")
+        XCTAssertTrue(waitUntil { field.value as? String == "zzzzabc" })
     }
 
     /// Requires the long preview library; repeated swipes reach and bounce off its bottom.

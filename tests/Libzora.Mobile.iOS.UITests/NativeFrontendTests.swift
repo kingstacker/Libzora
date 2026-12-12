@@ -18,7 +18,7 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         XCTAssertTrue(position.waitForExistence(timeout: 30))
         let ai = app.buttons["reader.AI"]
         let listen = app.buttons["reader.听书"]
-        let close = app.buttons["reader.assistant.close"]
+        let close = app.navigationBars["AI 助手"].buttons["关闭"]
         let pause = app.buttons["reader.speech.pause"]
         func reveal(_ button: XCUIElement) {
             if !button.waitForExistence(timeout: 1) {
@@ -38,12 +38,15 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
             prompt.buttons[answer].tap()
         }
         reveal(ai)
-        let before = position.label
+        // Opening the toolbar replaces the footer with the visible seek percentage.
+        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "%")).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 4))
+        let before = progress.label
         ai.tap()
         choose("AI 助手隐私授权", "取消")
         XCTAssertTrue(ai.waitForExistence(timeout: 5))
         XCTAssertFalse(close.exists)
-        XCTAssertEqual(before, position.label)
+        XCTAssertEqual(before, progress.label)
         ai.tap()
         choose("AI 助手隐私授权", "同意并继续")
         XCTAssertTrue(close.waitForExistence(timeout: 8))
@@ -57,7 +60,7 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         choose("听书隐私授权", "取消")
         XCTAssertTrue(listen.waitForExistence(timeout: 5))
         XCTAssertFalse(pause.exists)
-        XCTAssertEqual(before, position.label)
+        XCTAssertEqual(before, progress.label)
         listen.tap()
         choose("听书隐私授权", "同意并继续")
         XCTAssertTrue(pause.waitForExistence(timeout: 10))

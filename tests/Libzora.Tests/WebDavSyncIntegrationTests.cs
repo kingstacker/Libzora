@@ -106,6 +106,33 @@ public sealed class WebDavSyncIntegrationTests
     }
 
     [Fact]
+    public async Task MissingLocalBodyOnlyBlocksPublicationUntilRemoteObjectIsConfirmed()
+    {
+        var server = new WebDavTestServer();
+        await using var a = await Device.CreateAsync(server);
+        var first = await a.AddBookAsync();
+        var path = Path.Combine(a.Paths.Library, first.BookId.ToString("N"), "书籍.epub");
+        File.Delete(path);
+        Assert.True((await a.SyncAsync()).IsPartial);
+        Assert.False(server.Files.ContainsKey(a.SnapshotPath));
+
+        await File.WriteAllBytesAsync(path, first.Bytes);
+        Assert.False((await a.SyncAsync()).IsPartial);
+        File.Delete(path);
+        await a.AddBookAsync();
+        server.BeforeRequest = (request, _) => Task.FromResult<HttpResponseMessage?>(
+            request.Method == "PROPFIND" && request.Depth == "1" && request.Path.Contains("/objects/", StringComparison.Ordinal)
+                ? new(HttpStatusCode.Forbidden) : null);
+        await a.SyncAsync();
+
+        await using var b = await Device.CreateAsync(server);
+        Assert.Equal(2, (await b.SyncAsync()).BooksAdded);
+        var book = Assert.Single(await b.Library.SearchAsync(), book => book.Id == first.BookId);
+        var downloaded = await b.Service.EnsureBookFileDownloadedAsync(b.Id, b.Settings, Assert.Single(book.Files));
+        Assert.Equal(first.Bytes, await File.ReadAllBytesAsync(downloaded));
+    }
+
+    [Fact]
     public async Task MissingBookIsDeferredAndCanBeDownloadedAfterRetry()
     {
         var server = new WebDavTestServer();

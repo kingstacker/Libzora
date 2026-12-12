@@ -323,7 +323,7 @@ internal sealed partial class IOSNativeFrontend
                     ?? throw new InvalidDataException(UiText.Get("无效的 AI 设置。"));
                 if (!Uri.TryCreate(ai.BaseUrl, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https"))
                     throw new InvalidOperationException(UiText.Get("请输入有效的接口地址。"));
-                if (command != "settings.ai.save" && !await AuthorizeAssistantAsync(ai, token))
+                if (command != "settings.ai.save" && !await AuthorizeAssistantAsync(token))
                     throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
                 if (command == "settings.ai.models")
                 {
@@ -551,7 +551,7 @@ internal sealed partial class IOSNativeFrontend
                 if (term.Length == 0) return Data(("text", string.Empty));
                 var ai = await _shell.Modules.Ai.Settings.LoadAsync(token);
                 if (!ai.IsConfigured) throw new InvalidOperationException(UiText.Get("请先在“我的”中设置 AI 接口。"));
-                if (!await EnsureAiConsentAsync(ai, token))
+                if (!await AuthorizeAssistantAsync(token))
                     throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
                 var instructions = UiText.CurrentLanguage == "zh-CN"
                     ? "你是简洁准确的词典助手。请用中文解释用户查询的词语或短语：给出音标/词性（如适用）、核心释义与 1–2 个简短例句，直接输出，不要寒暄。"

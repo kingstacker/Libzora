@@ -7,7 +7,10 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
     func testFirstEntryChoicesAreIndependent() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.privacyreview")
+        // Legacy UI-only and local-only grants must not silently authorize v2 sending.
         app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
+                               "-libzora.privacy.assistant.v1", "custom|legacy",
+                               "-libzora.privacy.speech.v1", "system",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         defer { app.terminate() }
@@ -29,6 +32,9 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         func choose(_ title: String, _ answer: String) {
             let prompt = app.alerts[title]
             XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+            let disclosure = title == "AI 助手隐私授权" ? "会发送给你指定的 AI 供应商" : "只有你选择在线语音时"
+            XCTAssertTrue(prompt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", disclosure)).firstMatch.exists)
+            XCTAssertFalse(prompt.staticTexts.matching(NSPredicate(format: "label CONTAINS '://'")).firstMatch.exists)
             XCTAssertFalse(close.exists)
             XCTAssertFalse(pause.exists)
             let capture = XCTAttachment(screenshot: app.screenshot())

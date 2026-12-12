@@ -38,36 +38,86 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
-    public async Task ReaderEntryConsentIsScopedLocalRevocableAndNeverAuthorizesSending()
+    public async Task AssistantEntryAndRealStreamingShareOneGrantAndRevokeBeforeSending()
     {
-        Dictionary<string, string> saved = new();
-        var asks = 0;
-        Task<bool> Approve(string key, string scope, bool choice) =>
-            IOSReaderPrivacy.AuthorizeAsync(key, scope, k => saved.GetValueOrDefault(k),
-                (k, value) => saved[k] = value, () => { asks++; return Task.FromResult(choice); }, default);
-        var service = new AiConnectionSettings { Provider = "custom", BaseUrl = "https://fixture.invalid/private/path?x=hidden" };
-        var ai = IOSReaderPrivacy.AssistantScope(service);
-        Assert.Equal("custom|https://fixture.invalid", ai);
-        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
-        Assert.Empty(saved);
-        Assert.True(await Approve(IOSReaderPrivacy.AssistantKey, ai, true));
-        Assert.True(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
-        Assert.Equal(2, asks);
-        Assert.DoesNotContain(IOSReaderPrivacy.AiSendKey, saved.Keys);
-        service.Provider = "openai";
-        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, IOSReaderPrivacy.AssistantScope(service), false));
-        service.BaseUrl = "https://other.invalid";
-        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, IOSReaderPrivacy.AssistantScope(service), false));
-        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey + ".next", ai, false));
-        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, false));
-        Assert.True(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, true));
-        Assert.True(await Approve(IOSReaderPrivacy.PreviewKey, IOSReaderPrivacy.Fish, true));
-        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Fish, false));
-        Assert.Equal(IOSReaderPrivacy.Local, saved[IOSReaderPrivacy.SpeechKey]);
-        Assert.True(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Fish, true));
-        Assert.False(await Approve(IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, false));
-        saved.Remove(IOSReaderPrivacy.AssistantKey);
-        Assert.False(await Approve(IOSReaderPrivacy.AssistantKey, ai, false));
+        HashSet<string> grants = ["libzora.privacy.assistant.v1", "libzora.ai.consent.scope.v2"];
+        var prompts = 0;
+        Task<bool> Authorize(bool choice) => IOSReaderPrivacy.AuthorizeAsync(IOSReaderPrivacy.AssistantKey,
+            grants.Contains, key => grants.Add(key), () => { prompts++; return Task.FromResult(choice); }, default);
+        var handler = new ConsentHandler();
+        using var client = new AiChatClient(handler);
+        var settings = new AiConnectionSettings
+        {
+            Provider = "custom", BaseUrl = "http://127.0.0.1:18080/v1", Model = "fixture"
+        };
+        async Task<string> Send()
+        {
+            var answer = string.Empty;
+            await foreach (var chunk in IOSReaderPrivacy.StreamAssistantAsync(grants.Contains, client, settings,
+                "fixture excerpt", "fixture question", [new AiConversationTurn("user", "fixture context")], "auto", default))
+                answer += chunk.Text;
+            return answer;
+        }
+
+        Assert.False(await Authorize(false));
+        await Assert.ThrowsAsync<InvalidOperationException>(Send);
+        Assert.Equal(0, handler.Requests);
+        Assert.True(await Authorize(true)); // Entering the assistant does not send data.
+        Assert.Equal(0, handler.Requests);
+        Assert.True(await Authorize(false)); // No duplicate prompt on the send path.
+        Assert.Equal("ok", await Send());
+        settings.BaseUrl = "http://127.0.0.1:18081/v1";
+        Assert.True(await Authorize(false));
+        Assert.Equal("ok", await Send());
+        Assert.Equal(2, prompts);
+        Assert.Equal(2, handler.Requests);
+        grants.Remove(IOSReaderPrivacy.AssistantKey); // Revoked while retrieving context.
+        await Assert.ThrowsAsync<InvalidOperationException>(Send);
+        Assert.Equal(2, handler.Requests);
+        Assert.False(await Authorize(false));
+        Assert.Equal(3, prompts);
+    }
+
+    private sealed class ConsentHandler : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Null(request.Headers.Authorization);
+            Assert.Equal(18079 + Requests, request.RequestUri?.Port);
+            var body = await request.Content!.ReadAsStringAsync(token);
+            Assert.Contains("fixture question", body);
+            Assert.Contains("fixture context", body);
+            Assert.Contains("fixture excerpt", body);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                    System.Text.Encoding.UTF8, "text/event-stream")
+            };
+        }
+    }
+
+    [Fact]
+    public async Task SystemOnlineAndPreviewShareOneSpeechGrantIndependentOfAiAndNetwork()
+    {
+        HashSet<string> grants = [IOSReaderPrivacy.AssistantKey, "libzora.privacy.speech.v1",
+            "libzora.privacy.fishPreview.v1", "libzora.network.choice.v1"];
+        var prompts = 0;
+        Task<bool> Speech(bool choice) => IOSReaderPrivacy.AuthorizeAsync(IOSReaderPrivacy.SpeechKey,
+            grants.Contains, key => grants.Add(key), () => { prompts++; return Task.FromResult(choice); }, default);
+        Assert.False(await Speech(false));
+        Assert.DoesNotContain(IOSReaderPrivacy.SpeechKey, grants);
+        Assert.True(await Speech(true));
+        Assert.True(await Speech(false)); // Online reading still requires the separate network permission.
+        Assert.True(await Speech(false)); // Preview does not prompt again.
+        Assert.Equal(2, prompts);
+        grants.Remove(IOSReaderPrivacy.SpeechKey);
+        Assert.False(await Speech(false));
+        Assert.Contains(IOSReaderPrivacy.AssistantKey, grants);
+        Assert.Equal(3, prompts);
     }
 
     [Fact]
@@ -75,8 +125,7 @@ public sealed class NativeFrontendContractTests
     {
         using var token = new CancellationTokenSource();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => IOSReaderPrivacy.AuthorizeAsync(
-            IOSReaderPrivacy.SpeechKey, IOSReaderPrivacy.Local, _ => null,
-            (_, _) => throw new InvalidOperationException("Unexpected consent save"),
+            IOSReaderPrivacy.SpeechKey, _ => false, _ => throw new InvalidOperationException("Unexpected consent save"),
             () => { token.Cancel(); return Task.FromResult(true); }, token.Token));
     }
 

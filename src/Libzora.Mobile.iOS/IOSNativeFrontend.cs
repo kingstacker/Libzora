@@ -376,13 +376,12 @@ internal sealed partial class IOSNativeFrontend
             var current = _reader;
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
                 _readerCancellation?.Token ?? CancellationToken.None);
-            if (current is null || !await AuthorizeSpeechAsync(onlineVoice, preview: false, session.Token)
+            if (current is null || !await AuthorizeSpeechAsync(session.Token)
                 || !ReferenceEquals(current, _reader) || onlineVoice != IOSFishAudioSettings.Selected)
                 return Data();
             session.Token.ThrowIfCancellationRequested();
         }
-        if (command == "settings.speech.preview" && Text(args, "provider") == FishAudioTtsEngine.ProviderId
-            && !await AuthorizeSpeechAsync(fish: true, preview: true, token))
+        if (command == "settings.speech.preview" && !await AuthorizeSpeechAsync(token))
             return Data();
         using var network = IOSNativeRequestPolicy.RequiresNetwork(command, args, onlineVoice)
             ? NetworkOperation(token) : null;
@@ -390,17 +389,20 @@ internal sealed partial class IOSNativeFrontend
         switch (command)
         {
             case "settings.ai.enter":
-                return await AuthorizeAssistantAsync(await _shell.Modules.Ai.Settings.LoadAsync(token), token);
+                return await AuthorizeAssistantAsync(token);
             case "settings.ai.revoke":
                 NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.AssistantKey);
-                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.AiSendKey);
-                NSUserDefaults.StandardUserDefaults.RemoveObject(AiConsentDestinationKey);
+                // Never promote the older, narrower disclosures to a v2 grant.
+                NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.assistant.v1");
+                NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.ai.consent.scope.v2");
+                NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.ai.consent.destination.v1");
                 return Data();
             case "settings.speech.revoke":
                 CancelSpeechPreview();
                 if (_reader is { } reading) await reading.NativeStopSpeechAsync();
                 NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.SpeechKey);
-                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.PreviewKey);
+                NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
+                NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.fishPreview.v1");
                 return Data();
             case "settings.network.set":
             {

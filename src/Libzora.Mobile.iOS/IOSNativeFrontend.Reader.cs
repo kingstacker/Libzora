@@ -31,11 +31,11 @@ internal sealed partial class IOSNativeFrontend
 
     private Task<bool> AuthorizeAssistantAsync(CancellationToken token) =>
         AuthorizeFeatureAsync(IOSReaderPrivacy.AssistantKey, UiText.Get("AI 助手隐私授权"),
-            UiText.Get("打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → AI 助手”撤销授权。"), token);
+            UiText.Get("打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → 隐私授权”撤销授权。"), token);
 
     private Task<bool> AuthorizeSpeechAsync(CancellationToken token) =>
         AuthorizeFeatureAsync(IOSReaderPrivacy.SpeechKey, UiText.Get("听书隐私授权"),
-            UiText.Get("系统语音在本机合成并缓存语音，不上传正文。只有你选择在线语音时，才会使用你的 API Key 将选中文字或朗读片段（含预读）和语音设置发送给 Fish Audio 合成语音，可能产生费用。试听只使用示例文本。可在“我的 → 朗读设置”撤销授权。"), token);
+            UiText.Get("系统语音在本机合成并缓存语音，不上传正文。只有你选择在线语音时，才会使用你的 API Key 将选中文字或朗读片段（含预读）和语音设置发送给 Fish Audio 合成语音，可能产生费用。试听只使用示例文本。可在“我的 → 隐私授权”撤销授权。"), token);
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {

@@ -34,6 +34,7 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
             XCTAssertTrue(prompt.waitForExistence(timeout: 8))
             let disclosure = title == "AI 助手隐私授权" ? "会发送给你指定的 AI 供应商" : "只有你选择在线语音时"
             XCTAssertTrue(prompt.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", disclosure)).firstMatch.exists)
+            XCTAssertTrue(prompt.staticTexts.matching(NSPredicate(format: "label CONTAINS '我的 → 隐私授权'")).firstMatch.exists)
             XCTAssertFalse(prompt.staticTexts.matching(NSPredicate(format: "label CONTAINS '://'")).firstMatch.exists)
             XCTAssertFalse(close.exists)
             XCTAssertFalse(pause.exists)
@@ -70,6 +71,54 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         listen.tap()
         choose("听书隐私授权", "同意并继续")
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
+
+        // Persist both choices across launch, then withdraw each only from Profile.
+        app.terminate()
+        app.launch()
+        let profile = app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 30))
+        profile.tap()
+        func open(_ identifier: String, _ title: String) -> XCUIElement {
+            let row = app.buttons[identifier]
+            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+            row.tap()
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            return bar
+        }
+        let revokeAI = app.buttons["ai.revokeConsent"]
+        let revokeSpeech = app.buttons["speech.revokeConsent"]
+        let aiSettings = open("profile.ai", "AI 接口")
+        XCTAssertTrue(app.textFields["ai.baseUrl"].waitForExistence(timeout: 5))
+        XCTAssertFalse(revokeAI.exists)
+        aiSettings.buttons["返回"].tap()
+        let speechSettings = open("profile.speech", "朗读设置")
+        XCTAssertTrue(app.buttons["speech.preview"].waitForExistence(timeout: 5))
+        XCTAssertFalse(revokeSpeech.exists)
+        speechSettings.buttons["返回"].tap()
+        let privacy = open("profile.privacy", "隐私授权")
+        XCTAssertTrue(revokeAI.waitForExistence(timeout: 5))
+        XCTAssertTrue(revokeSpeech.exists)
+        revokeAI.tap()
+        XCTAssertTrue(revokeAI.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(revokeSpeech.exists)
+        privacy.buttons["返回"].tap()
+        app.buttons["profile.ai"].tap()
+        choose("AI 助手隐私授权", "取消")
+        _ = open("profile.privacy", "隐私授权")
+        XCTAssertFalse(revokeAI.exists)
+        revokeSpeech.tap()
+        XCTAssertTrue(revokeSpeech.waitForNonExistence(timeout: 5))
+        privacy.buttons["返回"].tap()
+        app.tabBars.buttons["书库"].tap()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        book.tap()
+        XCTAssertTrue(position.waitForExistence(timeout: 15))
+        reveal(listen)
+        listen.tap()
+        choose("听书隐私授权", "取消")
+        XCTAssertFalse(pause.exists)
     }
 }
 

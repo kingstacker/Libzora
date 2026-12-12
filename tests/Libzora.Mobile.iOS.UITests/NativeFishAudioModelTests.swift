@@ -7,48 +7,65 @@ final class NativeFishAudioModelTests: XCTestCase {
 
     func testModelListDefaultAndRestartPersistenceWithoutCredentials() {
         continueAfterFailure = false
-        app.launchArguments = ["--libzora-disable-restore"]
+        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
-        capture("Fish模型-真实书库")
+        defer { app.terminate() }
         openSettings()
-        app.segmentedControls["speech.provider"].buttons["Fish Audio"].tap()
-        let modelButton = app.buttons["speech.fish.model"]
-        XCTAssertTrue(modelButton.waitForExistence(timeout: 10))
-        XCTAssertTrue(modelButton.label.contains("S3 Pro Free"), "The original explicit model must remain the default.")
-        capture("Fish模型-原默认模型")
-        modelButton.tap()
-        let ids = ["s3-pro-free", "s3-pro", "drama-3"]
-        for id in ids {
-            XCTAssertTrue(app.buttons["speech.fish.model.\(id)"].waitForExistence(timeout: 10))
+        let engine = app.segmentedControls["speech.provider"]
+        engine.buttons["系统语音"].tap()
+        let voice = app.buttons["speech.system.voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 10))
+        capture("系统语音-原生选择器")
+        voice.tap()
+        let defaultVoice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '系统默认'")).firstMatch
+        XCTAssertTrue(defaultVoice.waitForExistence(timeout: 5))
+        capture("系统语音-原生菜单")
+        defaultVoice.tap()
+        engine.buttons["Fish Audio"].tap()
+        let model = app.buttons["speech.fish.model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 10))
+        XCTAssertEqual(model.value as? String, "S3 Pro Free")
+        capture("Fish模型-原生选择器")
+        model.tap()
+        for title in ["S3 Pro Free", "S3 Pro", "Drama 3"] {
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5))
         }
-        capture("Fish模型-液态玻璃列表")
-        let selected = app.buttons["speech.fish.model.s3-pro"]
-        XCTAssertTrue(selected.isHittable)
-        selected.tap()
-        XCTAssertTrue(modelButton.waitForExistence(timeout: 10))
-        XCTAssertTrue(modelButton.label.contains("S3 Pro"))
+        XCTAssertFalse(app.buttons["S1"].exists)
+        XCTAssertFalse(app.buttons["S2.1 Pro"].exists)
+        capture("Fish模型-原生菜单")
+        app.buttons["Drama 3"].tap()
+        waitForModel("Drama 3")
+        model.tap()
+        app.buttons["S3 Pro"].tap()
+        waitForModel("S3 Pro")
         app.buttons["speech.save"].tap()
+        XCTAssertTrue(engine.waitForNonExistence(timeout: 10))
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
         openSettings()
-        XCTAssertTrue(app.buttons["speech.fish.model"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["speech.fish.model"].label.contains("S3 Pro"))
-        XCTAssertFalse(app.buttons["speech.fish.model"].label.contains("Free"))
+        waitForModel("S3 Pro")
         capture("Fish模型-重启保留选择")
-        app.buttons["speech.fish.model"].tap()
-        XCTAssertFalse(app.buttons["speech.fish.model.s1"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["speech.fish.model.s2.1-pro"].exists)
-        let free = app.buttons["speech.fish.model.s3-pro-free"]
-        XCTAssertTrue(free.waitForExistence(timeout: 10))
-        free.tap()
+        model.tap()
+        app.buttons["S3 Pro Free"].tap()
+        waitForModel("S3 Pro Free")
+        engine.buttons["系统语音"].tap()
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
         app.buttons["speech.save"].tap()
+        XCTAssertTrue(engine.waitForNonExistence(timeout: 10))
+    }
+
+    private func waitForModel(_ name: String) {
+        let selected = app.buttons["speech.fish.model"]
+        let predicate = NSPredicate(format: "value == %@ AND enabled == true", name)
+        let updated = XCTNSPredicateExpectation(predicate: predicate, object: selected)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
     }
 
     private func openSettings() {
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
         app.tabBars.buttons["我的"].tap()
-        let settings = app.buttons["朗读设置"]
+        let settings = app.buttons["profile.speech"]
         for _ in 0..<5 where !settings.isHittable { app.swipeUp() }
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()

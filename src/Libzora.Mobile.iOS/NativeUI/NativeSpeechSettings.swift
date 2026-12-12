@@ -15,7 +15,6 @@ struct NativeSpeechSettingsPage: View {
 struct NativeSpeechSettings: View {
     @ObservedObject var store: NativeStore
     let close: () -> Void
-    @AppStorage("libzora.privacy.speech.v2") private var speechConsent = false
     @State private var voices: [SpeechVoice] = []
     @State private var fishVoices: [SpeechVoice] = []
     @State private var customVoices: [SpeechVoice] = []
@@ -27,7 +26,6 @@ struct NativeSpeechSettings: View {
     @State private var fishVoice = ""
     @State private var fishModel = "s3-pro-free"
     @State private var fishModels: [SpeechModel] = []
-    @State private var showingModels = false
     @State private var apiKey = ""
     @State private var hasApiKey = false
     @State private var detectedLanguage = "zh"
@@ -59,17 +57,18 @@ struct NativeSpeechSettings: View {
             }
             if isFish {
                 Section {
-                    Button { showingModels = true } label: {
-                        HStack {
-                            Text(L("Fish Audio 模型")).foregroundStyle(NativeTheme.ink)
-                            Spacer()
-                            Text(fishModels.first(where: { $0.id == fishModel })?.name ?? fishModel)
-                                .foregroundStyle(NativeTheme.secondary)
-                            Image(systemName: "chevron.down").foregroundStyle(NativeTheme.secondary)
+                    Picker(L("Fish Audio 模型"), selection: fishModelSelection) {
+                        ForEach(fishModels) { model in
+                            Text(model.name).tag(model.id)
+                                .accessibilityIdentifier("speech.fish.model.\(model.id)")
                         }
                     }
                     .accessibilityIdentifier("speech.fish.model")
                 } footer: {
+                    if let selected = fishModels.first(where: { $0.id == fishModel }) {
+                        Text(L(selected.description))
+                            .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
+                    }
                     Text(L("模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。"))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                 }
@@ -122,6 +121,7 @@ struct NativeSpeechSettings: View {
                             }
                         }
                     }
+                    .accessibilityIdentifier("speech.system.voice")
                 } header: { Text(L("系统语音")) }
                 footer: {
                     Text(L("优先推荐增强/高品质语音。可在系统「设置 → 辅助功能 → 朗读内容 → 语音」中下载离线高品质人声。"))
@@ -150,16 +150,6 @@ struct NativeSpeechSettings: View {
             } footer: {
                 Text(L("切换引擎后请重新开始朗读；语音和语速修改立即生效，支持锁屏和后台听书。"))
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-            }
-            if speechConsent {
-                Section {
-                    Button(L("撤销听书和试听授权"), role: .destructive) {
-                        store.perform {
-                            try await store.command("settings.speech.revoke")
-                            store.showToast(L("下次听书或试听时会重新确认。"))
-                        }
-                    }.accessibilityIdentifier("speech.revokeConsent")
-                }
             }
         }
         .modifier(NativeKeyboardDone())
@@ -200,44 +190,6 @@ struct NativeSpeechSettings: View {
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
         }
-        .sheet(isPresented: $showingModels) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(L("Fish Audio 模型")).font(NativeTheme.font(20, relativeTo: .title3))
-                        .padding(.bottom, 12)
-                    ForEach(fishModels) { model in
-                        Button {
-                            busy = true
-                            store.perform {
-                                defer { busy = false }
-                                try await store.command("settings.speech.model", ["model": model.id])
-                                fishModel = model.id
-                                showingModels = false
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(model.name).font(NativeTheme.font())
-                                    Text(L(model.description)).font(NativeTheme.font(12, relativeTo: .caption))
-                                        .foregroundStyle(NativeTheme.secondary).fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer(minLength: 4)
-                                if model.id == fishModel { Image(systemName: "checkmark") }
-                            }
-                            .foregroundStyle(NativeTheme.ink).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 12).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(busy)
-                        .accessibilityIdentifier("speech.fish.model.\(model.id)")
-                        .accessibilityAddTraits(model.id == fishModel ? .isSelected : [])
-                    }
-                }
-                .padding(20)
-                .modifier(NativeLiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 24)))
-                .padding(16)
-            }
-            .modifier(NativeSpeechModelSheetPresentation())
-        }
         .onDisappear {
             apiKey = ""
             if previewing {
@@ -251,6 +203,19 @@ struct NativeSpeechSettings: View {
         } message: { item in
             Text(L("将从列表中移除“{0}”，不会删除 Fish Audio 账号中的音色。", item.name))
         }
+    }
+
+    // Model selection persists immediately, independent of saving the provider and voice.
+    private var fishModelSelection: Binding<String> {
+        Binding(get: { fishModel }, set: { id in
+            guard ready, !busy, id != fishModel else { return }
+            busy = true
+            store.perform {
+                defer { busy = false }
+                try await store.command("settings.speech.model", ["model": id])
+                fishModel = id
+            }
+        })
     }
 
     private var customVoiceSection: some View {
@@ -334,17 +299,4 @@ struct NativeSpeechSettings: View {
 
     private var zhVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("zh") } }
     private var enVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("en") } }
-}
-
-private struct NativeSpeechModelSheetPresentation: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 16.4, *) {
-            content.presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible).presentationBackground(.clear)
-        } else if #available(iOS 16.0, *) {
-            content.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        } else {
-            content
-        }
-    }
 }

@@ -130,6 +130,10 @@ struct NativeProfilePage: View {
                 NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
                     profileRow(title: L("本地词典"))
                 }.accessibilityIdentifier("profile.dictionary")
+                cardDivider()
+                NavigationLink { NativePrivacySettings(store: store) } label: {
+                    profileRow(title: L("隐私授权"))
+                }.accessibilityIdentifier("profile.privacy")
             }
 
             groupLabel(L("数据与存储"))
@@ -647,26 +651,11 @@ struct NativeAiSettings: View {
                             .textSelection(.enabled)
                             .accessibilityIdentifier("ai.status")
                     }
-                }
-            }
-            if assistantConsent {
-                Section {
-                    Button(role: .destructive) {
-                        store.perform {
-                            try await store.command("settings.ai.revoke")
-                            status = L("已撤销 AI 授权，下次使用 AI 功能时会重新确认。")
-                        }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text(L("撤销 AI 授权"))
-                            Spacer()
-                        }.frame(minHeight: 26).contentShape(Rectangle())
-                    }.accessibilityIdentifier("ai.revokeConsent")
-                } footer: {
-                    Text(L("已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。"))
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    if assistantConsent {
+                        Text(L("已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。"))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    }
                 }
             }
         }.disabled(loading || busy)

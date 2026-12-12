@@ -192,6 +192,7 @@ struct DeviceFeatureStatus: Decodable {
     let membership: AccountMembership; let devices: [AccountDevice]; let currentDeviceId: String
     let isCurrentDeviceActive: Bool; let canUseFeatures: Bool
     let canUseAccountCloudSync: Bool?
+    let syncUntil: Int64?
 }
 struct SyncForm: Codable {
     var provider = 0

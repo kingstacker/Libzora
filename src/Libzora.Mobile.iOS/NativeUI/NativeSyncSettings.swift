@@ -9,6 +9,7 @@ struct NativeSyncSettings: View {
     @State private var formLoaded = false
     @State private var suspended = false
     @State private var verifiedScope: NativeAccountScope?
+    @State private var verifiedAccess: NativeSyncAccess?
     @State private var draftScope: NativeAccountScope?
     @State private var accessMessage = ""
     @State private var accessRevision = 0
@@ -52,7 +53,7 @@ struct NativeSyncSettings: View {
                !account.requiresDataRestart, store.isAccountAvailable(for: account.region) {
                 Section {
                     NavigationLink { NativeAccountPage(store: store) } label: {
-                        Label((account.isLoggedIn ? L("用户账号") : L("登录 / 注册")) + " · " + L("永久买断"),
+                        Label(account.isLoggedIn ? L("用户账号") : L("登录 / 注册"),
                               systemImage: "person.crop.circle")
                     }.accessibilityIdentifier("sync.account")
                 }
@@ -60,7 +61,7 @@ struct NativeSyncSettings: View {
 #endif
             if accountBlocked && !loading {
                 Section {
-                    Text(accessMessage.isEmpty ? L("本地阅读和备份免费，多端同步需永久买断。") : accessMessage)
+                    Text(accessMessage.isEmpty ? L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。") : accessMessage)
                         .accessibilityIdentifier("sync.access")
                     if store.account?.isLoggedIn == true {
                         Button(L("重新检查")) { reloadAccess() }.accessibilityIdentifier("sync.retry")
@@ -151,6 +152,13 @@ struct NativeSyncSettings: View {
             .nativeBackButton()
             .modifier(NativeKeyboardDone())
             .task(id: store.account?.scope) { await load() }
+            .task(id: verifiedAccess) {
+                guard let access = verifiedAccess, await access.reachedDeadline(),
+                      !Task.isCancelled, verifiedAccess == access else { return }
+                verifiedScope = nil
+                accessMessage = L("试用订阅已到期")
+                readinessTask?.cancel()
+            }
             .onChange(of: store.accountDevicesRevision) { _ in reloadAccess() }
             .onChange(of: store.syncStatus) { status = $0 }
             .onChange(of: form.provider) { _ in refreshICloudReadiness() }
@@ -280,7 +288,7 @@ struct NativeSyncSettings: View {
     // A saved connection may always be switched off, even if the account is gone.
     // A running transfer must still verify its own device and provider grant.
     private var accountBlocked: Bool {
-        guard let account = store.account, let verifiedScope else { return true }
+        guard let account = store.account, let verifiedScope, verifiedAccess?.active() == true else { return true }
         return verifiedScope != account.scope || account.requiresDataRestart || !store.isAccountAvailable(for: account.region)
     }
 
@@ -329,6 +337,7 @@ struct NativeSyncSettings: View {
         accessRevision += 1
         let revision = accessRevision
         verifiedScope = nil
+        verifiedAccess = nil
         accessMessage = ""
         loading = true
         defer { if accessRevision == revision { loading = false } }
@@ -343,8 +352,9 @@ struct NativeSyncSettings: View {
             }
             guard let scope, store.account?.requiresDataRestart == false,
                   store.isAccountAvailable(for: scope.region) else { accessMessage = summary; return }
-            try await store.command("settings.sync.access", scope.bridgeArguments)
+            let access: NativeSyncAccess = try await store.request("settings.sync.access", scope.bridgeArguments)
             guard !Task.isCancelled, accessRevision == revision, store.account?.scope == scope else { return }
+            verifiedAccess = access
             verifiedScope = scope
             refreshICloudReadiness()
         } catch {
@@ -358,9 +368,10 @@ struct NativeSyncSettings: View {
         actionTask = Task {
             defer { busy = false }
             do {
-                try await store.command("settings.sync.access", scope.bridgeArguments)
+                let access: NativeSyncAccess = try await store.request("settings.sync.access", scope.bridgeArguments)
                 guard !Task.isCancelled, verifiedScope == scope, !accountBlocked else { return }
-                form.enabled = true
+                verifiedAccess = access
+                form.enabled = access.active()
             } catch {
                 if !Task.isCancelled && scope == verifiedScope {
                     verifiedScope = nil

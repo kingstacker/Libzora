@@ -363,6 +363,13 @@ struct NativeLibraryLogicTests {
         check(!NativeAdaptiveLayout.isWideBookDetail(viewportSize: CGSize(width: 759, height: 390)),
               "Wide breakpoint applies only at or above 760pt width in landscape")
 
+        let deadline = Date(timeIntervalSince1970: 1_800_000_000)
+        let trial = NativeSyncAccess(syncUntil: 1_800_000_000_000)
+        check(trial.active(at: deadline.addingTimeInterval(-0.001)), "Active until the last millisecond")
+        check(!trial.active(at: deadline) && !trial.active(at: deadline.addingTimeInterval(1)), "No grace period")
+        check(NativeSyncAccess(syncUntil: 0).active(at: deadline), "Lifetime remains active")
+        check((try? JSONDecoder().decode(NativeSyncAccess.self, from: Data("{}".utf8))) == nil,
+              "An absent sync decision is not lifetime access")
         print("Passed \(assertions) iOS adaptive-layout, library and sync-key logic assertions.")
     }
 }

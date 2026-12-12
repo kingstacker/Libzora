@@ -132,6 +132,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(AccountRemovalText))]
 [JsonSerializable(typeof(AccountCaptchaRequest))]
 [JsonSerializable(typeof(DeviceFeatureStatus))]
+[JsonSerializable(typeof(AccountDevice[]))]
 [JsonSerializable(typeof(StoreKitConfiguration))]
 [JsonSerializable(typeof(AccountMembership))]
 [JsonSerializable(typeof(S3SyncSettings))]
@@ -219,6 +220,17 @@ internal static class IOSNativeJson
 {
     internal static Dictionary<string, object?> Data(params (string Key, object? Value)[] fields) =>
         fields.ToDictionary(field => field.Key, field => field.Value);
+
+    internal static Dictionary<string, object?> MembershipSnapshot(DeviceFeatureStatus status, DateTimeOffset now)
+    {
+        var member = status.Membership;
+        // This display hint is never accepted as authorization by the sync engine.
+        long? syncUntil = status.IsCurrentDeviceActive && SyncBuyoutSession.IncludesSync(member, now)
+            ? member.EntitlementExpiresAt?.ToUnixTimeMilliseconds() ?? 0L : null;
+        return Data(("membership", member), ("devices", status.Devices), ("currentDeviceId", status.CurrentDeviceId),
+            ("isCurrentDeviceActive", status.IsCurrentDeviceActive), ("canUseFeatures", status.CanUseFeatures),
+            ("canUseAccountCloudSync", false), ("syncUntil", syncUntil));
+    }
 
     internal static string Serialize(object value) =>
         JsonSerializer.Serialize(value, value.GetType(), IOSNativeJsonContext.Default);

@@ -1,6 +1,6 @@
 # iOS sync access and staged StoreKit purchases
 
-The product is a one-time, non-consumable unlock of Libzora's own cross-device synchronization, **not** a subscription or a sale of iCloud space. Local reading and backups stay free. Storage and traffic are the user's responsibility. All iOS builds require a signed-in Libzora account with verified permanent access for iCloud, S3 and WebDAV. Neither a trial nor a time-limited legacy plan qualifies. This does not change desktop or Android policy.
+The product is a one-time, non-consumable unlock of Libzora's own cross-device synchronization, **not** a subscription or a sale of iCloud space. Local reading and backups stay free. Storage and traffic are the user's responsibility. All iOS builds require a signed-in Libzora account with a verified active seven-day trial or lifetime access for iCloud, S3 and WebDAV. Both unlock exactly the same sync features. Checking access never claims a trial. This does not change desktop or Android policy.
 
 ## Release contract
 
@@ -16,7 +16,9 @@ Every iOS build verifies the active device against the current region's authenti
 
 Observed sign-out, a changed session or loss of rights cancels queued and running work. A verified refund takes effect without waiting for a subsequent device refresh. This is cooperative cancellation, not rollback of a provider request already completed. No entitlement change clears credentials, books, backups or remote data. Local reading, import, backup and restore are not gated; a complete backup still requires every book body to be present locally.
 
-The authenticated device response must identify the same account, region, active device and session at the standard endpoint. It must report both permanent tier and active feature rights without a limited feature period. The activation service also returns active feature rights for trials, and may omit purchase-source flags for existing permanent grants. A previous trial end date is not a current feature deadline.
+The authenticated device response must identify the same account, region, active device and session at the standard endpoint. An active device and active feature rights are required for both plans:
+- A permanent tier has no current feature deadline. Existing permanent grants may omit purchase-source flags or retain a historical trial date.
+- A trial must have an explicit seven-day claim, already started, and a live server feature deadline no later than its end. A trial offer or historical timed plan alone is not a claim. The same deadline applies to ongoing work, and queued operations revalidate before contacting storage. A verified upgrade to lifetime supersedes the trial deadline. No local grace period or automatic enrollment is added.
 
 Saved connections are bound locally to the Libzora account. Existing unbound settings remain on device but cannot auto-run until explicitly reviewed and saved. A different account cannot activate the original connection. A local-only disable or backup key change while disabled does not require a purchase and cannot change any provider fields. In offline mode use My → Backup & Restore. This form receives only booleans and a session generation, not a stored key or provider credentials. Both local operations still require onboarding consent.
 

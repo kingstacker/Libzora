@@ -21,10 +21,8 @@ struct NativeMembershipSections: View {
               !account.requiresDataRestart, store.isAccountAvailable(for: account.region),
               account.scope?.accountId == status.membership.accountId, account.region == status.membership.region
         else { return false }
-        let member = status.membership
-        return status.isCurrentDeviceActive && status.canUseFeatures && member.hasLifetimeFeatures
-            && member.tier == "lifetime" && member.featureExpiresAt == nil && member.proExpiresAt == nil
-            && member.trialAvailable != true
+        guard let until = status.syncUntil else { return false }
+        return status.isCurrentDeviceActive && status.canUseFeatures && NativeSyncAccess(syncUntil: until).active()
     }
 
     var body: some View {
@@ -91,6 +89,12 @@ struct NativeMembershipSections: View {
             loadState = .loading
             busy = true
             defer { busy = false }
+            await refresh()
+        }
+        .task(id: details?.syncUntil) {
+            guard let until = details?.syncUntil,
+                  await NativeSyncAccess(syncUntil: until).reachedDeadline(),
+                  !Task.isCancelled, details?.syncUntil == until else { return }
             await refresh()
         }
         .confirmationDialog(L("踢出设备？"), isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }), titleVisibility: .visible) {

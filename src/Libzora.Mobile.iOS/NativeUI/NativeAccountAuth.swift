@@ -61,7 +61,7 @@ struct NativeAccountAuthView: View {
                 secondaryAction
                     .padding(.top, 10)
                 if register && !registrationAvailable {
-                    Text(L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。"))
+                    Text(L("注册暂未上线") + "\n" + L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。"))
                         .font(NativeTheme.font(12.5, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.warning)
                         .multilineTextAlignment(.center)
@@ -495,7 +495,7 @@ struct NativeAccountAuthView: View {
         guard !busy else { return }
         guard accountAvailable else { return }
         guard registrationAvailable else {
-            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。")
+            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。")
             return
         }
         if let message = registrationValidationMessage() {
@@ -715,7 +715,7 @@ struct NativeAccountAuthView: View {
         guard !busy else { return }
         guard accountAvailable else { return }
         if register && !registrationAvailable {
-            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。")
+            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。")
             return
         }
         let scope: [String: Any] = ["region": region, "serverUrl": activeServerUrl, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0]

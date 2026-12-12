@@ -247,7 +247,8 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")), ("retryAfterSeconds", verifyRetry));
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token, ExpectedAccountScope(args));
-            case "settings.membership.get": return await modules.Accounts.Membership.RefreshAsync(token);
+            case "settings.membership.get":
+                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
 #if LIBZORA_IOS_SYNC_BUYOUT
             case "settings.membership.storekit.configuration":
                 return await modules.Accounts.Service.GetStoreKitConfigurationAsync(ExpectedAccountScope(args), token);

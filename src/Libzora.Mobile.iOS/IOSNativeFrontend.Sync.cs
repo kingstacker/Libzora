@@ -46,13 +46,13 @@ internal sealed partial class IOSNativeFrontend
             {
                 var profile = await modules.Sync.Service.LoadSettingsAsync(token);
                 syncScope.RequireOwner(profile.Settings);
-                await syncScope.AuthorizeAsync();
+                var deadline = await syncScope.AuthorizeAsync();
+                if (command == "settings.sync.access")
+                    return Data(("syncUntil", deadline?.ToUnixTimeMilliseconds() ?? 0L));
             }
         }
         switch (command)
         {
-            case "settings.sync.access":
-                return Data();
             case "settings.sync.get":
                 var stored = await Task.Run(() => modules.Sync.Service.LoadSettingsAsync(token), token);
                 _syncDraft = stored.Settings;
@@ -119,7 +119,7 @@ internal sealed partial class IOSNativeFrontend
 
     private static string SyncAccessMessage(string source) => source switch
     {
-        SyncBuyoutSession.Requirement => UiText.Get("本地阅读和备份免费，多端同步需永久买断。"),
+        SyncBuyoutSession.Requirement => UiText.Get("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。"),
         SyncBuyoutSession.WrongAccount => UiText.Get("请登录保存此连接的原 Libzora 账号。"),
         SyncBuyoutSession.Unbound => UiText.Get("同步已暂停。请确认并保存设置，将此连接绑定至当前账号。"),
         SyncBuyoutSession.Unavailable => UiText.Get("此区域的账号同步功能尚未开放，本地阅读不受影响。"),

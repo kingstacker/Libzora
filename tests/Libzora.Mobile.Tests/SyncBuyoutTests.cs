@@ -16,6 +16,7 @@ public sealed class SyncBuyoutTests : IDisposable
     private const AccountRegion Region = AccountRegion.International;
     private readonly AppPaths _root = new(Directory.CreateTempSubdirectory().FullName);
     private readonly MembershipHttpHandler _server = new();
+    private readonly TrialClock _clock;
     private readonly HttpClient _http;
     private readonly AccountService _accounts;
     private readonly DeviceMembershipService _access;
@@ -36,7 +37,8 @@ public sealed class SyncBuyoutTests : IDisposable
         _root.EnsureDirectories();
         var protector = new Protector();
         _http = new HttpClient(_server);
-        _accounts = new AccountService(_root, protector, _http, dataRegion: Region);
+        _clock = new TrialClock(_server);
+        _accounts = new AccountService(_root, protector, _http, _clock, dataRegion: Region);
         _access = new DeviceMembershipService(_accounts) { RequireSyncBuyout = true };
         var registry = SyncProviderRegistry.CreateDefault().Register(_store);
         _sync = new S3SyncService(AccountRegionPaths.ForRegion(_root, Region), protector, _accounts, Region, _access, registry);
@@ -51,7 +53,7 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyPermanentRightsOnlyUnlockAllThreeProviders()
+    public async Task PermanentRightsUnlockAllThreeProvidersButLegacyTimedPlansDoNot()
     {
         await Login();
         await _access.EnsureFeatureAsync(DeviceFeature.ICloud);
@@ -73,7 +75,7 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
-    public async Task DowngradeToActiveTrialImmediatelyCancelsAQueuedRun()
+    public async Task DowngradeToLegacyLimitedPlanImmediatelyCancelsAQueuedRun()
     {
         await Login();
         using var queued = await _access.TrackSyncAsync(SyncProvider.WebDav, default);
@@ -82,6 +84,106 @@ public sealed class SyncBuyoutTests : IDisposable
         var status = await _access.RefreshAsync();
         Assert.True(status.CanUseFeatures);
         Assert.True(queued.Token.IsCancellationRequested);
+    }
+
+    private async Task<AccountMembership> ClaimTrial()
+    {
+        _server.LifetimeFeatures = false;
+        _server.TrialAvailable = true;
+        await Login();
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.ICloud));
+        Assert.DoesNotContain("trial", _server.RequestedActions);
+        return await _access.ClaimTrialAsync(); // explicit fixture action, never initiated by sync
+    }
+
+    [Fact]
+    public async Task SevenDayTrialHasAllSyncFeaturesAndExpiresWithoutLosingTheProfile()
+    {
+        var trial = await ClaimTrial();
+        Assert.Equal(_server.Now.AddDays(7), trial.EntitlementExpiresAt);
+        foreach (var feature in new[] { DeviceFeature.ICloud, DeviceFeature.CustomS3, DeviceFeature.CustomWebDav })
+            await _access.EnsureFeatureAsync(feature);
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.CustomProvider));
+        var paths = AccountRegionPaths.ForRegion(_root, Region);
+        await new SqliteBookLibraryService(paths, new BookMetadataService()).InitializeAsync();
+        await new ReaderDataService(paths).InitializeAsync();
+        var device = (await _sync.LoadSettingsAsync()).DeviceId;
+        await _sync.SaveSettingsAsync(device, _settings);
+        var saved = (await _sync.LoadSettingsAsync()).Settings;
+        await _sync.CheckProviderReadinessAsync(saved);
+        await _sync.SyncAsync(device, saved);
+        Assert.Equal(1, _store.Probes);
+        Assert.True(_store.Uploads > 0);
+        var opened = _store.Opens;
+        _clock.Advance(TimeSpan.FromDays(7));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(device, saved));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.CheckProviderReadinessAsync(saved));
+        Assert.Equal(opened, _store.Opens);
+        Assert.Equal(1, _store.Probes);
+        Assert.Equal(saved, (await _sync.LoadSettingsAsync()).Settings);
+        await _sync.SaveLocalBackupAsync((await _sync.LocalBackupStateAsync(default)).Generation, null, default);
+        Assert.Equal(saved.EncryptionKey, (await _sync.LoadSettingsAsync()).Settings.EncryptionKey);
+        Assert.Single(_server.RequestedActions, action => action == "trial");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EarlierOfFeatureAndClaimDeadlineStopsRunningAndQueuedWork(bool shortened)
+    {
+        var trial = await ClaimTrial();
+        var deadline = shortened ? _server.Now.AddHours(1) : trial.EntitlementExpiresAt!.Value;
+        // Keep the server reply unchanged even at expiry; the local guard must enforce it.
+        _server.TransformStatus = status => status with { Membership = trial with { EntitlementExpiresAt = deadline } };
+        var running = _sync.TestConnectionAsync(_settings);
+        await _store.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var queued = _sync.TestConnectionAsync(_settings);
+        await _access.RefreshAsync(); // a fresh decision also binds a waiting session
+        _clock.Advance(deadline - _server.Now - TimeSpan.FromTicks(1));
+        Assert.False(running.IsCompleted);
+        Assert.False(queued.IsCompleted);
+        _clock.Advance(TimeSpan.FromTicks(1));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, _store.Opens);
+        Assert.False(SyncBuyoutSession.IncludesSync(trial with { EntitlementExpiresAt = deadline }, deadline));
+    }
+
+    [Fact]
+    public async Task UnverifiedClaimsAndOtherIdentitiesNeverUnlockSync()
+    {
+        var trial = await ClaimTrial();
+        foreach (var rejected in new[]
+        {
+            trial with { Tier = "pro" }, trial with { TrialClaimed = false }, trial with { TrialAvailable = true },
+            trial with { TrialClaimedAt = null }, trial with { TrialExpiresAt = null }, trial with { EntitlementExpiresAt = null },
+            trial with { TrialExpiresAt = _server.Now.AddDays(8) }, trial with { EntitlementExpiresAt = _server.Now.AddDays(8) },
+            trial with { TrialClaimedAt = _server.Now.AddDays(1), TrialExpiresAt = _server.Now.AddDays(8) },
+            trial with { ProExpiresAt = _server.Now.AddDays(1) }, trial with { AppleStoreKitLifetime = true },
+            trial with { ManualLifetime = true }, trial with { HasLifetimeFeatures = false }
+        }) Assert.False(SyncBuyoutSession.IncludesSync(rejected, _server.Now));
+        foreach (var wrong in new[] { trial with { AccountId = Guid.NewGuid() }, trial with { Region = AccountRegion.China } })
+        {
+            _server.TransformStatus = status => status with { Membership = wrong };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _sync.TestConnectionAsync(_settings));
+        }
+        _server.TransformStatus = null;
+        _server.Devices[0] = _server.Devices[0] with { State = "blocked" };
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(_settings));
+        Assert.Equal(0, _store.Opens);
+    }
+
+    [Fact]
+    public async Task VerifiedPurchaseBeforeExpiryRetainsAccessPastOldDeadline()
+    {
+        await ClaimTrial();
+        using var scope = await _access.TrackSyncAsync(SyncProvider.ICloud, default);
+        Assert.Equal(_server.TrialExpiresAt, await scope.AuthorizeAsync());
+        _server.LifetimeFeatures = true;
+        await _access.RefreshAsync();
+        _clock.Advance(TimeSpan.FromDays(7));
+        Assert.False(scope.Token.IsCancellationRequested);
+        Assert.Null(await scope.AuthorizeAsync());
     }
 
     [Fact]
@@ -387,7 +489,7 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
-    public async Task OnlyFreshLifetimeMayUploadAndSignedOutAutoResumeSkipsTheStore()
+    public async Task OnlyFreshRightsMayUploadAndSignedOutAutoResumeSkipsTheStore()
     {
         await Login();
         var paths = AccountRegionPaths.ForRegion(_root, Region);
@@ -517,6 +619,39 @@ public sealed class SyncBuyoutTests : IDisposable
         _http.Dispose();
         SqliteConnection.ClearAllPools();
         Directory.Delete(_root.Root, true);
+    }
+
+    private sealed class TrialClock(MembershipHttpHandler server) : TimeProvider
+    {
+        private readonly List<Deadline> _timers = [];
+        public override DateTimeOffset GetUtcNow() => server.Now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Deadline(this, callback, state);
+            _timers.Add(timer);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+        public void Advance(TimeSpan delta)
+        {
+            server.Now += delta;
+            foreach (var timer in _timers.ToArray()) timer.Tick();
+        }
+        private sealed class Deadline(TrialClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            private DateTimeOffset? _due;
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                _due = dueTime == Timeout.InfiniteTimeSpan ? null : clock.GetUtcNow() + dueTime;
+                return true;
+            }
+            public void Tick()
+            {
+                if (_due <= clock.GetUtcNow()) { _due = null; callback(state); }
+            }
+            public void Dispose() => _due = null;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
     }
 
     private sealed class Protector : ISecretProtector

@@ -6,6 +6,7 @@ Native appearance/export validation additionally requires Icon Composer or ACToo
 """
 from pathlib import Path
 import json
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -64,6 +65,22 @@ class IOSLayeredIconTests(unittest.TestCase):
                 self.assertEqual(set(path.attrib), {"fill", "fill-rule", "d"})
                 # Only filled paths: no filters, raster images, feathering, gradients or scripts.
                 self.assertEqual({item.tag for item in svg.iter()}, {SVG_NS + "svg", SVG_NS + "path"})
+
+    def test_rear_page_stops_under_front_ink_not_inside_translucent_window(self):
+        # Leave half the 32.8-point stroke as overlap to hide the join. A closed
+        # rear outline shows through the front glass on the iOS Home Screen.
+        for name in ("01-Back-Glass.svg", "02-Back-Ink.svg"):
+            with self.subTest(layer=name):
+                d = ET.parse(DOCUMENT / "Assets" / name).find(SVG_NS + "path").get("d")
+                # The last coordinate pair of each M/L/A command is its endpoint.
+                points = [tuple(map(float, pair)) for pair in
+                          re.findall(r"([0-9.]+),([0-9.]+) (?=[MLAZ])", d)]
+                self.assertIn((518.10, 372.41), points)  # rear vertical meets the top edge
+                for x, y in points:
+                    if y >= 504.12:  # left edge of the front page
+                        self.assertLessEqual(x, 364.00)
+                    if x >= 415.415:  # slanted top edge of the front page
+                        self.assertLessEqual(y, 422.115 - (x - 415.415) * 97.805 / 202.07 + 0.01)
 
     def test_default_dark_and_mono_styles_remain_monochrome(self):
         fills = list(self.config["fill-specializations"])

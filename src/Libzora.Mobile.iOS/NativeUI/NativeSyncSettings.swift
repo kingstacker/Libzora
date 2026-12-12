@@ -150,7 +150,6 @@ struct NativeSyncSettings: View {
         }.disabled(busy || loading)
             .navigationTitle(L("同步")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
             .nativeBackButton()
-            .modifier(NativeKeyboardDone())
             .task(id: store.account?.scope) { await load() }
             .task(id: verifiedAccess) {
                 guard let access = verifiedAccess, await access.reachedDeadline(),

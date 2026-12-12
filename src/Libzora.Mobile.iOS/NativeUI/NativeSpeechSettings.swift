@@ -155,7 +155,6 @@ struct NativeSpeechSettings: View {
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
             }
         }
-        .modifier(NativeKeyboardDone())
         .disabled(!ready || busy)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

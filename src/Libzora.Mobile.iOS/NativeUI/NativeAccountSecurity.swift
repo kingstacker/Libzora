@@ -107,7 +107,6 @@ struct NativeEditProfileSheet: View {
             .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
-            .modifier(NativeKeyboardDone())
             .navigationTitle(L("修改资料"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -248,7 +247,6 @@ struct NativePasswordSheet: View {
             .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
-            .modifier(NativeKeyboardDone())
             .navigationTitle(passwordConfigured ? L("修改登录密码") : L("设置登录密码"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -406,7 +404,6 @@ struct NativeCloseAccountSheet: View {
             .disabled(busy)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
-            .modifier(NativeKeyboardDone())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

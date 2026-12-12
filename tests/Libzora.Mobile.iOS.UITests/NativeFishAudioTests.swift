@@ -104,17 +104,15 @@ final class NativeFishAudioTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
         name.typeText("自定义音色验证")
-        let keyboardDone = app.buttons["完成"]
-        XCTAssertTrue(keyboardDone.waitForExistence(timeout: 5))
-        keyboardDone.tap()
+        XCTAssertFalse(app.buttons["完成"].exists)
+        name.typeText("\n")
         for _ in 0..<3 {
             if voiceId.isHittable { break }
             app.swipeUp()
         }
         voiceId.tap()
         voiceId.typeText(id)
-        XCTAssertTrue(keyboardDone.waitForExistence(timeout: 5))
-        keyboardDone.tap()
+        voiceId.typeText("\n")
         app.buttons["speech.fish.custom.add"].tap()
         let row = app.buttons["speech.fish.custom.\(id)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))

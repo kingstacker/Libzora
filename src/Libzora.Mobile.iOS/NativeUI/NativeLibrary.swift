@@ -30,7 +30,6 @@ struct NativeNameSheet: View {
                 .frame(maxWidth: .infinity)
                 .background(NativeAmbientBackground())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-                .modifier(NativeKeyboardDone())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) { Button(button) {
@@ -360,7 +359,7 @@ struct NativeBookEditor: View {
             }
             .modifier(NativeScrollDismissesKeyboard())
             .background(NativeAmbientBackground())
-            .navigationTitle(L("编辑书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+            .navigationTitle(L("编辑书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) { Button(L("保存")) {

@@ -1,17 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct NativeKeyboardDone: ViewModifier {
-    func body(content: Content) -> some View {
-        content.toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button(L("完成")) { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-            }
-        }
-    }
-}
-
 struct NativeProfilePage: View {
     @ObservedObject var store: NativeStore
     @Environment(\.colorScheme) private var scheme
@@ -650,7 +639,7 @@ struct NativeAiSettings: View {
                 }
             }
         }.disabled(loading || busy)
-            .navigationTitle(L("AI 接口")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+            .navigationTitle(L("AI 接口")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
             .nativeBackButton()
             .toolbar { Button(L("保存")) { run(test: false) }.disabled(busy || loading) }
             .task {
@@ -790,6 +779,7 @@ struct NativeEmailSettings: View {
                     TextField("587", value: $form.smtpPort, formatter: NumberFormatter())
                         .font(NativeTheme.font())
                         .keyboardType(.numberPad)
+                        .accessibilityIdentifier("kindle.smtpPort")
                         .multilineTextAlignment(.trailing)
                 }
                 .frame(minHeight: 26)
@@ -806,7 +796,8 @@ struct NativeEmailSettings: View {
                 }
             }
         }.textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
-            .navigationTitle(L("发送到 Kindle")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+            .modifier(NativeScrollDismissesKeyboard())
+            .navigationTitle(L("发送到 Kindle")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
             .nativeBackButton()
             .toolbar { Button(L("保存")) {
                 busy = true

@@ -62,7 +62,6 @@ struct NativeAccountPage: View {
         .navigationBarHidden(store.account?.isLoggedIn != true)
         .nativeBackButton()
         .modifier(NativeHideTabBar())
-        .modifier(NativeKeyboardDone())
         .confirmationDialog(L("解绑 Apple ID？"), isPresented: $confirmUnbindApple, titleVisibility: .visible) {
             Button(L("解绑 Apple ID"), role: .destructive) { unbindAppleId() }
             Button(L("取消"), role: .cancel) {}

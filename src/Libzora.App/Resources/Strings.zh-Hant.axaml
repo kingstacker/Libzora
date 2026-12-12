@@ -3758,8 +3758,6 @@
     <x:String x:Key="Ui.Account.RegistrationConfirm">驗證並完成註冊</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">重新傳送驗證碼</x:String>
     <x:String x:Key="Ui.Auto.CFE36FCECC2104BF">返回修改註冊資訊</x:String>
-    <x:String x:Key="Ui.Auto.818F963E2A724EAD">用原信箱繼續上次註冊</x:String>
-    <x:String x:Key="Ui.Auto.DC414A0A5B0776ED">本機沒有相符的待驗證註冊，請檢查信箱和區域或重新註冊。</x:String>
     <x:String x:Key="Ui.Account.RegistrationBack">返回修改註冊資訊</x:String>
     <x:String x:Key="Ui.Auto.9E29083E347151E5">註冊驗證已過期，請返回修改並重新註冊。</x:String>
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">驗證碼剩餘 {0:00}:{1:00}</x:String>

@@ -386,6 +386,8 @@
                 <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
                 <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
                          TextChanged="OnRegistrationCredentialChanged" />
+                <Button Name="RegistrationResumeButton" Classes="accountTextAction" HorizontalAlignment="Left"
+                        IsVisible="False" Click="OnRegistrationResumeClick" />
               </StackPanel>
               <StackPanel Name="LoginIdentifierPanel" Spacing="7">
                 <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />
@@ -406,9 +408,6 @@
                           Click="OnRegistrationResendClick" />
                 </Grid>
                 <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
-                <Button Name="RegistrationResumeButton" Content="{DynamicResource Ui.Auto.818F963E2A724EAD}"
-                        Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
-                        Click="OnRegistrationResumeClick" />
                 <Button Name="RegistrationBackButton" Content="{DynamicResource Ui.Account.RegistrationBack}"
                         Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
                         AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />

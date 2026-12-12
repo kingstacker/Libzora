@@ -71,7 +71,8 @@ public partial class AccountPage
         SetBusy(true);
         try
         {
-            var pending = await _accounts.ResumeRegistrationAsync(ServerUrlBox.Text ?? "", RegistrationEmailBox.Text ?? "", _lifetime.Token);
+            var pending = await _accounts.TryResumeRegistrationAsync(ServerUrlBox.Text ?? "", RegistrationEmailBox.Text ?? "", _lifetime.Token);
+            if (pending is null) { ShowStatus("没有找到匹配项"); return; }
             ClearPasswords();
             BeginRegistrationVerification(pending, resumed: true);
             ShowStatus("请输入邮件中的验证码。");

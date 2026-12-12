@@ -62,23 +62,8 @@ struct NativeAccountAuthView: View {
                     .disabled(busy || !accountAvailable)
                     .opacity(accountAvailable ? 1 : 0.55)
                     .padding(.top, 18)
-                if register && !resetMode && registrationAvailable && (registration.pending == nil || registration.isResumed) {
-                    Button {
-                        if registration.isResumed { invalidatePendingIfNeeded() } else { resumeRegistration() }
-                    } label: {
-                        Text(registration.isResumed ? L("返回修改注册信息") : L("用原邮箱继续上次注册"))
-                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy || loading)
-                    .accessibilityIdentifier("account.registration.resume")
+                secondaryAction
                     .padding(.top, 10)
-                } else {
-                    secondaryAction
-                        .padding(.top, 10)
-                }
                 if !accountAvailable {
                     Text(L("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"))
                         .font(NativeTheme.font(12.5, relativeTo: .caption))
@@ -274,8 +259,25 @@ struct NativeAccountAuthView: View {
                 secureRow(icon: "lock", placeholder: L("确认新密码"), text: $resetConfirmation,
                           shown: $showResetConfirmation, identifier: "account.reset.confirmation", contentType: .newPassword)
             } else if register {
-                textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
-                        identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                HStack(spacing: 0) {
+                    textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
+                            identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                    if registrationAvailable && (registration.pending == nil || registration.isResumed) {
+                        Button {
+                            if registration.isResumed { invalidatePendingIfNeeded() } else { resumeRegistration() }
+                        } label: {
+                            Label(registration.isResumed ? L("返回修改注册信息") : L("邮箱验证"),
+                                  systemImage: registration.isResumed ? "chevron.backward" : "arrow.turn.down.right")
+                                .font(NativeTheme.font(12, relativeTo: .caption))
+                                .foregroundStyle(NativeTheme.secondary)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("account.registration.resume")
+                        .padding(.trailing, 14)
+                    }
+                }
                 rowDivider
                 if !registration.isResumed {
                     textRow(icon: "person", placeholder: L("用户名"), text: $username,

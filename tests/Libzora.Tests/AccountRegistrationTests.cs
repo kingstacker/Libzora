@@ -26,7 +26,8 @@ public sealed class AccountRegistrationTests : IDisposable
         _service.Dispose();
         using var restarted = new AccountService(_paths, new Protector(), _http);
         var count = _handler.RequestCount;
-        var resumed = await restarted.ResumeRegistrationAsync(Server + "/", " Reader@example.invalid ");
+        var resumed = await restarted.TryResumeRegistrationAsync(Server + "/", " Reader@example.invalid ");
+        Assert.NotNull(resumed);
         Assert.Equal(pending.RegistrationId, resumed.RegistrationId);
         Assert.Equal(pending.ExpiresAt, resumed.ExpiresAt);
         Assert.InRange(resumed.RetryAfterSeconds!.Value, 1, 60);
@@ -50,19 +51,20 @@ public sealed class AccountRegistrationTests : IDisposable
         using var service = new AccountService(_paths, new Protector(), _http,
             defaultServerUrl: _ => Server, enforceRegionalAvailability: false);
         var first = await service.GetStatusAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, "another@example.invalid"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server + "/another", Email));
+        Assert.Null(await service.TryResumeRegistrationAsync(Server, "another@example.invalid"));
+        Assert.Null(await service.TryResumeRegistrationAsync(Server + "/another", Email));
         await service.SelectRegionAsync(AccountRegion.China);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, Email));
+        Assert.Null(await service.TryResumeRegistrationAsync(Server, Email));
         var current = await service.SelectRegionAsync(AccountRegion.International);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, Email,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.TryResumeRegistrationAsync(Server, Email,
             expectedRegion: first.Region, expectedSessionGeneration: first.SessionGeneration));
-        var resumed = await service.ResumeRegistrationAsync(Server, Email, expectedRegion: current.Region,
+        var resumed = await service.TryResumeRegistrationAsync(Server, Email, expectedRegion: current.Region,
             expectedSessionGeneration: current.SessionGeneration);
+        Assert.NotNull(resumed);
         Assert.Equal(pending.RegistrationId, resumed.RegistrationId);
         File.Delete(Path.Combine(_paths.Data, "device-identity.bin"));
         using var replacement = new AccountService(_paths, new Protector(), _http);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => replacement.ResumeRegistrationAsync(Server, Email));
+        Assert.Null(await replacement.TryResumeRegistrationAsync(Server, Email));
         Assert.Equal(count, _handler.RequestCount);
     }
 
@@ -76,7 +78,8 @@ public sealed class AccountRegistrationTests : IDisposable
     {
         var pending = await Begin();
         using var later = new AccountService(_paths, new Protector(), _http, new Clock(DateTimeOffset.UtcNow.AddMinutes(2)));
-        var resumed = await later.ResumeRegistrationAsync(Server, Email);
+        var resumed = await later.TryResumeRegistrationAsync(Server, Email);
+        Assert.NotNull(resumed);
         Assert.Equal(0, resumed.RetryAfterSeconds);
         var progress = new AccountRegistrationProgress();
         var now = DateTimeOffset.UtcNow.AddMinutes(2);
@@ -86,7 +89,7 @@ public sealed class AccountRegistrationTests : IDisposable
         progress.InvalidatePending();
         Assert.False(progress.IsResumed);
         using var expired = new AccountService(_paths, new Protector(), _http, new Clock(pending.ExpiresAt));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => expired.ResumeRegistrationAsync(Server, Email));
+        Assert.Null(await expired.TryResumeRegistrationAsync(Server, Email));
         Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
     }
 
@@ -96,7 +99,8 @@ public sealed class AccountRegistrationTests : IDisposable
         var pending = await Begin();
         var renewed = await _service.ResendRegistrationAsync(pending.RegistrationId);
         using var restarted = new AccountService(_paths, new Protector(), _http);
-        var resumed = await restarted.ResumeRegistrationAsync(Server, Email);
+        var resumed = await restarted.TryResumeRegistrationAsync(Server, Email);
+        Assert.NotNull(resumed);
         Assert.Equal(renewed.ExpiresAt, resumed.ExpiresAt);
         _handler.NextRegistrationError = "registration_expired";
         await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResendRegistrationAsync(resumed.RegistrationId));
@@ -106,7 +110,7 @@ public sealed class AccountRegistrationTests : IDisposable
     [Fact]
     public async Task AbsentOrCorruptContinuationDoesNotSendOrAuthenticate()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ResumeRegistrationAsync(Server, Email));
+        Assert.Null(await _service.TryResumeRegistrationAsync(Server, Email));
         Assert.Equal(0, _handler.RequestCount);
         await Begin();
         var file = Assert.Single(Directory.EnumerateFiles(RegistrationFolder));
@@ -119,7 +123,7 @@ public sealed class AccountRegistrationTests : IDisposable
         Assert.DoesNotContain(AccountHttpHandler.RegistrationCode, clear);
         await File.WriteAllBytesAsync(file, bytes[..10]);
         using var restarted = new AccountService(_paths, new Protector(), _http);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResumeRegistrationAsync(Server, Email));
+        Assert.Null(await restarted.TryResumeRegistrationAsync(Server, Email));
         Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
         Assert.Equal(1, _handler.RequestCount);
     }

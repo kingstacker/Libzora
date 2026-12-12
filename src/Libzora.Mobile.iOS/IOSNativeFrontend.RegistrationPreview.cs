@@ -46,7 +46,7 @@ internal sealed partial class IOSNativeFrontend
                     !string.Equals(_registrationPreviewEmail, Text(args, "email"), StringComparison.OrdinalIgnoreCase) ||
                     _registrationPreviewRegion != (AccountRegion)args.GetProperty("region").GetInt32() ||
                     _registrationPreviewGeneration != args.GetProperty("expectedSessionGeneration").GetInt64())
-                    throw new InvalidOperationException(UiText.Get("本机没有匹配的待验证注册，请检查邮箱和区域或重新注册。"));
+                    throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
                 result = saved; return true;
             case "settings.account.register.confirm":
                 if (!AccountAvailability.IsAccountAvailable(_registrationPreviewRegion))

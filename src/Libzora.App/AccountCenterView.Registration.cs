@@ -134,6 +134,7 @@ public partial class AccountCenterView
         }
         RegistrationResumeButton.IsVisible = Register && !_resetMode && pending is null && IsRegistrationAvailable;
         RegistrationResumeButton.IsEnabled = !_busy;
+        RegistrationResumeButton.Content = $"{UiText.Get("继续")} → {UiText.Get("输入验证码")}";
         if (Register && !_resetMode)
         {
             LoginIdentifierPanel.IsVisible = LoginPasswordPanel.IsVisible = ConfirmPasswordPanel.IsVisible = !_registration.IsResumed;
@@ -154,8 +155,13 @@ public partial class AccountCenterView
         SetBusy(true);
         try
         {
-            var pending = await _accounts.ResumeRegistrationAsync(_status.ServerUrl, RegistrationEmailBox.Text ?? "",
+            var pending = await _accounts.TryResumeRegistrationAsync(_status.ServerUrl, RegistrationEmailBox.Text ?? "",
                 _lifetime.Token, _status.Region, _status.SessionGeneration);
+            if (pending is null)
+            {
+                SetAccountStatus(UiText.Get("没有找到匹配的内容。"), isError: true);
+                return;
+            }
             ClearPasswords();
             BeginRegistrationVerification(pending, ComputeRegistrationCredentialsDigest(), resumed: true);
             SetAccountStatus(UiText.Get("请输入邮件中的验证码。"));

@@ -12,7 +12,7 @@ public sealed partial class AccountService
         AccountRegion Region, Guid Device, string Email, DateTimeOffset ResendAt);
 
     /// <summary>Explicit continuation only. A new form submission must never silently reuse old credentials.</summary>
-    public async Task<AccountRegistrationPending> ResumeRegistrationAsync(string serverUrl, string email,
+    public async Task<AccountRegistrationPending?> TryResumeRegistrationAsync(string serverUrl, string email,
         CancellationToken cancellationToken = default, AccountRegion? expectedRegion = null, long? expectedSessionGeneration = null)
     {
         var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
@@ -26,8 +26,8 @@ public sealed partial class AccountService
             if (_session is not null) throw new InvalidOperationException("请先退出当前账号后再注册。");
             var device = await _identity.GetAsync(cancellationToken);
             var now = _clock.GetUtcNow();
-            var pending = _registrationStore.Read(_region, endpoint, device.DeviceId, email, now)
-                ?? throw new InvalidOperationException("本机没有匹配的待验证注册，请检查邮箱和区域或重新注册。");
+            var pending = _registrationStore.Read(_region, endpoint, device.DeviceId, email, now);
+            if (pending is null) return null;
             _pendingRegistration = new(pending, endpoint, _region, device.DeviceId, email,
                 now.AddSeconds(pending.RetryAfterSeconds ?? 0));
             return pending;

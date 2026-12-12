@@ -110,6 +110,7 @@ public partial class AccountPage : UserControl, IShellPage
         ServerUrlBox.IsEnabled = allowInput;
         UsernameBox.IsEnabled = allowInput;
         RegistrationEmailBox.IsEnabled = allowInput;
+        RegistrationResumeButton.Content = "↪ " + UiText.Get("邮箱验证");
         RegistrationResumeButton.IsVisible = IsRegistrationAvailable;
         RegistrationResumeButton.IsEnabled = allowInput;
         PasswordBox.IsEnabled = allowInput;

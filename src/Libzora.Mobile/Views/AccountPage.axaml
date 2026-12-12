@@ -80,7 +80,7 @@
             <TextBlock Classes="label" Text="邮箱" />
             <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email"
                      TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True" />
-            <Button Name="RegistrationResumeButton" Classes="secondary" Content="用原邮箱继续上次注册" Click="OnRegistrationResumeClick" />
+            <Button Name="RegistrationResumeButton" Classes="secondary" Click="OnRegistrationResumeClick" />
             <TextBlock Classes="muted" FontSize="12" Text="注册邮箱不可修改。" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel Name="LoginPasswordPanel" Spacing="6">

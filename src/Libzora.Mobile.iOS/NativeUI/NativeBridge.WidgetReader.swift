@@ -26,7 +26,7 @@ extension NativeStore {
             preparingLibrary: preparingLibrary, libraryLoaded: libraryLoaded, restoringReader: restoringReader
         )
         if canOpenReader && useBrandCover {
-            beginLaunchBrandCover(resetTimer: false)
+            beginLaunchBrandCover()
             pendingWidgetReaderSnapshot = nil
             restoringReader = true
         } else if !useBrandCover {
@@ -40,7 +40,7 @@ extension NativeStore {
         pendingOpenSource = source
         pendingBookRequiredRevision = libraryRefreshRevision > appliedLibraryRevision
             ? libraryRefreshRevision : libraryRefreshRevision + 1
-        if preparingLibrary || (source == .widget && !libraryLoaded) {
+        if preparingLibrary {
             restoringReader = true
         } else if openingReader {
             readerOpenGeneration += 1
@@ -68,7 +68,11 @@ extension NativeStore {
                 openPendingReaderIfNeeded()
             }
         } else {
-            perform { try await self.refreshLibrary() }
+            // The initial request has already failed. Never hide the retry
+            // action under a brand overlay when a second link arrives.
+            dismissLaunchBrandCover()
+            releaseLaunchRestore()
+            perform { try await self.refreshLibrary(timeoutNanoseconds: 30_000_000_000) }
         }
     }
 

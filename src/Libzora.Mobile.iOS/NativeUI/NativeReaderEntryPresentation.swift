@@ -120,20 +120,14 @@ struct NativeReaderEntryPresentation: ViewModifier {
         let navigationRevision = store.widgetNavigationIntent.revision
         guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
               store.widgetNavigationIntent.isCurrent(navigationRevision) else { return }
-        if store.launchBrandActive {
-            if animation.isPageAnimation {
-                await store.waitForMinimumLaunchBrandHold()
-            }
-            await store.waitForInitialAmbientColorsIfNeeded()
-            guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
-              store.widgetNavigationIntent.isCurrent(navigationRevision) else { return }
-        }
         let window = store.navigationWindow
         let handoff: NativePageSlideTransition?
-        if store.launchBrandActive {
-            let snapshot = store.captureLaunchBrandSnapshot() ?? store.readerEntrySnapshot
-            let transitionPaper = animation.isPageAnimation ? (store.launchBrandPageColor ?? UIColor(paper)) : UIColor(paper)
-            handoff = NativePageSlideTransition(window: window, snapshot: snapshot, paper: transitionPaper)
+        if !animation.isPageAnimation {
+            handoff = nil
+        } else if store.launchBrandActive {
+            let snapshot = store.readerEntrySnapshot ?? store.captureLaunchBrandSnapshot()
+            handoff = NativePageSlideTransition(window: window, snapshot: snapshot,
+                                                paper: store.launchBrandPageColor ?? UIColor(paper))
         } else if !loadingFeedback, let oldView = store.takeWidgetEntrySnapshotCover() {
             handoff = NativePageSlideTransition(window: window, oldPageView: oldView, paper: UIColor(paper))
         } else {
@@ -157,7 +151,7 @@ struct NativeReaderEntryPresentation: ViewModifier {
         let duration = store.readerOpenSource == .widget || store.readerOpenSource == .restore
             ? NativeReaderPresentationPolicy.widgetTransitionDuration
             : NativeBookOpenTransitionPolicy.pageTransitionDuration
-        let snapshot = await store.captureReaderPresentationSnapshot(sessionId: sessionId)
+        let snapshot = handoff == nil ? nil : await store.captureReaderPresentationSnapshot(sessionId: sessionId)
         guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
               store.widgetNavigationIntent.isCurrent(navigationRevision) else { handoff?.finish(); return }
         await handoff?.show(store.readerPresentationView, snapshot: snapshot, animation: animation, duration: duration)

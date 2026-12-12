@@ -14,6 +14,32 @@ namespace Libzora.Mobile.Tests;
 public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task NativeRootDoesNotConstructASecondShelfOrAcceptConsent(bool native) => session.Session.Dispatch(() =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-shell-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            paths.EnsureDirectories();
+            var services = Services(paths, new TestProtector()) with { UsesNativeRoot = native };
+            using var modules = MobileComposition.Create(services);
+            var preferences = new MobilePreferencesStore(modules.Paths);
+            var shell = new MobileShell(modules, services, preferences);
+            if (native) Assert.Null(shell.CurrentPage);
+            else Assert.IsType<LibraryPage>(shell.CurrentPage);
+            Assert.False(preferences.Current.OnboardingAccepted);
+            return Task.FromResult(true);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }, CancellationToken.None);
+
+    [Theory]
     [InlineData(null)]
     [InlineData(AccountRegion.China)]
     [InlineData(AccountRegion.International)]

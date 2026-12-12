@@ -39,6 +39,16 @@ struct NativeAccountPage: View {
     @State private var actionTask: Task<Void, Never>?
 
     var body: some View {
+        if let account = store.account, store.isAccountAvailable(for: account.region) {
+            accountContent
+        } else {
+            Text(L("当前书库暂不支持账号服务，仍可在本地阅读。"))
+                .padding()
+                .nativeBackButton()
+        }
+    }
+
+    private var accountContent: some View {
         Group {
             if store.account?.isLoggedIn == true {
                 signedInForm

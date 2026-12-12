@@ -92,8 +92,10 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testLibraryHeaderReturnsWhenScrollingDown")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testLibraryBottomBounceDoesNotRevealHeader")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testColorfulBackgroundChangesPaletteWhileScrolling")
-        # The account scenario is selected explicitly with --only after both
-        # regional localhost servers have been started with disposable data.
+        # Legacy account visibility needs a pre-seeded root library with activeRegion 0.
+        command.append("-skip-testing:NativeFrontendUITests/NativeLegacyLibraryAccountTests")
+        # The account scenario is selected explicitly with --only after the
+        # international localhost server has been started with disposable data.
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testRegionalAccountRegistrationAndFreeSyncRestriction")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testAccountMembershipDevicesAndRightsRefresh")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testNoTrialOfferForNewAccount")

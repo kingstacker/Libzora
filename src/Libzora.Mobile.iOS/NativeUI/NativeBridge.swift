@@ -288,7 +288,6 @@ final class NativeStore: ObservableObject {
     @Published var syncEntitlementsEnforced = false {
         didSet { syncPurchase.bind(self) }
     }
-    @Published var chinaAccountAvailable = false
     @Published var internationalAccountAvailable = true
     @Published var account: AccountStatus? {
         didSet { accountRevision += 1; syncPurchase.bind(self); accountDidChange(from: oldValue) }
@@ -297,7 +296,6 @@ final class NativeStore: ObservableObject {
     func isAccountAvailable(for region: Int) -> Bool {
         NativeAccountRegionPolicy.isAccountAvailable(
             region: region,
-            chinaAvailable: chinaAccountAvailable,
             internationalAvailable: internationalAccountAvailable
         )
     }
@@ -305,7 +303,6 @@ final class NativeStore: ObservableObject {
     func isRegistrationAvailable(for region: Int) -> Bool {
         NativeAccountRegionPolicy.isRegistrationAvailable(
             region: region,
-            chinaAvailable: chinaAccountAvailable,
             internationalAvailable: internationalAccountAvailable
         )
     }
@@ -474,7 +471,6 @@ final class NativeStore: ObservableObject {
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
         case "accountAvailability":
-            if let china = event.china { chinaAccountAvailable = china }
             if let international = event.international { internationalAccountAvailable = international }
         case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "libraryChanged":

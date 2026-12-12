@@ -653,6 +653,7 @@
   "继续注册": "Continue Registration",
   "确认注册": "Confirm Registration",
   "将使用上次填写的注册信息，请确认。": "Confirm to register with the details you entered earlier.",
+  "当前书库暂不支持账号服务，仍可在本地阅读。": "Account services aren’t available for this library. You can still read locally.",
   "返回修改注册信息": "Back to registration details",
   "注册验证已过期，请返回修改并重新注册。": "Registration verification has expired. Go back and register again.",
   "验证码剩余 {0:00}:{1:00}": "Code expires in {0:00}:{1:00}",

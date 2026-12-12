@@ -112,9 +112,10 @@ struct AccountStatus: Decodable, Equatable {
     let serverUrl: String; let user: AccountUser?; let expiresAt: String?; let isLoggedIn: Bool
     let region: Int; let requiresDataRestart: Bool
     var sessionGeneration: Int64? = nil
-    var regionName: String { region == 1 ? L("国际区") : L("中国区") }
+    var supportsAccountUI: Bool { NativeAccountRegionPolicy.isPresented(region) }
+    var regionName: String { supportsAccountUI ? L("国际区") : "" }
     var scope: NativeAccountScope? {
-        guard isLoggedIn, let user else { return nil }
+        guard supportsAccountUI, isLoggedIn, let user else { return nil }
         return NativeAccountScope(region: region, accountId: user.id, serverUrl: serverUrl,
                                   sessionGeneration: sessionGeneration ?? 0)
     }

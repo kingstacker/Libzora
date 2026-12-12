@@ -158,6 +158,23 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(TxtChapterPreviewItem[]))]
 internal partial class IOSNativeJsonContext : JsonSerializerContext;
 
+// Request categories that can reach a remote provider. Opening a reader or
+// exporting a file can fetch a missing book; listing local books never does.
+internal static class IOSNativeRequestPolicy
+{
+    internal static bool RequiresConsent(string command, JsonElement args) => command switch
+    {
+        "settings.account.get" => args.ValueKind == JsonValueKind.Object
+            && args.TryGetProperty("validateSession", out var validate) && validate.ValueKind == JsonValueKind.True,
+        "reader.open" or "reader.fontDownload" or "book.export" or "book.kindle" or
+        "dictionary.wikipedia" or "dictionary.ai" or "settings.speech.preview" or
+        "settings.ai.test" or "settings.ai.models" => true,
+        _ => command.StartsWith("settings.account.", StringComparison.Ordinal)
+            || command.StartsWith("settings.membership.", StringComparison.Ordinal)
+            || command.StartsWith("settings.sync.", StringComparison.Ordinal)
+    };
+}
+
 internal static class IOSNativeJson
 {
     internal static Dictionary<string, object?> Data(params (string Key, object? Value)[] fields) =>

@@ -136,14 +136,14 @@ public partial class ReaderPage
             transitionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             var transitionToken = transitionCts.Token;
             _transitionCts = transitionCts;
-            var contentSwitched = false;
+            var contentSwitched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             transitionTask = ReaderTransitionPlayer.RunAsync(surface, animation, visualDirection, async () =>
             {
                 ClearActiveSyncedMarker();
                 if (_isPdf)
                 {
                     await GoToPdfPageAsync(_pdfPage + direction, cancellationToken: transitionToken);
-                    contentSwitched = true;
+                    contentSwitched.TrySetResult();
                     return true;
                 }
                 if (_readerHost is not NativeReaderHost host) return false;
@@ -152,18 +152,18 @@ public partial class ReaderPage
                     await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: direction < 0, direction);
                     TraceChapterTurnStage("animation_ready", direction, turnStarted);
                 }
-                contentSwitched = true;
+                contentSwitched.TrySetResult();
                 return true;
             }, transitionToken, durationScale: MobileReaderPagingPolicy.PageAnimationDurationScale(
                 _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation));
             _activeTransitionTask = transitionTask;
             // Unlock the next page turn once content has switched; settle its
             // remaining visual animation before the next navigation starts.
-            while (!transitionTask.IsCompleted && !contentSwitched)
-                await Task.WhenAny(transitionTask, Task.Delay(8, transitionToken));
-            if (contentSwitched && turnId == _activeTurnId) _turning = false;
+            if (!contentSwitched.Task.IsCompleted && !transitionTask.IsCompleted)
+                await Task.WhenAny(transitionTask, contentSwitched.Task);
+            if (contentSwitched.Task.IsCompleted && turnId == _activeTurnId) _turning = false;
             await transitionTask;
-            if (contentSwitched && !transitionToken.IsCancellationRequested)
+            if (contentSwitched.Task.IsCompleted && !transitionToken.IsCancellationRequested)
                 ScheduleSpeechRestartAfterNavigation();
         }
         catch (OperationCanceledException) { }
@@ -177,6 +177,30 @@ public partial class ReaderPage
             if (turnId == _activeTurnId) _turning = false;
             ResumePendingSpeechRestartIfIdle();
         }
+    }
+
+    private async Task FinishChapterDragAsync(NativeReaderHost host,
+        ReaderTransitionPlayer.InteractiveTransitionSession drag, bool commit, double durationMs,
+        CancellationToken token)
+    {
+        var direction = _interactiveDragDirection;
+        _chapterDragHost = null;
+        _interactiveDragDirection = 0;
+        // Start the normal navigation and settle together. If navigation
+        // finishes first, another swipe can interrupt the remaining animation.
+        async Task NavigateAsync()
+        {
+            _turning = true;
+            try { await GoToChapterAsync(host, _chapterIndex + direction, direction < 0, direction); }
+            finally { _turning = false; }
+        }
+        try
+        {
+            var advance = commit && ReferenceEquals(host, _readerHost) && host.IsChapterDragPreviewCurrent(direction);
+            var navigate = advance ? NavigateAsync() : Task.CompletedTask;
+            await Task.WhenAll(navigate, drag.FinishAsync(advance ? 1 : 0, durationMs, token));
+        }
+        finally { host.EndChapterDragPreview(); }
     }
 
     private async Task GoToChapterAsync(NativeReaderHost host, int chapter, bool fromEnd, int direction,

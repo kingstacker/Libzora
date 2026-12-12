@@ -13,10 +13,12 @@ public partial class ProfilePage : UserControl
 {
     private readonly ApplicationModules? _modules;
     private readonly MobileShell? _shell;
+#if DEBUG
     private const int DeveloperModeClicks = 5;
     private static readonly TimeSpan DeveloperModeClickWindow = TimeSpan.FromSeconds(3);
     private int _versionClicks;
     private DateTimeOffset _firstVersionClick;
+#endif
     private bool _backupBusy;
     private bool _restartRequired;
 
@@ -29,6 +31,12 @@ public partial class ProfilePage : UserControl
         _shell = shell;
         InitializeComponent();
         VersionText.Text = ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly);
+#if DEBUG
+        VersionRow.Click += OnVersionClick;
+#else
+        VersionRow.IsHitTestVisible = false;
+        VersionRow.Focusable = false;
+#endif
         PresentPreferences();
         SpeechSettingsButton.IsVisible = shell.Services.FishAudioSettings is not null || shell.Services.CreateTtsEngine is not null;
         Loaded += OnLoaded;
@@ -72,7 +80,7 @@ public partial class ProfilePage : UserControl
         }
     }
 
-    /// <summary>Five quick taps on the version toggle developer mode, as on desktop.</summary>
+#if DEBUG
     private void OnVersionClick(object? sender, RoutedEventArgs e)
     {
         var now = DateTimeOffset.UtcNow;
@@ -85,6 +93,7 @@ public partial class ProfilePage : UserControl
         _versionClicks = 0;
         _shell?.ToggleDeveloperMode();
     }
+#endif
 
     private void OnSyncClick(object? sender, RoutedEventArgs e) => _shell?.OpenSyncSettings();
 

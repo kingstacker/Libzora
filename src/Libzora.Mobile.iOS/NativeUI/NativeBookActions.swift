@@ -1,18 +1,17 @@
 import SwiftUI
 
-struct NativeBookFileRecord: Decodable, Identifiable {
-    let id: String
-    let name: String
-    let format: String
-    let size: String
-    let readable: Bool
-    let local: Bool
-}
-struct NativeBookFilesSnapshot: Decodable {
-    let files: [NativeBookFileRecord]
-    let preferredFileId: String?
-}
 struct NativeBookFilePicker: View {
+    enum Action {
+        case export
+        case read((_ bookId: String, _ fileId: String) -> Void)
+    }
+
+    let action: Action
+    private var reading: Bool {
+        if case .read = action { return true }
+        return false
+    }
+
     @ObservedObject var store: NativeStore
     @Environment(\.dismiss) private var dismiss
     let bookId: String
@@ -27,31 +26,43 @@ struct NativeBookFilePicker: View {
             NativeForm {
                 if loading { ProgressView() }
                 if let snapshot {
-                    ForEach(snapshot.files) { file in
+                    if reading && !snapshot.files.contains(where: \.canReadLocally) {
+                        Text(snapshot.readingFiles.isEmpty
+                             ? L("所选书籍文件已不存在或不支持阅读。")
+                             : L("书籍文件不在本机，请重新导入，或在“我的”里开启同步后重试。"))
+                            .foregroundStyle(NativeTheme.secondary)
+                    }
+                    ForEach(reading ? snapshot.readingFiles : snapshot.files) { file in
                         Button {
-                            export(file)
+                            choose(file)
                         } label: {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(file.name).font(NativeTheme.font(15)).lineLimit(2)
                                     Text("\(file.format) · \(file.size)").font(NativeTheme.font(12))
                                         .foregroundStyle(NativeTheme.secondary)
+                                    if reading && file.id == snapshot.preferredFileId {
+                                        Text(L("最近在读")).font(NativeTheme.font(12))
+                                    }
                                     if !file.local { Text(L("未下载")).font(NativeTheme.font(12)).foregroundStyle(NativeTheme.muted) }
                                 }
                                 Spacer()
-                                Image(systemName: "square.and.arrow.up")
-                            }.padding(.vertical, 4).contentShape(Rectangle())
-                        }.accessibilityIdentifier("book.file.\(file.id)")
+                                Image(systemName: reading ? (file.local ? "book" : "icloud") : "square.and.arrow.up")
+                                    .accessibilityHidden(true)
+                            }.padding(.vertical, 4).frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .disabled(reading && !file.canReadLocally)
+                        .accessibilityIdentifier(reading ? "book.readFile.\(file.id)" : "book.file.\(file.id)")
                     }
                 }
-                if busy { ProgressView(L("正在导出…")) }
+                if busy && !reading { ProgressView(L("正在导出…")) }
                 if let error {
                     Text(error).foregroundStyle(NativeTheme.secondary)
                     if snapshot == nil { Button(L("重试")) { Task { await load() } } }
                 }
             }
             .disabled(busy || loading)
-            .navigationTitle(L("导出原书")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(reading ? L("选择阅读格式") : L("导出原书")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() }.disabled(busy) } }
         }.navigationViewStyle(.stack).interactiveDismissDisabled(busy)
             .task { await load() }
@@ -62,8 +73,15 @@ struct NativeBookFilePicker: View {
         do { snapshot = try await store.request("book.files", ["bookId": bookId]) }
         catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
-    private func export(_ file: NativeBookFileRecord) {
+    private func choose(_ file: NativeBookFileRecord) {
         guard !busy else { return }
+        if case .read(let select) = action {
+            guard file.canReadLocally else { return }
+            busy = true
+            select(bookId, file.id)
+            dismiss()
+            return
+        }
         busy = true; error = nil
         Task {
             defer { busy = false }

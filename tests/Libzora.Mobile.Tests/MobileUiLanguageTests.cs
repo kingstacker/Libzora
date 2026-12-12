@@ -201,6 +201,18 @@ public sealed class MobileUiLanguageTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("en-US", "reimport", "library")]
+    [InlineData("zh-Hant", "重新匯入", "書庫")]
+    public void IncompleteBackupErrorsExplainHowToRecover(string language, string exportHint, string restoreHint)
+    {
+        var export = MobileUiTextCatalog.Translate(IncompleteBookBackupException.ExportMessage, language);
+        var restore = MobileUiTextCatalog.Translate(IncompleteBookBackupException.RestoreMessage, language);
+        Assert.Contains(exportHint, export);
+        Assert.Contains("23", string.Format(export!, 23));
+        Assert.Contains(restoreHint, restore);
+    }
+
     [Fact]
     public void NativeJsonRoundTripKeepsLanguageAndDoesNotTranslateBookContent()
     {

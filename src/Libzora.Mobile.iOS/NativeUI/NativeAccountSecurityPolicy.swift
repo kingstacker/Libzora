@@ -52,3 +52,57 @@ struct NativeAccountScope: Equatable {
          "expectedSessionGeneration": sessionGeneration]
     }
 }
+
+/// Only the current view owns this state. Never retain a password or an OTP here.
+struct NativePasswordResetFlow {
+    struct Scope: Hashable {
+        let region: Int
+        let serverUrl: String
+        let sessionGeneration: Int64
+        let identifier: String
+
+        init(region: Int, serverUrl: String, sessionGeneration: Int64, username: String) {
+            self.region = region
+            self.serverUrl = serverUrl
+            self.sessionGeneration = sessionGeneration
+            identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Match the shared service's ordinal comparison, not Swift's Unicode equivalence.
+        static func == (lhs: Scope, rhs: Scope) -> Bool {
+            lhs.region == rhs.region && lhs.sessionGeneration == rhs.sessionGeneration
+                && lhs.serverUrl.utf8.elementsEqual(rhs.serverUrl.utf8)
+                && lhs.identifier.utf8.elementsEqual(rhs.identifier.utf8)
+        }
+    }
+
+    private var pending: (scope: Scope, expiresAt: Date)?
+    private var cooldowns: [Scope: Date] = [:]
+
+    func canResume(_ scope: Scope, now: Date) -> Bool {
+        guard let pending else { return false }
+        return pending.scope == scope && now < pending.expiresAt
+    }
+
+    func blockedUntil(_ scope: Scope, resend: Bool, now: Date) -> Date {
+        if !resend && canResume(scope, now: now) { return .distantPast }
+        return cooldowns[scope] ?? .distantPast
+    }
+
+    mutating func recordRequest(_ scope: Scope, accepted: Bool, retryAfter: Int?, now: Date) {
+        if accepted {
+            // Match AccountService's single 30-minute pending scope. The server
+            // independently enforces the emailed code's (possibly shorter) lifetime.
+            pending = (scope, now.addingTimeInterval(30 * 60))
+        }
+        cooldowns = cooldowns.filter { $0.value > now }
+        if let retryAfter {
+            let deadline = now.addingTimeInterval(TimeInterval(min(86400, max(1, retryAfter))))
+            cooldowns[scope] = max(cooldowns[scope] ?? .distantPast, deadline)
+        }
+    }
+
+    mutating func expireCode() {
+        pending = nil
+    }
+}

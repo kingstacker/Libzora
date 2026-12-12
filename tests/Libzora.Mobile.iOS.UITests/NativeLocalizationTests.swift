@@ -167,6 +167,28 @@ final class NativeLocalizationTests: XCTestCase {
         capture("language-system-fallback-english")
     }
 
+    // Run on a narrow phone and a regular-width window: the English filters
+    // can switch to symbols, but their actions must keep the same spoken names.
+    func testCompactEnglishFiltersAndDisplayMenu() {
+        select("en-US")
+        func checkFilters(_ identifier: String, _ labels: [String]) {
+            let picker = app.segmentedControls[identifier]
+            XCTAssertTrue(picker.waitForExistence(timeout: 10))
+            XCTAssertEqual(picker.buttons.allElementsBoundByIndex.map(\.label), labels)
+        }
+
+        tab(1)
+        checkFilters("materials.filter", ["All", "Highlight", "Note", "Bookmark", "Reflection"])
+        tab(0)
+        checkFilters("library.filter", ["All", "Reading", "Favorites", "Finished"])
+        app.buttons["library.display"].tap()
+        XCTAssertTrue(app.buttons["Grid"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["List"].exists)
+        XCTAssertTrue(app.buttons["Collections"].exists)
+        capture("language-english-display-menu")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
+    }
+
     func testEnglishReaderChromeSettingsAndContents() throws {
         select("en-US")
         tab(0)
@@ -203,6 +225,7 @@ final class NativeLocalizationTests: XCTestCase {
 
         let toc = app.buttons["reader.目录"]
         XCTAssertTrue(reveal(toc))
+        XCTAssertEqual(toc.label, "Table of contents")
         toc.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
         capture("language-english-contents")

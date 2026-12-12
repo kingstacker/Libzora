@@ -227,7 +227,7 @@ struct NativeLibraryPage: View {
                 .accessibilityIdentifier("library.selection.done")
             } else {
                 if searching {
-                    NativeSearchField(text: $query, prompt: store.preferences.collectionsView ? L("搜索收藏夹") : L("搜索书名或作者"),
+                    NativeSearchField(text: $query, prompt: store.preferences.collectionsView ? L("搜索收藏夹") : NativeLocalization.compact("titleAuthor", fallback: L("搜索书名或作者")),
                                       focused: $searchFocused, identifier: "library.search") { searchFocused = false }
                 } else {
                     NativePageTitle(title: store.preferences.collectionsView ? L("收藏夹") : L("书库"),
@@ -260,12 +260,13 @@ struct NativeLibraryPage: View {
     }
     private var filters: some View {
         HStack(spacing: 0) {
-            Picker(L("筛选"), selection: Binding(get: { filter }, set: { value in
+            NativeFilterPicker(selection: Binding(get: { filter }, set: { value in
                 filter = value
                 if value == 1 || value == 3 { advancedFilter.readingStatus = nil }
-            })) {
-                Text(L("全部")).tag(0); Text(L("在读")).tag(1); Text(L("收藏")).tag(2); Text(L("读完")).tag(3)
-            }.pickerStyle(.segmented)
+            }), options: [
+                (0, L("全部"), ""), (1, L("在读"), "book"),
+                (2, L("收藏"), "star"), (3, L("读完"), "checkmark.circle")
+            ])
                 .frame(maxWidth: NativeAdaptiveLayout.libraryFilterMaxWidth)
                 .accessibilityIdentifier("library.filter")
             Spacer(minLength: 0)

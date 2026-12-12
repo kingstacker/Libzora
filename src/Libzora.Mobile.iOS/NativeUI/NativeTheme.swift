@@ -305,6 +305,43 @@ struct NativeLiquidGlassButtonStyle: ButtonStyle {
     }
 }
 
+/// Keep the segmented control and its one-tap choices. At phone widths
+/// UIKit clips equal-width English segments even when "All" has room left.
+struct NativeFilterPicker<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String, String)]
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+
+    private var textWidth: CGFloat {
+        let font = UIFont.systemFont(ofSize: labelSize, weight: .semibold)
+        let longest = options.map { ($0.1 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return (ceil(longest) + 12) * CGFloat(options.count)
+    }
+
+    var body: some View {
+        if NativeLocalization.language == "en-US" {
+            GeometryReader { proxy in
+                picker(symbols: proxy.size.width < textWidth)
+                    .frame(maxHeight: .infinity)
+            }.frame(height: 44)
+        } else {
+            picker(symbols: false)
+        }
+    }
+
+    private func picker(symbols: Bool) -> some View {
+        Picker(L("筛选"), selection: $selection) {
+            ForEach(options, id: \.0) { value, title, symbol in
+                if symbols && !symbol.isEmpty {
+                    Image(systemName: symbol).accessibilityLabel(Text(title)).tag(value)
+                } else {
+                    Text(title).tag(value)
+                }
+            }
+        }.pickerStyle(.segmented)
+    }
+}
+
 struct NativeSettingsRow: View {
     @Environment(\.nativeUiFont) private var uiFont
     let title: String
@@ -315,9 +352,23 @@ struct NativeSettingsRow: View {
     var body: some View {
         let _ = uiFont
         HStack(spacing: 8) {
-            Text(title).font(NativeTheme.font()).lineLimit(2)
-            Spacer(minLength: 12)
-            if !value.isEmpty { Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).lineLimit(1).minimumScaleFactor(0.85) }
+            if #available(iOS 16, *), NativeLocalization.language == "en-US", !value.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(title).font(NativeTheme.font()).fixedSize()
+                        Spacer(minLength: 12)
+                        Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(NativeTheme.font())
+                        Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor)
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text(title).font(NativeTheme.font()).lineLimit(2)
+                Spacer(minLength: 12)
+                if !value.isEmpty { Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).lineLimit(1).minimumScaleFactor(0.85) }
+            }
             if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(detailColor.opacity(0.85)) }
         }.frame(minHeight: 22).padding(.vertical, verticalPadding).contentShape(Rectangle())
     }

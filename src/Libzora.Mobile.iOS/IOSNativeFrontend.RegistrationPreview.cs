@@ -18,7 +18,7 @@ internal sealed partial class IOSNativeFrontend
     private bool TryRegistrationPreview(string command, JsonElement args, out object result)
     {
         result = null!;
-        if (!Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-registration")) return false;
+        if (Foundation.NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora.nativepreview" || !Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-registration")) return false;
         switch (command)
         {
             case "settings.account.get":
@@ -28,10 +28,20 @@ internal sealed partial class IOSNativeFrontend
                 _registrationPreviewPending = null; _registrationPreviewUser = null;
                 result = PreviewStatus(); return true;
             case "settings.account.register":
+            {
+                var targetRegion = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("region", out var regionArg)
+                    ? (AccountRegion)regionArg.GetInt32()
+                    : _registrationPreviewRegion;
+                if (!AccountAvailability.IsAccountAvailable(targetRegion))
+                    throw new InvalidOperationException(UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"));
+                _registrationPreviewRegion = targetRegion;
                 _registrationPreviewUsername = Text(args, "username"); _registrationPreviewEmail = Text(args, "email");
                 _registrationPreviewPending = new(Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(15));
                 result = _registrationPreviewPending; return true;
+            }
             case "settings.account.register.confirm":
+                if (!AccountAvailability.IsAccountAvailable(_registrationPreviewRegion))
+                    throw new InvalidOperationException(UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"));
                 if (_registrationPreviewPending?.RegistrationId != Guid.Parse(Text(args, "registrationId")))
                     throw new InvalidOperationException(UiText.Get("注册验证已过期，请返回修改并重新注册。"));
                 if (Text(args, "code") is not ("123456" or "12345678"))
@@ -39,10 +49,15 @@ internal sealed partial class IOSNativeFrontend
                 _registrationPreviewUser = new(Guid.NewGuid(), _registrationPreviewUsername, _registrationPreviewEmail, true);
                 _registrationPreviewPending = null; result = PreviewStatus(); return true;
             case "settings.account.register.resend":
+                if (!AccountAvailability.IsAccountAvailable(_registrationPreviewRegion))
+                    throw new InvalidOperationException(UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"));
                 if (_registrationPreviewPending?.RegistrationId != Guid.Parse(Text(args, "registrationId")))
                     throw new InvalidOperationException(UiText.Get("注册验证已过期，请返回修改并重新注册。"));
                 _registrationPreviewPending = _registrationPreviewPending with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15) };
                 result = _registrationPreviewPending; return true;
+            case "settings.membership.get":
+            case var name when name.StartsWith("settings.account.", StringComparison.Ordinal):
+                throw new InvalidOperationException(UiText.Get("账号服务暂时不可用，请稍后重试。"));
         }
         return false;
     }

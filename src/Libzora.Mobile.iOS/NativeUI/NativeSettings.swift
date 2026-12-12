@@ -19,7 +19,7 @@ struct NativeProfilePage: View {
     @State private var summary: ProfileSummary?
     @State private var membership: AccountMembership?
 
-    private var account: AccountStatus? { store.account ?? summary?.account }
+    private var account: AccountStatus? { store.account }
     private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
     private var secondaryColor: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
     private var detailColor: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
@@ -47,9 +47,10 @@ struct NativeProfilePage: View {
         .overlay(alignment: .top) { NativeStatusBarGlass() }
         .task(id: store.uiLanguage) {
             do {
+                let revision = store.accountRevision
                 let result: ProfileSummary = try await store.request("settings.profile")
                 guard !Task.isCancelled else { return }
-                summary = result; store.account = result.account
+                summary = result; store.acceptSnapshot(result.account, revision: revision)
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
             if showAccountEntry && !Task.isCancelled { await loadMembership() }
@@ -133,7 +134,7 @@ struct NativeProfilePage: View {
     }
 
     private var showAccountEntry: Bool {
-#if DEBUG || LIBZORA_ENABLE_ACCOUNT_UI
+#if LIBZORA_ENABLE_ACCOUNT_UI
         true
 #else
         false
@@ -314,7 +315,7 @@ struct NativeProfilePage: View {
     }
 
     private var accountSubtitle: String? {
-        guard account?.isLoggedIn == true else { return nil }
+        guard account?.isLoggedIn == true else { return account?.region == 0 ? L("中国区账号暂未上线") : nil }
         let region = account?.regionName ?? L("国际区")
         guard let membership else { return region }
         switch membership.plan {

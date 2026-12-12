@@ -735,5 +735,6 @@
   "请输入有效的邮箱地址。": "Enter a valid email address.",
   "用户名需为 3–32 位字母、数字、点、下划线或连字符。": "The username must be 3–32 letters, numbers, dots, underscores or hyphens.",
   "{0} 秒后重发": "Resend in {0}s",
-  "注册验证已过期，请重新发送验证码。": "The registration verification expired. Request a new code."
+  "注册验证已过期，请重新发送验证码。": "The registration verification expired. Request a new code.",
+  "无法保存 Apple 授权状态，请解锁设备后重试。": "Could not save Apple authorization status. Unlock your device and try again."
 }

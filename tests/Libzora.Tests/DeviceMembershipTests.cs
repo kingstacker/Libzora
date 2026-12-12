@@ -374,7 +374,7 @@ public sealed class DeviceMembershipTests
             var checks = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => monitor.CheckIfDueAsync()));
             Assert.Single(checks, checkedServer => checkedServer); Assert.Equal(1, scope.Handler.SessionChecks);
         }
-        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock);
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
         using var next = new AccountDeviceMonitor(restarted, scope.Paths, scope.Clock);
         scope.Clock.Advance(TimeSpan.FromHours(23)); Assert.False(await next.CheckIfDueAsync());
         Assert.Equal(1, scope.Handler.SessionChecks);
@@ -420,7 +420,7 @@ public sealed class DeviceMembershipTests
         scope.Handler.Revoked = true;
         Assert.True(await monitor.CheckIfDueAsync()); Assert.False(await monitor.CheckIfDueAsync());
         Assert.Equal(1, notices); Assert.False((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
-        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock);
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
         Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
     }
 
@@ -469,7 +469,7 @@ public sealed class DeviceMembershipTests
         var targetPaths = new AppPaths(Path.Combine(source.Root, "target"));
         await BackupTests.SetBackupKeyAsync(targetPaths);
         await new SqliteBookLibraryService(targetPaths, new BookMetadataService()).InitializeAsync();
-        using var target = new AccountService(targetPaths, source.Protector, source.Http, source.Clock);
+        using var target = new AccountService(targetPaths, source.Protector, source.Http, source.Clock, enforceRegionalAvailability: false);
         var targetId = (await target.GetDeviceAsync()).DeviceId;
         await new AppBackupService(targetPaths, new TestHelpers.PlaintextSecretProtector()).ImportAsync(archive);
         Assert.NotEqual(source.Handler.CurrentDeviceId, targetId); Assert.Equal(targetId, (await target.GetDeviceAsync()).DeviceId);
@@ -730,7 +730,7 @@ public sealed class DeviceMembershipTests
         private AccountScope()
         {
             Paths = new(Path.Combine(Root, "source")); Clock = new(Handler.Now); Http = new(Handler);
-            Accounts = new(Paths, Protector, Http, Clock); Membership = new(Accounts);
+            Accounts = new(Paths, Protector, Http, Clock, enforceRegionalAvailability: false); Membership = new(Accounts);
         }
         public static async Task<AccountScope> CreateAsync()
         {

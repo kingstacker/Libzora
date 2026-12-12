@@ -33,7 +33,7 @@ public sealed partial class SettingsTests
             ProExpiresAt = tier == "trial" ? DateTimeOffset.UtcNow.AddDays(7) : null
         };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
@@ -316,7 +316,7 @@ public sealed partial class SettingsTests
         scope.Window.Height = 664;
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
 
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));

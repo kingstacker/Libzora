@@ -268,7 +268,7 @@ public sealed partial class SettingsTests
     {
         await using var scope = await TestWindow.Create();
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false }; using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => dialog.FindControl<T>(name)!;
@@ -356,7 +356,7 @@ public sealed partial class SettingsTests
         app.ApplyTheme(theme);
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false, ProExpiresAt = DateTimeOffset.UtcNow.AddDays(7) };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password);
         scope.Window.Width = width;
         scope.Window.Height = height;
@@ -442,7 +442,7 @@ public sealed partial class SettingsTests
             } }
         };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         try
@@ -522,7 +522,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var handler = new MembershipHttpHandler();
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Email!, MembershipHttpHandler.Password);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => dialog.FindControl<T>(name)!;
@@ -592,7 +592,7 @@ public sealed partial class SettingsTests
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false, TrialAvailable = true };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password,
             email: handler.User.Email);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
@@ -622,7 +622,7 @@ public sealed partial class SettingsTests
             TransformStatus = status => status with { Membership = status.Membership with { StorageBytes = 24L * 1024 * 1024 * 1024 } }
         };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         try
@@ -644,7 +644,7 @@ public sealed partial class SettingsTests
     {
         await using var scope = await TestWindow.Create();
         using var handler = new MembershipHttpHandler(); using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         using var monitor = new AccountDeviceMonitor(accounts, scope.Paths);
         var dialog = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
@@ -692,7 +692,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         try
@@ -762,7 +762,7 @@ public sealed partial class SettingsTests
         using var membership = new MembershipHttpHandler { LifetimeFeatures = false, ProExpiresAt = DateTimeOffset.UtcNow.AddDays(7) };
         using var handler = new ConfigurableMembershipHandler(membership) { ReturnMembershipNotFound = true };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, membership.User.Username, MembershipHttpHandler.Password, email: membership.User.Email);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
@@ -812,7 +812,7 @@ public sealed partial class SettingsTests
         using var membership = new MembershipHttpHandler { LifetimeFeatures = true };
         using var handler = new ConfigurableMembershipHandler(membership) { HangDevices = true };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, membership.User.Username, MembershipHttpHandler.Password, email: membership.User.Email);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts))
         {
@@ -843,7 +843,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var membership = new MembershipHttpHandler();
         using var http = new HttpClient(membership);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, membership.User.Username, MembershipHttpHandler.Password, email: membership.User.Email);
         membership.Offline = true;
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
@@ -873,7 +873,7 @@ public sealed partial class SettingsTests
             ProExpiresAt = tier == "trial" ? DateTimeOffset.UtcNow.AddHours(trialHours) : null
         };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
@@ -971,7 +971,7 @@ public sealed partial class SettingsTests
         var app = (Libzora.App)Application.Current!;
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         scope.Window.Width = 1200;
         scope.Window.Height = 780;
@@ -1043,7 +1043,7 @@ public sealed partial class SettingsTests
         var app = (Libzora.App)Application.Current!;
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
         scope.Window.Width = 1200;
         scope.Window.Height = 780;
@@ -1163,9 +1163,11 @@ public sealed partial class SettingsTests
             Assert.True(Get<StackPanel>("ProfilePasswordPanel").IsVisible);
             Assert.False(Get<TextBlock>("ProfileNoPasswordHintText").IsVisible);
 
+            Get<TextBox>("AppleLinkPasswordBox").Text = "fictional-apple-password";
             Get<Button>("AppleUnbindButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Button>("AppleBindButton").IsVisible && !Get<Button>("AppleUnbindButton").IsVisible);
 
+            Get<TextBox>("AppleLinkPasswordBox").Text = "fictional-apple-password";
             Get<Button>("AppleBindButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Button>("AppleUnbindButton").IsVisible && !Get<Button>("AppleBindButton").IsVisible);
             Assert.Contains("apple/login", handler.RequestedActions);
@@ -1181,12 +1183,12 @@ public sealed partial class SettingsTests
     private sealed class FakeAppleSignInProvider : IAppleSignInProvider
     {
         public bool IsSupported => true;
-        public Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default) =>
+        public Task<AppleSignInCredential?> SignInAsync(string nonce, CancellationToken cancellationToken = default) =>
             Task.FromResult<AppleSignInCredential?>(new AppleSignInCredential
             {
                 IdentityToken = "apple.jwt.test",
                 AuthorizationCode = "apple.code.test",
-                Nonce = "apple-nonce-test"
+                Nonce = nonce
             });
     }
 

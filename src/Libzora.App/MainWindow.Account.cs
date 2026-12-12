@@ -1,17 +1,23 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora;
 
 public partial class MainWindow
 {
     private readonly IAppleSignInProvider? _appleSignInProvider;
+    private AppleCredentialIdentifierStore? _appleCredentialStore;
+    private int _appleRevocationCheckGeneration;
     private AccountCenterView? _accountCenterView;
     private bool _deviceChecksStarted;
     private AccountStatus? _syncAccountStatus;
     private AccountMembership? _accountNavigationMembership;
     private int _accountSummaryRevision;
+
+    private AppleCredentialIdentifierStore AppleCredentials =>
+        _appleCredentialStore ??= new AppleCredentialIdentifierStore(_modules.Accounts.Service.InstallationPaths, _secretProtector);
 
     private async void AccountNavigationButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -19,7 +25,7 @@ public partial class MainWindow
         if (_accountCenterView is null)
         {
             _accountCenterView = new AccountCenterView(_modules.Accounts.Service, _modules.Accounts.Membership,
-                appleSignIn: _appleSignInProvider, showNoticeDialog: ShowAccountNoticeAsync);
+                appleSignIn: _appleSignInProvider, showNoticeDialog: ShowAccountNoticeAsync, appleCredentials: AppleCredentials);
             _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;
@@ -39,6 +45,48 @@ public partial class MainWindow
         _modules.Accounts.Monitor.MembershipExpired += OnMembershipExpired;
         _modules.Accounts.Monitor.MembershipExpiring += OnMembershipExpiring;
         _modules.Accounts.Monitor.Start();
+        if (_appleSignInProvider is IAppleCredentialRevocationProvider revocation)
+        {
+            revocation.CredentialRevoked += OnAppleCredentialRevoked;
+            Closed += (_, _) => revocation.CredentialRevoked -= OnAppleCredentialRevoked;
+            Activated += OnMainWindowActivatedForAppleCheck;
+            _ = CheckAppleCredentialRevocationAsync();
+        }
+    }
+
+    private void OnAppleCredentialRevoked(object? sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = CheckAppleCredentialRevocationAsync());
+
+    private void OnMainWindowActivatedForAppleCheck(object? sender, EventArgs e) =>
+        _ = CheckAppleCredentialRevocationAsync();
+
+    internal async Task CheckAppleCredentialRevocationAsync()
+    {
+        if (_lifetimeCancellation.IsCancellationRequested || _appleSignInProvider is not IAppleCredentialRevocationProvider revocation)
+            return;
+        var generation = ++_appleRevocationCheckGeneration;
+        try
+        {
+            var status = await _modules.Accounts.Service.GetStatusAsync(cancellationToken: _lifetimeCancellation.Token);
+            if (generation != _appleRevocationCheckGeneration || _lifetimeCancellation.IsCancellationRequested) return;
+            if (status is not { IsLoggedIn: true, User: { AppleLinked: true, HasPassword: false } user })
+            {
+                return;
+            }
+            var scope = new AccountChangeScope(user.Id, status.Region, status.ServerUrl, status.SessionGeneration);
+            var identifier = await AppleCredentials.TryReadAsync(scope, _lifetimeCancellation.Token);
+            if (generation != _appleRevocationCheckGeneration || _lifetimeCancellation.IsCancellationRequested) return;
+            if (identifier is null) return;
+            var state = await revocation.GetCredentialStateAsync(identifier, _lifetimeCancellation.Token);
+            if (generation != _appleRevocationCheckGeneration || _lifetimeCancellation.IsCancellationRequested) return;
+            if (state is AppleCredentialState.Revoked or AppleCredentialState.NotFound or AppleCredentialState.Transferred)
+            {
+                await _modules.Accounts.Service.InvalidateAppleCredentialAsync(
+                    user.Id, status.Region, _lifetimeCancellation.Token, scope);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
     }
 
     private void OnMembershipExpired(object? sender, Libzora.Infrastructure.AccountMembershipExpiredEventArgs e) =>

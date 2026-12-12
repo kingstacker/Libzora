@@ -21,7 +21,7 @@ public sealed partial class AccountAndReadingDataTests
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(paths, protector, http);
         await accounts.SignInWithAppleAsync(AccountService.DefaultServerUrl,
-            new AppleSignInCredential { IdentityToken = "fictional.apple.token" });
+            new AppleSignInCredential { IdentityToken = "fictional.apple.token", AuthorizationCode = "fixture-code", Nonce = "fixture-nonce" });
         var services = Services(paths, protector) with { PreferredLanguages = () => ["en-US"] };
         using var modules = MobileComposition.Create(services);
         var preferences = new MobilePreferencesStore(paths);
@@ -47,8 +47,8 @@ public sealed partial class AccountAndReadingDataTests
             Get<TextBox>("SetPasswordBox").Text = "fictional-new-password";
             Get<TextBox>("SetPasswordConfirmBox").Text = "fictional-new-password";
             Click(Get<Button>("SetPasswordButton"));
-            await Until(() => !Get<StackPanel>("SetPasswordSection").IsVisible);
-            Assert.Equal(UiText.Get("登录密码已设置。"), Get<TextBlock>("StatusText").Text);
+            await Until(() => Get<TextBlock>("StatusText").Text == UiText.Get("请通过 Apple 验证身份后再设置登录密码。"));
+            Assert.DoesNotContain("password", handler.RequestedActions);
         }
         finally
         {

@@ -9,6 +9,7 @@ struct NativeAccountPage: View {
     private let registrationClock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var emailCode = ""
     @State private var emailCodeSent = false
+    @State private var linkPassword = ""
     @State private var confirmUnbindApple = false
     @State private var showingEditProfile = false
     @State private var showingPasswordSheet = false
@@ -18,24 +19,13 @@ struct NativeAccountPage: View {
     @State private var status = ""
     @State private var actionTask: Task<Void, Never>?
 
-    /// Mirrors Libzora.Core.AccountAvailability.RegistrationAvailable. UI tests
-    /// opt in with --libzora-enable-registration; release builds follow C# config.
-    private var registrationAvailable: Bool {
-#if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--libzora-enable-registration") {
-            return true
-        }
-#endif
-        return store.registrationAvailable
-    }
-
     var body: some View {
         Group {
             if store.account?.isLoggedIn == true {
                 signedInForm
             } else {
                 NativeAccountAuthView(store: store, serverUrl: serverUrl, loading: loading,
-                                      registrationAvailable: registrationAvailable, loadError: status)
+                                      loadError: status)
             }
         }
         .navigationTitle(store.account?.isLoggedIn == true ? L("用户账号") : "")
@@ -68,7 +58,10 @@ struct NativeAccountPage: View {
         }
         .task { await load() }
         .onReceive(registrationClock) { registrationNow = $0 }
-        .onDisappear { actionTask?.cancel() }
+        .onChange(of: store.account?.scope) { _ in
+            emailCodeSent = false; emailCode = ""; verificationResendAt = .distantPast; linkPassword = ""
+        }
+        .onDisappear { actionTask?.cancel(); linkPassword = "" }
     }
 
     private var signedInForm: some View {
@@ -79,7 +72,7 @@ struct NativeAccountPage: View {
                                          signingOut: busy, accountStatus: status)
                 emailVerificationSection
                 accountSecuritySection
-                appleLinkSection
+                if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
                 closeAccountSection
             }
         }
@@ -136,15 +129,16 @@ struct NativeAccountPage: View {
                     Text(L("此账号未设置注册邮箱，无法验证或找回密码。"))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                         .accessibilityIdentifier("account.email.missing")
-                } else if emailCodeSent {
-                    accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
-                        .textContentType(.oneTimeCode)
-                    Button { verifyEmail() } label: {
-                        centeredActionLabel(L("确认验证"), tint: Color(uiColor: .systemBlue))
-                    }.accessibilityIdentifier("account.email.verify")
                 } else {
+                    if emailCodeSent {
+                        accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
+                            .textContentType(.oneTimeCode)
+                        Button { verifyEmail() } label: {
+                            centeredActionLabel(L("确认验证"), tint: Color(uiColor: .systemBlue))
+                        }.accessibilityIdentifier("account.email.verify")
+                    }
                     Button { sendEmailCode() } label: {
-                        HStack { Text(mailActionTitle(L("发送验证码"), until: verificationResendAt)).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
+                        HStack { Text(mailActionTitle(emailCodeSent ? L("重新发送验证码") : L("发送验证码"), until: verificationResendAt)).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
                             .contentShape(Rectangle())
                     }.disabled(verificationResendAt > registrationNow).accessibilityIdentifier("account.email.send")
                 }
@@ -172,19 +166,19 @@ struct NativeAccountPage: View {
     }
 
     private func sendEmailCode() {
-        guard verificationResendAt <= Date(), !busy else { return }
+        guard verificationResendAt <= Date(), !busy, let scope = store.account?.scope else { return }
         busy = true; status = L("正在发送邮箱验证码…")
         actionTask = Task {
             defer { busy = false }
             do {
-                let result: MessageResult = try await store.requestWithCaptcha("settings.account.email.request")
-                guard !Task.isCancelled else { return }
+                let result: MessageResult = try await store.requestWithCaptcha("settings.account.email.request", scope.bridgeArguments)
+                guard !Task.isCancelled, store.account?.scope == scope else { return }
                 verificationResendAt = mailRetryDate(result.retryAfterSeconds, previous: verificationResendAt)
                 emailCodeSent = true; emailCode = ""; status = result.message
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }
             } catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled, store.account?.scope == scope {
                     verificationResendAt = mailRetryDate((error as? NativeFailure)?.retryAfterSeconds, previous: verificationResendAt)
                     status = error.localizedDescription
                 }
@@ -193,29 +187,25 @@ struct NativeAccountPage: View {
     }
 
     private func verifyEmail() {
-        guard !busy else { return }
+        guard let scope = store.account?.scope, !busy else { return }
         busy = true; status = L("正在验证邮箱…")
         actionTask = Task {
             defer { busy = false }
             do {
-                let account: AccountStatus = try await store.request("settings.account.email.verify", ["code": emailCode])
+                let _: AccountStatus = try await store.request("settings.account.email.verify", scope.bridgeArguments.merging(["code": emailCode]) { _, v in v })
                 guard !Task.isCancelled else { return }
-                store.account = account; emailCodeSent = false; emailCode = ""; status = L("邮箱验证成功。")
-            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+                emailCodeSent = false; emailCode = ""; status = L("邮箱验证成功。")
+            } catch { if !Task.isCancelled, store.account?.scope == scope { emailCode = ""; status = error.localizedDescription } }
         }
     }
 
     private func load() async {
         defer { loading = false }
         do {
-            let account: AccountStatus = try await store.request("settings.account.get", ["validateSession": true])
-            guard !Task.isCancelled else { return }
-            store.account = account; serverUrl = account.serverUrl
+            try await store.reloadAccount(validate: true)
         } catch {
             guard !Task.isCancelled else { return }
-            if let account: AccountStatus = try? await store.request("settings.account.get") {
-                store.account = account; serverUrl = account.serverUrl
-            }
+            try? await store.reloadAccount()
             status = error.localizedDescription
         }
     }
@@ -227,9 +217,9 @@ struct NativeAccountPage: View {
             defer { busy = false }
             do {
                 let result: MessageResult = try await store.request("settings.account.logout")
-                let account: AccountStatus = try await store.request("settings.account.get")
+                try await store.reloadAccount()
                 guard !Task.isCancelled else { return }
-                store.account = account; serverUrl = account.serverUrl; status = result.message
+                status = result.message
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }
     }
@@ -270,6 +260,9 @@ struct NativeAccountPage: View {
     @ViewBuilder private var appleLinkSection: some View {
         Section {
             if let user = store.account?.user {
+                if user.passwordConfigured {
+                    SecureField(L("当前登录密码"), text: $linkPassword).textContentType(.password)
+                }
                 if user.appleLinked == true {
                     HStack {
                         Text(L("Apple ID"))
@@ -321,21 +314,22 @@ struct NativeAccountPage: View {
 
     private func bindAppleId() {
         guard !busy, let expectedScope = store.account?.scope else { return }
+        let password = linkPassword; linkPassword = ""
+        guard NativeAccountSecurityPolicy.isPassword(password) else { status = L("请输入当前密码。"); return }
         busy = true; status = L("正在绑定 Apple ID…")
         actionTask = Task {
             defer { busy = false }
             do {
-                guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                guard let credential = try await NativeAppleSignInCoordinator.authorize("bind", store: store, arguments: expectedScope.bridgeArguments) else {
                     status = ""
                     return
                 }
                 guard !Task.isCancelled else { return }
-                let account: AccountStatus = try await store.request(
+                let _: AccountStatus = try await store.request(
                     "settings.account.apple.bind",
-                    credential.bridgeArguments.merging(expectedScope.bridgeArguments) { _, value in value }
+                    credential.bridgeArguments.merging(["currentPassword": password]) { _, v in v }.merging(expectedScope.bridgeArguments) { _, value in value }
                 )
                 guard !Task.isCancelled else { return }
-                store.rememberAppleCredential(credential, for: account)
                 status = L("Apple ID 绑定成功。")
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -345,11 +339,13 @@ struct NativeAccountPage: View {
 
     private func unbindAppleId() {
         guard !busy, let expectedScope = store.account?.scope else { return }
+        let password = linkPassword; linkPassword = ""
+        guard NativeAccountSecurityPolicy.isPassword(password) else { status = L("请输入当前密码。"); return }
         busy = true; status = L("正在解绑 Apple ID…")
         actionTask = Task {
             defer { busy = false }
             do {
-                let _: AccountStatus = try await store.request("settings.account.apple.unbind", expectedScope.bridgeArguments)
+                let _: AccountStatus = try await store.request("settings.account.apple.unbind", expectedScope.bridgeArguments.merging(["currentPassword": password]) { _, v in v })
                 guard !Task.isCancelled else { return }
                 status = L("已解绑 Apple ID。")
             } catch {

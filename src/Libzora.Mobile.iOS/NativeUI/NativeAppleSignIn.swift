@@ -85,14 +85,28 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
     private var rawNonce = ""
     private var activeController: ASAuthorizationController?
 
-    static func authorize(in window: UIWindow?) async throws -> NativeAppleSignInCredential? {
-        let coordinator = NativeAppleSignInCoordinator()
-        return try await coordinator.run(in: window)
+    static var available: Bool {
+#if LIBZORA_ENABLE_APPLE_SIGNIN && !targetEnvironment(simulator)
+        // Device builds also verify the signed entitlement after codesign.
+        return Bundle.main.bundleIdentifier == "com.kingstacker.libzora"
+#else
+        return false
+#endif
     }
 
-    private func run(in window: UIWindow?) async throws -> NativeAppleSignInCredential? {
+    static func authorize(_ action: String, store: NativeStore, arguments: [String: Any]) async throws -> NativeAppleSignInCredential? {
+        guard available else { throw NativeFailure(message: L("Apple 登录失败，请重试。")) }
+        struct Challenge: Decodable { let nonce: String; let expiresAt: String }
+        var args = arguments
+        args["action"] = action
+        let challenge: Challenge = try await store.request("settings.account.apple.challenge", args)
+        try Task.checkCancellation()
+        let coordinator = NativeAppleSignInCoordinator()
+        return try await coordinator.run(in: store.navigationWindow, nonce: challenge.nonce)
+    }
+
+    private func run(in window: UIWindow?, nonce: String) async throws -> NativeAppleSignInCredential? {
         anchorWindow = window
-        let nonce = Self.generateNonce()
         rawNonce = nonce
 
         let request = ASAuthorizationAppleIDProvider().createRequest()
@@ -172,16 +186,6 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
         guard let continuation else { return }
         self.continuation = nil
         continuation.resume(with: result)
-    }
-
-    private static func generateNonce(length: Int = 32) -> String {
-        let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
-        var bytes = [UInt8](repeating: 0, count: length)
-        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        if status != errSecSuccess {
-            return UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        }
-        return String(bytes.map { charset[Int($0) % charset.count] })
     }
 
     private static func sha256Hex(_ input: String) -> String {

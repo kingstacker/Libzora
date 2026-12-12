@@ -1,5 +1,33 @@
 import Foundation
 
+/// Mirrors Libzora.Core.AccountAvailability regional availability:
+/// International (1) is launched for sign-in and registration; China (0) and any
+/// unknown region fail closed.
+enum NativeAccountRegionPolicy {
+    static let chinaRegion = 0
+    static let internationalRegion = 1
+
+    static func isAccountAvailable(
+        region: Int,
+        chinaAvailable: Bool = false,
+        internationalAvailable: Bool = true
+    ) -> Bool {
+        switch region {
+        case internationalRegion: return internationalAvailable
+        case chinaRegion: return chinaAvailable
+        default: return false
+        }
+    }
+
+    static func isRegistrationAvailable(
+        region: Int,
+        chinaAvailable: Bool = false,
+        internationalAvailable: Bool = true
+    ) -> Bool {
+        isAccountAvailable(region: region, chinaAvailable: chinaAvailable, internationalAvailable: internationalAvailable)
+    }
+}
+
 struct NativeRegistrationPending: Decodable {
     let registrationId: String
     let expiresAt: String

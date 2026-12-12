@@ -87,7 +87,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync();
         var paths = new AppPaths(Path.Combine(server.Directory, "client"));
         var protector = new TestProtector();
-        using var client = new AccountService(paths, protector);
+        using var client = new AccountService(paths, protector, enforceRegionalAvailability: false);
         await client.SelectRegionAsync(AccountRegion.China);
         var status = await client.RegisterFixtureAsync(server.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         Assert.True(status.IsLoggedIn);
@@ -100,11 +100,11 @@ public sealed partial class AccountIntegrationTests
             .GetProperty("protectedSession").GetString()!));
         var session = JsonSerializer.Deserialize(clear, AccountJsonContext.Default.AccountSessionResponse)!;
         Assert.DoesNotContain(session.Token, persisted);
-        using var restored = new AccountService(paths, protector);
+        using var restored = new AccountService(paths, protector, enforceRegionalAvailability: false);
         Assert.Equal(status.User, (await restored.GetStatusAsync(validateSession: true)).User);
         using var revoke = await AuthorizedAsync(server.Http, HttpMethod.Post, "logout", session.Token);
         Assert.False((await restored.GetStatusAsync(validateSession: true)).IsLoggedIn);
-        using var restarted = new AccountService(paths, protector);
+        using var restarted = new AccountService(paths, protector, enforceRegionalAvailability: false);
         Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
         Assert.Equal(server.Url, (await restarted.GetStatusAsync()).ServerUrl);
     }
@@ -115,7 +115,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync();
         var paths = new AppPaths(Path.Combine(server.Directory, "client"));
         var protector = new TestProtector();
-        using var client = new AccountService(paths, protector);
+        using var client = new AccountService(paths, protector, enforceRegionalAvailability: false);
         await client.SelectRegionAsync(AccountRegion.China);
         await client.RegisterFixtureAsync(server.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         var token = await ReadStoredTokenAsync(paths, protector);
@@ -125,7 +125,7 @@ public sealed partial class AccountIntegrationTests
         await client.SignInAsync(server.Url, "test_reader", TestPassword);
         await server.Application.StopAsync();
         Assert.False(await client.SignOutAsync());
-        using var restarted = new AccountService(paths, protector);
+        using var restarted = new AccountService(paths, protector, enforceRegionalAvailability: false);
         Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
     }
 
@@ -136,7 +136,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync(clock);
         var paths = new AppPaths(Path.Combine(server.Directory, "client"));
         var protector = new TestProtector();
-        using var client = new AccountService(paths, protector, clock: clock);
+        using var client = new AccountService(paths, protector, clock: clock, enforceRegionalAvailability: false);
         await client.SelectRegionAsync(AccountRegion.China);
         await client.RegisterFixtureAsync(server.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         var token = await ReadStoredTokenAsync(paths, protector);

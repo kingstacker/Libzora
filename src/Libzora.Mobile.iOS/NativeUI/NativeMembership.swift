@@ -221,9 +221,8 @@ struct NativeMembershipSections: View {
         kickTarget = nil
         perform {
             let _: MessageResult = try await store.request("settings.membership.kick", ["deviceId": device.deviceId])
-            let account: AccountStatus = try await store.request("settings.account.get")
-            store.account = account
-            if account.isLoggedIn { await refresh() }
+            try await store.reloadAccount()
+            if store.account?.isLoggedIn == true { await refresh() }
         }
     }
 }

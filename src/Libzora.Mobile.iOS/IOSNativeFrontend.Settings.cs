@@ -57,23 +57,30 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.select":
                 return await modules.Accounts.Service.SelectRegionAsync((AccountRegion)args.GetProperty("region").GetInt32(), token);
             case "settings.account.login":
-                if (args.TryGetProperty("region", out var loginRegion))
-                    await modules.Accounts.Service.SelectRegionAsync((AccountRegion)loginRegion.GetInt32(), token);
                 return await modules.Accounts.Service.SignInAsync(Text(args, "serverUrl"), Text(args, "username"),
-                    Text(args, "password"), cancellationToken: token, captcha: OptionalText(args, "turnstileToken"));
+                    Text(args, "password"), cancellationToken: token, captcha: OptionalText(args, "turnstileToken"),
+                    expectedRegion: (AccountRegion)args.GetProperty("region").GetInt32(), expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64());
             case "settings.account.register":
-                if (args.TryGetProperty("region", out var registrationRegion))
-                    await modules.Accounts.Service.SelectRegionAsync((AccountRegion)registrationRegion.GetInt32(), token);
                 return await modules.Accounts.Service.BeginRegistrationAsync(Text(args, "serverUrl"), Text(args, "username"),
-                    Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token, OptionalText(args, "turnstileToken"));
+                    Text(args, "password"), Text(args, "email"), Text(args, "confirmPassword"), token, OptionalText(args, "turnstileToken"),
+                    expectedRegion: (AccountRegion)args.GetProperty("region").GetInt32(), expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64());
             case "settings.account.register.confirm":
                 return await modules.Accounts.Service.ConfirmRegistrationAsync(Guid.Parse(Text(args, "registrationId")), Text(args, "code"), token);
             case "settings.account.register.resend":
                 return await modules.Accounts.Service.ResendRegistrationAsync(Guid.Parse(Text(args, "registrationId")), token, OptionalText(args, "turnstileToken"));
+            case "settings.account.apple.challenge":
+            {
+                var action = Text(args, "action");
+                return await modules.Accounts.Service.RequestAppleChallengeAsync(
+                    action,
+                    OptionalText(args, "serverUrl"),
+                    token,
+                    expectedRegion: action == "login" ? (AccountRegion)args.GetProperty("region").GetInt32() : null,
+                    expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64(),
+                    expectedScope: action == "login" ? null : ExpectedAccountScope(args));
+            }
             case "settings.account.apple.login":
             {
-                if (args.TryGetProperty("region", out var appleRegion))
-                    await modules.Accounts.Service.SelectRegionAsync((AccountRegion)appleRegion.GetInt32(), token);
                 token.ThrowIfCancellationRequested();
                 var updated = await modules.Accounts.Service.SignInWithAppleAsync(
                     Text(args, "serverUrl"),
@@ -85,7 +92,9 @@ internal sealed partial class IOSNativeFrontend
                         Email = OptionalText(args, "email"),
                         DisplayName = OptionalText(args, "displayName")
                     },
-                    CancellationToken.None);
+                    CancellationToken.None,
+                    expectedRegion: (AccountRegion)args.GetProperty("region").GetInt32(),
+                    expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64());
                 Publish(Data(("type", "appleCredential"), ("account", updated),
                     ("appleUserIdentifier", Text(args, "appleUserIdentifier"))));
                 return updated;
@@ -100,13 +109,15 @@ internal sealed partial class IOSNativeFrontend
                         AuthorizationCode = OptionalText(args, "authorizationCode"),
                         Nonce = OptionalText(args, "nonce")
                     },
+                    Text(args, "currentPassword", ""),
                     CancellationToken.None, ExpectedAccountScope(args));
                 Publish(Data(("type", "appleCredential"), ("account", updated),
                     ("appleUserIdentifier", Text(args, "appleUserIdentifier"))));
                 return updated;
             }
             case "settings.account.apple.unbind":
-                return await modules.Accounts.Service.UnbindAppleAsync(token, ExpectedAccountScope(args));
+                return await modules.Accounts.Service.UnbindAppleAsync(
+                    Text(args, "currentPassword", ""), token, ExpectedAccountScope(args));
             case "settings.account.apple.revoked":
                 return await modules.Accounts.Service.InvalidateAppleCredentialAsync(
                     Guid.Parse(Text(args, "accountId")), (AccountRegion)args.GetProperty("region").GetInt32(), token,
@@ -138,11 +149,21 @@ internal sealed partial class IOSNativeFrontend
             }
             case "settings.account.password":
             {
+                AppleSignInCredential? credential = null;
+                var identityToken = OptionalText(args, "identityToken");
+                if (!string.IsNullOrWhiteSpace(identityToken))
+                {
+                    credential = new AppleSignInCredential
+                    {
+                        IdentityToken = identityToken,
+                        Nonce = OptionalText(args, "nonce")
+                    };
+                }
                 token.ThrowIfCancellationRequested();
                 var updated = await modules.Accounts.Service.ChangePasswordAsync(
                     Text(args, "currentPassword", ""),
                     Text(args, "newPassword"),
-                    CancellationToken.None, ExpectedAccountScope(args));
+                    CancellationToken.None, ExpectedAccountScope(args), credential);
                 Publish(Data(("type", "accountDevicesChanged")));
                 return updated;
             }
@@ -171,9 +192,8 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", UiText.Get("账号已注销并退出登录。")));
             }
             case "settings.account.reset.request":
-                if (args.TryGetProperty("region", out var recoveryRegion))
-                    await modules.Accounts.Service.SelectRegionAsync((AccountRegion)recoveryRegion.GetInt32(), token);
-                var resetRetry = await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token, OptionalText(args, "turnstileToken"));
+                var resetRetry = await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token,
+                    OptionalText(args, "turnstileToken"), expectedRegion: (AccountRegion)args.GetProperty("region").GetInt32(), expectedSessionGeneration: args.GetProperty("expectedSessionGeneration").GetInt64());
                 return Data(("message", UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。")), ("retryAfterSeconds", resetRetry));
             case "settings.account.reset.confirm":
                 await modules.Accounts.Service.ResetPasswordAsync(Text(args, "serverUrl"), Text(args, "username"),
@@ -181,10 +201,10 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", UiText.Get("密码已重置，请使用新密码登录。")));
             case "settings.account.email.request":
                 var verifyRetry = await modules.Accounts.Service.RequestEmailVerificationAsync(token, OptionalText(args, "turnstileToken"),
-                    args.ValueKind == JsonValueKind.Object && args.TryGetProperty("expectedAccountId", out _) ? ExpectedAccountScope(args) : null);
+                    ExpectedAccountScope(args));
                 return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")), ("retryAfterSeconds", verifyRetry));
             case "settings.account.email.verify":
-                return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token);
+                return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token, ExpectedAccountScope(args));
             case "settings.membership.get": return await modules.Accounts.Membership.RefreshAsync(token);
             case "settings.membership.trialClaim":
                 await modules.Accounts.Membership.ClaimTrialAsync(token);

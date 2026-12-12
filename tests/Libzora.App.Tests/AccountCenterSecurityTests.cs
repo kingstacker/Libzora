@@ -18,9 +18,9 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create();
         using var handler = new MembershipHttpHandler { AppleSignInStartsPasswordless = !hasPassword };
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http, enforceRegionalAvailability: false);
         await accounts.SignInWithAppleAsync(AccountService.DefaultServerUrl,
-            (await new FakeAppleSignInProvider().SignInAsync())!);
+            (await new FakeAppleSignInProvider().SignInAsync("fixture-nonce"))!);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts),
             appleSignIn: appleSupported ? new FakeAppleSignInProvider() : null);
         try

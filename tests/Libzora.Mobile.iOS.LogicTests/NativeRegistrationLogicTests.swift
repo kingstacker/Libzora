@@ -40,6 +40,15 @@ struct NativeRegistrationLogicTests {
         precondition(policy.pending == nil)
         precondition(!policy.canRequestCode(now.addingTimeInterval(89)))
         precondition(policy.canRequestCode(now.addingTimeInterval(90)))
-        print("Native registration logic: pending, six digits and legacy compatibility, expiry, resend cooldown, editing and Retry-After passed")
+        // Regional availability: International is open by default; China and unknown regions fail closed.
+        precondition(NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion))
+        precondition(NativeAccountRegionPolicy.isRegistrationAvailable(region: NativeAccountRegionPolicy.internationalRegion))
+        precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.chinaRegion))
+        precondition(!NativeAccountRegionPolicy.isRegistrationAvailable(region: NativeAccountRegionPolicy.chinaRegion))
+        precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: 99))
+        precondition(!NativeAccountRegionPolicy.isRegistrationAvailable(region: -1))
+        precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion, chinaAvailable: false, internationalAvailable: false))
+        precondition(NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.chinaRegion, chinaAvailable: true, internationalAvailable: true))
+        print("Native registration logic: region policy, pending, six digits and legacy compatibility, expiry, resend cooldown, editing and Retry-After passed")
     }
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Libzora.Core;
@@ -20,15 +21,21 @@ public sealed partial class AccountService : IDisposable
     private readonly TimeProvider _clock;
     private readonly AccountRegion? _dataRegion;
     private readonly Func<AccountRegion, string> _defaultServerUrl;
+    private readonly bool _enforceRegionalAvailability;
     private bool _loaded;
     private AccountRegion _region = AccountRegion.International;
     private Dictionary<AccountRegion, RegionalAccountConnection> _connections = [];
     private string _serverUrl = "";
     private AccountSessionResponse? _session;
     private long _sessionGeneration;
+    private PendingPasswordResetScope? _pendingPasswordReset;
+    private bool _localClearPending;
+
+    private sealed record PendingPasswordResetScope(string Endpoint, AccountRegion Region, string Identifier, DateTimeOffset ExpiresAt);
 
     public AccountService(AppPaths paths, ISecretProtector protector, HttpClient? http = null, TimeProvider? clock = null,
-        AccountRegion? dataRegion = null, Func<AccountRegion, string>? defaultServerUrl = null)
+        AccountRegion? dataRegion = null, Func<AccountRegion, string>? defaultServerUrl = null,
+        bool enforceRegionalAvailability = true)
     {
         ArgumentNullException.ThrowIfNull(paths);
         _paths = paths;
@@ -40,14 +47,32 @@ public sealed partial class AccountService : IDisposable
         _clock = clock ?? TimeProvider.System;
         _dataRegion = dataRegion;
         _defaultServerUrl = defaultServerUrl ?? AccountRegions.DefaultServerUrl;
+        _enforceRegionalAvailability = enforceRegionalAvailability;
     }
 
     public AppPaths InstallationPaths => _paths;
+    /// <summary>True when memory session was cleared but the disk write failed; next mutation retries persistence.</summary>
+    public bool HasPendingLocalClear => _localClearPending;
 
     public event EventHandler<AccountDeviceInvalidatedEventArgs>? DeviceInvalidated;
     /// <summary>Canonical local status, including successful changes and signed-out region/endpoint.</summary>
     public event EventHandler<AccountStatus>? StatusChanged;
     public Task<DeviceEnrollmentRequest> GetDeviceAsync(CancellationToken token = default) => _identity.GetAsync(token);
+
+    private void EnsureRegionAvailable(AccountRegion region)
+    {
+        if (_enforceRegionalAvailability && !AccountAvailability.IsAccountAvailable(region))
+            throw new InvalidOperationException("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。");
+    }
+
+    // Only an explicit selection can change the active region. Check under _gate.
+    private void RequireAuthenticationScope(string endpoint, AccountRegion? expectedRegion, long? generation)
+    {
+        EnsureRegionAvailable(_region);
+        if ((expectedRegion != null || generation != null)
+            && (expectedRegion != _region || generation != _sessionGeneration || endpoint != _serverUrl))
+            throw new InvalidOperationException("请求已取消。");
+    }
 
     internal async Task<(AccountStatus Scope, T Value)> MemberRequestAsync<T>(HttpMethod method, string action,
         JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null)
@@ -81,17 +106,20 @@ public sealed partial class AccountService : IDisposable
         finally { _gate.Release(); }
     }
 
-    private async Task EnsureMemberSuccessAsync(HttpResponseMessage response, CancellationToken token)
+    private async Task EnsureMemberSuccessAsync(HttpResponseMessage response, CancellationToken token,
+        AccountErrorContext context = AccountErrorContext.General)
     {
         if (response.IsSuccessStatusCode) return;
-        var code = response.Headers.TryGetValues("X-Libzora-Error", out var values) ? values.FirstOrDefault() : null;
-        if (response.StatusCode == HttpStatusCode.Unauthorized || code is "account_banned" or "device_mismatch")
+        var code = TryGetHeaderErrorCode(response);
+        if (IsSessionInvalidationFailure(response))
         {
             await InvalidateAsync(token);
             throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
         }
-        if (SecurityApiMessage(code) is { } securityMessage)
+        if (SecurityApiMessage(code, context) is { } securityMessage)
             throw new AccountApiException(securityMessage, code!, RetrySeconds(response));
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new AccountApiException(ApiMessage(code) ?? "尝试次数过多，请稍后再试。", code ?? "rate_limited", RetrySeconds(response));
         var message = ApiMessage(code);
         if (code is "membership_required" or "plus_required") throw new DeviceFeatureRequiredException(message!);
         throw new InvalidOperationException(message ?? "账号服务暂时不可用，请稍后重试。");
@@ -100,15 +128,47 @@ public sealed partial class AccountService : IDisposable
     private async Task InvalidateAsync(CancellationToken token)
     {
         var hadSession = _session is not null;
-        await SetAsync(_serverUrl, null, token);
-        if (hadSession) DeviceInvalidated?.Invoke(this, new("此设备已退出登录或会话已过期，请重新登录。"));
+        try
+        {
+            await SetAsync(_serverUrl, null, token);
+        }
+        catch (InvalidOperationException)
+        {
+            // Memory session is already cleared and StatusChanged already fired.
+        }
+        if (hadSession)
+            DeviceInvalidated?.Invoke(this, new(_localClearPending
+                ? "此设备已退出登录或会话已过期，但清除本地缓存失败，请检查存储空间后重新登录。"
+                : "此设备已退出登录或会话已过期，请重新登录。"));
     }
+
+    private static string? TryGetHeaderErrorCode(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("X-Libzora-Error", out var values) ? values.FirstOrDefault() : null;
+
+    private static bool IsSessionInvalidationFailure(HttpResponseMessage response)
+    {
+        var code = TryGetHeaderErrorCode(response);
+        if (code is "account_banned" or "device_mismatch" or "session_revoked" or "session_expired" or "token_invalid")
+            return true;
+        return response.StatusCode == HttpStatusCode.Unauthorized
+            && !IsAppleReauthenticationFailure(response)
+            && !IsPasswordVerificationFailure(response);
+    }
+
+    private static bool IsAppleReauthenticationFailure(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("X-Libzora-Error", out var codes)
+        && codes.Any(code => code is "apple_token_invalid" or "apple_reauth_required" or "apple_account_mismatch" or "apple_challenge_invalid");
+
+    private static bool IsPasswordVerificationFailure(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("X-Libzora-Error", out var codes)
+        && codes.Any(code => code is "current_password_incorrect" or "current_password_required");
 
     private static string? ApiMessage(string? code) => code switch
     {
         "device_limit_reached" => UiText.Get("此账号已登录 {0} 台设备，请在已登录设备的账号页踢出旧设备，再登录。", MemberEntitlements.DeviceLimit),
         "device_blocked" => "此设备已被管理员停用，请联系管理员。",
         "device_mismatch" => "本机设备身份已改变，请重新登录。",
+        "session_revoked" or "session_expired" or "token_invalid" => "会话已失效，请重新登录。",
         "invalid_device" => "设备信息无效，请检查系统密钥库或更新客户端。",
         "membership_required" => MemberEntitlements.SyncRequirement,
         "official_cloud_removed" or "plus_required" or "pro_required" or "traffic_quota_exceeded"
@@ -146,12 +206,15 @@ public sealed partial class AccountService : IDisposable
         "email_unavailable" => "邮件服务暂不可用，请稍后再试。",
         "email_not_set" => "此账号未设置注册邮箱，无法验证或找回密码。",
         "confirmation_required" => "请输入“注销账号”确认文字。",
+        "apple_authorization_code_required" => "未能获取 Apple 授权码，请重试。",
+        "apple_challenge_invalid" => "Apple 验证请求已过期或无效，请重试。",
         "apple_token_invalid" => "Apple 身份验证无效或已过期，请重试。",
         "apple_already_bound" => "此 Apple 账号已绑定其他 Libzora 账号。",
         "apple_not_bound" => "当前账号尚未绑定 Apple ID。",
         "apple_unbind_requires_password" => "请先设置登录密码后再解绑 Apple ID，以免无法登录。",
         "apple_login_disabled" => "当前账号服务暂未开启 Apple 登录。",
         "apple_login_unavailable" => "Apple 登录暂时不可用，请稍后重试。",
+        "apple_exchange_unavailable" => "Apple 身份验证服务暂时不可用，请稍后重试。",
         "apple_reauth_required" => "请重新通过 Apple 验证身份后再继续操作。",
         "apple_account_mismatch" => "验证的 Apple ID 与当前账号不匹配，请使用绑定此账号的 Apple ID。",
         _ => null
@@ -164,19 +227,29 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(cancellationToken);
-            var connection = ResolveConnection(region, _connections.GetValueOrDefault(region));
-            var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [region] = connection };
-            await _store.SaveAsync(region, updated, cancellationToken);
-            if (_region != region) _pendingRegistration = null;
-            if (_region != region) _sessionGeneration++;
-            _connections = updated; _region = region;
-            _serverUrl = connection.ServerUrl; _session = connection.Session;
-            await LoadAsync(cancellationToken);
-            var status = Status();
-            StatusChanged?.Invoke(this, status);
-            return status;
+            return await SelectRegionCoreAsync(region, cancellationToken);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task<AccountStatus> SelectRegionCoreAsync(AccountRegion region, CancellationToken cancellationToken)
+    {
+        var connection = ResolveConnection(region, _connections.GetValueOrDefault(region));
+        var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [region] = connection };
+        var saved = await _store.SaveAsync(region, updated, cancellationToken);
+        if (_region != region)
+        {
+            _pendingRegistration = null;
+            _pendingPasswordReset = null;
+            _sessionGeneration++;
+        }
+        _localClearPending = false;
+        _connections = saved; _region = region;
+        _serverUrl = connection.ServerUrl; _session = connection.Session;
+        await LoadAsync(cancellationToken);
+        var status = Status();
+        StatusChanged?.Invoke(this, status);
+        return status;
     }
 
     /// <summary>Legacy callers cannot create an official-cloud connection.</summary>
@@ -215,21 +288,25 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(cancellationToken);
-            if (validateSession && _session is { } session)
+            if (validateSession && (!_enforceRegionalAvailability || AccountAvailability.IsAccountAvailable(_region)) && _session is { } session)
             {
                 using var request = Request(HttpMethod.Get, _serverUrl, "session", session.Token);
                 using var response = await SendAsync(request, cancellationToken);
-                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                if (IsSessionInvalidationFailure(response))
+                {
                     await InvalidateAsync(cancellationToken);
+                }
                 else
                 {
-                    EnsureSuccess(response, false);
+                    EnsureSuccess(response, AccountErrorContext.General);
                     var info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
                     if (info.Region != _region || info.User is null || info.User.Id != session.User.Id || !AccountValidation.IsUsername(info.User.Username)
                         || info.ExpiresAt <= _clock.GetUtcNow())
                         throw new InvalidOperationException("账号服务返回了无效的会话。");
                     await SetAsync(_serverUrl, new AccountSessionResponse
-                        { User = info.User, Token = session.Token, ExpiresAt = info.ExpiresAt, Region = _region }, cancellationToken);
+                    {
+                        User = info.User, Token = session.Token, ExpiresAt = info.ExpiresAt, Region = _region
+                    }, cancellationToken);
                 }
             }
             return Status();
@@ -238,7 +315,8 @@ public sealed partial class AccountService : IDisposable
     }
 
     public async Task<AccountStatus> SignInAsync(string serverUrl, string username, string password,
-        bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null, string? captcha = null)
+        bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null,
+        string? captcha = null, AccountRegion? expectedRegion = null, long? expectedSessionGeneration = null)
     {
         // Fail closed for callers of the former immediate-registration API.
         if (register) throw new InvalidOperationException("请先完成邮箱验证码验证后再登录。");
@@ -254,158 +332,23 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(cancellationToken);
+            RequireAuthenticationScope(endpoint, expectedRegion, expectedSessionGeneration);
             var device = await _identity.GetAsync(cancellationToken);
             using var request = Request(HttpMethod.Post, endpoint, "login");
-            request.Content = JsonContent.Create(new AccountCredentials { Username = username, Email = email, Password = password,
+            request.Content = JsonContent.Create(new AccountCredentials
+            {
+                Username = username, Email = email, Password = password,
                 Region = _region,
-                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha },
-                AccountJsonContext.Default.AccountCredentials);
+                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha
+            }, AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, register: false);
+            EnsureSuccess(response, AccountErrorContext.Login);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
-            if (session.Region != _region) throw new InvalidOperationException("账号服务区域不匹配，请检查所选区域和服务地址。");
-            if (session.User is null || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username)
-                || session.Token is not { Length: 43 }
-                || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
-                || session.ExpiresAt <= _clock.GetUtcNow())
-                throw new InvalidOperationException("账号服务返回了无效的会话。");
+            ValidateSessionResponse(session, _region);
             await SetAsync(endpoint, session, cancellationToken);
             return Status();
         }
         finally { _gate.Release(); }
-    }
-
-    public async Task<AccountStatus> SignInWithAppleAsync(
-        string serverUrl,
-        AppleSignInCredential credential,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(credential);
-        var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
-        var identityToken = credential.IdentityToken?.Trim() ?? "";
-        if (string.IsNullOrEmpty(identityToken))
-            throw new ArgumentException("Apple 身份验证无效，请重试。", nameof(credential));
-
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            await LoadAsync(cancellationToken);
-            var device = await _identity.GetAsync(cancellationToken);
-            using var request = Request(HttpMethod.Post, endpoint, "apple/login");
-            request.Content = JsonContent.Create(new AppleSignInRequest
-            {
-                Region = _region,
-                IdentityToken = identityToken,
-                AuthorizationCode = string.IsNullOrWhiteSpace(credential.AuthorizationCode) ? null : credential.AuthorizationCode.Trim(),
-                Nonce = string.IsNullOrWhiteSpace(credential.Nonce) ? null : credential.Nonce.Trim(),
-                Email = string.IsNullOrWhiteSpace(credential.Email) ? null : credential.Email.Trim(),
-                DisplayName = string.IsNullOrWhiteSpace(credential.DisplayName) ? null : credential.DisplayName.Trim(),
-                DeviceId = device.DeviceId,
-                DeviceName = device.DeviceName,
-                Platform = device.Platform
-            }, AccountJsonContext.Default.AppleSignInRequest);
-            using var response = await SendAsync(request, cancellationToken);
-            EnsureAppleSuccess(response);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
-            if (session.Region != _region)
-                throw new InvalidOperationException("账号服务区域不匹配，请检查所选区域和服务地址。");
-            if (session.User is null || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username)
-                || session.Token is not { Length: 43 }
-                || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
-                || session.ExpiresAt <= _clock.GetUtcNow())
-                throw new InvalidOperationException("账号服务返回了无效的会话。");
-            await SetAsync(endpoint, session, cancellationToken);
-            return Status();
-        }
-        finally { _gate.Release(); }
-    }
-
-    public async Task<AccountStatus> BindAppleAsync(
-        AppleSignInCredential credential,
-        CancellationToken cancellationToken = default, AccountChangeScope? expectedScope = null)
-    {
-        ArgumentNullException.ThrowIfNull(credential);
-        var identityToken = credential.IdentityToken?.Trim() ?? "";
-        if (string.IsNullOrEmpty(identityToken))
-            throw new ArgumentException("Apple 身份验证无效，请重试。", nameof(credential));
-
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            await LoadAsync(cancellationToken);
-            var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
-            RequireAccountScope(expectedScope);
-            cancellationToken.ThrowIfCancellationRequested();
-            cancellationToken = CancellationToken.None;
-            using var request = Request(HttpMethod.Post, _serverUrl, "apple/bind", current.Token);
-            request.Content = JsonContent.Create(new AppleBindRequest
-            {
-                IdentityToken = identityToken,
-                AuthorizationCode = string.IsNullOrWhiteSpace(credential.AuthorizationCode) ? null : credential.AuthorizationCode.Trim(),
-                Nonce = string.IsNullOrWhiteSpace(credential.Nonce) ? null : credential.Nonce.Trim()
-            }, AccountJsonContext.Default.AppleBindRequest);
-            using var response = await SendAsync(request, cancellationToken);
-            await EnsureAppleAccountChangeSuccessAsync(response, cancellationToken);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, cancellationToken);
-            if (user.Id != current.User.Id || !AccountValidation.IsUsername(user.Username))
-                throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse
-            {
-                Region = _region,
-                User = user with { AppleLinked = true },
-                Token = current.Token,
-                ExpiresAt = current.ExpiresAt
-            }, cancellationToken);
-            return Status();
-        }
-        finally { _gate.Release(); }
-    }
-
-    public async Task<AccountStatus> UnbindAppleAsync(CancellationToken cancellationToken = default,
-        AccountChangeScope? expectedScope = null)
-    {
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            await LoadAsync(cancellationToken);
-            var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
-            RequireAccountScope(expectedScope);
-            cancellationToken.ThrowIfCancellationRequested();
-            cancellationToken = CancellationToken.None;
-            using var request = Request(HttpMethod.Post, _serverUrl, "apple/unbind", current.Token);
-            using var response = await SendAsync(request, cancellationToken);
-            await EnsureAppleAccountChangeSuccessAsync(response, cancellationToken);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, cancellationToken);
-            if (user.Id != current.User.Id || !AccountValidation.IsUsername(user.Username))
-                throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse
-            {
-                Region = _region,
-                User = user with { AppleLinked = false },
-                Token = current.Token,
-                ExpiresAt = current.ExpiresAt
-            }, cancellationToken);
-            return Status();
-        }
-        finally { _gate.Release(); }
-    }
-
-    private async Task EnsureAppleAccountChangeSuccessAsync(HttpResponseMessage response, CancellationToken token)
-    {
-        if (response.StatusCode == HttpStatusCode.Unauthorized && !IsAppleReauthenticationFailure(response))
-        {
-            await InvalidateAsync(token);
-            throw new InvalidOperationException("会话已失效，请重新登录。");
-        }
-        EnsureAppleSuccess(response);
-    }
-
-    private static void EnsureAppleSuccess(HttpResponseMessage response)
-    {
-        if (response.IsSuccessStatusCode) return;
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented or HttpStatusCode.MethodNotAllowed)
-            throw new InvalidOperationException("当前账号服务暂未开启 Apple 登录，请待服务端更新后再试。");
-        EnsureSuccess(response, register: false);
     }
 
     public async Task<AccountStatus> UpdateProfileAsync(string username, string currentPassword, CancellationToken token = default,
@@ -430,9 +373,11 @@ public sealed partial class AccountService : IDisposable
             else
             {
                 appleToken = appleCredential?.IdentityToken?.Trim();
+                appleNonce = appleCredential?.Nonce?.Trim();
                 if (string.IsNullOrEmpty(appleToken))
                     throw new ArgumentException("请通过 Apple 验证身份后再修改用户名。");
-                appleNonce = string.IsNullOrWhiteSpace(appleCredential?.Nonce) ? null : appleCredential!.Nonce!.Trim();
+                if (string.IsNullOrEmpty(appleNonce))
+                    throw new ArgumentException("Apple 验证请求已过期或无效，请重试。");
                 currentPassword = "";
             }
             using var request = Request(HttpMethod.Post, _serverUrl, "profile", session.Token);
@@ -455,7 +400,7 @@ public sealed partial class AccountService : IDisposable
     }
 
     public async Task<AccountStatus> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken token = default,
-        AccountChangeScope? expectedScope = null)
+        AccountChangeScope? expectedScope = null, AppleSignInCredential? appleCredential = null)
     {
         if (!AccountValidation.IsPassword(newPassword)) throw new ArgumentException("密码需为 8–128 位，且不能全部为空格。");
         await _gate.WaitAsync(token);
@@ -466,6 +411,8 @@ public sealed partial class AccountService : IDisposable
             RequireAccountScope(expectedScope);
             token.ThrowIfCancellationRequested();
             token = CancellationToken.None;
+            string? appleToken = null;
+            string? appleNonce = null;
             if (current.User.HasPassword)
             {
                 if (!AccountValidation.IsPassword(currentPassword)) throw new ArgumentException("请输入当前密码。");
@@ -473,17 +420,26 @@ public sealed partial class AccountService : IDisposable
             }
             else
             {
+                appleToken = appleCredential?.IdentityToken?.Trim();
+                appleNonce = appleCredential?.Nonce?.Trim();
+                if (string.IsNullOrEmpty(appleToken))
+                    throw new ArgumentException("请通过 Apple 验证身份后再设置登录密码。");
+                if (string.IsNullOrEmpty(appleNonce))
+                    throw new ArgumentException("Apple 验证请求已过期或无效，请重试。");
                 currentPassword = "";
             }
             using var request = Request(HttpMethod.Post, _serverUrl, "password", current.Token);
-            request.Content = JsonContent.Create(new AccountPasswordChange { CurrentPassword = currentPassword, NewPassword = newPassword },
-                AccountJsonContext.Default.AccountPasswordChange);
+            request.Content = JsonContent.Create(new AccountPasswordChange
+            {
+                CurrentPassword = currentPassword,
+                NewPassword = newPassword,
+                AppleIdentityToken = appleToken,
+                AppleNonce = appleNonce
+            }, AccountJsonContext.Default.AccountPasswordChange);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, token);
-            if (session.Region != _region || session.User is null || session.User.Id != current.User.Id || !AccountValidation.IsUsername(session.User.Username)
-                || session.Token is not { Length: 43 } || !session.Token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
-                || session.ExpiresAt <= _clock.GetUtcNow()) throw new InvalidOperationException("账号服务返回了无效的会话。");
+            ValidateSessionResponse(session, _region, expectedUserId: current.User.Id);
             // The server rotated this device's token and revoked the other devices.
             await SetAsync(_serverUrl, new AccountSessionResponse
             {
@@ -496,89 +452,6 @@ public sealed partial class AccountService : IDisposable
         }
         finally { _gate.Release(); }
     }
-
-    /// <summary>Asks the server to email a reset code. Unknown accounts get the same answer.</summary>
-    public async Task<int?> RequestPasswordResetAsync(string serverUrl, string username, CancellationToken token = default, string? captcha = null)
-    {
-        var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
-        username = username.Trim();
-        if (!AccountValidation.IsLogin(username))
-            throw new ArgumentException("请输入有效的用户名或邮箱。");
-        await _gate.WaitAsync(token);
-        try
-        {
-            await LoadAsync(token);
-            using var request = Request(HttpMethod.Post, endpoint, "password-reset/request");
-            var device = await _identity.GetAsync(token);
-            request.Content = JsonContent.Create(new AccountPasswordResetRequest { Username = username, TurnstileToken = captcha, DeviceId = device.DeviceId },
-                AccountJsonContext.Default.AccountPasswordResetRequest);
-            using var response = await SendAsync(request, token);
-            EnsureSuccess(response, register: false);
-            return RetrySeconds(response);
-        }
-        finally { _gate.Release(); }
-    }
-
-    /// <summary>Confirms an emailed code and sets a new password. The server revokes every session.</summary>
-    public async Task<AccountUser> ResetPasswordAsync(string serverUrl, string username, string code,
-        string newPassword, string confirmPassword, CancellationToken token = default)
-    {
-        var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
-        username = username.Trim();
-        code = code.Trim();
-        if (!AccountValidation.IsLogin(username)) throw new ArgumentException("请输入有效的用户名或邮箱。");
-        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的验证码。");
-        if (!AccountValidation.IsPassword(newPassword)) throw new ArgumentException("密码需为 8–128 位，且不能全部为空格。");
-        if (newPassword != confirmPassword) throw new ArgumentException("两次输入的密码不一致。");
-        await _gate.WaitAsync(token);
-        try
-        {
-            await LoadAsync(token);
-            using var request = Request(HttpMethod.Post, endpoint, "password-reset/confirm");
-            request.Content = JsonContent.Create(new AccountPasswordResetConfirm { Username = username, Code = code,
-                NewPassword = newPassword, ConfirmPassword = confirmPassword }, AccountJsonContext.Default.AccountPasswordResetConfirm);
-            using var response = await SendAsync(request, token);
-            EnsureSuccess(response, register: false);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
-            if (user.Id == Guid.Empty || !AccountValidation.IsUsername(user.Username))
-                throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            // Resetting revokes every server session; drop this device's stored token for that account.
-            if (_session is { } session && session.User.Id == user.Id && string.Equals(_serverUrl, endpoint, StringComparison.Ordinal))
-                await SetAsync(_serverUrl, null, CancellationToken.None);
-            return user;
-        }
-        finally { _gate.Release(); }
-    }
-
-    public Task<int?> RequestEmailVerificationAsync(CancellationToken token = default, string? captcha = null,
-        AccountChangeScope? expectedScope = null) => RequestEmailCaptchaAsync(captcha, token, expectedScope);
-
-    /// <summary>Confirms the emailed code and marks the registered email as verified.</summary>
-    public async Task<AccountStatus> ConfirmEmailVerificationAsync(string code, CancellationToken token = default)
-    {
-        code = code.Trim();
-        if (!IsEmailCode(code)) throw new ArgumentException("请输入邮件中的验证码。");
-        await _gate.WaitAsync(token);
-        try
-        {
-            await LoadAsync(token);
-            var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
-            using var request = Request(HttpMethod.Post, _serverUrl, "email/verify", current.Token);
-            request.Content = JsonContent.Create(new AccountEmailVerificationConfirm { Code = code },
-                AccountJsonContext.Default.AccountEmailVerificationConfirm);
-            using var response = await SendAsync(request, token);
-            await EnsureAccountChangeSuccessAsync(response, token);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
-            if (user.Id != current.User.Id || !AccountValidation.IsUsername(user.Username) || !user.EmailVerified)
-                throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = user,
-                Token = current.Token, ExpiresAt = current.ExpiresAt }, token);
-            return Status();
-        }
-        finally { _gate.Release(); }
-    }
-
-    private static bool IsEmailCode(string code) => AccountRegistrationProgress.IsCode(code);
 
     public async Task CloseAccountAsync(string currentPassword, string confirmation, CancellationToken token = default,
         AppleSignInCredential? appleCredential = null, AccountChangeScope? expectedScope = null)
@@ -602,9 +475,11 @@ public sealed partial class AccountService : IDisposable
             else
             {
                 appleToken = appleCredential?.IdentityToken?.Trim();
+                appleNonce = appleCredential?.Nonce?.Trim();
                 if (string.IsNullOrEmpty(appleToken))
                     throw new ArgumentException("请通过 Apple 验证身份后再注销账号。");
-                appleNonce = string.IsNullOrWhiteSpace(appleCredential?.Nonce) ? null : appleCredential!.Nonce!.Trim();
+                if (string.IsNullOrEmpty(appleNonce))
+                    throw new ArgumentException("Apple 验证请求已过期或无效，请重试。");
                 appleAuthCode = string.IsNullOrWhiteSpace(appleCredential?.AuthorizationCode) ? null : appleCredential!.AuthorizationCode!.Trim();
                 currentPassword = "";
             }
@@ -624,17 +499,20 @@ public sealed partial class AccountService : IDisposable
         finally { _gate.Release(); }
     }
 
-    private async Task EnsureAccountChangeSuccessAsync(HttpResponseMessage response, CancellationToken token)
+    private async Task EnsureAccountChangeSuccessAsync(HttpResponseMessage response, CancellationToken token,
+        AccountErrorContext context = AccountErrorContext.General)
     {
-        // Apple re-authentication can also return 401 while the bearer remains valid.
-        if (response.StatusCode == HttpStatusCode.Unauthorized && !IsAppleReauthenticationFailure(response))
-        { await InvalidateAsync(token); throw new InvalidOperationException("会话已失效，请重新登录。"); }
-        EnsureSuccess(response, register: false);
+        if (IsSessionInvalidationFailure(response))
+        {
+            await InvalidateAsync(token);
+            if (TryGetHeaderErrorCode(response) == "account_banned")
+                throw new InvalidOperationException("此账号已被封禁，请联系管理员。");
+            if (TryGetHeaderErrorCode(response) == "device_mismatch")
+                throw new InvalidOperationException("本机设备身份已改变，请重新登录。");
+            throw new InvalidOperationException("会话已失效，请重新登录。");
+        }
+        EnsureSuccess(response, context);
     }
-
-    private static bool IsAppleReauthenticationFailure(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("X-Libzora-Error", out var codes)
-        && codes.Any(code => code is "apple_token_invalid" or "apple_reauth_required" or "apple_account_mismatch");
 
     /// <returns>False when the device signed out but the server could not revoke the session.</returns>
     public async Task<bool> SignOutAsync(CancellationToken cancellationToken = default)
@@ -666,6 +544,11 @@ public sealed partial class AccountService : IDisposable
 
     private async Task LoadAsync(CancellationToken token)
     {
+        if (_localClearPending)
+        {
+            try { _connections = await _store.SaveAsync(_region, _connections, token); _localClearPending = false; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException) { }
+        }
         if (!_loaded)
         {
             (_region, _connections) = await _store.LoadAsync(token);
@@ -701,7 +584,7 @@ public sealed partial class AccountService : IDisposable
         // A stored token is always bound to its stored server, even if a release
         // or environment override changes the configured default endpoint.
         if (connection.Session is null && followsDefault) return new(DefaultEndpoint(region), null, true);
-        return new(connection.ServerUrl, connection.Session, followsDefault);
+        return new(connection.ServerUrl, connection.Session, followsDefault, connection.ProtectedSession);
     }
 
     private async Task SetAsync(string server, AccountSessionResponse? session, CancellationToken token)
@@ -710,18 +593,57 @@ public sealed partial class AccountService : IDisposable
         var followsDefault = previous is not null && string.Equals(previous.ServerUrl, server, StringComparison.Ordinal)
             ? previous.UsesDefaultServerUrl == true
             : string.Equals(DefaultEndpoint(_region), server, StringComparison.Ordinal);
-        // Persist token removal before resolving a new default. Even an invalid
-        // deployment override must not prevent local logout; the next status
-        // read resolves (and validates) the signed-out default connection.
-        var connection = new RegionalAccountConnection(server, session, followsDefault);
-        var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
-        await _store.SaveAsync(_region, updated, token);
-        if (_session?.Token != session?.Token || _session?.User.Id != session?.User.Id || _serverUrl != server)
+
+        // Clearing a session disables the in-memory credential and notifies UI first,
+        // so disk/lock failures can never leave a revoked or signed-out token active in memory.
+        if (session is null)
+        {
+            var cleared = new RegionalAccountConnection(server, null, followsDefault, protectedSession: null);
+            var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = cleared };
+            if (_session is not null || _serverUrl != server)
+                _sessionGeneration++;
+            _connections = updated;
+            _serverUrl = cleared.ServerUrl;
+            _session = null;
+            _pendingRegistration = null;
+            _pendingPasswordReset = null;
+            StatusChanged?.Invoke(this, Status());
+
+            _store.MarkCleared(_region);
+            Exception? persistFailure = null;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    _connections = await _store.SaveAsync(_region, _connections, CancellationToken.None);
+                    _localClearPending = false;
+                    persistFailure = null;
+                    break;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+                {
+                    persistFailure = error;
+                }
+            }
+            if (persistFailure is not null)
+            {
+                _localClearPending = true;
+                throw new InvalidOperationException("本机当前登录已停用，但清除本地会话文件失败，请检查存储空间后重试。", persistFailure);
+            }
+            return;
+        }
+
+        var connection = new RegionalAccountConnection(server, session, followsDefault, protectedSession: null);
+        var next = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
+        var saved = await _store.SaveAsync(_region, next, token);
+        _localClearPending = false;
+        if (_session?.Token != session.Token || _session?.User.Id != session.User.Id || _serverUrl != server)
             _sessionGeneration++;
-        _connections = updated;
+        _connections = saved;
         _serverUrl = connection.ServerUrl;
         _session = connection.Session;
         _pendingRegistration = null;
+        _pendingPasswordReset = null;
         StatusChanged?.Invoke(this, Status());
     }
 
@@ -730,7 +652,11 @@ public sealed partial class AccountService : IDisposable
 
     private HttpRequestMessage Request(HttpMethod method, string server, string action, string? bearer = null)
     {
-        var request = new HttpRequestMessage(method, new Uri(AccountValidation.ServerUri(server), "api/accounts/" + action));
+        EnsureRegionAvailable(_region);
+        var endpoint = AccountValidation.ServerUri(server);
+        if (_enforceRegionalAvailability && endpoint.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("请输入有效的账号服务地址。");
+        var request = new HttpRequestMessage(method, new Uri(endpoint, "api/accounts/" + action));
         if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("X-Libzora-Region", AccountRegions.Slug(_region));
         request.Headers.AcceptLanguage.Add(new StringWithQualityHeaderValue(UiText.CurrentLanguage));
@@ -745,21 +671,26 @@ public sealed partial class AccountService : IDisposable
         { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
     }
 
-    private static void EnsureSuccess(HttpResponseMessage response, bool register)
+    private void EnsureSuccess(HttpResponseMessage response, AccountErrorContext context)
     {
         if (response.IsSuccessStatusCode) return;
-        if (response.Headers.TryGetValues("X-Libzora-Error", out var values) && values.Contains("account_banned"))
+        var code = TryGetHeaderErrorCode(response);
+        if (code == "account_banned")
             throw new InvalidOperationException("此账号已被封禁，请联系管理员。");
-        if (response.Headers.TryGetValues("X-Libzora-Error", out values) && SecurityApiMessage(values.FirstOrDefault()) is { } securityMessage)
-            throw new AccountApiException(securityMessage, values.First(), RetrySeconds(response));
-        if (response.Headers.TryGetValues("X-Libzora-Error", out values) && ApiMessage(values.FirstOrDefault()) is { } message)
+        if (SecurityApiMessage(code, context) is { } securityMessage)
+            throw new AccountApiException(securityMessage, code!, RetrySeconds(response));
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var rateLimitMessage = ApiMessage(code) ?? "尝试次数过多，请稍后再试。";
+            throw new AccountApiException(rateLimitMessage, code ?? "rate_limited", RetrySeconds(response));
+        }
+        if (ApiMessage(code) is { } message)
             throw new InvalidOperationException(message);
         throw new InvalidOperationException(response.StatusCode switch
         {
             HttpStatusCode.Unauthorized => "用户名、邮箱或密码错误。",
             HttpStatusCode.Forbidden => "账号服务区域不匹配，请检查所选区域和服务地址。",
-            HttpStatusCode.Conflict when register => "该用户名已注册，请登录或换一个用户名。",
-            HttpStatusCode.TooManyRequests => "尝试次数过多，请稍后再试。",
+            HttpStatusCode.Conflict when context == AccountErrorContext.Registration => "该用户名已注册，请登录或换一个用户名。",
             HttpStatusCode.BadRequest => "账号信息无效，请检查用户名和密码。",
             _ => "账号服务暂时不可用，请检查地址或稍后重试。"
         });

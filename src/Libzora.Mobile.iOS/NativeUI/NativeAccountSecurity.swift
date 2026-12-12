@@ -147,7 +147,7 @@ struct NativeEditProfileSheet: View {
                 args["username"] = trimmed
                 args["currentPassword"] = password
                 if needsApple {
-                    guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize("profile", store: store, arguments: expectedScope.bridgeArguments) else {
                         return
                     }
                     args["identityToken"] = credential.identityToken
@@ -286,10 +286,16 @@ struct NativePasswordSheet: View {
         actionTask = Task {
             defer { busy = false }
             do {
-                let _: AccountStatus = try await store.request("settings.account.password",
-                    expectedScope.bridgeArguments.merging([
-                        "currentPassword": current, "newPassword": target
-                    ]) { _, value in value })
+                var args = expectedScope.bridgeArguments
+                args["currentPassword"] = current
+                args["newPassword"] = target
+                if !wasConfigured {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize("password", store: store, arguments: expectedScope.bridgeArguments) else { return }
+                    args["identityToken"] = credential.identityToken
+                    args["nonce"] = credential.nonce
+                }
+                guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                let _: AccountStatus = try await store.request("settings.account.password", args)
                 guard !Task.isCancelled else { return }
                 currentPassword = ""; newPassword = ""; confirmPassword = ""; error = ""
                 isPresented = false
@@ -430,7 +436,7 @@ struct NativeCloseAccountSheet: View {
                 args["currentPassword"] = currentPassword
                 args["confirmation"] = confirmation
                 if needsApple {
-                    guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize("close", store: store, arguments: expectedScope.bridgeArguments) else {
                         return
                     }
                     args["identityToken"] = credential.identityToken

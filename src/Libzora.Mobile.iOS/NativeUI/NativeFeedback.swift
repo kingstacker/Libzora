@@ -15,7 +15,7 @@ struct NativeFeedbackPage: View {
                 .accessibilityIdentifier("feedback.issues")
                 Button {
                     UIPasteboard.general.string = "1109898894"
-                    store.showToast(L("群号已复制到剪贴板"))
+                    store.showToast(L("群号已复制到剪贴板"), success: true)
                 } label: {
                     NativeSettingsRow(title: L("QQ 交流群"), value: "1109898894", chevron: false, verticalPadding: 2)
                 }

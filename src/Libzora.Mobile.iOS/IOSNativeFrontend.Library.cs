@@ -131,7 +131,7 @@ internal sealed partial class IOSNativeFrontend
                 {
                     foreach (var item in trashItems)
                         await library.PurgeTrashItemAsync(item.Id, token);
-                    _shell.ShowToast(UiText.Get("已清空回收站，共永久清理 {0} 项。", trashItems.Count));
+                    PublishSuccessToast(UiText.Get("已清空回收站，共永久清理 {0} 项。", trashItems.Count));
                 }
                 break;
             }
@@ -212,7 +212,7 @@ internal sealed partial class IOSNativeFrontend
                     await DeleteBookTtsCacheBestEffortAsync(files, token);
             }
             if (result.DeletedIds.Count > 0 && result.Failures.Count == 0)
-                _shell.ShowToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
+                PublishSuccessToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
             else if (result.Failures.Count > 0)
             {
                 var error = UiText.Localize(result.Failures[0].ErrorMessage);
@@ -291,7 +291,7 @@ internal sealed partial class IOSNativeFrontend
         if (!File.Exists(path)) throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请先打开一次以下载。"));
         if (await IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
                 settings, path, book.Title, ConfirmAsync, _shell.Modules.Integrations.KindleEmail.SendAsync, token))
-            _shell.ShowToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
+            PublishSuccessToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
     }
 
     private string? ResolveExistingCoverPath(string? coverPath)
@@ -402,7 +402,7 @@ internal sealed partial class IOSNativeFrontend
         else await ReadingMaterialsExport.WritePlainTextAsync(output, records, token);
         var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
         if (await share.ShareAsync(UiText.Get("Libzora-阅读资料-{0:yyyyMMdd-HHmmss}.{1}", DateTime.Now, markdown ? "md" : "txt"), output.ToArray()))
-            _shell.ShowToast(UiText.Get("已分享 {0} 条阅读资料", entries.Length));
+            PublishSuccessToast(UiText.Get("已分享 {0} 条阅读资料", entries.Length));
     }
 
     private async Task<object> DeleteMaterialAsync(JsonElement args, CancellationToken token)
@@ -450,7 +450,7 @@ internal sealed partial class IOSNativeFrontend
         var bookId = Id(args, "bookId");
         var content = Text(args, "content");
         var saved = await _shell.Modules.Reader.Reflections.SaveAsync(bookId, content, token);
-        _shell.ShowToast(string.IsNullOrWhiteSpace(saved.Content)
+        PublishSuccessToast(string.IsNullOrWhiteSpace(saved.Content)
             ? UiText.Get("读后思考已清空。")
             : UiText.Get("读后思考已保存。"));
         return ToNativeReflection(bookId, saved);
@@ -463,7 +463,7 @@ internal sealed partial class IOSNativeFrontend
             UiText.Get("删除后无法恢复，确定删除这篇读后思考吗？"), UiText.Get("删除")))
             return Data(("deleted", false));
         await _shell.Modules.Reader.Reflections.DeleteAsync(bookId, token);
-        _shell.ShowToast(UiText.Get("读后思考已清空。"));
+        PublishSuccessToast(UiText.Get("读后思考已清空。"));
         return Data(("deleted", true));
     }
 
@@ -542,7 +542,7 @@ internal sealed partial class IOSNativeFrontend
                 await _shell.ExportBackupAsync(path, token);
                 Publish(Data(("type", "dataBusy"), ("busy", false)));
                 if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
-                    _shell.ShowToast(UiText.Get("备份已分享。"));
+                    PublishSuccessToast(UiText.Get("备份已分享。"));
             }
         }
         finally

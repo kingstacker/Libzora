@@ -614,7 +614,7 @@ internal sealed partial class IOSNativeFrontend
                 + SyncConnectionProfileService.FileExtension(settings.Provider));
             await SyncConnectionProfileService.ExportAsync(path, settings, token);
             if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
-                _shell.ShowToast(UiText.Get("参数文件已导出。"));
+                PublishSuccessToast(UiText.Get("参数文件已导出。"));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

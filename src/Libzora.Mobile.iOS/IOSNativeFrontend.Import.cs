@@ -59,7 +59,7 @@ internal sealed partial class IOSNativeFrontend
                         try
                         {
                             var imported = await ImportDictionaryFilesAsync(_shell.Modules.Library.Dictionary, [file], token);
-                            if (imported.Count > 0) _shell.ShowToast(UiText.Get("已导入词典：{0}", imported[0]));
+                            if (imported.Count > 0) PublishSuccessToast(UiText.Get("已导入词典：{0}", imported[0]));
                         }
                         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
                         {
@@ -109,7 +109,10 @@ internal sealed partial class IOSNativeFrontend
             .Select(item => item.BookId!.Value));
         batch.RecordFailures(result);
         if (batch.Failures.Count == 0)
-            _shell.ShowToast(result.AddedCount == 0 ? UiText.Get("所选书籍已在书库中") : UiText.Get("已导入 {0} 本", result.AddedCount));
+        {
+            if (result.AddedCount == 0) _shell.ShowToast(UiText.Get("所选书籍已在书库中"));
+            else PublishSuccessToast(UiText.Get("已导入 {0} 本", result.AddedCount));
+        }
         if (fromExternalOpen && !IOSNativeBookLibraryPolicy.ImportFailedCompletely(result))
         {
             Publish(Data(("type", "libraryChanged")));

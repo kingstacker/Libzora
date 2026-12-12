@@ -768,7 +768,15 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(first.exists && second.exists)
         attachScreenshot("阅读勋章-全部")
         first.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "累计阅读 1 小时")).firstMatch.waitForExistence(timeout: 5))
+        let message = app.staticTexts["feedback.toast.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(message.label.contains("累计阅读 1 小时"))
+        XCTAssertTrue(app.descendants(matching: .any)["feedback.toast.info"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["feedback.toast.success"].exists)
+        // Informational feedback must not block the next tap or stack stale messages.
+        second.tap()
+        XCTAssertTrue(waitUntil { message.exists && message.label.contains("读完 1 本书") })
+        XCTAssertTrue(waitUntil { !message.exists })
     }
 
     private func confirmPendingRegistration(_ outbox: RegistrationTestOutbox, baseline: Set<String>) {

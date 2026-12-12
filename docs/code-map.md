@@ -244,6 +244,7 @@ Large services are split by responsibility so one change opens one file:
   `NativeReaderHighlightPalette.swift`,
   `NativeReaderAdvancedTypography.swift`, `NativeReaderLatinFontPicker.swift`),
   settings, account, membership, theme, widgets.
+- `NativeUI/NativeShell.swift` — shared in-app feedback capsule for the shell and reader. The bridge replaces the current message and marks only explicit successes with the desktop checkmark.
 - `NativeUI/NativeBridge.swift` — store, bridge requests/events, preferences and library refresh;
   `NativeBridge.Events.swift` — typed events and reader-session state;
   `NativeBridge.Account.swift` — region/account-scoped device-only Apple credential identifiers, foreground/revocation checks and offline local invalidation;

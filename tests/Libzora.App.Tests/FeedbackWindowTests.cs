@@ -19,7 +19,7 @@ public sealed partial class SettingsTests
     [InlineData("en-US", true)]
     public Task FeedbackGuideNeedsNoAccountAndHasNoUploadControls(string language, bool signedIn) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
@@ -65,7 +65,7 @@ public sealed partial class SettingsTests
     [InlineData(true)]
     public Task RetiredFeedbackServiceCallsNeverUploadOrInvalidateTheSession(bool signedIn) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);

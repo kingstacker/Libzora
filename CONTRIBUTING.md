@@ -118,9 +118,13 @@ Keep one logical change per commit when practical.
 
 ## Localization
 
-User-facing strings live in the resource files used by
-`src/Libzora.App`. If you add a string, add it for every supported language
-rather than hard-coding text in a view.
+User-facing strings live in the relevant resource catalogs rather than being
+hard-coded in views. During development, maintain only Simplified Chinese
+(`zh-CN`), English (`en-US`) and Traditional Chinese (`zh-Hant`). Preserve existing
+translations for other languages; complete them after the version is stable.
+Missing or outdated translations in those deferred languages do not block
+ordinary development. See `AGENTS.md` for the current development scope, including
+the temporary deferral of Android-specific work and validation.
 
 ## Changelog
 

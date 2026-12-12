@@ -23,6 +23,8 @@ struct NativeEvent: Decodable {
     let status: String?
     let sources: [AiSource]?
     let enabled: Bool?
+    let china: Bool?
+    let international: Bool?
     let bookId: String?
     let tab: Int?
     let account: AccountStatus?

@@ -73,8 +73,7 @@ public partial class MobileShell
 
     public void OpenSyncSettings() => Push(new SyncSettingsPage(_modules, this));
 
-    public void OpenAccount() => Push(new AccountPage(_modules.Accounts.Service, this, _modules.Accounts.Membership,
-        AccountAvailability.RegistrationAvailableForDevelopment));
+    public void OpenAccount() => Push(new AccountPage(_modules.Accounts.Service, this, _modules.Accounts.Membership));
 
     public void OpenAiSettings() => Push(new AiSettingsPage(_modules, this));
 
@@ -251,6 +250,19 @@ public partial class MobileShell
             return Task.CompletedTask;
         }), onDismissed: () => decision.TrySetResult(false));
         return decision.Task;
+    }
+
+    /// <summary>Shows a single-button modal notice sheet and completes when dismissed.</summary>
+    public Task NoticeAsync(string title, string message)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShowSheet(UiText.Localize(title), new PromptSheet(UiText.Localize(message), UiText.Get("好"), _ =>
+        {
+            HideSheet();
+            done.TrySetResult();
+            return Task.CompletedTask;
+        }), onDismissed: () => done.TrySetResult());
+        return done.Task;
     }
 
     private void NotifySheetDismissed()

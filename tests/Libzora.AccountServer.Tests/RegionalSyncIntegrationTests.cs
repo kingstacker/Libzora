@@ -55,8 +55,8 @@ public sealed partial class AccountIntegrationTests
         var firstBase = new AppPaths(Path.Combine(server.Directory, "client-a"));
         var secondBase = new AppPaths(Path.Combine(server.Directory, "client-b"));
         var protector = new TestProtector();
-        using var firstAccount = new AccountService(firstBase, protector, dataRegion: region);
-        using var secondAccount = new AccountService(secondBase, protector, dataRegion: region);
+        using var firstAccount = new AccountService(firstBase, protector, dataRegion: region, enforceRegionalAvailability: false);
+        using var secondAccount = new AccountService(secondBase, protector, dataRegion: region, enforceRegionalAvailability: false);
         await firstAccount.SelectRegionAsync(region); await secondAccount.SelectRegionAsync(region);
         await firstAccount.RegisterFixtureAsync(server.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         await secondAccount.SignInAsync(server.Url, "test_reader", TestPassword);
@@ -110,10 +110,10 @@ public sealed partial class AccountIntegrationTests
         {
             Paths = basePaths, SecretProtector = protector, FormatConverter = new UnavailableBookFormatConverter(), MetadataService = new BookMetadataService()
         });
-        using (var selection = new AccountService(basePaths, protector))
-            await selection.SelectRegionAsync(AccountRegion.China);
+        using var fixture = new AccountService(basePaths, protector, enforceRegionalAvailability: false);
+        await fixture.SelectRegionAsync(AccountRegion.China);
+        var chinaStatus = await fixture.RegisterFixtureAsync(china.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         using var firstRun = Open();
-        var chinaStatus = await firstRun.Accounts.Service.RegisterFixtureAsync(china.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         await firstRun.Library.Books.InitializeAsync(); await firstRun.Reader.Data.InitializeAsync();
         await ImportTestBookAsync((SqliteBookLibraryService)firstRun.Library.Books, china.Directory, "China only");
         var chinese = await firstRun.Sync.Service.LoadSettingsAsync();
@@ -126,12 +126,13 @@ public sealed partial class AccountIntegrationTests
         await firstRun.Sync.Service.SaveSettingsAsync(chinese.DeviceId, chineseSettings);
         var switched = await firstRun.Accounts.Service.SelectRegionAsync(AccountRegion.International);
         Assert.False(switched.IsLoggedIn); Assert.True(switched.RequiresDataRestart);
-        var foreignStatus = await firstRun.Accounts.Service.RegisterFixtureAsync(international.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
+        await fixture.SelectRegionAsync(AccountRegion.International);
+        var foreignStatus = await fixture.RegisterFixtureAsync(international.Url, "test_reader", TestPassword, email: "reader@example.invalid", confirmPassword: TestPassword);
         await Assert.ThrowsAsync<InvalidOperationException>(() => firstRun.Sync.Service.SaveSettingsAsync(chinese.DeviceId, chineseSettings));
         using var secondRun = Open();
         Assert.Equal(AccountRegion.International, secondRun.DataRegion);
         Assert.NotEqual(basePaths.Database, secondRun.Paths.Database);
-        Assert.Equal(foreignStatus.User, (await secondRun.Accounts.Service.GetStatusAsync(true)).User);
+        Assert.Equal(foreignStatus.User, (await secondRun.Accounts.Service.GetStatusAsync()).User);
         Assert.False((await secondRun.Accounts.Service.GetStatusAsync()).RequiresDataRestart);
         await secondRun.Library.Books.InitializeAsync(); Assert.Empty(await secondRun.Library.Books.SearchAsync());
         var foreign = await secondRun.Sync.Service.LoadSettingsAsync();
@@ -147,7 +148,7 @@ public sealed partial class AccountIntegrationTests
         using var thirdRun = Open();
         Assert.Equal(basePaths.Database, thirdRun.Paths.Database);
         Assert.Single(await thirdRun.Library.Books.SearchAsync());
-        Assert.Equal(chinaStatus.User, (await thirdRun.Accounts.Service.GetStatusAsync(true)).User);
+        Assert.Equal(chinaStatus.User, (await thirdRun.Accounts.Service.GetStatusAsync()).User);
         Assert.Equal(chineseSettings, (await thirdRun.Sync.Service.LoadSettingsAsync()).Settings);
     }
 

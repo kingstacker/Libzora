@@ -19,7 +19,7 @@ public static class AccountCaptchaPresenter
     {
         if (!Dispatcher.UIThread.CheckAccess())
             return await Dispatcher.UIThread.InvokeAsync(() => ShowAsync(owner, page, token));
-        if ((page.Scheme != "https" && !page.IsLoopback) || !page.AbsolutePath.TrimEnd('/').EndsWith("/account-challenge", StringComparison.Ordinal)
+        if (page.Scheme != "https" || !page.AbsolutePath.TrimEnd('/').EndsWith("/account-challenge", StringComparison.Ordinal)
             || page.UserInfo.Length != 0 || page.Fragment.Length != 0) throw new InvalidOperationException(UiText.Get("账号服务返回了无效的响应。"));
         var layer = OverlayLayer.GetOverlayLayer(owner)
             ?? throw new InvalidOperationException(UiText.Get("账号服务暂时不可用，请检查地址或稍后重试。"));
@@ -128,9 +128,12 @@ internal sealed class AccountMailCooldown
         }
         if (_ends.Count == 0) _timer?.Stop();
     }
+    internal bool IsCoolingDown(Button button) =>
+        _ends.TryGetValue(button, out var until) && until > DateTimeOffset.UtcNow;
+
     private static void Restore(Button button)
     {
-        var label = button.Name == "ForgotPasswordButton" ? "忘记密码？" : "发送验证码";
+        var label = button.Tag as string ?? (button.Name == "ForgotPasswordButton" ? "忘记密码？" : "发送验证码");
         button.SetCurrentValue(ContentControl.ContentProperty, UiText.Localize(label));
         button.IsEnabled = true;
     }

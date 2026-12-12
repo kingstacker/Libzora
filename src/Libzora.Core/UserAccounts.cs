@@ -55,6 +55,10 @@ public sealed class AccountPasswordChange
 {
     public string CurrentPassword { get; init; } = "";
     public string NewPassword { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleIdentityToken { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppleNonce { get; init; }
 }
 
 public sealed class AccountClosureRequest
@@ -95,6 +99,8 @@ public sealed class AccountEmailVerificationConfirm
 /// <summary>Platform-neutral credential returned by Sign in with Apple.</summary>
 public sealed class AppleSignInCredential
 {
+    /// <summary>Device-only stable Apple user identifier; never serialized to account-server requests.</summary>
+    public string? UserIdentifier { get; init; }
     public string IdentityToken { get; init; } = "";
     public string? AuthorizationCode { get; init; }
     public string? Nonce { get; init; }
@@ -102,12 +108,29 @@ public sealed class AppleSignInCredential
     public string? DisplayName { get; init; }
 }
 
+public enum AppleCredentialState { Authorized = 0, Revoked = 1, NotFound = 2, Transferred = 3, Unavailable = 4 }
+
 /// <summary>Implemented by platform heads that support Sign in with Apple (iOS, macOS, Android, Linux).</summary>
 public interface IAppleSignInProvider
 {
     bool IsSupported { get; }
-    Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default);
+    /// <summary>Authorizes with Apple using the server-issued raw challenge <paramref name="nonce"/>.</summary>
+    Task<AppleSignInCredential?> SignInAsync(string nonce, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Optional platform revocation query and notification bridge (macOS/iOS).</summary>
+public interface IAppleCredentialRevocationProvider
+{
+    event EventHandler? CredentialRevoked;
+    Task<AppleCredentialState> GetCredentialStateAsync(string userIdentifier, CancellationToken cancellationToken = default);
+}
+
+public sealed class AppleChallengeRequest
+{
+    public string Action { get; init; } = "";
+}
+
+public sealed record AppleChallengeResponse(string Nonce, DateTimeOffset ExpiresAt);
 
 public sealed class AppleSignInRequest
 {
@@ -133,6 +156,12 @@ public sealed class AppleBindRequest
     public string? AuthorizationCode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Nonce { get; init; }
+    public string CurrentPassword { get; init; } = "";
+}
+
+public sealed class AppleUnbindRequest
+{
+    public string CurrentPassword { get; init; } = "";
 }
 
 public sealed class AccountSessionResponse
@@ -174,14 +203,17 @@ public static class AccountValidation
         && address.DisplayName.Length == 0 && string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase);
     public static bool IsLogin(string? value) => IsUsername(value) || IsEmail(value);
 
+    // Loopback URLs may be parsed for offline fixtures and legacy settings. Actual
+    // transport is independently restricted by AccountService before dispatch.
+    public static bool IsAllowedPlainHttpHost(Uri uri) => uri.Scheme == "http" && uri.IsLoopback;
+
     public static Uri ServerUri(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 512 || !Uri.TryCreate(value.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
             || uri.Scheme is not ("https" or "http") || uri.UserInfo.Length != 0
             || uri.Query.Length != 0 || uri.Fragment.Length != 0)
             throw new ArgumentException("请输入有效的账号服务地址。", nameof(value));
-        // Plain HTTP is limited to local verification, including Android's host alias.
-        if (uri.Scheme == "http" && !uri.IsLoopback && uri.Host != "10.0.2.2")
+        if (uri.Scheme == "http" && !IsAllowedPlainHttpHost(uri))
             throw new ArgumentException("账号服务须使用 HTTPS；本机验证可使用 localhost 或 127.0.0.1。", nameof(value));
         return uri;
     }
@@ -202,8 +234,11 @@ public static class AccountValidation
 [JsonSerializable(typeof(AccountPasswordResetRequest))]
 [JsonSerializable(typeof(AccountPasswordResetConfirm))]
 [JsonSerializable(typeof(AccountEmailVerificationConfirm))]
+[JsonSerializable(typeof(AppleChallengeRequest))]
+[JsonSerializable(typeof(AppleChallengeResponse))]
 [JsonSerializable(typeof(AppleSignInRequest))]
 [JsonSerializable(typeof(AppleBindRequest))]
+[JsonSerializable(typeof(AppleUnbindRequest))]
 [JsonSerializable(typeof(AccountSessionResponse))]
 [JsonSerializable(typeof(AccountSessionInfo))]
 [JsonSerializable(typeof(AccountStatus))]

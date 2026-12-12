@@ -2742,6 +2742,8 @@
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">注册暂未上线。当前版本无需注册即可免费使用全部功能。</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">账号注册暂未上线，当前版本全部功能免费使用。</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">注册暂未上线</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">找回密码信息已变更，请重新获取验证码。</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">请通过 Apple 验证身份后再设置登录密码。</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">中国区账号暂未上线</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">中国区账号功能暂未上线，当前版本全部本地功能免费使用。</x:String>

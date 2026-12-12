@@ -78,7 +78,15 @@ public partial class AccountCenterView
 
     private void OnRegistrationCredentialChanged(object? sender, TextChangedEventArgs e)
     {
-        if (_busy || !Register || _registration.Pending is null || _pendingCredentialsDigest is not { } submitted) return;
+        if (_busy) return;
+        if (_resetMode && ReferenceEquals(sender, UsernameBox) && _resetContext is { } resetContext)
+        {
+            var current = (UsernameBox.Text ?? "").Trim();
+            if (!string.Equals(current, resetContext.Identifier, StringComparison.OrdinalIgnoreCase))
+                ExitPasswordResetDueToContextChange();
+            return;
+        }
+        if (!Register || _registration.Pending is null || _pendingCredentialsDigest is not { } submitted) return;
         if (CryptographicOperations.FixedTimeEquals(ComputeRegistrationCredentialsDigest(), submitted)) return;
         InvalidateRegistrationPending(clearStatus: true);
     }

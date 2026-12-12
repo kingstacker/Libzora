@@ -59,6 +59,7 @@ public partial class AccountCenterView
         CancelMembershipLoad();
         SetBusy(true);
         _resetMode = false;
+        _resetContext = null;
         ClearRegistration();
         _emailCodeSent = false;
         ClearPasswords();

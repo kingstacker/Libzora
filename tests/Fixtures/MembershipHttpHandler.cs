@@ -14,7 +14,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public AccountUser User { get; private set; } = new(Guid.NewGuid(), "fictional_member", "member@example.invalid");
     public bool AppleSignInStartsPasswordless { get; set; }
     private string _password = Password;
-    private readonly string _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private string _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
     public Guid CurrentDeviceId { get; private set; }
     public Guid OtherDeviceId { get; } = Guid.NewGuid();
@@ -60,6 +60,13 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             Devices.Add(new(OtherDeviceId, "Fictional second device", "iOS", "active", Now, Now));
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
                 { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+        }
+        if (action == "apple/challenge")
+        {
+            var challenge = await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AppleChallengeRequest, token);
+            if (challenge!.Action != "login" && request.Headers.Authorization?.Parameter != _bearer) return new(HttpStatusCode.Unauthorized);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AppleChallengeResponse(Guid.NewGuid().ToString("N"),
+                DateTimeOffset.UtcNow.AddMinutes(5)), AccountJsonContext.Default.AppleChallengeResponse) };
         }
         if (action == "apple/login")
         {
@@ -108,15 +115,22 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         {
             var bind = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AppleBindRequest, token))!;
             if (string.IsNullOrWhiteSpace(bind.IdentityToken)) return Error(HttpStatusCode.Unauthorized, "invalid_apple_token");
+            if (bind.CurrentPassword != _password || string.IsNullOrEmpty(bind.AuthorizationCode)) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
             User = User with { AppleLinked = true };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+            _bearer = Convert.ToHexString(RandomNumberGenerator.GetBytes(22))[..43];
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
+                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
         }
         if (action == "apple/unbind")
         {
             if (!User.AppleLinked) return Error(HttpStatusCode.Conflict, "apple_not_bound");
             if (!User.HasPassword) return Error(HttpStatusCode.Conflict, "apple_unbind_requires_password");
+            var unbind = await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AppleUnbindRequest, token);
+            if (unbind!.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
             User = User with { AppleLinked = false };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+            _bearer = Convert.ToHexString(RandomNumberGenerator.GetBytes(22))[..43];
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
+                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
         }
         if (action == "profile")
         {

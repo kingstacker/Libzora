@@ -587,18 +587,25 @@
               </StackPanel>
             </Expander>
             <Border Name="AppleLinkBorder" Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4" IsVisible="False">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <StackPanel Spacing="3" VerticalAlignment="Center">
-                  <TextBlock Name="AppleLinkTitleText" Text="{DynamicResource Ui.Account.AppleId}" FontSize="14" FontWeight="Medium" />
-                  <TextBlock Name="AppleLinkStatusText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Name="AppleLinkTitleText" Text="{DynamicResource Ui.Account.AppleId}" FontSize="14" FontWeight="Medium" />
+                    <TextBlock Name="AppleLinkStatusText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Name="AppleBindButton" Content="{DynamicResource Ui.Account.BindApple}" Classes="settingsActionSave"
+                            Click="OnAppleBindClick" IsVisible="False" />
+                    <Button Name="AppleUnbindButton" Content="{DynamicResource Ui.Account.UnbindApple}" Classes="settingsActionCancel"
+                            Click="OnAppleUnbindClick" IsVisible="False" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Name="AppleLinkPasswordPanel" Spacing="6" IsVisible="False" MaxWidth="320" HorizontalAlignment="Left">
+                  <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
+                  <TextBox Name="AppleLinkPasswordBox" PasswordChar="•" MaxLength="128"
+                           TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Name="AppleBindButton" Content="{DynamicResource Ui.Account.BindApple}" Classes="settingsActionSave"
-                          Click="OnAppleBindClick" IsVisible="False" />
-                  <Button Name="AppleUnbindButton" Content="{DynamicResource Ui.Account.UnbindApple}" Classes="settingsActionCancel"
-                          Click="OnAppleUnbindClick" IsVisible="False" />
-                </StackPanel>
-              </Grid>
+              </StackPanel>
             </Border>
             <Border Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4">
               <Grid Name="CloseAccountRow">

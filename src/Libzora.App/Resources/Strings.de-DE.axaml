@@ -2742,6 +2742,8 @@ Dieser Lauf wurde vorzeitig beendet, weil der Online-Dienst eine Zugriffsprüfun
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">Registrierung ist noch nicht verfügbar. Alle Funktionen sind in dieser Version kostenlos ohne Konto nutzbar.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">Die Registrierung ist noch nicht verfügbar. In dieser Version sind alle Funktionen kostenlos.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Registrierung nicht verfügbar</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">Die Angaben zum Zurücksetzen haben sich geändert. Fordere einen neuen Code an.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">Bestätige vor dem Festlegen eines Passworts deine Identität mit Apple.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">Konten für die Region China sind noch nicht verfügbar</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">Anmeldung und Registrierung für die Region China sind noch nicht verfügbar. Alle lokalen Funktionen sind in dieser Version ohne Konto kostenlos nutzbar. Wechseln Sie zur internationalen Region, um Kontofunktionen zu nutzen.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">Kontofunktionen für die Region China sind noch nicht verfügbar. Alle lokalen Funktionen sind in dieser Version kostenlos.</x:String>

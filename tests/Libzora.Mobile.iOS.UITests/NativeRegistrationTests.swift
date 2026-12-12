@@ -35,7 +35,7 @@ final class NativeRegistrationTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
-            "--libzora-enable-registration", "--libzora-test-registration"]
+            "--libzora-test-registration"]
         app.launch()
     }
     override func tearDown() { app.terminate(); super.tearDown() }
@@ -43,11 +43,11 @@ final class NativeRegistrationTests: XCTestCase {
     func testPendingWrongCodeReturnAndConfirmOnlyThenSignsIn() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
-        let loginTab = app.buttons["account.mode.login"]
+        let loginTab = app.segmentedControls["account.mode"].buttons["登录"]
         XCTAssertTrue(loginTab.waitForExistence(timeout: 15))
         print("LIBZORA_VISUAL_CHECKPOINT:账号-登录")
         Thread.sleep(forTimeInterval: 1)
-        let registerTab = app.buttons["account.mode.register"]
+        let registerTab = app.segmentedControls["account.mode"].buttons["注册"]
         registerTab.tap()
         print("LIBZORA_VISUAL_CHECKPOINT:账号-注册")
         Thread.sleep(forTimeInterval: 1)
@@ -92,7 +92,7 @@ final class NativeRegistrationTests: XCTestCase {
     func testConfirmationPasswordVisibilityAndModeSwitch() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
-        let registerTab = app.buttons["account.mode.register"]
+        let registerTab = app.segmentedControls["account.mode"].buttons["注册"]
         XCTAssertTrue(registerTab.waitForExistence(timeout: 15))
         registerTab.tap()
         fill("reader@example.invalid")
@@ -109,7 +109,7 @@ final class NativeRegistrationTests: XCTestCase {
         XCTAssertEqual(app.textFields["account.password"].value as? String, "fictional-ui-password")
         app.buttons.matching(NSPredicate(format: "label == %@", "隐藏密码")).firstMatch.tap()
         XCTAssertTrue(app.secureTextFields["account.password"].exists)
-        let login = app.buttons["account.mode.login"]
+        let login = app.segmentedControls["account.mode"].buttons["登录"]
         for _ in 0..<6 { if login.isHittable { break }; app.swipeDown() }
         login.tap()
         XCTAssertFalse(app.textFields["account.emailField"].exists)
@@ -118,26 +118,97 @@ final class NativeRegistrationTests: XCTestCase {
         XCTAssertTrue(app.buttons["profile.account"].waitForExistence(timeout: 10))
     }
 
+    func testGlassModeSliderAndRegionMenuAlignment() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let modes = app.segmentedControls["account.mode"]
+        XCTAssertTrue(modes.waitForExistence(timeout: 15))
+        let login = modes.buttons["登录"]
+        let register = modes.buttons["注册"]
+        XCTAssertTrue(login.isSelected)
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-玻璃登录滑块")
+        Thread.sleep(forTimeInterval: 1)
+        login.press(forDuration: 0.1, thenDragTo: register)
+        XCTAssertTrue(wait { register.isSelected })
+        XCTAssertTrue(app.textFields["account.emailField"].exists)
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-玻璃注册滑块")
+        Thread.sleep(forTimeInterval: 1)
+        register.press(forDuration: 0.1, thenDragTo: login)
+        XCTAssertTrue(wait { login.isSelected })
+        XCTAssertFalse(app.textFields["account.emailField"].exists)
+        app.buttons["account.region"].tap()
+        let china = app.buttons.matching(NSPredicate(format: "label == %@", "中国区")).firstMatch
+        let international = app.buttons.matching(NSPredicate(format: "label == %@", "国际区")).firstMatch
+        XCTAssertTrue(china.waitForExistence(timeout: 5))
+        XCTAssertTrue(international.exists)
+        let chinaLabel = china.staticTexts["中国区"]
+        let internationalLabel = international.staticTexts["国际区"]
+        if chinaLabel.exists && internationalLabel.exists {
+            XCTAssertEqual(chinaLabel.frame.minX, internationalLabel.frame.minX, accuracy: 1)
+        }
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-区域选中勾文字对齐")
+        Thread.sleep(forTimeInterval: 1)
+        international.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertTrue(modes.exists)
+    }
+
     func testRegionMenuClearsRegistrationDraft() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
-        XCTAssertTrue(app.buttons["account.mode.register"].waitForExistence(timeout: 15))
-        app.buttons["account.mode.register"].tap()
+        XCTAssertTrue(app.segmentedControls["account.mode"].buttons["注册"].waitForExistence(timeout: 15))
+        app.segmentedControls["account.mode"].buttons["注册"].tap()
         let email = app.textFields["account.emailField"]
         email.tap(); email.typeText("draft@example.invalid"); dismissKeyboard()
         let region = app.buttons["account.region"]
-        XCTAssertTrue(wait { ["中国区", "国际区"].contains(region.value as? String ?? "") })
-        let target = region.value as? String == "国际区" ? "中国区" : "国际区"
+        XCTAssertTrue(wait { region.value as? String == "国际区" })
         region.tap()
-        let option = app.buttons.matching(NSPredicate(format: "label == %@", target)).firstMatch
-        XCTAssertTrue(option.waitForExistence(timeout: 5))
-        option.tap()
+        let chinaOption = app.buttons.matching(NSPredicate(format: "label == %@", "中国区")).firstMatch
+        XCTAssertTrue(chinaOption.waitForExistence(timeout: 5))
+        chinaOption.tap()
+        let alert = app.alerts["中国区账号暂未上线"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-中国区弹窗")
+        Thread.sleep(forTimeInterval: 1)
+        alert.buttons["好"].tap()
+        XCTAssertTrue(wait { !alert.exists })
+        XCTAssertTrue(app.staticTexts["account.regionUnavailable"].waitForExistence(timeout: 5))
         XCTAssertTrue(wait {
             let value = email.value as? String ?? ""
             return value.isEmpty || value == email.placeholderValue || value == "邮箱地址"
-        }, "Target region: \(target); current: \(String(describing: region.value)); email: \(String(describing: email.value)); placeholder: \(String(describing: email.placeholderValue))")
+        }, "Current region: \(String(describing: region.value)); email: \(String(describing: email.value)); placeholder: \(String(describing: email.placeholderValue))")
         XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
+        XCTAssertFalse(app.buttons["account.registration.resend"].isEnabled)
+        XCTAssertFalse(app.buttons["account.apple.signin"].exists)
+        let submit = app.buttons["account.submit"]
+        reveal(submit)
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(submit.label, "暂未上线")
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-中国区暂未上线")
+        Thread.sleep(forTimeInterval: 1)
+        submit.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["好"].tap()
+        XCTAssertTrue(wait { !alert.exists })
+        XCTAssertFalse(app.staticTexts["account.email.verified"].exists)
+
+        for _ in 0..<6 { if region.isHittable { break }; app.swipeDown() }
+        region.tap()
+        let internationalOption = app.buttons.matching(NSPredicate(format: "label == %@", "国际区")).firstMatch
+        XCTAssertTrue(internationalOption.waitForExistence(timeout: 5))
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-中国区勾选菜单")
+        Thread.sleep(forTimeInterval: 1)
+        internationalOption.tap()
+        let switched = wait { region.value as? String == "国际区" }
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-切回国际区")
+        Thread.sleep(forTimeInterval: 1)
+        let status = app.staticTexts["account.status"]
+        XCTAssertTrue(switched, "Region value: \(String(describing: region.value)); status: \(status.exists ? status.label : "none")")
+        XCTAssertFalse(app.staticTexts["account.regionUnavailable"].exists)
         XCTAssertTrue(app.buttons["account.registration.resend"].isEnabled)
+        reveal(submit)
+        XCTAssertEqual(submit.label, "注册")
+        XCTAssertFalse(app.buttons["account.apple.signin"].exists)
     }
 
     func testAccountAppearanceInLightAndDark() throws {
@@ -163,13 +234,14 @@ final class NativeRegistrationTests: XCTestCase {
             let account = app.buttons["profile.account"]
             for _ in 0..<6 { if account.isHittable { break }; app.swipeDown() }
             account.tap()
-            XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.segmentedControls["account.mode"].buttons["登录"].waitForExistence(timeout: 15))
             let apple = app.buttons["account.apple.signin"]
+            guard apple.exists else { throw XCTSkip("Requires signed Apple capability") }
             XCTAssertTrue(apple.isHittable)
             XCTAssertEqual(apple.label, "通过 Apple 登录")
             print("LIBZORA_VISUAL_CHECKPOINT:Apple字体-登录-\(appearance)")
             Thread.sleep(forTimeInterval: 1)
-            app.buttons["account.mode.register"].tap()
+            app.segmentedControls["account.mode"].buttons["注册"].tap()
             XCTAssertTrue(app.secureTextFields["account.confirmation"].exists)
             XCTAssertTrue(app.buttons["《用户协议》"].isHittable)
             XCTAssertEqual(apple.label, "通过 Apple 注册")
@@ -200,8 +272,9 @@ final class NativeRegistrationTests: XCTestCase {
             let account = app.buttons["profile.account"]
             for _ in 0..<6 { if account.isHittable { break }; app.swipeDown() }
             account.tap()
-            XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
-            app.buttons["account.mode.register"].tap()
+            XCTAssertTrue(app.segmentedControls["account.mode"].buttons["登录"].waitForExistence(timeout: 15))
+            app.segmentedControls["account.mode"].buttons["注册"].tap()
+            guard app.buttons["account.apple.signin"].exists else { throw XCTSkip("Requires signed Apple capability") }
             XCTAssertEqual(app.buttons["account.apple.signin"].label, "通过 Apple 注册")
             XCTAssertTrue(app.buttons["account.apple.signin"].isHittable)
             print("LIBZORA_VISUAL_CHECKPOINT:Apple字体-\(name)")
@@ -311,14 +384,15 @@ final class NativeAccountSecurityTests: XCTestCase {
         app.buttons["profile.account"].tap()
         let password = app.buttons["account.password.open"]
         XCTAssertTrue(password.waitForExistence(timeout: 15))
-        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-Apple无密码账号")
+        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-已绑定账号")
         password.tap()
+        fillSecure("account.password.current", "fixture-old-password")
         fillSecure("account.password.new", "fictional-ui-password")
         fillSecure("account.password.confirm", "fictional-ui-password")
         let savePassword = app.buttons["account.password.save"]
         reveal(savePassword)
         XCTAssertTrue(savePassword.isEnabled)
-        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-设置登录密码")
+        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-修改登录密码")
         savePassword.tap()
         XCTAssertFalse(savePassword.isEnabled)
         dragSheetDown()
@@ -360,7 +434,7 @@ final class NativeAccountSecurityTests: XCTestCase {
         confirm.tap()
         dragSheetDown()
         XCTAssertTrue(app.textFields["account.close.confirmation"].exists)
-        XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.segmentedControls["account.mode"].buttons["登录"].waitForExistence(timeout: 15))
     }
 
     private func fillSecure(_ id: String, _ value: String) {

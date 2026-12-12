@@ -35,10 +35,7 @@
     <EnableICloud Condition="'$(EnableICloud)' == ''">true</EnableICloud>
     <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
     <EnableAppleSignIn Condition="'$(EnableAppleSignIn)' == ''">false</EnableAppleSignIn>
-    <EnableRegistration Condition="'$(EnableRegistration)' == ''">false</EnableRegistration>
-    <DefineConstants Condition="'$(EnableRegistration)' == 'true'">$(DefineConstants);LIBZORA_ENABLE_REGISTRATION</DefineConstants>
-    <EnableAccountUi Condition="'$(EnableAccountUi)' == '' And '$(Configuration)' == 'Debug'">true</EnableAccountUi>
-    <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">false</EnableAccountUi>
+    <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">true</EnableAccountUi>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>
     <!-- Optional path to the widget extension's provisioning profile. Device
          builds must pass it when the generated extension is signed, otherwise
@@ -201,7 +198,7 @@
           Condition="'$(UseSwiftUIFrontend)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'">
     <MakeDir Directories="$(NativeSwiftOutput)" />
     <WriteLinesToFile File="$(NativeSwiftOutput)/.account-ui-flag"
-                      Lines="$(EnableAccountUi)"
+                      Lines="EnableAccountUi=$(EnableAccountUi);EnableAppleSignIn=$(EnableAppleSignIn)"
                       Overwrite="true"
                       WriteOnlyWhenDifferent="true" />
   </Target>
@@ -210,7 +207,7 @@
           Condition="'$(UseSwiftUIFrontend)' == 'true' And '$(RuntimeIdentifier)' != ''"
           Inputs="@(SwiftFrontendSource);NativeUI/build-native-ui.sh;$(NativeSwiftOutput)/.account-ui-flag"
           Outputs="$(NativeSwiftOutput)/libLibzoraNativeUI.a">
-    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/NativeUI/build-native-ui.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(NativeSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(EnableAccountUi)&quot;" />
+    <Exec Command="/bin/zsh &quot;$(MSBuildProjectDirectory)/NativeUI/build-native-ui.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(NativeSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(EnableAccountUi)&quot; &quot;$(EnableAppleSignIn)&quot;" />
   </Target>
 
   <Target Name="BuildSwiftWidgets" BeforeTargets="_ExtendAppExtensionReferences"
@@ -246,5 +243,9 @@
     <Copy SourceFiles="@(WidgetDebugSymbols)"
           DestinationFiles="@(WidgetDebugSymbols->'$(AppBundleDir)/../LibzoraWidgets.appex.dSYM/%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="VerifySignedAppleCapability" AfterTargets="_CodesignAppBundle"
+          Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(EnableAppleSignIn)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="/usr/bin/codesign -d --entitlements - &quot;$(AppBundleDir)&quot; 2&gt;/dev/null | /usr/bin/python3 -I -c &quot;import plistlib,sys; sys.exit(0 if 'Default' in plistlib.loads(sys.stdin.buffer.read()).get('com.apple.developer.applesignin', []) else 1)&quot;" />
   </Target>
 </Project>

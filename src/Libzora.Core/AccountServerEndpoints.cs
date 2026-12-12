@@ -51,7 +51,8 @@ public static class AccountServerEndpoints
     public static bool IsLegacyDevelopmentDefault(AccountRegion region, string serverUrl)
     {
         var local = new Uri(LocalDevelopmentServerUrl(region));
-        var candidate = AccountValidation.ServerUri(serverUrl);
+        if (string.IsNullOrWhiteSpace(serverUrl) || !Uri.TryCreate(serverUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var candidate))
+            return false;
         return candidate.Scheme == "http" && (candidate.IsLoopback || candidate.Host == "10.0.2.2")
             && candidate.Port == local.Port && candidate.AbsolutePath == "/";
     }

@@ -7,7 +7,6 @@ struct NativeAccountAuthView: View {
     @ObservedObject var store: NativeStore
     let serverUrl: String
     let loading: Bool
-    let registrationAvailable: Bool
     var loadError = ""
 
     @Environment(\.colorScheme) private var colorScheme
@@ -20,6 +19,7 @@ struct NativeAccountAuthView: View {
     @State private var registration = NativeRegistrationPolicy()
     @State private var registrationCode = ""
     @State private var registrationNow = Date()
+    @State private var obscured = false
     @State private var resetMode = false
     @State private var resetCode = ""
     @State private var resetPassword = ""
@@ -29,6 +29,8 @@ struct NativeAccountAuthView: View {
     @State private var showConfirmation = false
     @State private var showResetPassword = false
     @State private var showResetConfirmation = false
+    @State private var showingRegionUnavailableAlert = false
+    @State private var notifiedInitialUnavailable = false
     @State private var busy = false
     @State private var status = ""
     @State private var actionTask: Task<Void, Never>?
@@ -36,7 +38,9 @@ struct NativeAccountAuthView: View {
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var activeServerUrl: String { store.account?.serverUrl ?? serverUrl }
-    private var region: Int { store.account?.region ?? 1 }
+    private var region: Int { store.account?.region ?? NativeAccountRegionPolicy.internationalRegion }
+    private var accountAvailable: Bool { store.isAccountAvailable(for: region) }
+    private var registrationAvailable: Bool { store.isRegistrationAvailable(for: region) }
     private var displayStatus: String { status.isEmpty ? loadError : status }
 
     var body: some View {
@@ -55,11 +59,20 @@ struct NativeAccountAuthView: View {
                         .padding(.top, 8)
                 }
                 fieldCard
-                    .disabled(busy)
+                    .disabled(busy || !accountAvailable)
+                    .opacity(accountAvailable ? 1 : 0.55)
                     .padding(.top, 18)
                 secondaryAction
                     .padding(.top, 10)
-                if register && !registrationAvailable {
+                if !accountAvailable {
+                    Text(L("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"))
+                        .font(NativeTheme.font(12.5, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.warning)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("account.regionUnavailable")
+                        .padding(.top, 12)
+                } else if register && !registrationAvailable {
                     Text(L("注册暂未上线。当前版本无需注册即可免费使用全部功能。"))
                         .font(NativeTheme.font(12.5, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.warning)
@@ -79,7 +92,7 @@ struct NativeAccountAuthView: View {
                 }
                 primaryButton
                     .padding(.top, 18)
-                if !resetMode {
+                if NativeAppleSignInCoordinator.available && !resetMode && accountAvailable && (!register || registrationAvailable) {
                     orDivider
                         .padding(.top, 20)
                     appleButton
@@ -101,11 +114,27 @@ struct NativeAccountAuthView: View {
         }
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
+        .opacity(obscured ? 0 : 1)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            maskPasswords(); obscured = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in obscured = false }
+        .onChange(of: busy) { if $0 { maskPasswords() } }
         .disabled(loading)
         .id("account.signed-out")
+        .alert(L("中国区账号暂未上线"), isPresented: $showingRegionUnavailableAlert) {
+            Button(L("好"), role: .cancel) {}
+        } message: {
+            Text(L("中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。"))
+        }
+        .onAppear { notifyInitialUnavailableIfNeeded() }
+        .onChange(of: loading) { _ in notifyInitialUnavailableIfNeeded() }
         .onReceive(clock) { registrationNow = $0 }
         .onChange(of: email) { _ in invalidatePendingIfNeeded() }
-        .onChange(of: username) { _ in invalidatePendingIfNeeded() }
+        .onChange(of: username) { _ in
+            invalidatePendingIfNeeded()
+            if resetMode { cancelReset(); status = L("已返回登录。") }
+        }
         .onChange(of: password) { _ in invalidatePendingIfNeeded() }
         .onChange(of: confirmation) { _ in invalidatePendingIfNeeded() }
         .onDisappear {
@@ -158,38 +187,21 @@ struct NativeAccountAuthView: View {
 
     private var subtitle: String {
         if resetMode { return L("输入发送到注册邮箱的验证码，然后设置新密码。") }
+        if !accountAvailable { return L("中国区账号功能暂未上线，当前版本全部本地功能免费使用。") }
         return register ? L("创建账号，开启阅读之旅") : L("登录你的个人数字书库")
     }
 
     private var modeSwitch: some View {
-        HStack(spacing: 0) {
-            modeButton(L("登录"), selected: !register, identifier: "account.mode.login") { changeMode(false) }
-            modeButton(L("注册"), selected: register, identifier: "account.mode.register") { changeMode(true) }
+        // Use the same native segmented control as the shelf's quick filters.
+        // UIKit owns the Liquid Glass selection, sliding animation and drag tracking.
+        Picker(L("账号操作"), selection: Binding(get: { register }, set: changeMode)) {
+            Text(L("登录")).tag(false)
+            Text(L("注册")).tag(true)
         }
-        .padding(4)
-        .background(NativeTheme.strong.opacity(0.45), in: Capsule())
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("account.mode")
         .disabled(resetMode || busy)
         .opacity(resetMode ? 0.5 : 1)
-    }
-
-    private func modeButton(_ title: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(NativeTheme.font(15).weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? NativeTheme.ink : NativeTheme.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .background {
-                    if selected {
-                        Capsule().fill(NativeTheme.surface)
-                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.045), radius: 5, y: 2)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var regionRow: some View {
@@ -199,8 +211,13 @@ struct NativeAccountAuthView: View {
                 .foregroundStyle(NativeTheme.ink)
             Spacer(minLength: 12)
             Menu {
-                Button { selectRegion(0) } label: { regionMenuLabel(L("中国区"), selected: region == 0) }
-                Button { selectRegion(1) } label: { regionMenuLabel(L("国际区"), selected: region == 1) }
+                // Native selection state reserves the same checkmark gutter for
+                // every row; an image in a button label offsets only the selected text.
+                Picker(L("账号区域"), selection: Binding(get: { region }, set: selectRegion)) {
+                    Text(L("中国区")).tag(0)
+                    Text(L("国际区")).tag(1)
+                }
+                .labelsHidden()
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "globe")
@@ -225,13 +242,6 @@ struct NativeAccountAuthView: View {
             .accessibilityValue(region == 0 ? L("中国区") : L("国际区"))
         }
         .frame(minHeight: 36)
-    }
-
-    private func regionMenuLabel(_ title: String, selected: Bool) -> some View {
-        HStack {
-            Text(title)
-            if selected { Image(systemName: "checkmark") }
-        }
     }
 
     private var fieldCard: some View {
@@ -340,7 +350,7 @@ struct NativeAccountAuthView: View {
     }
 
     private var canSendCode: Bool {
-        !busy && !loading && registrationAvailable && registration.canRequestCode(registrationNow)
+        store.account != nil && !busy && !loading && accountAvailable && registrationAvailable && registration.canRequestCode(registrationNow)
     }
 
     @ViewBuilder private var secondaryAction: some View {
@@ -356,7 +366,7 @@ struct NativeAccountAuthView: View {
                 .buttonStyle(.plain)
                 .disabled(busy)
                 .accessibilityIdentifier("account.reset.cancel")
-            } else if !register {
+            } else if !register && accountAvailable {
                 Button { beginReset() } label: {
                     Text(mailActionTitle(L("忘记密码？"), until: resetResendAt))
                         .font(NativeTheme.font(13, relativeTo: .subheadline))
@@ -393,17 +403,19 @@ struct NativeAccountAuthView: View {
 
     private var primaryTitle: String {
         if resetMode { return L("重置密码") }
-        return register ? L("注册") : L("登录")
+        if !accountAvailable { return L("暂未上线") }
+        return register ? (registrationAvailable ? L("注册") : L("注册暂未上线")) : L("登录")
     }
 
     private var primaryIdentifier: String {
         if resetMode { return "account.reset.submit" }
-        if register && registration.pending != nil { return "account.registration.confirm" }
+        if accountAvailable && register && registration.pending != nil { return "account.registration.confirm" }
         return "account.submit"
     }
 
     private var primaryEnabled: Bool {
-        guard !loading, !busy else { return false }
+        guard store.account != nil, !loading, !busy else { return false }
+        if !accountAvailable { return true }
         if resetMode { return true }
         if register { return registrationAvailable }
         return true
@@ -449,14 +461,28 @@ struct NativeAccountAuthView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func notifyInitialUnavailableIfNeeded() {
+        guard !loading, !notifiedInitialUnavailable, !accountAvailable, store.account?.isLoggedIn != true else { return }
+        notifiedInitialUnavailable = true
+        showingRegionUnavailableAlert = true
+    }
+
+    private func showChinaUnavailableDialog() {
+        showingRegionUnavailableAlert = true
+    }
+
     private func changeMode(_ toRegister: Bool) {
         guard !busy, !resetMode else { return }
+        maskPasswords()
         register = toRegister
         codeFocused = false
         registration.invalidatePending(); registrationCode = ""
         password = ""; confirmation = ""
         resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
         status = ""
+        if !loading && !accountAvailable && register {
+            showChinaUnavailableDialog()
+        }
     }
 
     private func invalidatePendingIfNeeded() {
@@ -467,6 +493,7 @@ struct NativeAccountAuthView: View {
 
     private func submit() {
         guard !busy else { return }
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         if resetMode { submitReset(); return }
         if register {
             if registration.pending != nil { confirmRegistration() } else { beginRegistration() }
@@ -477,6 +504,7 @@ struct NativeAccountAuthView: View {
 
     private func beginRegistration() {
         guard !busy else { return }
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         guard registrationAvailable else {
             status = L("注册暂未上线。当前版本无需注册即可免费使用全部功能。")
             return
@@ -494,7 +522,7 @@ struct NativeAccountAuthView: View {
         busy = true; status = L("正在发送验证码…")
         let args: [String: Any] = [
             "serverUrl": activeServerUrl, "username": name, "email": address,
-            "password": password, "confirmPassword": confirmation, "region": region
+            "password": password, "confirmPassword": confirmation, "region": region, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0
         ]
         actionTask = Task {
             defer { busy = false }
@@ -537,6 +565,7 @@ struct NativeAccountAuthView: View {
     }
 
     private func resendRegistration() {
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         guard !busy, let pending = registration.pending, registration.canResend(Date()) else { return }
         busy = true; status = L("正在发送验证码…")
         actionTask = Task {
@@ -563,6 +592,7 @@ struct NativeAccountAuthView: View {
     }
 
     private func confirmRegistration() {
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         guard !busy, let pending = registration.pending else { return }
         guard registration.canConfirm(registrationCode, now: registrationNow) else {
             status = registration.remainingSeconds(registrationNow) == 0
@@ -574,12 +604,13 @@ struct NativeAccountAuthView: View {
         actionTask = Task {
             defer { busy = false }
             do {
+                let revision = store.accountRevision
                 let account: AccountStatus = try await store.request(
                     "settings.account.register.confirm",
                     ["registrationId": pending.registrationId, "code": registrationCode])
                 guard !Task.isCancelled else { return }
                 registration.clear(); registrationCode = ""; clearSecrets()
-                store.account = account; status = ""
+                store.acceptSnapshot(account, revision: revision); status = ""
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
@@ -588,6 +619,7 @@ struct NativeAccountAuthView: View {
 
     private func login() {
         guard !busy else { return }
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
         guard !password.isEmpty else { status = L("密码需为 8–128 位，且不能全部为空格。"); return }
@@ -595,11 +627,12 @@ struct NativeAccountAuthView: View {
         actionTask = Task {
             defer { busy = false; password = "" }
             do {
+                let revision = store.accountRevision
                 let account: AccountStatus = try await store.requestWithCaptcha(
                     "settings.account.login",
-                    ["serverUrl": activeServerUrl, "username": identifier, "password": password, "region": region])
+                    ["serverUrl": activeServerUrl, "username": identifier, "password": password, "region": region, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0])
                 guard !Task.isCancelled else { return }
-                store.account = account; status = ""; password = ""
+                store.acceptSnapshot(account, revision: revision); status = ""; password = ""
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }
             } catch {
@@ -609,6 +642,7 @@ struct NativeAccountAuthView: View {
     }
 
     private func beginReset() {
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         guard resetResendAt <= Date(), !busy, !register else { return }
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
@@ -618,7 +652,7 @@ struct NativeAccountAuthView: View {
             do {
                 let result: MessageResult = try await store.requestWithCaptcha(
                     "settings.account.reset.request",
-                    ["serverUrl": activeServerUrl, "username": identifier, "region": region])
+                    ["serverUrl": activeServerUrl, "username": identifier, "region": region, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0])
                 guard !Task.isCancelled else { return }
                 resetMode = true; resetCode = ""; resetPassword = ""; resetConfirmation = ""
                 resetResendAt = mailRetryDate(result.retryAfterSeconds, previous: resetResendAt)
@@ -636,6 +670,7 @@ struct NativeAccountAuthView: View {
 
     private func submitReset() {
         guard !busy else { return }
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         if resetPassword != resetConfirmation {
             status = L("两次输入的密码不一致。")
             return
@@ -666,41 +701,55 @@ struct NativeAccountAuthView: View {
         guard !loading, !busy, selected != region else { return }
         busy = true
         registration.clear(); registrationCode = ""
+        maskPasswords()
         username = ""; email = ""; password = ""; confirmation = ""
         resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
         resetResendAt = .distantPast; status = ""
         actionTask = Task {
             defer { busy = false }
             do {
+                let revision = store.accountRevision
                 let account: AccountStatus = try await store.request("settings.account.select", ["region": selected])
                 guard !Task.isCancelled else { return }
-                store.account = account
-                let validated: AccountStatus = try await store.request("settings.account.get", ["validateSession": true])
-                guard !Task.isCancelled else { return }
-                store.account = validated
+                store.acceptSnapshot(account, revision: revision)
+                try await store.reloadAccount(validate: true)
+                guard !Task.isCancelled, let validated = store.account else { return }
+                if !store.isAccountAvailable(for: validated.region), !validated.isLoggedIn {
+                    notifiedInitialUnavailable = true
+                    showChinaUnavailableDialog()
+                }
             } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
+                if !Task.isCancelled {
+                    try? await store.reloadAccount()
+                    status = error.localizedDescription
+                    if !store.isAccountAvailable(for: selected) {
+                        showChinaUnavailableDialog()
+                    }
+                }
             }
         }
     }
 
     private func signInWithApple() {
         guard !busy else { return }
+        guard accountAvailable else { showingRegionUnavailableAlert = true; return }
+        if register && !registrationAvailable {
+            status = L("注册暂未上线。当前版本无需注册即可免费使用全部功能。")
+            return
+        }
+        let scope: [String: Any] = ["region": region, "serverUrl": activeServerUrl, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0]
         busy = true; status = L("正在通过 Apple 登录…")
         actionTask = Task {
             defer { busy = false }
             do {
-                guard let credential = try await NativeAppleSignInCoordinator.authorize(in: store.navigationWindow) else {
+                guard let credential = try await NativeAppleSignInCoordinator.authorize("login", store: store, arguments: scope) else {
                     status = ""
                     return
                 }
                 guard !Task.isCancelled else { return }
-                var args = credential.bridgeArguments
-                args["serverUrl"] = activeServerUrl
-                args["region"] = region
-                let account: AccountStatus = try await store.request("settings.account.apple.login", args)
+                let args = credential.bridgeArguments.merging(scope) { _, v in v }
+                let _: AccountStatus = try await store.request("settings.account.apple.login", args)
                 guard !Task.isCancelled else { return }
-                store.rememberAppleCredential(credential, for: account)
                 status = ""
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -735,7 +784,13 @@ struct NativeAccountAuthView: View {
         return max(previous, registrationNow.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
     }
 
+    private func maskPasswords() {
+        showPassword = false; showConfirmation = false
+        showResetPassword = false; showResetConfirmation = false
+    }
+
     private func clearSecrets() {
+        maskPasswords()
         password = ""; confirmation = ""
         resetPassword = ""; resetConfirmation = ""
     }

@@ -547,7 +547,7 @@ public sealed partial class SettingsTests
     {
         public bool IsSupported => true;
         public int Calls { get; private set; }
-        public Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default)
+        public Task<AppleSignInCredential?> SignInAsync(string nonce, CancellationToken cancellationToken = default)
         {
             Calls++;
             return Task.FromResult<AppleSignInCredential?>(null);

@@ -275,7 +275,7 @@ struct NativeSyncSettings: View {
             // This reruns on return from the account page; keep unsaved edits.
             if !formLoaded { form = saved; savedEncryptionKey = saved.encryptionKey; formLoaded = true }
             refreshICloudReadiness()
-            let account: AccountStatus = try await store.request("settings.account.get"); store.account = account
+            try await store.reloadAccount()
         }
         catch { if !Task.isCancelled { status = error.localizedDescription } }
     }

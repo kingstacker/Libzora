@@ -1349,5 +1349,14 @@
   "请输入有效的邮箱地址。": "Bitte gib eine gültige E-Mail-Adresse ein.",
   "用户名需为 3–32 位字母、数字、点、下划线或连字符。": "Der Benutzername muss 3–32 Zeichen lang sein und darf nur Buchstaben, Ziffern, Punkte, Unterstriche oder Bindestriche enthalten.",
   "{0} 秒后重发": "Erneut senden in {0}s",
-  "注册验证已过期，请重新发送验证码。": "Die Registrierungsbestätigung ist abgelaufen. Fordere einen neuen Code an."
+  "注册验证已过期，请重新发送验证码。": "Die Registrierungsbestätigung ist abgelaufen. Fordere einen neuen Code an.",
+  "中国区账号暂未上线": "Konten für die Region China sind noch nicht verfügbar",
+  "中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。": "Anmeldung und Registrierung für die Region China sind noch nicht verfügbar. Alle lokalen Funktionen sind in dieser Version ohne Konto kostenlos nutzbar. Wechseln Sie zur internationalen Region, um Kontofunktionen zu nutzen.",
+  "中国区账号功能暂未上线，当前版本全部本地功能免费使用。": "Kontofunktionen für die Region China sind noch nicht verfügbar. Alle lokalen Funktionen sind in dieser Version kostenlos.",
+  "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。": "Anmeldung und Registrierung für die Region China sind noch nicht verfügbar. Alle lokalen Funktionen sind in dieser Version ohne Konto kostenlos nutzbar.",
+  "暂未上线": "Noch nicht verfügbar",
+  "无法保存 Apple 授权状态，请解锁设备后重试。": "Apple-Autorisierungsstatus konnte nicht gespeichert werden. Entsperre das Gerät und versuche es erneut.",
+  "请输入当前密码。": "Geben Sie Ihr aktuelles Passwort ein.",
+  "找回密码信息已变更，请重新获取验证码。": "Die Angaben zum Zurücksetzen haben sich geändert. Fordere einen neuen Code an.",
+  "请通过 Apple 验证身份后再设置登录密码。": "Bestätige vor dem Festlegen eines Passworts deine Identität mit Apple."
 }

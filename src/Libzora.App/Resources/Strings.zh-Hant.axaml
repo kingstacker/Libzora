@@ -2742,6 +2742,8 @@
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">註冊暫未上線。當前版本無需註冊即可免費使用全部功能。</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">帳號註冊暫未上線，當前版本全部功能免費使用。</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">註冊暫未上線</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">密碼重設資料已變更，請重新取得驗證碼。</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">請透過 Apple 驗證身分後再設定登入密碼。</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">中國區帳號暫未上線</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">中國區帳號註冊與登入功能暫未上線。當前版本無需帳號即可免費使用全部本機功能；如需使用帳號功能，請切換到國際區。</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">中國區帳號功能暫未上線，當前版本全部本機功能免費使用。</x:String>

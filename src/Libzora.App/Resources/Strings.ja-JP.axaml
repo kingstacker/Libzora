@@ -2742,6 +2742,8 @@
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">新規登録は現在利用できません。このバージョンではアカウント登録なしで全機能を無料で使えます。</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">登録はまだ利用できません。このバージョンではすべての機能が無料です。</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">新規登録は準備中</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">再設定情報が変更されました。新しいコードを取得してください。</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">パスワードを設定する前に Apple で本人確認を行ってください。</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">中国地域のアカウントは現在利用できません</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">中国地域のアカウント登録とログインはまだ利用できません。このバージョンではアカウントなしでローカル機能をすべて無料で使えます。アカウント機能を使う場合は国際地域に切り替えてください。</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">中国地域のアカウント機能はまだ利用できません。このバージョンではすべてのローカル機能を無料で使えます。</x:String>

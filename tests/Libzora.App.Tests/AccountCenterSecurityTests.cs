@@ -15,12 +15,12 @@ public sealed partial class SettingsTests
     public Task ProfileSaveStateIsRecomputedAfterLoadingAndRefreshing(
         bool hasPassword, bool appleSupported, bool canSave) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         using var handler = new MembershipHttpHandler { AppleSignInStartsPasswordless = !hasPassword };
         using var http = new HttpClient(handler);
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
         await accounts.SignInWithAppleAsync(AccountService.DefaultServerUrl,
-            (await new FakeAppleSignInProvider().SignInAsync())!);
+            (await new FakeAppleSignInProvider().SignInAsync("fixture-nonce"))!);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts),
             appleSignIn: appleSupported ? new FakeAppleSignInProvider() : null);
         try

@@ -267,13 +267,31 @@ final class NativeStore: ObservableObject {
     @Published var restoringReader = false
     @Published var developerMode = false
     @Published var syncEntitlementsEnforced = false
-    @Published var registrationAvailable = false
+    @Published var chinaAccountAvailable = false
+    @Published var internationalAccountAvailable = true
     @Published var account: AccountStatus? {
         didSet { accountRevision += 1; accountDidChange(from: oldValue) }
+    }
+
+    func isAccountAvailable(for region: Int) -> Bool {
+        NativeAccountRegionPolicy.isAccountAvailable(
+            region: region,
+            chinaAvailable: chinaAccountAvailable,
+            internationalAvailable: internationalAccountAvailable
+        )
+    }
+
+    func isRegistrationAvailable(for region: Int) -> Bool {
+        NativeAccountRegionPolicy.isRegistrationAvailable(
+            region: region,
+            chinaAvailable: chinaAccountAvailable,
+            internationalAvailable: internationalAccountAvailable
+        )
     }
     var accountRevision = 0
     @Published var accountDevicesRevision = 0
     var accountRefreshTask: Task<Void, Never>?
+    var pendingAppleWrite: (scope: NativeAccountScope, id: String)?
     var pendingAppleRevocation = false
     var appleCredentialCheckTask: Task<Void, Never>?
     let session = NativeReaderSession()
@@ -436,7 +454,9 @@ final class NativeStore: ObservableObject {
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
         case "developer": developerMode = event.enabled ?? false
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
-        case "registrationAvailability": registrationAvailable = event.enabled ?? false
+        case "accountAvailability":
+            if let china = event.china { chinaAccountAvailable = china }
+            if let international = event.international { internationalAccountAvailable = international }
         case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "libraryChanged":
             // Keep a single owner for the first snapshot. A sync notification
@@ -479,7 +499,7 @@ final class NativeStore: ObservableObject {
             dismissLaunchBrandCover()
         case "toast": showToast(event.message ?? "")
         case "accountChanged":
-            if let updated = event.account { account = updated }
+            if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
         case "accountDevicesChanged": accountDevicesRevision += 1
         case "appleCredential":
             if let identifier = event.appleUserIdentifier, let updated = event.account {

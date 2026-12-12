@@ -7,6 +7,7 @@ native_rid="$1"
 native_output="$2"
 native_configuration="$3"
 enable_account_ui="${4:-}"
+enable_apple_signin="${5:-false}"
 native_source_dir="${0:A:h}"
 
 case "$native_rid" in
@@ -22,8 +23,11 @@ native_flags=(-O)
 if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-Onone -g -D DEBUG)
 fi
-if [[ "$enable_account_ui" == "true" || ( -z "$enable_account_ui" && "$native_configuration" == Debug ) ]]; then
+if [[ "$enable_account_ui" != "false" ]]; then
   native_flags+=(-D LIBZORA_ENABLE_ACCOUNT_UI)
+fi
+if [[ "$enable_apple_signin" == "true" ]]; then
+  native_flags+=(-D LIBZORA_ENABLE_APPLE_SIGNIN)
 fi
 
 xcrun --sdk "$native_sdk" swiftc \

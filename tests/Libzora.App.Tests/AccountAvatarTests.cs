@@ -24,7 +24,7 @@ public sealed partial class SettingsTests
     [InlineData("lifetime")]
     public Task AccountAvatarPlaceholderIsStrictlyCenteredAcrossTiers(string tier) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler = new MembershipHttpHandler
@@ -84,7 +84,7 @@ public sealed partial class SettingsTests
     [Fact]
     public Task AccountAvatarPickerSelectsPersistsAcrossReloginAndRestartAndRestoresDefault() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler1 = new MembershipHttpHandler { LifetimeFeatures = false };
@@ -209,7 +209,7 @@ public sealed partial class SettingsTests
             await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<Button>("SubmitButton").IsEnabled);
 
             // Verify China region does not read International user 1's selection.
-            using var chinaAccounts = new AccountService(scope.Paths, new AccountTestProtector(), http1);
+            using var chinaAccounts = new AccountService(scope.Paths, new AccountTestProtector(), http1, enforceRegionalAvailability: false);
             await chinaAccounts.SelectRegionAsync(AccountRegion.China);
             await chinaAccounts.SignInAsync(AccountRegions.DefaultServerUrl(AccountRegion.China), handler1.User.Username, MembershipHttpHandler.Password);
             UnmountAccountCenter(scope, page);
@@ -311,7 +311,7 @@ public sealed partial class SettingsTests
     [Fact]
     public Task AccountAvatarDeliverableScreenshots() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };

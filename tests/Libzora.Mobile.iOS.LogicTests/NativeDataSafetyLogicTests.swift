@@ -14,6 +14,19 @@ struct NativeDataSafetyLogicTests {
         assert(!NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: false))
         assert(NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: true))
         assert(NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: false, debugBypass: true))
+        let suite = "libzora.network.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        assert(NativeNetworkChoice.read(defaults) == nil)
+        assert(!NativeNetworkChoice.canOpenReader(choice: nil, accepted: true, debugBypass: false))
+        for choice in [NativeNetworkChoice.offline, .allowed] {
+            defaults.set(choice.rawValue, forKey: NativeNetworkChoice.key)
+            assert(NativeNetworkChoice.read(UserDefaults(suiteName: suite)!) == choice)
+            assert(!NativeNetworkChoice.canOpenReader(choice: choice, accepted: false, debugBypass: false))
+            assert(NativeNetworkChoice.canOpenReader(choice: choice, accepted: true, debugBypass: false))
+        }
+        defaults.set("invalid", forKey: NativeNetworkChoice.key)
+        assert(NativeNetworkChoice.read(defaults) == nil)
         var deletion = NativePendingMaterialDeletes()
         assert(deletion.begin("note") && !deletion.begin("note"))
         deletion.finish("note")

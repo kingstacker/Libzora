@@ -9,6 +9,19 @@ namespace Libzora.iOSHead;
 /// <summary>Chooses the iOS implementations of the Core platform contracts.</summary>
 internal static class IOSMobileHost
 {
+    private const string NetworkChoiceKey = "libzora.network.choice.v1";
+    private static readonly TaskCompletionSource ChoiceSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static string? Choice => NSUserDefaults.StandardUserDefaults.StringForKey(NetworkChoiceKey);
+    internal static Task WaitForChoiceAsync() =>
+        Choice is "allowed" or "offline" ? Task.CompletedTask : ChoiceSaved.Task;
+
+    internal static void SaveNetworkChoice(MobileNetworkAccess access, bool allowed)
+    {
+        NSUserDefaults.StandardUserDefaults.SetString(allowed ? "allowed" : "offline", NetworkChoiceKey);
+        access.SetAllowed(allowed);
+        ChoiceSaved.TrySetResult();
+    }
+
     public static MobileServices Create(IMobileTabBar? tabBar = null)
     {
         // Keep the library in the app's private, backed-up data container, and store
@@ -49,7 +62,8 @@ internal static class IOSMobileHost
             TtsCacheDirectory: ttsCacheDirectory)
         {
 #if LIBZORA_SWIFT_UI
-            UsesNativeRoot = true
+            UsesNativeRoot = true,
+            NetworkAccess = new MobileNetworkAccess(Choice == "allowed")
 #endif
         };
     }

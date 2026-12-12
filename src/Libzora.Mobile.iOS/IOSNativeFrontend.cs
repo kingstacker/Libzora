@@ -366,9 +366,26 @@ internal sealed partial class IOSNativeFrontend
         }
         if (MobileDataCoordinator.IsRestartRequired)
             throw new InvalidOperationException(UiText.Get("请完全关闭并重新打开应用后继续使用。"));
+        var onlineVoice = (command is "reader.speech" or "reader.selectionSpeech") && IOSFishAudioSettings.Selected;
         if (IOSNativeRequestPolicy.RequiresConsent(command, args)) RequireOnboardingAcceptance();
+        using var network = IOSNativeRequestPolicy.RequiresNetwork(command, args, onlineVoice)
+            ? NetworkOperation(token) : null;
+        token = network?.Token ?? token;
         switch (command)
         {
+            case "settings.network.set":
+            {
+                var allowed = args.GetProperty("allowed").GetBoolean();
+                IOSMobileHost.SaveNetworkChoice(_shell.Services.NetworkAccess!, allowed);
+                if (allowed) _shell.StartNativeServices();
+                else
+                {
+                    CancelSpeechPreview();
+                    if (IOSFishAudioSettings.Selected && _reader is { } speaking)
+                        await speaking.NativeStopSpeechAsync();
+                }
+                return allowed;
+            }
             case "library.get":
                 return await GetLibraryAsync(token);
             case "library.filterOptions":
@@ -555,6 +572,14 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
+    private CancellationTokenSource NetworkOperation(CancellationToken token)
+    {
+        var permit = _shell.Services.NetworkPermit;
+        if (permit.IsCancellationRequested)
+            throw new InvalidOperationException(UiText.Get("当前为离线模式。请在“我的”中开启“允许联网”后重试。"));
+        return CancellationTokenSource.CreateLinkedTokenSource(token, permit);
+    }
+
     private void RequireOnboardingAcceptance()
     {
 #if DEBUG
@@ -622,14 +647,16 @@ internal sealed partial class IOSNativeFrontend
                     && _shell.Preferences.Current.HasManualReadingStatus(item.BookId, LibraryReadingStatus.Unread)))
             .OrderByDescending(item => item.UpdatedAt).Select(item => (Guid?)item.BookId).FirstOrDefault();
         IReadOnlyDictionary<Guid, BookSyncStatus>? syncStatuses = null;
-        if (_shell.Preferences.Current is { OnboardingAccepted: true, ShowBookSyncStatus: true })
+        if (!_shell.Services.NetworkPermit.IsCancellationRequested &&
+            _shell.Preferences.Current is { OnboardingAccepted: true, ShowBookSyncStatus: true })
         {
+            using var badges = NetworkOperation(token);
             syncStatuses = await IOSNativeBookLibraryPolicy.OptionalSyncStatusesAsync(async badgeToken =>
             {
                 var service = _shell.Modules.Sync.Service;
                 var settings = await service.LoadSettingsAsync(badgeToken);
                 return await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken);
-            }, token);
+            }, badges.Token);
         }
         PlanLibraryReaderWarmup(books, dashboard.Books);
         _widgetSnapshots.Schedule();

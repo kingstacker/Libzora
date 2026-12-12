@@ -126,6 +126,13 @@ extension NativeStore {
         queuedReaderOpen.clear()
         NativeBookPreviewCenter.shared.dismiss(immediate: true)
         NativeBookSeriesCenter.shared.dismiss(immediate: true)
+        if needsNetworkChoice {
+            // Record the newest intent without covering the decision with
+            // a window-level launch overlay. The shell will replay it.
+            requestedTab = tab
+            restoringReader = false
+            return
+        }
         let alreadyVisible = !preparingLibrary && libraryLoaded && activeTab == tab
             && !launchBrandActive && !restoringReader
             && readerBook == nil && !readerPresentationActive

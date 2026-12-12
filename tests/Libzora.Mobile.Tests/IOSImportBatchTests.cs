@@ -9,6 +9,24 @@ namespace Libzora.Mobile.Tests;
 public sealed class IOSImportBatchTests
 {
     [Fact]
+    public async Task UserPickedFileRetainsScopeButDoesNotReadBeforeFirstLaunchDecision()
+    {
+        var choice = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var acquired = false;
+        var released = false;
+        var read = false;
+        var import = IOSImportBatch.StageExternalAsync("test.epub", () => acquired = true, () => released = true,
+            path => { read = true; File.WriteAllText(path, "mock"); }, choice.Task);
+        Assert.True(acquired);
+        Assert.False(read);
+        Assert.False(released);
+        choice.SetResult();
+        var result = await import.WaitAsync(TimeSpan.FromSeconds(5));
+        try { Assert.Single(result.Files); Assert.True(read); Assert.True(released); }
+        finally { IOSImportBatch.DeleteFiles(result.Files); }
+    }
+
+    [Fact]
     public async Task OpenInClaimsAccessImmediatelyAndDoesNotWaitForTheProviderOnTheCallingThread()
     {
         var startThread = Environment.CurrentManagedThreadId;

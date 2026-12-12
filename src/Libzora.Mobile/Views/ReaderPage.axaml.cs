@@ -332,11 +332,14 @@ public partial class ReaderPage : UserControl
     /// <summary>Synced books arrive as metadata; their files download when first opened.</summary>
     private async Task<string?> TryDownloadAsync(BookFile file)
     {
-        var stored = await _modules.Sync.Service.LoadSettingsAsync(_lifetime.Token);
+        var permit = _shell.Services.NetworkPermit;
+        if (permit.IsCancellationRequested) throw new InvalidOperationException(UiText.Get("当前为离线模式。请在“我的”中开启“允许联网”后重试。"));
+        using var download = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, permit);
+        var stored = await _modules.Sync.Service.LoadSettingsAsync(download.Token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;
         LoadingDetailText.Text = UiText.Get("正在从云端下载…");
         var progress = new Progress<string>(message => LoadingDetailText.Text = UiText.Localize(message));
         return await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
-            stored.DeviceId, stored.Settings, file, progress, _lifetime.Token);
+            stored.DeviceId, stored.Settings, file, progress, download.Token);
     }
 }

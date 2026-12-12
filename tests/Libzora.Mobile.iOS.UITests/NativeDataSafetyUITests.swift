@@ -16,6 +16,11 @@ final class NativeDataSafetyUITests: XCTestCase {
         guard #available(iOS 16.4, *) else { throw XCTSkip("URL launch requires iOS 16.4") }
         let id = String(book().identifier.dropFirst("book.".count))
         relaunch(bypass: false, expectLibrary: false)
+        XCTAssertTrue(app.buttons["network.offline"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["library.display"].isHittable)
+        app.open(try XCTUnwrap(URL(string: "libzora://dashboard")))
+        XCTAssertTrue(app.buttons["network.allow"].isHittable)
+        app.buttons["network.offline"].tap()
         XCTAssertTrue(app.buttons["welcome.skip"].waitForExistence(timeout: 20))
         app.open(try XCTUnwrap(URL(string: "libzora://read/\(id)")))
         XCTAssertTrue(app.buttons["welcome.skip"].waitForExistence(timeout: 15))

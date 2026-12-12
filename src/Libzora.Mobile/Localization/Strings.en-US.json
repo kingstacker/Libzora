@@ -1,4 +1,9 @@
 {
+  "允许 Libzora 联网吗？": "Allow Libzora to go online?",
+  "联网后可使用账号、云同步和在线服务。已开启的自动同步会按设置运行。": "Going online enables account features, cloud sync and online services. Automatic sync will run if you’ve enabled it.",
+  "不联网也能导入和阅读本地书籍。稍后可在“我的”中更改。": "You can import and read local books offline. Change this later in Profile.",
+  "允许联网": "Allow Network Access",
+  "仅离线阅读": "Read Offline",
   "跨页 PDF 选区暂不支持划线和笔记。": "Highlights and notes are unavailable for selections spanning PDF pages.",
   "选区起点": "Selection start",
   "选区终点": "Selection end",

@@ -15,6 +15,22 @@ struct NativeReflectionEditState: Equatable {
     mutating func finishWrite() { busy = false }
 }
 
+/// Installation-wide and independent of the legal agreement, account region
+/// and backup. An absent or unrecognized value never grants network access.
+enum NativeNetworkChoice: String {
+    case allowed, offline
+    static let key = "libzora.network.choice.v1"
+
+    static func read(_ defaults: UserDefaults) -> NativeNetworkChoice? {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:))
+    }
+
+    static func canOpenReader(choice: Self?, accepted: Bool, debugBypass: Bool) -> Bool {
+        (choice != nil || debugBypass) &&
+            NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: accepted, debugBypass: debugBypass)
+    }
+}
+
 enum NativeOnboardingPolicy {
     static func canOpenReader(confirmedAcceptance: Bool, debugBypass: Bool = false) -> Bool {
         confirmedAcceptance || debugBypass

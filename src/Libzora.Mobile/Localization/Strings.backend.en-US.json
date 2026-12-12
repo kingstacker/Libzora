@@ -1,4 +1,5 @@
 {
+  "当前为离线模式。请在“我的”中开启“允许联网”后重试。": "You’re offline. Turn on Allow Network Access in Profile, then try again.",
   "无法连接服务，请检查网络连接和本应用的联网权限后重试。": "Cannot connect to the service. Check your connection and this app’s network access, then try again.",
   "请先阅读并同意用户协议与隐私政策。": "Please read and agree to the User Agreement and Privacy Policy first.",
   "所选书籍文件已不存在或不支持阅读。": "The selected book file no longer exists or cannot be read.",

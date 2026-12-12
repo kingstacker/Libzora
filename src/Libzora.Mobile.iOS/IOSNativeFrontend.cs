@@ -27,7 +27,7 @@ internal sealed partial class IOSNativeFrontend
     private static readonly NativeRequest Callback = OnRequest;
     private static IOSNativeFrontend? _current;
     private static Uri? _pendingUrl;
-    private static readonly List<string> PendingIncomingFiles = [];
+    private static readonly List<Task<IOSImportBatch>> PendingIncomingFiles = [];
     private readonly MobileShell _shell;
     private readonly WidgetSnapshotCoordinator _widgetSnapshots;
     private readonly AvaloniaView _readerSurface;
@@ -170,8 +170,7 @@ internal sealed partial class IOSNativeFrontend
         if (url is null) return false;
         if (url.IsFileUrl)
         {
-            var copied = IOSFileImportSource.CopyExternalUrlToCache(url);
-            if (copied is null) return false;
+            var copied = IOSFileImportSource.CopyExternalUrlToCacheAsync(url);
             if (_current is { } frontend)
                 Dispatcher.UIThread.Post(() => _ = frontend.ImportExternalFilesAsync([copied]));
             else
@@ -206,7 +205,12 @@ internal sealed partial class IOSNativeFrontend
                 var fixtureDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
                 var fixtures = new[] { "TXT规则样例.txt", "TXT确认样例.txt" }
                     .Select(name => Path.Combine(fixtureDirectory, name)).Where(File.Exists).ToArray();
-                if (fixtures.Length > 0) _ = ImportExternalFilesAsync(fixtures);
+                if (fixtures.Length > 0)
+                {
+                    var batch = new IOSImportBatch();
+                    batch.Files.AddRange(fixtures);
+                    _ = ImportExternalFilesAsync([Task.FromResult(batch)]);
+                }
                 break;
 #endif
             case "read":
@@ -280,7 +284,7 @@ internal sealed partial class IOSNativeFrontend
             _pendingUrl = null;
             frontend.OpenUrl(pendingUrl);
         }
-        string[]? pendingFiles = null;
+        Task<IOSImportBatch>[]? pendingFiles = null;
         lock (PendingIncomingFiles)
         {
             if (PendingIncomingFiles.Count > 0)

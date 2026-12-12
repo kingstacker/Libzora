@@ -297,7 +297,7 @@ final class NativeStore: ObservableObject {
     var appleCredentialCheckTask: Task<Void, Never>?
     let session = NativeReaderSession()
     @Published var prompt: NativePrompt?
-    @Published var toast: String?
+    @Published var toast: NativeToastMessage?
     @Published var failure: String? {
         didSet { if let failure { NativeAlerts.error(failure) { [weak self] in self?.failure = nil } } }
     }
@@ -496,7 +496,7 @@ final class NativeStore: ObservableObject {
         case "restart":
             restartRequired = true
             dismissLaunchBrandCover()
-        case "toast": showToast(event.message ?? "")
+        case "toast": showToast(event.message ?? "", success: event.status == "success")
         case "accountChanged":
             if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
         case "accountDevicesChanged": accountDevicesRevision += 1
@@ -747,14 +747,17 @@ final class NativeStore: ObservableObject {
 
     func command(_ command: String, _ args: [String: Any] = [:], message: String? = nil) async throws {
         let _: Done = try await request(command, args)
-        if let message { showToast(message) }
+        if let message { showToast(message, success: true) }
     }
 
-    func showToast(_ text: String) {
+    func showToast(_ text: String, success: Bool = false) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         toastTask?.cancel()
-        toast = text
+        toast = NativeToastMessage(text: text, success: success)
+        let voiceOver = UIAccessibility.isVoiceOverRunning
+        if voiceOver { UIAccessibility.post(notification: .announcement, argument: text) }
         toastTask = Task {
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+            do { try await Task.sleep(nanoseconds: voiceOver ? 6_000_000_000 : 3_000_000_000) }
             catch { return }
             toast = nil
         }

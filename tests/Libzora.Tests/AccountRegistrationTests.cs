@@ -20,6 +20,111 @@ public sealed class AccountRegistrationTests : IDisposable
         "test_reader", AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
 
     [Fact]
+    public async Task ReopenAndConfirmWithTheOriginalCode()
+    {
+        var pending = await Begin();
+        _service.Dispose();
+        using var restarted = new AccountService(_paths, new Protector(), _http);
+        var count = _handler.RequestCount;
+        var resumed = await restarted.ResumeRegistrationAsync(Server + "/", " Reader@example.invalid ");
+        Assert.Equal(pending.RegistrationId, resumed.RegistrationId);
+        Assert.Equal(pending.ExpiresAt, resumed.ExpiresAt);
+        Assert.InRange(resumed.RetryAfterSeconds!.Value, 1, 60);
+        Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
+        Assert.Equal(count, _handler.RequestCount);
+        var status = await restarted.ConfirmRegistrationAsync(resumed.RegistrationId, AccountHttpHandler.RegistrationCode);
+        Assert.True(status.IsLoggedIn);
+        Assert.Equal(count + 1, _handler.RequestCount);
+        Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
+    }
+
+    private const string Server = "https://accounts.example.test";
+    private const string Email = "reader@example.invalid";
+    private string RegistrationFolder => Path.Combine(_root, "account-registration");
+
+    [Fact]
+    public async Task ResumeIsBoundToOriginalAddressEndpointRegionGenerationAndDevice()
+    {
+        var pending = await Begin();
+        var count = _handler.RequestCount;
+        using var service = new AccountService(_paths, new Protector(), _http,
+            defaultServerUrl: _ => Server, enforceRegionalAvailability: false);
+        var first = await service.GetStatusAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, "another@example.invalid"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server + "/another", Email));
+        await service.SelectRegionAsync(AccountRegion.China);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, Email));
+        var current = await service.SelectRegionAsync(AccountRegion.International);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeRegistrationAsync(Server, Email,
+            expectedRegion: first.Region, expectedSessionGeneration: first.SessionGeneration));
+        var resumed = await service.ResumeRegistrationAsync(Server, Email, expectedRegion: current.Region,
+            expectedSessionGeneration: current.SessionGeneration);
+        Assert.Equal(pending.RegistrationId, resumed.RegistrationId);
+        File.Delete(Path.Combine(_paths.Data, "device-identity.bin"));
+        using var replacement = new AccountService(_paths, new Protector(), _http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => replacement.ResumeRegistrationAsync(Server, Email));
+        Assert.Equal(count, _handler.RequestCount);
+    }
+
+    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task ResumeRetainsElapsedCooldownAndPurgesExpiredRegistration()
+    {
+        var pending = await Begin();
+        using var later = new AccountService(_paths, new Protector(), _http, new Clock(DateTimeOffset.UtcNow.AddMinutes(2)));
+        var resumed = await later.ResumeRegistrationAsync(Server, Email);
+        Assert.Equal(0, resumed.RetryAfterSeconds);
+        var progress = new AccountRegistrationProgress();
+        var now = DateTimeOffset.UtcNow.AddMinutes(2);
+        progress.Update(resumed, now, resumed: true);
+        Assert.True(progress.CanRequestCode(now));
+        Assert.True(progress.IsResumed);
+        progress.InvalidatePending();
+        Assert.False(progress.IsResumed);
+        using var expired = new AccountService(_paths, new Protector(), _http, new Clock(pending.ExpiresAt));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => expired.ResumeRegistrationAsync(Server, Email));
+        Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
+    }
+
+    [Fact]
+    public async Task ResendReplacesSavedExpiryAndServerExpiryRemovesIt()
+    {
+        var pending = await Begin();
+        var renewed = await _service.ResendRegistrationAsync(pending.RegistrationId);
+        using var restarted = new AccountService(_paths, new Protector(), _http);
+        var resumed = await restarted.ResumeRegistrationAsync(Server, Email);
+        Assert.Equal(renewed.ExpiresAt, resumed.ExpiresAt);
+        _handler.NextRegistrationError = "registration_expired";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResendRegistrationAsync(resumed.RegistrationId));
+        Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
+    }
+
+    [Fact]
+    public async Task AbsentOrCorruptContinuationDoesNotSendOrAuthenticate()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ResumeRegistrationAsync(Server, Email));
+        Assert.Equal(0, _handler.RequestCount);
+        await Begin();
+        var file = Assert.Single(Directory.EnumerateFiles(RegistrationFolder));
+        // The test protector is deliberately transparent: inspect the exact input to protection.
+        var bytes = await File.ReadAllBytesAsync(file);
+        Assert.Equal(64, bytes.Length);
+        var clear = System.Text.Encoding.UTF8.GetString(bytes);
+        Assert.DoesNotContain(Email, clear);
+        Assert.DoesNotContain(AccountHttpHandler.TestPassword, clear);
+        Assert.DoesNotContain(AccountHttpHandler.RegistrationCode, clear);
+        await File.WriteAllBytesAsync(file, bytes[..10]);
+        using var restarted = new AccountService(_paths, new Protector(), _http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResumeRegistrationAsync(Server, Email));
+        Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
+        Assert.Equal(1, _handler.RequestCount);
+    }
+
+    [Fact]
     public async Task BeginAndResendNeverSignInOrPersistASession_OnlyConfirmDoes()
     {
         var pending = await Begin();
@@ -168,5 +273,5 @@ public sealed class AccountRegistrationTests : IDisposable
 
     public void Dispose() { _service.Dispose(); _http.Dispose(); if (Directory.Exists(_root)) Directory.Delete(_root, true); }
     private sealed class Protector : ISecretProtector
-    { public byte[] Protect(byte[] data) => data; public byte[] Unprotect(byte[] data) => data; }
+    { public byte[] Protect(byte[] data) => data.ToArray(); public byte[] Unprotect(byte[] data) => data; }
 }

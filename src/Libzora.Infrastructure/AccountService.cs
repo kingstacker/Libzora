@@ -42,6 +42,7 @@ public sealed partial class AccountService : IDisposable
         _store = new(paths, protector);
         _deletionReceipts = new(paths, protector);
         _identity = new(paths, protector);
+        _registrationStore = new(paths, protector);
         _ownsHttp = http is null;
         // A redirect must never forward a password or a bearer token to another host.
         _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
@@ -607,7 +608,7 @@ public sealed partial class AccountService : IDisposable
             _connections = updated;
             _serverUrl = cleared.ServerUrl;
             _session = null;
-            _pendingRegistration = null;
+            ForgetRegistration();
             _pendingPasswordReset = null;
             _store.MarkCleared(_region);
             StatusChanged?.Invoke(this, Status());
@@ -645,7 +646,7 @@ public sealed partial class AccountService : IDisposable
         _connections = saved;
         _serverUrl = connection.ServerUrl;
         _session = connection.Session;
-        _pendingRegistration = null;
+        ForgetRegistration();
         _pendingPasswordReset = null;
         StatusChanged?.Invoke(this, Status());
     }

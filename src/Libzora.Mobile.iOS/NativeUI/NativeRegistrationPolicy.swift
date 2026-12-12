@@ -47,16 +47,21 @@ struct NativeRegistrationPolicy {
     private(set) var pending: NativeRegistrationPending?
     private(set) var resendAt = Date.distantPast
 
-    mutating func update(_ pending: NativeRegistrationPending, now: Date) {
+    private(set) var isResumed = false
+
+    mutating func update(_ pending: NativeRegistrationPending, now: Date, resumed: Bool = false) {
+        isResumed = resumed || (isResumed && self.pending?.registrationId == pending.registrationId)
         self.pending = pending
-        resendAt = now.addingTimeInterval(TimeInterval(min(86400, max(1, pending.retryAfterSeconds ?? 60))))
+        let delay = min(86400, max(resumed ? 0 : 1, pending.retryAfterSeconds ?? 60))
+        let next = now.addingTimeInterval(TimeInterval(delay))
+        resendAt = resumed ? max(resendAt, next) : next
     }
     mutating func applyRetry(after seconds: Int, now: Date) {
         resendAt = max(resendAt, now.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
     }
-    mutating func clear() { pending = nil; resendAt = .distantPast }
+    mutating func clear() { invalidatePending(); resendAt = .distantPast }
     /// Editing credentials invalidates the code, not the server's resend limit.
-    mutating func invalidatePending() { pending = nil }
+    mutating func invalidatePending() { pending = nil; isResumed = false }
     func canRequestCode(_ now: Date) -> Bool { resendSeconds(now) == 0 }
     func remainingSeconds(_ now: Date) -> Int {
         guard let expiry = pending?.expiry else { return 0 }

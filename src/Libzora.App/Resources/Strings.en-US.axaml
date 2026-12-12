@@ -3763,6 +3763,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.RegistrationConfirm">Verify and complete registration</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">Resend verification code</x:String>
     <x:String x:Key="Ui.Auto.CFE36FCECC2104BF">Back to registration details</x:String>
+    <x:String x:Key="Ui.Auto.818F963E2A724EAD">Resume with the original email</x:String>
+    <x:String x:Key="Ui.Auto.DC414A0A5B0776ED">No matching registration on this device. Check your email address and region or register again.</x:String>
     <x:String x:Key="Ui.Account.RegistrationBack">Back to registration details</x:String>
     <x:String x:Key="Ui.Auto.9E29083E347151E5">Registration verification has expired. Go back and register again.</x:String>
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">Code expires in {0:00}:{1:00}</x:String>

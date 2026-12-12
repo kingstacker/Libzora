@@ -715,6 +715,8 @@
   "请完成人机验证后再继续。": "Complete the security check to continue.",
   "人机验证无效或已过期，请重试。": "The security check was invalid or expired. Please try again.",
   "验证码尝试次数过多，请稍后重新获取。": "Too many code attempts. Request a new code later.",
+  "用原邮箱继续上次注册": "Resume with the original email",
+  "本机没有匹配的待验证注册，请检查邮箱和区域或重新注册。": "No matching registration on this device. Check your email address and region or register again.",
   "验证码发送请求已受理，请查收邮件。": "Code request received. Check your email.",
   "人机验证页面无法打开，请稍后再试。": "The security check could not open. Please try again later.",
   "登录你的个人数字书库": "Sign in to your personal digital library",

@@ -110,6 +110,8 @@ public partial class AccountPage : UserControl, IShellPage
         ServerUrlBox.IsEnabled = allowInput;
         UsernameBox.IsEnabled = allowInput;
         RegistrationEmailBox.IsEnabled = allowInput;
+        RegistrationResumeButton.IsVisible = IsRegistrationAvailable;
+        RegistrationResumeButton.IsEnabled = allowInput;
         PasswordBox.IsEnabled = allowInput;
         ConfirmPasswordBox.IsEnabled = allowInput;
         RegistrationCodeBox.IsEnabled = allowInput && IsRegistrationAvailable;
@@ -373,7 +375,7 @@ public partial class AccountPage : UserControl, IShellPage
                 var pending = await _accounts.BeginRegistrationAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "",
                     PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
                 BeginRegistrationVerification(pending);
-                ShowStatus("验证码已发送，验证邮箱后才会创建账号并登录。");
+                ShowStatus("验证码发送请求已受理，请查收邮件。");
                 return;
             }
             Present(await _accounts.SignInAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "", cancellationToken: _lifetime.Token));

@@ -3752,6 +3752,8 @@
     <x:String x:Key="Ui.Account.RegistrationConfirm">验证并完成注册</x:String>
     <x:String x:Key="Ui.Account.RegistrationResend">重新发送验证码</x:String>
     <x:String x:Key="Ui.Auto.CFE36FCECC2104BF">返回修改注册信息</x:String>
+    <x:String x:Key="Ui.Auto.818F963E2A724EAD">用原邮箱继续上次注册</x:String>
+    <x:String x:Key="Ui.Auto.DC414A0A5B0776ED">本机没有匹配的待验证注册，请检查邮箱和区域或重新注册。</x:String>
     <x:String x:Key="Ui.Account.RegistrationBack">返回修改注册信息</x:String>
     <x:String x:Key="Ui.Auto.9E29083E347151E5">注册验证已过期，请返回修改并重新注册。</x:String>
     <x:String x:Key="Ui.Auto.41250EC2E87FE90A">验证码剩余 {0:00}:{1:00}</x:String>

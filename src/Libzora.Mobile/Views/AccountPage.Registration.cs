@@ -17,10 +17,10 @@ public partial class AccountPage
         if (!_registrationTimer.IsEnabled) _registrationTimer.Start();
     }
 
-    private void BeginRegistrationVerification(AccountRegistrationPending pending)
+    private void BeginRegistrationVerification(AccountRegistrationPending pending, bool resumed = false)
     {
         if (_lifetime.IsCancellationRequested) return;
-        _registration.Update(pending, DateTimeOffset.UtcNow);
+        _registration.Update(pending, DateTimeOffset.UtcNow, resumed);
         RegistrationCodeBox.Text = "";
         EnsureRegistrationTimer();
         ApplyResetMode();
@@ -63,6 +63,22 @@ public partial class AccountPage
             ? UiText.Get("{0} 秒后可重新发送", cooldown) : UiText.Get("重新发送验证码");
         RegistrationBackButton.IsEnabled = !_busy;
         RegionPanel.IsEnabled = !_busy && _registration.Pending is null;
+    }
+
+    private async void OnRegistrationResumeClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || !_register || _resetMode || !IsRegistrationAvailable || _accounts is null) return;
+        SetBusy(true);
+        try
+        {
+            var pending = await _accounts.ResumeRegistrationAsync(ServerUrlBox.Text ?? "", RegistrationEmailBox.Text ?? "", _lifetime.Token);
+            ClearPasswords();
+            BeginRegistrationVerification(pending, resumed: true);
+            ShowStatus("请输入邮件中的验证码。");
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { ShowStatus(error.Message); }
+        finally { SetBusy(false); }
     }
 
     private async void OnRegistrationConfirmClick(object? sender, RoutedEventArgs e)

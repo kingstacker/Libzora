@@ -41,6 +41,13 @@ internal sealed partial class IOSNativeFrontend
                 _registrationPreviewPending = new(Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(15));
                 result = _registrationPreviewPending; return true;
             }
+            case "settings.account.register.resume":
+                if (_registrationPreviewPending is not { } saved || saved.ExpiresAt <= DateTimeOffset.UtcNow ||
+                    !string.Equals(_registrationPreviewEmail, Text(args, "email"), StringComparison.OrdinalIgnoreCase) ||
+                    _registrationPreviewRegion != (AccountRegion)args.GetProperty("region").GetInt32() ||
+                    _registrationPreviewGeneration != args.GetProperty("expectedSessionGeneration").GetInt64())
+                    throw new InvalidOperationException(UiText.Get("本机没有匹配的待验证注册，请检查邮箱和区域或重新注册。"));
+                result = saved; return true;
             case "settings.account.register.confirm":
                 if (!AccountAvailability.IsAccountAvailable(_registrationPreviewRegion))
                     throw new InvalidOperationException(UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"));

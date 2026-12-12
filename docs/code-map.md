@@ -125,7 +125,7 @@ pattern: `MainWindow.<Area><Aspect>.cs`.
 | `MainWindow.Settings.Proxy.cs`, `Libzora.Infrastructure/ProxyConnectivityService.cs` | Desktop `NetworkProxyBox` auto-check 3 seconds after typing stops, settings-save boundary, cancellable HTTPS probe, progress/result capsules and stale-result guards. Keep the existing persisted `Translation.GoogleProxyAddress` key compatible with old settings. |
 | `MainWindow.Stage3SettingsResources.cs` | Local font/dictionary management; About opens the built-in legal viewer. |
 | `MainWindow.Stage3SettingsPersist.cs` | Settings read/save and data-root migration. |
-| `MainWindow.Stage3Backup.cs` | Encrypted backup export/import. |
+| `MainWindow.Stage3Backup.cs` | Encrypted backup export/import. See `AppBackupService.Files.cs` for book-file validation and `BackupCompletenessTests.cs` for on-demand and offline restore regressions. |
 | `MainWindow.Settings.Storage.cs`, `StorageUsageService.cs` (Infrastructure) | Active-region storage breakdown and guarded reader-cache/log cleanup. |
 | `Stage3*ViewModels.cs`, `KindleBookCardViewModel.cs` | Device-side view models. |
 

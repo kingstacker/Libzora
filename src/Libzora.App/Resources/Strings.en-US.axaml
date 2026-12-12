@@ -3903,4 +3903,18 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Resend in {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Register</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">The registration verification expired. Request a new code.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Deactivate account</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Deactivation permanently blocks sign-in and signs out all devices. Your account, entitlement records and local library are kept. This does not delete your account.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Account deactivated. You have been signed out.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Delete account</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">Deletion permanently removes your account and associated personal data and signs out all devices. Lifetime purchases and past entitlements require manual review (target: {0} days). Legally required records, local books and your own storage are retained.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Verify with your linked Apple ID.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Verify on a device that supports Sign in with Apple.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Check deletion requests from this device</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Account deleted.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Deletion submitted for manual review.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Deletion is being processed.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Deletion status is uncertain. Check again on this device later.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Type “{0}” to confirm.</x:String>
 </ResourceDictionary>

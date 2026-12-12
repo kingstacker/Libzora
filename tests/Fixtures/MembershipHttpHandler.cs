@@ -36,6 +36,8 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public int DeviceStatusChecks { get; private set; }
     public bool UseMinimalMembershipContract { get; set; } = true;
     public Func<DeviceFeatureStatus, DeviceFeatureStatus>? TransformStatus { get; set; }
+    public bool AllowDeletion { get; set; }
+    private Guid? _reviewReceipt;
     public bool AccountClosed { get; private set; }
     public string UnavailableUsername { get; set; } = "taken_reader";
 
@@ -106,6 +108,13 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             User = User with { EmailVerified = true };
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
         }
+        if (AllowDeletion && action == "deletion-status" && request.Headers.Authorization is null)
+        {
+            var check = await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountDeletionStatusRequest, token);
+            if (_reviewReceipt != check!.RequestId) return new(HttpStatusCode.NotFound);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountDeletionResult("deleted"),
+                AccountJsonContext.Default.AccountDeletionResult) };
+        }
         if (action == "session") SessionChecks++;
         if (request.Headers.Authorization?.Parameter != _bearer || Revoked) return new(HttpStatusCode.Unauthorized);
         if (action == "session") return new(HttpStatusCode.OK) { Content = JsonContent.Create(
@@ -170,6 +179,17 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             if (verification.Code != EmailVerificationCode) return Error(HttpStatusCode.BadRequest, "invalid_email_code");
             User = User with { EmailVerified = true };
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+        }
+        if (AllowDeletion && action == "deletion-request")
+        {
+            if (request.Method == HttpMethod.Get) return new(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new AccountDeletionCapability(true, 7), AccountJsonContext.Default.AccountDeletionCapability) };
+            var submit = await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountDeletionRequest, token);
+            if (submit!.CurrentPassword != _password || submit.Confirmation != "申请删除账号") return new(HttpStatusCode.BadRequest);
+            Revoked = true;
+            _reviewReceipt = submit.RequestId;
+            return new(HttpStatusCode.Accepted) { Content = JsonContent.Create(new AccountDeletionResult("review"),
+                AccountJsonContext.Default.AccountDeletionResult) };
         }
         if (action == "close")
         {

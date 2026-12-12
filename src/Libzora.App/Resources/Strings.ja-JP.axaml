@@ -3898,4 +3898,18 @@
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">{0}秒後に再送信</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">登録</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">登録の確認有効期限が切れました。確認コードを再送信してください。</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">アカウントを停止</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">全端末からログアウトし、以後ログインできません。アカウント、権利の記録、端末の本棚は残ります。削除ではありません。</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">アカウントを停止し、ログアウトしました。</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">アカウントを削除</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">アカウントと関連する個人データを復元できないように削除し、全端末からログアウトします。買い切りや過去の利用権がある場合は手動で確認します（目安：{0} 日以内）。法定保存記録、端末の本、自前のストレージは残ります。</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">連携済みの Apple ID で本人確認してください。</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Apple でサインインに対応した端末で確認してください。</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">この端末からの削除申請を確認</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">アカウントを削除しました。</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">削除申請は手動確認待ちです。</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">削除を処理しています。</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">結果を確認できません。後でこの端末から確認してください。</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">確認のため「{0}」と入力してください。</x:String>
 </ResourceDictionary>

@@ -167,11 +167,48 @@ internal sealed partial class IOSNativeFrontend
                 Publish(Data(("type", "accountDevicesChanged")));
                 return updated;
             }
+            case "settings.account.removal":
+            {
+                var account = await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+                var days = 0;
+                if (account.IsLoggedIn && args.TryGetProperty("expectedAccountId", out _))
+                {
+                    try
+                    {
+                        var policy = await modules.Accounts.Service.GetDeletionCapabilityAsync(ExpectedAccountScope(args), token);
+                        if (policy.Enabled) days = policy.ReviewDays;
+                    }
+                    catch (InvalidOperationException) { /* Old or offline: never offer deletion by mistake. */ }
+                }
+                return Data(("text", AccountRemovalText.For(days)), ("reviewDays", days),
+                    ("hasReceipt", modules.Accounts.Service.HasDeletionReceipt(account)));
+            }
+            case "settings.account.deletion.status":
+            {
+                var list = await modules.Accounts.Service.CheckDeletionStatusAsync(
+                    (AccountRegion)args.GetProperty("region").GetInt32(), Text(args, "serverUrl"),
+                    args.GetProperty("expectedSessionGeneration").GetInt64(), token);
+                return Data(("message", string.Join("\n", list.Select(AccountRemovalText.For(0).Describe))),
+                    ("status", list.Any(x => x != "unknown") ? "accepted" : "unknown"));
+            }
+            case "settings.account.deletion.submit":
+            {
+                var days = args.GetProperty("reviewDays").GetInt32();
+                var copy = AccountRemovalText.For(days);
+                if (Text(args, "confirmation").Trim() != copy.DeleteToken) throw new InvalidOperationException("请求已取消。");
+                var result = await modules.Accounts.Service.RequestDeletionAsync(ExpectedAccountScope(args), days,
+                    "申请删除账号", Text(args, "currentPassword", ""), new AppleSignInCredential
+                    {
+                        IdentityToken = Text(args, "identityToken", ""), Nonce = OptionalText(args, "nonce"),
+                        AuthorizationCode = OptionalText(args, "authorizationCode")
+                    }, token);
+                return Data(("message", copy.Describe(result)), ("status", result));
+            }
             case "settings.account.close":
             {
                 var confirmation = Text(args, "confirmation").Trim();
-                if (confirmation == "注销账号" || string.Equals(confirmation, "DELETE", StringComparison.OrdinalIgnoreCase))
-                    confirmation = "停用账号";
+                if (confirmation != AccountRemovalText.For(0).DisableToken) throw new InvalidOperationException("请求已取消。");
+                confirmation = "停用账号";
                 AppleSignInCredential? credential = null;
                 var identityToken = OptionalText(args, "identityToken");
                 if (!string.IsNullOrWhiteSpace(identityToken))
@@ -189,7 +226,7 @@ internal sealed partial class IOSNativeFrontend
                     confirmation,
                     CancellationToken.None,
                     credential, ExpectedAccountScope(args));
-                return Data(("message", UiText.Get("账号已注销并退出登录。")));
+                return Data(("message", AccountRemovalText.For(0).Disabled));
             }
             case "settings.account.reset.request":
                 var resetRetry = await modules.Accounts.Service.RequestPasswordResetAsync(Text(args, "serverUrl"), Text(args, "username"), token,

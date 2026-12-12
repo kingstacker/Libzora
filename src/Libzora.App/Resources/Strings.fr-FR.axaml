@@ -3898,4 +3898,18 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Renvoyer dans {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Créer un compte</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">La vérification de l'inscription a expiré. Demandez un nouveau code.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Désactiver le compte</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Tous les appareils seront déconnectés sans possibilité de reconnexion. Le compte, les droits enregistrés et la bibliothèque locale sont conservés. Le compte ne sera pas supprimé.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Compte désactivé. Vous êtes déconnecté.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Supprimer le compte</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">Le compte et ses données personnelles seront supprimés définitivement et tous les appareils déconnectés. Les achats à vie et droits passés exigent un examen manuel (objectif : {0} jours). Les archives légales, les livres locaux et votre propre stockage sont conservés.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Confirmez avec votre identifiant Apple associé.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Utilisez un appareil compatible avec Connexion avec Apple.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Vérifier les demandes de suppression de cet appareil</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Compte supprimé.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Demande soumise à un examen manuel.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Suppression en cours.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Résultat incertain. Vérifiez plus tard sur cet appareil.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Tapez « {0} » pour confirmer.</x:String>
 </ResourceDictionary>

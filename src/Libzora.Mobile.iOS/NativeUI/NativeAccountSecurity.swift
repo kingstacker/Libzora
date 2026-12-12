@@ -310,7 +310,16 @@ struct NativePasswordSheet: View {
 struct NativeCloseAccountSheet: View {
     @ObservedObject var store: NativeStore
     @Binding var isPresented: Bool
+    let options: NativeRemovalOptions
+    let deleting: Bool
+    let scope: NativeAccountScope
     var onClosed: (String) -> Void
+
+    private var copy: NativeRemovalOptions.Copy { options.text }
+    private var title: String { deleting ? copy.deleteTitle : copy.disableTitle }
+    private var phrase: String { deleting ? copy.deleteToken : copy.disableToken }
+    private var hint: String { copy.confirmHint.replacingOccurrences(of: "{0}", with: phrase) }
+    private var needsApple: Bool { !passwordConfigured || (deleting && appleLinked) }
 
     @State private var closePassword = ""
     @State private var closeConfirmation = ""
@@ -324,20 +333,23 @@ struct NativeCloseAccountSheet: View {
 
     private var closeConfirmationMatches: Bool {
         let trimmed = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed == (NativeLocalization.language == "zh-CN" ? L("注销账号") : L("注销确认文字"))
+        return trimmed == phrase
     }
 
     private var canSubmit: Bool {
-        guard !busy, closeConfirmationMatches else { return false }
-        if passwordConfigured { return NativeAccountSecurityPolicy.isPassword(closePassword) }
-        return appleLinked
+        guard !busy, closeConfirmationMatches, scope == store.account?.scope,
+              !deleting || options.reviewDays > 0,
+              !needsApple || (appleLinked && NativeAppleSignInCoordinator.available) else { return false }
+        return !passwordConfigured || NativeAccountSecurityPolicy.isPassword(closePassword)
     }
 
     var body: some View {
         NavigationView {
             NativeForm {
                 Section {
-                    Text(L("注销后此账号不可再使用，所有已登录设备会立即退出且无法恢复。本机书库中的本地书籍会保留。"))
+                    Text([store.account?.regionName, user?.username].compactMap { $0 }.joined(separator: " · "))
+                        .font(NativeTheme.font().weight(.semibold))
+                    Text(deleting ? copy.deleteWarning : copy.disableWarning)
                         .font(NativeTheme.font(13))
                         .foregroundStyle(NativeTheme.secondary)
                 }
@@ -351,20 +363,17 @@ struct NativeCloseAccountSheet: View {
                             .accessibilityLabel(L("当前登录密码"))
                             .accessibilityIdentifier("account.close.password")
                     }
-                    TextField(L("输入“注销账号”确认"), text: $closeConfirmation)
+                    TextField(hint, text: $closeConfirmation)
                         .font(NativeTheme.font())
                         .frame(minHeight: 26)
-                        .accessibilityLabel(L("输入“注销账号”确认"))
+                        .accessibilityLabel(hint)
                         .accessibilityIdentifier("account.close.confirmation")
                 } header: {
                     Text(L("安全验证"))
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(passwordConfigured
-                             ? L("请输入当前密码并输入“注销账号”以确认注销。")
-                             : (appleLinked
-                                ? L("请输入“注销账号”确认文字；提交时将通过 Apple ID 验证身份。")
-                                : L("请先设置登录密码后再注销账号。")))
+                        Text(needsApple ? hint + " " + (NativeAppleSignInCoordinator.available
+                             ? copy.appleRequired : copy.appleUnavailable) : hint)
                             .font(NativeTheme.font(12, relativeTo: .caption))
                             .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                         if !closeError.isEmpty {
@@ -382,7 +391,7 @@ struct NativeCloseAccountSheet: View {
                     } label: {
                         HStack {
                             Spacer(minLength: 0)
-                            Text(busy ? L("正在注销账号…") : L("确认注销账号"))
+                            Text(title)
                                 .font(NativeTheme.font().weight(.semibold))
                                 .foregroundStyle(canSubmit ? Color(uiColor: .systemRed) : NativeTheme.muted)
                             Spacer(minLength: 0)
@@ -398,7 +407,7 @@ struct NativeCloseAccountSheet: View {
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .modifier(NativeKeyboardDone())
-            .navigationTitle(L("注销账号"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -425,8 +434,8 @@ struct NativeCloseAccountSheet: View {
         guard canSubmit else { return }
         let currentPassword = passwordConfigured ? closePassword : ""
         let confirmation = closeConfirmation.trimmingCharacters(in: .whitespacesAndNewlines)
-        let needsApple = !passwordConfigured
-        guard let expectedScope = store.account?.scope else { return }
+        let expectedScope = scope
+        guard store.account?.scope == expectedScope else { return }
         busy = true
         closeError = ""
         actionTask = Task {
@@ -436,7 +445,7 @@ struct NativeCloseAccountSheet: View {
                 args["currentPassword"] = currentPassword
                 args["confirmation"] = confirmation
                 if needsApple {
-                    guard let credential = try await NativeAppleSignInCoordinator.authorize("close", store: store, arguments: expectedScope.bridgeArguments) else {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize(deleting ? "delete" : "close", store: store, arguments: expectedScope.bridgeArguments) else {
                         return
                     }
                     args["identityToken"] = credential.identityToken
@@ -446,7 +455,10 @@ struct NativeCloseAccountSheet: View {
                     }
                 }
                 guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
-                let result: MessageResult = try await store.request("settings.account.close", args)
+                args["reviewDays"] = options.reviewDays
+                let result: NativeRemovalResult = try await store.request(
+                    deleting ? "settings.account.deletion.submit" : "settings.account.close", args)
+                if !deleting || result.status != "unknown" { NativeAppleCredentialStore.forget(expectedScope) }
                 guard !Task.isCancelled else { return }
                 // Managed completion publishes canonical signed-out status even if this sheet disappears.
                 closePassword = ""; closeConfirmation = ""; closeError = ""

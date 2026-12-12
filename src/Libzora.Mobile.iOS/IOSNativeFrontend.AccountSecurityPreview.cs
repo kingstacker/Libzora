@@ -10,6 +10,7 @@ internal sealed partial class IOSNativeFrontend
     // Isolated, memory-only UI fixture: no real account, credentials, network or session writes.
     private AccountUser? _securityPreviewUser = new(Guid.NewGuid(), "security_preview",
         "security@example.invalid", true, AppleLinked: true, HasPassword: true);
+    private bool _previewDeletionPending;
     private const string SecurityPreviewPassword = "fictional-ui-password";
 
     private async Task<object?> TryAccountSecurityPreviewAsync(string command, JsonElement args)
@@ -18,7 +19,24 @@ internal sealed partial class IOSNativeFrontend
             || !Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-account-security")) return null;
         switch (command)
         {
-            case "settings.account.get": return SecurityPreviewStatus();
+            case "settings.account.get":
+                if (PreviewDeletionEnabled && _securityPreviewUser is not null)
+                    _securityPreviewUser = _securityPreviewUser with { AppleLinked = false };
+                return SecurityPreviewStatus();
+            case "settings.account.removal":
+                var days = PreviewDeletionEnabled && _securityPreviewUser is not null ? 7 : 0;
+                return Data(("text", AccountRemovalText.For(days)), ("reviewDays", days), ("hasReceipt", _previewDeletionPending));
+            case "settings.account.deletion.submit" when PreviewDeletionEnabled && _securityPreviewUser is not null:
+                if (Text(args, "currentPassword") != SecurityPreviewPassword
+                    || Text(args, "confirmation") != AccountRemovalText.For(7).DeleteToken)
+                    throw new InvalidOperationException(UiText.Get("请求已取消。"));
+                _securityPreviewUser = null;
+                _previewDeletionPending = true;
+                Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
+                return Data(("message", AccountRemovalText.For(7).Review), ("status", "review"));
+            case "settings.account.deletion.status" when _previewDeletionPending:
+                _previewDeletionPending = false;
+                return Data(("message", AccountRemovalText.For(7).Deleted), ("status", "accepted"));
             case "settings.account.profile":
                 if (_securityPreviewUser?.HasPassword != true || Text(args, "currentPassword") != SecurityPreviewPassword)
                     throw new InvalidOperationException(UiText.Get("当前密码不正确。"));
@@ -39,12 +57,12 @@ internal sealed partial class IOSNativeFrontend
                 return SecurityPreviewStatus();
             case "settings.account.close":
                 if (Text(args, "currentPassword") != SecurityPreviewPassword
-                    || Text(args, "confirmation") is not ("注销账号" or "DELETE"))
-                    throw new InvalidOperationException(UiText.Get("请输入“注销账号”确认文字。"));
+                    || Text(args, "confirmation") != AccountRemovalText.For(0).DisableToken)
+                    throw new InvalidOperationException(UiText.Get("请求已取消。"));
                 await Task.Delay(6000);
                 _securityPreviewUser = null;
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
-                return Data(("message", UiText.Get("账号已注销并退出登录。")));
+                return Data(("message", AccountRemovalText.For(0).Disabled));
             case "settings.account.logout":
                 _securityPreviewUser = null;
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
@@ -59,6 +77,9 @@ internal sealed partial class IOSNativeFrontend
             throw new InvalidOperationException(UiText.Get("账号服务暂时不可用，请稍后重试。"));
         return null;
     }
+
+    private static bool PreviewDeletionEnabled =>
+        Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-account-deletion");
 
     private AccountStatus SecurityPreviewStatus() => new("https://accounts.example.test", _securityPreviewUser,
         _securityPreviewUser is null ? null : DateTimeOffset.UtcNow.AddDays(1), AccountRegion.International);

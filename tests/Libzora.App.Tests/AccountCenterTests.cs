@@ -392,7 +392,7 @@ public sealed partial class SettingsTests
             Assert.Single(Get<Grid>("CloseAccountRow").Children);
             var expectedSummary = language == "en-US"
                 ? "All devices will be signed out. Your local library is kept."
-                : "注销后所有设备将退出登录，本地书库不受影响。";
+                : "停用后所有设备将退出登录，本地书库不受影响。";
             Assert.Equal(expectedSummary, ToolTip.GetTip(Get<Button>("CloseAccountButton"))?.ToString());
             await Render();
             AssertWithinAccountViewport(Get<Button>("SignOutButton"), Get<ScrollViewer>("AccountScrollViewer"));
@@ -517,6 +517,40 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
+    public Task AccountRemovalShowsReviewAndSignedOutStatusWithoutClosingAccount() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        using var handler = new MembershipHttpHandler { AllowDeletion = true };
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Email!, MembershipHttpHandler.Password);
+        var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
+        Button Control(string name) => page.FindControl<Button>(name)!;
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Control("DeleteAccountButton").IsVisible && Control("DeleteAccountButton").IsEffectivelyEnabled);
+            Control("DeleteAccountButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Any());
+            var dialog = scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Single();
+            Assert.Contains(handler.User.Username, dialog.FindControl<TextBlock>("ClosureTargetText")!.Text);
+            dialog.FindControl<TextBox>("ClosurePasswordBox")!.Text = MembershipHttpHandler.Password;
+            dialog.FindControl<TextBox>("ClosureConfirmationBox")!.Text = AccountRemovalText.For(7).DeleteToken;
+            var confirm = dialog.FindControl<Button>("ClosureConfirmButton")!;
+            await Until(() => confirm.IsEnabled);
+            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Control("DeletionStatusButton").IsVisible);
+            Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+            Assert.False(handler.AccountClosed);
+            Assert.DoesNotContain("close", handler.RequestedActions);
+            Control("DeletionStatusButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => !Control("DeletionStatusButton").IsVisible);
+            Assert.Contains("deletion-status", handler.RequestedActions);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
+    [Fact]
     public Task AccountProfilePasswordAndClosureWorkThroughTheirControls() => Run(async () =>
     {
         await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
@@ -553,11 +587,11 @@ public sealed partial class SettingsTests
             Assert.Equal("", Get<TextBox>("CurrentPasswordBox").Text);
             Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Assert.Single(Get<Grid>("CloseAccountRow").Children);
-            Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(Get<Button>("CloseAccountButton"))?.ToString());
+            Assert.Equal("停用后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(Get<Button>("CloseAccountButton"))?.ToString());
             Get<Button>("CloseAccountButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Any());
             var confirmation = scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Single();
-            Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", confirmation.FindControl<TextBlock>("ClosureSummaryText")!.Text);
+            Assert.Equal("停用后所有设备将退出登录，本地书库不受影响。", confirmation.FindControl<TextBlock>("ClosureSummaryText")!.Text);
             Assert.False(string.IsNullOrWhiteSpace(confirmation.FindControl<TextBlock>("ClosureWarningText")!.Text));
             await Render();
             Capture(confirmation, "account-closure-confirmation");
@@ -572,7 +606,7 @@ public sealed partial class SettingsTests
             await Until(() => scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Any());
             confirmation = scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Single();
             confirmation.FindControl<TextBox>("ClosurePasswordBox")!.Text = "fictional-new-reader-password";
-            confirmation.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "注销账号";
+            confirmation.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "停用账号";
             await Until(() => confirmation.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             Assert.True(confirmation.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             confirmation.FindControl<Button>("ClosureConfirmButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -993,13 +1027,13 @@ public sealed partial class SettingsTests
             Capture(scope.Window, "desktop-account-center-normal");
 
             var closeButton = Get<Button>("CloseAccountButton");
-            Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(closeButton)?.ToString());
+            Assert.Equal("停用后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(closeButton)?.ToString());
             app.ApplyLanguage("en-US");
             await Render();
             Assert.Equal("All devices will be signed out. Your local library is kept.", ToolTip.GetTip(closeButton)?.ToString());
             app.ApplyLanguage("zh-CN");
             await Render();
-            Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(closeButton)?.ToString());
+            Assert.Equal("停用后所有设备将退出登录，本地书库不受影响。", ToolTip.GetTip(closeButton)?.ToString());
 
             closeButton.BringIntoView();
             ToolTip.SetShowDelay(closeButton, 0);
@@ -1016,7 +1050,7 @@ public sealed partial class SettingsTests
             closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Any());
             var confirmation = scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Single();
-            Assert.Equal("注销后所有设备将退出登录，本地书库不受影响。", confirmation.FindControl<TextBlock>("ClosureSummaryText")!.Text);
+            Assert.Equal("停用后所有设备将退出登录，本地书库不受影响。", confirmation.FindControl<TextBlock>("ClosureSummaryText")!.Text);
             Assert.False(string.IsNullOrWhiteSpace(confirmation.FindControl<TextBlock>("ClosureWarningText")!.Text));
             await Render();
             Capture(confirmation, "desktop-account-closure-dialog");
@@ -1091,7 +1125,7 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
-    public Task AccountClosureWindowAcceptsDeleteInEnglishAndSupportsPasswordlessReauth() => Run(async () =>
+    public Task AccountRemovalSeparatesDeleteAndDeactivateAndSupportsPasswordlessReauth() => Run(async () =>
     {
         await using var scope = await TestWindow.Create();
         var app = (Libzora.App)Application.Current!;
@@ -1105,10 +1139,14 @@ public sealed partial class SettingsTests
             withPassword.FindControl<TextBox>("ClosurePasswordBox")!.Text = MembershipHttpHandler.Password;
             withPassword.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "delete";
             await Render();
+            Assert.False(withPassword.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
+            withPassword.FindControl<TextBox>("ClosureConfirmationBox")!.Text = "deactivate";
+            await Render();
             Assert.True(withPassword.FindControl<Button>("ClosureConfirmButton")!.IsEnabled);
             withPassword.Close(false);
 
-            var passwordless = new AccountClosureWindow(requiresPassword: false);
+            var passwordless = new AccountClosureWindow(requiresPassword: false, reviewDays: 7);
+            Assert.Contains("7 days", passwordless.FindControl<TextBlock>("ClosureWarningText")!.Text);
             passwordless.Show(scope.Window);
             await Render();
             Assert.False(passwordless.FindControl<TextBlock>("ClosurePasswordLabel")!.IsVisible);

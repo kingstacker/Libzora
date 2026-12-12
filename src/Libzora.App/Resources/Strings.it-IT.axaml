@@ -3898,4 +3898,18 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Invia di nuovo tra {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrati</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">La verifica della registrazione è scaduta. Richiedi un nuovo codice.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Disattiva account</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Tutti i dispositivi saranno disconnessi e non potrai più accedere. Account, registri dei diritti e libreria locale restano disponibili. L’account non viene eliminato.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Account disattivato e disconnesso.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Elimina account</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">L’account e i dati personali associati saranno eliminati definitivamente e tutti i dispositivi disconnessi. Acquisti a vita e diritti passati richiedono verifica manuale (obiettivo: {0} giorni). Restano i registri previsti dalla legge, i libri locali e lo spazio di archiviazione personale.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Verifica con l’ID Apple associato.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Usa un dispositivo compatibile con Accedi con Apple.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Controlla le richieste di eliminazione da questo dispositivo</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Account eliminato.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Richiesta inviata per verifica manuale.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Eliminazione in corso.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Esito incerto. Ricontrolla più tardi su questo dispositivo.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Digita «{0}» per confermare.</x:String>
 </ResourceDictionary>

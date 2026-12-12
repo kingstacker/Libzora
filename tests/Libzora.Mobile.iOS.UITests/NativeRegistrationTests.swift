@@ -379,6 +379,30 @@ final class NativeAccountSecurityTests: XCTestCase {
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 
+    func testDeletionRequiresSeparateConfirmationAndKeepsStatusAfterSignOut() {
+        app.terminate()
+        app.launchArguments.append("--libzora-test-account-deletion")
+        app.launch()
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let delete = app.buttons["account.deletion.open"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 15))
+        reveal(delete); delete.tap()
+        fillSecure("account.close.password", "fictional-ui-password")
+        let confirm = app.buttons["account.close.confirm"]
+        XCTAssertFalse(confirm.isEnabled)
+        let phrase = app.textFields["account.close.confirmation"]
+        phrase.tap(); phrase.typeText("申请删除账号"); dismissKeyboard()
+        reveal(confirm)
+        XCTAssertTrue(confirm.isEnabled)
+        confirm.tap()
+        let receipt = app.buttons["account.deletion.status"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["account.deletion.open"].exists)
+        receipt.tap()
+        XCTAssertTrue(wait { !receipt.exists })
+    }
+
     func testSecuritySheetsRejectSwipeDismissDuringSubmittedMutations() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
@@ -426,11 +450,11 @@ final class NativeAccountSecurityTests: XCTestCase {
         reveal(close); close.tap()
         fillSecure("account.close.password", "fictional-ui-password")
         let confirmation = app.textFields["account.close.confirmation"]
-        confirmation.tap(); confirmation.typeText("注销账号"); dismissKeyboard()
+        confirmation.tap(); confirmation.typeText("停用账号"); dismissKeyboard()
         let confirm = app.buttons["account.close.confirm"]
         reveal(confirm)
         XCTAssertTrue(confirm.isEnabled)
-        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-注销二次确认")
+        print("LIBZORA_VISUAL_CHECKPOINT:账号安全-停用二次确认")
         confirm.tap()
         dragSheetDown()
         XCTAssertTrue(app.textFields["account.close.confirmation"].exists)

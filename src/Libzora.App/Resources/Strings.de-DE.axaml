@@ -3898,4 +3898,18 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">Erneut senden in {0}s</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">Registrieren</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">Die Registrierungsbestätigung ist abgelaufen. Fordere einen neuen Code an.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">Konto deaktivieren</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">Alle Geräte werden abgemeldet. Eine erneute Anmeldung ist nicht möglich. Konto, Berechtigungsnachweise und lokale Bibliothek bleiben erhalten. Das Konto wird nicht gelöscht.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">Konto deaktiviert und abgemeldet.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">Konto löschen</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">Das Konto und zugehörige persönliche Daten werden unwiderruflich gelöscht. Alle Geräte werden abgemeldet. Dauerkäufe und frühere Ansprüche werden manuell geprüft (Ziel: {0} Tage). Gesetzlich vorgeschriebene Nachweise, lokale Bücher und eigener Speicher bleiben erhalten.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">Mit der verknüpften Apple-ID bestätigen.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Auf einem Gerät mit „Mit Apple anmelden“ bestätigen.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">Löschanträge von diesem Gerät prüfen</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">Konto gelöscht.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">Löschantrag zur manuellen Prüfung eingereicht.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">Löschantrag wird bearbeitet.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Ergebnis unklar. Später auf diesem Gerät erneut prüfen.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">Zur Bestätigung „{0}“ eingeben.</x:String>
 </ResourceDictionary>

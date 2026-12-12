@@ -1,6 +1,21 @@
 import AuthenticationServices
 import SwiftUI
 
+struct NativeRemovalResult: Decodable {
+    let message: String
+    let status: String?
+}
+
+struct NativeRemovalOptions: Decodable {
+    struct Copy: Decodable {
+        let disableTitle, disableToken, disableWarning: String
+        let deleteTitle, deleteToken, deleteWarning, appleRequired, appleUnavailable, checkStatus, confirmHint: String
+    }
+    let reviewDays: Int
+    let hasReceipt: Bool
+    let text: Copy
+}
+
 struct NativeAccountPage: View {
     @ObservedObject var store: NativeStore
     @State private var serverUrl = ""
@@ -14,6 +29,10 @@ struct NativeAccountPage: View {
     @State private var showingEditProfile = false
     @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
+    @State private var deleting = false
+    @State private var removal: NativeRemovalOptions?
+    @State private var removalScope: NativeAccountScope?
+    @State private var receiptCheckBusy = false
     @State private var loading = true
     @State private var busy = false
     @State private var status = ""
@@ -51,12 +70,30 @@ struct NativeAccountPage: View {
             }
         }
         .sheet(isPresented: $showingCloseAccount) {
-            NativeCloseAccountSheet(store: store, isPresented: $showingCloseAccount) { message in
-                serverUrl = store.account?.serverUrl ?? serverUrl
-                status = message
+            if let removal, let scope = removalScope {
+                NativeCloseAccountSheet(store: store, isPresented: $showingCloseAccount,
+                                        options: removal, deleting: deleting, scope: scope) { message in
+                    serverUrl = store.account?.serverUrl ?? serverUrl
+                    status = message
+                    store.showToast(message)
+                }
             }
         }
         .task { await load() }
+        .task(id: store.account?.sessionGeneration) { await loadRemovalOptions() }
+        .onChange(of: showingCloseAccount) { visible in
+            if !visible { Task { await loadRemovalOptions() } }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if removal?.hasReceipt == true, let account = store.account, let options = removal {
+                Button(options.text.checkStatus) { checkReceipt(account) }
+                    .font(NativeTheme.font(13))
+                    .disabled(receiptCheckBusy || busy || loading)
+                    .padding(.vertical, 10).frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                    .accessibilityIdentifier("account.deletion.status")
+            }
+        }
         .onReceive(registrationClock) { registrationNow = $0 }
         .onChange(of: store.account?.scope) { _ in
             emailCodeSent = false; emailCode = ""; verificationResendAt = .distantPast; linkPassword = ""
@@ -354,20 +391,56 @@ struct NativeAccountPage: View {
         }
     }
 
+    private func loadRemovalOptions() async {
+        let account = store.account
+        let generation = account?.sessionGeneration
+        if !showingCloseAccount { removal = nil; removalScope = nil }
+        guard let account else { return }
+        let options: NativeRemovalOptions? = try? await store.request(
+            "settings.account.removal", account.scope?.bridgeArguments ?? [:])
+        guard !Task.isCancelled, generation == store.account?.sessionGeneration,
+              account.scope == store.account?.scope, account.serverUrl == store.account?.serverUrl,
+              account.region == store.account?.region, !showingCloseAccount else { return }
+        removal = options
+        removalScope = account.scope
+    }
+
+    private func checkReceipt(_ account: AccountStatus) {
+        receiptCheckBusy = true
+        Task {
+            defer { receiptCheckBusy = false }
+            do {
+                let result: NativeRemovalResult = try await store.request("settings.account.deletion.status", [
+                    "region": account.region, "serverUrl": account.serverUrl,
+                    "expectedSessionGeneration": account.sessionGeneration ?? 0
+                ])
+                if let scope = account.scope, result.status == "accepted" { NativeAppleCredentialStore.forget(scope) }
+                guard account.region == store.account?.region else { return }
+                status = result.message
+                store.showToast(result.message)
+                await loadRemovalOptions()
+            } catch { store.showToast(error.localizedDescription) }
+        }
+    }
+
     @ViewBuilder private var closeAccountSection: some View {
-        Section {
-            Button(role: .destructive) {
-                showingCloseAccount = true
-            } label: {
-                HStack {
-                    Text(L("注销账号"))
-                    Spacer()
+        if let removal, let scope = removalScope, scope == store.account?.scope {
+            Section {
+                Button(removal.text.disableTitle, role: .destructive) {
+                    deleting = false
+                    showingCloseAccount = true
                 }
-                .contentShape(Rectangle())
+                .accessibilityIdentifier("account.close.open")
+            } footer: { accountFooterText(removal.text.disableWarning) }
+            if removal.reviewDays > 0 {
+                Section {
+                    Button(removal.text.deleteTitle, role: .destructive) {
+                        deleting = true
+                        showingCloseAccount = true
+                    }
+                    .accessibilityIdentifier("account.deletion.open")
+                } footer: { accountFooterText(removal.text.deleteWarning) }
             }
-            .accessibilityIdentifier("account.close.open")
-        } footer: {
-            accountFooterText(L("注销后当前账号不可再使用，所有已登录设备将下线，此操作不可撤销；本机已保存的书籍不会被删除。"))
         }
     }
 }

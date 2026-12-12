@@ -3898,4 +3898,18 @@
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">{0}초 후 재전송</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">회원가입</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">등록 확인이 만료되었습니다. 인증 코드를 다시 보내세요.</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">계정 비활성화</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">모든 기기에서 로그아웃되며 다시 로그인할 수 없습니다. 계정과 이용 권한 기록, 로컬 서재는 유지됩니다. 계정이 삭제되지는 않습니다.</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">계정이 비활성화되고 로그아웃되었습니다.</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">계정 삭제</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">DELETE</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">계정 및 관련 개인 데이터를 영구 삭제하고 모든 기기에서 로그아웃합니다. 평생 이용권이나 과거 권한은 수동 검토가 필요합니다(목표: {0}일 이내). 법정 보존 기록, 기기의 책, 개인 저장소는 유지됩니다.</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">연결된 Apple ID로 본인 인증하세요.</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">Apple로 로그인을 지원하는 기기에서 인증하세요.</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">이 기기의 삭제 요청 확인</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">계정이 삭제되었습니다.</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">삭제 요청이 수동 검토 대기 중입니다.</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">삭제 요청 처리 중입니다.</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">결과를 확인할 수 없습니다. 나중에 이 기기에서 다시 확인하세요.</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">확인하려면 “{0}”을 입력하세요.</x:String>
 </ResourceDictionary>

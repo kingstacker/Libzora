@@ -69,7 +69,10 @@ extension NativeStore {
     func acceptSnapshot(_ value: AccountStatus, revision: Int) {
         guard !Task.isCancelled, revision == accountRevision,
               (value.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) else { return }
-        account = value
+        // A foreground credential recheck is still a revision barrier, but
+        // publishing an identical snapshot invalidates the entire visible shell.
+        if account == value { accountRevision += 1 }
+        else { account = value }
     }
 
     func reloadAccount(validate: Bool = false) async throws {

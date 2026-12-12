@@ -1,5 +1,6 @@
 using System.Globalization;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.iOSHead;
 
@@ -48,6 +49,24 @@ internal static class IOSNativeBookLibraryPolicy
 
     internal static string ExportFileName(string title, BookFile file) =>
         BookFileNamePolicy.CreateRenamedFileName(Path.GetFileName(file.RelativePath), title);
+
+    internal static async Task<bool> SendKindleAfterConfirmationAsync(
+        KindleEmailSettings settings, string path, string title,
+        Func<string, string, string, Task<bool>> confirm,
+        Func<KindleEmailSettings, string, string, CancellationToken, Task> send,
+        CancellationToken token)
+    {
+        // Use a stable snapshot: changing settings cannot redirect a confirmed transfer.
+        var delivery = settings.Clone();
+        var summary = $"{UiText.Get("收件人")}: {delivery.KindleEmailAddress}\n"
+            + $"{UiText.Get("SMTP 服务器")}: {delivery.SmtpHost}\n"
+            + $"{UiText.Get("书名")}: {title}\n📎 {Path.GetFileName(path)}";
+        token.ThrowIfCancellationRequested();
+        if (!await confirm(UiText.Get("发送到 Kindle"), summary, UiText.Get("发送"))) return false;
+        token.ThrowIfCancellationRequested();
+        await send(delivery, path, title, token);
+        return true;
+    }
 
     internal static bool ImportFailedCompletely(ImportBatchResult result) =>
         result.FailureCount > 0 && result.SuccessCount == 0;

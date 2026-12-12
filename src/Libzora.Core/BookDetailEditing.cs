@@ -4,8 +4,6 @@ namespace Libzora.Core;
 
 public static class BookDetailEditing
 {
-    public const string DeveloperPassword = "1314";
-
     public static bool TryParseRating(string? text, out double? rating)
     {
         rating = null;

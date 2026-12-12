@@ -8,6 +8,18 @@ struct NativeReaderPresentationLogicTests {
             assertions += 1
             if !condition { fatalError(message) }
         }
+        for pending in [false, true] {
+            for target in [nil, 0, 1, 2, 3] as [Int?] {
+                let launch = NativeWidgetNavigationPolicy.launchDestination
+                check(launch(false, false, target, pending) == .retry, "A failed shelf must expose Retry even with a link")
+                check(launch(true, true, target, pending) == .retry, "A cancelled launch releases the cover")
+                let expected: NativeWidgetNavigationPolicy.LaunchDestination =
+                    target != nil ? .tab : (pending ? .reader : .shelf)
+                check(launch(true, false, target, pending) == expected, "The latest explicit tab wins over saved state")
+            }
+        }
+        check(NativeWidgetNavigationPolicy.launchTransitionDuration <= 0.2
+            && NativeReaderPresentationPolicy.widgetTransitionDuration <= 0.2, "Do not add a branding delay to first use")
         var entry = NativeReaderPresentationPolicy()
         check(!entry.begin(ready: false, frameReady: false, frameRevision: 0,
             acknowledgedRevision: nil, hasError: false, sessionIsCurrent: true), "A mounted reader is not a rendered page")

@@ -46,7 +46,12 @@ internal static class IOSMobileHost
             PreferredLanguages: () => NSLocale.PreferredLanguages,
             SyncProviders: CreateSyncProviders(),
             IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
-            TtsCacheDirectory: ttsCacheDirectory);
+            TtsCacheDirectory: ttsCacheDirectory)
+        {
+#if LIBZORA_SWIFT_UI
+            UsesNativeRoot = true
+#endif
+        };
     }
 
     private static SyncProviderRegistry CreateSyncProviders()

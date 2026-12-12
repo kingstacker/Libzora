@@ -79,7 +79,11 @@ public sealed record MobileServices(
     Func<bool>? IsSystemLowPowerMode = null,
     string? TtsCacheDirectory = null,
     FishAudioSettingsStore? FishAudioSettings = null,
-    bool RequireSyncBuyout = false);
+    bool RequireSyncBuyout = false)
+{
+    /// The platform presents its own shelf and consent screen, not Avalonia's tab hierarchy.
+    public bool UsesNativeRoot { get; init; }
+}
 
 /// <summary>Fallback for hosts without a document picker (designer, preview).</summary>
 public sealed class NoFileImportSource : IFileImportSource

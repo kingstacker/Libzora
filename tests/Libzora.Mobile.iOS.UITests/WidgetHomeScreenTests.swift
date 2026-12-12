@@ -17,7 +17,7 @@ final class WidgetHomeScreenTests: XCTestCase {
         home.swipeLeft()
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         print("WIDGET_PAGE: \(home.pageIndicators.firstMatch.value ?? "unknown")")
-        XCTAssertTrue(element(containing: "阅读之树", in: home).waitForExistence(timeout: 20), home.debugDescription)
+        XCTAssertTrue(element(containing: "阅读伙伴", in: home).waitForExistence(timeout: 20), home.debugDescription)
         let hasContinueBooks = element(containing: "继续阅读", in: home).exists
         let hasEmptyShelf = element(containing: "书架还空着", in: home).exists
         XCTAssertTrue(hasContinueBooks || hasEmptyShelf, "Continue widget must show either books or its empty shelf state: \(home.debugDescription)")
@@ -28,7 +28,7 @@ final class WidgetHomeScreenTests: XCTestCase {
 
         home.swipeLeft()
         RunLoop.current.run(until: Date().addingTimeInterval(3))
-        XCTAssertTrue(element(containing: "阅读之树", in: home).waitForExistence(timeout: 15), home.debugDescription)
+        XCTAssertTrue(element(containing: "阅读伙伴", in: home).waitForExistence(timeout: 15), home.debugDescription)
         XCTAssertTrue(element(containing: "阅读数据", in: home).exists, home.debugDescription)
         XCTAssertTrue(element(containing: "累计阅读", in: home).exists, home.debugDescription)
         capture("小组件-中号树与大号数据")

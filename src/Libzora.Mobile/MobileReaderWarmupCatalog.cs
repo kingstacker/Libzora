@@ -24,8 +24,13 @@ public sealed class MobileReaderWarmupCatalog
         get
         {
             lock (_gate)
+            {
+                // Update and Complete keep attempts a subset of current versions.
+                // An idle foreground resume should not scan a fully warmed shelf.
+                if (_attempted.Count == _books.Length) return [];
                 return _books.Where(book => _attempted.GetValueOrDefault(book.Id) != book.Version)
                     .Select(book => book.Id).ToArray();
+            }
         }
     }
 

@@ -336,7 +336,10 @@ public sealed partial class ReaderPageTransitionTests
                 Host.SetPaginatedChapterNeighbors(Chapters[chapter], chapter > 0 ? Chapters[chapter - 1] : null,
                     [], chapter + 1 < Chapters.Length ? Chapters[chapter + 1] : null, []);
             }
-            var target = new Uri(Chapters[chapter] + (fragment is null ? "" : "#" + fragment));
+            // Append the fragment to a file URI, not to a filesystem path
+            // (where '#' would be escaped as part of the filename).
+            var target = new Uri(Chapters[chapter]);
+            if (fragment is not null) target = new Uri(target.AbsoluteUri + "#" + Uri.EscapeDataString(fragment));
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Completed(object? sender, ReaderNavigationCompletedEventArgs args)
             {

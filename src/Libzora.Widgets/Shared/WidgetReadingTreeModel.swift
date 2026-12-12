@@ -528,3 +528,42 @@ struct KkReadingTreeProfile: Equatable {
         return WidgetLocalization.nextStageHint(formatted, target: targetName, language)
     }
 }
+
+extension KkTreeStage {
+    /// A single cumulative clock drives every companion. No per-character
+    /// experience counter or duplicate time thresholds.
+    var petMilestone: ReadingCompanion.Milestone {
+        switch self {
+        case .seed: return .nest
+        case .sprout: return .peek
+        case .seedling: return .sprout
+        case .sapling: return .bow
+        case .leafy: return .star
+        case .lush: return .spectacles
+        case .ancient: return .graduate
+        }
+    }
+
+    func petTitle(_ language: WidgetLanguage) -> String {
+        switch self {
+        case .seed: return WidgetLocalization.pick(language, [.zhCN: "初次见面", .zhHant: "初次見面", .enUS: "First Hello"])
+        case .sprout: return WidgetLocalization.pick(language, [.zhCN: "好奇探头", .zhHant: "好奇探頭", .enUS: "Curious Paws"])
+        case .seedling: return WidgetLocalization.pick(language, [.zhCN: "识字新芽", .zhHant: "識字新芽", .enUS: "Little Sprout"])
+        case .sapling: return WidgetLocalization.pick(language, [.zhCN: "伴读学徒", .zhHant: "伴讀學徒", .enUS: "Reading Buddy"])
+        case .leafy: return WidgetLocalization.pick(language, [.zhCN: "阅读小星", .zhHant: "閱讀小星", .enUS: "Reading Star"])
+        case .lush: return WidgetLocalization.pick(language, [.zhCN: "博览群书", .zhHant: "博覽群書", .enUS: "Bookworm"])
+        case .ancient: return WidgetLocalization.pick(language, [.zhCN: "藏书博士", .zhHant: "藏書博士", .enUS: "Book Scholar"])
+        }
+    }
+}
+
+extension KkReadingTreeProfile {
+    func petHint(_ language: WidgetLanguage) -> String {
+        guard let next = nextStage, let remaining = remainingSecondsToNext else {
+            return WidgetLocalization.pick(language, [.zhCN: "下一本，也陪你读", .zhHant: "下一本，也陪你讀",
+                                                        .enUS: "Ready for the next book"])
+        }
+        return WidgetLocalization.nextStageHint(KkFormat.duration(remaining, language: language),
+                                                 target: next.petTitle(language), language)
+    }
+}

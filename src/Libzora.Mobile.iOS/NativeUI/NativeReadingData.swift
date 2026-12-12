@@ -1,6 +1,17 @@
 import SwiftUI
 import UIKit
 
+// PlainButtonStyle dims the entire label while pressed, including the cover.
+// Draw feedback behind the row so the image remains at full opacity.
+private struct MaterialHeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
+        }
+    }
+}
+
 struct NativeMaterials: View {
     @ObservedObject var store: NativeStore
     @State private var entries: [MaterialRecord] = []
@@ -104,41 +115,53 @@ struct NativeMaterials: View {
                         let bookTitle = book?.title ?? records.first?.bookTitle ?? L("未知书名")
                         let coverKey = "materials:\(id)"
                         let collapsed = collapsedBookIds.contains(id)
-                        Button {
-                            openedEntryId = nil
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                if collapsed { collapsedBookIds.remove(id) }
-                                else { collapsedBookIds.insert(id) }
-                            }
-                        } label: {
-                            HStack(spacing: 14) {
-                                if let book {
-                                    BookCover(book: book, width: 48, height: 68)
-                                        .trackBookOpenFrame(key: coverKey)
-                                } else {
-                                    BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath,
-                                              updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                        // Give the lazy stack one stable child per book. Only its entries come and go.
+                        VStack(alignment: .leading, spacing: 0) {
+                            Button {
+                                openedEntryId = nil
+                                var transaction = Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.22))
+                                transaction.disablesAnimations = reduceMotion
+                                withTransaction(transaction) {
+                                    if collapsed { collapsedBookIds.remove(id) }
+                                    else { collapsedBookIds.insert(id) }
                                 }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(bookTitle + (book == nil ? L("（已移出书库）") : ""))
-                                        .font(NativeTheme.font(15)).lineLimit(2)
-                                    Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
-                                        .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
-                            }.padding(.vertical, 12).contentShape(Rectangle())
-                        }.id(id).buttonStyle(.plain).allowsHitTesting(!store.openingReader)
-                            .accessibilityValue(collapsed ? L("展开") : L("收起"))
-                            .accessibilityIdentifier("materials.book.\(id)")
+                            } label: {
+                                HStack(spacing: 14) {
+                                    if let book {
+                                        BookCover(book: book, width: 48, height: 68)
+                                            .trackBookOpenFrame(key: coverKey)
+                                    } else {
+                                        BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath,
+                                                  updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(bookTitle + (book == nil ? L("（已移出书库）") : ""))
+                                            .font(NativeTheme.font(15)).lineLimit(2)
+                                        Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
+                                            .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
+                                        .frame(width: 16, height: 16)
+                                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                                        // Button release can supply its own animation even after a nonanimated toggle.
+                                        .transaction { if reduceMotion { $0.animation = nil } }
+                                        .accessibilityHidden(true)
+                                }.padding(.vertical, 12).contentShape(Rectangle())
+                            }
+                                .buttonStyle(MaterialHeaderButtonStyle())
+                                .allowsHitTesting(!store.openingReader)
+                                .accessibilityValue(collapsed ? L("展开") : L("收起"))
+                                .accessibilityIdentifier("materials.book.\(id)")
 
-                        if !collapsed {
-                            VStack(spacing: 6) {
-                                ForEach(records) { item in
-                                    materialEntry(item, book: book, coverKey: coverKey)
+                            if !collapsed {
+                                VStack(spacing: 6) {
+                                    ForEach(records) { item in
+                                        materialEntry(item, book: book, coverKey: coverKey)
+                                    }
                                 }
+                                .padding(.bottom, 14)
                             }
-                            .padding(.bottom, 14)
                         }
                     }
                 }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 4).padding(.bottom, 28)

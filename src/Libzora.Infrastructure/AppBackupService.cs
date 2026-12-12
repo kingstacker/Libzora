@@ -8,6 +8,15 @@ namespace Libzora.Infrastructure;
 /// <summary>The failed import could not be rolled back; startup recovery must run before more writes.</summary>
 public sealed class AppBackupRollbackException(string message, Exception innerException) : IOException(message, innerException);
 
+/// <summary>Do not include book titles, file paths or hashes in error reports.</summary>
+public sealed class IncompleteBookBackupException(int fileCount, bool restoring) : IOException(
+    UiText.Get(restoring ? RestoreMessage : ExportMessage, fileCount))
+{
+    public const string RestoreMessage = "备份中的书籍文件或清单不完整，当前书库未更改。请换用完整备份。";
+    public const string ExportMessage = "有 {0} 个书籍文件缺失或校验失败。请开启“同步时下载书籍文件”并同步，或重新导入原书后再备份。";
+    public int FileCount { get; } = fileCount;
+}
+
 /// <summary>Coarse backup progress for a progress bar; fraction is 0..1.</summary>
 public sealed record AppBackupProgress(double Fraction, string Message);
 
@@ -110,6 +119,8 @@ public sealed partial class AppBackupService
                 .SelectMany(source => EnumerateExportFiles(source.Directory)
                     .Select(path => (Path: path, Entry: $"{source.Prefix}/{RelativeEntryPath(source.Directory, path)}")))
                 .ToList();
+            var required = await CheckBookFilesAsync(databaseSnapshotPath, summary.FileCount,
+                files, restoring: false, cancellationToken);
             var totalBytes = files.Sum(file => new FileInfo(file.Path).Length)
                 + new FileInfo(databaseSnapshotPath).Length;
             var processedBytes = 0L;
@@ -137,7 +148,8 @@ public sealed partial class AppBackupService
                 foreach (var file in files)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    ReportFile(await AddFileEntryAsync(archive, file.Path, file.Entry, cancellationToken));
+                    required.TryGetValue(file.Entry, out var expected);
+                    ReportFile(await AddFileEntryAsync(archive, file.Path, file.Entry, cancellationToken, expected));
                 }
                 await AddJsonEntryAsync(archive, SettingsEntryName, settings, cancellationToken);
             }
@@ -217,7 +229,14 @@ public sealed partial class AppBackupService
                 throw new InvalidDataException("备份包缺少书库数据库。 ");
 
             var summary = await ValidateDatabaseAsync(stagedDatabasePath, cancellationToken);
+            if (summary.BookCount != manifest.BookCount || summary.FileCount != manifest.FileCount)
+                throw new IncompleteBookBackupException(0, restoring: true);
             await NormalizeSnapshotPathsAsync(stagedDatabasePath, cancellationToken);
+            // Check the authenticated staging area before touching the current library.
+            var stagedLibraryPath = Path.Combine(stagingRoot, "library");
+            await CheckBookFilesAsync(stagedDatabasePath, summary.FileCount,
+                EnumerateExportFiles(stagedLibraryPath).Select(path =>
+                    (path, $"library/{RelativeEntryPath(stagedLibraryPath, path)}")), restoring: true, cancellationToken);
             await using (var staged = new SqliteConnection($"Data Source={stagedDatabasePath};Pooling=False"))
             {
                 await staged.OpenAsync(cancellationToken);
@@ -236,7 +255,6 @@ public sealed partial class AppBackupService
                 currentKindleEmailSettings);
             var importedS3Settings = BuildImportedS3Settings(backupSettings?.S3, currentS3Settings);
 
-            var stagedLibraryPath = Path.Combine(stagingRoot, "library");
             var stagedCoversPath = Path.Combine(stagingRoot, "covers");
             var stagedReadingMaterialCoversPath = Path.Combine(stagingRoot, ReadingMaterialCoversDirectory);
             var stagedTrashPath = Path.Combine(stagingRoot, "trash");

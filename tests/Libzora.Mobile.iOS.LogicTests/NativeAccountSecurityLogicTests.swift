@@ -39,6 +39,55 @@ struct NativeAccountSecurityLogicTests {
         precondition(scope != NativeAccountScope(region: 1, accountId: "another-account"))
         precondition(scope != NativeAccountScope(region: 1, accountId: "fictional-account", serverUrl: "https://other.example.test"))
         precondition(scope != NativeAccountScope(region: 1, accountId: "fictional-account", sessionGeneration: 1))
-        print("Native account security: UTF-16 bounds, Unicode whitespace, username, revoked credentials and scope isolation passed")
+        passwordResetContinuation()
+        print("Native account security: UTF-16 bounds, Unicode whitespace, username, revoked credentials, scope isolation and password reset continuation passed")
+    }
+
+    private static func passwordResetContinuation() {
+        typealias Scope = NativePasswordResetFlow.Scope
+        func scope(_ username: String = "reader", region: Int = 1,
+                   url: String = "https://accounts.example.test", generation: Int64 = 1) -> Scope {
+            Scope(region: region, serverUrl: url, sessionGeneration: generation, username: username)
+        }
+        let now = Date(timeIntervalSince1970: 123456)
+        let cooldown = now.addingTimeInterval(60)
+        let reader = scope()
+        var flow = NativePasswordResetFlow()
+        precondition(!flow.canResume(reader, now: now))
+        flow.recordRequest(reader, accepted: true, retryAfter: 60, now: now)
+
+        // Back to login drops form secrets, not the pending request. Only resend waits.
+        precondition(flow.canResume(scope(" reader\n"), now: now))
+        precondition(flow.blockedUntil(reader, resend: false, now: now) <= now)
+        precondition(flow.blockedUntil(reader, resend: true, now: now) == cooldown)
+        precondition(flow.canResume(reader, now: cooldown))
+        precondition(flow.blockedUntil(reader, resend: true, now: cooldown) <= cooldown)
+        for other in [scope("Reader"), scope(region: 0), scope(url: "https://other.example.test"),
+                      scope(generation: 2)] {
+            precondition(!flow.canResume(other, now: now))
+            precondition(flow.blockedUntil(other, resend: false, now: now) <= now)
+        }
+        precondition(scope("é") != scope("e\u{301}"))
+
+        // A failed request never creates or replaces a pending scope.
+        flow.recordRequest(scope("other"), accepted: false, retryAfter: 60, now: now)
+        precondition(!flow.canResume(scope("other"), now: now))
+        precondition(flow.blockedUntil(scope("other"), resend: false, now: now) == cooldown)
+        flow.recordRequest(reader, accepted: false, retryAfter: 30, now: cooldown)
+        precondition(flow.canResume(reader, now: cooldown))
+        precondition(flow.blockedUntil(reader, resend: true, now: cooldown) == cooldown.addingTimeInterval(30))
+        precondition(!flow.canResume(reader, now: now.addingTimeInterval(1800)))
+
+        // Explicit resend renews the local window. Server expiry still wins.
+        flow.recordRequest(reader, accepted: true, retryAfter: 60, now: now.addingTimeInterval(90))
+        precondition(flow.canResume(reader, now: now.addingTimeInterval(1800)))
+        flow.expireCode()
+        precondition(!flow.canResume(reader, now: now.addingTimeInterval(91)))
+        precondition(flow.blockedUntil(reader, resend: false, now: now.addingTimeInterval(91))
+            == now.addingTimeInterval(150))
+        flow.recordRequest(reader, accepted: true, retryAfter: nil, now: now.addingTimeInterval(151))
+        flow.recordRequest(scope("other"), accepted: true, retryAfter: nil, now: now.addingTimeInterval(152))
+        precondition(!flow.canResume(reader, now: now.addingTimeInterval(153)))
+        precondition(flow.canResume(scope("other"), now: now.addingTimeInterval(153)))
     }
 }

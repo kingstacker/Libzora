@@ -24,7 +24,7 @@ struct NativeAccountAuthView: View {
     @State private var resetCode = ""
     @State private var resetPassword = ""
     @State private var resetConfirmation = ""
-    @State private var resetResendAt = Date.distantPast
+    @State private var resetFlow = NativePasswordResetFlow()
     @State private var showPassword = false
     @State private var showConfirmation = false
     @State private var showResetPassword = false
@@ -131,9 +131,9 @@ struct NativeAccountAuthView: View {
         .onChange(of: loading) { _ in notifyInitialUnavailableIfNeeded() }
         .onReceive(clock) { registrationNow = $0 }
         .onChange(of: email) { _ in invalidatePendingIfNeeded() }
-        .onChange(of: username) { _ in
-            invalidatePendingIfNeeded()
-            if resetMode { cancelReset(); status = L("已返回登录。") }
+        .onChange(of: username) { _ in invalidatePendingIfNeeded() }
+        .onChange(of: resetScope) { _ in
+            if resetMode { cancelReset() }
         }
         .onChange(of: password) { _ in invalidatePendingIfNeeded() }
         .onChange(of: confirmation) { _ in invalidatePendingIfNeeded() }
@@ -355,6 +355,18 @@ struct NativeAccountAuthView: View {
 
     @ViewBuilder private var secondaryAction: some View {
         HStack {
+            let blockedUntil = resetFlow.blockedUntil(resetScope, resend: resetMode, now: registrationNow)
+            if resetMode {
+                Button { beginReset(resend: true) } label: {
+                    Text(mailActionTitle(L("重新发送验证码"), until: blockedUntil))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy || loading || !accountAvailable || blockedUntil > registrationNow)
+                .accessibilityIdentifier("account.reset.resend")
+            }
             Spacer(minLength: 0)
             if resetMode {
                 Button { cancelReset() } label: {
@@ -368,13 +380,13 @@ struct NativeAccountAuthView: View {
                 .accessibilityIdentifier("account.reset.cancel")
             } else if !register && accountAvailable {
                 Button { beginReset() } label: {
-                    Text(mailActionTitle(L("忘记密码？"), until: resetResendAt))
+                    Text(mailActionTitle(L("忘记密码？"), until: blockedUntil))
                         .font(NativeTheme.font(13, relativeTo: .subheadline))
                         .foregroundStyle(NativeTheme.secondary)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(busy || resetResendAt > registrationNow)
+                .disabled(busy || loading || blockedUntil > registrationNow)
                 .accessibilityIdentifier("account.forgot")
             }
         }
@@ -641,37 +653,56 @@ struct NativeAccountAuthView: View {
         }
     }
 
-    private func beginReset() {
+    private var resetScope: NativePasswordResetFlow.Scope {
+        .init(region: region, serverUrl: activeServerUrl,
+              sessionGeneration: store.account?.sessionGeneration ?? 0, username: username)
+    }
+
+    private func beginReset(resend: Bool = false) {
         guard accountAvailable else { showingRegionUnavailableAlert = true; return }
-        guard resetResendAt <= Date(), !busy, !register else { return }
-        let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
+        guard !busy, !loading, !register, resend == resetMode else { return }
+        let scope = resetScope
+        let now = Date()
+        guard !scope.identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
+        if !resend && resetFlow.canResume(scope, now: now) {
+            clearSecrets()
+            resetMode = true; status = ""
+            return
+        }
+        guard resetFlow.blockedUntil(scope, resend: resend, now: now) <= now else { return }
         busy = true; status = L("正在发送验证码…")
         actionTask = Task {
             defer { busy = false }
             do {
                 let result: MessageResult = try await store.requestWithCaptcha(
                     "settings.account.reset.request",
-                    ["serverUrl": activeServerUrl, "username": identifier, "region": region, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0])
-                guard !Task.isCancelled else { return }
-                resetMode = true; resetCode = ""; resetPassword = ""; resetConfirmation = ""
-                resetResendAt = mailRetryDate(result.retryAfterSeconds, previous: resetResendAt)
+                    ["serverUrl": scope.serverUrl, "username": scope.identifier, "region": scope.region,
+                     "expectedSessionGeneration": scope.sessionGeneration])
+                guard !Task.isCancelled, resetScope == scope else { return }
+                resetFlow.recordRequest(scope, accepted: true, retryAfter: result.retryAfterSeconds, now: Date())
+                if !resend { clearSecrets() }
+                resetMode = true; resetCode = ""
                 status = result.message
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }
             } catch {
-                if !Task.isCancelled {
-                    resetResendAt = mailRetryDate((error as? NativeFailure)?.retryAfterSeconds, previous: resetResendAt)
-                    status = error.localizedDescription
-                }
+                guard !Task.isCancelled, resetScope == scope else { return }
+                resetFlow.recordRequest(scope, accepted: false,
+                    retryAfter: (error as? NativeFailure)?.retryAfterSeconds, now: Date())
+                status = error.localizedDescription
             }
         }
     }
 
     private func submitReset() {
-        guard !busy else { return }
+        guard !busy, resetMode else { return }
         guard accountAvailable else { showingRegionUnavailableAlert = true; return }
-        if resetPassword != resetConfirmation {
+        let scope = resetScope
+        guard resetFlow.canResume(scope, now: Date()) else {
+            resetCode = ""; status = L("找回密码信息已变更，请重新获取验证码。")
+            return
+        }
+        if !NativeAccountSecurityPolicy.passwordsMatch(resetPassword, resetConfirmation) {
             status = L("两次输入的密码不一致。")
             return
         }
@@ -679,21 +710,27 @@ struct NativeAccountAuthView: View {
         actionTask = Task {
             defer { busy = false }
             do {
+                guard resetScope == scope else { return }
                 let result: MessageResult = try await store.request(
                     "settings.account.reset.confirm",
-                    ["serverUrl": activeServerUrl, "username": username, "code": resetCode,
+                    ["serverUrl": scope.serverUrl, "username": scope.identifier, "code": resetCode,
                      "newPassword": resetPassword, "confirmPassword": resetConfirmation])
-                guard !Task.isCancelled else { return }
-                resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
-                password = ""; confirmation = ""; status = result.message
+                guard !Task.isCancelled, resetScope == scope else { return }
+                resetFlow.expireCode()
+                cancelReset(); status = result.message
             } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
+                guard !Task.isCancelled, resetScope == scope else { return }
+                if (error as? NativeFailure)?.code == "OTP_EXPIRED" {
+                    resetFlow.expireCode(); resetCode = ""
+                }
+                status = error.localizedDescription
             }
         }
     }
 
     private func cancelReset() {
-        resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
+        resetMode = false
+        clearSecrets()
         status = L("已返回登录。")
     }
 
@@ -704,7 +741,7 @@ struct NativeAccountAuthView: View {
         maskPasswords()
         username = ""; email = ""; password = ""; confirmation = ""
         resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
-        resetResendAt = .distantPast; status = ""
+        resetFlow = NativePasswordResetFlow(); status = ""
         actionTask = Task {
             defer { busy = false }
             do {
@@ -778,12 +815,6 @@ struct NativeAccountAuthView: View {
         return seconds <= 0 ? original : L("{0} 秒后可重新发送").replacingOccurrences(of: "{0}", with: String(seconds))
     }
 
-    private func mailRetryDate(_ seconds: Int?, previous: Date) -> Date {
-        guard let seconds else { return previous }
-        registrationNow = Date()
-        return max(previous, registrationNow.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
-    }
-
     private func maskPasswords() {
         showPassword = false; showConfirmation = false
         showResetPassword = false; showResetConfirmation = false
@@ -792,7 +823,7 @@ struct NativeAccountAuthView: View {
     private func clearSecrets() {
         maskPasswords()
         password = ""; confirmation = ""
-        resetPassword = ""; resetConfirmation = ""
+        resetCode = ""; resetPassword = ""; resetConfirmation = ""
     }
 }
 

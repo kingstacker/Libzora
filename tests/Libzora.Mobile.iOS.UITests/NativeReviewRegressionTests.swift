@@ -42,8 +42,7 @@ final class NativeReviewRegressionTests: XCTestCase {
         query.tap()
         query.typeText("sun\n")
         if app.keyboards.firstMatch.exists {
-            let done = app.buttons["完成"].firstMatch
-            if done.exists && done.isHittable { done.tap() } else { app.swipeDown() }
+            app.swipeDown()
         }
         let definition = app.staticTexts["Native review dictionary definition."]
         XCTAssertTrue(definition.waitForExistence(timeout: 20))

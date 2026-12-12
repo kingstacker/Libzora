@@ -274,7 +274,7 @@ struct NativeDictionary: View {
                 .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
             .disabled(managementBusy)
-        }.navigationTitle(L("本地词典")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+        }.navigationTitle(L("本地词典")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
             .task {
                 do { dictionaries = try await store.request("dictionary.get") }
                 catch { if !Task.isCancelled { localStatus = error.localizedDescription } }

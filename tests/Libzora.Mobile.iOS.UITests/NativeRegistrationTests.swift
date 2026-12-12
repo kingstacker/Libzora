@@ -467,8 +467,7 @@ final class NativeAccountSecurityTests: XCTestCase {
         reveal(field); field.tap(); field.typeText(value); dismissKeyboard()
     }
     private func dismissKeyboard() {
-        if app.buttons["完成"].exists { app.buttons["完成"].tap() }
-        else if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        if app.keyboards.firstMatch.exists { app.typeText("\n") }
     }
     private func reveal(_ element: XCUIElement) {
         for _ in 0..<6 { if element.isHittable { return }; app.swipeUp() }

@@ -122,6 +122,44 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
     }
 }
 
+/// Uses the isolated preview only. Opening the form does not send or save mail.
+final class NativeKeyboardAccessoryTests: XCTestCase {
+    func testKindleNumberPadDismissesWithoutFloatingDone() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+        let profile = app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 30))
+        profile.tap()
+        let kindle = app.buttons["profile.kindle"]
+        for _ in 0..<5 where !kindle.isHittable { app.swipeUp() }
+        XCTAssertTrue(kindle.isHittable)
+        kindle.tap()
+        let port = app.textFields["kindle.smtpPort"]
+        XCTAssertTrue(port.waitForExistence(timeout: 10))
+        port.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["完成"].exists)
+        XCTAssertFalse(app.buttons["Done"].exists)
+        app.dragToDismissInput()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["保存"].isHittable)
+    }
+}
+
+private extension XCUIApplication {
+    // Do not rely on a Return key: the numeric keyboard has none.
+    func dragToDismissInput() {
+        let start = coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.33))
+        let end = coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.93))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+}
+
 /// Runs against an installed, isolated copy of the real .NET + SwiftUI app.
 /// The copy has books/reader data but no credentials or sync configuration.
 final class NativeFrontendTests: XCTestCase {
@@ -2878,8 +2916,7 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     private func dismissKeyboard() {
-        if app.toolbars.buttons["完成"].exists { app.toolbars.buttons["完成"].tap() }
-        else if app.buttons["完成"].exists { app.buttons["完成"].firstMatch.tap() }
+        if app.keyboards.firstMatch.exists { app.dragToDismissInput() }
         XCTAssertTrue(waitUntil { !self.app.keyboards.firstMatch.exists })
     }
 

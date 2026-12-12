@@ -215,12 +215,41 @@ final class NativeDataSafetyUITests: XCTestCase {
         app.buttons["book.readingStatus"].tap(); app.buttons["book.status.0"].tap()
         XCTAssertTrue(wait { self.app.buttons["book.readingStatus"].label == "待读" })
         app.buttons["书籍选项"].tap()
-        XCTAssertFalse(app.buttons["选择阅读格式"].exists)
+        XCTAssertTrue(app.buttons["book.chooseFormat"].waitForExistence(timeout: 5))
         app.buttons["导出原书"].tap()
         let files = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.file.'"))
         XCTAssertTrue(files.firstMatch.waitForExistence(timeout: 15))
         XCTAssertGreaterThanOrEqual(files.count, 2)
         capture("书籍详情-手动阅读状态与原书导出列表")
+    }
+
+    func testChooseReadingFormatOpensTheSelectedFile() {
+        openDetails()
+        for (format, control) in [("PDF", "reader.显示"), ("EPUB", "reader.排版")] {
+            app.buttons["书籍选项"].tap()
+            let choose = app.buttons["book.chooseFormat"]
+            XCTAssertTrue(choose.waitForExistence(timeout: 5))
+            choose.tap()
+            let row = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'book.readFile.' AND label CONTAINS %@", format)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            XCTAssertTrue(row.isEnabled)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.file.'")).firstMatch.exists)
+            row.tap()
+            XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+            closeReader(expectedControl: control)
+            XCTAssertTrue(wait { self.app.buttons["book.read"].isHittable })
+        }
+        // Wait for close/persistence, not just the start of the closing animation.
+        app.buttons["书籍选项"].tap()
+        let choose = app.buttons["book.chooseFormat"]
+        XCTAssertTrue(wait { choose.isHittable && choose.isEnabled })
+        choose.tap()
+        let recent = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'book.readFile.' AND label CONTAINS 'EPUB' AND label CONTAINS '最近在读'"))
+        XCTAssertTrue(recent.firstMatch.waitForExistence(timeout: 10))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(wait { self.app.buttons["book.read"].isHittable })
     }
 
     func testExportBookOpensTheSystemShareSheet() {
@@ -330,7 +359,7 @@ final class NativeDataSafetyUITests: XCTestCase {
         let button = app.buttons["materials.delete.\(id)"]
         XCTAssertTrue(button.waitForExistence(timeout: 10)); button.tap()
     }
-    private func closeReader() {
+    private func closeReader(expectedControl: String? = nil) {
         let close = app.buttons["reader.close"]
         for _ in 0..<5 {
             if close.exists && close.isHittable { break }
@@ -338,6 +367,9 @@ final class NativeDataSafetyUITests: XCTestCase {
             if close.waitForExistence(timeout: 2) && close.isHittable { break }
         }
         XCTAssertTrue(close.isHittable, app.debugDescription)
+        if let expectedControl {
+            XCTAssertTrue(app.buttons[expectedControl].isHittable, "Expected the selected format's reader controls")
+        }
         close.tap()
     }
     private func reveal(_ element: XCUIElement) {

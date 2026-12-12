@@ -7,6 +7,11 @@ struct NativeSyncSettings: View {
     @State private var providers = [NativeSyncProviderOption(provider: 0, displayName: "S3"),
                                     NativeSyncProviderOption(provider: 1, displayName: "WebDAV")]
     @State private var formLoaded = false
+    @State private var suspended = false
+    @State private var verifiedScope: NativeAccountScope?
+    @State private var draftScope: NativeAccountScope?
+    @State private var accessMessage = ""
+    @State private var accessRevision = 0
     @State private var summary = ""
     @State private var status = ""
     @State private var busy = false
@@ -40,9 +45,10 @@ struct NativeSyncSettings: View {
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
             .listRowBackground(Color.clear)
+            .disabled(accountBlocked)
 
 #if LIBZORA_ENABLE_ACCOUNT_UI
-            if store.syncEntitlementsEnforced, let account = store.account,
+            if let account = store.account,
                !account.requiresDataRestart, store.isAccountAvailable(for: account.region) {
                 Section {
                     NavigationLink { NativeAccountPage(store: store) } label: {
@@ -52,9 +58,18 @@ struct NativeSyncSettings: View {
                 }
             }
 #endif
+            if accountBlocked && !loading {
+                Section {
+                    Text(accessMessage.isEmpty ? L("本地阅读和备份免费，多端同步需永久买断。") : accessMessage)
+                        .accessibilityIdentifier("sync.access")
+                    if store.account?.isLoggedIn == true {
+                        Button(L("重新检查")) { reloadAccess() }.accessibilityIdentifier("sync.retry")
+                    }
+                }
+            }
             Section {
                 Toggle(L("启用同步"), isOn: Binding(
-                    get: { form.enabled },
+                    get: { !accountBlocked && form.enabled },
                     set: { next in
                         if !next {
                             form.enabled = false
@@ -65,7 +80,7 @@ struct NativeSyncSettings: View {
                             savedKey: savedEncryptionKey,
                             confirmation: confirmEncryptionKey) {
                         case .allow:
-                            form.enabled = true
+                            verifyEnable()
                         case .missingKey:
                             form.enabled = false
                             pendingEncryptionKeyFocus = .key
@@ -79,9 +94,14 @@ struct NativeSyncSettings: View {
                         }
                     }
                 )).tint(NativeTheme.systemSwitchTint)
-                    .disabled(!form.enabled && (accountBlocked || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
-                Toggle(L("自动同步"), isOn: $form.automaticSyncEnabled).tint(NativeTheme.systemSwitchTint)
-                    .disabled(form.provider == 3 && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled)
+                    .disabled(accountBlocked || (!form.enabled && form.provider == 3 && !iCloudReadiness.canSaveEnabled))
+                Toggle(L("自动同步"), isOn: Binding(get: { !accountBlocked && form.automaticSyncEnabled },
+                                               set: { form.automaticSyncEnabled = $0 }))
+                    .tint(NativeTheme.systemSwitchTint)
+                    .disabled(accountBlocked || (form.provider == 3 && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled))
+                if accountBlocked && (form.enabled || suspended) {
+                    Button(L("关闭同步")) { perform("disable") }.accessibilityIdentifier("sync.disable")
+                }
             } footer: {
                 footerCaption(L("可使用 iCloud 云盘或自备 S3 / WebDAV 同步书籍、阅读进度和批注。"))
             }
@@ -109,10 +129,10 @@ struct NativeSyncSettings: View {
                     HStack {
                         Spacer()
                         Text(L("保存")).font(NativeTheme.font().weight(.semibold))
-                            .foregroundStyle(busy || loading ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                            .foregroundStyle(busy || loading || saveBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
                         Spacer()
                     }.frame(minHeight: 26).contentShape(Rectangle())
-                }.disabled(form.enabled && (accountBlocked || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
+                }.disabled(saveBlocked)
                     .accessibilityIdentifier("sync.save")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -130,13 +150,17 @@ struct NativeSyncSettings: View {
             .navigationTitle(L("同步")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
             .nativeBackButton()
             .modifier(NativeKeyboardDone())
-            .task { await load() }
+            .task(id: store.account?.scope) { await load() }
+            .onChange(of: store.accountDevicesRevision) { _ in reloadAccess() }
             .onChange(of: store.syncStatus) { status = $0 }
             .onChange(of: form.provider) { _ in refreshICloudReadiness() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                refreshICloudReadiness()
+                if !busy { reloadAccess() }
             }
-            .onDisappear { actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1 }
+            .onDisappear {
+                actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1
+                accessRevision += 1; verifiedScope = nil
+            }
             .alert(Text(form.encryptionKey.isEmpty ? L("清除同步密钥") : L("确认同步密钥")),
                    isPresented: $showEncryptionKeyConfirmation) {
                 Button(L("取消"), role: .cancel) { }
@@ -152,6 +176,39 @@ struct NativeSyncSettings: View {
     }
 
     @ViewBuilder private var customStorageSections: some View {
+        if !accountBlocked { providerSections }
+        Section {
+            syncKey
+        } footer: {
+            footerCaption(L("设置或更改密钥时需要输入两次，并在弹窗中确认。密钥由你自行牢记，不会上传或写入备份。遗忘后无法解密已有数据，设置新密钥也无法恢复旧数据。"))
+        }
+        if !accountBlocked && form.provider != 3 {
+            Section {
+                Button { run("import") } label: {
+                    HStack { Text(L("导入连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
+                        .frame(minHeight: 26).contentShape(Rectangle())
+                }
+                Button { run("export") } label: {
+                    HStack { Text(L("导出连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
+                        .frame(minHeight: 26).contentShape(Rectangle())
+                }
+            }
+        }
+        Section {
+            Button { run("run") } label: {
+                HStack {
+                    Spacer()
+                    Text(L("立即同步")).font(NativeTheme.font().weight(.semibold))
+                        .foregroundStyle(transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                    Spacer()
+                }.frame(minHeight: 26).contentShape(Rectangle())
+            }.disabled(transferBlocked).accessibilityIdentifier("sync.run")
+        } footer: {
+            if !accountBlocked && !summary.isEmpty { footerCaption(summary) }
+        }
+    }
+
+    @ViewBuilder private var providerSections: some View {
         Section {
             if form.provider == 1 {
                 field(L("服务地址"), text: $form.webDavEndpoint)
@@ -167,11 +224,8 @@ struct NativeSyncSettings: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(iCloudReadiness.title, systemImage: iCloudReadiness.canSync ? "checkmark.icloud" : "icloud")
                         .font(NativeTheme.font()).accessibilityIdentifier("sync.icloud.info")
-                    if let message = iCloudReadiness.message, !store.syncEntitlementsEnforced || !iCloudReadiness.canSync {
+                    if let message = iCloudReadiness.message, !iCloudReadiness.canSync {
                         footerCaption(message)
-                    }
-                    if !iCloudReadiness.canSync && !store.syncEntitlementsEnforced {
-                        footerCaption(L("iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"))
                     }
                     Button(L("重新检查")) { refreshICloudReadiness(recheck: true) }
                         .font(NativeTheme.font(13)).accessibilityIdentifier("sync.icloud.recheck")
@@ -195,35 +249,6 @@ struct NativeSyncSettings: View {
                 Toggle(L("同步时下载书籍文件"), isOn: $form.downloadBookFilesOnSync).tint(NativeTheme.systemSwitchTint)
                 if form.provider != 3 { Toggle(L("跳过 TLS 验证"), isOn: $form.skipTlsVerify).tint(NativeTheme.systemSwitchTint) }
             }
-        }
-        Section {
-            syncKey
-        } footer: {
-            footerCaption(L("设置或更改密钥时需要输入两次，并在弹窗中确认。密钥由你自行牢记，不会上传或写入备份。遗忘后无法解密已有数据，设置新密钥也无法恢复旧数据。"))
-        }
-        if form.provider != 3 {
-            Section {
-                Button { run("import") } label: {
-                    HStack { Text(L("导入连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
-                        .frame(minHeight: 26).contentShape(Rectangle())
-                }
-                Button { run("export") } label: {
-                    HStack { Text(L("导出连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
-                        .frame(minHeight: 26).contentShape(Rectangle())
-                }
-            }
-        }
-        Section {
-            Button { run("run") } label: {
-                HStack {
-                    Spacer()
-                    Text(L("立即同步")).font(NativeTheme.font().weight(.semibold))
-                        .foregroundStyle(transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                    Spacer()
-                }.frame(minHeight: 26).contentShape(Rectangle())
-            }.disabled(transferBlocked).accessibilityIdentifier("sync.run")
-        } footer: {
-            if !summary.isEmpty { footerCaption(summary) }
         }
     }
 
@@ -255,9 +280,13 @@ struct NativeSyncSettings: View {
     // A saved connection may always be switched off, even if the account is gone.
     // A running transfer must still verify its own device and provider grant.
     private var accountBlocked: Bool {
-        guard store.syncEntitlementsEnforced else { return false }
-        guard let account = store.account else { return true }
-        return !account.isLoggedIn || account.requiresDataRestart || !store.isAccountAvailable(for: account.region)
+        guard let account = store.account, let verifiedScope else { return true }
+        return verifiedScope != account.scope || account.requiresDataRestart || !store.isAccountAvailable(for: account.region)
+    }
+
+    private var saveBlocked: Bool {
+        if accountBlocked { return !formLoaded || form.enabled || suspended || form.encryptionKey == savedEncryptionKey }
+        return form.enabled && form.provider == 3 && !iCloudReadiness.canSaveEnabled
     }
 
     private var transferBlocked: Bool { accountBlocked || (form.provider == 3 && !iCloudReadiness.canSync) }
@@ -265,14 +294,14 @@ struct NativeSyncSettings: View {
     private func refreshICloudReadiness(recheck: Bool = false) {
         readinessTask?.cancel()
         readinessRevision += 1
-        guard formLoaded, form.provider == 3 else { return }
+        guard formLoaded, !accountBlocked, let scope = verifiedScope, form.provider == 3 else { return }
         let revision = readinessRevision
         let snapshot = form
         iCloudReadiness = NativeSyncReadiness()
         readinessTask = Task { @MainActor in
             do {
                 let checked: NativeSyncReadiness = try await store.request("settings.sync.readiness",
-                    ["settings": try requestObject(snapshot), "recheck": recheck])
+                    scope.bridgeArguments.merging(["settings": try requestObject(snapshot), "recheck": recheck]) { _, next in next })
                 guard !Task.isCancelled, readinessRevision == revision, form.provider == 3 else { return }
                 iCloudReadiness = checked
             } catch {
@@ -285,20 +314,60 @@ struct NativeSyncSettings: View {
 
     private func loadSnapshot() async throws -> SyncForm {
         let value: SyncFormSnapshot = try await store.request("settings.sync.get")
+        suspended = value.suspended == true
         summary = value.summary
         if let available = value.providers { providers = available }
         return value.settings
     }
+    private func reloadAccess() {
+        guard !busy else { return }
+        actionTask?.cancel()
+        actionTask = Task { await load() }
+    }
+
     private func load() async {
-        defer { loading = false }
+        accessRevision += 1
+        let revision = accessRevision
+        verifiedScope = nil
+        accessMessage = ""
+        loading = true
+        defer { if accessRevision == revision { loading = false } }
         do {
-            let saved = try await loadSnapshot()
-            // This reruns on return from the account page; keep unsaved edits.
-            if !formLoaded { form = saved; savedEncryptionKey = saved.encryptionKey; formLoaded = true }
-            refreshICloudReadiness()
             try await store.reloadAccount()
+            let scope = store.account?.scope
+            let saved = try await loadSnapshot()
+            guard !Task.isCancelled, accessRevision == revision, store.account?.scope == scope else { return }
+            if !formLoaded || scope != draftScope {
+                form = saved; savedEncryptionKey = saved.encryptionKey; formLoaded = true
+                confirmEncryptionKey = ""; draftScope = scope
+            }
+            guard let scope, store.account?.requiresDataRestart == false,
+                  store.isAccountAvailable(for: scope.region) else { accessMessage = summary; return }
+            try await store.command("settings.sync.access", scope.bridgeArguments)
+            guard !Task.isCancelled, accessRevision == revision, store.account?.scope == scope else { return }
+            verifiedScope = scope
+            refreshICloudReadiness()
+        } catch {
+            if !Task.isCancelled && accessRevision == revision { accessMessage = error.localizedDescription }
         }
-        catch { if !Task.isCancelled { status = error.localizedDescription } }
+    }
+
+    private func verifyEnable() {
+        guard !accountBlocked, let scope = verifiedScope else { return }
+        busy = true
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                try await store.command("settings.sync.access", scope.bridgeArguments)
+                guard !Task.isCancelled, verifiedScope == scope, !accountBlocked else { return }
+                form.enabled = true
+            } catch {
+                if !Task.isCancelled && scope == verifiedScope {
+                    verifiedScope = nil
+                    accessMessage = error.localizedDescription
+                }
+            }
+        }
     }
     private func run(_ operation: String) {
         if (operation == "run" || operation == "test") && transferBlocked {
@@ -328,16 +397,31 @@ struct NativeSyncSettings: View {
             status = accountBlocked ? summary : (iCloudReadiness.message ?? iCloudReadiness.title)
             return
         }
-        if operation == "save" && form.provider == 3 && form.enabled && !iCloudReadiness.canSaveEnabled {
+        if operation == "save" && saveBlocked {
             status = accountBlocked ? summary : (iCloudReadiness.message ?? iCloudReadiness.title)
             return
         }
+        let localOnly = accountBlocked && (operation == "save" || operation == "disable")
+        guard localOnly || !accountBlocked else { return }
+        let scope = verifiedScope
         busy = true; status = operation == "run" ? L("正在同步…") : operation == "test" ? L("正在测试连接…") : ""
         actionTask = Task {
             defer { busy = false }
             do {
-                let args: [String: Any] = ["settings": try requestObject(form),
-                                           "encryptionKeyConfirmed": encryptionKeyConfirmed]
+                if localOnly {
+                    let args: [String: Any] = operation == "disable" ? [:] :
+                        ["encryptionKey": form.encryptionKey, "encryptionKeyConfirmed": encryptionKeyConfirmed]
+                    guard let generation = store.account?.sessionGeneration, draftScope == store.account?.scope else { return }
+                    try await store.command("settings.sync.local", args.merging(["expectedSessionGeneration": generation]) { _, v in v })
+                    let saved = try await loadSnapshot()
+                    form = saved; savedEncryptionKey = saved.encryptionKey; confirmEncryptionKey = ""
+                    status = L("已保存")
+                    return
+                }
+                guard let scope, scope == store.account?.scope, !Task.isCancelled else { return }
+                var args = scope.bridgeArguments
+                args["settings"] = try requestObject(form)
+                args["encryptionKeyConfirmed"] = encryptionKeyConfirmed
                 if operation == "import" {
                     let imported: SyncForm = try await store.request("settings.sync.import", args)
                     form = imported; status = L("参数已导入，请检查后点击保存。同步加密密钥保持本机原值。")
@@ -365,8 +449,92 @@ struct NativeSyncSettings: View {
                         if store.preferences.showBookSyncStatus { try await store.refreshLibrary() }
                     }
                 }
-            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            } catch {
+                if !Task.isCancelled {
+                    status = error.localizedDescription
+                    if !localOnly && verifiedScope == scope { await load() }
+                }
+            }
         }
     }
 }
 
+
+/// The offline backup form never receives a connection or a stored key.
+struct NativeOfflineBackupKey: View {
+    private struct Snapshot: Decodable {
+        let hasKey: Bool
+        let enabled: Bool
+        let generation: Int64
+    }
+
+    @ObservedObject var store: NativeStore
+    @State private var snapshot: Snapshot?
+    @State private var key = ""
+    @State private var confirmation = ""
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var status = ""
+
+    var body: some View {
+        Section {
+            if let snapshot {
+                if snapshot.enabled {
+                    Button(L("关闭同步")) { update(snapshot.generation, key: nil) }
+                        .accessibilityIdentifier("backup.local.disable")
+                } else {
+                    NativeInlineTextField(title: L("同步密钥（云同步与备份必填）"), text: $key, secure: true,
+                                          identifier: "backup.local.key")
+                        .textContentType(.oneTimeCode).textInputAutocapitalization(.never).disableAutocorrection(true)
+                    NativeInlineTextField(title: L("再次输入同步密钥"), text: $confirmation, secure: true,
+                                          identifier: "backup.local.confirm")
+                        .textContentType(.oneTimeCode).textInputAutocapitalization(.never).disableAutocorrection(true)
+                    Button(L("保存")) { confirming = true }
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || key != confirmation)
+                        .accessibilityIdentifier("backup.local.save")
+                        .alert(L("确认同步密钥"), isPresented: $confirming) {
+                            Button(L("取消"), role: .cancel) { }
+                            Button(L("使用此密钥")) { update(snapshot.generation, key: key) }
+                        } message: {
+                            Text(L("同步密钥用于加密备份和自备存储中的同步数据。请确认两次输入一致，并已妥善保存。密钥遗忘后无法找回，已有加密数据也无法恢复。"))
+                        }
+                }
+            }
+        } header: {
+            Text(L("同步密钥（云同步与备份必填）"))
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let snapshot {
+                    Text(snapshot.hasKey ? L("同步密钥已设置。") : L("未设置")).accessibilityIdentifier("backup.local.state")
+                    if snapshot.enabled { Text(L("更改密钥前请先关闭同步。")) }
+                }
+                if !status.isEmpty { Text(status) }
+            }
+        }
+        .disabled(busy)
+        .task { await load() }
+        .onDisappear { key = ""; confirmation = "" }
+    }
+
+    private func load() async {
+        do { snapshot = try await store.request("settings.sync.local.get") }
+        catch { snapshot = nil; status = error.localizedDescription }
+    }
+
+    private func update(_ generation: Int64, key: String?) {
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                var args: [String: Any] = ["expectedSessionGeneration": generation]
+                if let key {
+                    args["encryptionKey"] = key
+                    args["encryptionKeyConfirmed"] = true
+                }
+                try await store.command("settings.sync.local", args)
+                self.key = ""; confirmation = ""; status = L("已保存")
+                await load()
+            } catch { status = error.localizedDescription }
+        }
+    }
+}

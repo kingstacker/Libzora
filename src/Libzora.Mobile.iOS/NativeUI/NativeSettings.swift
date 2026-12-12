@@ -426,6 +426,7 @@ struct NativeBackupPage: View {
 
     var body: some View {
         NativeForm {
+            if !store.online { NativeOfflineBackupKey(store: store) }
             Section {
                 Button { run(false) } label: {
                     HStack {

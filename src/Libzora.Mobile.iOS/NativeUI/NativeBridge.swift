@@ -285,7 +285,7 @@ final class NativeStore: ObservableObject {
     /// proves there is nothing to restore, so the library never flashes first.
     @Published var restoringReader = false
     let syncPurchase = NativeSyncPurchase()
-    @Published var syncEntitlementsEnforced = false {
+    @Published var syncPurchaseEnabled = false {
         didSet { syncPurchase.bind(self) }
     }
     @Published var chinaAccountAvailable = false
@@ -472,7 +472,7 @@ final class NativeStore: ObservableObject {
             // An older save may still be returning while the user makes a
             // newer choice. Its locale must not undo the optimistic selection.
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
-        case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
+        case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
         case "accountAvailability":
             if let china = event.china { chinaAccountAvailable = china }
             if let international = event.international { internationalAccountAvailable = international }

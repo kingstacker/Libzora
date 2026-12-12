@@ -15,6 +15,18 @@ struct NativeMembershipSections: View {
 
     private static let refreshTimeoutNanoseconds: UInt64 = 10_000_000_000
 
+    // A display hint only. The engine obtains a fresh decision for every operation.
+    private var syncUnlocked: Bool {
+        guard loadState == .loaded, let status = details, let account = store.account,
+              !account.requiresDataRestart, store.isAccountAvailable(for: account.region),
+              account.scope?.accountId == status.membership.accountId, account.region == status.membership.region
+        else { return false }
+        let member = status.membership
+        return status.isCurrentDeviceActive && status.canUseFeatures && member.hasLifetimeFeatures
+            && member.tier == "lifetime" && member.featureExpiresAt == nil && member.proExpiresAt == nil
+            && member.trialAvailable != true
+    }
+
     var body: some View {
         Group {
             Section {
@@ -22,17 +34,10 @@ struct NativeMembershipSections: View {
                                     loadState: loadState, busy: busy, signingOut: signingOut,
                                     accountStatus: accountStatus,
                                     refresh: { perform { await refresh() } }, signOut: onSignOut,
-                                    syncEntitlementsEnforced: store.syncEntitlementsEnforced)
+                                    syncUnlocked: syncUnlocked)
             }
-            if store.syncEntitlementsEnforced, let member = details?.membership {
-                if member.isTrialExpired, let notice = member.trialExpiryMessage {
-                    NativeExpiryNotice(text: notice, identifier: "membership.expired")
-                } else if member.isTrialExpiringSoon, let notice = member.trialRenewalMessage {
-                    NativeExpiryNotice(text: notice, identifier: "membership.expiring")
-                }
-            }
-            if let details { NativeSyncEntitlements(status: details, enforced: store.syncEntitlementsEnforced) }
-            if store.syncEntitlementsEnforced, let scope = store.account?.scope, !signingOut {
+            if details != nil && loadState == .loaded { NativeSyncEntitlements(unlocked: syncUnlocked) }
+            if store.syncPurchaseEnabled, let scope = store.account?.scope, !signingOut {
                 NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
                                       member: loadState == .loaded ? details?.membership : nil,
                                       username: store.account?.user?.username ?? "",
@@ -69,7 +74,7 @@ struct NativeMembershipSections: View {
                     }
                 } else if isMembershipFailed {
                     membershipErrorRow(title: loadState == .timedOut ? L("设备信息读取超时") : L("设备信息暂不可用"),
-                                       detail: status, includeIdentifier: !store.syncEntitlementsEnforced)
+                                       detail: status, includeIdentifier: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)

@@ -149,24 +149,64 @@ public sealed partial class S3SyncService : ISyncService
         _kindleEmailSettingsStore = new KindleEmailSettingsStore(paths, protector);
     }
 
+    // Both inputs are normalized. A reload allocates new dictionaries even
+    // when the imported provider's options and protected values are unchanged.
+    private static bool SameSavedProfile(S3SyncSettings saved, S3SyncSettings draft)
+    {
+        static bool SameBag(IReadOnlyDictionary<string, string>? a, IReadOnlyDictionary<string, string>? b) =>
+            a is null ? b is null : b is not null && a.Count == b.Count
+                && a.All(pair => b.TryGetValue(pair.Key, out var value) && pair.Value == value);
+
+        return saved == draft with { ProviderOptions = saved.ProviderOptions, ProviderSecrets = saved.ProviderSecrets }
+            && SameBag(saved.ProviderOptions, draft.ProviderOptions)
+            && SameBag(saved.ProviderSecrets, draft.ProviderSecrets);
+    }
+
     // Bind the caller before queuing, then verify against the account service
     // inside the transfer gate. Legacy clients keep their existing preflight.
     private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
-        CancellationToken token, bool saving = false)
+        CancellationToken token, bool saving = false, bool preview = false)
     {
-        if (_features is not DeviceMembershipService { RequireSyncBuyout: true } membership
-            || (saving && !settings.Enabled))
+        if (_features is not DeviceMembershipService { RequireSyncBuyout: true } membership)
         {
             if (!saving) await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(settings.Provider), token);
             await _syncGate.WaitAsync(token);
             return null;
         }
 
+        if (saving && !settings.Enabled)
+        {
+            // A local-only disable or backup key edit must stay available offline.
+            // No provider, account, credentials or auto-sync edits are exempt.
+            await _syncGate.WaitAsync(token);
+            try
+            {
+                var current = (await _settingsStore.LoadAsync(token, initializeIfMissing: false)).Settings;
+                var local = current with { Enabled = false, EncryptionKey = settings.EncryptionKey,
+                    AccountRegion = _dataRegion ?? current.AccountRegion };
+                if (SameSavedProfile(local, settings)) return null;
+            }
+            catch { _syncGate.Release(); throw; }
+            _syncGate.Release();
+        }
+
         var session = await membership.TrackSyncAsync(settings.Provider, token);
         try
         {
             await _syncGate.WaitAsync(session.Token);
-            try { await session.AuthorizeAsync(); }
+            try
+            {
+                session.Bind(settings, allowUnbound: saving || preview);
+                if (!saving && !preview)
+                {
+                    // An automatic run or deferred download may have queued
+                    // before a disable, provider change or credential edit.
+                    var saved = await _settingsStore.LoadAsync(session.Token, initializeIfMissing: false);
+                    if (!saved.Settings.Enabled || !SameSavedProfile(saved.Settings, settings))
+                        throw new DeviceFeatureRequiredException(SyncBuyoutSession.Unbound);
+                }
+                await session.AuthorizeAsync();
+            }
             catch { _syncGate.Release(); throw; }
             return session;
         }

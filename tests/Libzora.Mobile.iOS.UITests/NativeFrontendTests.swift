@@ -14,6 +14,8 @@ final class NativeFrontendTests: XCTestCase {
         // session left by an earlier run.
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
         app.launch()
+        if name.contains("testSignedOutSyncLocks") { app.prepareSyncPreview() }
+        if name.contains("testOfflineBackupKey") { app.prepareSyncPreview(online: false) }
         XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
     }
 
@@ -921,18 +923,13 @@ final class NativeFrontendTests: XCTestCase {
             tapAccountElement(app.buttons["profile.sync"])
             let providers = app.segmentedControls["sync.provider"]
             XCTAssertTrue(providers.waitForExistence(timeout: 15))
-            XCTAssertEqual(providers.buttons.count, 2)
             XCTAssertFalse(providers.buttons["账号云同步"].exists)
-            tapAccountElement(providers.buttons["WebDAV"])
-            let endpoint = app.textFields["服务地址"]
-            reveal(endpoint); replaceText(endpoint, with: "https://fictional-storage.example.invalid/dav"); dismissKeyboard()
-            let username = app.textFields["用户名"]
-            reveal(username); replaceText(username, with: "fictional-sync-reader"); dismissKeyboard()
-            typePassword(app.secureTextFields["密码"], "fictional-sync-password")
+            let message = app.staticTexts["sync.access"]
+            XCTAssertTrue(message.waitForExistence(timeout: 15))
+            XCTAssertFalse(providers.isEnabled)
             let run = app.buttons["sync.run"]
-            reveal(run); tapAccountElement(run)
-            XCTAssertTrue(waitUntil { self.app.staticTexts["sync.status"].label.contains("需要有效的试用订阅或买断订阅") })
-            attachScreenshot("Free-自备同步需功能订阅")
+            reveal(run); XCTAssertFalse(run.isEnabled)
+            attachScreenshot("Free-自备同步需永久买断")
             tapAccountElement(app.navigationBars["同步"].buttons.firstMatch)
         }
     }
@@ -979,7 +976,7 @@ final class NativeFrontendTests: XCTestCase {
         reveal(tier)
         XCTAssertTrue(tier.waitForExistence(timeout: 20))
         XCTAssertEqual(tier.label, "Free")
-        XCTAssertEqual(app.staticTexts["membership.sync"].label, "Free · 畅享本地阅读")
+        XCTAssertTrue(app.staticTexts["membership.sync"].label.contains("多端同步需永久买断"))
         let features = app.staticTexts["membership.sync.features"]
         reveal(features)
         XCTAssertTrue(features.waitForExistence(timeout: 15))
@@ -1085,118 +1082,86 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    /// Apple platforms expose iCloud without confusing its wire value (3)
-    /// with the retired official-cloud provider (2). S3/WebDAV keep their tools.
-    func testCustomSyncShowsAppleProvidersAndKeepsStorageToolsAvailable() {
+    /// Run only with an empty, disposable preview. Never change an existing key.
+    func testOfflineBackupKeyUsesLocalBridgeOnly() throws {
         app.tabBars.buttons["我的"].tap()
-        XCTAssertTrue(app.staticTexts["page.profile"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "开发者")).firstMatch.exists)
-        app.buttons["profile.sync"].tap()
-        let providers = app.segmentedControls["sync.provider"]
-        XCTAssertTrue(providers.waitForExistence(timeout: 15))
-        XCTAssertTrue(providers.buttons["iCloud"].waitForExistence(timeout: 15))
-        XCTAssertEqual(providers.buttons.count, 3)
-        XCTAssertEqual(providers.buttons.element(boundBy: 0).label, "iCloud")
-        XCTAssertEqual(providers.buttons.element(boundBy: 1).label, "S3")
-        XCTAssertEqual(providers.buttons.element(boundBy: 2).label, "WebDAV")
-        XCTAssertFalse(providers.buttons["账号云同步"].exists)
-        providers.buttons["S3"].tap()
-        let prefix = app.textFields["目录前缀"]
-        reveal(prefix)
-        XCTAssertTrue(prefix.exists)
-        let encryption = app.secureTextFields["同步密钥（备份必填，同步建议加密）"]
-        reveal(encryption)
-        XCTAssertTrue(encryption.waitForExistence(timeout: 10))
-        for label in ["导入连接参数", "导出连接参数", "测试连接", "高级选项"] {
-            let control = app.buttons[label]
-            reveal(control)
-            XCTAssertTrue(control.exists, label)
+        let network = app.switches["profile.network"].firstMatch
+        XCTAssertTrue(network.waitForExistence(timeout: 10))
+        guard network.value as? String == "0" else { throw XCTSkip("Use a fresh offline preview.") }
+        XCTAssertFalse(app.buttons["profile.sync"].exists)
+        let backup = app.buttons["profile.backup"]
+        reveal(backup); backup.tap()
+        let state = app.staticTexts["backup.local.state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        guard state.label == "未设置" else { throw XCTSkip("Preserving an existing key.") }
+        XCTAssertFalse(app.segmentedControls["sync.provider"].exists)
+        XCTAssertFalse(app.buttons["sync.run"].exists)
+        let value = String(UUID().uuidString.prefix(8))
+        let save = app.buttons["backup.local.save"]
+        for field in ["backup.local.key", "backup.local.confirm"] {
+            XCTAssertFalse(save.isEnabled)
+            let input = app.secureTextFields[field]
+            input.tap(); input.typeText(value)
         }
-        let run = app.buttons["sync.run"]
-        reveal(run)
-        XCTAssertTrue(run.exists)
-        attachScreenshot("自备同步-连接工具")
-        for _ in 0..<8 where !providers.isHittable { app.swipeDown() }
-        providers.buttons["WebDAV"].tap()
-        XCTAssertTrue(app.textFields["服务地址"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textFields["用户名"].exists)
-        XCTAssertTrue(app.secureTextFields["密码"].exists)
-        XCTAssertFalse(app.buttons["sync.membership.manage"].exists)
-        attachScreenshot("自备同步-WebDAV")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        app.alerts.buttons["使用此密钥"].tap()
+        XCTAssertTrue(waitUntil { state.label == "同步密钥已设置。" })
+        XCTAssertFalse(save.isEnabled)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertEqual(network.value as? String, "0")
+        XCTAssertFalse(app.buttons["profile.sync"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
+        app.tabBars.buttons["我的"].tap()
+        XCTAssertEqual(network.value as? String, "0")
+        reveal(backup); backup.tap()
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertEqual(state.label, "同步密钥已设置。")
+        XCTAssertFalse(save.isEnabled)
     }
 
-    func testICloudSyncHidesCredentialsAndPersistsDisabledChoice() {
-        showLibrary()
-        attachScreenshot("iCloud同步-现有书库")
+    /// The synthetic preview has no Libzora login; it must not contact a cloud provider.
+    func testSignedOutSyncLocksProvidersAndKeepsLocalBackupKeyAvailable() {
         app.tabBars.buttons["我的"].tap()
-        app.buttons["profile.sync"].tap()
+        let link = app.buttons["profile.sync"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        link.tap()
+        let message = app.staticTexts["sync.access"]
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        XCTAssertTrue(message.label.contains("登录") || message.label.contains("区域"), message.label)
         let providers = app.segmentedControls["sync.provider"]
-        XCTAssertTrue(providers.waitForExistence(timeout: 15))
-        XCTAssertTrue(providers.buttons["iCloud"].waitForExistence(timeout: 15))
-        providers.buttons["iCloud"].tap()
-        let enabled = app.switches["启用同步"]
-        if enabled.value as? String == "1" { enabled.tap() }
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sync.icloud.info").firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textFields["目录前缀"].exists)
-        for label in ["服务地址", "用户名", "Bucket", "Region", "Access Key", "Endpoint（AWS 可留空）"] {
-            XCTAssertFalse(app.textFields[label].exists, label)
+        XCTAssertTrue(providers.waitForExistence(timeout: 10))
+        XCTAssertFalse(providers.buttons["账号云同步"].exists)
+        for name in ["S3", "WebDAV", "iCloud"] {
+            XCTAssertTrue(providers.buttons[name].exists)
         }
-        XCTAssertFalse(app.secureTextFields["密码"].exists)
+        // UISegmentedControl owns interaction; its selected child can still
+        // advertise Enabled in the accessibility tree when the control is disabled.
+        XCTAssertFalse(providers.isEnabled)
+        let selected = providers.buttons.allElementsBoundByIndex.filter { $0.isSelected }.map(\.label)
+        let target = providers.buttons["iCloud"].isSelected ? "WebDAV" : "iCloud"
+        providers.buttons[target].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertEqual(selected, providers.buttons.allElementsBoundByIndex.filter { $0.isSelected }.map(\.label))
+        for name in ["启用同步", "自动同步"] {
+            let toggle = app.switches[name].firstMatch
+            XCTAssertTrue(toggle.exists)
+            XCTAssertFalse(toggle.isEnabled)
+            XCTAssertEqual(toggle.value as? String, "0")
+        }
+        XCTAssertFalse(app.textFields["服务地址"].exists)
         XCTAssertFalse(app.secureTextFields["Secret Key"].exists)
         XCTAssertFalse(app.buttons["导入连接参数"].exists)
         XCTAssertFalse(app.buttons["导出连接参数"].exists)
-        attachScreenshot("iCloud同步-无需服务器凭据")
-        let advanced = app.buttons["高级选项"]
-        reveal(advanced); advanced.tap()
-        XCTAssertTrue(app.switches["同步时下载书籍文件"].exists)
-        XCTAssertFalse(app.switches["跳过 TLS 验证"].exists)
-        XCTAssertFalse(app.switches["Path Style"].exists)
         let key = app.secureTextFields["sync.encryptionKey"]
-        reveal(key); XCTAssertTrue(key.exists)
-        let save = app.buttons["sync.save"]
-        reveal(save); save.tap()
-        XCTAssertTrue(app.staticTexts["已保存"].waitForExistence(timeout: 10))
-        app.navigationBars["同步"].buttons.firstMatch.tap()
-        app.buttons["profile.sync"].tap()
-        let iCloud = providers.buttons["iCloud"]
-        // The form is initially disabled with fallback options until the
-        // platform registry/settings request completes. Wait for that payload,
-        // not merely the segmented control's first placeholder snapshot.
-        XCTAssertTrue(iCloud.waitForExistence(timeout: 15))
-        XCTAssertTrue(waitUntil { iCloud.isSelected })
-        XCTAssertEqual(app.switches["启用同步"].value as? String, "0")
-        attachScreenshot("iCloud同步-选择已保存")
-        // This simulator has no provisioned iCloud account. The bridge must
-        // still resolve its static native symbols and report a sign-in prompt,
-        // never a missing-library/entrypoint error or a fake successful sync.
-        let test = app.buttons["测试连接"]
-        reveal(test); test.tap()
-        let status = app.staticTexts["sync.status"]
-        XCTAssertTrue(waitUntil(timeout: 15) { status.label.contains("Apple") && status.label.contains("iCloud") })
-        XCTAssertFalse(status.label.contains("DllNotFound") || status.label.contains("EntryPoint"))
-    }
-
-    func testSyncKeyboardCanDismissAndRefocusAndSaveDisabledDraft() {
-        app.tabBars.buttons["我的"].tap()
-        app.buttons["profile.sync"].tap()
-        XCTAssertTrue(app.navigationBars["同步"].waitForExistence(timeout: 15))
-        app.segmentedControls.buttons["WebDAV"].tap()
-        let endpoint = app.textFields["服务地址"]
-        XCTAssertTrue(endpoint.waitForExistence(timeout: 10))
-        replaceText(endpoint, with: "https://example.invalid/libzora")
-        dismissKeyboard()
-        let username = app.textFields["用户名"]
-        username.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        replaceText(username, with: "native-keyboard-test")
-        dismissKeyboard()
-        reveal(app.buttons["sync.save"])
-        app.buttons["sync.save"].tap()
-        XCTAssertTrue(app.staticTexts["已保存"].waitForExistence(timeout: 10))
-        attachScreenshot("同步设置")
-        app.navigationBars["同步"].buttons.firstMatch.tap()
-        app.buttons["profile.sync"].tap()
-        XCTAssertEqual(app.textFields["用户名"].value as? String, "native-keyboard-test")
+        reveal(key)
+        XCTAssertTrue(key.exists && key.isEnabled)
+        for identifier in ["sync.run", "sync.test", "sync.save"] {
+            let button = app.buttons[identifier]
+            reveal(button); XCTAssertTrue(button.exists); XCTAssertFalse(button.isEnabled)
+        }
+        attachScreenshot("云同步-未登录仅保留本地密钥")
     }
 
     func testCollectionPromptCanBeOpenedAgainAfterKeyboardDismissal() {
@@ -2958,6 +2923,19 @@ final class WidgetHomeScreenProbe: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             print("LIBZORA_VISUAL_CHECKPOINT:黑白-第\(target)页")
             RunLoop.current.run(until: Date().addingTimeInterval(2))
+        }
+    }
+}
+
+extension XCUIApplication {
+    // Only for empty isolated preview bundles. Exercise the real network and onboarding screens.
+    func prepareSyncPreview(online: Bool = true) {
+        let choice = buttons[online ? "network.allow" : "network.offline"]
+        if choice.waitForExistence(timeout: 8) { choice.tap() }
+        if buttons["welcome.skip"].waitForExistence(timeout: 8) {
+            buttons["welcome.skip"].tap()
+            buttons["welcome.agree.toggle"].tap()
+            buttons["welcome.accept"].tap()
         }
     }
 }

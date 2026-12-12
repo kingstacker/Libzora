@@ -19,18 +19,13 @@ struct NativeAccountHeader: View {
     let accountStatus: String
     let refresh: () -> Void
     let signOut: (() -> Void)?
-    let syncEntitlementsEnforced: Bool
+    let syncUnlocked: Bool
 
     private var plan: String { membership?.plan ?? "free" }
     private var accent: Color { NativeTheme.planAccent(plan) }
     private var summary: String {
-        if !syncEntitlementsEnforced { return L("S3 / WebDAV 多端同步免费使用，无需注册。") }
-        if let membership {
-            switch membership.plan {
-            case "trial": return L("试用中 · 自备存储同步已解锁")
-            case "lifetime": return L("永久买断 · 自备存储同步已解锁")
-            default: return L("Free · 畅享本地阅读")
-            }
+        if membership != nil && loadState == .loaded {
+            return syncUnlocked ? L("永久买断 · 自备存储同步已解锁") : L("本地阅读和备份免费，多端同步需永久买断。")
         }
         switch loadState {
         case .timedOut: return L("会员信息读取超时")
@@ -120,21 +115,6 @@ struct NativeAccountHeader: View {
     }
 }
 
-struct NativeExpiryNotice: View {
-    let text: String
-    var identifier = "membership.expired"
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "clock.badge.exclamationmark").font(.system(size: 16, weight: .medium))
-                .foregroundStyle(NativeTheme.warning).padding(.top, 2).accessibilityHidden(true)
-            Text(text).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(NativeTheme.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(NativeTheme.warning.opacity(0.25), lineWidth: 1))
-            .accessibilityIdentifier(identifier)
-    }
-}
-
 /// One device row: platform avatar, name, current-device badge and sign-out action.
 struct NativeDeviceRow: View {
     @Environment(\.locale) private var uiLocale
@@ -201,15 +181,12 @@ struct NativeDeviceRow: View {
 
 struct NativeSyncEntitlements: View {
     @Environment(\.locale) private var uiLocale
-    let status: DeviceFeatureStatus
-    let enforced: Bool
+    let unlocked: Bool
     var body: some View {
         let _ = uiLocale
 
         Section {
-            Text(!enforced ? L("S3 / WebDAV 多端同步免费使用，无需注册。")
-                 : status.canUseFeatures && status.membership.tier == "lifetime" ? L("Libzora 多端同步已解锁")
-                 : status.canUseFeatures ? L("自备 S3 / WebDAV 多端同步已解锁")
+            Text(unlocked ? L("Libzora 多端同步已解锁")
                  : L("本地阅读和备份免费，多端同步需永久买断。"))
                 .font(NativeTheme.font(13)).accessibilityIdentifier("membership.sync.features")
         } header: {

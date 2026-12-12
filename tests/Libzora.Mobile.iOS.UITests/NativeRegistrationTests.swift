@@ -368,59 +368,29 @@ final class NativeRegistrationTests: XCTestCase {
 
 /// Local iCloud prerequisite presentation only; no real cloud or settings writes.
 final class NativeICloudReadinessTests: XCTestCase {
-    func testReadinessBlocksSyncRechecksAndPreservesUnsavedFields() {
+    func testICloudDraftDoesNotReplaceAccountAuthorization() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
-        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding", "--libzora-test-icloud-readiness"]
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-icloud-readiness"]
         app.launch()
+        app.prepareSyncPreview()
         defer { app.terminate() }
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.sync"].tap()
-        let info = app.descendants(matching: .any).matching(identifier: "sync.icloud.info").firstMatch
-        XCTAssertTrue(info.waitForExistence(timeout: 15))
-        XCTAssertTrue(wait { app.staticTexts["未登录 iCloud"].exists }, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["请在系统设置中登录 Apple 账户并开启 iCloud 云盘。"].exists)
-        print("LIBZORA_VISUAL_CHECKPOINT:iCloud-未登录-同步受限")
-        let test = app.buttons["sync.test"]
-        reveal(test, in: app)
-        XCTAssertFalse(test.isEnabled)
-        let sync = app.buttons["sync.run"]
-        reveal(sync, in: app)
-        XCTAssertFalse(sync.isEnabled)
-        XCTAssertTrue(app.buttons["sync.save"].isEnabled)
-        let prefix = app.textFields["sync.prefix"]
-        for _ in 0..<5 { if prefix.isHittable { break }; app.swipeDown() }
-        prefix.tap(); prefix.press(forDuration: 1)
-        if app.menuItems["全选"].exists { app.menuItems["全选"].tap() }
-        else if app.menuItems["Select All"].exists { app.menuItems["Select All"].tap() }
-        prefix.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 32))
-        prefix.typeText("unsaved-prefix")
-        if app.buttons["完成"].exists { app.buttons["完成"].tap() }
-        let recheck = app.buttons["sync.icloud.recheck"]
-        for _ in 0..<5 { if recheck.isHittable { break }; app.swipeDown() }
-        recheck.tap()
-        XCTAssertTrue(wait { app.staticTexts["iCloud 已就绪"].exists }, app.debugDescription)
-        XCTAssertEqual(prefix.value as? String, "unsaved-prefix")
-        XCTAssertTrue(app.staticTexts["iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"].exists)
-        print("LIBZORA_VISUAL_CHECKPOINT:iCloud-已就绪-无需Libzora登录")
-        reveal(sync, in: app)
-        XCTAssertTrue(sync.isEnabled)
-        for _ in 0..<5 { if recheck.isHittable { break }; app.swipeDown() }
-        recheck.tap()
-        XCTAssertTrue(wait { app.staticTexts["iCloud 暂不可用"].exists }, app.debugDescription)
-        XCTAssertEqual(prefix.value as? String, "unsaved-prefix")
-        print("LIBZORA_VISUAL_CHECKPOINT:iCloud-不可用-检查系统权限")
-        reveal(sync, in: app)
-        XCTAssertFalse(sync.isEnabled)
-        XCTAssertTrue(app.buttons["sync.save"].isEnabled)
+        XCTAssertTrue(app.staticTexts["sync.access"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["sync.icloud.recheck"].exists)
+        XCTAssertFalse(app.textFields["sync.prefix"].exists)
+        XCTAssertFalse(app.staticTexts["iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"].exists)
+        let run = app.buttons["sync.run"]
+        reveal(run, in: app)
+        XCTAssertTrue(run.exists)
+        XCTAssertFalse(run.isEnabled)
+        XCTAssertFalse(app.buttons["sync.test"].isEnabled)
+        XCTAssertFalse(app.buttons["sync.save"].isEnabled)
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<6 { if element.isHittable { return }; app.swipeUp() }
-    }
-    private func wait(_ condition: @escaping () -> Bool) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        return XCTWaiter.wait(for: [expectation], timeout: 15) == .completed
     }
 }
 

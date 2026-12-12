@@ -23,7 +23,9 @@ internal static class IOSSecretKeyMigration
                         throw new CryptographicException("The legacy and device keys do not match; neither key was replaced.");
                 }
                 finally { if (legacyCopy is not null) CryptographicOperations.ZeroMemory(legacyCopy); }
-                removeLegacyKey();
+                // A clean installation has no legacy directory. Never swallow
+                // a removal error when there actually was a key to migrate.
+                if (legacyCopy is not null) removeLegacyKey();
                 return existing;
             }
             catch { CryptographicOperations.ZeroMemory(existing); throw; }
@@ -43,7 +45,7 @@ internal static class IOSSecretKeyMigration
                     throw new CryptographicException("The device store did not retain the key.");
             }
             finally { if (retained is not null) CryptographicOperations.ZeroMemory(retained); }
-            removeLegacyKey();
+            if (legacy is not null) removeLegacyKey();
             return key;
         }
         catch

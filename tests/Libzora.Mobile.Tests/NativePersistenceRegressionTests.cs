@@ -28,6 +28,35 @@ public sealed class NativePersistenceRegressionTests
         Assert.Equal(legacy, reopened);
     }
 
+    [Fact]
+    public void CleanInstallAndReopenDoNotDeleteAnAbsentLegacyPath()
+    {
+        byte[]? stored = null;
+        var removals = 0;
+        byte[] Read(bool create) => IOSSecretKeyMigration.GetOrCreate(
+            () => stored?.ToArray(),
+            key => { Assert.Null(stored); stored = key.ToArray(); },
+            () => null,
+            () => { removals++; throw new DirectoryNotFoundException(); }, create);
+        var created = Read(true);
+        var reopened = Read(false);
+        Assert.True(CryptographicOperations.FixedTimeEquals(created, reopened));
+        Assert.Equal(0, removals);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void KnownLegacyKeyCleanupErrorsAreNotSilenced(bool alreadyMigrated)
+    {
+        var legacy = RandomNumberGenerator.GetBytes(IOSSecretKeyMigration.KeySize);
+        byte[]? device = alreadyMigrated ? legacy.ToArray() : null;
+        Assert.Throws<DirectoryNotFoundException>(() => IOSSecretKeyMigration.GetOrCreate(
+            () => device?.ToArray(), key => device = key.ToArray(), () => legacy.ToArray(),
+            () => throw new DirectoryNotFoundException(), true));
+        Assert.True(CryptographicOperations.FixedTimeEquals(device!, legacy));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

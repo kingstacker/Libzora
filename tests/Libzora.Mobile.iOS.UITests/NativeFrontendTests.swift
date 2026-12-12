@@ -1111,6 +1111,15 @@ final class NativeFrontendTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertEqual(network.value as? String, "0")
         XCTAssertFalse(app.buttons["profile.sync"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
+        app.tabBars.buttons["我的"].tap()
+        XCTAssertEqual(network.value as? String, "0")
+        reveal(backup); backup.tap()
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertEqual(state.label, "同步密钥已设置。")
+        XCTAssertFalse(save.isEnabled)
     }
 
     /// The synthetic preview has no Libzora login; it must not contact a cloud provider.

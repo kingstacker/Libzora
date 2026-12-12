@@ -231,12 +231,19 @@ internal sealed partial class IOSNativeFrontend
                 var aiProfile = await modules.Ai.Settings.LoadAsync(token);
                 var emailProfile = await modules.Integrations.KindleEmailSettings.LoadAsync(token);
                 var profileStorage = await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
+#if DEBUG
+                var profileAccount = TryRegistrationPreview("settings.account.get", args, out var registrationStatus)
+                    ? registrationStatus : await TryAccountSecurityPreviewAsync("settings.account.get", args)
+                        ?? await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+#else
+                var profileAccount = await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+#endif
                 return Data(("version", ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly)),
                     ("sync", syncProfile.Settings is { Enabled: true, IsConfigured: true } ? UiText.Get("{0} · 已开启", syncProfile.Settings.ProviderName) : UiText.Get("未开启")),
                     ("ai", aiProfile.IsConfigured ? aiProfile.ProviderDisplayName : UiText.Get("未设置")),
                     ("kindle", emailProfile.IsConfigured ? UiText.Get("已设置") : UiText.Get("未设置")),
                     ("storage", profileStorage.TotalText),
-                    ("account", await modules.Accounts.Service.GetStatusAsync(cancellationToken: token)));
+                    ("account", profileAccount));
             case "settings.storage.get":
                 return await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot), token);
             case "settings.storage.clearCache":

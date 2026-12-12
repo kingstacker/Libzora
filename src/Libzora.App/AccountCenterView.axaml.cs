@@ -149,13 +149,16 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     private void Present(AccountStatus status)
     {
-        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl)
+        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl
+            || _status?.SessionGeneration != status.SessionGeneration)
         {
             CancelMembershipLoad();
             _memberStatus = null;
             _membershipState = MembershipLoadState.Idle;
             _membershipError = "";
             _emailCodeSent = false;
+            _resetContext = null;
+            _resetMode = false;
             _mailCooldown.Clear();
             EmailCodeBox.Text = "";
             ExpiryNoticeBorder.IsVisible = false;

@@ -79,7 +79,7 @@ public partial class MainWindow
             if (identifier is null) return;
             var state = await revocation.GetCredentialStateAsync(identifier, _lifetimeCancellation.Token);
             if (generation != _appleRevocationCheckGeneration || _lifetimeCancellation.IsCancellationRequested) return;
-            if (state is AppleCredentialState.Revoked or AppleCredentialState.NotFound or AppleCredentialState.Transferred)
+            if (state is AppleCredentialState.Revoked or AppleCredentialState.NotFound)
             {
                 await _modules.Accounts.Service.InvalidateAppleCredentialAsync(
                     user.Id, status.Region, _lifetimeCancellation.Token, scope);

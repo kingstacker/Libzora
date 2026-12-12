@@ -158,13 +158,16 @@ public partial class AccountPage : UserControl, IShellPage
 
     private void Present(AccountStatus status)
     {
-        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl)
+        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl
+            || _status?.SessionGeneration != status.SessionGeneration)
         {
             CancelMembershipLoad();
             _memberStatus = null;
             _membershipState = MembershipLoadState.Idle;
             _membershipError = "";
             _emailCodeSent = false;
+            _resetContext = null;
+            _resetMode = false;
             _mailCooldown.Clear();
             EmailCodeBox.Text = "";
             TrialCard.IsVisible = false;
@@ -281,6 +284,7 @@ public partial class AccountPage : UserControl, IShellPage
     {
         if (_busy || _accounts is null) return;
         var region = sender is Button { Name: nameof(InternationalRegionButton) } ? AccountRegion.International : AccountRegion.China;
+        if (_status?.Region == region) return;
         CancelMembershipLoad();
         SetBusy(true);
         _resetMode = false;

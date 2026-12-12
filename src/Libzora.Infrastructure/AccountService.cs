@@ -134,7 +134,8 @@ public sealed partial class AccountService : IDisposable
         }
         catch (InvalidOperationException)
         {
-            // Memory session is already cleared and StatusChanged already fired.
+            if (!_localClearPending) throw;
+            return; // The persistence failure already notified observers.
         }
         if (hadSession)
             DeviceInvalidated?.Invoke(this, new(_localClearPending
@@ -607,9 +608,8 @@ public sealed partial class AccountService : IDisposable
             _session = null;
             _pendingRegistration = null;
             _pendingPasswordReset = null;
-            StatusChanged?.Invoke(this, Status());
-
             _store.MarkCleared(_region);
+            StatusChanged?.Invoke(this, Status());
             Exception? persistFailure = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -628,7 +628,9 @@ public sealed partial class AccountService : IDisposable
             if (persistFailure is not null)
             {
                 _localClearPending = true;
-                throw new InvalidOperationException("本机当前登录已停用，但清除本地会话文件失败，请检查存储空间后重试。", persistFailure);
+                const string message = "本机当前登录已停用，但清除本地会话文件失败，请检查存储空间后重试。";
+                DeviceInvalidated?.Invoke(this, new(message));
+                throw new InvalidOperationException(message, persistFailure);
             }
             return;
         }

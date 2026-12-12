@@ -13,6 +13,7 @@ internal sealed partial class IOSNativeFrontend
     private AccountUser? _registrationPreviewUser;
     private string _registrationPreviewUsername = "";
     private string _registrationPreviewEmail = "";
+    private long _registrationPreviewGeneration = 1;
     private AccountRegion _registrationPreviewRegion = AccountRegion.International;
 
     private bool TryRegistrationPreview(string command, JsonElement args, out object result)
@@ -25,6 +26,7 @@ internal sealed partial class IOSNativeFrontend
                 result = PreviewStatus(); return true;
             case "settings.account.select":
                 _registrationPreviewRegion = (AccountRegion)args.GetProperty("region").GetInt32();
+                _registrationPreviewGeneration++;
                 _registrationPreviewPending = null; _registrationPreviewUser = null;
                 result = PreviewStatus(); return true;
             case "settings.account.register":
@@ -46,6 +48,7 @@ internal sealed partial class IOSNativeFrontend
                     throw new InvalidOperationException(UiText.Get("注册验证已过期，请返回修改并重新注册。"));
                 if (Text(args, "code") is not ("123456" or "12345678"))
                     throw new InvalidOperationException(UiText.Get("注册验证码不正确，请检查邮件中的验证码。"));
+                _registrationPreviewGeneration++;
                 _registrationPreviewUser = new(Guid.NewGuid(), _registrationPreviewUsername, _registrationPreviewEmail, true);
                 _registrationPreviewPending = null; result = PreviewStatus(); return true;
             case "settings.account.register.resend":
@@ -63,6 +66,6 @@ internal sealed partial class IOSNativeFrontend
     }
 
     private AccountStatus PreviewStatus() => new("http://127.0.0.1:5089", _registrationPreviewUser,
-        _registrationPreviewUser is null ? null : DateTimeOffset.UtcNow.AddDays(1), _registrationPreviewRegion);
+        _registrationPreviewUser is null ? null : DateTimeOffset.UtcNow.AddDays(1), _registrationPreviewRegion) { SessionGeneration = _registrationPreviewGeneration };
 }
 #endif

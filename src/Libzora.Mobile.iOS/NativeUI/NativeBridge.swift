@@ -265,7 +265,6 @@ final class NativeStore: ObservableObject {
     /// Hides the shelf until the launch restore either presents its book or
     /// proves there is nothing to restore, so the library never flashes first.
     @Published var restoringReader = false
-    @Published var developerMode = false
     @Published var syncEntitlementsEnforced = false
     @Published var chinaAccountAvailable = false
     @Published var internationalAccountAvailable = true
@@ -452,7 +451,6 @@ final class NativeStore: ObservableObject {
             // An older save may still be returning while the user makes a
             // newer choice. Its locale must not undo the optimistic selection.
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
-        case "developer": developerMode = event.enabled ?? false
         case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
         case "accountAvailability":
             if let china = event.china { chinaAccountAvailable = china }

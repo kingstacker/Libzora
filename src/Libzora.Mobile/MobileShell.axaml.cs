@@ -157,47 +157,16 @@ public partial class MobileShell : UserControl
         catch (Exception error) when (error is InvalidOperationException or IOException) { }
     }
 
-    /// <summary>
-    /// Developer mode holds features outside the normal product.
-    /// Like the desktop app it lasts for this run only.
-    /// </summary>
+#if DEBUG
+    // Diagnostics are a build-time choice, not a credential-protected feature.
     public bool IsDeveloperMode { get; private set; }
-
-    public event EventHandler? DeveloperModeChanged;
 
     public void ToggleDeveloperMode()
     {
-        if (IsDeveloperMode)
-        {
-            SetDeveloperMode(false);
-            return;
-        }
-        ShowSheet("开发者模式", new PromptSheet(null, "进入", password =>
-        {
-            if (password != BookDetailEditing.DeveloperPassword)
-            {
-                ShowToast("密码错误");
-                return Task.CompletedTask;
-            }
-            HideSheet();
-            SetDeveloperMode(true);
-            return Task.CompletedTask;
-        }, placeholder: "请输入密码", isPassword: true));
+        IsDeveloperMode = !IsDeveloperMode;
+        ShowToast(IsDeveloperMode ? "已进入开发者模式" : "已退出开发者模式");
     }
-
-    private void SetDeveloperMode(bool enabled)
-    {
-        IsDeveloperMode = enabled;
-        DeveloperModeChanged?.Invoke(this, EventArgs.Empty);
-        ShowToast(enabled ? "已进入开发者模式" : "已退出开发者模式");
-    }
-
-    public bool TryToggleDeveloperMode(string? password)
-    {
-        if (!IsDeveloperMode && password != BookDetailEditing.DeveloperPassword) return false;
-        SetDeveloperMode(!IsDeveloperMode);
-        return true;
-    }
+#endif
 
     public CoverCache Covers { get; }
 

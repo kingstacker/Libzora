@@ -91,6 +91,15 @@ public sealed partial class S3SyncService : ISyncService
         var stored = await _settingsStore.LoadAsync(cancellationToken);
         if (_dataRegion is { } region && stored.Settings.AccountRegion != region)
             stored = stored with { Settings = stored.Settings with { AccountRegion = region, Enabled = false } };
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true } && stored.Settings.Enabled)
+        {
+            // Only use a saved connection in the context that explicitly enabled it.
+            // Suspend in memory; never rewrite credentials or keys on an account change.
+            var account = _accounts is null ? null : await _accounts.GetStatusAsync(cancellationToken: cancellationToken);
+            if (account?.User is null || account.RequiresDataRestart || stored.Settings.AccountUserId != account.User.Id
+                || stored.Settings.AccountServerUrl != account.ServerUrl || stored.Settings.AccountRegion != account.Region)
+                stored = stored with { Suspended = true, Settings = stored.Settings with { Enabled = false } };
+        }
         // A backup may carry an Apple-only or custom provider onto another OS.
         // Keep the choice visible without rerouting it to leftover credentials.
         if (!_providers.TryGet(stored.Settings, out var factory))
@@ -126,7 +135,8 @@ public sealed partial class S3SyncService : ISyncService
         {
             if (factory is ISyncProviderValidator validator)
                 normalized = validator.Normalize(normalized);
-            if (normalized.Enabled && factory is ISyncProviderAccountBinding binding)
+            if (normalized.Enabled && _features is not DeviceMembershipService { RequireSyncBuyout: true }
+                && factory is ISyncProviderAccountBinding binding)
                 normalized = binding.BindAccount(normalized, allowAccountChange: true);
         }
         else if (normalized.Enabled)
@@ -143,19 +153,72 @@ public sealed partial class S3SyncService : ISyncService
         try
         {
             var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
-            if (current.Settings.EncryptionKey != normalized.EncryptionKey
-                && SameRemoteDirectory(current.Settings, normalized))
+            if (session is not null)
             {
-                var state = await LoadStateAsync(NormalizeDeviceId(deviceId), BuildStorageIdentity(current.Settings), cancellationToken);
-                if (state.LastUploadedSnapshot is not null)
-                    throw new InvalidOperationException(UiText.Get("当前同步目录已使用原加密配置。更换密钥或启停加密时，请改用新的同步子目录，并在其他设备上配置相同的前缀和密钥。"));
+                session.RequireOwner(current.Settings with { AccountRegion = normalized.AccountRegion });
+                normalized = session.Bind(normalized, allowUnbound: true);
+                if (normalized.Enabled && factory is ISyncProviderAccountBinding binding)
+                    normalized = binding.BindAccount(normalized, allowAccountChange: true);
             }
-            await _settingsStore.SaveAsync(deviceId, normalized, cancellationToken);
+            await PersistSettingsAsync(deviceId, current, normalized, cancellationToken);
         }
         finally
         {
             _syncGate.Release();
         }
+    }
+
+    // Device-only operations. Never use a provider binding, readiness probe
+    // or membership request, even if the profile changes while waiting.
+    public async Task<(bool HasKey, bool Enabled, long Generation)> LocalBackupStateAsync(CancellationToken token)
+    {
+        var account = await CheckLocalAccountAsync(token);
+        var stored = await _settingsStore.LoadAsync(token, initializeIfMissing: false);
+        return (!string.IsNullOrWhiteSpace(stored.Settings.EncryptionKey), stored.Settings.Enabled, account.SessionGeneration);
+    }
+
+    // Null means disable only. A key edit must never implicitly disable an
+    // enabled connection or overwrite a concurrently changed provider profile.
+    public async Task SaveLocalBackupAsync(long generation, string? key, CancellationToken token)
+    {
+        await _syncGate.WaitAsync(token);
+        try
+        {
+            var current = await _settingsStore.LoadAsync(token, initializeIfMissing: false);
+            var account = await CheckLocalAccountAsync(token);
+            if (account.SessionGeneration != generation || (key is not null && current.Settings.Enabled))
+                throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+            var updated = current.Settings with
+            {
+                AccountRegion = account.Region, Enabled = false,
+                EncryptionKey = key ?? current.Settings.EncryptionKey
+            };
+            await PersistSettingsAsync(current.DeviceId, current, updated, token);
+        }
+        finally { _syncGate.Release(); }
+    }
+
+    private async Task<AccountStatus> CheckLocalAccountAsync(CancellationToken token)
+    {
+        if (_accounts is null || _features is not DeviceMembershipService { RequireSyncBuyout: true })
+            throw new InvalidOperationException();
+        var account = await _accounts.GetStatusAsync(validateSession: false, cancellationToken: token);
+        if (account.RequiresDataRestart || account.Region != _dataRegion)
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+        return account;
+    }
+
+    private async Task PersistSettingsAsync(string deviceId, S3SyncStoredSettings current,
+        S3SyncSettings normalized, CancellationToken cancellationToken)
+    {
+        if (current.Settings.EncryptionKey != normalized.EncryptionKey
+            && SameRemoteDirectory(current.Settings, normalized))
+        {
+            var state = await LoadStateAsync(NormalizeDeviceId(deviceId), BuildStorageIdentity(current.Settings), cancellationToken);
+            if (state.LastUploadedSnapshot is not null)
+                throw new InvalidOperationException(UiText.Get("当前同步目录已使用原加密配置。更换密钥或启停加密时，请改用新的同步子目录，并在其他设备上配置相同的前缀和密钥。"));
+        }
+        await _settingsStore.SaveAsync(deviceId, normalized, cancellationToken);
     }
 
     /// <summary>
@@ -189,7 +252,7 @@ public sealed partial class S3SyncService : ISyncService
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
 
-        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken, preview: true);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {

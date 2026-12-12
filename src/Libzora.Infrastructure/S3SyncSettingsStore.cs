@@ -270,4 +270,9 @@ public sealed class S3SyncSettingsStore
     }
 }
 
-public sealed record S3SyncStoredSettings(string DeviceId, S3SyncSettings Settings);
+public sealed record S3SyncStoredSettings(string DeviceId, S3SyncSettings Settings)
+{
+    // In-memory only: let the user explicitly disable a paused connection.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Suspended { get; init; }
+}

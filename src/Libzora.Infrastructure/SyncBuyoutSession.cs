@@ -27,8 +27,10 @@ public sealed class SyncBuyoutSession : IDisposable
 
     public CancellationToken Token => _stop.Token;
     // As with MemberEntitlements, the mobile presentation boundary localizes these source messages.
-    public const string Requirement = "此同步方式需买断 Libzora 同步功能，存储空间自备。请在账号页购买或恢复购买。本地阅读不受影响。";
+    public const string Requirement = "本地阅读和备份免费，多端同步需永久买断。";
     public const string Unavailable = "此区域的账号同步功能尚未开放，本地阅读不受影响。";
+    public const string WrongAccount = "请登录保存此连接的原 Libzora 账号。";
+    public const string Unbound = "同步已暂停。请确认并保存设置，将此连接绑定至当前账号。";
     public const string SignIn = "请先登录当前区域的 Libzora 账号以验证同步权益。";
 
     internal static async Task<SyncBuyoutSession> OpenAsync(AccountService accounts,
@@ -38,7 +40,7 @@ public sealed class SyncBuyoutSession : IDisposable
         if (!AccountAvailability.IsAccountAvailable(initial.Region))
             throw new DeviceFeatureRequiredException(Unavailable);
         if (initial.RequiresDataRestart || !initial.IsLoggedIn ||
-            !string.Equals(initial.ServerUrl, AccountRegions.DefaultServerUrl(initial.Region), StringComparison.Ordinal))
+            !string.Equals(initial.ServerUrl, AccountServerEndpoints.Resolve(initial.Region, environmentOverride: null), StringComparison.Ordinal))
             throw new DeviceFeatureRequiredException(SignIn);
         var session = new SyncBuyoutSession(accounts, membership, initial, feature, token);
         try
@@ -53,9 +55,35 @@ public sealed class SyncBuyoutSession : IDisposable
         catch { session.Dispose(); throw; }
     }
 
-    // Executed after the engine gate: a queued request never spends a grant
-    // obtained before a refund, expiry or account change.
-    internal async Task AuthorizeAsync()
+    public void RequireScope(AccountChangeScope expected)
+    {
+        Token.ThrowIfCancellationRequested();
+        if (expected.AccountId != _initial.User!.Id || expected.ServerUrl != _initial.ServerUrl
+            || expected.Region != _initial.Region || expected.SessionGeneration != _initial.SessionGeneration)
+            throw new DeviceFeatureRequiredException(SignIn);
+    }
+
+    public void RequireOwner(S3SyncSettings settings) => Bind(settings, allowUnbound: true);
+
+    // Only a verified explicit save may attach legacy settings to a Libzora account.
+    // The local owner binding is not proof of an entitlement.
+    internal S3SyncSettings Bind(S3SyncSettings settings, bool allowUnbound)
+    {
+        Token.ThrowIfCancellationRequested();
+        if (settings.AccountRegion != _initial.Region)
+            throw new DeviceFeatureRequiredException(WrongAccount);
+        if (settings.AccountUserId == Guid.Empty && settings.AccountServerUrl.Length == 0)
+        {
+            if (!allowUnbound) throw new DeviceFeatureRequiredException(Unbound);
+            return settings with { AccountUserId = _initial.User!.Id, AccountServerUrl = _initial.ServerUrl };
+        }
+        if (settings.AccountUserId != _initial.User!.Id || settings.AccountServerUrl != _initial.ServerUrl)
+            throw new DeviceFeatureRequiredException(WrongAccount);
+        return settings;
+    }
+
+    // Transfer callers authorize after the queue, never from cached UI state.
+    public async Task AuthorizeAsync()
     {
         var status = await _membership.RefreshAsync(Token);
         if (!status.CanUseFeatures || !Allows(status.Membership)) throw new DeviceFeatureRequiredException(Requirement);
@@ -76,18 +104,14 @@ public sealed class SyncBuyoutSession : IDisposable
         current.SessionGeneration == _initial.SessionGeneration && current.User?.Id == _initial.User?.Id
         && current.Region == _initial.Region && current.ServerUrl == _initial.ServerUrl && !current.RequiresDataRestart;
 
-    private bool Allows(AccountMembership member)
-    {
-        if (member.AccountId != _initial.User?.Id || member.Region != _initial.Region || !member.HasLifetimeFeatures)
-            return false;
-        var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
-        return _feature switch
-        {
-            DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav => tier is "lifetime" or "trial",
-            DeviceFeature.ICloud => tier == "lifetime",
-            _ => false
-        };
-    }
+    // The activation API also sets HasLifetimeFeatures for trials. Legacy
+    // permanent grants omit the optional StoreKit/manual provenance fields;
+    // the authenticated device response is authoritative, not a local plan.
+    private bool Allows(AccountMembership member) =>
+        member.AccountId == _initial.User?.Id && member.Region == _initial.Region
+        && member is { Tier: "lifetime", HasLifetimeFeatures: true, TrialAvailable: false,
+            EntitlementExpiresAt: null, ProExpiresAt: null }
+        && _feature is DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav or DeviceFeature.ICloud;
 
     private void AccountChanged(object? sender, AccountStatus current)
     {
@@ -106,11 +130,7 @@ public sealed class SyncBuyoutSession : IDisposable
     {
         if (!Matches(scope)) return;
         if (!Allows(member)) { Stop(); return; }
-        var expiry = scope.ExpiresAt;
-        if (member.Tier != "lifetime" && member.FeatureExpiresAt is { } until
-            && (expiry is null || until < expiry))
-            expiry = until;
-        LimitTo(expiry);
+        LimitTo(scope.ExpiresAt);
     }
 
     private void Stop()

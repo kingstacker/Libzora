@@ -15,15 +15,29 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionTitle(.zhCN) == "阅读伙伴", "iOS gallery title")
         check(WidgetLocalization.companionTitle(.zhHant) == "閱讀夥伴", "Traditional Chinese title")
         check(WidgetLocalization.companionTitle(.enUS) == "Reading Companion", "English gallery title")
-        check(WidgetLocalization.treeTitle(.zhCN) == "阅读之树", "Tree remains a character")
+        check(WidgetLocalization.treeTitle(.zhCN) == "阅读之树", "Keep the desktop tree title")
 
         // Host settings resolve the chosen app language, whereas WidgetKit
-        // resolves the system language. The two use the same vocabulary.
+        // resolves the system language. Only the picker shortens the tree name.
         let app = WidgetLocalization.resolve(["zh-Hant"])
         let device = WidgetLocalization.resolve(["en-GB"])
         check(WidgetLocalization.companionName(.cat, app) == "小貓", "Picker follows the app override")
         check(WidgetLocalization.companionName(.cat, device) == "Kitten", "Widget follows device language")
-        check(WidgetLocalization.companionSettingsTitle(.zhCN) == "阅读伙伴小组件", "Settings row")
+        for (language, settings, tree, widget) in [
+            (WidgetLanguage.zhCN, "小组件", "小树", "阅读之树"),
+            (.zhHant, "小工具", "小樹", "閱讀之樹"),
+            (.enUS, "Widgets", "Little Tree", "Reading Tree")
+        ] {
+            check(WidgetLocalization.companionSettingsTitle(language) == settings, "Settings row")
+            check(WidgetLocalization.companionPickerName(.tree, language) == tree, "Short tree picker label")
+            check(WidgetLocalization.companionName(.tree, language) == widget, "Unchanged widget label")
+            for pet in [ReadingCompanion.dog, .cat] {
+                check(WidgetLocalization.companionPickerName(pet, language) == WidgetLocalization.companionName(pet, language),
+                      "Pet names remain shared")
+            }
+        }
+        check(WidgetLocalization.companionPickerName(.tree, .deDE) == "Lesebaum", "Preserve other localized names")
+        check(ReadingCompanion.tree.rawValue == "tree", "Persisted tree choice remains compatible")
         check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
         check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
 

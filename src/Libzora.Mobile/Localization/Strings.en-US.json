@@ -1,4 +1,9 @@
 {
+  "隐私授权": "Privacy Permissions",
+  "听书和试听": "Read Aloud and Voice Previews",
+  "已授权": "Granted",
+  "未授权": "Not Granted",
+  "本机会记住你的授权。撤销后，下次使用对应功能时会再次询问。": "This device remembers your choices. If you revoke permission, you’ll be asked again the next time you use that feature.",
   "已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。": "You have allowed questions, conversation context and relevant excerpts to be sent to your chosen AI provider. If you change and save the service, future requests go to the new provider.",
   "撤销听书和试听授权": "Revoke Read Aloud and Preview Consent",
   "下次听书或试听时会重新确认。": "You’ll be asked again the next time you listen or preview a voice.",

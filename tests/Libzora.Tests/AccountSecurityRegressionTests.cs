@@ -384,6 +384,68 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         Assert.DoesNotContain("验证码", failure.Message);
     }
 
+    [Theory]
+    [InlineData("login")]
+    [InlineData("bind")]
+    [InlineData("password")]
+    [InlineData("profile")]
+    [InlineData("close")]
+    public async Task AppleChallengeUsesActionRegionAndBearerWithoutInventingNonce(string action)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "fixture_reader");
+        var nonce = "server-issued-fictional-challenge";
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            Assert.Equal("/api/accounts/apple/challenge", request.RequestUri.AbsolutePath);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("international", request.Headers.GetValues("X-Libzora-Region").Single());
+            Assert.Equal(action == "login" ? null : new string('S', 43), request.Headers.Authorization?.Parameter);
+            using var body = System.Text.Json.JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal(action, body.RootElement.GetProperty("action").GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new AppleChallengeResponse(nonce, DateTimeOffset.UtcNow.AddMinutes(5)),
+                    AccountJsonContext.Default.AppleChallengeResponse)
+            };
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        if (action != "login")
+            await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var challenge = await service.RequestAppleChallengeAsync(action, AccountService.DefaultServerUrl);
+        Assert.Equal(nonce, challenge.Nonce);
+        Assert.Equal(action == "login" ? 1 : 2, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(600)]
+    public async Task InvalidAppleChallengeExpiryFailsClosedWithoutRetry(int seconds)
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new AppleChallengeResponse("fictional-nonce", DateTimeOffset.UtcNow.AddSeconds(seconds)),
+                AccountJsonContext.Default.AppleChallengeResponse)
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAppleChallengeAsync("login", AccountService.DefaultServerUrl));
+        Assert.Equal(1, handler.Requests);
+        Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task MissingAppleChallengeEndpointFailsClosedWithoutLegacyAuthorizationFallback()
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAppleChallengeAsync("login", AccountService.DefaultServerUrl));
+        Assert.Contains("服务端更新", error.Message);
+        Assert.Equal(1, handler.Requests);
+    }
+
     private static HttpResponseMessage Session(AccountUser user, AccountRegion region = AccountRegion.International, bool rotated = false) =>
         new(HttpStatusCode.OK)
         {

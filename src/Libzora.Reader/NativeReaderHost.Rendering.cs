@@ -220,7 +220,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 showVerticalDebugBoxes: _showVerticalDebugBoxes,
                 focusedSearchBands: focusedSearchBands,
                 paintBackground: false,
-                resumeMarker: resumeMarker);
+                resumeMarker: resumeMarker,
+                cullOffscreenImages: IsWebtoonScroll);
         }
 
         canvas.Restore();

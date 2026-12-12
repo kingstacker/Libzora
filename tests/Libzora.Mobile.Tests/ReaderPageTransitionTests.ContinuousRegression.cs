@@ -354,6 +354,28 @@ public sealed partial class ReaderPageTransitionTests
         return true;
     }, CancellationToken.None);
 
+    [Fact]
+    public Task WebtoonWarmsTheNextChapterBeforeItsImageEntersTheViewport() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([3500, 1510, 1770], webtoon: true);
+        var nextImage = Path.Combine(fixture.Root, "1.png");
+        var fields = BindingFlags.Static | BindingFlags.NonPublic;
+        var cache = (System.Collections.IDictionary)typeof(NativeReaderHost).GetField("ImageCache", fields)!.GetValue(null)!;
+        var cacheLock = typeof(NativeReaderHost).GetField("ImageCacheLock", fields)!.GetValue(null)!;
+        bool IsWarm() { lock (cacheLock) return cache.Contains(nextImage); }
+
+        Assert.False(IsWarm());
+        var host = fixture.Host;
+        var viewport = host.GetScrollState().ClientHeight;
+        host.SeekToPixelScroll(fixture.NextStart - 1.5 * viewport);
+        // The chapter edge is outside the actual visible area, so foreground
+        // painting cannot explain this cache entry.
+        Assert.True(host.GetScrollState().Position + viewport < fixture.NextStart);
+        await WaitUntil(IsWarm);
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        return true;
+    }, CancellationToken.None);
+
     private sealed class ScrollFixture : IAsyncDisposable
     {
         public required string Root { get; init; }

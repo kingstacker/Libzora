@@ -57,7 +57,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     paths.Add(image.Path);
             }
         }
+        var visiblePathCount = paths.Count;
+        // The current chapter's lookahead stops at its last slice. Warm just
+        // the edge image of an adjacent chapter once its runway is nearby.
+        if (IsWebtoonScroll && !PowerSavingMode)
+        {
+            var runway = ScrollPageHeight * 2;
+            if (HasNextContinuousPreview && _scrollOffset + runway >= ContinuousNextChapterStartY)
+                AddEdgeImage(_scrollNextChapterLayout?.Pages[0].Images.FirstOrDefault());
+            if (HasPreviousContinuousPreview && _scrollOffset <= ScrollPageHeight)
+                AddEdgeImage(_scrollPreviousChapterPreview?.Layout.Pages[^1].Images.LastOrDefault());
+        }
         if (paths.Count == 0) return;
+
+        void AddEdgeImage(PlacedImage? image)
+        {
+            if (!string.IsNullOrWhiteSpace(image?.Path) && seen.Add(image.Path))
+                paths.Add(image.Path);
+        }
 
         var warmCrop = manga && _settings.MangaAutoCrop;
         _imagePrefetchCancellation?.Cancel();
@@ -66,14 +83,16 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _imagePrefetchCancellation = cancellation;
         _ = Task.Run(() =>
         {
-            foreach (var path in paths)
+            for (var index = 0; index < paths.Count; index++)
             {
                 if (cancellation.IsCancellationRequested) return;
+                var path = paths[index];
                 try
                 {
+                    if (index >= visiblePathCount && !CanWarmComicImage(path)) continue;
                     using var imagePins = PinImages([path]);
                     ResolveImage(path);
-                    if (warmCrop && !cancellation.IsCancellationRequested)
+                    if (warmCrop && index < visiblePathCount && !cancellation.IsCancellationRequested)
                         ImageCropDetector.GetCachedImageCropBox(path);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException) { }

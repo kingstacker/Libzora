@@ -411,7 +411,9 @@ private struct NativeBookSeriesGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
+            // A press belongs to one volume, not the entire panel. Interactive
+            // glass would elastically move its scroll view under the lifted card.
+            content.glassEffect(.regular, in: shape)
                 .shadow(color: .black.opacity(0.10), radius: 18, y: 8)
         } else {
             content.background(.regularMaterial, in: shape)

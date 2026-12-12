@@ -92,12 +92,14 @@ extension NativeStore {
         guard closingBookTransition?.id == id else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { closingBookTransition = nil }
         let handoff = closingWindowTransition
+        withTransaction(transaction) {
+            handoff?.handOffLandedCover()
+            closingBookTransition = nil
+        }
         Task { @MainActor in
-            // Fade out the landed cover only once the shelf cover is visible.
+            // Hold one opaque frame over the shelf until its own cover commits.
             await NativeDisplayFrame.waitForCommit()
-            await handoff?.fadeLandedCover()
             if closingWindowTransition === handoff { closingWindowTransition = nil }
             handoff?.finish()
             closingTransitionWaiters.removeValue(forKey: id)?.resume()

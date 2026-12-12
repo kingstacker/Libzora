@@ -249,13 +249,17 @@ final class NativeShelfBookDestinations: ObservableObject {
                 }
             }
         ])
+        let sourceFrame = source == .seriesVolume
+            ? NativeSeriesPresentationPolicy.volumePreviewFrame(
+                card: frame, cover: NativeBookCoverFrames.get("seriesVolume:\(book.id)"), width: width)
+            : frame
         NativeBookPreviewCenter.shared.show(NativeBookPreviewRequest(
             book: book,
             series: series,
             source: source,
             isListRow: isListRow,
             galleryMode: !isListRow && source != .seriesVolume && store.preferences.galleryMode,
-            sourceFrame: frame,
+            sourceFrame: sourceFrame,
             coverWidth: width,
             muted: store.preferences.colorfulMode && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
             showRating: store.preferences.showBookRating,

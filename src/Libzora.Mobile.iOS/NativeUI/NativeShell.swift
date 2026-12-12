@@ -39,15 +39,24 @@ struct NativeShell: View {
             store.seriesSnapshot(for: request.seriesID).map { (request, $0) }
         }
         GeometryReader { geometry in
-            TabView(selection: $selectedTab) {
-                NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
-                NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
-                NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
-                NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+            // A stable parent owns the launch task. Do not construct and lay out
+            // an empty library under the icon, then rebuild it for the snapshot.
+            // Failure must mount the same tabs so the retry button remains usable.
+            ZStack {
+                if store.preparingLibrary {
+                    Color.clear
+                } else {
+                    TabView(selection: $selectedTab) {
+                        NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
+                        NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
+                        NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
+                        NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+                    }
+                }
             }
             .opacity(showingLaunch ? 0 : 1)
             .offset(x: showingWelcome && !UIAccessibility.isReduceMotionEnabled ? geometry.size.width : 0)

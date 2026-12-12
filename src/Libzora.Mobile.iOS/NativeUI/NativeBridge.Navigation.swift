@@ -413,12 +413,16 @@ extension NativeStore {
         let canAnimate = !UIAccessibility.isReduceMotionEnabled
             && !preferences.isPowerSaving(systemLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         guard canAnimate else { return nil }
-        let snapshot = captureLaunchBrandSnapshot()
-        return NativePageSlideTransition(
-            window: window,
-            snapshot: snapshot,
-            paper: paper ?? launchBrandPageColor ?? window?.backgroundColor ?? .systemBackground
-        )
+        let background = paper ?? launchBrandPageColor ?? window?.backgroundColor ?? .systemBackground
+        // This dedicated, noninteractive icon view already is the old page.
+        // Transfer it to the transition instead of rasterizing the full screen.
+        if let window, let overlay = launchBrandOverlay as? NativeLaunchBrandOverlayView,
+           overlay.superview === window, window.bounds.width > 10, window.bounds.height > 10 {
+            launchBrandOverlay = nil
+            overlay.layer.zPosition = 0
+            return NativePageSlideTransition(window: window, oldPageView: overlay, paper: background)
+        }
+        return NativePageSlideTransition(window: window, snapshot: captureLaunchBrandSnapshot(), paper: background)
     }
 
     func dismissLaunchBrandCover() {

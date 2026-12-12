@@ -111,7 +111,7 @@ public sealed class NativeFrontendContractTests
         Assert.False(await Speech(false));
         Assert.DoesNotContain(IOSReaderPrivacy.SpeechKey, grants);
         Assert.True(await Speech(true));
-        Assert.True(await Speech(false)); // Online reading still requires the separate network permission.
+        Assert.True(await Speech(false)); // System networking is independent of this grant.
         Assert.True(await Speech(false)); // Preview does not prompt again.
         Assert.Equal(2, prompts);
         grants.Remove(IOSReaderPrivacy.SpeechKey);
@@ -133,7 +133,6 @@ public sealed class NativeFrontendContractTests
     [InlineData("settings.ai.enter", "{}", false, false)]
     [InlineData("settings.ai.revoke", "{}", false, false)]
     [InlineData("settings.speech.revoke", "{}", false, false)]
-    [InlineData("settings.network.set", "{}", false, false)]
     [InlineData("settings.profile", "{}", false, false)]
     [InlineData("settings.account.get", "{}", false, false)]
     [InlineData("settings.account.get", "{\"validateSession\":true}", false, true)]
@@ -162,10 +161,29 @@ public sealed class NativeFrontendContractTests
     [InlineData("book.kindle", "{}", false, true)]
     [InlineData("dictionary.wikipedia", "{}", false, true)]
     [InlineData("library.import", "{}", false, false)]
-    public void OfflineReadingDoesNotImplyPermissionToUseAProvider(string command, string json, bool remoteVoice, bool expected)
+    public void LocalReaderActionsDoNotRequireRemoteServices(string command, string json, bool remoteVoice, bool expected)
     {
         using var args = JsonDocument.Parse(json);
         Assert.Equal(expected, IOSNativeRequestPolicy.RequiresNetwork(command, args.RootElement, remoteVoice));
+    }
+
+    [Fact]
+    public void SystemNetworkingDoesNotOverrideAnOldOfflineOptOutDuringStartup()
+    {
+        Assert.True(IOSNativeRequestPolicy.AllowAutomaticServices(null));
+        Assert.True(IOSNativeRequestPolicy.AllowAutomaticServices("allowed"));
+        Assert.False(IOSNativeRequestPolicy.AllowAutomaticServices("offline"));
+        var account = new AccountStatus("https://account.invalid", new AccountUser(Guid.NewGuid(), "sample"), null);
+        var sync = new S3SyncSettings { Enabled = true, AutomaticSyncEnabled = true };
+        foreach (var command in new[] { "settings.profile", "settings.account.get", "settings.sync.get",
+                     "settings.sync.run", "settings.sync.local", "reader.ai", "reader.speech" })
+            Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices(command, account, sync));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { User = null }, null));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { RequiresDataRestart = true }, null));
+        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account, null));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync with { AutomaticSyncEnabled = false }));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync with { Enabled = false }));
+        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync));
     }
 
     [Fact]

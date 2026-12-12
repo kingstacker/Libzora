@@ -135,9 +135,13 @@ final class NativeFrontendTests: XCTestCase {
         // Tests start on the shelf rather than reopening the last reading
         // session left by an earlier run.
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
+        if name.contains("testOfflineBackupKey") {
+            app.launchArguments += ["-libzora.network.choice.v1", "offline"]
+        }
         app.launch()
-        if name.contains("testSignedOutSyncLocks") { app.prepareSyncPreview() }
-        if name.contains("testOfflineBackupKey") { app.prepareSyncPreview(online: false) }
+        if name.contains("testSignedOutSyncLocks") || name.contains("testOfflineBackupKey") {
+            app.prepareSyncPreview()
+        }
         XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
     }
 
@@ -1163,10 +1167,8 @@ final class NativeFrontendTests: XCTestCase {
     /// Run only with an empty, disposable preview. Never change an existing key.
     func testOfflineBackupKeyUsesLocalBridgeOnly() throws {
         app.tabBars.buttons["我的"].tap()
-        let network = app.switches["profile.network"].firstMatch
-        XCTAssertTrue(network.waitForExistence(timeout: 10))
-        guard network.value as? String == "0" else { throw XCTSkip("Use a fresh offline preview.") }
-        XCTAssertFalse(app.buttons["profile.sync"].exists)
+        XCTAssertTrue(app.buttons["profile.sync"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.switches["profile.network"].exists)
         let backup = app.buttons["profile.backup"]
         reveal(backup); backup.tap()
         let state = app.staticTexts["backup.local.state"]
@@ -1187,13 +1189,12 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(waitUntil { state.label == "同步密钥已设置。" })
         XCTAssertFalse(save.isEnabled)
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertEqual(network.value as? String, "0")
-        XCTAssertFalse(app.buttons["profile.sync"].exists)
+        XCTAssertFalse(app.switches["profile.network"].exists)
         app.terminate()
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
         app.tabBars.buttons["我的"].tap()
-        XCTAssertEqual(network.value as? String, "0")
+        XCTAssertFalse(app.switches["profile.network"].exists)
         reveal(backup); backup.tap()
         XCTAssertTrue(state.waitForExistence(timeout: 10))
         XCTAssertEqual(state.label, "同步密钥已设置。")
@@ -2985,10 +2986,10 @@ final class WidgetHomeScreenProbe: XCTestCase {
 }
 
 extension XCUIApplication {
-    // Only for empty isolated preview bundles. Exercise the real network and onboarding screens.
-    func prepareSyncPreview(online: Bool = true) {
-        let choice = buttons[online ? "network.allow" : "network.offline"]
-        if choice.waitForExistence(timeout: 8) { choice.tap() }
+    // Only for empty isolated preview bundles. iOS owns network access.
+    func prepareSyncPreview() {
+        XCTAssertFalse(buttons["network.allow"].exists)
+        XCTAssertFalse(buttons["network.offline"].exists)
         if buttons["welcome.skip"].waitForExistence(timeout: 8) {
             buttons["welcome.skip"].tap()
             buttons["welcome.agree.toggle"].tap()

@@ -40,6 +40,14 @@ enum NativeBookOpenSource {
     case external
     case restore
     case other
+
+    // A cold restore is unattended; a widget or shelf tap requests this book only.
+    var requestsBookDownload: Bool {
+        switch self {
+        case .library, .continueReading, .widget, .materials, .dashboard: true
+        case .external, .restore, .other: false
+        }
+    }
 }
 
 enum NativeBookOpenAnimation: Equatable {

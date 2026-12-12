@@ -46,9 +46,9 @@ struct NativeProfilePage: View {
         .background { profileBackground }
         .navigationBarHidden(true)
         .overlay(alignment: .top) { NativeStatusBarGlass() }
-        .task(id: "\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision):\(store.online)") {
+        .task(id: "\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision):\(store.canRefreshAutomatically)") {
             membership = nil
-            if showAccountEntry && store.online { await loadMembership() }
+            if showAccountEntry && store.canRefreshAutomatically { await loadMembership() }
         }
         .task(id: store.uiLanguage) {
             do {
@@ -71,16 +71,7 @@ struct NativeProfilePage: View {
 
     private var profileContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            profileCard {
-                Toggle(L("允许联网"), isOn: Binding(
-                    get: { store.networkChoice == .allowed },
-                    set: { store.chooseNetwork($0 ? .allowed : .offline) }
-                ))
-                .accessibilityIdentifier("profile.network")
-                .disabled(store.savingNetworkChoice)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-            }.padding(.bottom, 12)
-            if store.online { accountSection }
+            accountSection
 
             groupLabel(L("阅读与外观"))
             profileCard {
@@ -450,7 +441,7 @@ struct NativeBackupPage: View {
 
     var body: some View {
         NativeForm {
-            if !store.online { NativeOfflineBackupKey(store: store) }
+            NativeOfflineBackupKey(store: store)
             Section {
                 Button { run(false) } label: {
                     HStack {

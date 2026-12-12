@@ -210,6 +210,7 @@ extension NativeStore {
         session.appearanceRevision = 0
         session.appearanceColorScheme = nil
         var args: [String: Any] = ["bookId": book.id, "sessionId": session.appearanceSessionId]
+        if source.requestsBookDownload { args["userRequestedDownload"] = true }
         if let location { args["location"] = location }
         if let bookFileId { args["bookFileId"] = bookFileId }
         if let initialInsets = estimatedInitialSurfaceInsets(for: book) {

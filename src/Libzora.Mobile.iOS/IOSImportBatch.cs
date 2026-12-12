@@ -31,7 +31,7 @@ internal sealed class IOSImportBatch
             try
             {
                 // Keep the security scope alive but do not coordinate a provider
-                // read under the first-launch choice screen.
+                // read before the legal onboarding has been accepted.
                 if (beforeRead is not null) await beforeRead.ConfigureAwait(false);
                 await ExternalCopies.WaitAsync().ConfigureAwait(false);
                 try

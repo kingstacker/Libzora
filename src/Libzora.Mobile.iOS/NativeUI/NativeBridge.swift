@@ -228,9 +228,10 @@ final class NativeStore: ObservableObject {
     @Published var folders: [LibraryFolder] = []
     @Published private(set) var preparingLibrary = true
     @Published private(set) var onboardingConfirmed = false
-    @Published private(set) var networkChoice = NativeNetworkChoice.read(.standard)
-    @Published private(set) var savingNetworkChoice = false
-    var online: Bool { networkChoice == .allowed && onboardingConfirmed }
+    // This only governs automatic refreshes for upgraded offline installations.
+    // It is not reachability or an iOS permission; explicit actions use the system.
+    @Published private(set) var automaticServicesEnabled = false
+    var canRefreshAutomatically: Bool { automaticServicesEnabled && onboardingConfirmed }
     private var bypassWelcome: Bool {
 #if DEBUG
         return ProcessInfo.processInfo.arguments.contains("--libzora-skip-onboarding")
@@ -238,22 +239,8 @@ final class NativeStore: ObservableObject {
         return false
 #endif
     }
-    var needsNetworkChoice: Bool { networkChoice == nil && !bypassWelcome }
     var canOpenReader: Bool {
-        NativeNetworkChoice.canOpenReader(choice: networkChoice, accepted: onboardingConfirmed, debugBypass: bypassWelcome)
-    }
-
-    func chooseNetwork(_ choice: NativeNetworkChoice) {
-        guard !savingNetworkChoice, choice != networkChoice else { return }
-        savingNetworkChoice = true
-        perform {
-            defer { self.savingNetworkChoice = false }
-            // The managed host persists the decision before opening either gate.
-            let _: Bool = try await self.request("settings.network.set", ["allowed": choice == .allowed])
-            self.networkChoice = choice
-            self.syncPurchase.bind(self)
-            self.validateAppleCredential()
-        }
+        NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: onboardingConfirmed, debugBypass: bypassWelcome)
     }
     @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryLoadError: String?
@@ -469,6 +456,10 @@ final class NativeStore: ObservableObject {
             // An older save may still be returning while the user makes a
             // newer choice. Its locale must not undo the optimistic selection.
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
+        case "automaticServices":
+            automaticServicesEnabled = event.enabled == true
+            syncPurchase.bind(self)
+            if canRefreshAutomatically { validateAppleCredential() }
         case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
         case "accountAvailability":
             if let international = event.international { internationalAccountAvailable = international }

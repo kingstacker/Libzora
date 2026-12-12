@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Structural regressions for the iOS layered porcelain icon.
+"""Structural regressions for the iOS layered minimalist icon.
 
 Run: python3 scripts/test_ios_layered_icon.py
 Native appearance/export validation additionally requires Icon Composer or ACTool.
@@ -79,19 +79,20 @@ class IOSLayeredIconTests(unittest.TestCase):
             self.assertEqual(values[1], values[2])
             self.assertEqual(values[3], 1)
 
-    def test_porcelain_palette_and_vector_sources_match(self):
+    def test_minimal_palette_and_vector_sources_match(self):
         def gray(node, appearance="default"):
             fill = next(item for item in node["fill-specializations"]
                         if item.get("appearance", "default") == appearance)
             return round(float(fill["value"]["solid"].removeprefix("srgb:").split(",")[0]) * 255)
 
-        # The porcelain tile sits between the two page whites. Both inks stay
-        # distinct, even when an editor displays the source SVGs on their own.
+        # Protect the historical white tile and two clean outlined page layers.
         expected = {
-            "04-Front-Ink.svg": 5, "03-Front-Glass.svg": 252,
-            "02-Back-Ink.svg": 35, "01-Back-Glass.svg": 231,
+            "04-Front-Ink.svg": 13,
+            "03-Front-Glass.svg": 255,
+            "02-Back-Ink.svg": 13,
+            "01-Back-Glass.svg": 255,
         }
-        self.assertEqual(gray(self.config), 244)
+        self.assertEqual(gray(self.config), 255)
         for group in self.config["groups"]:
             ink, glass = group["layers"]
             for appearance in ("dark", "tinted"):
@@ -103,7 +104,7 @@ class IOSLayeredIconTests(unittest.TestCase):
                     path = ET.parse(DOCUMENT / "Assets" / name).find(SVG_NS + "path")
                     self.assertEqual(path.get("fill"), "#" + f"{expected[name]:02X}" * 3)
 
-    def test_macos_document_matches_ios_layered_porcelain_icon(self):
+    def test_macos_document_matches_ios_layered_minimal_icon(self):
         macos_doc = ROOT / "scripts/macos/Libzora.icon"
         macos = json.loads((macos_doc / "icon.json").read_text(encoding="utf-8"))
         self.assertEqual(macos, self.config)

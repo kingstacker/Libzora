@@ -3,6 +3,14 @@ import UIKit
 import Combine
 import ImageIO
 
+extension NativeStore {
+    var ambientFallbackCovers: [NativeVisibleCover] {
+        library.filter { $0.coverPath != nil }
+            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
+            .prefix(18).compactMap { NativeVisibleCover($0) }
+    }
+}
+
 struct NativeShell: View {
     @ObservedObject var store: NativeStore
     @ObservedObject private var previewCenter = NativeBookPreviewCenter.shared
@@ -16,14 +24,6 @@ struct NativeShell: View {
         case 2: return .dark
         default: return systemColorScheme
         }
-    }
-    private var ambientBooks: [LibraryBook] {
-        Array(store.library.filter { $0.coverPath != nil }
-            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }.prefix(18))
-    }
-    private var ambientKey: String {
-        guard store.preferences.colorfulMode else { return "off" }
-        return ambientBooks.map { "\($0.coverPath ?? "")|\($0.updatedAt)" }.joined(separator: "\n")
     }
     private var showingLaunch: Bool { store.preparingLibrary || store.restoringReader }
     private var showingWelcome: Bool {
@@ -115,14 +115,17 @@ struct NativeShell: View {
         }
         .modifier(NativeFeedback(store: store, active: store.readerBook == nil))
         .disabled(store.restartRequired || store.dataBusy)
-        .task(id: ambientKey) {
-            guard store.preferences.colorfulMode else {
-                store.ambient.clear(); return
+        // The library array has copy-on-write identity on unrelated shell
+        // updates. Only order the recent covers when the input actually changes.
+        .task(id: store.preferences.colorfulMode ? store.library : nil) {
+            guard store.preferences.colorfulMode else { store.ambient.clear(); return }
+            let fallback = store.ambientFallbackCovers
+            guard !fallback.isEmpty else {
+                if store.libraryLoaded { store.ambient.clear() }
+                return
             }
-            if store.library.isEmpty { store.ambient.visibleColors = [] }
-            let paths = ambientBooks.compactMap(\.coverPath)
-            let colors = await Task.detached(priority: .utility) { NativeAmbientPalette.extract(paths: paths) }.value
-            guard !Task.isCancelled else { return }
+            let colors = await store.ambient.sampler.fallback(fallback)
+            guard !Task.isCancelled, store.preferences.colorfulMode else { return }
             if store.ambient.fallbackColors != colors {
                 store.ambient.fallbackColors = colors
             }

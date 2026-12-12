@@ -228,12 +228,32 @@ final class NativeStore: ObservableObject {
     @Published var folders: [LibraryFolder] = []
     @Published private(set) var preparingLibrary = true
     @Published private(set) var onboardingConfirmed = false
-    var canOpenReader: Bool {
-        var debugBypass = false
+    @Published private(set) var networkChoice = NativeNetworkChoice.read(.standard)
+    @Published private(set) var savingNetworkChoice = false
+    var online: Bool { networkChoice == .allowed && onboardingConfirmed }
+    private var bypassWelcome: Bool {
 #if DEBUG
-        debugBypass = ProcessInfo.processInfo.arguments.contains("--libzora-skip-onboarding")
+        return ProcessInfo.processInfo.arguments.contains("--libzora-skip-onboarding")
+#else
+        return false
 #endif
-        return NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: onboardingConfirmed, debugBypass: debugBypass)
+    }
+    var needsNetworkChoice: Bool { networkChoice == nil && !bypassWelcome }
+    var canOpenReader: Bool {
+        NativeNetworkChoice.canOpenReader(choice: networkChoice, accepted: onboardingConfirmed, debugBypass: bypassWelcome)
+    }
+
+    func chooseNetwork(_ choice: NativeNetworkChoice) {
+        guard !savingNetworkChoice, choice != networkChoice else { return }
+        savingNetworkChoice = true
+        perform {
+            defer { self.savingNetworkChoice = false }
+            // The managed host persists the decision before opening either gate.
+            let _: Bool = try await self.request("settings.network.set", ["allowed": choice == .allowed])
+            self.networkChoice = choice
+            self.syncPurchase.bind(self)
+            self.validateAppleCredential()
+        }
     }
     @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryLoadError: String?

@@ -230,7 +230,8 @@ public sealed class SyncBuyoutTests : IDisposable
     public Task NativeLifecycleStaysLocalUntilConsentAndExplicitAutoSync(bool configured, bool automatic) =>
         _session.Session.Dispatch(async () =>
         {
-            var services = _host with { UsesNativeRoot = true };
+            var access = new MobileNetworkAccess(false);
+            var services = _host with { UsesNativeRoot = true, NetworkAccess = access };
             using var modules = MobileComposition.Create(services);
             var preferences = new MobilePreferencesStore(modules.Paths);
             preferences.Load();
@@ -253,7 +254,20 @@ public sealed class SyncBuyoutTests : IDisposable
             await DrainAsync();
             Assert.Equal(before, _store.Opens);
 
+            // Offline is a complete decision, not an invitation to auto-sync
+            // after accepting the legal agreement or on foreground activity.
             preferences.UpdateAndSave(value => value with { OnboardingAccepted = true });
+            shell.StartNativeServices();
+            shell.OnAppResumed();
+            await shell.CheckDevicesIfDueAsync();
+            await MobileSync.RunInBackgroundAsync(services, default);
+            await DrainAsync();
+            Assert.Equal(before, _store.Opens);
+            // The native shelf initializes local storage independently of sync.
+            await modules.Library.Books.InitializeAsync();
+            Assert.Empty(await modules.Library.Books.SearchAsync());
+
+            access.SetAllowed(true);
             shell.StartNativeServices();
             await DrainAsync();
             Assert.Equal(configured && automatic, _store.Opens > before);
@@ -262,6 +276,19 @@ public sealed class SyncBuyoutTests : IDisposable
             shell.OnAppResumed();
             await DrainAsync();
             if (!automatic) Assert.Equal(afterStart, _store.Opens);
+            var oldGeneration = services.NetworkPermit;
+            Assert.False(oldGeneration.IsCancellationRequested);
+            var opens = _store.Opens;
+            access.SetAllowed(false);
+            Assert.True(oldGeneration.IsCancellationRequested);
+            shell.OnAppResumed();
+            shell.RequestAutoSync(TimeSpan.Zero);
+            await MobileSync.RunInBackgroundAsync(services, default);
+            await DrainAsync();
+            Assert.Equal(opens, _store.Opens);
+            access.SetAllowed(true);
+            Assert.True(oldGeneration.IsCancellationRequested);
+            Assert.False(services.NetworkPermit.IsCancellationRequested);
             // Even an unavailable provider cannot block the local library.
             Assert.Empty(await modules.Library.Books.SearchAsync());
             return true;

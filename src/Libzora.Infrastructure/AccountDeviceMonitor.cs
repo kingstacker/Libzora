@@ -19,9 +19,9 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
     public event EventHandler<AccountMembershipExpiredEventArgs>? MembershipExpired;
     public event EventHandler<AccountMembershipExpiringEventArgs>? MembershipExpiring;
 
-    public void Start()
+    public void Start(Func<CancellationToken>? currentPermit = null)
     {
-        if (Interlocked.Exchange(ref _started, 1) == 0) _worker = RunAsync();
+        if (Interlocked.Exchange(ref _started, 1) == 0) _worker = RunAsync(currentPermit);
     }
 
     public async Task<bool> CheckIfDueAsync(CancellationToken token = default)
@@ -111,15 +111,18 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
         finally { _gate.Release(); }
     }
 
-    private async Task RunAsync()
+    private async Task RunAsync(Func<CancellationToken>? currentPermit)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromHours(1), _clock);
         try
         {
             do
             {
-                try { await CheckIfDueAsync(_stop.Token); }
-                catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
+                var permit = currentPermit?.Invoke() ?? CancellationToken.None;
+                if (permit.IsCancellationRequested) continue;
+                using var check = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, permit);
+                try { await CheckIfDueAsync(check.Token); }
+                catch (OperationCanceledException) when (check.IsCancellationRequested) { }
                 catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
             } while (await timer.WaitForNextTickAsync(_stop.Token));
         }

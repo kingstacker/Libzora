@@ -59,11 +59,12 @@ internal sealed partial class IOSNativeFrontend
         var path = _shell.Modules.Library.Books.GetAbsoluteFilePath(file);
         if (!File.Exists(path))
         {
-            var stored = await _shell.Modules.Sync.Service.LoadSettingsAsync(token);
+            using var download = NetworkOperation(token);
+            var stored = await _shell.Modules.Sync.Service.LoadSettingsAsync(download.Token);
             if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider)
                 throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请重新导入，或在“我的”里开启同步后重试。"));
             path = await _shell.Modules.Sync.Service.EnsureBookFileDownloadedAsync(stored.DeviceId,
-                stored.Settings, file, cancellationToken: token) ?? path;
+                stored.Settings, file, cancellationToken: download.Token) ?? path;
         }
         var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
         using var export = await MobileBookFileExport.CreateAsync(path,

@@ -148,7 +148,7 @@ extension NativeStore {
         appleCredentialCheckTask?.cancel()
         // A local snapshot may arrive while the welcome screen is still visible.
         // Only a confirmed acceptance can authorize a check with Apple.
-        guard onboardingConfirmed, let current = account else { return }
+        guard online, let current = account else { return }
         guard let scope = current.scope, current.user?.appleLinked == true,
               current.user?.passwordConfigured == false else { pendingAppleRevocation = false; return }
         let identifier = NativeAppleCredentialStore.identifier(for: scope)

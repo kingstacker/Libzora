@@ -82,7 +82,7 @@ public sealed partial class S3SyncService : ISyncService
                 cancellationToken);
             var serverOffset = (client as ISyncServerClockSource)?.ServerClockOffset;
             await ObserveRemoteVersionsAsync(remoteSnapshots, deviceId, serverOffset, cancellationToken);
-            InitializeBlobNamingSession(normalized, state.LastUploadedSnapshot, remoteSnapshots, createIfMissing: true);
+            InitializeBlobNamingSession(normalized, state, remoteSnapshots, createIfMissing: true);
 
             var tombstoneWatermark = Max(
                 local.TombstonesPrunedBefore ?? DateTimeOffset.MinValue,
@@ -169,7 +169,10 @@ public sealed partial class S3SyncService : ISyncService
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (databaseResult.RemoteBookIds.Count > 0 || databaseResult.RemoteOnlyFileHashes.Count > 0)
+            {
+                state.RemoteOnlyFileHashes = remoteOnlyFileHashes.ToList();
                 await SaveStateAsync(state, cancellationToken);
+            }
 
             progress?.Report(UiText.Get("正在合并同步设置…"));
             var settingsChanged = await ApplyRemoteSettingsAsync(
@@ -210,8 +213,23 @@ public sealed partial class S3SyncService : ISyncService
             // Publish exactly this captured view after all its objects exist.
             // Writes after capture remain outside the saved local baseline.
             progress?.Report(UiText.Get("正在上传本地书籍文件…"));
-            var uploadWarning = await UploadLocalObjectsAsync(
+            var (uploadWarning, deferSnapshot) = await UploadLocalObjectsAsync(
                 client, normalized, finalSnapshot, remoteOnlyFileHashes, progress, cancellationToken);
+
+            // Keep the last published view, incremental watermark and cleanup
+            // baseline together. Retry the whole captured change set next time.
+            if (deferSnapshot)
+            {
+                // Otherwise a failed first publish would create a fresh salt and
+                // orphan the successfully uploaded subset on every retry.
+                if (finalSnapshot.BlobNamingSalts is { Length: > 0 } pending
+                    && !pending.SequenceEqual(state.PendingBlobNamingSalts ?? state.LastUploadedSnapshot?.BlobNamingSalts ?? []))
+                {
+                    state.PendingBlobNamingSalts = pending;
+                    await SaveStateAsync(state, cancellationToken);
+                }
+                return BuildResult(null);
+            }
 
             var contentHash = SnapshotContentHash(finalSnapshot);
             var ownSnapshotPresent = snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId));
@@ -233,6 +251,7 @@ public sealed partial class S3SyncService : ISyncService
             state.StorageIdentity = storageIdentity;
             state.LastSyncAt = DateTimeOffset.UtcNow;
             state.LastUploadedSnapshot = finalSnapshot;
+            state.PendingBlobNamingSalts = null;
             state.Tombstones = finalSnapshot.Tombstones;
             // Persist the local maps needed by the next incremental capture.
             // They are state-file only; S3SyncSnapshot keeps them [JsonIgnore]
@@ -282,27 +301,32 @@ public sealed partial class S3SyncService : ISyncService
             // Cleanup only mutates the persisted state in its rare snapshot
             // compaction path, which saves on its own. Re-saving the whole
             // snapshot here doubled the state write for every normal sync.
-            var warning = string.Join(
-                " ",
-                new[] { uploadWarning, databaseResult.Warning, cleanupWarning }
-                    .Where(message => !string.IsNullOrWhiteSpace(message)));
-            return new S3SyncResult(
-                remoteSnapshots
-                    .Select(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId))
-                    .Where(remoteDeviceId => !string.Equals(remoteDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count(),
-                databaseResult.BooksAdded,
-                databaseResult.FilesDownloaded,
-                databaseResult.AnnotationsApplied,
-                settingsChanged ? 1 : 0,
-                databaseResult.Changed || settingsChanged,
-                warning.Length == 0 ? null : warning)
+            return BuildResult(cleanupWarning);
+
+            S3SyncResult BuildResult(string? cleanupWarning)
             {
-                IsPartial = uploadWarning is not null
-                    || cleanupWarning is not null
-                    || databaseResult.IsPartial
-            };
+                var warning = string.Join(
+                    " ",
+                    new[] { uploadWarning, databaseResult.Warning, cleanupWarning }
+                        .Where(message => !string.IsNullOrWhiteSpace(message)));
+                return new S3SyncResult(
+                    remoteSnapshots
+                        .Select(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId))
+                        .Where(remoteDeviceId => !string.Equals(remoteDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Count(),
+                    databaseResult.BooksAdded,
+                    databaseResult.FilesDownloaded,
+                    databaseResult.AnnotationsApplied,
+                    settingsChanged ? 1 : 0,
+                    databaseResult.Changed || settingsChanged,
+                    warning.Length == 0 ? null : warning)
+                {
+                    IsPartial = uploadWarning is not null
+                        || cleanupWarning is not null
+                        || databaseResult.IsPartial
+                };
+            }
         }
         finally
         {

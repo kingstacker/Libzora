@@ -9,6 +9,36 @@ namespace Libzora.Tests;
 
 public sealed class ICloudSyncTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnavailableNewBodyDefersFirstSnapshotUntilRetry(bool missing)
+    {
+        using var fileSystem = new FakeICloudFileSystem();
+        await using var a = await Device.CreateAsync(fileSystem);
+        await using var b = await Device.CreateAsync(fileSystem);
+        var book = await a.AddBookAsync();
+        var path = Path.Combine(a.Paths.Library, book.BookId.ToString("N"), "书籍.epub");
+        if (missing) File.Delete(path);
+        else await File.WriteAllTextAsync(path, "changed after import");
+
+        var result = await a.SyncAsync();
+
+        Assert.True(result.IsPartial);
+        Assert.NotNull(result.Warning);
+        Assert.False(File.Exists(fileSystem.PathFor($"regions/china/libzora/devices/{a.Id}/snapshot.bin")));
+        Assert.Null((await a.Service.GetStatusAsync(a.Id, a.Settings)).LastSyncAt);
+        Assert.Equal(0, (await b.SyncAsync()).BooksAdded);
+        Assert.Empty(await b.Library.SearchAsync());
+
+        await File.WriteAllBytesAsync(path, book.Bytes);
+        Assert.False((await a.SyncAsync()).IsPartial);
+        Assert.Equal(1, (await b.SyncAsync()).BooksAdded);
+        var file = Assert.Single(Assert.Single(await b.Library.SearchAsync()).Files);
+        var downloaded = await b.Service.EnsureBookFileDownloadedAsync(b.Id, b.Settings, file);
+        Assert.Equal(book.Bytes, await File.ReadAllBytesAsync(downloaded));
+    }
+
     [Fact]
     public void ICloudHasANewStableValueAndDoesNotRequireOtherProvidersCredentials()
     {

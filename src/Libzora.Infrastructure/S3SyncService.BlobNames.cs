@@ -12,7 +12,7 @@ public sealed partial class S3SyncService
     private sealed record BlobNamingMaterial(string Namespace, byte[] Key);
     private sealed record BlobNamingSession(IReadOnlyList<string> Salts, IReadOnlyList<BlobNamingMaterial> Materials);
 
-    private void InitializeBlobNamingSession(S3SyncSettings settings, S3SyncSnapshot? baseline,
+    private void InitializeBlobNamingSession(S3SyncSettings settings, S3SyncState state,
         IReadOnlyList<S3SyncSnapshot> remotes, bool createIfMissing)
     {
         if (settings.EncryptionKey.Length == 0) return;
@@ -20,9 +20,11 @@ public sealed partial class S3SyncService
         // snapshots, not in a key-derived public path or an overwriteable singleton
         // salt file. Union handles simultaneous first-device syncs without losing
         // either namespace; all later devices select the same canonical salt.
-        var sources = remotes.Concat(baseline is null ? [] : new[] { baseline });
+        var sources = remotes.SelectMany(snapshot => snapshot.BlobNamingSalts ?? [])
+            .Concat(state.LastUploadedSnapshot?.BlobNamingSalts ?? [])
+            .Concat(state.PendingBlobNamingSalts ?? []);
         var salts = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var salt in sources.SelectMany(snapshot => snapshot.BlobNamingSalts ?? []))
+        foreach (var salt in sources)
         {
             if (!IsSha256(salt)) throw new InvalidDataException("云端同步对象命名盐无效。请检查同步数据。");
             salts.Add(salt.ToLowerInvariant());
@@ -61,7 +63,7 @@ public sealed partial class S3SyncService
             remotes = await DownloadRemoteSnapshotsAsync(client, settings, objects, storageIdentity,
                 deviceId, skipOwnSnapshot: false, progress: null, token);
         }
-        InitializeBlobNamingSession(settings, state.LastUploadedSnapshot, remotes, createIfMissing: false);
+        InitializeBlobNamingSession(settings, state, remotes, createIfMissing: false);
     }
 
     private string BlobPrefix(S3SyncSettings settings) =>

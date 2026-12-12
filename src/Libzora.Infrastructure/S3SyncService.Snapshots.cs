@@ -102,7 +102,7 @@ public sealed partial class S3SyncService : ISyncService
         return keys.Where(key => key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    private async Task<string?> UploadLocalObjectsAsync(
+    private async Task<(string? Warning, bool DeferSnapshot)> UploadLocalObjectsAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
@@ -114,11 +114,14 @@ public sealed partial class S3SyncService : ISyncService
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var missing = new ConcurrentBag<string>();
         var invalid = new ConcurrentBag<string>();
+        var unconfirmed = new ConcurrentBag<string>();
+        var deferSnapshot = false;
 
         foreach (var file in snapshot.Files)
         {
             if (!IsSha256(file.Sha256))
             {
+                deferSnapshot = true;
                 invalid.Add(UiText.Get("本地文件“{0}”缺少有效的 SHA-256 校验值，已跳过上传。", file.FileName));
                 continue;
             }
@@ -131,6 +134,7 @@ public sealed partial class S3SyncService : ISyncService
                 // database before its bytes arrive. Do not turn that expected
                 // absence into a failed upload warning.
                 if (remoteOnlyFileHashes.Contains(file.Sha256)) continue;
+                unconfirmed.Add(file.Sha256);
                 missing.Add(path ?? relativePath);
                 continue;
             }
@@ -176,10 +180,12 @@ public sealed partial class S3SyncService : ISyncService
                 }
                 catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                 {
+                    unconfirmed.Add(item.Hash);
                     missing.Add(item.Path);
                 }
                 catch (InvalidDataException exception)
                 {
+                    unconfirmed.Add(item.Hash);
                     invalid.Add(UiText.Get("本地文件“{0}”校验失败：{1}", Path.GetFileName(item.Path), UiText.Localize(exception.Message)));
                 }
                 var count = Interlocked.Increment(ref uploaded);
@@ -187,9 +193,40 @@ public sealed partial class S3SyncService : ISyncService
                     progress?.Report(UiText.Get("已处理 {0}/{1} 个同步对象…", count, objects.Count));
             });
 
+        // Covers are optional. A missing local body is also harmless if its
+        // immutable object already exists (including a duplicate uploaded above).
+        if (!unconfirmed.IsEmpty)
+        {
+            foreach (var hash in snapshot.Files.Select(file => file.Sha256)
+                         .Intersect(unconfirmed, StringComparer.OrdinalIgnoreCase))
+            {
+                if (await BlobExistsAsync(client, settings, hash, existingKeys, cancellationToken)) continue;
+                deferSnapshot = true;
+                break;
+            }
+        }
+
         if (!missing.IsEmpty)
             invalid.Add(UiText.Get("有 {0} 个本地文件缺失，已跳过上传。", missing.Distinct(StringComparer.OrdinalIgnoreCase).Count()));
-        return invalid.IsEmpty ? null : string.Join(" ", invalid.Distinct());
+        return (invalid.IsEmpty ? null : string.Join(" ", invalid.Distinct()), deferSnapshot);
+    }
+
+    private async Task<bool> BlobExistsAsync(
+        ISyncObjectStore client,
+        S3SyncSettings settings,
+        string hash,
+        ConcurrentDictionary<string, byte>? existingKeys,
+        CancellationToken cancellationToken)
+    {
+        // Concurrent first syncs may have created independent random naming salts.
+        // Read/deduplicate every retained salt, then publish new objects under the
+        // same canonical namespace on all devices. No salt can orphan an object.
+        foreach (var candidate in BlobKeys(settings, hash))
+        {
+            if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
+                : await client.ExistsAsync(candidate, cancellationToken)) return true;
+        }
+        return false;
     }
 
     private async Task UploadObjectIfMissingAsync(
@@ -199,15 +236,8 @@ public sealed partial class S3SyncService : ISyncService
         ConcurrentDictionary<string, byte>? existingKeys,
         CancellationToken cancellationToken)
     {
+        if (await BlobExistsAsync(client, settings, item.Hash, existingKeys, cancellationToken)) return;
         var key = BlobKey(settings, item.Hash);
-        // Concurrent first syncs may have created independent random naming salts.
-        // Read/deduplicate every retained salt, then publish new objects under the
-        // same canonical namespace on all devices. No salt can orphan an object.
-        foreach (var candidate in BlobKeys(settings, item.Hash))
-        {
-            if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
-                : await client.ExistsAsync(candidate, cancellationToken)) return;
-        }
 
         // Hold the same input stream through validation and upload. On Windows
         // the sharing mode also prevents a concurrent edit or removal.

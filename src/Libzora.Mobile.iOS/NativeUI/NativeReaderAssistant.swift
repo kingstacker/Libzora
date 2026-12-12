@@ -450,12 +450,6 @@ struct NativeAssistant: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            Divider()
-            Button {
-                showingSettings = true
-            } label: {
-                Label(L("AI 接口设置"), systemImage: "slider.horizontal.3")
-            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "brain")

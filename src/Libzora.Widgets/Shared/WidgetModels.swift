@@ -349,14 +349,25 @@ enum WidgetLocalization {
         ])
     }
 
-    // Both targets use the same character names. Keep the widget's legacy
-    // tree name for that character, independent of its configurable title.
+    // Keep the gallery title independent of the shorter in-app settings labels.
     static func companionTitle(_ lang: WidgetLanguage = current) -> String {
         pick(lang, [.zhCN: "阅读伙伴", .zhHant: "閱讀夥伴", .enUS: "Reading Companion"])
     }
 
     static func companionSettingsTitle(_ lang: WidgetLanguage = current) -> String {
-        pick(lang, [.zhCN: "阅读伙伴小组件", .zhHant: "閱讀夥伴小工具", .enUS: "Reading Companion Widget"])
+        pick(lang, [.zhCN: "小组件", .zhHant: "小工具", .enUS: "Widgets"])
+    }
+
+    static func companionPickerName(_ role: ReadingCompanion, _ lang: WidgetLanguage) -> String {
+        if role == .tree {
+            switch lang {
+            case .zhCN: return "小树"
+            case .zhHant: return "小樹"
+            case .enUS: return "Little Tree"
+            default: break
+            }
+        }
+        return companionName(role, lang)
     }
 
     static func companionName(_ role: ReadingCompanion, _ lang: WidgetLanguage = current) -> String {

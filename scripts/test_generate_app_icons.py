@@ -179,10 +179,7 @@ class AppIconGenerationTests(unittest.TestCase):
         plate_h = plate_box[3] - plate_box[1]
         for point in ((100, 100), (924, 100), (924, 924), (100, 924)):
             self.assertEqual(dock.getpixel(point)[3], 0)
-        # The Apple tile is off-white, independent of the flat platform palette.
-        self.assertEqual(dock.getpixel((512, 140)), (244, 244, 244, 255))
-        self.assertLess(dock.getpixel((342, 520))[0], 244)  # frosted back page
-        self.assertGreater(dock.getpixel((550, 520))[0], 244)  # brighter front page
+        self.assertEqual(dock.getpixel((512, 140)), (*API["PLATE_RGB"], 255))
 
         ink_coords = [
             (x, y)
@@ -208,7 +205,7 @@ class AppIconGenerationTests(unittest.TestCase):
             self.assertGreaterEqual(margin, 0.18)
             self.assertLessEqual(margin, 0.22)
 
-    def test_macos_icon_document_matches_ios_layered_porcelain_icon(self):
+    def test_macos_icon_document_matches_ios_layered_minimal_icon(self):
         macos_doc = ROOT / API["MACOS_ICON_DOCUMENT"]
         ios_doc = ROOT / API["IOS_ICON_DOCUMENT"]
         macos_config = json.loads((macos_doc / "icon.json").read_text(encoding="utf-8"))

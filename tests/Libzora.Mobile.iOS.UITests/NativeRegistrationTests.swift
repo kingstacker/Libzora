@@ -199,7 +199,11 @@ final class NativeRegistrationTests: XCTestCase {
         print("LIBZORA_VISUAL_CHECKPOINT:账号-中国区勾选菜单")
         Thread.sleep(forTimeInterval: 1)
         internationalOption.tap()
-        XCTAssertTrue(wait { region.value as? String == "国际区" })
+        let switched = wait { region.value as? String == "国际区" }
+        print("LIBZORA_VISUAL_CHECKPOINT:账号-切回国际区")
+        Thread.sleep(forTimeInterval: 1)
+        let status = app.staticTexts["account.status"]
+        XCTAssertTrue(switched, "Region value: \(String(describing: region.value)); status: \(status.exists ? status.label : "none")")
         XCTAssertFalse(app.staticTexts["account.regionUnavailable"].exists)
         XCTAssertTrue(app.buttons["account.registration.resend"].isEnabled)
         reveal(submit)

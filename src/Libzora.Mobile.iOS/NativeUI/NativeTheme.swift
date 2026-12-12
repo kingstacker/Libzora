@@ -549,21 +549,24 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     var interactive = false
     var tint: Color? = nil
 
-    /// Over moving text, use one frosted backdrop rather than stacking
-    /// clear refractive glass on a partially transparent blur.
+    /// Reader surfaces keep the native lens and specular rim, with more
+    /// diffusion behind the controls so page text does not compete with them.
     static func readerToolbar(shape: S) -> some ViewModifier {
         NativeReaderToolbarSurface(shape: shape)
     }
 
-    @ViewBuilder func body(content: Content) -> some View {
+    fileprivate static var forceLegacyMaterial: Bool {
         #if DEBUG
         // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
-        let forceLegacyMaterial = Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
+        return Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
             && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
         #else
-        let forceLegacyMaterial = false
+        return false
         #endif
-        if #available(iOS 26.0, *), !forceLegacyMaterial {
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !Self.forceLegacyMaterial {
             let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
             content
                 .clipShape(shape)
@@ -587,25 +590,36 @@ private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let shape: S
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         let strongContrast = contrast == .increased
-        content
-            .clipShape(shape)
-            .background {
-                Group {
-                    if reduceTransparency {
-                        shape.fill(NativeTheme.surface)
-                    } else {
-                        shape.fill(.regularMaterial)
-                            .overlay { shape.fill(NativeTheme.surface.opacity(strongContrast ? 0.45 : 0.12)) }
+        if #available(iOS 26.0, *), !reduceTransparency, !NativeLiquidGlassSurface<S>.forceLegacyMaterial {
+            content
+                .clipShape(shape)
+                .background {
+                    shape.fill(.thinMaterial)
+                        .opacity(strongContrast ? 0.7 : 0.32)
+                        .allowsHitTesting(false)
+                }
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .clipShape(shape)
+                .background {
+                    Group {
+                        if reduceTransparency {
+                            shape.fill(NativeTheme.surface)
+                        } else {
+                            shape.fill(.regularMaterial)
+                                .overlay { shape.fill(NativeTheme.surface.opacity(strongContrast ? 0.45 : 0.35)) }
+                        }
                     }
+                    .overlay {
+                        shape.stroke(NativeTheme.ink.opacity(strongContrast ? 0.35 : 0.10), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.10), radius: 10, y: 3)
+                    .allowsHitTesting(false)
                 }
-                .overlay {
-                    shape.stroke(NativeTheme.ink.opacity(strongContrast ? 0.35 : 0.10), lineWidth: 0.5)
-                }
-                .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.10), radius: 10, y: 3)
-                .allowsHitTesting(false)
-            }
+        }
     }
 }
 

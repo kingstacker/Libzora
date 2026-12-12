@@ -192,34 +192,16 @@ struct NativeAccountAuthView: View {
     }
 
     private var modeSwitch: some View {
-        HStack(spacing: 0) {
-            modeButton(L("登录"), selected: !register, identifier: "account.mode.login") { changeMode(false) }
-            modeButton(L("注册"), selected: register, identifier: "account.mode.register") { changeMode(true) }
+        // Use the same native segmented control as the shelf's quick filters.
+        // UIKit owns the Liquid Glass selection, sliding animation and drag tracking.
+        Picker(L("账号操作"), selection: Binding(get: { register }, set: changeMode)) {
+            Text(L("登录")).tag(false)
+            Text(L("注册")).tag(true)
         }
-        .padding(4)
-        .background(NativeTheme.strong.opacity(0.45), in: Capsule())
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("account.mode")
         .disabled(resetMode || busy)
         .opacity(resetMode ? 0.5 : 1)
-    }
-
-    private func modeButton(_ title: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(NativeTheme.font(15).weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? NativeTheme.ink : NativeTheme.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .background {
-                    if selected {
-                        Capsule().fill(NativeTheme.surface)
-                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.045), radius: 5, y: 2)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var regionRow: some View {
@@ -229,8 +211,13 @@ struct NativeAccountAuthView: View {
                 .foregroundStyle(NativeTheme.ink)
             Spacer(minLength: 12)
             Menu {
-                Button { selectRegion(0) } label: { regionMenuLabel(L("中国区"), selected: region == 0) }
-                Button { selectRegion(1) } label: { regionMenuLabel(L("国际区"), selected: region == 1) }
+                // Native selection state reserves the same checkmark gutter for
+                // every row; an image in a button label offsets only the selected text.
+                Picker(L("账号区域"), selection: Binding(get: { region }, set: selectRegion)) {
+                    Text(L("中国区")).tag(0)
+                    Text(L("国际区")).tag(1)
+                }
+                .labelsHidden()
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "globe")
@@ -255,13 +242,6 @@ struct NativeAccountAuthView: View {
             .accessibilityValue(region == 0 ? L("中国区") : L("国际区"))
         }
         .frame(minHeight: 36)
-    }
-
-    private func regionMenuLabel(_ title: String, selected: Bool) -> some View {
-        HStack {
-            Text(title)
-            if selected { Image(systemName: "checkmark") }
-        }
     }
 
     private var fieldCard: some View {

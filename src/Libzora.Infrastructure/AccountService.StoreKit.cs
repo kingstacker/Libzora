@@ -7,6 +7,10 @@ namespace Libzora.Infrastructure;
 
 public sealed partial class AccountService
 {
+    // Synchronous observers run under the session lock: invalidate active operations only.
+    // Do not call back into AccountService here or defer revocation until a second network request.
+    internal event Action<AccountStatus, AccountMembership>? StoreKitMembershipVerified;
+
     public async Task<StoreKitConfiguration> GetStoreKitConfigurationAsync(AccountChangeScope scope,
         CancellationToken token = default)
     {
@@ -47,6 +51,7 @@ public sealed partial class AccountService
                 || (member.Tier == "lifetime" && !member.HasLifetimeFeatures)
                 || ((member.AppleStoreKitLifetime || member.ManualLifetime) && member.Tier != "lifetime"))
                 throw new InvalidOperationException("账号服务返回了无效的会员或设备状态。");
+            StoreKitMembershipVerified?.Invoke(Status(), member);
             return member;
         }
         finally { _gate.Release(); }
@@ -55,6 +60,7 @@ public sealed partial class AccountService
     private void RequireStoreKitScope(AccountChangeScope scope)
     {
         if (scope?.SessionGeneration is null || scope.AccountId == Guid.Empty || !MatchesAccountScope(scope)
+            || !string.Equals(_serverUrl, AccountRegions.DefaultServerUrl(scope.Region), StringComparison.Ordinal)
             || Status().RequiresDataRestart) throw new InvalidOperationException("请求已取消。");
     }
 

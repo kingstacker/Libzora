@@ -548,19 +548,11 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     var tint: Color? = nil
-    var legacyTint: Color? = nil
-    var usesReaderGlass = false
 
-    /// A shared ultra-thin material keeps the reader's capsule and taller
-    /// panel equally translucent; clear glass preserves the system outline.
-    static func readerToolbar(shape: S) -> Self {
-        Self(
-            shape: shape,
-            interactive: false,
-            tint: NativeTheme.surface.opacity(0.12),
-            legacyTint: NativeTheme.surface.opacity(0.35),
-            usesReaderGlass: true
-        )
+    /// Over moving text, use one frosted backdrop rather than stacking
+    /// clear refractive glass on a partially transparent blur.
+    static func readerToolbar(shape: S) -> some ViewModifier {
+        NativeReaderToolbarSurface(shape: shape)
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -572,31 +564,48 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
         let forceLegacyMaterial = false
         #endif
         if #available(iOS 26.0, *), !forceLegacyMaterial {
-            if usesReaderGlass {
-                content
-                    .clipShape(shape)
-                    .background {
-                        shape.fill(.ultraThinMaterial)
-                            .opacity(0.5)
-                            .overlay { shape.fill(tint ?? .clear) }
-                    }
-                    .glassEffect(.clear, in: shape)
-            } else {
-                let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-                content
-                    .clipShape(shape)
-                    .glassEffect(interactive ? glass.interactive() : glass, in: shape)
-            }
+            let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            content
+                .clipShape(shape)
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .clipShape(shape)
                 .background {
                     shape.fill(.regularMaterial)
-                        .overlay { shape.fill(legacyTint ?? tint ?? .clear) }
+                        .overlay { shape.fill(tint ?? .clear) }
                 }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
         }
+    }
+}
+
+private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+
+    func body(content: Content) -> some View {
+        let strongContrast = contrast == .increased
+        content
+            .clipShape(shape)
+            .background {
+                Group {
+                    if reduceTransparency {
+                        shape.fill(NativeTheme.surface)
+                    } else {
+                        shape.fill(.regularMaterial)
+                            .overlay { shape.fill(NativeTheme.surface.opacity(strongContrast ? 0.45 : 0.12)) }
+                    }
+                }
+                .overlay {
+                    shape.stroke(NativeTheme.ink.opacity(strongContrast ? 0.35 : 0.10), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.10), radius: 10, y: 3)
+                .allowsHitTesting(false)
+            }
     }
 }
 

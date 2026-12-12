@@ -15,6 +15,7 @@ final class NativeFrontendTests: XCTestCase {
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
         app.launch()
         if name.contains("testSignedOutSyncLocks") { app.prepareSyncPreview() }
+        if name.contains("testOfflineBackupKey") { app.prepareSyncPreview(online: false) }
         XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
     }
 
@@ -1079,6 +1080,37 @@ final class NativeFrontendTests: XCTestCase {
             } else { field.typeText(String(password.dropFirst())) }
             dismissKeyboard()
         }
+    }
+
+    /// Run only with an empty, disposable preview. Never change an existing key.
+    func testOfflineBackupKeyUsesLocalBridgeOnly() throws {
+        app.tabBars.buttons["我的"].tap()
+        let network = app.switches["profile.network"].firstMatch
+        XCTAssertTrue(network.waitForExistence(timeout: 10))
+        guard network.value as? String == "0" else { throw XCTSkip("Use a fresh offline preview.") }
+        XCTAssertFalse(app.buttons["profile.sync"].exists)
+        let backup = app.buttons["profile.backup"]
+        reveal(backup); backup.tap()
+        let state = app.staticTexts["backup.local.state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        guard state.label == "未设置" else { throw XCTSkip("Preserving an existing key.") }
+        XCTAssertFalse(app.segmentedControls["sync.provider"].exists)
+        XCTAssertFalse(app.buttons["sync.run"].exists)
+        let value = String(UUID().uuidString.prefix(8))
+        let save = app.buttons["backup.local.save"]
+        for field in ["backup.local.key", "backup.local.confirm"] {
+            XCTAssertFalse(save.isEnabled)
+            let input = app.secureTextFields[field]
+            input.tap(); input.typeText(value)
+        }
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        app.alerts.buttons["使用此密钥"].tap()
+        XCTAssertTrue(waitUntil { state.label == "同步密钥已设置。" })
+        XCTAssertFalse(save.isEnabled)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertEqual(network.value as? String, "0")
+        XCTAssertFalse(app.buttons["profile.sync"].exists)
     }
 
     /// The synthetic preview has no Libzora login; it must not contact a cloud provider.
@@ -2888,8 +2920,9 @@ final class WidgetHomeScreenProbe: XCTestCase {
 
 extension XCUIApplication {
     // Only for empty isolated preview bundles. Exercise the real network and onboarding screens.
-    func prepareSyncPreview() {
-        if buttons["network.allow"].waitForExistence(timeout: 8) { buttons["network.allow"].tap() }
+    func prepareSyncPreview(online: Bool = true) {
+        let choice = buttons[online ? "network.allow" : "network.offline"]
+        if choice.waitForExistence(timeout: 8) { choice.tap() }
         if buttons["welcome.skip"].waitForExistence(timeout: 8) {
             buttons["welcome.skip"].tap()
             buttons["welcome.agree.toggle"].tap()

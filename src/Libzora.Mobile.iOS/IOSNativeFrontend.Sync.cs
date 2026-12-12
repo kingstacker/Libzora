@@ -15,9 +15,28 @@ internal sealed partial class IOSNativeFrontend
         MobileDataCoordinator.OperationLease operation)
     {
         var modules = _shell.Modules;
+        if (command is "settings.sync.local.get" or "settings.sync.local")
+        {
+            // Never send a saved key or any provider credentials to the offline form.
+            if (modules.Sync.Service is not S3SyncService service) throw new InvalidOperationException();
+            if (command == "settings.sync.local.get")
+            {
+                var state = await service.LocalBackupStateAsync(token);
+                return Data(("hasKey", state.HasKey), ("enabled", state.Enabled), ("generation", state.Generation));
+            }
+            string? key = null;
+            if (args.TryGetProperty("encryptionKey", out var supplied))
+            {
+                if (!Flag(args, "encryptionKeyConfirmed"))
+                    throw new InvalidOperationException(UiText.Get("请先确认同步密钥。"));
+                key = supplied.GetString() ?? throw new InvalidOperationException();
+            }
+            await service.SaveLocalBackupAsync(args.GetProperty("expectedSessionGeneration").GetInt64(), key, token);
+            return Data();
+        }
         // Keep the initiating account alive across async validation, picker and
         // deletion prompts. The engine still authorizes after its transfer gate.
-        using var syncScope = command is "settings.sync.get" or "settings.sync.local" ? null
+        using var syncScope = command == "settings.sync.get" ? null
             : await modules.Accounts.Membership.TrackSyncAsync(_syncDraft?.Provider ?? SyncProvider.S3, token);
         if (syncScope is not null)
         {
@@ -34,24 +53,6 @@ internal sealed partial class IOSNativeFrontend
         {
             case "settings.sync.access":
                 return Data();
-            case "settings.sync.local":
-            {
-                // Never apply provider fields from a locked form. Backups share
-                // the local encryption key and must work without a membership.
-                var local = await modules.Sync.Service.LoadSettingsAsync(token);
-                var account = await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
-                if (account.SessionGeneration != args.GetProperty("expectedSessionGeneration").GetInt64())
-                    throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
-                var updated = local.Settings with { Enabled = false };
-                if (args.TryGetProperty("encryptionKey", out var key))
-                {
-                    if (local.Suspended || local.Settings.Enabled || !Flag(args, "encryptionKeyConfirmed"))
-                        throw new InvalidOperationException(UiText.Get("请先确认同步密钥。"));
-                    updated = updated with { EncryptionKey = key.GetString() ?? throw new InvalidOperationException() };
-                }
-                await modules.Sync.Service.SaveSettingsAsync(local.DeviceId, updated, token);
-                return Data();
-            }
             case "settings.sync.get":
                 var stored = await Task.Run(() => modules.Sync.Service.LoadSettingsAsync(token), token);
                 _syncDraft = stored.Settings;

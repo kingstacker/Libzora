@@ -427,6 +427,34 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalBackupBridgeNeverUsesAnAccountOrProviderRequest()
+    {
+        var initial = await _sync.LocalBackupStateAsync(default);
+        Assert.False(initial.HasKey || initial.Enabled);
+        await _sync.SaveLocalBackupAsync(initial.Generation, _settings.EncryptionKey, default);
+        Assert.True((await _sync.LocalBackupStateAsync(default)).HasKey);
+        Assert.True((await _sync.LoadSettingsAsync()).Settings.EncryptionKey == _settings.EncryptionKey);
+        Assert.Empty(_server.RequestedActions);
+        await Login();
+        var saved = await _sync.LoadSettingsAsync();
+        await _sync.SaveSettingsAsync(saved.DeviceId, _settings);
+        var before = (await _sync.LoadSettingsAsync()).Settings;
+        var count = _server.RequestedActions.Count;
+        _server.Offline = true;
+        var active = await _sync.LocalBackupStateAsync(default);
+        Assert.True(active.Enabled);
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() =>
+            _sync.SaveLocalBackupAsync(active.Generation, string.Empty, default));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() =>
+            _sync.SaveLocalBackupAsync(active.Generation + 1, null, default));
+        await _sync.SaveLocalBackupAsync(active.Generation, null, default);
+        Assert.True((await _sync.LoadSettingsAsync()).Settings == before with { Enabled = false });
+        Assert.Equal(count, _server.RequestedActions.Count);
+        Assert.Equal(0, _store.Opens);
+        Assert.Equal(0, _store.Probes);
+    }
+
+    [Fact]
     public async Task ReloadedProviderOptionsAndProtectedValuesCompareByContent()
     {
         await Login();

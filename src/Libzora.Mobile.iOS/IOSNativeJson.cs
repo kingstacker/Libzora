@@ -166,6 +166,9 @@ internal static class IOSNativeRequestPolicy
     // cloud downloads check the live permit only if a file is missing.
     internal static bool RequiresNetwork(string command, JsonElement args, bool onlineVoice) => command switch
     {
+        // The narrow backup bridge reads only local flags and may disable
+        // a connection. Both requests still require onboarding consent.
+        "settings.sync.local" or "settings.sync.local.get" => false,
         "reader.open" or "book.export" => false,
         "reader.speech" or "reader.selectionSpeech" => onlineVoice,
         "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&

@@ -18,7 +18,7 @@ Observed sign-out, a changed session or loss of rights cancels queued and runnin
 
 The authenticated device response must identify the same account, region, active device and session at the standard endpoint. It must report both permanent tier and active feature rights without a limited feature period. The activation service also returns active feature rights for trials, and may omit purchase-source flags for existing permanent grants. A previous trial end date is not a current feature deadline.
 
-Saved connections are bound locally to the Libzora account. Existing unbound settings remain on device but cannot auto-run until explicitly reviewed and saved. A different account cannot activate the original connection. A local-only disable or backup key change while disabled does not require a purchase and cannot change any provider fields.
+Saved connections are bound locally to the Libzora account. Existing unbound settings remain on device but cannot auto-run until explicitly reviewed and saved. A different account cannot activate the original connection. A local-only disable or backup key change while disabled does not require a purchase and cannot change any provider fields. In offline mode use My → Backup & Restore. This form receives only booleans and a session generation, not a stored key or provider credentials. Both local operations still require onboarding consent.
 
 ## Required acceptance before enabling checkout
 

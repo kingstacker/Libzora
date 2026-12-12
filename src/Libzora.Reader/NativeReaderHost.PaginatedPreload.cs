@@ -26,7 +26,7 @@ public sealed partial class NativeReaderHost
     internal (int Entries, long Weight) PaginatedPreloadSnapshot =>
         (_paginatedChapters.Count, _paginatedChapters.Sum(entry => entry.Weight));
 
-    /// <summary>iOS enables this explicitly; other hosts retain their existing navigation behavior.</summary>
+    /// <summary>iOS and desktop enable this explicitly for paginated prose.</summary>
     public bool PaginatedChapterPreloadEnabled
     {
         get => _paginatedPreloadEnabled;
@@ -41,6 +41,24 @@ public sealed partial class NativeReaderHost
 
     private bool CanPreloadPaginatedChapter => _paginatedPreloadEnabled && !_disposed
         && IsPaginated && !_settings.MangaMode;
+
+    // Desktop alternates two live hosts. A previously visible chapter is reusable
+    // only under the same conditions as a prepared layout, with no transient ink.
+    internal bool CanReusePaginatedChapter(string path, ReaderLayoutSettings settings, bool debug,
+        IEnumerable<string> fragments)
+    {
+        if (!CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0
+            || HasLoadedFootnoteFragment || _layout is not { IsComplete: true }
+            || _selectionStart >= 0 || _searchHits is not null || _speechHighlight is not null || _resumeMarker is not null
+            || _installedLayoutSettings != settings || _options is null)
+            return false;
+        var (width, height) = ResolveComposeViewportSize();
+        // Oversized chapters can stay installed on the hidden host even when
+        // they are ineligible for the additional bounded layout cache.
+        var identity = _installedPaginatedChapter?.Identity ?? _loadedPaginatedSource;
+        return identity is not null && width == _options.ViewportWidth && height == _options.ViewportHeight
+            && identity == GetPaginatedIdentity(path, settings, width, height, debug, fragments);
+    }
 
     private sealed record PaginatedTarget(string Path, string[] Fragments, bool Complete);
     private sealed record PaginatedNeighbors(string Center, PaginatedTarget? Previous, PaginatedTarget? Next);

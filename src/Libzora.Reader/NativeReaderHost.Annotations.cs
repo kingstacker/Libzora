@@ -23,6 +23,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 {
     public void SetAnnotations(IReadOnlyList<ReaderAnnotation> annotations)
     {
+        // Revisiting an unmarked desktop chapter should not evict warm pixels.
+        if (UseCachedPaginatedRendering && IsPaginated && !_settings.MangaMode
+            && _annotations.Count == 0 && annotations.Count == 0 && _hoveredAnnotationId is null) return;
         _annotations.Clear();
         _annotations.AddRange(annotations);
         _annotationsVersion++;

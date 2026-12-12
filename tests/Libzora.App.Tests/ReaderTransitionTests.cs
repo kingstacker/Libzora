@@ -53,6 +53,113 @@ public sealed class ReaderTransitionTests(SettingsUiSession session)
     });
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public Task BothAdjacentChaptersAreWarmAndSkipNotes(bool vertical, bool spread) => Run(async () =>
+    {
+        await using var reader = await ReaderFixture.Create(true, vertical, spread, chapterCount: 5);
+        var scope = reader.Scope;
+        scope.Set("_readerPageAnimation", 0);
+        var document = scope.Field<EpubReaderDocument>("_readerDocument");
+        scope.Set("_readerDocument", document with { AuxiliaryChapters = [reader.Chapters[2]] });
+        var first = reader.Current;
+        first.SeekToBoundary(true);
+        await scope.Call<Task>("TurnReaderPageAsync", 1, false);
+        Assert.Equal(new Uri(reader.Chapters[1]), reader.Current.Source);
+        Assert.Equal(new Uri(reader.Chapters[0]), first.Source);
+        await Until(() => first.PaginatedPreloadSnapshot.Entries == 1);
+        Assert.InRange(first.PaginatedPreloadSnapshot.Weight, 1, first.PaginatedPreloadMaximumWeight);
+
+        // Continue in the same direction: adopt the complete prepared layout.
+        var compositions = 0;
+        first.PaginatedComposeStarting = (path, _, _) =>
+        {
+            if (path == reader.Chapters[3]) Interlocked.Increment(ref compositions);
+        };
+        var second = reader.Current;
+        await scope.Call<Task>("TurnReaderPageAsync", 1, true);
+        Assert.Equal(new Uri(reader.Chapters[3]), reader.Current.Source);
+        Assert.Equal(0, reader.Current.CurrentPage);
+        Assert.Equal(0, Volatile.Read(ref compositions));
+
+        // Reverse immediately; the last spread of the previous reading chapter
+        // is already installed, independently of the new forward prefetch.
+        second.PaginatedComposeStarting = (path, _, _) =>
+        {
+            if (path == reader.Chapters[1]) Interlocked.Increment(ref compositions);
+        };
+        await scope.Call<Task>("TurnReaderPageAsync", -1, false);
+        Assert.Same(second, reader.Current);
+        Assert.Equal(new Uri(reader.Chapters[1]), reader.Current.Source);
+        Assert.False(reader.Current.CanTurn(1));
+        Assert.Equal(0, Volatile.Read(ref compositions));
+        AssertClean(scope);
+    });
+
+    [Fact]
+    public Task ForwardTurnAdoptsMatchingPendingWorkOnce() => Run(async () =>
+    {
+        await using var reader = await ReaderFixture.Create(preloaded: true, chapterCount: 3);
+        reader.Scope.Set("_readerPageAnimation", 0);
+        var first = reader.Current;
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var compositions = 0;
+        first.PaginatedComposeStarting = (path, _, token) =>
+        {
+            if (path != reader.Chapters[2]) return;
+            Interlocked.Increment(ref compositions);
+            started.TrySetResult();
+            release.Wait(token);
+        };
+        try
+        {
+            await reader.Scope.Call<Task>("TurnReaderPageAsync", 1, true);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var turn = reader.Scope.Call<Task>("TurnReaderPageAsync", 1, true);
+            await Until(() => first.Source == new Uri(reader.Chapters[2]));
+            Assert.False(turn.IsCompleted);
+            release.Set();
+            await turn.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(new Uri(reader.Chapters[2]), reader.Current.Source);
+            Assert.Equal(1, Volatile.Read(ref compositions));
+        }
+        finally { release.Set(); }
+    });
+
+    [Fact]
+    public Task OversizedAlternateFallsBackToOrdinaryNavigation() => Run(async () =>
+    {
+        await using var reader = await ReaderFixture.Create(preloaded: true, chapterCount: 3);
+        reader.Scope.Set("_readerPageAnimation", 0);
+        var first = reader.Current;
+        first.PaginatedPreloadMaximumWeight = 1;
+        await reader.Scope.Call<Task>("TurnReaderPageAsync", 1, true);
+        Assert.Equal(0, first.PaginatedPreloadSnapshot.Entries);
+        await reader.Scope.Call<Task>("TurnReaderPageAsync", 1, true);
+        Assert.Equal(new Uri(reader.Chapters[2]), reader.Current.Source);
+        Assert.Equal(0, reader.Current.CurrentPage);
+        Assert.True(reader.Current.CanTurn(1));
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public Task ChangedSpineSourceCannotReuseInstalledOrPreparedText(int target) => Run(async () =>
+    {
+        await using var reader = await ReaderFixture.Create(preloaded: true, chapterCount: 3);
+        reader.Scope.Set("_readerPageAnimation", 0);
+        var first = reader.Current;
+        await reader.Scope.Call<Task>("TurnReaderPageAsync", 1, true);
+        await Until(() => first.PaginatedPreloadSnapshot.Entries == 1);
+        await File.WriteAllTextAsync(reader.Chapters[target], "<html><body><p>Updated chapter text</p></body></html>");
+        await reader.Scope.Call<Task>("TurnReaderPageAsync", target - 1, true);
+        Assert.Equal(new Uri(reader.Chapters[target]), reader.Current.Source);
+        Assert.Contains("Updated chapter text", reader.Current.BodyText);
+    });
+
+    [Theory]
     [InlineData(0)]
     [InlineData(2)]
     public Task SlowChapterLoadHoldsTheOldPageUntilItIsReady(int animation) => Run(async () =>
@@ -245,8 +352,9 @@ public sealed class ReaderTransitionTests(SettingsUiSession session)
                         $"<p>第{index + 1}章，第{paragraph}段。风吹过树梢，阳光落在书页上。跨过章节时，文字依然连贯地向前。The next page continues the story.</p>"))
                     + "</body></html>");
             }
-            var active = new NativeReaderHost();
-            var preload = preloaded ? new NativeReaderHost() : null;
+            var factory = new DesktopReaderHostFactory();
+            var active = (NativeReaderHost)factory.Create(ReaderHostFormat.Epub);
+            var preload = preloaded ? (NativeReaderHost)factory.Create(ReaderHostFormat.Epub) : null;
             var items = chapters.Select((path, index) =>
                 new EpubReaderNavigationItem($"第{index + 1}章", new Uri(path).AbsoluteUri, index)).ToArray();
             scope.Field<ReaderSession>("_readerSession").Begin(cancellation.Token);

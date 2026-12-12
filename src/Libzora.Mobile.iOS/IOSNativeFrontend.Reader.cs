@@ -13,68 +13,29 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
-    private const string AiConsentDestinationKey = "libzora.ai.consent.destination.v1";
-
     private bool _askingFeatureConsent;
 
-    private async Task<bool> AuthorizeFeatureAsync(string key, string scope, string title, string message, CancellationToken token)
+    private async Task<bool> AuthorizeFeatureAsync(string key, string title, string message, CancellationToken token)
     {
         if (_askingFeatureConsent) return false;
         _askingFeatureConsent = true;
         try
         {
             var defaults = NSUserDefaults.StandardUserDefaults;
-            return await IOSReaderPrivacy.AuthorizeAsync(key, scope, k => defaults.StringForKey(k),
-                (k, value) => defaults.SetString(value, k),
+            return await IOSReaderPrivacy.AuthorizeAsync(key, k => defaults.BoolForKey(k),
+                k => defaults.SetBool(true, k),
                 () => ConfirmAsync(title, message, UiText.Get("同意并继续")), token);
         }
         finally { _askingFeatureConsent = false; }
     }
 
-    private Task<bool> AuthorizeAssistantAsync(AiConnectionSettings settings, CancellationToken token)
-    {
-        var destination = string.IsNullOrWhiteSpace(settings.Destination) ? UiText.Get("未设置") : settings.Destination;
-        return AuthorizeFeatureAsync(IOSReaderPrivacy.AssistantKey, IOSReaderPrivacy.AssistantScope(settings),
-            UiText.Get("AI 助手隐私授权"),
-            UiText.Get("打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段可能会发给所配置的 AI 服务（{0}）生成回答。首次发送前还会单独确认。可在“我的 → AI 助手”撤销。", destination), token);
-    }
+    private Task<bool> AuthorizeAssistantAsync(CancellationToken token) =>
+        AuthorizeFeatureAsync(IOSReaderPrivacy.AssistantKey, UiText.Get("AI 助手隐私授权"),
+            UiText.Get("打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → AI 助手”撤销授权。"), token);
 
-    private Task<bool> AuthorizeSpeechAsync(bool fish, bool preview, CancellationToken token)
-    {
-        if (preview)
-            return AuthorizeFeatureAsync(IOSReaderPrivacy.PreviewKey, IOSReaderPrivacy.Fish,
-                UiText.Get("在线试听隐私授权"),
-                UiText.Get("试听会使用你的 API Key 将示例文本和语音设置发送至 Fish Audio（api.fish.audio）生成语音，可能产生费用。不会发送书籍正文，也不会授权听书。"), token);
-        var message = fish
-            ? UiText.Get("在线听书会使用你的 API Key，将所选文字或连续朗读的正文片段（含预读）和语音设置发给 Fish Audio（api.fish.audio）合成语音，可能产生费用。可在“我的 → 朗读设置”撤销或改用系统语音。")
-            : UiText.Get("系统语音会在本机处理所选文字或连续朗读的正文，用于合成及缓存语音。Libzora 不会将正文发送给在线语音服务。切换到 Fish Audio 后会另行确认。可在“我的 → 朗读设置”撤销。");
-        return AuthorizeFeatureAsync(IOSReaderPrivacy.SpeechKey, fish ? IOSReaderPrivacy.Fish : IOSReaderPrivacy.Local,
-            UiText.Get("听书隐私授权"), message, token);
-    }
-
-    private async Task<bool> EnsureAiConsentAsync(AiConnectionSettings settings, CancellationToken token)
-    {
-        var destination = settings.Destination.Trim();
-        var normalized = destination.ToLowerInvariant();
-        if (!string.IsNullOrEmpty(normalized))
-        {
-            var granted = NSUserDefaults.StandardUserDefaults.StringForKey(AiConsentDestinationKey);
-            if (string.Equals(granted, normalized, StringComparison.Ordinal)
-                && NSUserDefaults.StandardUserDefaults.StringForKey(IOSReaderPrivacy.AiSendKey) == IOSReaderPrivacy.AssistantScope(settings))
-                return true;
-        }
-        var accepted = await ConfirmAsync(
-            UiText.Get("AI 数据发送授权"),
-            UiText.Get("使用 AI 助手或 AI 翻译时，您的问题、对话上下文以及当前书籍的相关文本片段（或所选正文）将发送至您配置的第三方 AI 服务 {0}（模型：{1}）进行处理，可能产生服务费用。请勿发送无权提供的个人信息或保密内容。您可随时在“我的 → AI 接口”中修改或撤销授权。", destination, settings.Model),
-            UiText.Get("同意并继续"));
-        token.ThrowIfCancellationRequested();
-        if (accepted && !string.IsNullOrEmpty(normalized))
-        {
-            NSUserDefaults.StandardUserDefaults.SetString(normalized, AiConsentDestinationKey);
-            NSUserDefaults.StandardUserDefaults.SetString(IOSReaderPrivacy.AssistantScope(settings), IOSReaderPrivacy.AiSendKey);
-        }
-        return accepted;
-    }
+    private Task<bool> AuthorizeSpeechAsync(CancellationToken token) =>
+        AuthorizeFeatureAsync(IOSReaderPrivacy.SpeechKey, UiText.Get("听书隐私授权"),
+            UiText.Get("系统语音在本机合成并缓存语音，不上传正文。只有你选择在线语音时，才会使用你的 API Key 将选中文字或朗读片段（含预读）和语音设置发送给 Fish Audio 合成语音，可能产生费用。试听只使用示例文本。可在“我的 → 朗读设置”撤销授权。"), token);
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {
@@ -139,7 +100,7 @@ internal sealed partial class IOSNativeFrontend
                 var chinese = text.Count(character => character is >= '一' and <= '鿿');
                 var ai = await _shell.Modules.Ai.Settings.LoadAsync(session.Token);
                 if (!ai.IsConfigured) throw new InvalidOperationException(UiText.Get("请先配置模型服务地址和模型；远程服务还需要 API Key。"));
-                if (!await EnsureAiConsentAsync(ai, session.Token))
+                if (!await AuthorizeAssistantAsync(session.Token))
                     return Data(("text", UiText.Get("已取消翻译")));
                 session.Token.ThrowIfCancellationRequested();
                 var targetLanguage = UiText.CurrentLanguage is "zh-CN" or "en-US"
@@ -265,7 +226,7 @@ internal sealed partial class IOSNativeFrontend
         var modules = _shell.Modules;
         var settings = await modules.Ai.Settings.LoadAsync(token);
         if (!settings.IsConfigured) throw new InvalidOperationException(UiText.Get("请先在“我的”中设置 AI 接口。"));
-        if (!await AuthorizeAssistantAsync(settings, token) || !await EnsureAiConsentAsync(settings, token))
+        if (!await AuthorizeAssistantAsync(token))
             throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
         var book = await modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
             ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
@@ -381,13 +342,9 @@ internal sealed partial class IOSNativeFrontend
         var answer = new StringBuilder();
         var reasoning = new StringBuilder();
         var lastPublish = Stopwatch.StartNew();
-        await foreach (var chunk in modules.Ai.ChatClient.StreamAsync(
-            settings,
-            instructionsBuilder.ToString(),
-            question,
-            history,
-            reasoningDepth,
-            cancellationToken: token))
+        await foreach (var chunk in IOSReaderPrivacy.StreamAssistantAsync(
+            key => NSUserDefaults.StandardUserDefaults.BoolForKey(key), modules.Ai.ChatClient,
+            settings, instructionsBuilder.ToString(), question, history, reasoningDepth, token))
         {
             answer.Append(chunk.Text);
             reasoning.Append(chunk.Reasoning);

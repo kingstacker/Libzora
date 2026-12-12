@@ -589,14 +589,12 @@ struct NativeLibrarySettings: View {
 }
 
 struct NativeAiSettings: View {
-    private static let aiConsentKey = "libzora.ai.consent.destination.v1"
     @ObservedObject var store: NativeStore
     @State private var form = AiForm()
     @State private var busy = false
     @State private var loading = true
     @State private var status = ""
-    @State private var authorizedDestination = ""
-    @AppStorage("libzora.privacy.assistant.v1") private var entryScope = ""
+    @AppStorage("libzora.privacy.assistant.v2") private var assistantConsent = false
     @State private var fetchedModels: [String] = []
     @State private var showModelPicker = false
     @State private var providerTask: Task<Void, Never>?
@@ -651,12 +649,11 @@ struct NativeAiSettings: View {
                     }
                 }
             }
-            if !authorizedDestination.isEmpty || !entryScope.isEmpty {
+            if assistantConsent {
                 Section {
                     Button(role: .destructive) {
                         store.perform {
                             try await store.command("settings.ai.revoke")
-                            authorizedDestination = ""
                             status = L("已撤销 AI 授权，下次使用 AI 功能时会重新确认。")
                         }
                     } label: {
@@ -667,7 +664,7 @@ struct NativeAiSettings: View {
                         }.frame(minHeight: 26).contentShape(Rectangle())
                     }.accessibilityIdentifier("ai.revokeConsent")
                 } footer: {
-                    Text(authorizedDestination.isEmpty ? L("尚未授权发送阅读内容。") : L("已授权向 {0} 发送阅读问题与相关片段。", authorizedDestination))
+                    Text(L("已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
@@ -679,7 +676,6 @@ struct NativeAiSettings: View {
             .task {
                 loading = true
                 defer { loading = false }
-                authorizedDestination = UserDefaults.standard.string(forKey: Self.aiConsentKey) ?? ""
                 do { form = try await store.request("settings.ai.get") }
                 catch { if !Task.isCancelled { status = error.localizedDescription } }
             }

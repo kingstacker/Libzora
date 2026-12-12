@@ -159,28 +159,37 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(TxtChapterPreviewItem[]))]
 internal partial class IOSNativeJsonContext : JsonSerializerContext;
 
-// Local, versioned permissions. A preview, a local voice and a remote reading
-// session are different purposes. No passage, model credential or URL path is stored.
+// Each feature's v2 disclosure covers both entry and its explicitly requested
+// actions. No text, credentials or service addresses belong in these grants.
 internal static class IOSReaderPrivacy
 {
-    internal const string AssistantKey = "libzora.privacy.assistant.v1";
-    internal const string SpeechKey = "libzora.privacy.speech.v1";
-    internal const string PreviewKey = "libzora.privacy.fishPreview.v1";
-    internal const string AiSendKey = "libzora.ai.consent.scope.v2";
-    internal const string Fish = "fish-audio";
-    internal const string Local = "system";
-    internal static string AssistantScope(AiConnectionSettings settings) =>
-        $"{settings.Provider.Trim().ToLowerInvariant()}|{settings.Destination.Trim().ToLowerInvariant()}";
+    internal const string AssistantKey = "libzora.privacy.assistant.v2";
+    internal const string SpeechKey = "libzora.privacy.speech.v2";
 
-    internal static async Task<bool> AuthorizeAsync(string key, string scope,
-        Func<string, string?> read, Action<string, string> write, Func<Task<bool>> ask, CancellationToken token)
+    internal static async Task<bool> AuthorizeAsync(string key, Func<string, bool> read,
+        Action<string> grant, Func<Task<bool>> ask, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (string.Equals(read(key), scope, StringComparison.Ordinal)) return true;
+        if (read(key)) return true;
         if (!await ask()) return false;
         token.ThrowIfCancellationRequested();
-        write(key, scope);
+        grant(key);
         return true;
+    }
+
+    // Retrieval can outlive the settings sheet. Recheck immediately before
+    // sending, without presenting a second dialog or reviving a revoked grant.
+    internal static async IAsyncEnumerable<AiStreamChunk> StreamAssistantAsync(
+        Func<string, bool> read, AiChatClient client, AiConnectionSettings settings,
+        string instructions, string question, IReadOnlyList<AiConversationTurn> history, string reasoningDepth,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!read(AssistantKey))
+            throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
+        await foreach (var chunk in client.StreamAsync(settings, instructions, question, history,
+            reasoningDepth, cancellationToken: token))
+            yield return chunk;
     }
 }
 

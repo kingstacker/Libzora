@@ -10,6 +10,31 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeFrontendContractTests
 {
+    [Theory]
+    [InlineData("settings.account.get", "{}", false)]
+    [InlineData("settings.account.get", "{\"validateSession\":false}", false)]
+    [InlineData("settings.account.get", "{\"validateSession\":true}", true)]
+    [InlineData("settings.account.login", "{}", true)]
+    [InlineData("settings.membership.get", "{}", true)]
+    [InlineData("settings.sync.run", "{}", true)]
+    [InlineData("settings.speech.preview", "{}", true)]
+    [InlineData("settings.ai.models", "{}", true)]
+    [InlineData("dictionary.wikipedia", "{}", true)]
+    [InlineData("dictionary.ai", "{}", true)]
+    [InlineData("dictionary.lookup", "{}", false)]
+    [InlineData("reader.open", "{}", true)]
+    [InlineData("reader.fontDownload", "{}", true)]
+    [InlineData("book.export", "{}", true)]
+    [InlineData("book.kindle", "{}", true)]
+    [InlineData("library.get", "{}", false)]
+    [InlineData("preferences.save", "{}", false)]
+    [InlineData("settings.legal.get", "{}", false)]
+    public void NativeRequestsKeepLocalWelcomeAndShelfIndependentOfNetwork(string command, string json, bool gated)
+    {
+        using var args = JsonDocument.Parse(json);
+        Assert.Equal(gated, IOSNativeRequestPolicy.RequiresConsent(command, args.RootElement));
+    }
+
     [Fact]
     public void ReaderEventUsesSwiftFieldNamesAndNumericEnums()
     {

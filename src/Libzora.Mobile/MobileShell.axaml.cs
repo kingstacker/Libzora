@@ -129,9 +129,20 @@ public partial class MobileShell : UserControl
     public Action? NativeLibraryChanged { get; set; }
     private bool _deviceChecksStarted;
 
+    // The iOS shell mounts behind its welcome screen. A Loaded or foreground
+    // event is not consent, even if a restored regional session already exists.
+    private bool CanRunAutomaticServices => !_services.UsesNativeRoot || Preferences.Current.OnboardingAccepted;
+
+    public void StartNativeServices()
+    {
+        if (!CanRunAutomaticServices || MobileDataCoordinator.IsRestartRequired) return;
+        StartDeviceChecks();
+        RequestAutoSync(AutoSyncGap.OnStart);
+    }
+
     public void StartDeviceChecks()
     {
-        if (_deviceChecksStarted) return;
+        if (!CanRunAutomaticServices || _deviceChecksStarted) return;
         _deviceChecksStarted = true;
         _modules.Accounts.Service.DeviceInvalidated += (_, args) => Dispatcher.UIThread.Post(async () =>
         {
@@ -153,6 +164,7 @@ public partial class MobileShell : UserControl
 
     public async Task CheckDevicesIfDueAsync()
     {
+        if (!CanRunAutomaticServices) return;
         try { await _modules.Accounts.Monitor.CheckIfDueAsync(); }
         catch (Exception error) when (error is InvalidOperationException or IOException) { }
     }

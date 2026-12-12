@@ -295,10 +295,9 @@ internal sealed partial class IOSNativeFrontend
         }
         if (pendingFiles is not null)
             Dispatcher.UIThread.Post(() => _ = frontend.ImportExternalFilesAsync(pendingFiles));
-        shell.StartDeviceChecks();
         lifetime.MainView = null;
         if (MobileDataCoordinator.IsRestartRequired) Publish(Data(("type", "restart")));
-        else shell.RequestAutoSync(MobileShell.AutoSyncGap.OnStart);
+        else shell.StartNativeServices();
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -335,8 +334,14 @@ internal sealed partial class IOSNativeFrontend
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             var api = exception as Libzora.Core.AccountApiException;
-            var message = exception is DeviceFeatureRequiredException
-                ? SyncAccessMessage(exception.Message) : UiText.Localize(exception.Message);
+            var message = exception switch
+            {
+                DeviceFeatureRequiredException => SyncAccessMessage(exception.Message),
+                HttpRequestException { StatusCode: null, HttpRequestError: HttpRequestError.ConnectionError or
+                    HttpRequestError.NameResolutionError or HttpRequestError.Unknown } =>
+                    UiText.Get("无法连接服务，请检查网络连接和本应用的联网权限后重试。"),
+                _ => UiText.Localize(exception.Message)
+            };
             ResolveRequest(id, Serialize(Data(("ok", false), ("error", message),
                 ("errorCode", api?.Code), ("retryAfterSeconds", api?.RetryAfterSeconds))));
         }
@@ -361,6 +366,7 @@ internal sealed partial class IOSNativeFrontend
         }
         if (MobileDataCoordinator.IsRestartRequired)
             throw new InvalidOperationException(UiText.Get("请完全关闭并重新打开应用后继续使用。"));
+        if (IOSNativeRequestPolicy.RequiresConsent(command, args)) RequireOnboardingAcceptance();
         switch (command)
         {
             case "library.get":
@@ -387,6 +393,8 @@ internal sealed partial class IOSNativeFrontend
                     var previous = _shell.Preferences.Current;
                     var preferences = Read(args.GetProperty("preferences"), previous, IOSNativeJsonContext.Default.MobilePreferences);
                     _shell.Preferences.UpdateAndSave(_ => NormalizePreferences(preferences));
+                    if (!previous.OnboardingAccepted && _shell.Preferences.Current.OnboardingAccepted)
+                        _shell.StartNativeServices();
                     await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
                     UpdateReaderCacheWarmupState();
                     _shell.UiLanguage?.Refresh();
@@ -408,7 +416,6 @@ internal sealed partial class IOSNativeFrontend
                 return _shell.Preferences.Current;
             case "reader.open":
                 CancelSpeechPreview();
-                RequireOnboardingAcceptance();
                 _readerCancellation?.Cancel();
                 await _readerGate.WaitAsync(token);
                 _readerCacheOpening = true;
@@ -615,7 +622,7 @@ internal sealed partial class IOSNativeFrontend
                     && _shell.Preferences.Current.HasManualReadingStatus(item.BookId, LibraryReadingStatus.Unread)))
             .OrderByDescending(item => item.UpdatedAt).Select(item => (Guid?)item.BookId).FirstOrDefault();
         IReadOnlyDictionary<Guid, BookSyncStatus>? syncStatuses = null;
-        if (_shell.Preferences.Current.ShowBookSyncStatus)
+        if (_shell.Preferences.Current is { OnboardingAccepted: true, ShowBookSyncStatus: true })
         {
             syncStatuses = await IOSNativeBookLibraryPolicy.OptionalSyncStatusesAsync(async badgeToken =>
             {

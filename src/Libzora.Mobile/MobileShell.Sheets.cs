@@ -85,7 +85,7 @@ public partial class MobileShell
     /// </summary>
     public async void RequestAutoSync(TimeSpan minimumGap)
     {
-        if (_backupBlocked || DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
+        if (!CanRunAutomaticServices || _backupBlocked || DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
         // Defer automatic background sync while reading in power-saving mode to
         // avoid waking Wi-Fi/cellular radios; sync resumes when leaving the reader.
         if (VisibleReaderPage is { IsPowerSavingActive: true }) return;

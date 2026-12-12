@@ -13,6 +13,44 @@ namespace Libzora.Mobile.Tests;
 [Collection("Mobile UI")]
 public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
 {
+    [Fact]
+    public async Task SignedOutDeviceChecksStayOfflineUntilExplicitSignIn()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            paths.EnsureDirectories();
+            using var transport = new OfflineTransport();
+            using var http = new HttpClient(transport);
+            using var accounts = new AccountService(paths, new TestProtector(), http);
+            using var monitor = new AccountDeviceMonitor(accounts, paths);
+            var state = await accounts.GetStatusAsync();
+            Assert.False(state.IsLoggedIn);
+            Assert.False(await monitor.CheckIfDueAsync());
+            Assert.Equal(0, transport.Requests);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                accounts.SignInAsync(state.ServerUrl, "test_reader", AccountHttpHandler.TestPassword));
+            Assert.Contains("网络", error.Message);
+            Assert.Equal(1, transport.Requests);
+            Assert.False(await monitor.CheckIfDueAsync());
+            Assert.Equal(1, transport.Requests);
+        }
+        finally { root.Delete(true); }
+    }
+
+    private sealed class OfflineTransport : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            throw new HttpRequestException(HttpRequestError.ConnectionError);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

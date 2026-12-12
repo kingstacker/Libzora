@@ -34,11 +34,68 @@ final class NativeRegistrationTests: XCTestCase {
         super.setUp()
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
-        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
-            "--libzora-test-registration"]
+        // Exercise the actual account entry on an empty, isolated preview.
+        // Skipping the welcome UI alone does not make online features available.
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-registration",
+            "-libzora.network.choice.v1", "allowed"]
         app.launch()
+        let profile = app.tabBars.buttons["我的"]
+        let skip = app.buttons["welcome.skip"]
+        XCTAssertTrue(wait { profile.exists || skip.exists })
+        if skip.exists {
+            skip.tap()
+            let agree = app.buttons["welcome.agree.toggle"]
+            XCTAssertTrue(agree.waitForExistence(timeout: 10))
+            agree.tap()
+            app.buttons["welcome.accept"].tap()
+            XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        }
     }
     override func tearDown() { app.terminate(); super.tearDown() }
+
+    func testRegistrationFieldOrderAndExplicitContinuation() {
+        app.tabBars.buttons["我的"].tap()
+        let account = app.buttons["profile.account"]
+        account.tap()
+        let tab = app.segmentedControls["account.mode"].buttons["注册"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let user = app.textFields["account.usernameField"]
+        let email = app.textFields["account.emailField"]
+        let code = app.textFields["account.registration.code"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertLessThan(user.frame.midY, email.frame.midY)
+        XCTAssertLessThan(email.frame.midY, code.frame.midY)
+        XCTAssertFalse(app.buttons["account.registration.resume"].exists)
+        XCTAssertFalse(app.buttons["邮箱验证"].exists)
+        let address = "reader@example.invalid"
+        fill(address)
+        let send = app.buttons["account.registration.resend"]
+        reveal(send); send.tap()
+        let confirm = app.buttons["account.registration.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        dismissKeyboard()
+        app.buttons["account.back"].tap()
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.tap()
+        email.tap(); email.typeText(address); dismissKeyboard()
+        let submit = app.buttons["account.submit"]
+        XCTAssertEqual(submit.label, "注册")
+        code.tap(); code.typeText("123456"); dismissKeyboard()
+        reveal(submit)
+        XCTAssertEqual(submit.label, "继续注册")
+        XCTAssertFalse(confirm.exists)
+        submit.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertEqual(confirm.label, "确认注册")
+        XCTAssertFalse(app.staticTexts["account.email.verified"].exists)
+        XCTAssertFalse(user.exists)
+        XCTAssertFalse(send.isEnabled)
+        reveal(confirm); confirm.tap()
+        XCTAssertTrue(app.staticTexts["account.email.verified"].waitForExistence(timeout: 15))
+    }
 
     func testPendingWrongCodeReturnAndConfirmOnlyThenSignsIn() {
         app.tabBars.buttons["我的"].tap()
@@ -284,10 +341,10 @@ final class NativeRegistrationTests: XCTestCase {
     }
 
     private func fill(_ email: String) {
-        let field = app.textFields["account.emailField"]
-        field.tap(); field.typeText(email); dismissKeyboard()
         let user = app.textFields["account.usernameField"]
         user.tap(); user.typeText("registration_test"); dismissKeyboard()
+        let field = app.textFields["account.emailField"]
+        field.tap(); field.typeText(email); dismissKeyboard()
         fillPasswords()
     }
     private func fillPasswords() {

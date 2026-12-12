@@ -264,11 +264,14 @@ final class NativeStore: ObservableObject {
     /// Hides the shelf until the launch restore either presents its book or
     /// proves there is nothing to restore, so the library never flashes first.
     @Published var restoringReader = false
-    @Published var syncEntitlementsEnforced = false
+    let syncPurchase = NativeSyncPurchase()
+    @Published var syncEntitlementsEnforced = false {
+        didSet { syncPurchase.bind(self) }
+    }
     @Published var chinaAccountAvailable = false
     @Published var internationalAccountAvailable = true
     @Published var account: AccountStatus? {
-        didSet { accountRevision += 1; accountDidChange(from: oldValue) }
+        didSet { accountRevision += 1; syncPurchase.bind(self); accountDidChange(from: oldValue) }
     }
 
     func isAccountAvailable(for region: Int) -> Bool {

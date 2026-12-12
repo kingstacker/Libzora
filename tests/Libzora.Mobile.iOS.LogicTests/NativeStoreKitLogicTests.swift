@@ -1,0 +1,38 @@
+import Foundation
+
+@main
+enum StoreKitLogicTests {
+    static func main() throws {
+        let id = UUID()
+        let original = NativeAccountScope(region: 1, accountId: id.uuidString, serverUrl: "https://example.invalid", sessionGeneration: 2)
+        let next = NativeAccountScope(region: 1, accountId: id.uuidString, serverUrl: original.serverUrl, sessionGeneration: 3)
+        let other = NativeAccountScope(region: 1, accountId: UUID().uuidString)
+        let config = NativeStoreKitConfiguration(enabled: true, productId: "sync", appAccountToken: id)
+        guard let offer = config.offer(for: original) else { fatalError("missing offer") }
+        precondition(offer != config.offer(for: next))
+        precondition(config.offer(for: other) == nil)
+        precondition(NativeStoreKitConfiguration(enabled: false, productId: "sync", appAccountToken: id).offer(for: original) == nil)
+        precondition(NativeStoreKitConfiguration(enabled: true, productId: nil, appAccountToken: id).offer(for: original) == nil)
+        precondition(NativeStoreKitConfiguration(enabled: true, productId: "sync", appAccountToken: nil).offer(for: original) == nil)
+        precondition(offer.accepts(productId: "sync", token: id, nonConsumable: true, purchased: true))
+        precondition(!offer.accepts(productId: "other", token: id, nonConsumable: true, purchased: true))
+        precondition(!offer.accepts(productId: "sync", token: id, nonConsumable: false, purchased: true))
+        precondition(!offer.accepts(productId: "sync", token: id, nonConsumable: true, purchased: false))
+        for token in [nil, UUID()] {
+            precondition(!offer.accepts(productId: "sync", token: token, nonConsumable: true, purchased: true))
+        }
+        func acknowledgement(_ tier: String, apple: Bool = false, revoked: Bool = false) -> NativeStoreKitOutcome {
+            offer.acknowledgement(account: original.accountId, region: 1, tier: tier, appleLifetime: apple, revoked: revoked)
+        }
+        precondition(acknowledgement("lifetime", apple: true) == .active)
+        precondition(acknowledgement("lifetime") == .retry)
+        for tier in ["free", "trial", "pro"] {
+            precondition(acknowledgement(tier) == .retry)
+            precondition(acknowledgement(tier, revoked: true) == .revoked)
+        }
+        precondition(acknowledgement("lifetime", revoked: true) == .active)
+        precondition(offer.acknowledgement(account: other.accountId, region: 1, tier: "lifetime", appleLifetime: true, revoked: false) == .retry)
+        precondition(offer.acknowledgement(account: original.accountId, region: 0, tier: "lifetime", appleLifetime: true, revoked: true) == .retry)
+        print("StoreKit purchase scope and delivery policy passed")
+    }
+}

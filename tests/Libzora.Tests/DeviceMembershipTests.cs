@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -715,6 +717,146 @@ public sealed class DeviceMembershipTests
         Assert.Equal(now.AddDays(365), legacy.FeatureExpiresAt);
         Assert.Equal("trial", MemberEntitlements.EffectiveTier(legacy, now.AddDays(90)));
         Assert.Equal("free", MemberEntitlements.EffectiveTier(legacy, now.AddDays(365)));
+    }
+
+    private static async Task<AccountChangeScope> StoreScope(AccountScope test)
+    {
+        var current = await test.Accounts.GetStatusAsync();
+        return new(current.User!.Id, current.Region, current.ServerUrl, current.SessionGeneration);
+    }
+
+    [Theory]
+    [InlineData("lifetime", true, false)]
+    [InlineData("lifetime", false, true)]
+    [InlineData("free", false, false)]
+    [InlineData("trial", false, false)]
+    public async Task StoreKitPostsOnlyDecimalIdAndReturnsServerRights(string tier, bool apple, bool manual)
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        var id = ulong.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var notices = new List<(AccountStatus Scope, AccountMembership Member)>();
+        test.Accounts.StoreKitMembershipVerified += (status, member) => notices.Add((status, member));
+        HttpContent? body = null;
+        test.Handler.StoreKitReply = (request, member) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new StoreKitConfiguration(true, "test.sync", scope.AccountId)) };
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/api/accounts/storekit/transactions", request.RequestUri!.AbsolutePath);
+            body = request.Content;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(member with
+            {
+                Tier = tier, HasLifetimeFeatures = tier != "free", AppleStoreKitLifetime = apple, ManualLifetime = manual
+            }) };
+        };
+        var config = await test.Accounts.GetStoreKitConfigurationAsync(scope);
+        Assert.Equal(scope.AccountId, config.AppAccountToken);
+        var result = await test.Accounts.VerifyStoreKitTransactionAsync(scope, config.ProductId!, id);
+        Assert.Equal(tier, result.Tier);
+        var notice = Assert.Single(notices);
+        Assert.Equal(scope.AccountId, notice.Scope.User!.Id);
+        Assert.Equal(scope.SessionGeneration, notice.Scope.SessionGeneration);
+        Assert.Same(result, notice.Member);
+        Assert.Equal(apple, result.AppleStoreKitLifetime);
+        Assert.Equal(manual, result.ManualLifetime);
+        Assert.IsType<JsonContent>(body);
+        var value = Assert.IsType<StoreKitTransactionRequest>(((JsonContent)body!).Value);
+        Assert.Equal("{\"transactionId\":\"" + id + "\"}", JsonSerializer.Serialize(value, AccountJsonContext.Default.StoreKitTransactionRequest));
+    }
+
+    [Fact]
+    public async Task StoreKitRejectsUnknownSessionAndMalformedIdBeforeNetwork()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        test.Handler.RequestedActions.Clear();
+        foreach (var stale in new[] { scope with { AccountId = Guid.NewGuid() }, scope with { Region = AccountRegion.International },
+            scope with { ServerUrl = "https://other.invalid" }, scope with { SessionGeneration = null },
+            scope with { SessionGeneration = scope.SessionGeneration + 1 } })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.GetStoreKitConfigurationAsync(stale));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(stale, "test.sync", "123"));
+        }
+        foreach (var invalid in new[] { "", "0", "012", "+1", "-1", "1.0", "123 ", "18446744073709551616" })
+            await Assert.ThrowsAsync<ArgumentException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", invalid));
+        Assert.Empty(test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitDoesNotSendAfterLogoutOrSameUserLogin()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var before = await StoreScope(test);
+        await test.Accounts.SignOutAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(before, "test.sync", "123"));
+        await test.Accounts.SignInAsync(before.ServerUrl, test.Handler.User.Username, MembershipHttpHandler.Password, email: test.Handler.User.Email);
+        var after = await StoreScope(test);
+        Assert.Equal(before.AccountId, after.AccountId);
+        Assert.NotEqual(before.SessionGeneration, after.SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(before, "test.sync", "123"));
+        Assert.DoesNotContain("storekit", test.Handler.RequestedActions);
+        Assert.DoesNotContain("storekit/transactions", test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitNeverUsesAnAlternateServerEvenWhenItMatchesTheSession()
+    {
+        using var test = await AccountScope.CreateAsync();
+        await test.Accounts.SignOutAsync();
+        await test.Accounts.SignInAsync("https://alternate.invalid", test.Handler.User.Username,
+            MembershipHttpHandler.Password, email: test.Handler.User.Email);
+        var scope = await StoreScope(test);
+        Assert.Equal("https://alternate.invalid", scope.ServerUrl);
+        test.Handler.RequestedActions.Clear();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        Assert.Empty(test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitUnavailableOrChangedProductNeverSendsTransaction()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        Assert.False((await test.Accounts.GetStoreKitConfigurationAsync(scope)).Enabled);
+        foreach (var config in new[] { new StoreKitConfiguration(false, null, null), new(true, "test.sync", null),
+            new(true, "test.sync", Guid.NewGuid()), new(true, " ", scope.AccountId), new(true, "changed", scope.AccountId) })
+        {
+            test.Handler.StoreKitReply = (_, _) => new(HttpStatusCode.OK) { Content = JsonContent.Create(config) };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        }
+        Assert.DoesNotContain("storekit/transactions", test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitRejectsConflictsMismatchedMembershipAndInvalidatedSession()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        var notices = 0;
+        test.Accounts.StoreKitMembershipVerified += (_, _) => notices++;
+        foreach (var failure in new[] { "wrong-account", "wrong-region", "invalid-tier", "conflict", "unavailable" })
+        {
+            test.Handler.StoreKitReply = (request, member) => request.Method == HttpMethod.Get
+                ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new StoreKitConfiguration(true, "test.sync", scope.AccountId)) }
+                : failure switch
+                {
+                    "conflict" => new(HttpStatusCode.Conflict),
+                    "unavailable" => new(HttpStatusCode.ServiceUnavailable),
+                    _ => new(HttpStatusCode.OK) { Content = JsonContent.Create(member with
+                    {
+                        AccountId = failure == "wrong-account" ? Guid.NewGuid() : scope.AccountId,
+                        Region = failure == "wrong-region" ? AccountRegion.International : scope.Region,
+                        Tier = failure == "invalid-tier" ? "invalid" : member.Tier
+                    }) }
+                };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        }
+        test.Handler.Revoked = true;
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        Assert.Equal(0, notices);
+        Assert.False((await test.Accounts.GetStatusAsync()).IsLoggedIn);
     }
 
     private sealed class AccountScope : IDisposable

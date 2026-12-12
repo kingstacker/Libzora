@@ -96,7 +96,7 @@ def main() -> int:
         # regional localhost servers have been started with disposable data.
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testRegionalAccountRegistrationAndFreeSyncRestriction")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testAccountMembershipDevicesAndRightsRefresh")
-        command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testTrialStaysUnclaimedUntilTheSwitchIsTurnedOn")
+        command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testNoTrialOfferForNewAccount")
     captures = []
     with (output / "xcodebuild.log").open("w") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

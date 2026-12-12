@@ -55,6 +55,8 @@ struct NativeBookDetailPage: View {
     @State private var reflection: BookReflectionRecord?
     @State private var reflectionLoaded = false
     @State private var exportingBook = false
+    @State private var choosingFormat = false
+    @State private var pendingRead: (bookId: String, fileId: String)?
     @State private var statusPicker = false
     @State private var busy = false
     @State private var expanded = false
@@ -78,6 +80,11 @@ struct NativeBookDetailPage: View {
                         Menu {
                             Button(L("加入收藏夹")) { folders = true }
                             Button(L("重命名")) { rename = true }; Button(L("发送到 Kindle")) { action("kindle") }
+                            if book.hasMultipleFiles {
+                                Button(L("选择阅读格式")) { choosingFormat = true }
+                                    .disabled(store.openingReader || store.closingReader)
+                                    .accessibilityIdentifier("book.chooseFormat")
+                            }
                             Button(L("导出原书")) { exportingBook = true }
                             Button(L("移到回收站"), role: .destructive) { action("delete") }
                         } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
@@ -108,11 +115,7 @@ struct NativeBookDetailPage: View {
                     }
                 }
                 if let book {
-                    Button {
-                        let key = "detail:\(book.id)"
-                        let frame = NativeBookCoverFrames.get(key)
-                        store.perform { try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .library) }
-                    } label: {
+                    Button { read(book) } label: {
                         Text(book.progress > 0 ? L("继续阅读 · {0}%", String(format: "%.0f", locale: NativeLocalization.locale, book.progress)) : L("开始阅读"))
                     }.buttonStyle(NativeLiquidGlassButtonStyle()).disabled(store.openingReader).accessibilityIdentifier("book.read")
                         .frame(maxWidth: 420)
@@ -137,10 +140,34 @@ struct NativeBookDetailPage: View {
                 }
             }
             .sheet(isPresented: $exportingBook) {
-                NativeBookFilePicker(store: store, bookId: bookId)
+                NativeBookFilePicker(action: .export, store: store, bookId: bookId)
+            }
+            .sheet(isPresented: $choosingFormat, onDismiss: openSelectedFile) {
+                NativeBookFilePicker(action: .read { owner, file in
+                    pendingRead = (owner, file)
+                }, store: store, bookId: bookId)
             }
             .sheet(isPresented: $statusPicker) { NativeBookReadingStatusPicker(store: store, bookId: bookId) }
             .task(id: bookId) { await loadReflection() }
+    }
+
+    /// Present the reader only after the format sheet has actually closed.
+    /// A cancelled sheet, removed book or intervening reader open wins.
+    private func openSelectedFile() {
+        guard let selection = pendingRead else { return }
+        pendingRead = nil
+        guard let book, selection.bookId == book.id,
+              !store.openingReader, !store.closingReader, !store.readerPresentationActive,
+              store.readerBook == nil else { return }
+        read(book, fileId: selection.fileId)
+    }
+
+    private func read(_ book: LibraryBook, fileId: String? = nil) {
+        let key = "detail:\(book.id)"
+        let frame = NativeBookCoverFrames.get(key)
+        store.perform {
+            try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .library, bookFileId: fileId)
+        }
     }
 
     private func bookHeader(_ book: LibraryBook, coverWidth: CGFloat) -> some View {

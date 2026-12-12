@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Structural regressions for the independently maintained iOS layered B icon.
+"""Structural regressions for the iOS layered porcelain icon.
 
 Run: python3 scripts/test_ios_layered_icon.py
 Native appearance/export validation additionally requires Icon Composer or ACTool.
@@ -33,7 +33,7 @@ class IOSLayeredIconTests(unittest.TestCase):
         self.assertEqual([group["name"] for group in groups], ["Front page", "Back page"])
         self.assertEqual([len(group["layers"]) for group in groups], [2, 2])
         for group in groups:
-            # Icon Composer's list is front-to-back: ink must be above its white page.
+            # Icon Composer's list is front-to-back: ink must be above its glass page.
             self.assertTrue(group["layers"][0]["name"].endswith(" / Ink"))
             self.assertTrue(group["layers"][1]["name"].endswith(" / Glass"))
             self.assertTrue(group["specular"])
@@ -62,7 +62,6 @@ class IOSLayeredIconTests(unittest.TestCase):
                 self.assertEqual(path.get("fill-rule"), "evenodd")
                 self.assertTrue(path.get("d", "").startswith("M "))
                 self.assertEqual(set(path.attrib), {"fill", "fill-rule", "d"})
-                self.assertIn(path.get("fill"), {"#0D0D0D", "#FFFFFF"})
                 # Only filled paths: no filters, raster images, feathering, gradients or scripts.
                 self.assertEqual({item.tag for item in svg.iter()}, {SVG_NS + "svg", SVG_NS + "path"})
 
@@ -79,9 +78,32 @@ class IOSLayeredIconTests(unittest.TestCase):
             self.assertEqual(values[0], values[1])
             self.assertEqual(values[1], values[2])
             self.assertEqual(values[3], 1)
-        self.assertEqual(self.config["fill-specializations"][0]["value"]["solid"], "srgb:1.000000,1.000000,1.000000,1.0")
 
-    def test_macos_document_matches_ios_layered_b_icon(self):
+    def test_porcelain_palette_and_vector_sources_match(self):
+        def gray(node, appearance="default"):
+            fill = next(item for item in node["fill-specializations"]
+                        if item.get("appearance", "default") == appearance)
+            return round(float(fill["value"]["solid"].removeprefix("srgb:").split(",")[0]) * 255)
+
+        # The porcelain tile sits between the two page whites. Both inks stay
+        # distinct, even when an editor displays the source SVGs on their own.
+        expected = {
+            "04-Front-Ink.svg": 5, "03-Front-Glass.svg": 252,
+            "02-Back-Ink.svg": 35, "01-Back-Glass.svg": 231,
+        }
+        self.assertEqual(gray(self.config), 244)
+        for group in self.config["groups"]:
+            ink, glass = group["layers"]
+            for appearance in ("dark", "tinted"):
+                self.assertGreater(gray(ink, appearance) - gray(glass, appearance), 150)
+            for layer in group["layers"]:
+                name = layer["image-name"]
+                with self.subTest(layer=name):
+                    self.assertEqual(gray(layer), expected[name])
+                    path = ET.parse(DOCUMENT / "Assets" / name).find(SVG_NS + "path")
+                    self.assertEqual(path.get("fill"), "#" + f"{expected[name]:02X}" * 3)
+
+    def test_macos_document_matches_ios_layered_porcelain_icon(self):
         macos_doc = ROOT / "scripts/macos/Libzora.icon"
         macos = json.loads((macos_doc / "icon.json").read_text(encoding="utf-8"))
         self.assertEqual(macos, self.config)

@@ -39,6 +39,9 @@ assembly; a regression test enforces this.
 ## Localization
 
 Every shipped language has its own file; there is no shared multi-language blob.
+During development, maintain only `zh-CN`, `en-US` and `zh-Hant`; preserve the other
+catalogs and complete their translations after the version is stable. Deferred
+translation gaps do not block development. See [AGENTS.md](../AGENTS.md#current-development-scope-until-the-version-is-stable).
 
 | Surface | Files |
 | --- | --- |
@@ -365,6 +368,8 @@ dotnet test tests/Libzora.App.Tests/Libzora.App.Tests.csproj
 - 内置字体兼容层依赖 Avalonia 12.1.1 私有字体 API。升级 Avalonia 或更换内置字体时必须重跑字体生命周期、样式组合和完整 UI 回归。
 
 ## 跨平台验证与交付
+
+当前开发阶段暂不处理 Android 专属改动、构建、测试、安装或截图；共享接口仍保持兼容。待维护者要求恢复 Android 工作后，再按下述通用矩阵验证。多语言开发阶段仅维护简体中文、英文和繁体中文，其他语言等版本稳定后补译；已有译文保留。
 
 先根据改动、依赖关系和用户指定目标确定受影响的平台；开发机器的系统不等同于产品目标。默认在当前开发平台构建与任务相关的项目并运行适当测试；用户明确指定其他目标时，按指定目标验证。不默认构建所有平台，也不因在 Windows 开发 iOS 专属代码就交付 Windows 桌面包。无法验证指定目标时，先完成能运行的检查，说明缺少的环境与剩余验证，不把其他平台的结果当成该目标通过。纯文档修改无需构建应用，除非用户明确要求。
 

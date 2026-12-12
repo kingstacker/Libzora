@@ -52,6 +52,71 @@ final class NativeRegistrationTests: XCTestCase {
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 
+    func testAccountRowFocusAndKeyboardRouting() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let modes = app.segmentedControls["account.mode"]
+        XCTAssertTrue(modes.waitForExistence(timeout: 15))
+        let user = app.textFields["account.usernameField"]
+        let email = app.textFields["account.emailField"]
+        let code = app.textFields["account.registration.code"]
+        let password = app.secureTextFields["account.password"]
+        let confirmation = app.secureTextFields["account.confirmation"]
+        let keyboard = app.keyboards.firstMatch
+
+        // Hit the leading icon, not the narrow native text rectangle.
+        func icon(_ field: XCUIElement) -> XCUICoordinate {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: -23, dy: 0))
+        }
+        icon(user).tap()
+        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        user.typeText("a_b.c-d\n")
+        password.typeText("p\n")
+        XCTAssertTrue(wait { !keyboard.exists })
+        XCTAssertFalse(app.staticTexts["account.status"].exists)
+
+        modes.buttons["注册"].tap()
+        icon(user).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(keyboard.keys["@"].exists)
+        user.typeText("\n")
+        XCTAssertTrue(keyboard.keys["@"].waitForExistence(timeout: 5))
+        email.typeText("x@example.invalid\n")
+        password.typeText("a\n")
+        confirmation.typeText("b\n")
+        XCTAssertTrue(wait { !keyboard.exists })
+        XCTAssertFalse(app.buttons["account.registration.confirm"].exists)
+        XCTAssertFalse(app.staticTexts["account.status"].exists)
+
+        // No idle waits or explicit dismissal between taps. A stale focus
+        // callback must not move the next keystroke away from the last row.
+        let emailIcon = icon(email), codeIcon = icon(code)
+        emailIcon.tap(); codeIcon.tap(); emailIcon.tap(); codeIcon.tap()
+        XCTAssertTrue(keyboard.keys["1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(keyboard.keys["@"].exists)
+        code.typeText("37")
+        XCTAssertEqual(code.value as? String, "37")
+        XCTAssertEqual(email.value as? String, "x@example.invalid")
+        dismissKeyboard()
+        XCTAssertTrue(wait { !keyboard.exists })
+
+        icon(password).tap()
+        let eye = app.buttons.matching(NSPredicate(format: "label == %@", "显示密码")).firstMatch
+        eye.tap()
+        let visible = app.textFields["account.password"]
+        XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        visible.typeText("b")
+        XCTAssertEqual(visible.value as? String, "ab")
+        app.buttons["隐藏密码"].tap()
+        password.typeText("c")
+        modes.buttons["登录"].tap()
+        XCTAssertTrue(wait { !keyboard.exists })
+        XCTAssertFalse(code.exists)
+        XCTAssertFalse(confirmation.exists)
+        XCTAssertFalse(app.textFields["account.password"].exists)
+    }
+
     func testRegistrationFieldOrderAndExplicitContinuation() {
         app.tabBars.buttons["我的"].tap()
         let account = app.buttons["profile.account"]
@@ -294,8 +359,10 @@ final class NativeRegistrationTests: XCTestCase {
         }
     }
     private func dismissKeyboard() {
-        if app.buttons["完成"].exists { app.buttons["完成"].tap() }
-        else if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        guard app.keyboards.firstMatch.exists else { return }
+        // The form's left margin stays clear even when the keypad is visible.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.30)).tap()
+        XCTAssertTrue(wait { !self.app.keyboards.firstMatch.exists })
     }
     private func reveal(_ element: XCUIElement) {
         for _ in 0..<6 { if element.isHittable { return }; app.swipeUp() }

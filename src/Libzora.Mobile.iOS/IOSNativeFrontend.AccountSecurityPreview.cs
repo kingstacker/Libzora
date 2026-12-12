@@ -9,7 +9,7 @@ internal sealed partial class IOSNativeFrontend
 {
     // Isolated, memory-only UI fixture: no real account, credentials, network or session writes.
     private AccountUser? _securityPreviewUser = new(Guid.NewGuid(), "security_preview",
-        "security@example.invalid", true, AppleLinked: true, HasPassword: false);
+        "security@example.invalid", true, AppleLinked: true, HasPassword: true);
     private const string SecurityPreviewPassword = "fictional-ui-password";
 
     private async Task<object?> TryAccountSecurityPreviewAsync(string command, JsonElement args)

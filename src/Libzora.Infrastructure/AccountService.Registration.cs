@@ -13,7 +13,8 @@ public sealed partial class AccountService
         AccountRegion Region, string Email);
 
     public async Task<AccountRegistrationPending> BeginRegistrationAsync(string serverUrl, string username,
-        string password, string email, string confirmPassword, CancellationToken cancellationToken = default, string? captcha = null)
+        string password, string email, string confirmPassword, CancellationToken cancellationToken = default, string? captcha = null,
+        AccountRegion? expectedRegion = null, long? expectedSessionGeneration = null)
     {
         var endpoint = AccountValidation.ServerUri(serverUrl).AbsoluteUri.TrimEnd('/');
         username = username.Trim(); email = email.Trim();
@@ -27,15 +28,18 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(cancellationToken);
+            RequireAuthenticationScope(endpoint, expectedRegion, expectedSessionGeneration);
             if (_session is not null) throw new InvalidOperationException("请先退出当前账号后再注册。");
             var device = await _identity.GetAsync(cancellationToken);
             using var request = Request(HttpMethod.Post, endpoint, "register");
-            request.Content = JsonContent.Create(new AccountCredentials { Username = username, Email = email,
+            request.Content = JsonContent.Create(new AccountCredentials
+            {
+                Username = username, Email = email,
                 Password = password, ConfirmPassword = confirmPassword, Region = _region,
-                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha },
-                AccountJsonContext.Default.AccountCredentials);
+                DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha
+            }, AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, register: true);
+            EnsureSuccess(response, AccountErrorContext.Registration);
             // Do not accept a legacy server's immediate session response.
             if (response.StatusCode != HttpStatusCode.Accepted) throw new InvalidOperationException("账号服务返回了无效的响应。");
             var pending = await ReadAsync(response, AccountJsonContext.Default.AccountRegistrationPending, cancellationToken);
@@ -55,19 +59,16 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(cancellationToken);
+            EnsureRegionAvailable(_region);
             var scope = RegistrationScope(registrationId);
             using var request = Request(HttpMethod.Post, scope.Endpoint, "register/confirm");
             request.Content = JsonContent.Create(new AccountRegistrationConfirm { RegistrationId = registrationId, Code = code },
                 AccountJsonContext.Default.AccountRegistrationConfirm);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, register: true);
+            EnsureSuccess(response, AccountErrorContext.Registration);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
-            if (session.Region != scope.Region) throw new InvalidOperationException("账号服务区域不匹配，请检查所选区域和服务地址。");
-            if (session.User is null || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username)
-                || !session.User.EmailVerified || !string.Equals(session.User.Email, scope.Email, StringComparison.OrdinalIgnoreCase)
-                || session.Token is not { Length: 43 }
-                || !session.Token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
-                || session.ExpiresAt <= _clock.GetUtcNow())
+            ValidateSessionResponse(session, scope.Region);
+            if (!session.User.EmailVerified || !string.Equals(session.User.Email, scope.Email, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
             await SetAsync(scope.Endpoint, session, CancellationToken.None);
             _pendingRegistration = null;
@@ -83,12 +84,13 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(cancellationToken);
+            EnsureRegionAvailable(_region);
             var scope = RegistrationScope(registrationId);
             using var request = Request(HttpMethod.Post, scope.Endpoint, "register/resend");
             request.Content = JsonContent.Create(new AccountRegistrationResend { RegistrationId = registrationId, TurnstileToken = captcha },
                 AccountJsonContext.Default.AccountRegistrationResend);
             using var response = await SendAsync(request, cancellationToken);
-            EnsureSuccess(response, register: true);
+            EnsureSuccess(response, AccountErrorContext.Registration);
             var pending = await ReadAsync(response, AccountJsonContext.Default.AccountRegistrationPending, cancellationToken);
             ValidatePending(pending);
             if (pending.RegistrationId != registrationId) throw new InvalidOperationException("账号服务返回了无效的响应。");

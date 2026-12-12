@@ -44,16 +44,18 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
             if (request.RequestUri.AbsolutePath.EndsWith("/api/accounts/apple/unbind", StringComparison.Ordinal))
             {
                 var payload = JsonSerializer.Serialize(
-                    new AccountUser(userId, "apple_reader", "reader@privaterelay.appleid.com", true, AppleLinked: false),
-                    AccountJsonContext.Default.AccountUser);
+                    new AccountSessionResponse { Region = AccountRegion.International, User = new AccountUser(userId, "apple_reader", "reader@privaterelay.appleid.com", true, AppleLinked: false),
+                        Token = new string('B', 43), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) },
+                    AccountJsonContext.Default.AccountSessionResponse);
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
             }
 
             if (request.RequestUri.AbsolutePath.EndsWith("/api/accounts/apple/bind", StringComparison.Ordinal))
             {
                 var payload = JsonSerializer.Serialize(
-                    new AccountUser(userId, "apple_reader", "reader@privaterelay.appleid.com", true, AppleLinked: true),
-                    AccountJsonContext.Default.AccountUser);
+                    new AccountSessionResponse { Region = AccountRegion.International, User = new AccountUser(userId, "apple_reader", "reader@privaterelay.appleid.com", true, AppleLinked: true),
+                        Token = new string('C', 43), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) },
+                    AccountJsonContext.Default.AccountSessionResponse);
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
             }
 
@@ -76,14 +78,14 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
         Assert.Equal("apple_reader", signedIn.User?.Username);
         Assert.True(signedIn.User?.AppleLinked);
 
-        var unbound = await service.UnbindAppleAsync();
+        var unbound = await service.UnbindAppleAsync("fixture-password");
         Assert.False(unbound.User?.AppleLinked);
 
         var rebound = await service.BindAppleAsync(new AppleSignInCredential
         {
             IdentityToken = "jwt.header.payload.2",
-            Nonce = "nonce-456"
-        });
+            Nonce = "nonce-456", AuthorizationCode = "fixture-code"
+        }, "fixture-password");
         Assert.True(rebound.User?.AppleLinked);
 
         Assert.Equal(3, requests.Count);
@@ -96,7 +98,8 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
         Assert.Equal(token, requests[1].Bearer);
 
         Assert.Equal("/api/accounts/apple/bind", requests[2].Path);
-        Assert.Equal(token, requests[2].Bearer);
+        Assert.Equal(new string('B', 43), requests[2].Bearer);
+        Assert.All(requests.Skip(1), row => Assert.Contains("currentPassword", row.Body));
         Assert.Contains("\"identityToken\":\"jwt.header.payload.2\"", requests[2].Body);
     }
 
@@ -110,7 +113,7 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SignInWithAppleAsync("https://accounts.example.test", new AppleSignInCredential
             {
-                IdentityToken = "jwt.token"
+                IdentityToken = "jwt.token", Nonce = "fixture-nonce", AuthorizationCode = "fixture-code"
             }));
 
         Assert.Contains("Apple 登录", error.Message);
@@ -171,7 +174,7 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
 
         var status = await service.SignInWithAppleAsync("https://accounts.example.test", new AppleSignInCredential
         {
-            IdentityToken = "jwt.initial"
+            IdentityToken = "jwt.initial", Nonce = "fixture-nonce", AuthorizationCode = "fixture-code"
         });
         Assert.False(status.User?.HasPassword);
 
@@ -200,9 +203,11 @@ public sealed class AppleSignInAccountServiceTests : IDisposable
         // Signing back in as passwordless and setting an initial password clears the passwordless state.
         await service.SignInWithAppleAsync("https://accounts.example.test", new AppleSignInCredential
         {
-            IdentityToken = "jwt.initial.2"
+            IdentityToken = "jwt.initial.2", Nonce = "fixture-nonce", AuthorizationCode = "fixture-code"
         });
-        var withPassword = await service.ChangePasswordAsync("", "newpass12345");
+        await Assert.ThrowsAsync<ArgumentException>(() => service.ChangePasswordAsync("", "newpass12345"));
+        var withPassword = await service.ChangePasswordAsync("", "newpass12345", appleCredential: new AppleSignInCredential
+            { IdentityToken = "fixture-token", Nonce = "fixture-nonce" });
         Assert.True(withPassword.User?.HasPassword);
 
         Assert.Contains(requests, item => item.Path.EndsWith("/api/accounts/profile", StringComparison.Ordinal)

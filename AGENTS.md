@@ -12,6 +12,23 @@ Instructions for human contributors and AI coding agents (Claude Code, Codex, Cu
   - Batch related small requests on one branch and in one PR instead of opening a separate PR for each request.
   - **`master`** is the protected release branch (triggers `.github/workflows/release.yml`). Only merge `dev` into `master` when preparing a release.
 
+## Current development scope (until the version is stable)
+
+- **Defer Android work and Android-specific builds, tests, installation and screenshots.**
+  Keep shared contracts compatible, but focus implementation and validation on the
+  requested iOS / desktop targets. Resume Android work only when the maintainer asks.
+- **Maintain Simplified Chinese (`zh-CN`), English (`en-US`) and Traditional Chinese
+  (`zh-Hant`) only during development.** Preserve existing catalogs for the other
+  languages without extending or retranslating them; complete those translations
+  after the version is stable.
+- The localization checklists below apply to these three active languages. Missing
+  or outdated translations in deferred languages do not block development. Keep
+  source keys, placeholders and catalog structure valid; do not claim deferred
+  languages were updated or verified.
+- This scope overrides broader platform/localization defaults below and in
+  `CONTRIBUTING.md` / `docs/code-map.md`, but never relaxes security review,
+  account-region isolation or validation for the targets being changed.
+
 ## 2. Architecture & layer rules
 
 Project references point from consumers to their dependencies. The following is

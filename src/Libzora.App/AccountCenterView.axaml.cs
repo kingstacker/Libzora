@@ -14,6 +14,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private readonly AccountService? _accounts;
     private readonly DeviceMembershipService? _membership;
     private readonly IAppleSignInProvider? _appleSignIn;
+    private readonly AppleCredentialIdentifierStore? _appleCredentials;
     private readonly bool? _registrationAvailableOverride;
     private readonly Func<string, string, Task>? _showNoticeDialog;
     private readonly CancellationTokenSource _lifetime = new();
@@ -24,6 +25,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private bool _presenting;
     private bool _resetMode;
     private bool _emailCodeSent;
+    private (AccountRegion Region, string ServerUrl, string Identifier)? _resetContext;
     private readonly global::Libzora.AccountMailCooldown _mailCooldown = new();
     private Task? _refreshTask;
 
@@ -44,10 +46,11 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     public AccountCenterView(AccountService accounts, DeviceMembershipService? membership = null,
         bool? registrationAvailable = null, IAppleSignInProvider? appleSignIn = null,
-        Func<string, string, Task>? showNoticeDialog = null) : this()
+        Func<string, string, Task>? showNoticeDialog = null, AppleCredentialIdentifierStore? appleCredentials = null) : this()
     {
         _registrationAvailableOverride = registrationAvailable;
         _appleSignIn = appleSignIn;
+        _appleCredentials = appleCredentials;
         _showNoticeDialog = showNoticeDialog;
         _accounts = accounts;
         accounts.CaptchaProvider = ShowAccountCaptchaAsync;
@@ -146,12 +149,18 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     private void Present(AccountStatus status)
     {
-        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region)
+        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl
+            || _status?.SessionGeneration != status.SessionGeneration)
         {
             CancelMembershipLoad();
             _memberStatus = null;
             _membershipState = MembershipLoadState.Idle;
             _membershipError = "";
+            _emailCodeSent = false;
+            _resetContext = null;
+            _resetMode = false;
+            _mailCooldown.Clear();
+            EmailCodeBox.Text = "";
             ExpiryNoticeBorder.IsVisible = false;
             DeviceListPanel.Children.Clear();
             DeviceSlotsPanel.Children.Clear();
@@ -165,8 +174,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         }
         _status = status;
         _loaded = true;
-        if (status.IsLoggedIn) { _resetMode = false; ClearRegistration(); }
-        if (status.User is null || status.User.EmailVerified) _emailCodeSent = false;
+        if (status.IsLoggedIn) { _resetMode = false; _resetContext = null; ClearRegistration(); }
+        if (status.User is null || status.User.EmailVerified) { _emailCodeSent = false; EmailCodeBox.Text = ""; }
         _presenting = true;
         try { RegionBox.SelectedIndex = (int)status.Region; }
         finally { _presenting = false; }
@@ -224,6 +233,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         AppleLinkBorder.IsVisible = _status?.IsLoggedIn == true && (appleSupported || appleLinked);
         AppleBindButton.IsVisible = !appleLinked && appleSupported;
         AppleUnbindButton.IsVisible = appleLinked;
+        AppleLinkPasswordPanel.IsVisible = AppleLinkBorder.IsVisible && hasPassword && (appleLinked || appleSupported);
         AppleLinkStatusText.Text = UiText.Get(appleLinked
             ? (hasPassword
                 ? "已绑定 Apple ID，可在支持的设备上直接使用 Apple ID 登录此账号。"
@@ -260,7 +270,11 @@ public partial class AccountCenterView : UserControl, IDisposable
             ? UiText.Get("注册邮箱不可修改。") + "\n" + verificationHint
             : verificationHint);
         ToolTip.SetTip(SendEmailCodeButton, verificationHint);
-        SendEmailCodeButton.IsVisible = available && !verified && !_emailCodeSent;
+        SendEmailCodeButton.IsVisible = available && !verified;
+        var buttonLabel = _emailCodeSent ? "重新发送验证码" : "发送验证码";
+        SendEmailCodeButton.Tag = buttonLabel;
+        if (!_mailCooldown.IsCoolingDown(SendEmailCodeButton))
+            SendEmailCodeButton.SetCurrentValue(ContentControl.ContentProperty, UiText.Get(buttonLabel));
         EmailCodePanel.IsVisible = available && !verified && _emailCodeSent;
     }
 
@@ -413,7 +427,10 @@ public partial class AccountCenterView : UserControl, IDisposable
         SetAccountStatus(UiText.Get("正在发送验证码…"));
         try
         {
-            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(_status?.ServerUrl ?? "", identifier, _lifetime.Token));
+            var serverUrl = _status?.ServerUrl ?? "";
+            var region = CurrentRegion;
+            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(serverUrl, identifier, _lifetime.Token));
+            _resetContext = (region, serverUrl, identifier);
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
@@ -441,16 +458,27 @@ public partial class AccountCenterView : UserControl, IDisposable
             ShowChinaAccountUnavailableNotice(openDialog: true);
             return;
         }
+        var currentIdentifier = (UsernameBox.Text ?? "").Trim();
+        var currentServer = _status?.ServerUrl ?? "";
+        if (_resetContext is { } resetContext
+            && (resetContext.Region != CurrentRegion
+                || !string.Equals(resetContext.ServerUrl, currentServer, StringComparison.Ordinal)
+                || !string.Equals(resetContext.Identifier, currentIdentifier, StringComparison.OrdinalIgnoreCase)))
+        {
+            ExitPasswordResetDueToContextChange();
+            return;
+        }
         if ((ResetPasswordBox.Text ?? "") != (ResetConfirmPasswordBox.Text ?? ""))
         { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在重置密码…"));
         try
         {
-            var user = await _accounts.ResetPasswordAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "",
+            var user = await _accounts.ResetPasswordAsync(currentServer, currentIdentifier,
                 ResetCodeBox.Text ?? "", ResetPasswordBox.Text ?? "", ResetConfirmPasswordBox.Text ?? "", _lifetime.Token);
             UsernameBox.Text = user.Username;
             _resetMode = false;
+            _resetContext = null;
             ApplyResetMode();
             ClearPasswords();
             SetAccountStatus(UiText.Get("密码已重置，请使用新密码登录。"));
@@ -464,10 +492,20 @@ public partial class AccountCenterView : UserControl, IDisposable
         finally { SetBusy(false); }
     }
 
+    private void ExitPasswordResetDueToContextChange()
+    {
+        _resetMode = false;
+        _resetContext = null;
+        ApplyResetMode();
+        ClearPasswords();
+        SetAccountStatus(UiText.Get("找回密码信息已变更，请重新获取验证码。"), isError: true);
+    }
+
     private void OnResetCancelClick(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
         _resetMode = false;
+        _resetContext = null;
         ApplyResetMode();
         ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
         SetAccountStatus(UiText.Get("已返回登录。"));
@@ -476,11 +514,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnSendEmailCodeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        var expectedScope = CurrentAccountScope();
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在发送邮箱验证码…"));
         try
         {
-            _mailCooldown.Track(SendEmailCodeButton, await _accounts.RequestEmailVerificationAsync(_lifetime.Token));
+            _mailCooldown.Track(SendEmailCodeButton, await _accounts.RequestEmailVerificationAsync(_lifetime.Token, expectedScope: expectedScope));
             _emailCodeSent = true;
             EmailCodeBox.Text = "";
             PresentEmailVerification();
@@ -503,21 +542,29 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnConfirmEmailCodeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        var expectedScope = CurrentAccountScope();
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在验证邮箱…"));
         try
         {
-            Present(await _accounts.ConfirmEmailVerificationAsync(EmailCodeBox.Text ?? "", _lifetime.Token));
+            Present(await _accounts.ConfirmEmailVerificationAsync(EmailCodeBox.Text ?? "", _lifetime.Token, expectedScope));
             EmailCodeBox.Text = "";
             SetAccountStatus(UiText.Get("邮箱验证成功。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            EmailCodeBox.Text = "";
             SetAccountStatus(UiText.Localize(exception.Message), isError: true);
+            PresentEmailVerification();
         }
         finally { SetBusy(false); }
     }
+
+    private AccountChangeScope? CurrentAccountScope() =>
+        _status is { IsLoggedIn: true, User: { } user }
+            ? new AccountChangeScope(user.Id, _status.Region, _status.ServerUrl, _status.SessionGeneration)
+            : null;
 
     private async void OnSignOutClick(object? sender, RoutedEventArgs e)
     {
@@ -538,201 +585,6 @@ public partial class AccountCenterView : UserControl, IDisposable
         finally { SetBusy(false); }
     }
 
-    private void ClearPasswords()
-    {
-        ResetPasswordVisibility();
-        PasswordBox.Text = ""; ConfirmPasswordBox.Text = ""; ProfilePasswordBox.Text = "";
-        CurrentPasswordBox.Text = ""; NewPasswordBox.Text = ""; ConfirmNewPasswordBox.Text = "";
-        ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-    }
-
-    private async void OnProfileSaveClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        var hasPassword = _status?.User?.HasPassword ?? true;
-        if (!hasPassword && _appleSignIn is not { IsSupported: true })
-        {
-            SetAccountStatus(UiText.Get("请先设置登录密码后再修改用户名。"), isError: true);
-            PasswordExpander.IsExpanded = true;
-            return;
-        }
-        SetBusy(true);
-        try
-        {
-            AppleSignInCredential? credential = null;
-            if (!hasPassword)
-            {
-                credential = await _appleSignIn!.SignInAsync(_lifetime.Token);
-                if (credential is null)
-                {
-                    SetAccountStatus("");
-                    return;
-                }
-            }
-            Present(await _accounts.UpdateProfileAsync(
-                ProfileUsernameBox.Text ?? "",
-                hasPassword ? (ProfilePasswordBox.Text ?? "") : "",
-                _lifetime.Token,
-                credential));
-            SetAccountStatus(UiText.Get("账号资料已更新。"));
-            ProfileExpander.IsExpanded = false;
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(error.Message), isError: true);
-        }
-        finally { ClearPasswords(); SetBusy(false); }
-    }
-
-    private async void OnPasswordSaveClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        if (NewPasswordBox.Text != ConfirmNewPasswordBox.Text)
-        { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
-        var hasPassword = _status?.User?.HasPassword ?? true;
-        SetBusy(true);
-        try
-        {
-            Present(await _accounts.ChangePasswordAsync(
-                hasPassword ? (CurrentPasswordBox.Text ?? "") : "",
-                NewPasswordBox.Text ?? "",
-                _lifetime.Token));
-            await LoadMembershipAsync(sectionOnly: false);
-            PasswordExpander.IsExpanded = false;
-            SetAccountStatus(UiText.Get(hasPassword ? "密码已修改，其他设备已退出登录。" : "登录密码已设置。"));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(error.Message), isError: true);
-        }
-        finally { ClearPasswords(); SetBusy(false); }
-    }
-
-    private async void OnAppleSignInClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
-        if (!IsRegionAccountAvailable)
-        {
-            ShowChinaAccountUnavailableNotice(openDialog: true);
-            return;
-        }
-        if (Register && !IsRegistrationAvailable)
-        {
-            SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
-            return;
-        }
-        SetBusy(true);
-        SetAccountStatus(UiText.Get("正在通过 Apple 登录…"));
-        try
-        {
-            var credential = await _appleSignIn.SignInAsync(_lifetime.Token);
-            if (credential is null)
-            {
-                SetAccountStatus("");
-                return;
-            }
-            Present(await _accounts.SignInWithAppleAsync(_status?.ServerUrl ?? "", credential, _lifetime.Token));
-            await AwaitAvatarOperationSafeAsync();
-            SetAccountStatus(UiText.Get("登录成功。"));
-            await LoadMembershipAsync(sectionOnly: false);
-            if (_status?.IsLoggedIn == true && _memberStatus is { } member)
-                AccountSignedIn?.Invoke(this, new(_status, member.Membership));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
-        }
-        finally { ClearPasswords(); SetBusy(false); }
-    }
-
-    private async void OnAppleBindClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
-        SetBusy(true);
-        SetAccountStatus(UiText.Get("正在绑定 Apple ID…"));
-        try
-        {
-            var credential = await _appleSignIn.SignInAsync(_lifetime.Token);
-            if (credential is null)
-            {
-                SetAccountStatus("");
-                return;
-            }
-            Present(await _accounts.BindAppleAsync(credential, _lifetime.Token));
-            SetAccountStatus(UiText.Get("Apple ID 绑定成功。"));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
-        }
-        finally { SetBusy(false); }
-    }
-
-    private async void OnAppleUnbindClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        if (_status?.User?.HasPassword == false)
-        {
-            SetAccountStatus(UiText.Get("请先设置登录密码后再解绑 Apple ID，以免无法登录。"), isError: true);
-            PasswordExpander.IsExpanded = true;
-            return;
-        }
-        SetBusy(true);
-        SetAccountStatus(UiText.Get("正在解绑 Apple ID…"));
-        try
-        {
-            Present(await _accounts.UnbindAppleAsync(_lifetime.Token));
-            SetAccountStatus(UiText.Get("已解绑 Apple ID。"));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
-        }
-        finally { SetBusy(false); }
-    }
-
-    private async void OnCloseAccountClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null || TopLevel.GetTopLevel(this) is not Window owner) return;
-        var hasPassword = _status?.User?.HasPassword ?? true;
-        if (!hasPassword && _appleSignIn is not { IsSupported: true })
-        {
-            SetAccountStatus(UiText.Get("当前账号尚未设置登录密码，请先设置登录密码后再注销账号。"), isError: true);
-            PasswordExpander.IsExpanded = true;
-            return;
-        }
-        var dialog = new AccountClosureWindow(requiresPassword: hasPassword);
-        if (!await dialog.ShowDialog<bool>(owner)) return;
-        CancelMembershipLoad();
-        SetBusy(true);
-        try
-        {
-            AppleSignInCredential? credential = null;
-            if (!hasPassword)
-            {
-                credential = await _appleSignIn!.SignInAsync(_lifetime.Token);
-                if (credential is null)
-                {
-                    SetAccountStatus("");
-                    return;
-                }
-            }
-            await _accounts.CloseAccountAsync(hasPassword ? dialog.CurrentPassword : "", "停用账号", _lifetime.Token, credential);
-            Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(UiText.Get("账号已注销，登录会话已撤销；必要的许可与审计记录、本地书库和自备存储数据保留。"));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(error.Message), isError: true);
-        }
-        finally { dialog.ClearPassword(); ClearPasswords(); SetBusy(false); }
-    }
 }
 
 internal sealed record AccountStateChangedEventArgs(AccountStatus Account, AccountMembership? Membership);

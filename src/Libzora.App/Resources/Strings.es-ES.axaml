@@ -2742,6 +2742,8 @@ Esta ejecución se detuvo antes de tiempo porque el servicio en línea solicitó
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">El registro aún no está disponible. Todas las funciones son gratuitas sin cuenta en esta versión.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">El registro aún no está disponible. Todas las funciones son gratuitas en esta versión.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Registro no disponible</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">Los datos de recuperación han cambiado. Solicita otro código.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">Verifica tu identidad con Apple antes de establecer una contraseña.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">Las cuentas de la región de China aún no están disponibles</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">El inicio de sesión y el registro para la región de China aún no están disponibles. Todas las funciones locales son gratuitas en esta versión sin cuenta. Cambia a Internacional si necesitas funciones de cuenta.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">Las funciones de cuenta para la región de China aún no están disponibles. Todas las funciones locales son gratuitas en esta versión.</x:String>

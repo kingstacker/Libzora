@@ -30,7 +30,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         var services = Services(paths, protector);
         using var modules = MobileComposition.Create(services);
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
-        var page = new AccountPage(accounts, shell);
+        var page = new AccountPage(accounts, shell, showNoticeDialog: (_, _) => Task.CompletedTask);
         var window = new Window { Width = 411, Height = 880, Content = page };
         try
         {
@@ -41,6 +41,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.Equal(expected == AccountRegion.China, page.FindControl<Button>("ChinaRegionButton")!.Classes.Contains("on"));
             Assert.Equal(expected == AccountRegion.International, page.FindControl<Button>("InternationalRegionButton")!.Classes.Contains("on"));
             Assert.Equal(AccountRegions.DefaultServerUrl(expected), page.FindControl<TextBox>("ServerUrlBox")!.Text);
+            Assert.Equal(expected == AccountRegion.International, page.FindControl<TextBox>("UsernameBox")!.IsEnabled);
             if (savedRegion is { } original)
                 Assert.Equal($"{{\"activeRegion\":{(int)original}}}", await File.ReadAllTextAsync(sessionPath));
             else Assert.False(File.Exists(sessionPath));
@@ -61,18 +62,20 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         var protector = new TestProtector();
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
-        using var accounts = new AccountService(paths, protector, http, dataRegion: AccountRegion.China);
+        using var accounts = new AccountService(paths, protector, http, dataRegion: AccountRegion.China, enforceRegionalAvailability: false);
         await accounts.SelectRegionAsync(AccountRegion.China);
         var services = Services(paths, protector);
         using var modules = MobileComposition.Create(services);
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
-        var page = new AccountPage(accounts, shell, registrationAvailable: true);
+        var notices = new List<(string Title, string Message)>();
+        var page = new AccountPage(accounts, shell, showNoticeDialog: (title, message) => { notices.Add((title, message)); return Task.CompletedTask; });
         var window = new Window { Width = 411, Height = 880, Content = page };
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
         try
         {
             window.Show();
-            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            await Until(() => Get<Button>("SubmitButton").IsEnabled && notices.Count == 1);
+            Assert.Contains("中国区账号暂未上线", notices[0].Title);
             Get<TextBox>("PasswordBox").Text = "fictional-draft-password";
             Click(Get<Button>("InternationalRegionButton"));
             await Until(() => Get<Button>("SubmitButton").IsEnabled && Get<Button>("InternationalRegionButton").Classes.Contains("on"));
@@ -83,13 +86,18 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             await Register();
             var foreign = (await accounts.GetStatusAsync()).User;
             Assert.Equal(AccountRegion.International, handler.LastRequestRegion);
+            // Existing China session created out-of-band remains isolated from International sign-out.
+            await accounts.SelectRegionAsync(AccountRegion.China);
+            var chinaPending = await accounts.BeginRegistrationAsync(AccountRegions.DefaultServerUrl(AccountRegion.China),
+                "test_reader", AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
+            var chinese = (await accounts.ConfirmRegistrationAsync(chinaPending.RegistrationId, AccountHttpHandler.RegistrationCode)).User;
+            Assert.NotEqual(chinese, foreign);
+            await accounts.SelectRegionAsync(AccountRegion.International);
             Click(Get<Button>("ChinaRegionButton"));
-            await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<Button>("SubmitButton").IsEnabled);
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
             Assert.False(Get<TextBlock>("RestartText").IsVisible);
             Assert.Equal(AccountRegions.DefaultServerUrl(AccountRegion.China), Get<TextBox>("ServerUrlBox").Text);
-            await Register();
-            var chinese = (await accounts.GetStatusAsync()).User;
-            Assert.NotEqual(chinese, foreign);
+            Assert.Equal(chinese, (await accounts.GetStatusAsync()).User);
             Click(Get<Button>("InternationalRegionButton"));
             await Until(() => Get<Button>("SignOutButton").IsEnabled && Get<Button>("InternationalRegionButton").Classes.Contains("on"));
             Assert.Equal(foreign, (await accounts.GetStatusAsync()).User);
@@ -188,7 +196,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         var services = Services(paths, protector);
         using var modules = MobileComposition.Create(services);
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
-        var page = new AccountPage(accounts, shell);
+        var page = new AccountPage(accounts, shell, registrationAvailable: false);
         var window = new Window { Width = 411, Height = 880, Content = page };
         try
         {
@@ -207,6 +215,77 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.Contains("注册暂未上线", Get<TextBlock>("StatusText").Text);
             Assert.Equal(0, handler.CredentialRequests);
             Assert.True(Get<StackPanel>("SignInPanel").IsVisible);
+        }
+        finally
+        {
+            page.OnClosed(); window.Close(); SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task DefaultAccountPageFollowsRegionAvailabilityForChinaAndInternational() => session.Session.Dispatch(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-region-gating-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        var protector = new TestProtector();
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(paths, protector, http);
+        var services = Services(paths, protector);
+        using var modules = MobileComposition.Create(services);
+        var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
+        var notices = new List<(string Title, string Message)>();
+        var page = new AccountPage(accounts, shell, showNoticeDialog: (title, message) => { notices.Add((title, message)); return Task.CompletedTask; });
+        var window = new Window { Width = 411, Height = 880, Content = page };
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            window.Show();
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Assert.Empty(notices);
+            Assert.Contains("on", Get<Button>("InternationalRegionButton").Classes);
+            Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.True(Get<Button>("ForgotPasswordButton").IsVisible);
+
+            // Switch to China: notice dialog opens, auth inputs disable, submit shows "暂未上线" and blocks requests.
+            Click(Get<Button>("ChinaRegionButton"));
+            await Until(() => notices.Count == 1 && Get<Button>("SubmitButton").IsEnabled);
+            Assert.Contains("中国区账号暂未上线", notices[0].Title);
+            Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.Contains("中国区账号注册与登录功能暂未上线", Get<TextBlock>("RegistrationNoticeText").Text);
+            Assert.False(Get<TextBox>("UsernameBox").IsEnabled);
+            Assert.False(Get<TextBox>("PasswordBox").IsEnabled);
+            Assert.False(Get<Button>("ForgotPasswordButton").IsVisible);
+            Assert.Equal(UiText.Get("暂未上线"), Get<Button>("SubmitButton").Content);
+
+            Click(Get<Button>("SubmitButton"));
+            Assert.Equal(2, notices.Count);
+            Click(Get<Button>("RegisterModeButton"));
+            Assert.Equal(3, notices.Count);
+            Click(Get<Button>("SubmitButton"));
+            Assert.Equal(4, notices.Count);
+            Assert.Equal(0, handler.RequestCount);
+            Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+
+            // Switch back to International: registration works without any development override.
+            Click(Get<Button>("InternationalRegionButton"));
+            await Until(() => Get<TextBox>("UsernameBox").IsEnabled && Get<Button>("SubmitButton").IsEnabled);
+            Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.Equal(UiText.Get("发送注册验证码"), Get<Button>("SubmitButton").Content);
+
+            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("RegistrationEmailBox").Text = "intl@example.invalid";
+            Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
+            Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
+            Click(Get<Button>("SubmitButton"));
+            await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
+            Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            Click(Get<Button>("RegistrationConfirmButton"));
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
+            Assert.Equal(AccountRegion.International, (await accounts.GetStatusAsync()).Region);
+            Assert.Equal("intl@example.invalid", (await accounts.GetStatusAsync()).User!.Email);
         }
         finally
         {

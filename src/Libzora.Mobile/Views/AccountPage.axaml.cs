@@ -12,13 +12,16 @@ public partial class AccountPage : UserControl, IShellPage
     private readonly AccountService? _accounts;
     private readonly DeviceMembershipService? _membership;
     private readonly MobileShell? _shell;
-    private readonly bool _registrationAvailable;
+    private readonly bool? _registrationAvailableOverride;
+    private readonly Func<string, string, Task>? _showNoticeDialog;
     private readonly CancellationTokenSource _lifetime = new();
+    private bool _loaded;
     private bool _register;
     private bool _busy;
     private bool _membershipLoading;
     private bool _presentingTrial;
     private bool _resetMode;
+    private (AccountRegion Region, string ServerUrl, string Identifier)? _resetContext;
     private bool _emailCodeSent;
     private readonly global::Libzora.AccountMailCooldown _mailCooldown = new();
     private AccountStatus? _status;
@@ -37,17 +40,20 @@ public partial class AccountPage : UserControl, IShellPage
     }
 
     public AccountPage(AccountService accounts, MobileShell shell, DeviceMembershipService? membership = null,
-        bool registrationAvailable = false)
+        bool? registrationAvailable = null, Func<string, string, Task>? showNoticeDialog = null)
     {
         _accounts = accounts;
         accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _membership = membership;
         _shell = shell;
-        _registrationAvailable = registrationAvailable;
+        _registrationAvailableOverride = registrationAvailable;
+        _showNoticeDialog = showNoticeDialog;
         InitializeComponent();
         ApplySecurityLocalization();
         UiText.LanguageChanged += OnSecurityLanguageChanged;
         accounts.DeviceInvalidated += OnDeviceInvalidated;
+        UsernameBox.TextChanged += OnPasswordResetContextEdited;
+        ServerUrlBox.TextChanged += OnPasswordResetContextEdited;
         KeyboardAvoidance.Attach(this, FormScroller, ActionBar);
         Loaded += async (_, _) =>
         {
@@ -56,6 +62,9 @@ public partial class AccountPage : UserControl, IShellPage
             {
                 Present(await accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token));
                 await LoadMembershipAsync(sectionOnly: false);
+                _loaded = true;
+                if (!IsRegionAccountAvailable && _status?.IsLoggedIn != true)
+                    ShowChinaAccountUnavailableNotice(openDialog: true);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -64,6 +73,7 @@ public partial class AccountPage : UserControl, IShellPage
                 {
                     try { Present(await accounts.GetStatusAsync(cancellationToken: _lifetime.Token)); }
                     catch (Exception fallback) when (fallback is not OutOfMemoryException) { }
+                    _loaded = true;
                     var localized = UiText.Localize(exception.Message);
                     ShowStatus(localized);
                     if (_status?.IsLoggedIn == true && _membership is not null && _memberStatus is null)
@@ -72,10 +82,55 @@ public partial class AccountPage : UserControl, IShellPage
                         _membershipError = localized;
                         PresentMembershipState();
                     }
+                    else if (!IsRegionAccountAvailable && _status?.IsLoggedIn != true)
+                    {
+                        _ = ShowRegionAccountUnavailableDialogAsync();
+                    }
                 }
             }
             finally { SetBusy(false); }
         };
+    }
+
+    private AccountRegion CurrentRegion =>
+        _status?.Region
+        ?? (ChinaRegionButton?.Classes.Contains("on") == true ? AccountRegion.China : AccountRegion.International);
+
+    private bool IsRegionAccountAvailable => AccountAvailability.IsAccountAvailable(CurrentRegion);
+
+    private bool IsRegistrationAvailable =>
+        IsRegionAccountAvailable && (_registrationAvailableOverride ?? AccountAvailability.IsRegistrationAvailable(CurrentRegion));
+
+    private bool CanSubmitCurrentAuthAction =>
+        !_busy && (!IsRegionAccountAvailable || !_register || IsRegistrationAvailable);
+
+    private void UpdateAuthInputState()
+    {
+        var allowInput = !_busy && IsRegionAccountAvailable;
+        ServerUrlBox.IsEnabled = allowInput;
+        UsernameBox.IsEnabled = allowInput;
+        RegistrationEmailBox.IsEnabled = allowInput;
+        PasswordBox.IsEnabled = allowInput;
+        ConfirmPasswordBox.IsEnabled = allowInput;
+        RegistrationCodeBox.IsEnabled = allowInput && IsRegistrationAvailable;
+    }
+
+    private void ShowChinaAccountUnavailableNotice(bool openDialog)
+    {
+        ShowStatus("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。");
+        if (openDialog) _ = ShowRegionAccountUnavailableDialogAsync();
+    }
+
+    private Task ShowRegionAccountUnavailableDialogAsync()
+    {
+        if (_lifetime.IsCancellationRequested) return Task.CompletedTask;
+        var title = UiText.Get("中国区账号暂未上线");
+        var message = UiText.Get("中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。");
+        if (_showNoticeDialog is not null)
+            return _showNoticeDialog(title, message);
+        if (_shell is not null)
+            return _shell.NoticeAsync(title, message);
+        return Task.CompletedTask;
     }
 
     private void ApplySecurityLocalization()
@@ -103,19 +158,25 @@ public partial class AccountPage : UserControl, IShellPage
 
     private void Present(AccountStatus status)
     {
-        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region)
+        if (_status?.User?.Id != status.User?.Id || _status?.Region != status.Region || _status?.ServerUrl != status.ServerUrl
+            || _status?.SessionGeneration != status.SessionGeneration)
         {
             CancelMembershipLoad();
             _memberStatus = null;
             _membershipState = MembershipLoadState.Idle;
             _membershipError = "";
+            _emailCodeSent = false;
+            _resetContext = null;
+            _resetMode = false;
+            _mailCooldown.Clear();
+            EmailCodeBox.Text = "";
             TrialCard.IsVisible = false;
             DeviceListPanel.Children.Clear();
             _presentingTrial = true;
             try { TrialClaimSwitch.IsChecked = false; } finally { _presentingTrial = false; }
         }
         _status = status;
-        if (status.User is null || status.User.EmailVerified) _emailCodeSent = false;
+        if (status.User is null || status.User.EmailVerified) { _emailCodeSent = false; EmailCodeBox.Text = ""; }
         ChinaRegionButton.Classes.Set("on", status.Region == AccountRegion.China);
         InternationalRegionButton.Classes.Set("on", status.Region == AccountRegion.International);
         RestartText.IsVisible = status.RequiresDataRestart;
@@ -139,31 +200,39 @@ public partial class AccountPage : UserControl, IShellPage
         UsernameText.Text = status.User?.Username;
         ServerText.Text = AccountRegions.DisplayName(status.Region) + " · " + status.ServerUrl;
         ExpiryText.Text = status.ExpiresAt is { } expiry ? $"会话有效至 {expiry.LocalDateTime:yyyy/MM/dd}" : "";
-        if (status.IsLoggedIn) { ClearPasswords(); ClearRegistration(); ApplyResetMode(); }
+        if (status.IsLoggedIn) { _resetMode = false; _resetContext = null; ClearPasswords(); ClearRegistration(); ApplyResetMode(); }
         PresentEmailVerification();
         PresentMembershipState();
     }
 
     private void ApplyResetMode()
     {
+        var regionAvailable = IsRegionAccountAvailable;
+        var registrationAvailable = IsRegistrationAvailable;
         var pending = _registration.Pending is not null;
-        ResetPanel.IsVisible = _resetMode && !pending;
-        RegistrationCodePanel.IsVisible = pending;
+        ResetPanel.IsVisible = _resetMode && !pending && regionAvailable;
+        RegistrationCodePanel.IsVisible = pending && regionAvailable;
         ServerAddressPanel.IsVisible = !pending;
         LoginIdentifierPanel.IsVisible = !pending;
         LoginPasswordPanel.IsVisible = !pending && !_resetMode;
         LoginModeButton.IsEnabled = !pending;
         RegisterModeButton.IsEnabled = !pending;
         SubmitButton.IsVisible = _status?.IsLoggedIn != true && !_resetMode && !pending;
-        ForgotPasswordButton.IsVisible = _status?.IsLoggedIn != true && !_register && !_resetMode && !pending;
+        ForgotPasswordButton.IsVisible = _status?.IsLoggedIn != true && !_register && !_resetMode && !pending && regionAvailable;
         ConfirmPasswordPanel.IsVisible = _register && !_resetMode && !pending;
         RegistrationEmailPanel.IsVisible = _register && !_resetMode && !pending;
+        RegistrationNoticeBorder.IsVisible = (!regionAvailable || (_register && !registrationAvailable)) && !_resetMode;
+        RegistrationNoticeText.Text = UiText.Get(!regionAvailable
+            ? "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"
+            : "注册暂未上线。当前版本无需注册即可免费使用全部功能。");
+        SubmitButton.Content = UiText.Get(!regionAvailable
+            ? "暂未上线"
+            : _register
+                ? (registrationAvailable ? "发送注册验证码" : "注册暂未上线")
+                : "登录");
+        SubmitButton.IsEnabled = CanSubmitCurrentAuthAction;
+        UpdateAuthInputState();
         UpdateRegistrationCountdown();
-        RegistrationNoticeBorder.IsVisible = _register && !_registrationAvailable && !_resetMode;
-        SubmitButton.Content = _register
-            ? (_registrationAvailable ? "发送注册验证码" : "注册暂未上线")
-            : "登录";
-        SubmitButton.IsEnabled = !_busy && !(_register && !_registrationAvailable);
     }
 
     private void PresentEmailVerification()
@@ -174,19 +243,29 @@ public partial class AccountPage : UserControl, IShellPage
         EmailVerifiedText.Text = available
             ? (verified ? "注册邮箱已验证。" : "注册邮箱尚未验证。验证后可找回密码。")
             : "此账号未设置注册邮箱，无法验证或找回密码。";
-        SendEmailCodeButton.IsVisible = available && !verified && !_emailCodeSent;
+        SendEmailCodeButton.IsVisible = available && !verified;
+        var buttonLabel = _emailCodeSent ? "重新发送验证码" : "发送验证码";
+        SendEmailCodeButton.Tag = buttonLabel;
+        if (!_mailCooldown.IsCoolingDown(SendEmailCodeButton))
+            SendEmailCodeButton.Content = UiText.Get(buttonLabel);
         EmailCodePanel.IsVisible = available && !verified && _emailCodeSent;
     }
+
+    private AccountChangeScope? CurrentAccountScope() =>
+        _status is { IsLoggedIn: true, User: { } user }
+            ? new AccountChangeScope(user.Id, _status.Region, _status.ServerUrl, _status.SessionGeneration)
+            : null;
 
     private void SetBusy(bool value)
     {
         _busy = value;
         RegionPanel.IsEnabled = !value && _registration.Pending is null;
         SignInPanel.IsEnabled = !value;
-        SubmitButton.IsEnabled = !value && !(_register && !_registrationAvailable);
+        SubmitButton.IsEnabled = CanSubmitCurrentAuthAction;
         SignOutButton.IsEnabled = !value;
         SetPasswordSection.IsEnabled = !value;
         CloseAccountSection.IsEnabled = !value;
+        UpdateAuthInputState();
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
     }
@@ -205,9 +284,11 @@ public partial class AccountPage : UserControl, IShellPage
     {
         if (_busy || _accounts is null) return;
         var region = sender is Button { Name: nameof(InternationalRegionButton) } ? AccountRegion.International : AccountRegion.China;
+        if (_status?.Region == region) return;
         CancelMembershipLoad();
         SetBusy(true);
         _resetMode = false;
+        _resetContext = null;
         ClearRegistration();
         _emailCodeSent = false;
         ClearPasswords();
@@ -220,10 +301,19 @@ public partial class AccountPage : UserControl, IShellPage
             Present(await _accounts.SelectRegionAsync(region, _lifetime.Token));
             Present(await _accounts.GetStatusAsync(validateSession: true, cancellationToken: _lifetime.Token));
             await LoadMembershipAsync(sectionOnly: false);
+            if (!IsRegionAccountAvailable && _status?.IsLoggedIn != true)
+                ShowChinaAccountUnavailableNotice(openDialog: false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            try { Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token)); }
+            catch (Exception fallback) when (fallback is not OutOfMemoryException) { ApplyResetMode(); }
+            ShowStatus(exception.Message);
+        }
         finally { SetBusy(false); }
+        if (region == AccountRegion.China && _status?.IsLoggedIn != true && !_lifetime.IsCancellationRequested)
+            _ = ShowRegionAccountUnavailableDialogAsync();
     }
 
     private void ShowStatus(string? message)
@@ -235,9 +325,11 @@ public partial class AccountPage : UserControl, IShellPage
     private void OnModeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        ClearRegistration();
+        _registration.InvalidatePending();
+        RegistrationCodeBox.Text = "";
         _register = sender is Button { Name: nameof(RegisterModeButton) };
         _resetMode = false;
+        _resetContext = null;
         LoginModeButton.Classes.Set("on", !_register);
         RegisterModeButton.Classes.Set("on", _register);
         ApplyResetMode();
@@ -246,15 +338,32 @@ public partial class AccountPage : UserControl, IShellPage
         UsernameBox.MaxLength = _register ? 32 : 254;
         ClearPasswords();
         ShowStatus(null);
+        if (_loaded && !IsRegionAccountAvailable && _status?.IsLoggedIn != true && _register)
+            ShowChinaAccountUnavailableNotice(openDialog: true);
     }
 
     private async void OnSubmitClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
-        if (_register && !_registrationAvailable)
+        if (!IsRegionAccountAvailable)
+        {
+            ShowChinaAccountUnavailableNotice(openDialog: true);
+            return;
+        }
+        if (_register && !IsRegistrationAvailable)
         { ShowStatus("注册暂未上线。当前版本无需注册即可免费使用全部功能。"); return; }
         if (_register && PasswordBox.Text != ConfirmPasswordBox.Text)
         { ShowStatus("两次输入的密码不一致。"); return; }
+        if (_register)
+        {
+            var cooldown = _registration.ResendSeconds(DateTimeOffset.UtcNow);
+            if (cooldown > 0)
+            {
+                ShowStatus(UiText.Get("{0} 秒后可重新发送", cooldown));
+                UpdateRegistrationCountdown();
+                return;
+            }
+        }
         SetBusy(true);
         ShowStatus(_register ? "正在注册…" : "正在登录…");
         try
@@ -272,6 +381,15 @@ public partial class AccountPage : UserControl, IShellPage
             await LoadMembershipAsync(sectionOnly: false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AccountApiException failure)
+        {
+            if (_register && failure.RetryAfterSeconds is { } retry)
+            {
+                _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
+                EnsureRegistrationTimer();
+            }
+            ShowStatus(failure.Message);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
         finally { ClearPasswords(); SetBusy(false); }
     }
@@ -364,104 +482,6 @@ public partial class AccountPage : UserControl, IShellPage
             CloseConfirmationBox.Text = "";
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
             ShowStatus("账号已注销并退出登录。");
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
-        finally { SetBusy(false); }
-    }
-
-    private async void OnForgotPasswordClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null || _register) return;
-        var identifier = UsernameBox.Text?.Trim() ?? "";
-        if (!AccountValidation.IsLogin(identifier)) { ShowStatus("请输入有效的用户名或邮箱。"); return; }
-        SetBusy(true);
-        ShowStatus("正在发送验证码…");
-        try
-        {
-            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(ServerUrlBox.Text ?? "", identifier, _lifetime.Token));
-            _resetMode = true;
-            ApplyResetMode();
-            ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-            ShowStatus("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。");
-            ResetCodeBox.Focus();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (AccountApiException failure)
-        {
-            _mailCooldown.Track(ForgotPasswordButton, failure.RetryAfterSeconds);
-            ShowStatus(failure.Message);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
-        finally { SetBusy(false); }
-    }
-
-    private async void OnResetSubmitClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        if (ResetPasswordBox.Text != ResetConfirmPasswordBox.Text)
-        { ShowStatus("两次输入的密码不一致。"); return; }
-        SetBusy(true);
-        ShowStatus("正在重置密码…");
-        try
-        {
-            var user = await _accounts.ResetPasswordAsync(ServerUrlBox.Text ?? "", UsernameBox.Text ?? "",
-                ResetCodeBox.Text ?? "", ResetPasswordBox.Text ?? "", ResetConfirmPasswordBox.Text ?? "", _lifetime.Token);
-            UsernameBox.Text = user.Username;
-            _resetMode = false;
-            ApplyResetMode();
-            ClearPasswords();
-            ShowStatus("密码已重置，请使用新密码登录。");
-            PasswordBox.Focus();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
-        finally { SetBusy(false); }
-    }
-
-    private void OnResetCancelClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        _resetMode = false;
-        ApplyResetMode();
-        ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-        ShowStatus("已返回登录。");
-    }
-
-    private async void OnSendEmailCodeClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        SetBusy(true);
-        ShowStatus("正在发送邮箱验证码…");
-        try
-        {
-            _mailCooldown.Track(SendEmailCodeButton, await _accounts.RequestEmailVerificationAsync(_lifetime.Token));
-            _emailCodeSent = true;
-            EmailCodeBox.Text = "";
-            PresentEmailVerification();
-            EmailCodeBox.Focus();
-            ShowStatus("验证码已发送至注册邮箱，有效期以邮件为准。");
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (AccountApiException failure)
-        {
-            _mailCooldown.Track(SendEmailCodeButton, failure.RetryAfterSeconds);
-            ShowStatus(failure.Message);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }
-        finally { SetBusy(false); }
-    }
-
-    private async void OnConfirmEmailCodeClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        SetBusy(true);
-        ShowStatus("正在验证邮箱…");
-        try
-        {
-            Present(await _accounts.ConfirmEmailVerificationAsync(EmailCodeBox.Text ?? "", _lifetime.Token));
-            EmailCodeBox.Text = "";
-            ShowStatus("邮箱验证成功。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException) { ShowStatus(exception.Message); }

@@ -2742,6 +2742,8 @@
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">현재 회원가입은 지원되지 않습니다. 이 버전에서는 계정 없이 모든 기능을 무료로 사용할 수 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">등록은 아직 사용할 수 없습니다. 이 버전에서는 모든 기능이 무료입니다.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">가입 불가</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">복구 정보가 변경되었습니다. 새 인증 코드를 요청하세요.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">비밀번호를 설정하기 전에 Apple로 본인 인증을 하세요.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">중국 지역 계정은 아직 이용할 수 없습니다</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">중국 지역의 계정 가입 및 로그인 기능은 아직 제공되지 않습니다. 이 버전에서는 계정 없이 모든 로컬 기능을 무료로 사용할 수 있습니다. 계정 기능이 필요하면 국제 지역으로 전환하세요.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">중국 지역 계정 기능은 아직 제공되지 않습니다. 이 버전에서는 모든 로컬 기능을 무료로 사용할 수 있습니다.</x:String>

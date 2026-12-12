@@ -8,7 +8,7 @@ namespace Libzora.Tests;
 public sealed class AccountSecurityRegressionTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "libzora-account-security-" + Guid.NewGuid().ToString("N"));
-    private static readonly AppleSignInCredential Credential = new() { IdentityToken = "fictional.apple.token", Nonce = "fictional-nonce" };
+    private static readonly AppleSignInCredential Credential = new() { IdentityToken = "fictional.apple.token", AuthorizationCode = "fictional-code", Nonce = "fictional-nonce" };
 
     [Theory]
     [InlineData("profile", "apple_token_invalid", true)]
@@ -44,7 +44,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         {
             "profile" => service.UpdateProfileAsync("updated_reader", "", appleCredential: Credential),
             "close" => service.CloseAccountAsync("", "停用账号", appleCredential: Credential),
-            _ => service.BindAppleAsync(Credential)
+            _ => service.BindAppleAsync(Credential, "fixture-password")
         });
         Assert.Equal(remainsSignedIn, (await service.GetStatusAsync()).IsLoggedIn);
         using var restored = new AccountService(paths, new Protector(), http);
@@ -93,7 +93,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         using var handler = new Handler(request => Session(user,
             request.Headers.GetValues("X-Libzora-Region").Single() == "china" ? AccountRegion.China : AccountRegion.International));
         using var http = new HttpClient(handler);
-        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http, enforceRegionalAvailability: false);
         await service.SignInWithAppleAsync("https://international.example.test", Credential);
         await service.SelectRegionAsync(AccountRegion.China);
         await service.SignInWithAppleAsync("https://china.example.test", Credential);
@@ -173,8 +173,8 @@ public sealed class AccountSecurityRegressionTests : IDisposable
             "password" => service.ChangePasswordAsync("", "fictional-new-password", expectedScope: expected),
             "profile" => service.UpdateProfileAsync("updated_reader", "", appleCredential: Credential, expectedScope: expected),
             "close" => service.CloseAccountAsync("", "停用账号", appleCredential: Credential, expectedScope: expected),
-            "bind" => service.BindAppleAsync(Credential, expectedScope: expected),
-            _ => service.UnbindAppleAsync(expectedScope: expected)
+            "bind" => service.BindAppleAsync(Credential, "fixture-password", expectedScope: expected),
+            _ => service.UnbindAppleAsync("fixture-password", expectedScope: expected)
         });
         Assert.Equal(requests, handler.Requests);
         Assert.Equal(user, (await service.GetStatusAsync()).User);
@@ -190,7 +190,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         using var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/apple/login")
             ? Session(user, AccountRegion.China) : new HttpResponseMessage(HttpStatusCode.Accepted));
         using var http = new HttpClient(handler);
-        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http, enforceRegionalAvailability: false);
         await service.SelectRegionAsync(AccountRegion.China);
         await service.SignInWithAppleAsync("https://china.example.test", Credential);
         AccountStatus? published = null;
@@ -249,8 +249,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
                 "password" => Session(user with { HasPassword = true }),
                 "profile" => new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = JsonContent.Create(user with { Username = "updated_reader" }, AccountJsonContext.Default.AccountUser) },
-                _ => new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = JsonContent.Create(user with { AppleLinked = action == "bind" }, AccountJsonContext.Default.AccountUser) }
+                _ => Session(user with { AppleLinked = action == "bind" }, rotated: true)
             };
         });
         using var http = new HttpClient(handler);
@@ -259,11 +258,11 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         await service.SignInWithAppleAsync("https://accounts.example.test", Credential);
         Task operation = action switch
         {
-            "password" => service.ChangePasswordAsync("", "fictional-new-password", cancellation.Token),
+            "password" => service.ChangePasswordAsync("", "fictional-new-password", cancellation.Token, appleCredential: Credential),
             "profile" => service.UpdateProfileAsync("updated_reader", "", cancellation.Token, Credential),
             "close" => service.CloseAccountAsync("", "停用账号", cancellation.Token, Credential),
-            "bind" => service.BindAppleAsync(Credential, cancellation.Token),
-            _ => service.UnbindAppleAsync(cancellation.Token)
+            "bind" => service.BindAppleAsync(Credential, "fixture-password", cancellation.Token),
+            _ => service.UnbindAppleAsync("fixture-password", cancellation.Token)
         };
         await operation;
         Assert.True(cancellation.IsCancellationRequested);
@@ -275,12 +274,184 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         if (action == "unbind") Assert.False(status.User!.AppleLinked);
     }
 
-    private static HttpResponseMessage Session(AccountUser user, AccountRegion region = AccountRegion.International) =>
+    [Theory]
+    [InlineData("account_banned", false)]
+    [InlineData("device_mismatch", false)]
+    [InlineData("current_password_incorrect", true)]
+    [InlineData("apple_challenge_invalid", true)]
+    [InlineData("apple_exchange_unavailable", true)]
+    public async Task ExplicitInvalidationAndTemporaryFailuresAreDistinct(string code, bool keep)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "fixture_reader");
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            var response = new HttpResponseMessage(code == "apple_exchange_unavailable" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Forbidden);
+            response.Headers.Add("X-Libzora-Error", code);
+            return response;
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAppleChallengeAsync("bind"));
+        Assert.Equal(keep, (await service.GetStatusAsync()).IsLoggedIn);
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Fact]
+    public async Task RestoreSkipsNullEntriesAndRejectsRedirectedCiphertext()
+    {
+        var paths = new AppPaths(_root);
+        using var handler = new Handler(_ => Session(new AccountUser(Guid.NewGuid(), "fixture_reader")));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(paths, new Protector(), http);
+        await service.SignInAsync(AccountService.DefaultServerUrl, "fixture_reader", "fixture-password");
+        var file = Path.Combine(paths.Data, "account-session.json");
+        var document = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(file))!;
+        var entries = document["connections"]!.AsArray();
+        entries.Add((System.Text.Json.Nodes.JsonNode?)null);
+        await File.WriteAllTextAsync(file, document.ToJsonString());
+        using var valid = new AccountService(paths, new Protector(), http);
+        Assert.True((await valid.GetStatusAsync()).IsLoggedIn);
+        entries[0]!["serverUrl"] = "https://other.example.invalid";
+        await File.WriteAllTextAsync(file, document.ToJsonString());
+        using var changed = new AccountService(paths, new Protector(), http);
+        Assert.False((await changed.GetStatusAsync(true)).IsLoggedIn);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task FailedRemovalStillClearsMemoryAndSuppressesOldSessionOnRestart()
+    {
+        var paths = new AppPaths(_root);
+        using var handler = new Handler(_ => Session(new AccountUser(Guid.NewGuid(), "fixture_reader")));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(paths, new Protector(), http);
+        await service.SignInAsync(AccountService.DefaultServerUrl, "fixture_reader", "fixture-password");
+        var file = Path.Combine(paths.Data, "account-session.json");
+        File.Move(file, file + ".previous");
+        Directory.CreateDirectory(file);
+        AccountStatus? published = null;
+        service.StatusChanged += (_, value) => published = value;
+        handler.Offline = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SignOutAsync());
+        Assert.True(service.HasPendingLocalClear);
+        Assert.False(published!.IsLoggedIn);
+        Directory.Delete(file);
+        File.Move(file + ".previous", file);
+        using var restarted = new AccountService(paths, new Protector(), http);
+        Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
+        Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+        Assert.False(service.HasPendingLocalClear);
+    }
+
+    [Fact]
+    public async Task StaleRegionEndpointAndResetContextNeverSendCredentials()
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.Accepted));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var initial = await service.GetStatusAsync();
+        await service.RequestPasswordResetAsync(initial.ServerUrl, "fixture_reader");
+        foreach (var name in new[] { "other_reader", "fixture_reader" })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResetPasswordAsync(initial.ServerUrl, name,
+                "123456", "fixture-password", "fixture-password"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SignInAsync("https://other.example.invalid", "fixture_reader",
+            "fixture-password", expectedRegion: initial.Region, expectedSessionGeneration: initial.SessionGeneration));
+        await service.SelectRegionAsync(AccountRegion.China);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SignInAsync(initial.ServerUrl, "fixture_reader", "fixture-password"));
+        await service.SelectRegionAsync(AccountRegion.International);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SignInAsync(initial.ServerUrl, "fixture_reader",
+            "fixture-password", expectedRegion: initial.Region, expectedSessionGeneration: initial.SessionGeneration));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SignInAsync("http://127.0.0.1:5089", "fixture_reader", "fixture-password"));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task DateRetryAfterOnUntyped429IsBoundedAndDoesNotMentionEmailForLogin()
+    {
+        using var handler = new Handler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(DateTimeOffset.UtcNow.AddDays(2));
+            return response;
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var failure = await Assert.ThrowsAsync<AccountApiException>(() => service.SignInAsync(AccountService.DefaultServerUrl,
+            "fixture_reader", "fixture-password"));
+        Assert.Equal(86400, failure.RetryAfterSeconds);
+        Assert.DoesNotContain("验证码", failure.Message);
+    }
+
+    [Theory]
+    [InlineData("login")]
+    [InlineData("bind")]
+    [InlineData("password")]
+    [InlineData("profile")]
+    [InlineData("close")]
+    public async Task AppleChallengeUsesActionRegionAndBearerWithoutInventingNonce(string action)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "fixture_reader");
+        var nonce = "server-issued-fictional-challenge";
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            Assert.Equal("/api/accounts/apple/challenge", request.RequestUri.AbsolutePath);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("international", request.Headers.GetValues("X-Libzora-Region").Single());
+            Assert.Equal(action == "login" ? null : new string('S', 43), request.Headers.Authorization?.Parameter);
+            using var body = System.Text.Json.JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal(action, body.RootElement.GetProperty("action").GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new AppleChallengeResponse(nonce, DateTimeOffset.UtcNow.AddMinutes(5)),
+                    AccountJsonContext.Default.AppleChallengeResponse)
+            };
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        if (action != "login")
+            await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var challenge = await service.RequestAppleChallengeAsync(action, AccountService.DefaultServerUrl);
+        Assert.Equal(nonce, challenge.Nonce);
+        Assert.Equal(action == "login" ? 1 : 2, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(600)]
+    public async Task InvalidAppleChallengeExpiryFailsClosedWithoutRetry(int seconds)
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new AppleChallengeResponse("fictional-nonce", DateTimeOffset.UtcNow.AddSeconds(seconds)),
+                AccountJsonContext.Default.AppleChallengeResponse)
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAppleChallengeAsync("login", AccountService.DefaultServerUrl));
+        Assert.Equal(1, handler.Requests);
+        Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task MissingAppleChallengeEndpointFailsClosedWithoutLegacyAuthorizationFallback()
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAppleChallengeAsync("login", AccountService.DefaultServerUrl));
+        Assert.Contains("服务端更新", error.Message);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    private static HttpResponseMessage Session(AccountUser user, AccountRegion region = AccountRegion.International, bool rotated = false) =>
         new(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new AccountSessionResponse
             {
-                Region = region, User = user, Token = new string('S', 43), ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
+                Region = region, User = user, Token = new string(rotated ? 'R' : 'S', 43), ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
             }, AccountJsonContext.Default.AccountSessionResponse)
         };
 

@@ -2742,6 +2742,8 @@ Questa esecuzione si è interrotta in anticipo perché il servizio online ha ric
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">Registrazione non ancora attiva. Tutte le funzioni sono gratuite senza account in questa versione.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">La registrazione non è ancora disponibile. In questa versione tutte le funzionalità sono gratuite.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Registrazione non disponibile</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">I dati di recupero sono cambiati. Richiedi un nuovo codice.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">Verifica la tua identità con Apple prima di impostare una password.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">Gli account per la regione Cina non sono ancora disponibili</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">Accesso e registrazione per la regione Cina non sono ancora disponibili. Tutte le funzioni locali sono gratuite senza account in questa versione. Passa alla regione Internazionale per usare le funzioni account.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">Le funzioni account per la regione Cina non sono ancora disponibili. Tutte le funzioni locali sono gratuite in questa versione.</x:String>

@@ -16,16 +16,24 @@ DRIVER = r'''
 
 static int calls;
 static int lastStatus;
-static void completed(int64_t request, int status, const char *token, const char *code, const char *email, const char *name) {
+static int stateCalls;
+static int lastState;
+static void completed(int64_t request, int status, const char *user, const char *token, const char *code, const char *email, const char *name) {
     assert(request == 42);
     ++calls;
     lastStatus = status;
     if (status == 0) {
+        assert(strcmp(user, "000123.fictional.user") == 0);
         assert(strcmp(token, "fictional.token") == 0);
         assert(strcmp(code, "fictional.code") == 0);
         assert(strcmp(email, "reader@example.invalid") == 0);
         assert(strcmp(name, "Reader") == 0);
     }
+}
+static void stateCompleted(int64_t request, int state) {
+    assert(request == 44);
+    ++stateCalls;
+    lastState = state;
 }
 static LibzoraAppleRequest *fixture(void) {
     LibzoraAppleRequest *request = [LibzoraAppleRequest new];
@@ -33,10 +41,11 @@ static LibzoraAppleRequest *fixture(void) {
     request.callback = completed;
     return request;
 }
-static void unavailable(int64_t request, int status, const char *token, const char *code, const char *email, const char *name) {
+static void unavailable(int64_t request, int status, const char *user, const char *token, const char *code, const char *email, const char *name) {
     assert(request == 43 && status == 3);
-    assert(!token && !code && !email && !name);
+    assert(!user && !token && !code && !email && !name);
     assert(calls == 5);
+    assert(stateCalls == 1 && lastState == 4);
     exit(0);
 }
 int main(void) {
@@ -47,9 +56,9 @@ int main(void) {
         LibzoraAppleRequest *request = fixture();
         requests = [NSMutableDictionary new];
         requests[@42] = request;
-        [request finish:0 token:@"fictional.token" code:@"fictional.code" email:@"reader@example.invalid" name:@"Reader"];
+        [request finish:0 user:@"000123.fictional.user" token:@"fictional.token" code:@"fictional.code" email:@"reader@example.invalid" name:@"Reader"];
         assert(calls == 1 && lastStatus == 0 && requests.count == 0);
-        [request finish:2 token:nil code:nil email:nil name:nil];
+        [request finish:2 user:nil token:nil code:nil email:nil name:nil];
         assert(calls == 1); // Duplicate/late completion cannot send a second callback.
 
         request = fixture();
@@ -69,6 +78,8 @@ int main(void) {
         requests[@42] = request;
         libzora_apple_signin_cancel(42);
         libzora_apple_signin_cancel(42); // Duplicate cancellation is harmless.
+        libzora_apple_observe_revocation(NULL);
+        libzora_apple_credential_state(44, "000123.fictional.user", stateCompleted);
         libzora_apple_signin_start(43, "0123456789012345678901234567890123456789012345678901234567890123", unavailable);
         dispatch_main();
     }

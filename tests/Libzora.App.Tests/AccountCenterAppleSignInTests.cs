@@ -22,9 +22,8 @@ public sealed partial class SettingsTests
         var page = (AccountCenterView)scope.Get<ContentControl>("AccountCenterHost").Content!;
         await page.RefreshAsync();
         Assert.Equal(supported, page.FindControl<StackPanel>("AppleSignInPanel")!.IsVisible);
-        page.FindControl<Button>("AppleSignInButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Render();
-        Assert.Equal(supported ? 1 : 0, provider.Calls);
+        // Authorization now requires a server challenge. Exercise clicks only with the offline handler below.
+        Assert.Equal(0, provider.Calls);
     });
 
     [Fact]
@@ -98,7 +97,7 @@ public sealed partial class SettingsTests
     {
         public bool IsSupported => supported;
         public int Calls { get; private set; }
-        public Task<AppleSignInCredential?> SignInAsync(CancellationToken cancellationToken = default)
+        public Task<AppleSignInCredential?> SignInAsync(string nonce, CancellationToken cancellationToken = default)
         {
             Calls++;
             return fail ? Task.FromException<AppleSignInCredential?>(new InvalidOperationException("fictional.authorization.failure"))

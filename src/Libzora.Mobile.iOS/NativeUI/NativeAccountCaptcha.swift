@@ -39,7 +39,7 @@ extension NativeStore {
             }
             try Task.checkCancellation()
             guard account?.region == statusBefore?.region, account?.serverUrl == statusBefore?.serverUrl,
-                  account?.scope == statusBefore?.scope else { throw CancellationError() }
+                  account?.sessionGeneration == statusBefore?.sessionGeneration, account?.scope == statusBefore?.scope else { throw CancellationError() }
             var retry = original
             retry["turnstileToken"] = token
             return try await request(command, retry)
@@ -64,8 +64,7 @@ private final class NativeCaptchaController: UIViewController, WKNavigationDeleg
     }
     required init?(coder: NSCoder) { nil }
     static func token(page: URL, window: UIWindow?) async throws -> String? {
-        let local = page.host == "127.0.0.1" || page.host == "localhost" || page.host == "::1"
-        guard (page.scheme == "https" || local), page.user == nil, page.password == nil, page.fragment == nil,
+        guard page.scheme == "https", page.user == nil, page.password == nil, page.fragment == nil,
               page.path.hasSuffix("/account-challenge"), var presenter = window?.rootViewController else {
             throw NativeFailure(message: L("人机验证页面无法打开，请稍后再试。"))
         }

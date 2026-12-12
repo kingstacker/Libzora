@@ -60,17 +60,15 @@ APPLE_NOTARY_KEY_PATH="/path/to/AuthKey_<KEY_ID>.p8" \
 环境变量补充说明：
 - `APPLE_IOS_SIGNING_IDENTITY`：可选；未指定时自动选取钥匙串中首个 `Apple Distribution:` 证书。
 - `APPLE_IOS_PROVISIONING_PROFILE` / `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`：可传入 `.mobileprovision` 文件路径，也可直接传入 UUID（将从 `~/Library/Developer/Xcode/UserData/Provisioning Profiles` 查找）。
-- `ENABLE_ACCOUNT_UI`：Release 构建默认为 `false`（隐藏尚未部署公网服务的登录/注册入口，保留 iCloud / S3 / WebDAV 云同步入口）；Debug 构建默认为 `true`。
+- `ENABLE_ACCOUNT_UI`：Debug 与 Release 构建均默认为 `true`（国际区开放登录与注册，中国区提示“暂未上线”并拦截账号请求）；如需隐藏账号入口可显式设为 `false`。
 - `ENABLE_APPLE_SIGNIN`：默认为 `false`；启用账号系统并在 Apple Developer 后台给 `com.kingstacker.libzora` 勾选 Sign in with Apple（重新生成分发描述文件）后设为 `true`。
-- `ENABLE_REGISTRATION`：默认为 `false`；供内测启用注册表单时设为 `true`。
 - `IOS_TESTFLIGHT_USE_LLVM`：默认为 `true`。本地内部测试可设为 `false` 以缩短 Intel Mac 上的打包时间，Release 构建仍使用 AOT 编译。
 
-内测账号系统与 Apple 登录示例命令（同时需部署 `Libzora_server` 并配置 HTTPS 域名与 `Server__Apple__Audiences__0=com.kingstacker.libzora`；若需在注销/解绑时吊销 Apple 令牌，还需在服务端配置 Sign in with Apple 的 Key ID、Team ID 与 `.p8` 私钥路径，并在 Apple Developer 后台配置 Email Communication 域名以支持隐藏邮件地址转发）：
+启用 Apple 登录打包示例命令（同时需部署 `Libzora_server` 并配置 HTTPS 域名与 `Server__Apple__Audiences__0=com.kingstacker.libzora`；若需在注销/解绑时吊销 Apple 令牌，还需在服务端配置 Sign in with Apple 的 Key ID、Team ID 与 `.p8` 私钥路径，并在 Apple Developer 后台配置 Email Communication 域名以支持隐藏邮件地址转发）：
 
 ```bash
 ENABLE_ACCOUNT_UI=true \
 ENABLE_APPLE_SIGNIN=true \
-ENABLE_REGISTRATION=true \
 APPLE_IOS_PROVISIONING_PROFILE="/path/to/Libzora_AppStore.mobileprovision" \
 APPLE_IOS_WIDGET_PROVISIONING_PROFILE="/path/to/Libzora_Widgets_AppStore.mobileprovision" \
   bash scripts/build-ios-testflight.sh 1.1.8 16 artifacts/ios-testflight

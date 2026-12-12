@@ -54,7 +54,13 @@ public sealed partial class AccountAndReadingDataTests
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
             Assert.Equal("test_reader", Get<TextBox>("UsernameBox").Text);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);
+            var calls = handler.RequestCount;
             Fill("changed@example.invalid"); Click(Get<Button>("SubmitButton"));
+            Assert.Equal(calls, handler.RequestCount);
+            Assert.False(Get<Button>("SubmitButton").IsEnabled);
+            progress.Clear();
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Click(Get<Button>("SubmitButton"));
             await Until(() => Get<StackPanel>("RegistrationCodePanel").IsVisible && Get<Button>("RegistrationConfirmButton").IsEnabled);
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
             Click(Get<Button>("RegistrationConfirmButton"));

@@ -1349,5 +1349,14 @@
   "请输入有效的邮箱地址。": "Inserisci un indirizzo email valido.",
   "用户名需为 3–32 位字母、数字、点、下划线或连字符。": "Il nome utente deve contenere 3–32 lettere, numeri, punti, trattini bassi o trattini.",
   "{0} 秒后重发": "Invia di nuovo tra {0}s",
-  "注册验证已过期，请重新发送验证码。": "La verifica della registrazione è scaduta. Richiedi un nuovo codice."
+  "注册验证已过期，请重新发送验证码。": "La verifica della registrazione è scaduta. Richiedi un nuovo codice.",
+  "中国区账号暂未上线": "Gli account per la regione Cina non sono ancora disponibili",
+  "中国区账号注册与登录功能暂未上线。当前版本无需账号即可免费使用全部本地功能；如需使用账号功能，请切换到国际区。": "Accesso e registrazione per la regione Cina non sono ancora disponibili. Tutte le funzioni locali sono gratuite senza account in questa versione. Passa alla regione Internazionale per usare le funzioni account.",
+  "中国区账号功能暂未上线，当前版本全部本地功能免费使用。": "Le funzioni account per la regione Cina non sono ancora disponibili. Tutte le funzioni locali sono gratuite in questa versione.",
+  "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。": "Accesso e registrazione per la regione Cina non sono ancora disponibili. Tutte le funzioni locali sono gratuite senza account in questa versione.",
+  "暂未上线": "Non ancora disponibile",
+  "无法保存 Apple 授权状态，请解锁设备后重试。": "Impossibile salvare lo stato di autorizzazione Apple. Sblocca il dispositivo e riprova.",
+  "请输入当前密码。": "Inserisci la password attuale.",
+  "找回密码信息已变更，请重新获取验证码。": "I dati di recupero sono cambiati. Richiedi un nuovo codice.",
+  "请通过 Apple 验证身份后再设置登录密码。": "Verifica la tua identità con Apple prima di impostare una password."
 }

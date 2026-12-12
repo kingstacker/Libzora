@@ -2742,6 +2742,8 @@ Cette exécution s'est arrêtée prématurément car le service en ligne a deman
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">L’inscription n’est pas encore ouverte. Toutes les fonctions sont gratuites sans compte dans cette version.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">L'inscription n'est pas encore disponible. Toutes les fonctionnalités sont gratuites dans cette version.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Inscription indisponible</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">Les informations de récupération ont changé. Demandez un nouveau code.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">Confirmez votre identité avec Apple avant de définir un mot de passe.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">Les comptes de la région Chine ne sont pas encore disponibles</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">La connexion et l'inscription pour la région Chine ne sont pas encore disponibles. Toutes les fonctionnalités locales sont gratuites sans compte dans cette version. Passez à la région Internationale pour utiliser un compte.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">Les fonctionnalités de compte pour la région Chine ne sont pas encore disponibles. Toutes les fonctionnalités locales sont gratuites dans cette version.</x:String>

@@ -98,7 +98,7 @@ public sealed partial class AccountIntegrationTests
         var clear = protector.Unprotect(Convert.FromBase64String(document.RootElement.GetProperty("connections").EnumerateArray()
             .Single(item => item.GetProperty("region").GetInt32() == (int)AccountRegion.China)
             .GetProperty("protectedSession").GetString()!));
-        var session = JsonSerializer.Deserialize(clear, AccountJsonContext.Default.AccountSessionResponse)!;
+        var session = ReadEnvelope(clear);
         Assert.DoesNotContain(session.Token, persisted);
         using var restored = new AccountService(paths, protector, enforceRegionalAvailability: false);
         Assert.Equal(status.User, (await restored.GetStatusAsync(validateSession: true)).User);
@@ -216,13 +216,20 @@ public sealed partial class AccountIntegrationTests
         return await http.SendAsync(request);
     }
 
+    private static AccountSessionResponse ReadEnvelope(byte[] clear)
+    {
+        using var envelope = JsonDocument.Parse(clear);
+        Assert.Equal(2, envelope.RootElement.GetProperty("version").GetInt32());
+        return envelope.RootElement.GetProperty("session").Deserialize(AccountJsonContext.Default.AccountSessionResponse)!;
+    }
+
     private static async Task<string> ReadStoredTokenAsync(AppPaths paths, TestProtector protector)
     {
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(paths.Data, "account-session.json")));
         var active = document.RootElement.GetProperty("activeRegion").GetInt32();
         var connection = document.RootElement.GetProperty("connections").EnumerateArray().Single(item => item.GetProperty("region").GetInt32() == active);
         var clear = protector.Unprotect(Convert.FromBase64String(connection.GetProperty("protectedSession").GetString()!));
-        return JsonSerializer.Deserialize(clear, AccountJsonContext.Default.AccountSessionResponse)!.Token;
+        return ReadEnvelope(clear).Token;
     }
 
     private sealed class TestClock : TimeProvider

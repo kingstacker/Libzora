@@ -1355,5 +1355,8 @@
   "中国区账号功能暂未上线，当前版本全部本地功能免费使用。": "Las funciones de cuenta para la región de China aún no están disponibles. Todas las funciones locales son gratuitas en esta versión.",
   "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。": "El inicio de sesión y el registro para la región de China aún no están disponibles. Todas las funciones locales son gratuitas en esta versión sin cuenta.",
   "暂未上线": "No disponible aún",
-  "无法保存 Apple 授权状态，请解锁设备后重试。": "No se pudo guardar la autorización de Apple. Desbloquea el dispositivo e inténtalo de nuevo."
+  "无法保存 Apple 授权状态，请解锁设备后重试。": "No se pudo guardar la autorización de Apple. Desbloquea el dispositivo e inténtalo de nuevo.",
+  "请输入当前密码。": "Introduce tu contraseña actual.",
+  "找回密码信息已变更，请重新获取验证码。": "Los datos de recuperación han cambiado. Solicita otro código.",
+  "请通过 Apple 验证身份后再设置登录密码。": "Verifica tu identidad con Apple antes de establecer una contraseña."
 }

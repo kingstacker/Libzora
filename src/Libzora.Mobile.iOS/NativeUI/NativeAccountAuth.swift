@@ -19,7 +19,7 @@ struct NativeAccountAuthView: View {
     @State private var registration = NativeRegistrationPolicy()
     @State private var registrationCode = ""
     @State private var registrationNow = Date()
-    @Environment(\.scenePhase) private var phase
+    @State private var obscured = false
     @State private var resetMode = false
     @State private var resetCode = ""
     @State private var resetPassword = ""
@@ -114,8 +114,11 @@ struct NativeAccountAuthView: View {
         }
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
-        .opacity(phase == .active ? 1 : 0)
-        .onChange(of: phase) { if $0 != .active { maskPasswords() } }
+        .opacity(obscured ? 0 : 1)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            maskPasswords(); obscured = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in obscured = false }
         .onChange(of: busy) { if $0 { maskPasswords() } }
         .disabled(loading)
         .id("account.signed-out")

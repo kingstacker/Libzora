@@ -2747,6 +2747,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.BBA47F2BD2F4BFA8">Registration is not available yet. Every feature is free in this version without an account.</x:String>
     <x:String x:Key="Ui.Auto.90B2AAA0245C67AA">Registration is not available yet. Every feature is free in this version.</x:String>
     <x:String x:Key="Ui.Auto.9A7CC21BB8CCBF26">Registration unavailable</x:String>
+    <x:String x:Key="Ui.Auto.6A22F2528AF09CBD">Your recovery details changed. Request a new code.</x:String>
+    <x:String x:Key="Ui.Auto.4BE9DCD1B204B35A">Verify your identity with Apple before setting a password.</x:String>
     <x:String x:Key="Ui.Auto.0B1DD550398EF7B4">China region accounts are not available yet</x:String>
     <x:String x:Key="Ui.Auto.DB294E0DFE340693">Account sign-in and registration for the China region are not available yet. All local features are free in this version without an account. Switch to International if you need account features.</x:String>
     <x:String x:Key="Ui.Auto.39D1C2D066152E36">China region accounts are not available yet. All local features are free in this version.</x:String>

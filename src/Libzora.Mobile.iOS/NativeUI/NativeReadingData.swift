@@ -119,7 +119,9 @@ struct NativeMaterials: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Button {
                                 openedEntryId = nil
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                var transaction = Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.22))
+                                transaction.disablesAnimations = reduceMotion
+                                withTransaction(transaction) {
                                     if collapsed { collapsedBookIds.remove(id) }
                                     else { collapsedBookIds.insert(id) }
                                 }
@@ -142,6 +144,8 @@ struct NativeMaterials: View {
                                         .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
                                         .frame(width: 16, height: 16)
                                         .rotationEffect(.degrees(collapsed ? 0 : 90))
+                                        // Button release can supply its own animation even after a nonanimated toggle.
+                                        .transaction { if reduceMotion { $0.animation = nil } }
                                         .accessibilityHidden(true)
                                 }.padding(.vertical, 12).contentShape(Rectangle())
                             }

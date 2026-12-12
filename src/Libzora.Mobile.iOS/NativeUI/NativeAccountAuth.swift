@@ -32,7 +32,8 @@ struct NativeAccountAuthView: View {
     @State private var busy = false
     @State private var status = ""
     @State private var actionTask: Task<Void, Never>?
-    @FocusState private var codeFocused: Bool
+    @FocusState private var focusedInput: NativeAccountInput?
+    @State private var codeFocusRequest = 0
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var activeServerUrl: String { store.account?.serverUrl ?? serverUrl }
@@ -92,6 +93,9 @@ struct NativeAccountAuthView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 62)
+            .background {
+                Color.clear.contentShape(Rectangle()).onTapGesture { focusedInput = nil }
+            }
         }
         .scrollDismissesKeyboardIfAvailable()
         .background(background)
@@ -107,7 +111,14 @@ struct NativeAccountAuthView: View {
             maskPasswords(); obscured = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in obscured = false }
-        .onChange(of: busy) { if $0 { maskPasswords() } }
+        .onChange(of: busy) { if $0 { focusedInput = nil; maskPasswords() } }
+        .onChange(of: codeFocusRequest) { _ in
+            // The request has finished and the fields are enabled in this update.
+            // Never queue delayed focus that could override a later tap.
+            if !busy, register, registration.pending != nil, focusedInput == nil {
+                focusedInput = .registrationCode
+            }
+        }
         .disabled(loading)
         .id("account.signed-out")
         .onReceive(clock) { registrationNow = $0 }
@@ -119,6 +130,7 @@ struct NativeAccountAuthView: View {
         .onChange(of: password) { _ in invalidatePendingIfNeeded() }
         .onChange(of: confirmation) { _ in invalidatePendingIfNeeded() }
         .onDisappear {
+            focusedInput = nil
             actionTask?.cancel()
             clearSecrets()
         }
@@ -188,37 +200,46 @@ struct NativeAccountAuthView: View {
         VStack(spacing: 0) {
             if resetMode {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
-                        identifier: "account.usernameField")
+                        identifier: "account.usernameField", input: .identifier, next: .resetCode,
+                        contentType: .username, keyboard: .emailAddress)
                 rowDivider
                 textRow(icon: "number", placeholder: L("邮箱验证码"), text: $resetCode,
-                        identifier: "account.reset.code", contentType: .oneTimeCode, keyboard: .numberPad)
+                        identifier: "account.reset.code", input: .resetCode, next: .password(shown: showResetPassword),
+                        contentType: .oneTimeCode, keyboard: .numberPad)
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("新密码（8–128 位）"), text: $resetPassword,
-                          shown: $showResetPassword, identifier: "account.reset.password", contentType: .newPassword)
+                          shown: $showResetPassword, identifier: "account.reset.password",
+                          next: .confirmation(shown: showResetConfirmation), contentType: .newPassword)
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("确认新密码"), text: $resetConfirmation,
-                          shown: $showResetConfirmation, identifier: "account.reset.confirmation", contentType: .newPassword)
+                          shown: $showResetConfirmation, identifier: "account.reset.confirmation",
+                          confirmation: true, contentType: .newPassword)
             } else if register {
                 if !registration.isResumed {
                     textRow(icon: "person", placeholder: L("用户名"), text: $username,
-                            identifier: "account.usernameField", contentType: .username)
+                            identifier: "account.usernameField", input: .username, next: .email,
+                            contentType: .username, keyboard: .asciiCapable)
                     rowDivider
                 }
                 textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
-                        identifier: "account.emailField", contentType: .emailAddress, keyboard: .emailAddress)
+                        identifier: "account.emailField", input: .email,
+                        next: registration.pending == nil ? .password(shown: showPassword) : .registrationCode,
+                        contentType: .emailAddress, keyboard: .emailAddress)
                 rowDivider
                 registrationCodeRow
                 if !registration.isResumed {
                     rowDivider
                     secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
-                              shown: $showPassword, identifier: "account.password", contentType: .newPassword)
+                              shown: $showPassword, identifier: "account.password",
+                              next: .confirmation(shown: showConfirmation), contentType: .newPassword)
                     rowDivider
                     secureRow(icon: "lock", placeholder: L("再次确认密码"), text: $confirmation,
-                              shown: $showConfirmation, identifier: "account.confirmation", contentType: .newPassword)
+                              shown: $showConfirmation, identifier: "account.confirmation", confirmation: true, contentType: .newPassword)
                 }
             } else {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
-                        identifier: "account.usernameField")
+                        identifier: "account.usernameField", input: .identifier, next: .password(shown: showPassword),
+                        contentType: .username, keyboard: .emailAddress)
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("密码"), text: $password,
                           shown: $showPassword, identifier: "account.password", contentType: .password)
@@ -242,26 +263,30 @@ struct NativeAccountAuthView: View {
     }
 
     private func textRow(icon: String, placeholder: String, text: Binding<String>, identifier: String,
-                         contentType: UITextContentType? = nil, keyboard: UIKeyboardType = .default) -> some View {
+                         input: NativeAccountInput, next: NativeAccountInput, contentType: UITextContentType, keyboard: UIKeyboardType) -> some View {
         NativeAccountTextField(icon: icon, title: placeholder, text: text, identifier: identifier,
-                               contentType: contentType, keyboard: keyboard)
+                               focus: $focusedInput, input: input, next: next, contentType: contentType, keyboard: keyboard)
     }
 
     private func secureRow(icon: String, placeholder: String, text: Binding<String>, shown: Binding<Bool>,
-                           identifier: String, contentType: UITextContentType? = nil) -> some View {
+                           identifier: String, confirmation: Bool = false, next: NativeAccountInput? = nil,
+                           contentType: UITextContentType) -> some View {
         NativeAccountPasswordField(icon: icon, title: placeholder, text: text, shown: shown,
-                                   identifier: identifier, contentType: contentType)
+                                   identifier: identifier, focus: $focusedInput, confirmation: confirmation,
+                                   next: next, contentType: contentType)
     }
 
     private var registrationCodeRow: some View {
-        NativeAccountFieldRow(icon: "checkmark.shield") {
+        NativeAccountFieldRow(icon: "checkmark.shield", focus: { focusedInput = .registrationCode }) {
             TextField("", text: $registrationCode,
                       prompt: Text(L("邮箱验证码")).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
-                .focused($codeFocused)
+                .focused($focusedInput, equals: .registrationCode)
+                .submitLabel(.done)
+                .onSubmit { focusedInput = nil }
                 .onChange(of: registrationCode) { value in
                     registrationCode = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8))
                 }
@@ -438,9 +463,9 @@ struct NativeAccountAuthView: View {
 
     private func changeMode(_ toRegister: Bool) {
         guard !busy, !resetMode else { return }
+        focusedInput = nil
         maskPasswords()
         register = toRegister
-        codeFocused = false
         registration.invalidatePending(); registrationCode = ""
         password = ""; confirmation = ""
         resetMode = false; resetCode = ""; resetPassword = ""; resetConfirmation = ""
@@ -521,7 +546,7 @@ struct NativeAccountAuthView: View {
                 registrationNow = Date(); registration.update(pending, now: registrationNow)
                 registrationCode = ""
                 status = L("验证码发送请求已受理，请查收邮件。")
-                focusRegistrationCode()
+                codeFocusRequest += 1
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }
             } catch {
@@ -532,16 +557,6 @@ struct NativeAccountAuthView: View {
                     status = error.localizedDescription
                 }
             }
-        }
-    }
-
-    private func focusRegistrationCode() {
-        // Focus after the request task finishes and SwiftUI re-enables the field.
-        let pendingId = registration.pending?.registrationId
-        codeFocused = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            guard !busy, register, let pendingId, registration.pending?.registrationId == pendingId else { return }
-            codeFocused = true
         }
     }
 
@@ -566,7 +581,7 @@ struct NativeAccountAuthView: View {
                 registrationNow = Date(); registration.update(renewed, now: registrationNow)
                 registrationCode = ""
                 status = L("验证码发送请求已受理，请查收邮件。")
-                focusRegistrationCode()
+                codeFocusRequest += 1
             } catch is CancellationError {
                 if !Task.isCancelled { status = "" }
             } catch {
@@ -765,6 +780,7 @@ struct NativeAccountAuthView: View {
     }
 
     private func clearSecrets() {
+        focusedInput = nil
         maskPasswords()
         password = ""; confirmation = ""
         resetCode = ""; resetPassword = ""; resetConfirmation = ""

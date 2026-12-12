@@ -1,9 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// The card owns the background. Leave focus, caret and text selection to iOS.
+/// A single focus owner for the signed-out form. A revealed password has a
+/// different native editor; transfer focus only if its old editor was active.
+enum NativeAccountInput: Hashable {
+    case identifier, username, email, registrationCode, resetCode
+    case password(shown: Bool), confirmation(shown: Bool)
+}
+
+/// Only the gaps behind the field are tappable. Keep native caret gestures
+/// and the trailing eye / send-code buttons out of the background gesture.
 struct NativeAccountFieldRow<Content: View>: View {
     let icon: String
+    let focus: () -> Void
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -13,11 +22,15 @@ struct NativeAccountFieldRow<Content: View>: View {
                 .foregroundStyle(NativeTheme.muted)
                 .frame(width: 22)
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
             content()
         }
         .padding(.leading, 18)
         .padding(.trailing, 14)
         .frame(minHeight: 54)
+        .background {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: focus)
+        }
     }
 }
 
@@ -26,16 +39,22 @@ struct NativeAccountTextField: View {
     let title: String
     @Binding var text: String
     let identifier: String
-    var contentType: UITextContentType?
+    let focus: FocusState<NativeAccountInput?>.Binding
+    let input: NativeAccountInput
+    let next: NativeAccountInput?
+    let contentType: UITextContentType
     var keyboard: UIKeyboardType = .default
 
     var body: some View {
-        NativeAccountFieldRow(icon: icon) {
+        NativeAccountFieldRow(icon: icon, focus: { focus.wrappedValue = input }) {
             TextField("", text: $text, prompt: Text(title).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
                 .textContentType(contentType)
                 .keyboardType(keyboard)
+                .focused(focus, equals: input)
+                .submitLabel(next == nil ? .done : .next)
+                .onSubmit { focus.wrappedValue = next }
                 .accessibilityLabel(title)
                 .accessibilityIdentifier(identifier)
         }
@@ -48,10 +67,17 @@ struct NativeAccountPasswordField: View {
     @Binding var text: String
     @Binding var shown: Bool
     let identifier: String
-    var contentType: UITextContentType?
+    let focus: FocusState<NativeAccountInput?>.Binding
+    let confirmation: Bool
+    let next: NativeAccountInput?
+    let contentType: UITextContentType
+
+    private var input: NativeAccountInput {
+        confirmation ? .confirmation(shown: shown) : .password(shown: shown)
+    }
 
     var body: some View {
-        NativeAccountFieldRow(icon: icon) {
+        NativeAccountFieldRow(icon: icon, focus: { focus.wrappedValue = input }) {
             Group {
                 if shown {
                     TextField("", text: $text, prompt: Text(title).foregroundColor(NativeTheme.secondary))
@@ -62,9 +88,16 @@ struct NativeAccountPasswordField: View {
             .font(NativeTheme.font(15))
             .foregroundStyle(NativeTheme.ink)
             .textContentType(contentType)
+            .focused(focus, equals: input)
+            .submitLabel(next == nil ? .done : .next)
+            .onSubmit { focus.wrappedValue = next }
             .accessibilityLabel(title)
             .accessibilityIdentifier(identifier)
-            Button { shown.toggle() } label: {
+            Button {
+                let editing = focus.wrappedValue == input
+                shown.toggle()
+                if editing { focus.wrappedValue = input }
+            } label: {
                 Image(systemName: shown ? "eye.slash" : "eye")
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(NativeTheme.secondary)

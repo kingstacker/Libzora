@@ -9,7 +9,8 @@
     <Style Selector="Button"><Setter Property="FontFamily" Value="{DynamicResource DefaultAppFontFamily}" /></Style>
   </Window.Styles>
   <StackPanel Margin="24" Spacing="14">
-    <TextBlock Text="{DynamicResource Ui.Account.CloseAccountQuestion}" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <TextBlock Name="ClosureQuestionText" Text="{DynamicResource Ui.Account.CloseAccountQuestion}" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <TextBlock Name="ClosureTargetText" FontSize="13" TextWrapping="Wrap" />
     <TextBlock Name="ClosureSummaryText" Text="{DynamicResource Ui.Account.CloseAccountSummary}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap" />
     <TextBlock Name="ClosureWarningText" Text="{DynamicResource Ui.Account.CloseAccountWarning}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
     <TextBlock Name="ClosurePasswordLabel" Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />

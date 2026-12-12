@@ -320,6 +320,8 @@
       <StackPanel Spacing="0">
         <TextBlock Name="RestartText" Text="{DynamicResource Ui.Account.Restart}" FontSize="12" TextWrapping="Wrap"
                    Margin="8,0,8,12" Foreground="{DynamicResource AccountWarningBrush}" IsVisible="False" />
+        <Button Name="DeletionStatusButton" IsVisible="False" Margin="8,0,8,12"
+                Click="OnDeletionStatusClick" />
         <Border Name="AccountCard" Classes="accountSection" Padding="8,14" IsVisible="False">
           <StackPanel Name="AccountPanel" IsVisible="False">
             <Grid Name="AccountIdentityGrid" ColumnDefinitions="44,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="10">
@@ -608,13 +610,17 @@
               </StackPanel>
             </Border>
             <Border Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4">
-              <Grid Name="CloseAccountRow">
-                <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"
+              <StackPanel Spacing="10">
+                <Button Name="DeleteAccountButton" IsVisible="False" Classes="destructive"
+                        HorizontalAlignment="Right" Click="OnCloseAccountClick" />
+                <Grid Name="CloseAccountRow">
+                  <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"
                         ToolTip.Tip="{DynamicResource Ui.Account.CloseAccountSummary}"
                         ToolTip.Placement="TopEdgeAlignedRight"
                         ToolTip.VerticalOffset="-6"
-                        Classes="destructive" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseAccountClick" />
-              </Grid>
+                          Classes="destructive" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseAccountClick" />
+                </Grid>
+              </StackPanel>
             </Border>
           </StackPanel>
         </Border>

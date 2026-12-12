@@ -1358,5 +1358,21 @@
   "无法保存 Apple 授权状态，请解锁设备后重试。": "Impossibile salvare lo stato di autorizzazione Apple. Sblocca il dispositivo e riprova.",
   "请输入当前密码。": "Inserisci la password attuale.",
   "找回密码信息已变更，请重新获取验证码。": "I dati di recupero sono cambiati. Richiedi un nuovo codice.",
-  "请通过 Apple 验证身份后再设置登录密码。": "Verifica la tua identità con Apple prima di impostare una password."
+  "请通过 Apple 验证身份后再设置登录密码。": "Verifica la tua identità con Apple prima di impostare una password.",
+  "停用账号": "Disattiva account",
+  "停用后无法再登录，所有设备将退出。账号记录、权益记录及本地书库将保留。这不是删除账号。": "Tutti i dispositivi saranno disconnessi e non potrai più accedere. Account, registri dei diritti e libreria locale restano disponibili. L’account non viene eliminato.",
+  "账号已停用并退出登录。": "Account disattivato e disconnesso.",
+  "删除账号": "Elimina account",
+  "申请删除账号": "DELETE",
+  "删除账号和关联个人数据后无法恢复，所有设备将退出。买断或有历史权益的账号需人工审核，预计 {0} 天内处理。依法需保留的记录、本地书库和自备存储不受影响。": "L’account e i dati personali associati saranno eliminati definitivamente e tutti i dispositivi disconnessi. Acquisti a vita e diritti passati richiedono verifica manuale (obiettivo: {0} giorni). Restano i registri previsti dalla legge, i libri locali e lo spazio di archiviazione personale.",
+  "请使用绑定的 Apple ID 验证身份。": "Verifica con l’ID Apple associato.",
+  "请在支持 Apple 登录的设备上验证身份。": "Usa un dispositivo compatibile con Accedi con Apple.",
+  "查询本机的删除申请": "Controlla le richieste di eliminazione da questo dispositivo",
+  "账号已删除。": "Account eliminato.",
+  "删除申请已提交，等待人工审核。": "Richiesta inviata per verifica manuale.",
+  "删除申请正在处理。": "Eliminazione in corso.",
+  "暂时无法确认删除结果，请稍后在本机查询。": "Esito incerto. Ricontrolla più tardi su questo dispositivo.",
+  "请输入“{0}”确认。": "Digita «{0}» per confermare.",
+  "请求已取消。": "Richiesta annullata.",
+  "停用后所有设备将退出登录，本地书库不受影响。": "Tutti i dispositivi verranno disconnessi. La libreria locale verrà mantenuta."
 }

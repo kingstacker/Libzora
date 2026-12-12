@@ -3772,7 +3772,7 @@
     <x:String x:Key="Ui.Account.Retry">重試</x:String>
     <x:String x:Key="Ui.Account.RetryMembership">重試讀取會員資訊</x:String>
     <x:String x:Key="Ui.Account.RetryDevices">重試讀取設備資訊</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountSummary">註銷後所有設備將登出，本地書庫不受影響。</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountSummary">停用後所有設備將登出，本地書庫不受影響。</x:String>
     <x:String x:Key="Ui.Auto.7BE99CBDB5B76857">會員資訊暫不可用</x:String>
     <x:String x:Key="Ui.Auto.12799AA3A906BDE0">會員資訊讀取逾時</x:String>
     <x:String x:Key="Ui.Auto.BC1F7CFE17CBD6A8">讀取會員資訊逾時，請重試。</x:String>
@@ -3898,4 +3898,18 @@
     <x:String x:Key="Ui.Auto.86F74551364D2D7E">{0} 秒後重發</x:String>
     <x:String x:Key="Ui.Auto.C4FB62202BAD55CF">註冊</x:String>
     <x:String x:Key="Ui.Auto.A18839441022023A">註冊驗證已過期，請重新傳送驗證碼。</x:String>
+    <x:String x:Key="Ui.Auto.1B99CD4E18526189">停用帳號</x:String>
+    <x:String x:Key="Ui.Auto.3E72791295FBC9EE">停用後無法再登入，所有裝置將登出。帳號紀錄、權益紀錄和本機書庫仍會保留。這不是刪除帳號。</x:String>
+    <x:String x:Key="Ui.Auto.143777D2D60C3030">帳號已停用並登出。</x:String>
+    <x:String x:Key="Ui.Auto.CD3266D91AE10ABC">刪除帳號</x:String>
+    <x:String x:Key="Ui.Auto.1AAC06FC8E61A3F6">申請刪除帳號</x:String>
+    <x:String x:Key="Ui.Auto.30603CCD60123F49">刪除帳號和相關個人資料後無法復原，所有裝置將登出。買斷或曾享有權益的帳號需人工審核，預計 {0} 天內處理。依法須保留的紀錄、本機書庫和自備儲存空間不受影響。</x:String>
+    <x:String x:Key="Ui.Auto.BCBE5E682880CEE5">請以綁定的 Apple ID 驗證身分。</x:String>
+    <x:String x:Key="Ui.Auto.A8892308A8D0847E">請在支援 Apple 登入的裝置上驗證身分。</x:String>
+    <x:String x:Key="Ui.Auto.81A5B944F9FEC75E">查詢本機的刪除申請</x:String>
+    <x:String x:Key="Ui.Auto.6B2FF708F622C890">帳號已刪除。</x:String>
+    <x:String x:Key="Ui.Auto.77346C47ED33745C">刪除申請已送出，等候人工審核。</x:String>
+    <x:String x:Key="Ui.Auto.1B65984877EC3E06">刪除申請處理中。</x:String>
+    <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">暫時無法確認刪除結果，請稍後在本機查詢。</x:String>
+    <x:String x:Key="Ui.Auto.3514F4FF62C96205">請輸入「{0}」確認。</x:String>
 </ResourceDictionary>

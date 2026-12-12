@@ -40,6 +40,7 @@ public sealed partial class AccountService : IDisposable
         ArgumentNullException.ThrowIfNull(paths);
         _paths = paths;
         _store = new(paths, protector);
+        _deletionReceipts = new(paths, protector);
         _identity = new(paths, protector);
         _ownsHttp = http is null;
         // A redirect must never forward a password or a bearer token to another host.

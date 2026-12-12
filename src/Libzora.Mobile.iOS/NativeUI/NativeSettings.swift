@@ -77,6 +77,12 @@ struct NativeProfilePage: View {
                 cardDivider()
                 languageRow
                 cardDivider()
+                if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
+                    NavigationLink { NativeCompanionSettings() } label: {
+                        profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
+                    }.accessibilityIdentifier("profile.companion")
+                    cardDivider()
+                }
                 NavigationLink { NativeLibrarySettings(store: store) } label: {
                     profileRow(title: L("书库设置"))
                 }.accessibilityIdentifier("profile.librarySettings")

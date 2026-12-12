@@ -123,6 +123,46 @@ struct KkDay: Decodable, Identifiable {
     }
 }
 
+/// A device-local choice, separate from reading data and the widget snapshot.
+enum ReadingCompanion: String, CaseIterable {
+    case tree, dog, cat
+
+    static let widgetKind = "LibzoraTree"
+    private static let file = "companion.txt"
+
+    static func load(from root: URL?) -> ReadingCompanion {
+        guard let url = root?.appendingPathComponent(file),
+              let value = try? String(contentsOf: url, encoding: .utf8) else { return .tree }
+        return ReadingCompanion(rawValue: value) ?? .tree
+    }
+
+    /// Don't invalidate timelines for repeated taps. A failed write must never
+    /// change the selection shown by the app.
+    func select(in root: URL?, reload: () -> Void) throws {
+        guard let root else { throw CocoaError(.fileNoSuchFile) }
+        guard self != Self.load(from: root) else { return }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(rawValue.utf8).write(to: root.appendingPathComponent(Self.file), options: .atomic)
+        reload()
+    }
+
+    enum Milestone: CaseIterable {
+        case nest, peek, sprout, bow, star, spectacles, graduate
+
+        var scale: CGFloat {
+            switch self {
+            case .nest: return 0.66
+            case .peek: return 0.72
+            case .sprout: return 0.80
+            case .bow: return 0.89
+            case .star: return 0.96
+            case .spectacles: return 0.99
+            case .graduate: return 1
+            }
+        }
+    }
+}
+
 enum KkSnapshotStore {
     static let defaultAppGroup = "group.com.kingstacker.libzora"
     static var appGroup: String {
@@ -143,6 +183,10 @@ enum KkSnapshotStore {
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
+        return groupRootURL
+    }
+
+    static var groupRootURL: URL? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
         return container.appendingPathComponent(folder, isDirectory: true)
@@ -302,6 +346,32 @@ enum WidgetLocalization {
             .esES: "Sigue tu tiempo diario, racha, libros terminados y notas.",
             .itIT: "Segui tempo giornaliero, serie, libri letti e note.",
             .ptBR: "Acompanhe tempo diário, sequência, livros lidos e notas."
+        ])
+    }
+
+    // Both targets use the same character names. Keep the widget's legacy
+    // tree name for that character, independent of its configurable title.
+    static func companionTitle(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [.zhCN: "阅读伙伴", .zhHant: "閱讀夥伴", .enUS: "Reading Companion"])
+    }
+
+    static func companionSettingsTitle(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [.zhCN: "阅读伙伴小组件", .zhHant: "閱讀夥伴小工具", .enUS: "Reading Companion Widget"])
+    }
+
+    static func companionName(_ role: ReadingCompanion, _ lang: WidgetLanguage = current) -> String {
+        switch role {
+        case .tree: return treeTitle(lang)
+        case .dog: return pick(lang, [.zhCN: "小狗", .zhHant: "小狗", .enUS: "Puppy"])
+        case .cat: return pick(lang, [.zhCN: "小猫", .zhHant: "小貓", .enUS: "Kitten"])
+        }
+    }
+
+    static func companionDescription(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [
+            .zhCN: "所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。",
+            .zhHant: "所有小工具共用一位夥伴。切換角色時，閱讀時數和成長進度都會保留。",
+            .enUS: "All Reading Companion widgets on this device share a character. Switching keeps your reading time and growth."
         ])
     }
 

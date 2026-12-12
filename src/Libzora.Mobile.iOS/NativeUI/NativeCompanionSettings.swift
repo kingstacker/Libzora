@@ -1,0 +1,94 @@
+import SwiftUI
+import WidgetKit
+
+@available(iOS 17.0, *)
+struct NativeCompanionSettings: View {
+    static let isInstalled: Bool = {
+        guard let plugins = Bundle.main.builtInPlugInsURL else { return false }
+        return FileManager.default.fileExists(atPath: plugins.appendingPathComponent("LibzoraWidgets.appex").path)
+    }()
+
+    private static let root: URL? = {
+        #if DEBUG
+        if Bundle.main.bundleIdentifier == "com.kingstacker.libzora.iossafetycheck" { return nil }
+        #endif
+        return KkSnapshotStore.groupRootURL
+    }()
+
+    // The picker follows the host's language override; WidgetKit follows iOS.
+    static var language: WidgetLanguage { WidgetLocalization.resolve([NativeLocalization.language]) }
+
+    @State private var selection: ReadingCompanion = .tree
+    @State private var failed = false
+
+    var body: some View {
+        NativeForm {
+            Section {
+                ForEach(ReadingCompanion.allCases, id: \.self) { role in
+                    Button { choose(role) } label: {
+                        HStack(spacing: 12) {
+                            icon(role)
+                                .frame(width: 60, height: 60)
+                                .accessibilityHidden(true)
+                            Text(title(role))
+                                .font(NativeTheme.font())
+                                .foregroundStyle(NativeTheme.ink)
+                            Spacer(minLength: 8)
+                            if selection == role {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color(uiColor: .systemBlue))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(title(role))
+                    .accessibilityAddTraits(selection == role ? .isSelected : [])
+                    .accessibilityIdentifier("profile.companion.option.\(role.rawValue)")
+                }
+            } footer: {
+                Text(WidgetLocalization.companionDescription(Self.language))
+                    .font(NativeTheme.font(12, relativeTo: .caption))
+                    .foregroundStyle(NativeTheme.muted)
+            }
+        }
+        .onAppear { selection = ReadingCompanion.load(from: Self.root) }
+        .alert(L("操作失败"), isPresented: $failed) {
+            Button(L("好"), role: .cancel) {}
+        }
+        .navigationTitle(WidgetLocalization.companionTitle(Self.language))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(false)
+        .nativeBackButton()
+    }
+
+    private func title(_ role: ReadingCompanion) -> String {
+        WidgetLocalization.companionName(role, Self.language)
+    }
+
+    @ViewBuilder private func icon(_ role: ReadingCompanion) -> some View {
+        if role == .tree {
+            Image(systemName: "tree.fill")
+                .font(.system(size: 32))
+                .foregroundStyle(.green)
+        } else {
+            Canvas { context, size in
+                CompanionPortrait(character: role, reading: true)
+                    .draw(in: context, frame: CGRect(origin: .zero, size: size))
+            }
+        }
+    }
+
+    private func choose(_ role: ReadingCompanion) {
+        guard role != selection else { return }
+        do {
+            try role.select(in: Self.root) {
+                WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
+            }
+            selection = role
+            UISelectionFeedbackGenerator().selectionChanged()
+        } catch {
+            failed = true
+        }
+    }
+}

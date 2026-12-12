@@ -333,7 +333,7 @@ public partial class ReaderPage : UserControl
     private async Task<string?> TryDownloadAsync(BookFile file)
     {
         var permit = _shell.Services.NetworkPermit;
-        if (permit.IsCancellationRequested) throw new InvalidOperationException(UiText.Get("当前为离线模式。请在“我的”中开启“允许联网”后重试。"));
+        if (permit.IsCancellationRequested) throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请重新导入，或在“我的”里开启同步后重试。"));
         using var download = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, permit);
         var stored = await _modules.Sync.Service.LoadSettingsAsync(download.Token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;

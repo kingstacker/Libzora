@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Libzora.ApplicationServices;
 using Libzora.Core;
+using Libzora.iOSHead;
 using Libzora.Infrastructure;
 using Libzora.TestFixtures;
 using Libzora.Mobile.Localization;
@@ -325,13 +326,15 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public Task NativeLifecycleStaysLocalUntilConsentAndExplicitAutoSync(bool configured, bool automatic) =>
+    [InlineData(false, false, null)]
+    [InlineData(true, false, null)]
+    [InlineData(true, true, null)]
+    [InlineData(true, true, "allowed")]
+    [InlineData(true, true, "offline")]
+    public Task NativeLifecycleStaysLocalUntilConsentAndExplicitAutoSync(bool configured, bool automatic, string? legacy) =>
         _session.Session.Dispatch(async () =>
         {
-            var access = new MobileNetworkAccess(false);
+            var access = new MobileNetworkAccess(IOSNativeRequestPolicy.AllowAutomaticServices(legacy));
             var services = _host with { UsesNativeRoot = true, NetworkAccess = access };
             using var modules = MobileComposition.Create(services);
             var preferences = new MobilePreferencesStore(modules.Paths);
@@ -355,22 +358,26 @@ public sealed class SyncBuyoutTests : IDisposable
             await DrainAsync();
             Assert.Equal(before, _store.Opens);
 
-            // Offline is a complete decision, not an invitation to auto-sync
-            // after accepting the legal agreement or on foreground activity.
+            await MobileSync.RunInBackgroundAsync(services, default);
+            Assert.Equal(before, _store.Opens);
             preferences.UpdateAndSave(value => value with { OnboardingAccepted = true });
             shell.StartNativeServices();
-            shell.OnAppResumed();
-            await shell.CheckDevicesIfDueAsync();
-            await MobileSync.RunInBackgroundAsync(services, default);
             await DrainAsync();
-            Assert.Equal(before, _store.Opens);
+            if (legacy == "offline")
+            {
+                shell.OnAppResumed();
+                await shell.CheckDevicesIfDueAsync();
+                await MobileSync.RunInBackgroundAsync(services, default);
+                await DrainAsync();
+                Assert.Equal(before, _store.Opens);
+                access.SetAllowed(true);
+                shell.StartNativeServices();
+                await DrainAsync();
+            }
             // The native shelf initializes local storage independently of sync.
             await modules.Library.Books.InitializeAsync();
             Assert.Empty(await modules.Library.Books.SearchAsync());
 
-            access.SetAllowed(true);
-            shell.StartNativeServices();
-            await DrainAsync();
             Assert.Equal(configured && automatic, _store.Opens > before);
             var afterStart = _store.Opens;
             shell.OnAppPaused();

@@ -24,7 +24,7 @@ final class NativeSyncPurchase: ObservableObject {
 
     func bind(_ store: NativeStore) {
         self.store = store
-        let next = store.online && store.syncPurchaseEnabled
+        let next = store.canRefreshAutomatically && store.syncPurchaseEnabled
             && store.account?.requiresDataRestart == false
             && store.account?.sessionGeneration != nil ? store.account?.scope : nil
         guard next != scope else { return }

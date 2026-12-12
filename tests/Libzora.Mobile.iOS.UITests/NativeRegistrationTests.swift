@@ -36,8 +36,7 @@ final class NativeRegistrationTests: XCTestCase {
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         // Exercise the actual account entry on an empty, isolated preview.
         // Skipping the welcome UI alone does not make online features available.
-        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-registration",
-            "-libzora.network.choice.v1", "allowed"]
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-registration"]
         app.launch()
         let profile = app.tabBars.buttons["我的"]
         let skip = app.buttons["welcome.skip"]
@@ -314,7 +313,7 @@ final class NativeLegacyLibraryAccountTests: XCTestCase {
     func testLocalLibraryRemainsReadableWithoutAccountRouting() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
-        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "allowed"]
+        app.launchArguments = ["--libzora-disable-restore"]
         defer { app.terminate() }
         app.launch()
         let profile = app.tabBars.buttons["我的"]

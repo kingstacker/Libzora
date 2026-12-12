@@ -270,7 +270,9 @@ internal sealed partial class IOSNativeFrontend
         // The managed preferences are already loaded. Publish them before the
         // first frame, so an early native tap never saves Swift's placeholders
         // over the user's existing reading and appearance settings.
+        Publish(Data(("type", "automaticServices"), ("enabled", !shell.Services.NetworkPermit.IsCancellationRequested)));
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
+        if (shell.Preferences.Current.OnboardingAccepted) IOSMobileHost.OnboardingAccepted();
 #if LIBZORA_IOS_SYNC_BUYOUT
         // This switch starts StoreKit delivery only. Sync always checks the account.
         Publish(Data(("type", "syncPurchase"), ("enabled", true)));
@@ -332,6 +334,13 @@ internal sealed partial class IOSNativeFrontend
             _requestToken.Value = cancellation.Token;
             var args = document.RootElement.TryGetProperty("args", out var value) ? value : default;
             var result = await DispatchAsync(command, args, cancellation.Token);
+            if (_shell.Services.NetworkPermit.IsCancellationRequested &&
+                IOSNativeRequestPolicy.ResumesAutomaticServices(command, result, _syncDraft))
+            {
+                IOSMobileHost.ResumeAutomaticServices(_shell.Services.NetworkAccess!);
+                Publish(Data(("type", "automaticServices"), ("enabled", true)));
+                _shell.StartNativeServices();
+            }
             ResolveRequest(id, Serialize(Data(("ok", true), ("result", result))));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -383,9 +392,6 @@ internal sealed partial class IOSNativeFrontend
         }
         if (command == "settings.speech.preview" && !await AuthorizeSpeechAsync(token))
             return Data();
-        using var network = IOSNativeRequestPolicy.RequiresNetwork(command, args, onlineVoice)
-            ? NetworkOperation(token) : null;
-        token = network?.Token ?? token;
         switch (command)
         {
             case "settings.ai.enter":
@@ -404,19 +410,6 @@ internal sealed partial class IOSNativeFrontend
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.fishPreview.v1");
                 return Data();
-            case "settings.network.set":
-            {
-                var allowed = args.GetProperty("allowed").GetBoolean();
-                IOSMobileHost.SaveNetworkChoice(_shell.Services.NetworkAccess!, allowed);
-                if (allowed) _shell.StartNativeServices();
-                else
-                {
-                    CancelSpeechPreview();
-                    if (IOSFishAudioSettings.Selected && _reader is { } speaking)
-                        await speaking.NativeStopSpeechAsync();
-                }
-                return allowed;
-            }
             case "library.get":
                 return await GetLibraryAsync(token);
             case "library.filterOptions":
@@ -442,7 +435,10 @@ internal sealed partial class IOSNativeFrontend
                     var preferences = Read(args.GetProperty("preferences"), previous, IOSNativeJsonContext.Default.MobilePreferences);
                     _shell.Preferences.UpdateAndSave(_ => NormalizePreferences(preferences));
                     if (!previous.OnboardingAccepted && _shell.Preferences.Current.OnboardingAccepted)
+                    {
+                        IOSMobileHost.OnboardingAccepted();
                         _shell.StartNativeServices();
+                    }
                     await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
                     UpdateReaderCacheWarmupState();
                     _shell.UiLanguage?.Refresh();
@@ -603,14 +599,6 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
-    private CancellationTokenSource NetworkOperation(CancellationToken token)
-    {
-        var permit = _shell.Services.NetworkPermit;
-        if (permit.IsCancellationRequested)
-            throw new InvalidOperationException(UiText.Get("当前为离线模式。请在“我的”中开启“允许联网”后重试。"));
-        return CancellationTokenSource.CreateLinkedTokenSource(token, permit);
-    }
-
     private void RequireOnboardingAcceptance()
     {
 #if DEBUG
@@ -681,7 +669,7 @@ internal sealed partial class IOSNativeFrontend
         if (!_shell.Services.NetworkPermit.IsCancellationRequested &&
             _shell.Preferences.Current is { OnboardingAccepted: true, ShowBookSyncStatus: true })
         {
-            using var badges = NetworkOperation(token);
+            using var badges = CancellationTokenSource.CreateLinkedTokenSource(token, _shell.Services.NetworkPermit);
             syncStatuses = await IOSNativeBookLibraryPolicy.OptionalSyncStatusesAsync(async badgeToken =>
             {
                 var service = _shell.Modules.Sync.Service;

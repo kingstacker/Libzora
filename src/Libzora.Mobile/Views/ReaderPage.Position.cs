@@ -106,6 +106,7 @@ public partial class ReaderPage
 
     private void BuildEpubToc()
     {
+        _navigationFragmentsByDocument = null;
         _tocEntries.Clear();
         if (_epubDocument is null) return;
         var items = _epubDocument.Navigation.Count > 0

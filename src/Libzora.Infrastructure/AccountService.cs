@@ -59,6 +59,10 @@ public sealed partial class AccountService : IDisposable
     public event EventHandler<AccountDeviceInvalidatedEventArgs>? DeviceInvalidated;
     /// <summary>Canonical local status, including successful changes and signed-out region/endpoint.</summary>
     public event EventHandler<AccountStatus>? StatusChanged;
+    // Also receives device checks made by the monitor, which has its own membership service.
+    internal event Action<AccountStatus, DeviceFeatureStatus>? MembershipChecked;
+    internal void NotifyMembershipChecked(AccountStatus scope, DeviceFeatureStatus status) =>
+        MembershipChecked?.Invoke(scope, status);
     public Task<DeviceEnrollmentRequest> GetDeviceAsync(CancellationToken token = default) => _identity.GetAsync(token);
 
     private void EnsureRegionAvailable(AccountRegion region)

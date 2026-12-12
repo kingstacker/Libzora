@@ -269,7 +269,7 @@ internal sealed partial class IOSNativeFrontend
         // over the user's existing reading and appearance settings.
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         Publish(Data(("type", "developer"), ("enabled", shell.IsDeveloperMode)));
-        Publish(Data(("type", "syncEntitlements"), ("enabled", AccountAvailability.EnforceSyncEntitlements)));
+        Publish(Data(("type", "syncEntitlements"), ("enabled", shell.Services.RequireSyncBuyout || AccountAvailability.EnforceSyncEntitlements)));
         Publish(Data(("type", "accountAvailability"),
             ("china", AccountAvailability.IsAccountAvailable(AccountRegion.China)),
             ("international", AccountAvailability.IsAccountAvailable(AccountRegion.International))));

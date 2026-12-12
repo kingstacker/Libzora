@@ -148,4 +148,28 @@ public sealed partial class S3SyncService : ISyncService
         _aiSettingsStore = new AiSettingsStore(paths, protector);
         _kindleEmailSettingsStore = new KindleEmailSettingsStore(paths, protector);
     }
+
+    // Bind the caller before queuing, then verify against the account service
+    // inside the transfer gate. Legacy clients keep their existing preflight.
+    private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
+        CancellationToken token, bool saving = false)
+    {
+        if (_features is not DeviceMembershipService { RequireSyncBuyout: true } membership
+            || (saving && !settings.Enabled))
+        {
+            if (!saving) await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(settings.Provider), token);
+            await _syncGate.WaitAsync(token);
+            return null;
+        }
+
+        var session = await membership.TrackSyncAsync(settings.Provider, token);
+        try
+        {
+            await _syncGate.WaitAsync(session.Token);
+            try { await session.AuthorizeAsync(); }
+            catch { _syncGate.Release(); throw; }
+            return session;
+        }
+        catch { session.Dispose(); throw; }
+    }
 }

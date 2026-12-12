@@ -24,10 +24,10 @@ public sealed partial class S3SyncService : ISyncService
     {
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
-        await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(normalized.Provider), cancellationToken);
         deviceId = NormalizeDeviceId(deviceId);
 
-        await _syncGate.WaitAsync(cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        cancellationToken = session?.Token ?? cancellationToken;
         try
         {
             ResetEncryptionSession();

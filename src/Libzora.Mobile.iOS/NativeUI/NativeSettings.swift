@@ -80,23 +80,9 @@ struct NativeProfilePage: View {
                 cardDivider()
                 languageRow
                 cardDivider()
-                if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
-                    NavigationLink { NativeCompanionSettings() } label: {
-                        profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
-                    }.accessibilityIdentifier("profile.companion")
-                    cardDivider()
-                }
                 NavigationLink { NativeLibrarySettings(store: store) } label: {
                     profileRow(title: L("书库设置"))
                 }.accessibilityIdentifier("profile.librarySettings")
-                cardDivider()
-                NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
-                    profileRow(title: L("朗读设置"))
-                }.accessibilityIdentifier("profile.speech")
-                cardDivider()
-                NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
-                    profileRow(title: L("本地词典"))
-                }.accessibilityIdentifier("profile.dictionary")
             }
 
             groupLabel(L("服务与扩展"))
@@ -108,6 +94,20 @@ struct NativeProfilePage: View {
                 NavigationLink { NativeEmailSettings(store: store) } label: {
                     profileRow(title: L("发送到 Kindle"), value: summary?.kindle ?? "")
                 }.accessibilityIdentifier("profile.kindle")
+                if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
+                    cardDivider()
+                    NavigationLink { NativeCompanionSettings() } label: {
+                        profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
+                    }.accessibilityIdentifier("profile.companion")
+                }
+                cardDivider()
+                NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
+                    profileRow(title: L("朗读设置"))
+                }.accessibilityIdentifier("profile.speech")
+                cardDivider()
+                NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
+                    profileRow(title: L("本地词典"))
+                }.accessibilityIdentifier("profile.dictionary")
             }
 
             groupLabel(L("数据与存储"))

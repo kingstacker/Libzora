@@ -3,7 +3,6 @@
   "打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → AI 助手”撤销授权。": "Opening the assistant does not send book text. When you ask a question, your question, conversation context and selected or relevant book excerpts are sent to your chosen AI provider to generate a reply. AI translation and lookup send the text to process. Fees may apply. Revoke access in Me → AI Assistant.",
   "听书隐私授权": "Read Aloud Privacy",
   "系统语音在本机合成并缓存语音，不上传正文。只有你选择在线语音时，才会使用你的 API Key 将选中文字或朗读片段（含预读）和语音设置发送给 Fish Audio 合成语音，可能产生费用。试听只使用示例文本。可在“我的 → 朗读设置”撤销授权。": "System speech generates and caches audio on this device without uploading book text. Only when you select online speech, selected text or reading excerpts (including preloaded passages) and voice settings are sent to Fish Audio using your API key to generate speech. Fees may apply. Previews use sample text only. Revoke access in Me → Read Aloud Settings.",
-  "当前为离线模式。请在“我的”中开启“允许联网”后重试。": "You’re offline. Turn on Allow Network Access in Profile, then try again.",
   "无法连接服务，请检查网络连接和本应用的联网权限后重试。": "Cannot connect to the service. Check your connection and this app’s network access, then try again.",
   "请先阅读并同意用户协议与隐私政策。": "Please read and agree to the User Agreement and Privacy Policy first.",
   "所选书籍文件已不存在或不支持阅读。": "The selected book file no longer exists or cannot be read.",

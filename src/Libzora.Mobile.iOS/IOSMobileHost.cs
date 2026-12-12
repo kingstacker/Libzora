@@ -9,17 +9,15 @@ namespace Libzora.iOSHead;
 /// <summary>Chooses the iOS implementations of the Core platform contracts.</summary>
 internal static class IOSMobileHost
 {
-    private const string NetworkChoiceKey = "libzora.network.choice.v1";
-    private static readonly TaskCompletionSource ChoiceSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static string? Choice => NSUserDefaults.StandardUserDefaults.StringForKey(NetworkChoiceKey);
-    internal static Task WaitForChoiceAsync() =>
-        Choice is "allowed" or "offline" ? Task.CompletedTask : ChoiceSaved.Task;
+    private const string LegacyNetworkKey = "libzora.network.choice.v1";
+    private static readonly TaskCompletionSource Onboarding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal static Task WaitForOnboardingAsync() => Onboarding.Task;
+    internal static void OnboardingAccepted() => Onboarding.TrySetResult();
 
-    internal static void SaveNetworkChoice(MobileNetworkAccess access, bool allowed)
+    internal static void ResumeAutomaticServices(MobileNetworkAccess access)
     {
-        NSUserDefaults.StandardUserDefaults.SetString(allowed ? "allowed" : "offline", NetworkChoiceKey);
-        access.SetAllowed(allowed);
-        ChoiceSaved.TrySetResult();
+        NSUserDefaults.StandardUserDefaults.RemoveObject(LegacyNetworkKey);
+        access.SetAllowed(true);
     }
 
     public static MobileServices Create(IMobileTabBar? tabBar = null)
@@ -62,7 +60,8 @@ internal static class IOSMobileHost
         {
 #if LIBZORA_SWIFT_UI
             UsesNativeRoot = true,
-            NetworkAccess = new MobileNetworkAccess(Choice == "allowed")
+            NetworkAccess = new MobileNetworkAccess(IOSNativeRequestPolicy.AllowAutomaticServices(
+                NSUserDefaults.StandardUserDefaults.StringForKey(LegacyNetworkKey)))
 #endif
         };
     }

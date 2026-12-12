@@ -197,8 +197,22 @@ internal static class IOSReaderPrivacy
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy
 {
-    // Opening/exporting existing local files stays available. Their lazy
-    // cloud downloads check the live permit only if a file is missing.
+    // The retired first-run preference may suppress unattended work only.
+    // Fresh installs use iOS policy directly. Never infer permission from a
+    // legal/feature disclosure, a reachability probe or a network response.
+    internal static bool AllowAutomaticServices(string? legacy) => legacy != "offline";
+
+    // Only after a successful user login or explicit save of automatic sync.
+    // A shelf refresh, AI request or one-off sync must not revive a prior opt-out.
+    internal static bool ResumesAutomaticServices(string command, object? result, S3SyncSettings? saved) =>
+        command switch
+        {
+            "settings.account.login" or "settings.account.apple.login" or "settings.account.register.confirm" =>
+                result is AccountStatus { IsLoggedIn: true, RequiresDataRestart: false },
+            "settings.sync.save" => saved is { Enabled: true, AutomaticSyncEnabled: true },
+            _ => false
+        };
+
     internal static bool RequiresNetwork(string command, JsonElement args, bool onlineVoice) => command switch
     {
         // The narrow backup bridge reads only local flags and may disable
@@ -208,21 +222,19 @@ internal static class IOSNativeRequestPolicy
         "reader.speech" or "reader.selectionSpeech" => onlineVoice,
         "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&
             args.TryGetProperty("provider", out var provider) && provider.GetString() == FishAudioTtsEngine.ProviderId,
-        _ => RequiresConsent(command, args)
-    };
-
-    internal static bool RequiresConsent(string command, JsonElement args) => command switch
-    {
+        "reader.translate" or "reader.ai" or "reader.fontDownload" or "book.kindle" or
+        "dictionary.wikipedia" or "dictionary.ai" or "settings.ai.test" or "settings.ai.models" => true,
         "settings.account.get" => args.ValueKind == JsonValueKind.Object
             && args.TryGetProperty("validateSession", out var validate) && validate.ValueKind == JsonValueKind.True,
-        "reader.ai" or "reader.translate" or "reader.speech" or "reader.selectionSpeech" or
-        "reader.open" or "reader.fontDownload" or "book.export" or "book.kindle" or
-        "dictionary.wikipedia" or "dictionary.ai" or "settings.speech.preview" or
-        "settings.ai.test" or "settings.ai.models" => true,
         _ => command.StartsWith("settings.account.", StringComparison.Ordinal)
             || command.StartsWith("settings.membership.", StringComparison.Ordinal)
             || command.StartsWith("settings.sync.", StringComparison.Ordinal)
     };
+
+    internal static bool RequiresConsent(string command, JsonElement args) =>
+        command is "settings.sync.local" or "settings.sync.local.get" or "reader.open" or
+            "book.export" or "reader.speech" or "reader.selectionSpeech" or "settings.speech.preview"
+        || RequiresNetwork(command, args, onlineVoice: false);
 }
 
 internal static class IOSNativeJson

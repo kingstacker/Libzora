@@ -9,7 +9,7 @@ namespace Libzora.Mobile.Tests;
 public sealed class IOSImportBatchTests
 {
     [Fact]
-    public async Task UserPickedFileRetainsScopeButDoesNotReadBeforeFirstLaunchDecision()
+    public async Task UserPickedFileRetainsScopeButDoesNotReadBeforeOnboardingAcceptance()
     {
         var choice = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var acquired = false;

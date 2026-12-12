@@ -329,17 +329,24 @@ public partial class ReaderPage : UserControl
         catch { /* A damaged font manifest must not block opening a book. */ }
     }
 
+    /// <summary>One explicit open, not a change to the automatic sync preference.</summary>
+    public bool UserRequestedDownload { get; init; }
+
     /// <summary>Synced books arrive as metadata; their files download when first opened.</summary>
     private async Task<string?> TryDownloadAsync(BookFile file)
     {
-        var permit = _shell.Services.NetworkPermit;
-        if (permit.IsCancellationRequested) throw new InvalidOperationException(UiText.Get("当前为离线模式。请在“我的”中开启“允许联网”后重试。"));
-        using var download = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, permit);
-        var stored = await _modules.Sync.Service.LoadSettingsAsync(download.Token);
+        // Only unattended restores honor a legacy pause. Explicit downloads
+        // remain bound to this reader and the sync service's account checks.
+        var permit = UserRequestedDownload ? CancellationToken.None : _shell.Services.NetworkPermit;
+        if (permit.IsCancellationRequested) return null;
+        using var download = permit.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, permit) : null;
+        var token = download?.Token ?? _lifetime.Token;
+        var stored = await _modules.Sync.Service.LoadSettingsAsync(token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;
         LoadingDetailText.Text = UiText.Get("正在从云端下载…");
         var progress = new Progress<string>(message => LoadingDetailText.Text = UiText.Localize(message));
         return await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
-            stored.DeviceId, stored.Settings, file, progress, download.Token);
+            stored.DeviceId, stored.Settings, file, progress, token);
     }
 }

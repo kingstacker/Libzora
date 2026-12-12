@@ -252,6 +252,12 @@ struct NativeStateLogicTests {
         check(!NativeBookOpenTransitionPolicy.isVisibleFrame(buriedTabBarFrame, in: viewport),
               "Cover mostly buried below the bottom tab bar is rejected")
 
+        for source in [NativeBookOpenSource.library, .continueReading, .widget, .materials, .dashboard] {
+            check(source.requestsBookDownload, "An explicit open can fetch the chosen cloud body")
+        }
+        for source in [NativeBookOpenSource.restore, .external, .other] {
+            check(!source.requestsBookDownload, "A restore or unspecified open must honor the legacy pause")
+        }
         for source in [NativeBookOpenSource.external, .other] {
             check(NativeBookOpenTransitionPolicy.openAnimation(
                 source: source, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: 3) == .slide,

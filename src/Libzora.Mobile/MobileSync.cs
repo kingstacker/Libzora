@@ -79,6 +79,14 @@ public sealed class MobileSync(ApplicationModules modules)
         if (permitted.IsCancellationRequested) return;
         cancellationToken = permitted.Token;
         using var modules = MobileComposition.Create(services);
+        if (services.UsesNativeRoot)
+        {
+            // A restored sync profile is not a substitute for accepting the
+            // agreement, even when there is no window to present onboarding.
+            var preferences = new MobilePreferencesStore(modules.Paths);
+            preferences.Load();
+            if (!preferences.Current.OnboardingAccepted) return;
+        }
         // Initialization completes any interrupted import before settings are read.
         await modules.Library.Books.InitializeAsync(cancellationToken);
         await modules.Reader.Data.InitializeAsync(cancellationToken);

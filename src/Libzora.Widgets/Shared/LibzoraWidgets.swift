@@ -2,10 +2,20 @@ import SwiftUI
 import WidgetKit
 
 struct KkProvider: TimelineProvider {
+    var showsCompanion = false
+
     func placeholder(in context: Context) -> KkEntry { .placeholder }
 
+    private func configured(_ entry: KkEntry) -> KkEntry {
+        var result = entry
+        #if os(iOS)
+        if showsCompanion { result.companion = ReadingCompanion.load(from: KkSnapshotStore.rootURL) }
+        #endif
+        return result
+    }
+
     func getSnapshot(in context: Context, completion: @escaping (KkEntry) -> Void) {
-        completion(context.isPreview ? .placeholder : entry())
+        completion(context.isPreview ? configured(.placeholder) : entry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KkEntry>) -> Void) {
@@ -24,11 +34,11 @@ struct KkProvider: TimelineProvider {
 
     private func entry(at date: Date = Date()) -> KkEntry {
         let snapshot = KkSnapshotStore.load()
-        return KkEntry(
+        return configured(KkEntry(
             date: date,
             snapshot: snapshot,
             hasData: snapshot != nil,
-            isPlaceholder: false)
+            isPlaceholder: false))
     }
 }
 
@@ -75,17 +85,29 @@ struct KkStatsWidget: Widget {
 }
 
 struct KkReadingTreeWidget: Widget {
-    let kind = "LibzoraTree"
+    let kind = ReadingCompanion.widgetKind
     private var lang: WidgetLanguage { WidgetLocalization.current }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: KkProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: KkProvider(showsCompanion: true)) { entry in
             KkReadingTreeWidgetView(entry: entry)
                 .environment(\.kkUseSystemFont, entry.snapshot?.useSystemFont ?? false)
+                #if os(iOS)
+                .dynamicTypeSize(.small ... .large)
+                .containerBackground(for: .widget) {
+                    KkCompanionBackdrop(season: KkTreeSeason.resolve(for: entry.date))
+                }
+                #else
                 .lzWidgetBackground()
+                #endif
         }
+        #if os(iOS)
+        .configurationDisplayName(WidgetLocalization.companionTitle(lang))
+        .description(WidgetLocalization.companionDescription(lang))
+        #else
         .configurationDisplayName(WidgetLocalization.treeTitle(lang))
         .description(WidgetLocalization.treeDescription(lang))
+        #endif
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }

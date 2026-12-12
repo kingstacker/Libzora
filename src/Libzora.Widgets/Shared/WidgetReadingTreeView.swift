@@ -13,6 +13,15 @@ struct KkReadingTreeWidgetView: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        KkCompanionCard(
+            profile: entry.hasData ? profile : KkReadingTreeProfile(
+                totalSeconds: 0, todaySeconds: 0, streakDays: 0, booksFinished: 0, annotationCount: 0,
+                atmosphere: .resolve(for: entry.date)),
+            character: entry.companion, language: lang,
+            medium: family == .systemMedium, hasData: entry.hasData)
+            .lzWidgetURL(URL(string: "libzora://dashboard"))
+        #else
         Group {
             if !entry.hasData {
                 KkEmptyState(
@@ -26,8 +35,10 @@ struct KkReadingTreeWidgetView: View {
             }
         }
         .lzWidgetURL(URL(string: "libzora://dashboard"))
+        #endif
     }
 
+    #if !os(iOS)
     private var small: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
@@ -159,4 +170,5 @@ struct KkReadingTreeWidgetView: View {
             .minimumScaleFactor(0.72)
             .layoutPriority(1)
     }
+    #endif
 }

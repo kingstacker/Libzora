@@ -9,6 +9,7 @@ struct NativeSelectionHandles: View {
     let adjust: (Bool, Int) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -24,14 +25,7 @@ struct NativeSelectionHandles: View {
         // beyond the text band; offset the 18pt drop by three more so the
         // point touches the band in horizontal, vertical and rotated layouts.
         let darkPaper = ((inkRGB ?? 0) >> 8 & 255) > 127
-        return SelectionDrop()
-            .fill(.black)
-            .background {
-                if darkPaper || contrast == .increased {
-                    SelectionDrop().stroke(.white, style: StrokeStyle(
-                        lineWidth: contrast == .increased ? 3 : 1.5, lineJoin: .round))
-                }
-            }
+        return drop(darkPaper: darkPaper, leading: leading)
             .frame(width: 13.5, height: 18)
             .rotationEffect(.radians(atan2(-handle.dx, handle.dy)))
             .offset(x: handle.dx + handle.dx.signumForGrip * 3,
@@ -49,6 +43,34 @@ struct NativeSelectionHandles: View {
                 }
             }
             .position(x: handle.x, y: handle.y)
+    }
+
+    @ViewBuilder
+    private func drop(darkPaper: Bool, leading: Bool) -> some View {
+        if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
+            // A passive, independent lens at each end. Don't let nearby
+            // endpoints fuse or animate away from the renderer's touch.
+            let shape = SelectionDrop()
+            shape.fill(.black.opacity(0.22))
+                .glassEffect(.regular.tint(.black.opacity(0.76)), in: shape)
+                .overlay {
+                    shape.stroke(
+                        .linearGradient(colors: [.white.opacity(0.72), .white.opacity(0.08),
+                                                .white.opacity(0.36)],
+                                        startPoint: leading ? .bottomTrailing : .topLeading,
+                                        endPoint: leading ? .topLeading : .bottomTrailing),
+                        style: StrokeStyle(lineWidth: darkPaper ? 1 : 0.55, lineJoin: .round))
+                }
+        } else {
+            SelectionDrop()
+                .fill(.black)
+                .background {
+                    if darkPaper || contrast == .increased {
+                        SelectionDrop().stroke(.white, style: StrokeStyle(
+                            lineWidth: contrast == .increased ? 3 : 1.5, lineJoin: .round))
+                    }
+                }
+        }
     }
 }
 

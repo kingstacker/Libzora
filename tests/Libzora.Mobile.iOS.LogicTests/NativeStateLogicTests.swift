@@ -692,6 +692,19 @@ struct NativeStateLogicTests {
         check(abs(posNoInset.y - (700 - NativeSelectionToolbarLayout.height / 2 - 10)) < 0.01,
               "Zero bottomInset maps selection Y 1:1 without subtracting phantom 24pt")
 
+        let handles = NativeSelectionBounds(x: 48, y: 121, bottom: 141, viewportWidth: 390, viewportHeight: 820,
+            start: .init(x: 48, y: 131, dx: 0, dy: -16), end: .init(x: 78, y: 131, dx: 0, dy: 16))
+        let content = handles.inContent(topOffset: -24, height: 796)
+        let anchored = NativeSelectionToolbarLayout.position(bounds: content, in: CGSize(width: 390, height: 796),
+            chromeVisible: false, speechVisible: false)
+        check(anchored.y + NativeSelectionToolbarLayout.height / 2 <= 131 - 16 - 24 - 22,
+              "The upper grip keeps a full touch target below the toolbar")
+        let scrolled = handles.inContent(topOffset: -62, height: 758)
+        let below = NativeSelectionToolbarLayout.position(bounds: scrolled, in: CGSize(width: 390, height: 758),
+            chromeVisible: false, speechVisible: false)
+        check(below.y - NativeSelectionToolbarLayout.height / 2 >= 131 + 16 - 62 + 22,
+              "Near the top of the scroll surface the toolbar clears the lower grip")
+
         print("Passed \(assertions) iOS preference, widget-link, filter, search, swipe-delete and transition regression assertions.")
     }
 }

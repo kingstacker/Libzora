@@ -316,7 +316,7 @@ struct NativeReaderPage: View {
                             .onTapGesture { dismissFootnote() }
                             .accessibilityHidden(true)
                     }
-                    readerContent()
+                    readerContent(surfaceTop: surfaceTopInset - safeInsets.top)
                         .frame(width: readingWidth)
                         .frame(width: readingViewportWidth)
                         .frame(maxHeight: .infinity)
@@ -657,7 +657,7 @@ struct NativeReaderPage: View {
         let name = list.fonts.first(where: { $0.key == store.preferences.readerFontFamily })?.previewName ?? ""
         bodyFontName = name.isEmpty ? "KingHwaOldSong" : name
     }
-    private func readerContent() -> some View {
+    private func readerContent(surfaceTop: CGFloat) -> some View {
         ZStack {
             if !reader.ready && entryInteractive {
                 VStack(spacing: 16) {
@@ -698,11 +698,19 @@ struct NativeReaderPage: View {
         .overlay {
             GeometryReader { geometry in
                 if let text = reader.selectedText, panel == nil, noteRequest == nil, dictionaryTerm == nil, !showingSearchResults {
+                    let bounds = reader.selectionBounds?.inContent(
+                        topOffset: surfaceTop, height: max(1, geometry.size.height - readerBottomInset))
+                    if let start = bounds?.start, let end = bounds?.end {
+                        NativeSelectionHandles(start: start, end: end) { leading, step in
+                            run("adjustSelection", ["sessionId": appearanceSessionId, "start": leading, "step": step])
+                        }
+                        .offset(y: surfaceTop)
+                    }
                     let barWidth = NativeSelectionToolbarLayout.width(in: geometry.size)
                     selectionBar(text, width: barWidth)
                         .frame(width: barWidth,
                                height: NativeSelectionToolbarLayout.height)
-                        .position(NativeSelectionToolbarLayout.position(bounds: reader.selectionBounds,
+                        .position(NativeSelectionToolbarLayout.position(bounds: bounds,
                             in: geometry.size, chromeVisible: reader.chromeVisible,
                             speechVisible: speechActive && speechExpanded, bottomInset: readerBottomInset))
 
@@ -720,7 +728,7 @@ struct NativeReaderPage: View {
                                 applySelectionHighlight(style: NativeHighlightStyle.marker.rawValue, color: option.hex)
                             }
                         )
-                        .position(NativeSelectionToolbarLayout.palettePosition(bounds: reader.selectionBounds,
+                        .position(NativeSelectionToolbarLayout.palettePosition(bounds: bounds,
                             in: geometry.size, chromeVisible: reader.chromeVisible,
                             speechVisible: speechActive && speechExpanded, bottomInset: readerBottomInset))
                     }

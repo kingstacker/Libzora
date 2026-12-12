@@ -118,14 +118,14 @@ private final class NativeLaunchBrandOverlayView: UIView {
 
 @MainActor
 extension NativeStore {
-    private static let minimumLaunchBrandHoldNs: UInt64 = 380_000_000
-
     func openRequestedTab(_ tab: Int) {
         // Same-page links must cancel pending different destinations too.
         let revision = beginWidgetNavigation(.tab(tab))
         pendingReaderRestore = nil
         pendingOpenBookId = nil
         queuedReaderOpen.clear()
+        NativeBookPreviewCenter.shared.dismiss(immediate: true)
+        NativeBookSeriesCenter.shared.dismiss(immediate: true)
         let alreadyVisible = !preparingLibrary && libraryLoaded && activeTab == tab
             && !launchBrandActive && !restoringReader
             && readerBook == nil && !readerPresentationActive
@@ -139,8 +139,13 @@ extension NativeStore {
         let useBrandCover = NativeWidgetNavigationPolicy.shouldUseLaunchBrandCover(
             preparingLibrary: preparingLibrary, libraryLoaded: libraryLoaded, restoringReader: restoringReader
         )
-        if useBrandCover {
-            beginLaunchBrandCover(resetTimer: false)
+        if !preparingLibrary && !libraryLoaded {
+            requestedTab = tab
+            dismissLaunchBrandCover()
+            releaseLaunchRestore()
+            perform { try await self.refreshLibrary(timeoutNanoseconds: 30_000_000_000) }
+        } else if useBrandCover {
+            beginLaunchBrandCover()
             requestedTab = tab
             restoringReader = false
             dismissReaderForTab()
@@ -221,12 +226,9 @@ extension NativeStore {
             : .white
     }
 
-    func beginLaunchBrandCover(resetTimer: Bool = true) {
+    func beginLaunchBrandCover() {
         widgetTabTransition?.finish()
         widgetTabTransition = nil
-        if resetTimer || launchBrandStartedNs == nil {
-            launchBrandStartedNs = DispatchTime.now().uptimeNanoseconds
-        }
         launchBrandActive = true
         guard !restartRequired, !dataBusy, let window = navigationWindow else { return }
         _ = ensureLaunchBrandOverlay(in: window)
@@ -382,17 +384,6 @@ extension NativeStore {
         return overlay
     }
 
-    func waitForMinimumLaunchBrandHold() async {
-        guard launchBrandActive,
-              !UIAccessibility.isReduceMotionEnabled,
-              !preferences.isPowerSaving(systemLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
-              let started = launchBrandStartedNs else { return }
-        let elapsed = DispatchTime.now().uptimeNanoseconds &- started
-        if elapsed < Self.minimumLaunchBrandHoldNs {
-            try? await Task.sleep(nanoseconds: Self.minimumLaunchBrandHoldNs - elapsed)
-        }
-    }
-
     func captureLaunchBrandSnapshot() -> UIImage? {
         guard let window = navigationWindow,
               window.bounds.width > 10, window.bounds.height > 10 else { return nil }
@@ -433,7 +424,6 @@ extension NativeStore {
     func dismissLaunchBrandCover() {
         launchBrandOverlay?.removeFromSuperview()
         launchBrandOverlay = nil
-        launchBrandStartedNs = nil
-        launchBrandActive = false
+        if launchBrandActive { launchBrandActive = false }
     }
 }

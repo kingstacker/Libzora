@@ -358,9 +358,8 @@ private struct NativeAmbientBackgroundBody: View {
 
 @MainActor
 extension NativeStore {
-    /// Pre-extracts the initial ambient palette during cold launch while the
-    /// launch brand cover is still on screen, so neither the library nor a
-    /// widget target slides in white and flashes into colorful mode afterward.
+    /// The cached palette can appear immediately. A first-time extraction
+    /// warms the shelf in the background, never gating a usable destination.
     func startInitialAmbientPreparation(viewport: CGSize) {
         initialAmbientTask?.cancel()
         guard preferences.colorfulMode else {
@@ -472,26 +471,5 @@ extension NativeStore {
             }
         }
         initialAmbientTask = task
-    }
-
-    func waitForInitialAmbientColorsIfNeeded(maxWaitNanoseconds: UInt64 = 1_500_000_000) async {
-        guard preferences.colorfulMode else { return }
-        // If the last session's palette was already restored from cache, we do
-        // not need to block launch on cover decoding — the background task will
-        // still refresh the palette if any covers changed since last launch.
-        if ambient.colors.isEmpty, let task = initialAmbientTask {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await task.value }
-                group.addTask { try? await Task.sleep(nanoseconds: maxWaitNanoseconds) }
-                _ = await group.next()
-                group.cancelAll()
-            }
-        }
-        // Let SwiftUI commit the settled palette while the launch brand cover
-        // is still active (animateChanges == false), so dismissing the cover
-        // never coalesces with an initial empty -> colorful fade-in animation.
-        if !ambient.colors.isEmpty {
-            await NativeDisplayFrame.waitForCommit()
-        }
     }
 }

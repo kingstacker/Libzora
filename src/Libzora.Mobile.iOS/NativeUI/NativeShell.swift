@@ -133,6 +133,9 @@ struct NativeShell: View {
         .onReceive(store.$preparingLibrary) { preparing in
             if !preparing { showRequestedTabIfPossible() }
         }
+        .onReceive(store.$libraryLoaded) { loaded in
+            if loaded && !store.preparingLibrary { showRequestedTabIfPossible() }
+        }
         .onReceive(store.$readerPresentationActive) { active in
             if !active { showRequestedTabIfPossible() }
         }
@@ -144,11 +147,13 @@ struct NativeShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .overlay {
             if store.restartRequired {
@@ -215,11 +220,11 @@ struct NativeShell: View {
         store.widgetNavigationTask?.cancel()
         let revision = store.widgetNavigationIntent.revision
         store.widgetNavigationTask = Task { @MainActor in
-            // @Published delivers before its stored value changes.
-            await Task.yield()
+            // This new MainActor task runs after the publishing setter returns.
+            guard !Task.isCancelled else { return }
             // A target tab needs the modal gone, not a completed database
             // save. Book opens still serialize behind closingReader separately.
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else { return }
             // Switch the tab quietly under the active snapshot/icon overlay while the destination loads.
@@ -239,12 +244,8 @@ struct NativeShell: View {
                   CACurrentMediaTime() < readinessDeadline {
                 await NativeDisplayFrame.waitForCommit()
             }
-            if store.launchBrandActive {
-                await store.waitForMinimumLaunchBrandHold()
-                await store.waitForInitialAmbientColorsIfNeeded()
-                guard !Task.isCancelled else { return }
-            }
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard !Task.isCancelled else { return }
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else {
                 if store.pendingOpenBookId == nil && store.requestedTab == nil {

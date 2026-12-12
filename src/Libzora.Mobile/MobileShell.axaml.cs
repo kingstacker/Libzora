@@ -98,7 +98,7 @@ public partial class MobileShell : UserControl
         ApplyThemeMode();
         if (MobileDataCoordinator.IsRestartRequired)
             ShowRestartRequired(MobileDataCoordinator.IsRecoveryIncomplete);
-        else
+        else if (!services.UsesNativeRoot)
         {
             ShowLibrary();
             if (!Preferences.Current.OnboardingAccepted)

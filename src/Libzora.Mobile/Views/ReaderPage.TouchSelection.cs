@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Input;
+using Libzora.Core;
 
 namespace Libzora.Mobile.Views;
 
@@ -8,6 +9,9 @@ public partial class ReaderPage
     private sealed record SelectionDrag(int Pointer, bool Start, Point Press, Point Caret, bool DismissTap)
     {
         public bool Moved { get; set; }
+        public int Edge { get; set; }
+        public int Revision { get; set; }
+        public bool Parked { get; set; }
     }
     private SelectionDrag? _selectionDrag;
     private (ReaderSelectionHandle Start, ReaderSelectionHandle End)? _handles;
@@ -23,7 +27,7 @@ public partial class ReaderPage
         if (_handles is { } grips)
         {
             double Distance(ReaderSelectionHandle handle) =>
-                double.Hypot(point.X - handle.X - handle.DX, point.Y - handle.Y - handle.DY);
+                handle.Offscreen ? double.PositiveInfinity : double.Hypot(point.X - handle.X - handle.DX, point.Y - handle.Y - handle.DY);
             var first = Distance(grips.Start);
             var last = Distance(grips.End);
             if (Math.Min(first, last) <= 22)
@@ -44,9 +48,26 @@ public partial class ReaderPage
     private bool DragSelection(PointerEventArgs e)
     {
         if (_selectionDrag is not { } drag || drag.Pointer != e.Pointer.Id) return false;
-        var delta = TranslateToHost(e.GetPosition(ReaderPaper)) - drag.Press;
+        var point = TranslateToHost(e.GetPosition(ReaderPaper));
+        var delta = point - drag.Press;
         drag.Moved |= double.Hypot(delta.X, delta.Y) >= 3;
-        if (drag.Moved) AdjustSelection(drag.Start, drag.Caret + delta, 0);
+        if (drag.Moved && _readerHost?.View is Visual surface && _handles is { } handles)
+        {
+            var edge = SelectionEdge(point, surface.Bounds.Size, _readerHost is NativeReaderHost { Vertical: true });
+            var reverse = drag.Start ? handles.End.Offscreen : handles.Start.Offscreen;
+            if (!reverse && edge != (drag.Start ? -1 : 1)) edge = 0;
+            if (edge != drag.Edge)
+            {
+                drag.Edge = edge;
+                drag.Revision++;
+                if (edge == 0) drag.Parked = false;
+                else if (!drag.Parked && e is not PointerReleasedEventArgs)
+                    _ = ContinueSelectionAfterDwellAsync(drag, drag.Revision, edge);
+            }
+            // Do not reinterpret the parked finger or its release as a hit at
+            // the far margin of the new page. Leave the edge before rearming.
+            if (!drag.Parked) AdjustSelection(drag.Start, drag.Caret + delta, 0);
+        }
         if (e is PointerReleasedEventArgs)
         {
             _selectionDrag = null;
@@ -54,6 +75,37 @@ public partial class ReaderPage
         }
         e.Handled = true;
         return true;
+    }
+
+    internal static int SelectionEdge(Point at, Size viewport, bool vertical)
+    {
+        if (viewport.Width < 88 || viewport.Height < 88) return 0;
+        if (at.X <= 20) return vertical ? 1 : -1;
+        if (at.X >= viewport.Width - 20) return vertical ? -1 : 1;
+        if (at.Y <= 24) return -1;
+        if (at.Y >= viewport.Height - 24) return 1;
+        return 0;
+    }
+
+    private async Task ContinueSelectionAfterDwellAsync(SelectionDrag drag, int revision, int direction)
+    {
+        bool Held() => ReferenceEquals(_selectionDrag, drag) && drag.Revision == revision
+            && !_disposed && _selection is not null && !IsChromeVisible && !_turning;
+        try
+        {
+            await Task.Delay(550, _lifetime.Token);
+            if (!Held() || _readerHost is not IReaderTouchSelectionHost host) return;
+            await host.PrepareTurnAsync(direction);
+            if (!Held() || !ReferenceEquals(_readerHost, host)) return;
+            _expectSelection = true;
+            try { drag.Parked = host.TurnSelection(drag.Start, direction); }
+            finally { _expectSelection = false; }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            if (!_disposed) _shell.ShowToast(UiText.Get("操作失败"));
+        }
     }
 
     public void NativeAdjustSelection(bool start, int step) => AdjustSelection(start, null, step);

@@ -1011,6 +1011,7 @@ public partial class ReaderPage
 
     private void OnSurfaceCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
+        if (_selectionDrag?.Pointer == e.Pointer.Id) _selectionDrag = null;
         var hadTouch = _touches.Remove(e.Pointer.Id);
         // Normal pointer release already finalized the gesture before freeing
         // host capture; keep _tapConsumed untouched so single taps still fire.

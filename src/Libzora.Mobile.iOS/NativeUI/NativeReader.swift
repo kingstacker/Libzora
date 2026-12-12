@@ -701,7 +701,7 @@ struct NativeReaderPage: View {
                     let bounds = reader.selectionBounds?.inContent(
                         topOffset: surfaceTop, height: max(1, geometry.size.height - readerBottomInset))
                     if let start = bounds?.start, let end = bounds?.end {
-                        NativeSelectionHandles(start: start, end: end) { leading, step in
+                        NativeSelectionHandles(start: start, end: end, inkRGB: bounds?.inkRGB) { leading, step in
                             run("adjustSelection", ["sessionId": appearanceSessionId, "start": leading, "step": step])
                         }
                         .offset(y: surfaceTop)
@@ -714,7 +714,7 @@ struct NativeReaderPage: View {
                             in: geometry.size, chromeVisible: reader.chromeVisible,
                             speechVisible: speechActive && speechExpanded, bottomInset: readerBottomInset))
 
-                    if showingHighlightPalette {
+                    if showingHighlightPalette && bounds?.blocksMarkup != true {
                         NativeSelectionHighlightBar(
                             currentStyle: NativeHighlightStyle.normalize(store.preferences.readerHighlightStyle),
                             currentColorHex: NativeHighlightPalette.normalizeHex(store.preferences.readerHighlightColor),
@@ -1014,6 +1014,8 @@ struct NativeReaderPage: View {
             .frame(maxWidth: .infinity)
     }
     private func selectionBar(_ text: String, width: CGFloat) -> some View {
+        let blocked = reader.selectionBounds?.blocksMarkup == true
+        let reason = blocked ? L("跨页 PDF 选区暂不支持划线和笔记。") : ""
         let actions = HStack(spacing: 0) {
             selectionAction(L("复制"), "doc.on.doc", identifier: "reader.复制") {
                 UIPasteboard.general.string = text; run("clearSelection"); store.showToast(L("已复制"))
@@ -1027,11 +1029,14 @@ struct NativeReaderPage: View {
                     applySelectionHighlight(style: style.rawValue, color: color)
                 },
                 onLongPress: {
+                    guard !blocked else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     showingHighlightPalette = true
                 }
             )
+            .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
             selectionAction(L("笔记"), "square.and.pencil", identifier: "reader.笔记", xOffset: 0.2, yOffset: -1.5) { beginNote(text) }
+                .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
             selectionAction(L("搜索"), "magnifyingglass", identifier: "reader.搜索", xOffset: 0.17) {
                 store.perform {
                     try await store.command("reader.clearSelection")

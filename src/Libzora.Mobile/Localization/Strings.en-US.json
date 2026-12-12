@@ -1,4 +1,5 @@
 {
+  "跨页 PDF 选区暂不支持划线和笔记。": "Highlights and notes are unavailable for selections spanning PDF pages.",
   "选区起点": "Selection start",
   "选区终点": "Selection end",
   "导入 TXT 时预览并调整规则": "Preview and adjust TXT import rules",

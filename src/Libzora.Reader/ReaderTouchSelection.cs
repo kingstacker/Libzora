@@ -7,7 +7,7 @@ using Libzora.Layout;
 namespace Libzora;
 
 /// <summary>Host coordinates. X/Y is the caret midpoint, DX/DY points to its drop.</summary>
-public readonly record struct ReaderSelectionHandle(double X, double Y, double DX, double DY)
+public readonly record struct ReaderSelectionHandle(double X, double Y, double DX, double DY, bool Offscreen = false)
 {
     internal static ReaderSelectionHandle At(Rect band, bool start, bool vertical, bool reverse = false)
     {
@@ -22,6 +22,10 @@ public readonly record struct ReaderSelectionHandle(double X, double Y, double D
 public interface IReaderTouchSelectionHost
 {
     (ReaderSelectionHandle Start, ReaderSelectionHandle End)? TouchHandles();
+    int SelectionInkRGB { get; }
+    bool BlocksMarkup => false;
+    Task PrepareTurnAsync(int direction) => Task.CompletedTask;
+    bool TurnSelection(bool start, int direction);
     bool SelectionContains(Point point);
     bool MoveHandle(bool start, Point? point, int step);
 }
@@ -84,8 +88,11 @@ public sealed partial class NativeReaderHost : IReaderTouchSelectionHost
         var first = bands.Current;
         var last = first;
         while (bands.MoveNext()) last = bands.Current;
-        return (ReaderSelectionHandle.At(first.Band, true, first.Vertical),
-                ReaderSelectionHandle.At(last.Band, false, last.Vertical));
+        var visible = VisiblePageIndexes().ToArray();
+        return (ReaderSelectionHandle.At(first.Band, true, first.Vertical) with
+                    { Offscreen = _selectionStart < _layout!.Pages[visible.First()].TextStartOffset },
+                ReaderSelectionHandle.At(last.Band, false, last.Vertical) with
+                    { Offscreen = _selectionEnd > _layout!.Pages[visible.Last()].TextEndOffset });
     }
 
     bool IReaderTouchSelectionHost.MoveHandle(bool start, Point? point, int step)
@@ -100,11 +107,17 @@ public sealed partial class NativeReaderHost : IReaderTouchSelectionHost
             hit = _layout.HitTest(mapped.Page, mapped.Local);
             if (hit < 0) return false;
         }
+        return ApplyTouchOffset(start, hit, step);
+    }
+
+    private bool ApplyTouchOffset(bool start, int? hit, int step)
+    {
+        if (_layout is null || _content is null) return false;
         var next = SelectionCharacters.Adjust(_content.BodyText, _selectionStart, _selectionEnd, start, hit, step);
         if (next == (_selectionStart, _selectionEnd)) return false;
         // VoiceOver increments, like a finger drag, stay on the displayed pages.
         var offset = start ? next.Start : next.End - 1;
-        if (point is null && !VisiblePageIndexes().Any(page => _layout.GetCharRect(page, offset) is { } rect
+        if (hit is null && !VisiblePageIndexes().Any(page => _layout.GetCharRect(page, offset) is { } rect
             && new Rect(Bounds.Size).Contains(PageOrigin(page) + new Vector(rect.MidX, rect.MidY)))) return false;
 
         (_selectionStart, _selectionEnd) = next;
@@ -120,7 +133,9 @@ public sealed partial class NativeReaderHost : IReaderTouchSelectionHost
 public sealed partial class NativePdfReaderHost : IReaderTouchSelectionHost
 {
     bool IReaderTouchSelectionHost.SelectionContains(Point point) =>
-        GetSelectionBounds().Any(rect => rect.Contains(point));
+        GetSelectionBounds().Any(rect => rect.Contains(point)) || (_touchPages is { Count: > 0 }
+            && PageAtPoint(point) is var page && TouchRangesOnPage(page) is { } ranges
+            && ranges.SelectMany(range => GetRangeBounds(page, range.Start, range.End)).Any(rect => rect.Contains(point)));
 
     // PDFium offsets may interleave columns. Keep both grips in the same
     // geometric reading order as GetDragRanges, not min/max text offsets.
@@ -166,7 +181,9 @@ public sealed partial class NativePdfReaderHost : IReaderTouchSelectionHost
             var vertical = Math.Abs(advance.Y) > Math.Abs(advance.X);
             return ReaderSelectionHandle.At(rect, start, vertical, (vertical ? advance.Y : advance.X) < 0);
         }
-        return (Handle(selected.Start, true), Handle(selected.End - 1, false));
+        var direction = _touchPages?.TryPeek(out var prior) == true ? Math.Sign(PageNumber - prior.Page) : 0;
+        return (Handle(selected.Start, true) with { Offscreen = direction > 0 },
+                Handle(selected.End - 1, false) with { Offscreen = direction < 0 });
     }
 
     bool IReaderTouchSelectionHost.MoveHandle(bool start, Point? point, int step)
@@ -182,7 +199,14 @@ public sealed partial class NativePdfReaderHost : IReaderTouchSelectionHost
         var right = start ? current.End : Math.Clamp(target, current.Start + 1, layout.Glyphs.Count);
         if ((left, right) == current) return false;
 
-        var ranges = layout.GetDragRanges(left, right);
+        var ranges = _touchPages is { Count: > 0 }
+            ? layout.GetRanges(left, right)
+            : layout.GetDragRanges(left, right);
+        return ApplyTouchRanges(page, ranges);
+    }
+
+    private bool ApplyTouchRanges(CachedPage page, IReadOnlyList<PdfTextRange> ranges)
+    {
         if (ranges.Count == 0) return false;
         // PDFium may expose combining marks as distinct glyphs. Expand each
         // fragment independently; never bridge unselected text in a column.

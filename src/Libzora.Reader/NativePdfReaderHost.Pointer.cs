@@ -393,12 +393,12 @@ public sealed partial class NativePdfReaderHost
 
     public string GetSelectedTextForCopy() =>
         _pages.TryGetValue(_selectionPage, out var page)
-            ? page.SelectionLayout.GetCopyText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)])
+            ? JoinTouchPages(page.SelectionLayout.GetCopyText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)]))
             : string.Empty;
 
     public string GetSelectedTextForTranslation() =>
         _pages.TryGetValue(_selectionPage, out var page)
-            ? page.SelectionLayout.GetTranslationText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)])
+            ? JoinTouchPages(page.SelectionLayout.GetTranslationText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)]))
             : string.Empty;
 
     private void EmitSelection()
@@ -410,7 +410,7 @@ public sealed partial class NativePdfReaderHost
         var placement = rects.Count > 0 ? rects[0] : PageBounds;
         var selectedText = _pages.TryGetValue(_selectionPage, out var selectedPage)
             ? selectedPage.SelectionLayout.GetText(_selectionRanges ?? [new(start, end)]) : text[start..end];
-        Emit(new { type = "selection", text = selectedText, startOffset = start, endOffset = end,
+        Emit(new { type = "selection", text = JoinTouchPages(selectedText), startOffset = start, endOffset = end,
             prefix = text[Math.Max(0, start - 16)..start], suffix = text[end..Math.Min(text.Length, end + 16)],
             x = Math.Clamp(placement.Left, 0, Bounds.Width), y = Math.Clamp(placement.Top, 0, Bounds.Height),
             bottom = Math.Clamp(placement.Bottom, 0, Bounds.Height) });

@@ -694,6 +694,14 @@ struct NativeStateLogicTests {
 
         let handles = NativeSelectionBounds(x: 48, y: 121, bottom: 141, viewportWidth: 390, viewportHeight: 820,
             start: .init(x: 48, y: 131, dx: 0, dy: -16), end: .init(x: 78, y: 131, dx: 0, dy: 16))
+        let pdfSelection = try JSONDecoder().decode(NativeSelectionBounds.self, from: Data("""
+        {"x":52,"y":18,"bottom":60,"viewportWidth":390,"viewportHeight":820,
+         "inkRGB":15856113,"blocksMarkup":true,"start":{"x":52,"y":34,"dx":0,"dy":-16,"offscreen":true},
+         "end":{"x":98,"y":52,"dx":0,"dy":16,"offscreen":false}}
+        """.utf8)).inContent(topOffset: -24, height: 796)
+        check(pdfSelection.start?.offscreen == true && pdfSelection.end?.offscreen == false
+              && pdfSelection.inkRGB == 0xF1F1F1 && pdfSelection.blocksMarkup == true,
+              "PDF cross-page scope, theme ink and active grip survive the native handoff")
         let content = handles.inContent(topOffset: -24, height: 796)
         let anchored = NativeSelectionToolbarLayout.position(bounds: content, in: CGSize(width: 390, height: 796),
             chromeVisible: false, speechVisible: false)

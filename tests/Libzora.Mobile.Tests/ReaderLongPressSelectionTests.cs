@@ -50,7 +50,9 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             {
                 var chapterPath = Path.Combine(root, "chapter.xhtml");
                 await File.WriteAllTextAsync(chapterPath,
-                    "<html><body><p>中文长按只选一个字，English words stay whole.</p><p>清风徐来</p></body></html>");
+                    "<html><body><p>中文长按只选一个字，English words stay whole.</p><p>清风徐来</p>"
+                    + string.Concat(Enumerable.Repeat("<p>傍晚的风吹过窗帘，远处传来清脆的铃响。桂花树的枝叶探进窗台。</p>", 80))
+                    + "</body></html>");
                 window.Show();
                 await Render();
 
@@ -151,6 +153,60 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
                 await Render();
                 Assert.Equal(bodyText[(offset + 3)..(second + 2)], states[^1].SelectedText);
 
+                Assert.Equal(0x111111, states[^1].SelectionBounds!.InkRGB);
+                var editor = (IReaderTouchSelectionHost)host;
+                var anchor = offset + 3;
+                if (flow == 1)
+                {
+                    Assert.True(layout.Pages.Count > 2);
+                    var nextPage = layout.Pages[1];
+                    var endDrop = states[^1].SelectionBounds!.End!.Value;
+                    var down = host.TranslatePoint(new(endDrop.X + endDrop.DX, endDrop.Y + endDrop.DY), window)!.Value;
+                    var edge = host.TranslatePoint(new(vertical ? 6 : host.Bounds.Width - 6, 260), window)!.Value;
+                    window.MouseDown(down, MouseButton.Left);
+                    window.MouseMove(edge);
+                    window.MouseUp(edge, MouseButton.Left);
+                    await Task.Delay(650);
+                    await Render();
+                    Assert.False(states[^1].SelectionBounds!.Start!.Value.Offscreen);
+                    var settled = states[^1].SelectionBounds!.End!.Value;
+                    down = host.TranslatePoint(new(settled.X + settled.DX, settled.Y + settled.DY), window)!.Value;
+                    window.MouseDown(down, MouseButton.Left);
+                    window.MouseMove(host.TranslatePoint(new(host.Bounds.Width / 2, 260), window)!.Value);
+                    window.MouseMove(edge);
+                    await Task.Delay(1350);
+                    await Render();
+                    window.MouseUp(edge, MouseButton.Left);
+                    await Render();
+                    // One dwell must never select the rest of the new page
+                    // or immediately advance again while the finger is still.
+                    var selectedEnd = anchor + states[^1].SelectedText!.Length;
+                    Assert.InRange(selectedEnd, nextPage.TextStartOffset + 1, nextPage.TextStartOffset + 3);
+                    Assert.Equal(bodyText[anchor..selectedEnd], states[^1].SelectedText);
+                    Assert.True(states[^1].SelectionBounds!.Start!.Value.Offscreen);
+                    Assert.False(states[^1].SelectionBounds!.End!.Value.Offscreen);
+                    Assert.False(states[^1].SelectionBounds!.BlocksMarkup);
+                    reader.NativeAdjustSelection(false, 1);
+                    Assert.Equal(bodyText[anchor..(selectedEnd + 1)], states[^1].SelectedText);
+                    Assert.True(editor.TurnSelection(false, -1));
+                    Assert.False(editor.TouchHandles()!.Value.Start.Offscreen);
+                    Assert.False(editor.TurnSelection(true, -1));
+                    Assert.True(editor.TurnSelection(false, 1));
+                    var middle = nextPage.TextStartOffset + 12;
+                    var middleRect = layout.GetCharRect(1, middle)!.Value;
+                    Assert.True(host.SelectWordAt(middleRect.MidX, middleRect.MidY));
+                    Assert.True(editor.TurnSelection(true, -1));
+                    Assert.True(editor.TouchHandles()!.Value.End.Offscreen);
+                    Assert.Equal(middle + 1, (int)typeof(NativeReaderHost)
+                        .GetField("_selectionEnd", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!);
+                }
+                else
+                {
+                    Assert.True(editor.TurnSelection(false, 1));
+                    Assert.Equal(anchor, (int)typeof(NativeReaderHost)
+                        .GetField("_selectionStart", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!);
+                }
+
                 // A tap outside the selection dismisses it and must not turn
                 // the page or open the reader chrome.
                 window.MouseDown(new Point(4, 4), MouseButton.Left);
@@ -168,6 +224,22 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
                 Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
+        }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(ReaderTheme.Classic, 0x111111, 0x000000)]
+    [InlineData(ReaderTheme.Green, 0x29382D, 0x110C13)]
+    [InlineData(ReaderTheme.Beige, 0x303030, 0x0B0D13)]
+    [InlineData(ReaderTheme.Ink, 0xDEDEDE, 0xF1F1F1)]
+    public Task HandlesMatchTheRenderedSelection(ReaderTheme theme, int prose, int pdf) =>
+        session.Session.Dispatch(() =>
+        {
+            using var textHost = new NativeReaderHost();
+            using var pdfHost = new NativePdfReaderHost(new SelectionPdf());
+            textHost.SetAppearance(new() { Theme = theme });
+            pdfHost.SetAppearance(new() { Theme = theme });
+            Assert.Equal(prose, ((IReaderTouchSelectionHost)textHost).SelectionInkRGB);
+            Assert.Equal(pdf, ((IReaderTouchSelectionHost)pdfHost).SelectionInkRGB);
         }, CancellationToken.None);
 
     [Theory]
@@ -214,6 +286,35 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
                     await host.RotateClockwiseAsync();
                     Assert.Null(editor.TouchHandles());
                 }
+                host.SelectRange(1, 2);
+                Assert.Equal(0, editor.SelectionInkRGB);
+                await editor.PrepareTurnAsync(1);
+                Assert.True(editor.TurnSelection(false, 1));
+                Assert.Equal("乙丙丁\n春", host.GetSelectedTextForCopy());
+                Assert.True(editor.BlocksMarkup);
+                Assert.True(editor.TouchHandles()!.Value.Start.Offscreen);
+                Assert.True(editor.MoveHandle(false, null, 1));
+                Assert.Equal("乙丙丁\n春夏", host.GetSelectedTextForCopy());
+                await editor.PrepareTurnAsync(1);
+                Assert.True(editor.TurnSelection(false, 1));
+                Assert.Equal("乙丙丁\n春夏秋冬\n东", host.GetSelectedTextForCopy());
+                Assert.False(editor.TurnSelection(false, 1));
+                await editor.PrepareTurnAsync(-1);
+                Assert.True(editor.TurnSelection(false, -1));
+                Assert.Equal("乙丙丁\n春夏秋冬", host.GetSelectedTextForCopy());
+                host.ClearSelection();
+                Assert.False(editor.BlocksMarkup);
+                host.SelectRange(1, 2);
+                await editor.PrepareTurnAsync(-1);
+                Assert.True(editor.TurnSelection(true, -1));
+                Assert.Equal("丁\n春夏", host.GetSelectedTextForCopy());
+                Assert.True(editor.MoveHandle(true, null, -1));
+                Assert.Equal("丙丁\n春夏", host.GetSelectedTextForCopy());
+                Assert.True(editor.TouchHandles()!.Value.End.Offscreen);
+                await editor.PrepareTurnAsync(1);
+                Assert.True(editor.TurnSelection(true, 1));
+                Assert.False(editor.BlocksMarkup);
+                Assert.Equal("春夏", host.GetSelectedTextForCopy());
                 return true;
             }
             finally { window.Close(); }
@@ -222,9 +323,10 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
     private sealed class SelectionPdf : IPdfDocumentFactory, IPdfDocument
     {
         public IPdfDocument Open(string path) => this;
-        public int PageCount => 1;
-        public PdfDocumentInfo ReadInfo(CancellationToken cancellationToken = default) => new(1, "", "", []);
-        public string ReadPageText(int pageNumber, CancellationToken cancellationToken = default) => "甲乙丙丁";
+        public int PageCount => 3;
+        public PdfDocumentInfo ReadInfo(CancellationToken cancellationToken = default) => new(PageCount, "", "", []);
+        public string ReadPageText(int pageNumber, CancellationToken cancellationToken = default) =>
+            pageNumber switch { 1 => "甲乙丙丁", 2 => "春夏秋冬", _ => "东西南北" };
         public PdfPageContent ReadPage(int pageNumber, CancellationToken cancellationToken = default) =>
             new(400, 400, ReadPageText(pageNumber), Enumerable.Range(0, 4)
                 .Select(i => new PdfTextGlyph(i, 1, new(0.2 + i * 0.06, 0.4, 0.06, 0.06))).ToArray());

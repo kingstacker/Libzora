@@ -29,7 +29,8 @@ public sealed record NativeReaderState(
 
 public sealed record NativeReaderSelectionBounds(double X, double Y, double Bottom,
     double ViewportWidth, double ViewportHeight,
-    ReaderSelectionHandle? Start = null, ReaderSelectionHandle? End = null);
+    ReaderSelectionHandle? Start = null, ReaderSelectionHandle? End = null,
+    int? InkRGB = null, bool BlocksMarkup = false);
 
 /// <summary>One in-page note card. Anchors use the reader surface's coordinates.</summary>
 public sealed record NativeReaderFootnote(long Id, bool Visible, string Title, string Href, string? Text,
@@ -319,7 +320,9 @@ public partial class ReaderPage
             SpeechSleepMinutesRemaining = CurrentSpeechSleepRemainingMinutes(),
             SpeechSleepAfterChapter = _speechSleepAfterChapter,
             SelectionBounds = _selection is { X: { } x, Y: { } y } selected
-                ? new(x, y, selected.Bottom ?? y, hostWidth, hostHeight, _handles?.Start, _handles?.End)
+                ? new(x, y, selected.Bottom ?? y, hostWidth, hostHeight, _handles?.Start, _handles?.End,
+                    (_readerHost as IReaderTouchSelectionHost)?.SelectionInkRGB,
+                    _readerHost is IReaderTouchSelectionHost { BlocksMarkup: true })
                 : null
         };
     }

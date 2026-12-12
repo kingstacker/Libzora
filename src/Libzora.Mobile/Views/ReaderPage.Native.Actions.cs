@@ -35,6 +35,8 @@ public partial class ReaderPage
     {
         if (_selection is not { } selection || _bookFile is null)
             throw new InvalidOperationException(UiText.Get("请先长按并选择正文。"));
+        if (_readerHost is IReaderTouchSelectionHost { BlocksMarkup: true })
+            throw new InvalidOperationException(UiText.Get("跨页 PDF 选区暂不支持划线和笔记。"));
         var annotation = NewAnnotation(selection);
         if (_annotations.Any(item => item.ChapterPath == annotation.ChapterPath
             && annotation.StartOffset < item.EndOffset && annotation.EndOffset > item.StartOffset))

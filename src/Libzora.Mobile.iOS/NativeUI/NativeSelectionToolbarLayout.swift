@@ -2,6 +2,7 @@ import CoreGraphics
 
 struct NativeSelectionHandle: Decodable, Equatable {
     let x, y, dx, dy: Double
+    var offscreen: Bool?
 }
 
 struct NativeSelectionBounds: Decodable, Equatable {
@@ -12,6 +13,8 @@ struct NativeSelectionBounds: Decodable, Equatable {
     let viewportHeight: Double
     var start: NativeSelectionHandle?
     var end: NativeSelectionHandle?
+    var inkRGB: Int?
+    var blocksMarkup: Bool?
 
     // The ink surface can extend above the content safe area. Convert the
     // toolbar anchor into content coordinates without stretching its Y axis.
@@ -19,7 +22,8 @@ struct NativeSelectionBounds: Decodable, Equatable {
         guard let start, let end else { return self }
         return Self(x: x, y: min(y, start.y + start.dy, end.y + end.dy) + topOffset - 16,
                     bottom: max(bottom, start.y + start.dy, end.y + end.dy) + topOffset + 16,
-                    viewportWidth: viewportWidth, viewportHeight: height, start: start, end: end)
+                    viewportWidth: viewportWidth, viewportHeight: height, start: start, end: end,
+                    inkRGB: inkRGB, blocksMarkup: blocksMarkup)
     }
 }
 

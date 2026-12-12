@@ -388,11 +388,6 @@ struct NativeAssistant: View {
         }) {
             NavigationView {
                 NativeAiSettings(store: store)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(L("完成")) { showingSettings = false }
-                        }
-                    }
             }
             .navigationViewStyle(.stack)
         }
@@ -448,17 +443,13 @@ struct NativeAssistant: View {
 
     private var reasoningMenuButton: some View {
         Menu {
-            ForEach(chat.reasoningOptions, id: \.id) { option in
-                Button {
-                    chat.reasoningDepth = option.id
-                } label: {
-                    if chat.reasoningDepth == option.id {
-                        Label(option.label, systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
+            Picker(L("思考深度"), selection: $chat.reasoningDepth) {
+                ForEach(chat.reasoningOptions, id: \.id) { option in
+                    Text(option.label).tag(option.id)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
             Divider()
             Button {
                 showingSettings = true

@@ -953,7 +953,7 @@ final class NativeFrontendTests: XCTestCase {
         let features = app.staticTexts["membership.sync.features"]
         reveal(features)
         XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("领取试用或购买买断订阅"))
+        XCTAssertTrue(features.label.contains("多端同步需永久买断"))
         XCTAssertFalse(app.staticTexts["membership.storage.quota"].exists)
         XCTAssertFalse(app.staticTexts["membership.download.quota"].exists)
         attachScreenshot("会员-Free自备同步权益")
@@ -1002,9 +1002,8 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    /// A new account claims Trial only by choice; the switch then locks and
-    /// unlocks the same own-storage sync features as Lifetime, with no cloud quotas.
-    func testTrialStaysUnclaimedUntilTheSwitchIsTurnedOn() throws {
+    /// A new account must not receive a trial or see a trial claim prompt.
+    func testNoTrialOfferForNewAccount() throws {
         let outbox = try RegistrationTestOutbox(region: "CHINA")
         let baseline = outbox.snapshot()
         let username = "trial_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
@@ -1034,37 +1033,15 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
 
-        let toggle = app.switches["membership.trial.toggle"]
-        for _ in 0..<6 {
-            if toggle.exists && toggle.isHittable { break }
-            app.swipeDown()
-        }
-        reveal(toggle)
-        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
-        XCTAssertEqual(toggle.value as? String, "0", "Creating the account must not claim the trial.")
-        XCTAssertEqual(app.staticTexts["membership.tier"].label, "Free")
-        let trialStatus = app.staticTexts["membership.trial.status"]
-        XCTAssertTrue(trialStatus.exists)
-        XCTAssertTrue(trialStatus.label.contains("每账号主动领取一次"), trialStatus.label)
-        attachScreenshot("试用-未领取")
-
-        // The row label is a plain label; the claim switch itself is the control.
-        let claimSwitch = toggle.switches.firstMatch
-        XCTAssertTrue(claimSwitch.waitForExistence(timeout: 10))
-        tapAccountElement(claimSwitch)
-        XCTAssertTrue(waitUntil {
-            trialStatus.exists && trialStatus.label.contains("试用期至")
-        }, "Turning the switch on must claim the trial: \(app.debugDescription)")
-        XCTAssertTrue(waitUntil { toggle.value as? String == "1" && !toggle.isEnabled },
-                      "The claim switch must lock itself after claiming.")
-        XCTAssertTrue(waitUntil { self.app.staticTexts["membership.tier"].label == "试用订阅" })
         let features = app.staticTexts["membership.sync.features"]
         reveal(features)
         XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("自备 S3 / WebDAV 多端同步已解锁"))
-        XCTAssertFalse(app.staticTexts["membership.storage.quota"].exists)
-        XCTAssertFalse(app.staticTexts["membership.download.quota"].exists)
-        attachScreenshot("试用-已领取")
+        XCTAssertTrue(features.label.contains("多端同步需永久买断"))
+        XCTAssertEqual(app.staticTexts["membership.tier"].label, "Free")
+        XCTAssertFalse(app.switches["membership.trial.toggle"].exists)
+        XCTAssertFalse(app.buttons["membership.trial.claim"].exists)
+        XCTAssertFalse(app.buttons["membership.buy.sync"].exists, "A demo server without StoreKit must not present a purchase")
+        XCTAssertFalse(app.buttons["membership.restore"].exists)
 
         func enterPassword(_ field: XCUIElement) {
             reveal(field); field.tap(); field.typeText(String(password.prefix(1)))

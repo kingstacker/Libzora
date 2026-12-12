@@ -253,6 +253,8 @@ public static class AccountValidation
 [JsonSerializable(typeof(SyncDownloadRequest))]
 [JsonSerializable(typeof(SyncDownloadGrant))]
 [JsonSerializable(typeof(AccountMembership))]
+[JsonSerializable(typeof(StoreKitConfiguration))]
+[JsonSerializable(typeof(StoreKitTransactionRequest))]
 [JsonSerializable(typeof(AccountDevice[]))]
 [JsonSerializable(typeof(DeviceFeatureStatus))]
 [JsonSerializable(typeof(DeviceEnrollmentRequest))]

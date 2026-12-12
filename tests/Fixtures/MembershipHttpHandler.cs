@@ -41,6 +41,8 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public bool AccountClosed { get; private set; }
     public string UnavailableUsername { get; set; } = "taken_reader";
 
+    public Func<HttpRequestMessage, AccountMembership, HttpResponseMessage>? StoreKitReply { get; set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         if (Offline) throw new HttpRequestException("fictional network outage");
@@ -117,6 +119,8 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         }
         if (action == "session") SessionChecks++;
         if (request.Headers.Authorization?.Parameter != _bearer || Revoked) return new(HttpStatusCode.Unauthorized);
+        if (StoreKitReply is not null && action is "storekit" or "storekit/transactions")
+            return StoreKitReply(request, Status(region).Membership);
         if (action == "session") return new(HttpStatusCode.OK) { Content = JsonContent.Create(
             new AccountSessionInfo(User, Now.AddDays(30), region), AccountJsonContext.Default.AccountSessionInfo) };
         if (action == "logout") { Revoked = true; return new(HttpStatusCode.NoContent); }

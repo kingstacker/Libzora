@@ -758,5 +758,17 @@
   "删除申请正在处理。": "Deletion is being processed.",
   "暂时无法确认删除结果，请稍后在本机查询。": "Deletion status is uncertain. Check again on this device later.",
   "请输入“{0}”确认。": "Type “{0}” to confirm.",
-  "请求已取消。": "Request canceled."
+  "请求已取消。": "Request canceled.",
+  "Libzora 多端同步已解锁": "Libzora cross-device sync is unlocked",
+  "本地阅读和备份免费，多端同步需永久买断。": "Local reading and backups are free. Cross-device sync requires a one-time purchase.",
+  "购买并永久解锁 · {0}": "Unlock permanently · {0}",
+  "恢复购买": "Restore Purchases",
+  "购买绑定当前 Libzora 账号（{0} · {1}）。换机请登录原账号，并使用购买时的 Apple 账户恢复。": "Linked to this Libzora account ({0} · {1}). On a new device, sign in to the same account and restore with the original Apple Account.",
+  "一次买断 Libzora 多端同步功能，不含存储空间。请自备 iCloud、S3 或 WebDAV。": "One-time purchase of Libzora cross-device sync. Storage is not included. Use your own iCloud, S3 or WebDAV.",
+  "等待 Apple 批准，无需重复购买。": "Waiting for Apple approval. Do not buy again.",
+  "暂时无法确认购买。请稍后恢复购买，无需再次付款。": "Purchase not confirmed yet. Try Restore Purchases later. Do not pay again.",
+  "请登录购买时使用的 Libzora 账号和区域。": "Sign in with the Libzora account and region used for this purchase.",
+  "未找到可恢复的购买，请检查 Apple 账户。": "No purchase to restore. Check your Apple Account.",
+  "购买已撤销，本地书库和备份不受影响。": "Purchase revoked. Your local library and backups are unaffected.",
+  "购买暂不可用，请稍后重试。": "Purchases are unavailable. Please try again later."
 }

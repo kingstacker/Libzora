@@ -136,6 +136,8 @@ struct AccountMembership: Decodable {
     let plusEarlyDownloadEndsAt: String?
     let metadataDownloadQuotaBytes: Int64?; let metadataDownloadUsedBytes: Int64?
     let metadataDownloadResetsAt: String?
+    let appleStoreKitLifetime: Bool?
+    let manualLifetime: Bool?
     let trialAvailable: Bool?
     let trialClaimed: Bool?
     let trialClaimedAt: String?
@@ -149,7 +151,7 @@ struct AccountMembership: Decodable {
         if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > Date() { return "trial" }
         return "free"
     }
-    var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("买断订阅") : "Free" }
+    var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("永久买断") : "Free" }
     var planSummary: String {
         if plan == "lifetime" { return L("永久买断") }
         if plan == "trial" {

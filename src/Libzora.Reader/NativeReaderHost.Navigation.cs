@@ -141,7 +141,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     /// <summary>The iOS shell can hand webtoon drags across adjacent spine documents.</summary>
     public bool SeamlessWebtoonChapters { get; set; }
     private bool IsContinuousProseScroll => IsScroll && !_settings.MangaMode;
-    private bool UsesContinuousChapterScroll => IsScroll && (!_settings.MangaMode || SeamlessWebtoonChapters);
+    private bool IsWebtoonScroll => IsScroll && _settings.MangaMode && SeamlessWebtoonChapters;
+    private bool UsesContinuousChapterScroll => IsContinuousProseScroll || IsWebtoonScroll;
 
     // Webtoon slices are already edge-to-edge. Neither inter-chapter space nor
     // the prose footer belongs between panels or below the last image.

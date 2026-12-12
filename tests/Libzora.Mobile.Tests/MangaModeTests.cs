@@ -185,6 +185,66 @@ public sealed class MangaModeTests
         }
     }
 
+    [Fact]
+    public void WebtoonDoesNotDecodeOffscreenPanelsAndKeepsVisiblePixels()
+    {
+        using var fonts = new TypesetFontLibrary(FindBundledFont());
+        using var source = new SKBitmap(900, 2400);
+        source.Erase(SKColors.DarkCyan);
+        using var encoded = source.Encode(SKEncodedImageFormat.Png, 100);
+        var page = new LayoutPage
+        {
+            Index = 0,
+            Width = 390,
+            Height = 800,
+            WritingMode = TypesetWritingMode.HorizontalTb,
+            InsetHorizontal = 0,
+            InsetVertical = 0,
+            Images = Enumerable.Range(0, 8).Select(index => new PlacedImage
+            {
+                Path = $"panel-{index}",
+                Rect = new SKRect(0, index * 100, 390, (index + 1) * 100),
+            }).ToList()
+        };
+
+        (byte[] Pixels, string[] Requests, double Elapsed) Paint(bool cull)
+        {
+            var requested = new List<string>();
+            var images = new List<SKImage>();
+            using var output = new SKBitmap(390, 200);
+            using var canvas = new SKCanvas(output);
+            var painter = new TypesetPainter(fonts, imageResolver: file =>
+            {
+                requested.Add(file);
+                using var decoded = SKBitmap.Decode(encoded);
+                var image = SKImage.FromBitmap(decoded);
+                images.Add(image);
+                return image;
+            });
+            // At this offset two full panels and the neighboring partial
+            // panels all matter. The other images can never reach the canvas.
+            canvas.Translate(0, -250.5f);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                painter.Paint(canvas, page, paintBackground: false, cullOffscreenImages: cull);
+                canvas.Flush();
+                return (output.Bytes, requested.ToArray(), stopwatch.Elapsed.TotalMilliseconds);
+            }
+            finally
+            {
+                foreach (var image in images) image.Dispose();
+            }
+        }
+
+        var original = Paint(false);
+        var filtered = Paint(true);
+        Assert.Equal(8, original.Requests.Length);
+        Assert.Equal(new[] { "panel-2", "panel-3", "panel-4" }, filtered.Requests);
+        Assert.Equal(original.Pixels, filtered.Pixels);
+        Console.WriteLine($"Webtoon cold paint: {original.Requests.Length} decodes / {original.Elapsed:F1} ms vs {filtered.Requests.Length} / {filtered.Elapsed:F1} ms.");
+    }
+
     private static string FindBundledFont()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

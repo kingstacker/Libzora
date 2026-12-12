@@ -115,7 +115,8 @@ public sealed class TypesetPainter
         bool showVerticalDebugBoxes = false,
         IReadOnlyList<SKRect>? focusedSearchBands = null,
         bool paintBackground = true,
-        TypesetResumeMarker? resumeMarker = null)
+        TypesetResumeMarker? resumeMarker = null,
+        bool cullOffscreenImages = false)
     {
         if (paintBackground)
         {
@@ -184,6 +185,10 @@ public sealed class TypesetPainter
 
         foreach (var image in page.Images)
         {
+            // The layout slice can include panels below/above the viewport.
+            // Check after the caller has translated the canvas, before a
+            // synchronous resolver can decode an image the user cannot see.
+            if (cullOffscreenImages && canvas.QuickReject(image.Rect)) continue;
             var skImage = _imageResolver?.Invoke(image.Path);
             if (skImage is not null)
             {

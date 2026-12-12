@@ -159,6 +159,7 @@ public sealed partial class NativeReaderHost
                     _scrollPreviousChapterPreview = preview;
                     RetainInstalledLayoutFonts();
                     _bitmapDirty = true;
+                    if (IsWebtoonScroll) PrefetchVisibleImages();
                     InvalidateVisual();
                     ContinueContinuousScrollAfterNavigation();
                 });

@@ -73,7 +73,7 @@ struct NativeAccountAuthView: View {
                         .accessibilityIdentifier("account.regionUnavailable")
                         .padding(.top, 12)
                 } else if register && !registrationAvailable {
-                    Text(L("注册暂未上线。当前版本无需注册即可免费使用全部功能。"))
+                    Text(L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。"))
                         .font(NativeTheme.font(12.5, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.warning)
                         .multilineTextAlignment(.center)
@@ -563,7 +563,7 @@ struct NativeAccountAuthView: View {
         guard !busy else { return }
         guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         guard registrationAvailable else {
-            status = L("注册暂未上线。当前版本无需注册即可免费使用全部功能。")
+            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。")
             return
         }
         if let message = registrationValidationMessage() {
@@ -816,7 +816,7 @@ struct NativeAccountAuthView: View {
         guard !busy else { return }
         guard accountAvailable else { showingRegionUnavailableAlert = true; return }
         if register && !registrationAvailable {
-            status = L("注册暂未上线。当前版本无需注册即可免费使用全部功能。")
+            status = L("注册暂未上线") + "\n" + L("本地阅读和备份免费，多端同步需永久买断。")
             return
         }
         let scope: [String: Any] = ["region": region, "serverUrl": activeServerUrl, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0]

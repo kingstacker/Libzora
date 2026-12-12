@@ -271,7 +271,10 @@ internal sealed partial class IOSNativeFrontend
         // first frame, so an early native tap never saves Swift's placeholders
         // over the user's existing reading and appearance settings.
         Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
-        Publish(Data(("type", "syncEntitlements"), ("enabled", shell.Services.RequireSyncBuyout || AccountAvailability.EnforceSyncEntitlements)));
+#if LIBZORA_IOS_SYNC_BUYOUT
+        // This switch starts StoreKit delivery only. Sync always checks the account.
+        Publish(Data(("type", "syncPurchase"), ("enabled", true)));
+#endif
         Publish(Data(("type", "accountAvailability"),
             ("china", AccountAvailability.IsAccountAvailable(AccountRegion.China)),
             ("international", AccountAvailability.IsAccountAvailable(AccountRegion.International))));

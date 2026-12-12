@@ -24,7 +24,7 @@ final class NativeSyncPurchase: ObservableObject {
 
     func bind(_ store: NativeStore) {
         self.store = store
-        let next = store.online && store.syncEntitlementsEnforced
+        let next = store.online && store.syncPurchaseEnabled
             && store.account?.requiresDataRestart == false
             && store.account?.sessionGeneration != nil ? store.account?.scope : nil
         guard next != scope else { return }
@@ -65,7 +65,7 @@ final class NativeSyncPurchase: ObservableObject {
 
     private func current(_ expected: NativeAccountScope) -> Bool {
         !Task.isCancelled && scope == expected && store?.account?.scope == expected
-            && store?.syncEntitlementsEnforced == true && store?.account?.requiresDataRestart == false
+            && store?.syncPurchaseEnabled == true && store?.account?.requiresDataRestart == false
     }
 
     private func configuration(_ expected: NativeAccountScope) async throws -> NativeStoreKitOffer? {

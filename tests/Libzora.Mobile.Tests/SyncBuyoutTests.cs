@@ -51,7 +51,7 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyLifetimeAndLimitedGrantsHaveDifferentProviderScope()
+    public async Task LegacyPermanentRightsOnlyUnlockAllThreeProviders()
     {
         await Login();
         await _access.EnsureFeatureAsync(DeviceFeature.ICloud);
@@ -63,8 +63,8 @@ public sealed class SyncBuyoutTests : IDisposable
         foreach (var tier in new[] { "trial", "pro" })
         {
             _server.TransformStatus = s => s with { Membership = s.Membership with { Tier = tier } };
-            await _access.EnsureFeatureAsync(DeviceFeature.CustomS3);
-            await _access.EnsureFeatureAsync(DeviceFeature.CustomWebDav);
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.CustomS3));
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.CustomWebDav));
             await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.ICloud));
         }
         _server.ProExpiresAt = DateTimeOffset.UtcNow.AddDays(-1);
@@ -73,16 +73,15 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
-    public async Task TemporaryEntitlementTimesOutEvenWithoutAnotherRefresh()
+    public async Task DowngradeToActiveTrialImmediatelyCancelsAQueuedRun()
     {
         await Login();
         using var queued = await _access.TrackSyncAsync(SyncProvider.WebDav, default);
         _server.LifetimeFeatures = false;
-        _server.ProExpiresAt = DateTimeOffset.UtcNow.AddSeconds(2);
+        _server.ProExpiresAt = DateTimeOffset.UtcNow.AddHours(2);
         var status = await _access.RefreshAsync();
         Assert.True(status.CanUseFeatures);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            Task.Delay(Timeout.Infinite, queued.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(queued.Token.IsCancellationRequested);
     }
 
     [Fact]
@@ -96,9 +95,9 @@ public sealed class SyncBuyoutTests : IDisposable
         await File.WriteAllTextAsync(cache, "local");
         _server.LifetimeFeatures = false;
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(_settings));
-        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(device, _settings));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(device, before));
         var file = new BookFile { RelativePath = "library/fictional.epub", Sha256 = new string('a', 64) };
-        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.EnsureBookFileDownloadedAsync(device, _settings, file));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.EnsureBookFileDownloadedAsync(device, before, file));
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(device, _settings with { Prefix = "changed" }));
         Assert.Equal(0, _store.Opens);
         Assert.Equal(before, (await _sync.LoadSettingsAsync()).Settings);
@@ -203,7 +202,7 @@ public sealed class SyncBuyoutTests : IDisposable
     [Fact]
     public void BuyoutMessagesUseTheMobileCatalog()
     {
-        foreach (var source in new[] { SyncBuyoutSession.Requirement, SyncBuyoutSession.Unavailable, SyncBuyoutSession.SignIn })
+        foreach (var source in new[] { SyncBuyoutSession.Requirement, SyncBuyoutSession.Unavailable, SyncBuyoutSession.SignIn, SyncBuyoutSession.WrongAccount, SyncBuyoutSession.Unbound })
         {
             var english = MobileUiTextCatalog.Translate(source, "en-US");
             Assert.False(string.IsNullOrEmpty(english));
@@ -302,7 +301,7 @@ public sealed class SyncBuyoutTests : IDisposable
         }, default);
 
     [Fact]
-    public async Task DefaultBuildRemainsFreeButOptInBackgroundAndManualRunsRequireLogin()
+    public async Task NonIosHostStaysFreeAndIosSuspendsUnboundAutomaticAndManualRuns()
     {
         await _accounts.SelectRegionAsync(Region);
         using (var free = MobileComposition.Create(_host))
@@ -316,13 +315,172 @@ public sealed class SyncBuyoutTests : IDisposable
         var saved = await modules.Sync.Service.LoadSettingsAsync();
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => new MobileSync(modules)
             .RunAsync(saved, null, (_, _) => Task.FromResult(false), default));
-        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => MobileSync.RunInBackgroundAsync(gated, default));
+        await MobileSync.RunInBackgroundAsync(gated, default);
         Assert.Equal(0, _store.Opens);
-        Assert.True((await modules.Sync.Service.LoadSettingsAsync()).Settings.Enabled);
+        Assert.False(saved.Settings.Enabled);
+        Assert.True(saved.Suspended);
+        Assert.Equal(_settings.EncryptionKey, saved.Settings.EncryptionKey);
+        using (var free = MobileComposition.Create(_host))
+            Assert.True((await free.Sync.Service.LoadSettingsAsync()).Settings.Enabled);
         await _accounts.SelectRegionAsync(AccountRegion.China);
         var denied = await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _access.EnsureFeatureAsync(DeviceFeature.ICloud));
         Assert.Equal(SyncBuyoutSession.Unavailable, denied.Message);
         Assert.Empty(_server.RequestedActions);
+    }
+
+    [Theory]
+    [InlineData(SyncProvider.ICloud)]
+    [InlineData(SyncProvider.S3)]
+    [InlineData(SyncProvider.WebDav)]
+    public async Task DisabledDraftIsNotAProviderSetupBypass(SyncProvider provider)
+    {
+        var saved = await _sync.LoadSettingsAsync();
+        var draft = _settings with { Provider = provider, Enabled = false };
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(saved.DeviceId, draft));
+        await Login();
+        _server.LifetimeFeatures = false;
+        foreach (var expiry in new DateTimeOffset?[] { null, DateTimeOffset.UtcNow.AddDays(2) })
+        {
+            _server.ProExpiresAt = expiry;
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(saved.DeviceId, draft));
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(saved.DeviceId, draft with { Enabled = true }));
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.CheckProviderReadinessAsync(draft));
+            Assert.Equal(saved, await _sync.LoadSettingsAsync());
+        }
+        Assert.Equal(0, _store.Opens);
+        Assert.Equal(0, _store.Probes);
+        _server.ProExpiresAt = null;
+        _server.LifetimeFeatures = true;
+        await _sync.SaveSettingsAsync(saved.DeviceId, draft);
+        var configured = (await _sync.LoadSettingsAsync()).Settings;
+        Assert.False(configured.Enabled);
+        Assert.Equal(_server.User.Id, configured.AccountUserId);
+        Assert.Equal(draft.Provider, configured.Provider);
+    }
+
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("apple")]
+    [InlineData("legacy")]
+    public async Task VerifiedPermanentGrantReachesRealRunAndLocalPauseRemainsAvailable(string source)
+    {
+        await Login();
+        _server.UseMinimalMembershipContract = source == "legacy";
+        _server.TransformStatus = s => s with { Membership = s.Membership with
+            { ManualLifetime = source == "manual", AppleStoreKitLifetime = source == "apple" } };
+        var saved = await _sync.LoadSettingsAsync();
+        await _sync.SaveSettingsAsync(saved.DeviceId, _settings);
+        var bound = (await _sync.LoadSettingsAsync()).Settings;
+        Assert.Equal(_server.User.Id, bound.AccountUserId);
+        await _sync.CheckProviderReadinessAsync(bound);
+        Assert.Equal(1, _store.Probes);
+        _store.Finish.TrySetResult();
+        await _sync.TestConnectionAsync(bound);
+        Assert.Equal(1, _store.Opens);
+        await _accounts.SignOutAsync();
+        var paused = await _sync.LoadSettingsAsync();
+        Assert.True(paused.Suspended);
+        Assert.Equal(bound with { Enabled = false }, paused.Settings);
+        await _sync.SaveSettingsAsync(saved.DeviceId, paused.Settings);
+        Assert.False((await _sync.LoadSettingsAsync()).Suspended);
+        Assert.Equal(paused.Settings, (await _sync.LoadSettingsAsync()).Settings);
+    }
+
+    [Fact]
+    public async Task OnlyFreshLifetimeMayUploadAndSignedOutAutoResumeSkipsTheStore()
+    {
+        await Login();
+        var paths = AccountRegionPaths.ForRegion(_root, Region);
+        await new SqliteBookLibraryService(paths, new BookMetadataService()).InitializeAsync();
+        await new ReaderDataService(paths).InitializeAsync();
+        var device = (await _sync.LoadSettingsAsync()).DeviceId;
+        await _sync.SaveSettingsAsync(device, _settings);
+        var saved = (await _sync.LoadSettingsAsync()).Settings;
+        await _sync.SyncAsync(device, saved);
+        Assert.True(_store.Uploads > 0);
+        var uploads = _store.Uploads;
+        var opened = _store.Opens;
+        _server.Offline = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sync.SyncAsync(device, saved));
+        _server.Offline = false;
+        _server.LifetimeFeatures = false;
+        _server.ProExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(device, saved));
+        await _accounts.SignOutAsync();
+        await MobileSync.RunInBackgroundAsync(_host with { RequireSyncBuyout = true }, default);
+        Assert.Equal(opened, _store.Opens);
+        Assert.Equal(uploads, _store.Uploads);
+        Assert.Equal(saved.EncryptionKey, (await _sync.LoadSettingsAsync()).Settings.EncryptionKey);
+    }
+
+    [Fact]
+    public async Task OfflineBackupKeyOnlyIsLocalButProviderOrAutomaticChangesAreNot()
+    {
+        var saved = await _sync.LoadSettingsAsync();
+        var local = saved.Settings with { EncryptionKey = _settings.EncryptionKey };
+        await _sync.SaveSettingsAsync(saved.DeviceId, local);
+        Assert.Equal(local, (await _sync.LoadSettingsAsync()).Settings);
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() =>
+            _sync.SaveSettingsAsync(saved.DeviceId, local with { AutomaticSyncEnabled = !local.AutomaticSyncEnabled }));
+        Assert.Empty(_server.RequestedActions);
+        Assert.Equal(0, _store.Opens);
+    }
+
+    [Fact]
+    public async Task ReloadedProviderOptionsAndProtectedValuesCompareByContent()
+    {
+        await Login();
+        var device = (await _sync.LoadSettingsAsync()).DeviceId;
+        await _sync.SaveSettingsAsync(device, _settings with
+        {
+            ProviderOptions = new Dictionary<string, string> { ["option"] = "before" },
+            ProviderSecrets = new Dictionary<string, string> { ["value"] = Guid.NewGuid().ToString() }
+        });
+        var saved = (await _sync.LoadSettingsAsync()).Settings;
+        await _accounts.SignOutAsync();
+        var disabled = saved with { Enabled = false };
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(device, disabled with
+            { ProviderOptions = new Dictionary<string, string> { ["option"] = "after" } }));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(device, disabled with
+            { ProviderSecrets = null }));
+        await _sync.SaveSettingsAsync(device, disabled);
+        var stored = await _sync.LoadSettingsAsync();
+        Assert.False(stored.Suspended || stored.Settings.Enabled);
+        Assert.True(stored.Settings.ProviderSecrets?["value"] == saved.ProviderSecrets?["value"]);
+    }
+
+    [Fact]
+    public async Task StaleIdentityRegionAndProviderMustNotReuseASavedGrant()
+    {
+        await Login();
+        var saved = await _sync.LoadSettingsAsync();
+        using var session = await _access.TrackSyncAsync(SyncProvider.ICloud, default);
+        var account = await _accounts.GetStatusAsync();
+        var scope = new AccountChangeScope(_server.User.Id, Region, account.ServerUrl, account.SessionGeneration);
+        session.RequireScope(scope);
+        Assert.Throws<DeviceFeatureRequiredException>(() => session.RequireScope(scope with { SessionGeneration = account.SessionGeneration + 1 }));
+        await _sync.SaveSettingsAsync(saved.DeviceId, _settings);
+        var bound = (await _sync.LoadSettingsAsync()).Settings;
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(bound with { AccountRegion = AccountRegion.China }));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.CheckProviderReadinessAsync(bound with { AccountUserId = Guid.NewGuid() }));
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(saved.DeviceId, _settings));
+        await _sync.SaveSettingsAsync(saved.DeviceId, bound with { Prefix = "new-target" });
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SyncAsync(saved.DeviceId, bound));
+        Assert.Equal(0, _store.Probes);
+        Assert.Equal(0, _store.Opens);
+    }
+
+    [Fact]
+    public async Task ContradictoryLifetimeResponsesNeverUnlockProvider()
+    {
+        await Login();
+        _server.UseMinimalMembershipContract = false;
+        _server.TransformStatus = s => s with { Membership = s.Membership with { EntitlementExpiresAt = DateTimeOffset.UtcNow.AddDays(1) } };
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(_settings));
+        _server.LifetimeFeatures = false;
+        _server.TransformStatus = s => s with { Membership = s.Membership with { Tier = "lifetime" } };
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.TestConnectionAsync(_settings));
+        Assert.Equal(0, _store.Opens);
     }
 
     public void Dispose()
@@ -339,8 +497,14 @@ public sealed class SyncBuyoutTests : IDisposable
         public byte[] Unprotect(byte[] data) => data;
     }
 
-    private sealed class Probe : ISyncProviderFactory, ISyncObjectStore
+    private sealed class Probe : ISyncProviderFactory, ISyncProviderReadiness, ISyncObjectStore
     {
+        public int Probes { get; private set; }
+        public Task<SyncProviderReadiness> CheckReadinessAsync(S3SyncSettings settings, CancellationToken token)
+        {
+            Probes++;
+            return Task.FromResult(new SyncProviderReadiness(SyncProviderReadinessState.Ready));
+        }
         public int Opens { get; private set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -359,7 +523,13 @@ public sealed class SyncBuyoutTests : IDisposable
             Task.FromResult<IReadOnlyList<SyncObjectMetadata>>([]);
         public Task<bool> ExistsAsync(string key, CancellationToken token) => Task.FromResult(false);
         public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0) => throw new NotSupportedException();
-        public Task PutAsync(string key, Stream data, string contentType, CancellationToken token, string? knownSha256 = null) => throw new NotSupportedException();
+        public int Uploads { get; private set; }
+        public Task PutAsync(string key, Stream data, string contentType, CancellationToken token, string? knownSha256 = null)
+        {
+            token.ThrowIfCancellationRequested();
+            Uploads++;
+            return Task.CompletedTask;
+        }
         public Task DeleteAsync(string key, CancellationToken token) => throw new NotSupportedException();
         public void Dispose() { }
     }

@@ -91,6 +91,15 @@ public sealed partial class S3SyncService : ISyncService
         var stored = await _settingsStore.LoadAsync(cancellationToken);
         if (_dataRegion is { } region && stored.Settings.AccountRegion != region)
             stored = stored with { Settings = stored.Settings with { AccountRegion = region, Enabled = false } };
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true } && stored.Settings.Enabled)
+        {
+            // Only use a saved connection in the context that explicitly enabled it.
+            // Suspend in memory; never rewrite credentials or keys on an account change.
+            var account = _accounts is null ? null : await _accounts.GetStatusAsync(cancellationToken: cancellationToken);
+            if (account?.User is null || account.RequiresDataRestart || stored.Settings.AccountUserId != account.User.Id
+                || stored.Settings.AccountServerUrl != account.ServerUrl || stored.Settings.AccountRegion != account.Region)
+                stored = stored with { Suspended = true, Settings = stored.Settings with { Enabled = false } };
+        }
         // A backup may carry an Apple-only or custom provider onto another OS.
         // Keep the choice visible without rerouting it to leftover credentials.
         if (!_providers.TryGet(stored.Settings, out var factory))
@@ -126,7 +135,8 @@ public sealed partial class S3SyncService : ISyncService
         {
             if (factory is ISyncProviderValidator validator)
                 normalized = validator.Normalize(normalized);
-            if (normalized.Enabled && factory is ISyncProviderAccountBinding binding)
+            if (normalized.Enabled && _features is not DeviceMembershipService { RequireSyncBuyout: true }
+                && factory is ISyncProviderAccountBinding binding)
                 normalized = binding.BindAccount(normalized, allowAccountChange: true);
         }
         else if (normalized.Enabled)
@@ -143,6 +153,13 @@ public sealed partial class S3SyncService : ISyncService
         try
         {
             var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
+            if (session is not null)
+            {
+                session.RequireOwner(current.Settings with { AccountRegion = normalized.AccountRegion });
+                normalized = session.Bind(normalized, allowUnbound: true);
+                if (normalized.Enabled && factory is ISyncProviderAccountBinding binding)
+                    normalized = binding.BindAccount(normalized, allowAccountChange: true);
+            }
             if (current.Settings.EncryptionKey != normalized.EncryptionKey
                 && SameRemoteDirectory(current.Settings, normalized))
             {
@@ -189,7 +206,7 @@ public sealed partial class S3SyncService : ISyncService
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
 
-        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken, preview: true);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {

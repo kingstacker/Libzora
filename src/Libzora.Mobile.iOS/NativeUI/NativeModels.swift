@@ -167,31 +167,9 @@ struct AccountMembership: Decodable {
         return "Free"
     }
     var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
-    var trialRenewalMessage: String? {
-        guard plan == "trial", let expiry = featureExpiresAtDate else { return nil }
-        let remaining = expiry.timeIntervalSinceNow
-        guard remaining > 0 && remaining <= 30 * 86_400 else { return nil }
-        let days = max(1, Int(ceil(remaining / 86_400)))
-        let duration = days <= 1 ? L("不足 1 天") : L("剩余 {0} 天", days)
-        return L("试用订阅将于 {0} 到期（{1}）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", Self.day(expiry), duration)
-    }
-    var isTrialExpiringSoon: Bool { trialRenewalMessage != nil }
-    var trialExpiresAtDate: Date? { Self.date(trialExpiresAt) }
-    var isTrialActive: Bool { plan == "trial" && trialClaimed == true && (trialExpiresAtDate.map { $0 > Date() } ?? false) }
-    var canClaimTrial: Bool { trialAvailable == true && trialClaimed != true && plan == "free" }
-    var trialStatusMessage: String {
-        guard isTrialActive, let end = trialExpiresAtDate else {
-            return L("每账号主动领取一次，连续 7 天。到期只停用同步，不删除本地或自备存储数据。")
-        }
-        return L("试用期至 {0}，到期只停用同步，不删除本地或自备存储数据。可购买买断订阅继续使用。", Self.day(end))
-    }
     var planExpiryText: String {
         if plan == "trial", let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
         return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用订阅已到期") : L("永久免费")
-    }
-    var trialExpiryMessage: String? {
-        guard isTrialExpired, let expiry = featureExpiresAtDate else { return nil }
-        return L("试用订阅已于 {0} 到期，S3 / WebDAV 多端同步已停用。本地书库及自备存储中的数据不会删除；购买买断订阅可永久恢复同步功能。", Self.day(expiry))
     }
     private static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
@@ -250,6 +228,7 @@ struct NativeSyncReadiness: Decodable {
 }
 
 struct SyncFormSnapshot: Decodable {
+    let suspended: Bool?
     let settings: SyncForm
     let summary: String
     let providers: [NativeSyncProviderOption]?

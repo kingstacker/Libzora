@@ -69,7 +69,18 @@ struct NativeRegistrationPolicy {
     }
     func resendSeconds(_ now: Date) -> Int { max(0, Int(ceil(resendAt.timeIntervalSince(now)))) }
     func canResend(_ now: Date) -> Bool { remainingSeconds(now) > 0 && resendSeconds(now) == 0 }
+    // Only offer a local lookup after an explicit tap. Never silently reuse
+    // saved details instead of submitting newly entered credentials.
+    func offersContinuation(email: String, code: String, hasNewCredentials: Bool) -> Bool {
+        guard pending == nil, !hasNewCredentials, Self.isCode(code) else { return false }
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty } && !address.contains(where: { $0.isWhitespace })
+    }
     func canConfirm(_ code: String, now: Date) -> Bool {
-        remainingSeconds(now) > 0 && (code.utf8.count == 6 || code.utf8.count == 8) && code.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
+        remainingSeconds(now) > 0 && Self.isCode(code)
+    }
+    private static func isCode(_ code: String) -> Bool {
+        (code.utf8.count == 6 || code.utf8.count == 8) && code.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
     }
 }

@@ -9,7 +9,18 @@ struct NativeRegistrationLogicTests {
             expiresAt: formatter.string(from: now.addingTimeInterval(900)))
         var policy = NativeRegistrationPolicy()
         precondition(!policy.canConfirm("12345678", now: now))
+        let address = "reader@example.invalid"
+        precondition(policy.offersContinuation(email: address, code: "123456", hasNewCredentials: false))
+        precondition(policy.offersContinuation(email: address, code: "12345678", hasNewCredentials: false))
+        precondition(!policy.offersContinuation(email: address, code: "123456", hasNewCredentials: true))
+        for code in ["", "12345", "1234567", "12345a", "１２３４５６"] {
+            precondition(!policy.offersContinuation(email: address, code: code, hasNewCredentials: false))
+        }
+        for email in ["", "@", "name@", "@domain", "not-an-address", "a b@domain", "a@b@domain"] {
+            precondition(!policy.offersContinuation(email: email, code: "123456", hasNewCredentials: false))
+        }
         policy.update(pending, now: now)
+        precondition(!policy.offersContinuation(email: address, code: "123456", hasNewCredentials: false))
         precondition(policy.pending?.registrationId == pending.registrationId)
         precondition(policy.remainingSeconds(now) == 900)
         precondition(!policy.canResend(now))

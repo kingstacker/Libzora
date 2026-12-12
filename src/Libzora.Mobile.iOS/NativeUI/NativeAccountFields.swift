@@ -1,11 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Shared account-field treatment: readable prompts, quiet leading symbols,
-/// and a soft focus fill without changing the native text-input behavior.
+/// The card owns the background. Leave focus, caret and text selection to iOS.
 struct NativeAccountFieldRow<Content: View>: View {
     let icon: String
-    var focused = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -20,7 +18,6 @@ struct NativeAccountFieldRow<Content: View>: View {
         .padding(.leading, 18)
         .padding(.trailing, 14)
         .frame(minHeight: 54)
-        .background(focused ? NativeTheme.sunk.opacity(0.65) : Color.clear)
     }
 }
 
@@ -31,16 +28,14 @@ struct NativeAccountTextField: View {
     let identifier: String
     var contentType: UITextContentType?
     var keyboard: UIKeyboardType = .default
-    @FocusState private var focused: Bool
 
     var body: some View {
-        NativeAccountFieldRow(icon: icon, focused: focused) {
+        NativeAccountFieldRow(icon: icon) {
             TextField("", text: $text, prompt: Text(title).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
                 .textContentType(contentType)
                 .keyboardType(keyboard)
-                .focused($focused)
                 .accessibilityLabel(title)
                 .accessibilityIdentifier(identifier)
         }
@@ -54,10 +49,9 @@ struct NativeAccountPasswordField: View {
     @Binding var shown: Bool
     let identifier: String
     var contentType: UITextContentType?
-    @FocusState private var focused: Bool
 
     var body: some View {
-        NativeAccountFieldRow(icon: icon, focused: focused) {
+        NativeAccountFieldRow(icon: icon) {
             Group {
                 if shown {
                     TextField("", text: $text, prompt: Text(title).foregroundColor(NativeTheme.secondary))
@@ -68,7 +62,6 @@ struct NativeAccountPasswordField: View {
             .font(NativeTheme.font(15))
             .foregroundStyle(NativeTheme.ink)
             .textContentType(contentType)
-            .focused($focused)
             .accessibilityLabel(title)
             .accessibilityIdentifier(identifier)
             Button { shown.toggle() } label: {

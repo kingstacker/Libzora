@@ -555,8 +555,25 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
+    // Keep the three mobile catalog keys visible to the iOS localization checker.
+    // Other feature errors retain their existing localization path.
+    private static string SyncAccessMessage(string source) => source switch
+    {
+        SyncBuyoutSession.Requirement => UiText.Get("此同步方式需买断 Libzora 同步功能，存储空间自备。请在账号页购买或恢复购买。本地阅读不受影响。"),
+        SyncBuyoutSession.Unavailable => UiText.Get("此区域的账号同步功能尚未开放，本地阅读不受影响。"),
+        SyncBuyoutSession.SignIn => UiText.Get("请先登录当前区域的 Libzora 账号以验证同步权益。"),
+        _ => UiText.Localize(source)
+    };
+
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
     {
+        if (_shell.Services.RequireSyncBuyout)
+        {
+            var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+            if (!AccountAvailability.IsAccountAvailable(account.Region)) return SyncAccessMessage(SyncBuyoutSession.Unavailable);
+            if (account.RequiresDataRestart) return UiText.Get("区域已切换，请重新打开应用后使用该区域的独立书库和同步。");
+            if (!account.IsLoggedIn) return SyncAccessMessage(SyncBuyoutSession.SignIn);
+        }
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
         var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
         return status.LastSyncAt is { } last

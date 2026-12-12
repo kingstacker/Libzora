@@ -41,11 +41,17 @@ public sealed class MobileSync(ApplicationModules modules)
     {
         ArgumentNullException.ThrowIfNull(operation);
         if (!operation.IsActive) throw new ObjectDisposedException(nameof(operation));
+        // An operation queued behind a deletion prompt must not run as a later login.
+        using var session = modules.Accounts.Membership.RequireSyncBuyout
+            ? await modules.Accounts.Membership.TrackSyncAsync(stored.Settings.Provider, cancellationToken)
+            : null;
+        cancellationToken = session?.Token ?? cancellationToken;
         await Gate.WaitAsync(cancellationToken);
         try
         {
             var sync = modules.Sync.Service;
-            if (!_deletionTrackingReady)
+            // The gated engine initializes tracking itself after verification.
+            if (!_deletionTrackingReady && session is null)
             {
                 await sync.InitializeDeletionTrackingAsync(cancellationToken, stored.DeviceId);
                 _deletionTrackingReady = true;

@@ -78,7 +78,8 @@ public sealed record MobileServices(
     SyncProviderRegistry? SyncProviders = null,
     Func<bool>? IsSystemLowPowerMode = null,
     string? TtsCacheDirectory = null,
-    FishAudioSettingsStore? FishAudioSettings = null)
+    FishAudioSettingsStore? FishAudioSettings = null,
+    bool RequireSyncBuyout = false)
 {
     /// The platform presents its own shelf and consent screen, not Avalonia's tab hierarchy.
     public bool UsesNativeRoot { get; init; }

@@ -36,6 +36,9 @@
     <DefineConstants Condition="'$(EnableICloud)' == 'true'">$(DefineConstants);LIBZORA_ICLOUD</DefineConstants>
     <EnableAppleSignIn Condition="'$(EnableAppleSignIn)' == ''">false</EnableAppleSignIn>
     <EnableAccountUi Condition="'$(EnableAccountUi)' == ''">true</EnableAccountUi>
+    <!-- Explicit, account-backed launch only. Ordinary builds keep their current sync behavior. -->
+    <EnableIosSyncBuyout Condition="'$(EnableIosSyncBuyout)' == ''">false</EnableIosSyncBuyout>
+    <DefineConstants Condition="'$(EnableIosSyncBuyout)' == 'true'">$(DefineConstants);LIBZORA_IOS_SYNC_BUYOUT</DefineConstants>
     <WidgetBundleId Condition="'$(WidgetBundleId)' == ''">com.kingstacker.libzora.widgets</WidgetBundleId>
     <!-- Optional path to the widget extension's provisioning profile. Device
          builds must pass it when the generated extension is signed, otherwise
@@ -249,5 +252,9 @@
   <Target Name="VerifySignedAppleCapability" AfterTargets="_CodesignAppBundle"
           Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(EnableAppleSignIn)' == 'true' And '$(DesignTimeBuild)' != 'true'">
     <Exec Command="/usr/bin/codesign -d --entitlements - &quot;$(AppBundleDir)&quot; 2&gt;/dev/null | /usr/bin/python3 -I -c &quot;import plistlib,sys; sys.exit(0 if 'Default' in plistlib.loads(sys.stdin.buffer.read()).get('com.apple.developer.applesignin', []) else 1)&quot;" />
+  </Target>
+  <Target Name="ValidateSyncBuyout" BeforeTargets="CoreCompile" Condition="'$(EnableIosSyncBuyout)' == 'true'">
+    <Error Condition="'$(EnableAccountUi)' != 'true' Or '$(UseSwiftUIFrontend)' != 'true' Or !Exists('NativeUI/NativeStoreKit.swift')"
+           Text="EnableIosSyncBuyout requires the native account and purchase UI." />
   </Target>
 </Project>

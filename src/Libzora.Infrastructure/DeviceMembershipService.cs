@@ -4,12 +4,15 @@ namespace Libzora.Infrastructure;
 
 public sealed class DeviceMembershipService(AccountService accounts) : IDeviceFeatureAccess
 {
+    public bool RequireSyncBuyout { get; init; }
+
     public async Task<DeviceFeatureStatus> RefreshAsync(CancellationToken token = default)
     {
         var device = await accounts.GetDeviceAsync(token);
         var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "devices/" + device.DeviceId,
             AccountJsonContext.Default.DeviceFeatureStatus, null, token);
         Validate(reply.Value, reply.Scope, device.DeviceId);
+        accounts.NotifyMembershipChecked(reply.Scope, reply.Value);
         return reply.Value;
     }
 
@@ -18,6 +21,12 @@ public sealed class DeviceMembershipService(AccountService accounts) : IDeviceFe
         if (!Enum.IsDefined(feature)) throw new ArgumentOutOfRangeException(nameof(feature));
         if (feature == DeviceFeature.AccountCloudSync)
             throw new DeviceFeatureRequiredException(MemberEntitlements.AccountCloudRequirement);
+        if (RequireSyncBuyout)
+        {
+            using var scope = await SyncBuyoutSession.OpenAsync(accounts, this, feature, cancellationToken);
+            await scope.AuthorizeAsync();
+            return;
+        }
         var device = await accounts.GetDeviceAsync(cancellationToken);
         var reply = await accounts.MemberRequestAsync(HttpMethod.Post,
             "devices/" + device.DeviceId + "/features",
@@ -27,6 +36,9 @@ public sealed class DeviceMembershipService(AccountService accounts) : IDeviceFe
         if (!reply.Value.CanUseFeatures)
             throw new DeviceFeatureRequiredException(MemberEntitlements.SyncRequirement);
     }
+
+    public Task<SyncBuyoutSession> TrackSyncAsync(SyncProvider provider, CancellationToken token) =>
+        SyncBuyoutSession.OpenAsync(accounts, this, MemberEntitlements.SyncFeature(provider), token);
 
     public async Task KickAsync(Guid device, CancellationToken token = default)
     {

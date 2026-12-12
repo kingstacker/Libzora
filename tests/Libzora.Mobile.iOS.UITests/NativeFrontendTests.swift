@@ -298,8 +298,8 @@ final class NativeFrontendTests: XCTestCase {
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
         }
-        let loginMode = app.buttons["account.mode.login"]
-        let registerMode = app.buttons["account.mode.register"]
+        let loginMode = app.segmentedControls["account.mode"].buttons["登录"]
+        let registerMode = app.segmentedControls["account.mode"].buttons["注册"]
         XCTAssertTrue(loginMode.waitForExistence(timeout: 15))
         XCTAssertTrue(app.textFields["account.usernameField"].exists)
         XCTAssertTrue(app.secureTextFields["account.password"].exists)
@@ -797,45 +797,23 @@ final class NativeFrontendTests: XCTestCase {
         tapAccountElement(app.buttons["account.registration.confirm"])
     }
 
-    /// Requires isolated Development servers and simulator-readable outbox paths.
+    /// Requires the isolated international Development server and a simulator-readable outbox.
     func testRegionalAccountRegistrationAndFreeSyncRestriction() throws {
-        let chinaOutbox = try RegistrationTestOutbox(region: "CHINA")
-        let internationalOutbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
-        var outbox = chinaOutbox
+        let outbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
         let username = "region_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
         app.tabBars.buttons["我的"].tap()
         tapAccountElement(app.buttons["profile.account"])
-        let regions = app.buttons["account.region"]
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
         }
-        reveal(regions)
-        XCTAssertTrue(regions.waitForExistence(timeout: 15))
-        selectAccountRegion("中国区")
-        scrollAccountToTop()
+        XCTAssertFalse(app.buttons["account.region"].exists)
         register()
         verifySignOutAndLogin()
-        attachScreenshot("账号-中国区")
-        tapAccountElement(app.navigationBars["用户账号"].buttons.firstMatch)
-        syncCurrentAccount()
-        tapAccountElement(app.buttons["profile.account"])
-        XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 15))
-        // The region picker only exists on the signed-out form now.
-        reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
-        reveal(regions)
-        XCTAssertTrue(regions.waitForExistence(timeout: 10))
-        selectAccountRegion("国际区")
-        XCTAssertTrue(app.staticTexts["account.restart"].waitForExistence(timeout: 10))
-        scrollAccountToTop()
-        outbox = internationalOutbox
-        register()
-        verifySignOutAndLogin()
-        attachScreenshot("账号-国际区-重开提示")
+        attachScreenshot("账号-国际区")
         app.terminate(); app.launch()
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch.exists)
         app.tabBars.buttons["我的"].tap()
         tapAccountElement(app.buttons["profile.account"])
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 15))
@@ -843,25 +821,10 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["account.restart"].exists)
         tapAccountElement(app.navigationBars["用户账号"].buttons.firstMatch)
         syncCurrentAccount()
-        app.tabBars.buttons["书库"].tap()
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch.exists)
-        app.tabBars.buttons["我的"].tap()
-        tapAccountElement(app.buttons["profile.account"])
-        XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 15))
-        // Region switching is part of the signed-out form, so sign out first.
-        reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
-        reveal(regions)
-        XCTAssertTrue(regions.waitForExistence(timeout: 10))
-        selectAccountRegion("中国区")
-        scrollAccountToTop()
-        XCTAssertTrue(app.buttons["account.mode.login"].waitForExistence(timeout: 15))
-        app.terminate(); app.launch()
-        XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI EPUB'")).firstMatch.waitForExistence(timeout: 15))
 
         func register() {
             let baseline = outbox.snapshot()
-            let mode = app.buttons["account.mode.register"]
+            let mode = app.segmentedControls["account.mode"].buttons["注册"]
             XCTAssertTrue(mode.waitForExistence(timeout: 10))
             tapAccountElement(mode)
             let email = app.textFields["account.emailField"]
@@ -882,7 +845,7 @@ final class NativeFrontendTests: XCTestCase {
 
         func verifySignOutAndLogin() {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
-            let mode = app.buttons["account.mode.login"]
+            let mode = app.segmentedControls["account.mode"].buttons["登录"]
             XCTAssertTrue(mode.waitForExistence(timeout: 15))
             tapAccountElement(mode)
             let secret = app.secureTextFields["account.password"]
@@ -936,22 +899,18 @@ final class NativeFrontendTests: XCTestCase {
 
     /// Local demo only: registration, rights refresh without self-grants and current-device revocation.
     func testAccountMembershipDevicesAndRightsRefresh() throws {
-        let outbox = try RegistrationTestOutbox(region: "CHINA")
+        let outbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
         let baseline = outbox.snapshot()
         let username = "region_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
         app.tabBars.buttons["我的"].tap()
         tapAccountElement(app.buttons["profile.account"])
-        let regions = app.buttons["account.region"]
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
         }
-        reveal(regions)
-        XCTAssertTrue(regions.waitForExistence(timeout: 15))
-        selectAccountRegion("中国区")
-        scrollAccountToTop()
-        let mode = app.buttons["account.mode.register"]
+        XCTAssertFalse(app.buttons["account.region"].exists)
+        let mode = app.segmentedControls["account.mode"].buttons["注册"]
         XCTAssertTrue(mode.waitForExistence(timeout: 15))
         tapAccountElement(mode)
         let email = app.textFields["account.emailField"]
@@ -1031,22 +990,18 @@ final class NativeFrontendTests: XCTestCase {
 
     /// A new account must not receive a trial or see a trial claim prompt.
     func testNoTrialOfferForNewAccount() throws {
-        let outbox = try RegistrationTestOutbox(region: "CHINA")
+        let outbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
         let baseline = outbox.snapshot()
         let username = "trial_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         let password = "fictional-native-password"
         print("LIBZORA_FICTIONAL_ACCOUNT:\(username)")
         app.tabBars.buttons["我的"].tap()
         tapAccountElement(app.buttons["profile.account"])
-        let regions = app.buttons["account.region"]
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
         }
-        reveal(regions)
-        XCTAssertTrue(regions.waitForExistence(timeout: 15))
-        selectAccountRegion("中国区")
-        scrollAccountToTop()
-        let mode = app.buttons["account.mode.register"]
+        XCTAssertFalse(app.buttons["account.region"].exists)
+        let mode = app.segmentedControls["account.mode"].buttons["注册"]
         XCTAssertTrue(mode.waitForExistence(timeout: 15))
         tapAccountElement(mode)
         let email = app.textFields["account.emailField"]
@@ -2825,27 +2780,6 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     /// Choose a region from the compact account-region menu.
-    private func selectAccountRegion(_ title: String) {
-        let control = app.buttons["account.region"]
-        reveal(control)
-        XCTAssertTrue(control.waitForExistence(timeout: 15))
-        control.tap()
-        let option = app.buttons[title].exists ? app.buttons[title] : app.menuItems[title]
-        XCTAssertTrue(option.waitForExistence(timeout: 5))
-        option.tap()
-    }
-
-    /// After changing the region at the bottom of the account form, return to
-    /// the login controls at the top without relying on a fixed offset.
-    private func scrollAccountToTop() {
-        for _ in 0..<12 {
-            let mode = app.buttons["account.mode.login"]
-            let username = app.staticTexts["account.username"]
-            if (mode.exists && mode.isHittable) || (username.exists && username.isHittable) { return }
-            app.swipeDown()
-        }
-    }
-
     private func assertCompactTypographyPanel() {
         let panel = app.otherElements["typography.panel"]
         XCTAssertTrue(panel.waitForExistence(timeout: 5))

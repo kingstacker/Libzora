@@ -70,8 +70,14 @@ struct NativeRegistrationLogicTests {
         precondition(!NativeAccountRegionPolicy.isRegistrationAvailable(region: NativeAccountRegionPolicy.chinaRegion))
         precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: 99))
         precondition(!NativeAccountRegionPolicy.isRegistrationAvailable(region: -1))
-        precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion, chinaAvailable: false, internationalAvailable: false))
-        precondition(NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.chinaRegion, chinaAvailable: true, internationalAvailable: true))
+        precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion, internationalAvailable: false))
+        precondition(NativeAccountRegionPolicy.isPresented(1))
+        for region in [nil, 0, -1, 99] as [Int?] {
+            precondition(!NativeAccountRegionPolicy.isPresented(region))
+            guard let region else { continue }
+            precondition(!NativeAccountRegionPolicy.isAccountAvailable(region: region, internationalAvailable: true))
+            precondition(!NativeAccountRegionPolicy.isRegistrationAvailable(region: region, internationalAvailable: true))
+        }
         print("Native registration logic: region policy, pending, six digits and legacy compatibility, expiry, resend cooldown, editing and Retry-After passed")
     }
 }

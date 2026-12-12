@@ -163,7 +163,7 @@ struct NativeProfilePage: View {
     /// Apple Account + iCloud grouping.
     @ViewBuilder private var accountSection: some View {
         profileCard {
-            if showAccountEntry {
+            if showAccountEntry, let current = account, store.isAccountAvailable(for: current.region) {
                 let signedIn = account?.isLoggedIn == true
                 let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
                 NavigationLink { NativeAccountPage(store: store) } label: {
@@ -193,6 +193,13 @@ struct NativeProfilePage: View {
                     .padding(.vertical, 16)
                     .contentShape(Rectangle())
                 }.accessibilityIdentifier("profile.account")
+                cardDivider()
+            } else if showAccountEntry, account != nil {
+                Text(L("当前书库暂不支持账号服务，仍可在本地阅读。"))
+                    .font(NativeTheme.font(14, relativeTo: .subheadline))
+                    .foregroundStyle(secondaryColor)
+                    .padding(16)
+                    .accessibilityIdentifier("profile.account.localOnly")
                 cardDivider()
             }
             NavigationLink { NativeSyncSettings(store: store) } label: {
@@ -333,8 +340,8 @@ struct NativeProfilePage: View {
     }
 
     private var accountSubtitle: String? {
-        guard account?.isLoggedIn == true else { return account?.region == 0 ? L("中国区账号暂未上线") : nil }
-        let region = account?.regionName ?? L("国际区")
+        guard let account, account.supportsAccountUI, account.isLoggedIn else { return nil }
+        let region = account.regionName
         guard let membership else { return region }
         switch membership.plan {
         case "trial": return region + L(" · 试用订阅 · ") + membership.planExpiryText

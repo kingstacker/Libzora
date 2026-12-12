@@ -335,9 +335,9 @@ struct NativeLibraryDisplayMenu: View {
         Menu {
             if let onSelectBooks {
                 Button(action: onSelectBooks) {
-                    Label(L("选择书籍"), systemImage: "checkmark.circle")
+                    Label(NativeLocalization.compact("select", fallback: L("选择书籍")), systemImage: "checkmark.circle")
                 }
-                .accessibilityIdentifier("library.selectBooks")
+                .accessibilityLabel(L("选择书籍")).accessibilityIdentifier("library.selectBooks")
             }
             Section(L("视图")) {
                 Picker(L("视图"), selection: Binding(get: {
@@ -348,9 +348,9 @@ struct NativeLibraryDisplayMenu: View {
                     if view != 2 { value.listView = view == 1 }
                     store.setPreferences(value)
                 })) {
-                    Label(L("网格视图"), systemImage: "square.grid.2x2").tag(0)
-                    Label(L("列表视图"), systemImage: "list.bullet").tag(1)
-                    Label(L("收藏夹视图"), systemImage: "folder").tag(2)
+                    Label(NativeLocalization.compact("grid", fallback: L("网格视图")), systemImage: "square.grid.2x2").tag(0)
+                    Label(NativeLocalization.compact("list", fallback: L("列表视图")), systemImage: "list.bullet").tag(1)
+                    Label(NativeLocalization.compact("collections", fallback: L("收藏夹视图")), systemImage: "folder").tag(2)
                 }
             }
             if !store.preferences.collectionsView {
@@ -359,7 +359,10 @@ struct NativeLibraryDisplayMenu: View {
                         var value = store.preferences; value.sort = sort
                         store.setPreferences(value)
                     })) {
-                        Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
+                        Text(NativeLocalization.compact("updated", fallback: L("最近更新"))).tag(0)
+                        Text(L("书名")).tag(1)
+                        Text(L("作者")).tag(2)
+                        Text(NativeLocalization.compact("added", fallback: L("添加时间"))).tag(3)
                     }
                 }
             }
@@ -379,7 +382,10 @@ struct NativeBookSortMenu: View {
                 var value = store.preferences; value.sort = sort
                 store.setPreferences(value)
             })) {
-                Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
+                Text(NativeLocalization.compact("updated", fallback: L("最近更新"))).tag(0)
+                Text(L("书名")).tag(1)
+                Text(L("作者")).tag(2)
+                Text(NativeLocalization.compact("added", fallback: L("添加时间"))).tag(3)
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .regular)).frame(width: 38, height: 44)

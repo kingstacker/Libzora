@@ -66,11 +66,21 @@ struct NativeMaterials: View {
         return ScrollView {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    NativePageTitle(title: L("阅读资料"), identifier: "page.materials")
-                    Spacer(minLength: 0)
+                    if #available(iOS 16, *), NativeLocalization.language == "en-US" {
+                        ViewThatFits(in: .horizontal) {
+                            NativePageTitle(title: L("阅读资料"), identifier: "page.materials").fixedSize()
+                            NativePageTitle(title: NativeLocalization.compact("notes", fallback: L("阅读资料")),
+                                            identifier: "page.materials")
+                                .accessibilityLabel(Text(L("阅读资料")))
+                        }
+                    } else {
+                        NativePageTitle(title: L("阅读资料"), identifier: "page.materials")
+                    }
+                    Spacer(minLength: NativeLocalization.language == "en-US" ? 10 : 0)
                     Text(count == 1 ? L("1 条") : L("{0} 条", count))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
                         .lineLimit(1).padding(.trailing, 10)
+                        .layoutPriority(NativeLocalization.language == "en-US" ? 1 : 0)
                     Menu {
                         Button(L("导出 Markdown")) { export(true) }; Button(L("导出纯文本")) { export(false) }
                     } label: {
@@ -83,14 +93,11 @@ struct NativeMaterials: View {
                     }
                         .disabled(exporting || count == 0).accessibilityLabel(L("导出阅读资料"))
                 }.modifier(NativePageMasthead())
-                Picker(L("筛选"), selection: $filter) {
-                    Text(L("全部")).tag("all")
-                    Text(L("划线")).tag("highlight")
-                    Text(L("笔记")).tag("note")
-                    Text(L("书签")).tag("bookmark")
-                    Text(L("思考")).tag("reflection")
-                }
-                .pickerStyle(.segmented)
+                NativeFilterPicker(selection: $filter, options: [
+                    ("all", L("全部"), ""), ("highlight", L("划线"), "highlighter"),
+                    ("note", L("笔记"), "note.text"), ("bookmark", L("书签"), "bookmark"),
+                    ("reflection", L("思考"), "lightbulb")
+                ])
                 .frame(maxWidth: NativeAdaptiveLayout.libraryFilterMaxWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, NativeAdaptiveLayout.pageInset)
@@ -345,8 +352,8 @@ struct NativeReadingDashboard: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
                         count: NativeAdaptiveLayout.dashboardColumns(pageWidth: width)), spacing: 10) {
                         statistic(L("已开始"), L("{0} 本", value.dashboard.booksStarted), detail: String(format: L("平均进度 %.1f%%"), value.dashboard.averageProgress))
-                        statistic(L("已读完"), L("{0} 本", value.dashboard.booksFinished), detail: L("共 {0} 本书", value.dashboard.books.count))
-                        statistic(L("书签"), "\(value.dashboard.bookmarkCount)")
+                        statistic(NativeLocalization.compact("finished", fallback: L("已读完")), L("{0} 本", value.dashboard.booksFinished), detail: L("共 {0} 本书", value.dashboard.books.count))
+                        statistic(NativeLocalization.compact("bookmarks", fallback: L("书签")), "\(value.dashboard.bookmarkCount)")
                         statistic(L("划线与笔记"), "\(value.dashboard.annotationCount)")
                     }
                     dailyChart(value)
@@ -405,11 +412,13 @@ struct NativeReadingDashboard: View {
         let maximum = max(1, values.map(\.activeSeconds).max() ?? 1)
         let selected = values.first { $0.id == picked } ?? values.first { $0.contains(snapshot.today) }
         let title = snapshot.period == 0 ? L("本周阅读时长") : snapshot.period == 1 ? L("本月阅读时长") : L("今年阅读时长")
+        let periodKey = snapshot.period == 0 ? "thisWeek" : snapshot.period == 1 ? "thisMonth" : "thisYear"
         let detail = (selected?.startDate ?? "") > snapshot.today ? L("尚未到来") : readingDuration(selected?.activeSeconds ?? 0)
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Text(title).font(NativeTheme.font(16, relativeTo: .headline))
-                    .lineLimit(2).minimumScaleFactor(0.85)
+                Text(NativeLocalization.compact(periodKey, fallback: title))
+                    .font(NativeTheme.font(16, relativeTo: .headline))
+                    .lineLimit(2).minimumScaleFactor(0.85).accessibilityLabel(Text(title))
                 Spacer(minLength: 0)
                 Picker(L("阅读周期"), selection: $period) { Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2) }
                     .pickerStyle(.segmented)

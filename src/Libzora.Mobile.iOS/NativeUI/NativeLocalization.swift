@@ -63,6 +63,13 @@ enum NativeLocalization {
         return preferredLanguages.compactMap(supported).first ?? "en-US"
     }
 
+    /// Short captions are specific to compact iOS controls, never full page
+    /// titles, spoken labels, other locales, or the shared desktop catalog.
+    static func compact(_ key: String, fallback: String) -> String {
+        guard language == "en-US" else { return fallback }
+        return catalogs["en-US"]?["iOS.compact." + key] ?? fallback
+    }
+
     static func text(_ source: String, arguments: [Any] = []) -> String {
         let active = language
         let template: String

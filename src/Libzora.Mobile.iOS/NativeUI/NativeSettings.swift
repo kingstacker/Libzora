@@ -124,8 +124,8 @@ struct NativeProfilePage: View {
                 }
                 cardDivider()
                 NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
-                    profileRow(title: L("朗读设置"))
-                }.accessibilityIdentifier("profile.speech")
+                    profileRow(title: NativeLocalization.compact("speech", fallback: L("朗读设置")))
+                }.accessibilityLabel(L("朗读设置")).accessibilityIdentifier("profile.speech")
                 cardDivider()
                 NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
                     profileRow(title: L("本地词典"))
@@ -261,7 +261,7 @@ struct NativeProfilePage: View {
                 apply: { $0.uiFont = $1 }
             )
         } label: {
-            profileRow(title: L("界面字体"), value: current)
+            profileRow(title: NativeLocalization.compact("appFont", fallback: L("界面字体")), value: current)
         }
         .accessibilityLabel(L("界面字体"))
         .accessibilityValue(current)

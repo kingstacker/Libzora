@@ -990,11 +990,11 @@ struct NativeReaderPage: View {
                 }.accessibilityLabel(L("下一章或下一页"))
             }.font(.system(size: 17, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(.horizontal, -10).padding(.top, 2)
             HStack(spacing: 0) {
-                tool(L("目录"), "list.bullet", identifier: "reader.目录") { panel = .toc }
+                tool(L("目录"), "list.bullet", identifier: "reader.目录", compactKey: "contents") { panel = .toc }
                 tool(reader.speechState == 0 || reader.speechState == 4 ? L("听书") : L("停止"), "headphones",
                      identifier: reader.speechState == 0 || reader.speechState == 4 ? "reader.听书" : "reader.停止") { run(speechActive ? "speechStop" : "speech") }
                 tool("AI", "sparkles", identifier: "reader.AI") { openAssistant(with: "") }
-                tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版") { panel = .typography }
+                tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版", compactKey: reader.isPdf ? nil : "type") { panel = .typography }
                     .popover(isPresented: typographyPopover, arrowEdge: .bottom) {
                         NativeTypographyPanel(
                             store: store,
@@ -1130,16 +1130,19 @@ struct NativeReaderPage: View {
         .accessibilityLabel(L("划线"))
         .accessibilityIdentifier("reader.划线")
     }
-    private func tool(_ title: String, _ image: String, identifier: String, action: @escaping () -> Void) -> some View {
+    private func tool(_ title: String, _ image: String, identifier: String, compactKey: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
                 if image == "Aa" { Text("Aa").font(NativeTheme.font(16)).frame(height: 21) }
                 else { Image(systemName: image).font(.system(size: 21, weight: .regular)).frame(height: 21) }
-                Text(title).font(NativeTheme.font(11, relativeTo: .caption2))
-                    .lineLimit(1).minimumScaleFactor(0.72)
+                Text(compactKey.map { NativeLocalization.compact($0, fallback: title) } ?? title)
+                    .font(NativeTheme.font(11, relativeTo: .caption2))
+                    .lineLimit(NativeLocalization.language == "en-US" ? nil : 1)
+                    .minimumScaleFactor(NativeLocalization.language == "en-US" ? 1 : 0.72)
+                    .fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity).frame(minHeight: 52).contentShape(Rectangle())
         }
-            .buttonStyle(NativeGlassToolbarButtonStyle()).accessibilityIdentifier(identifier)
+            .buttonStyle(NativeGlassToolbarButtonStyle()).accessibilityLabel(Text(title)).accessibilityIdentifier(identifier)
     }
     @ViewBuilder private func panelContent(_ panel: ReaderPanel) -> some View {
         switch panel {

@@ -44,7 +44,7 @@ public partial class ReaderPage
         _scrollInertiaVelocityY = velocity;
         _scrollInertiaLastTicks = now;
         _scrollInertiaLastFrameTicks = 0;
-        var frameDriven = _usesNativeFrontend && IsEpubScrollMode;
+        var frameDriven = _usesNativeFrontend && UsesContinuousChapterScroll;
         var topLevel = frameDriven ? TopLevel.GetTopLevel(host) : null;
         void OnFrame(TimeSpan _)
         {
@@ -67,7 +67,7 @@ public partial class ReaderPage
 
     private void OnScrollInertiaTimer(object? sender, EventArgs e)
     {
-        if (_usesNativeFrontend && IsEpubScrollMode && _scrollInertiaLastFrameTicks > 0
+        if (_usesNativeFrontend && UsesContinuousChapterScroll && _scrollInertiaLastFrameTicks > 0
             && (Stopwatch.GetTimestamp() - _scrollInertiaLastFrameTicks) / (double)Stopwatch.Frequency < 0.024)
             return;
         AdvanceScrollInertia();
@@ -75,7 +75,7 @@ public partial class ReaderPage
 
     private void AdvanceScrollInertia()
     {
-        if (_disposed || IsChromeVisible || (_turning && !IsEpubScrollMode)
+        if (_disposed || IsChromeVisible || (_turning && !UsesContinuousChapterScroll)
             || !IsContinuousVerticalScroll || IsMangaZoomed || _readerHost is not NativeReaderHost scrollHost)
         {
             StopScrollInertia();

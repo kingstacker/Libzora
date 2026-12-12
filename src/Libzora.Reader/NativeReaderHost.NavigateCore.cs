@@ -187,13 +187,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
                 double? resolvedCarryDown = null;
                 double? resolvedCarryUp = null;
-                if (handoffDown && IsContinuousProseScroll)
+                if (handoffDown && UsesContinuousChapterScroll)
                 {
                     // Include every signed finger/inertia delta while loading,
                     // including direction reversals and motion beyond the runway.
                     resolvedCarryDown = (handoffScrollOffset ?? 0.0) + _activeHandoffScrollDelta;
                 }
-                else if (handoffFromNextDelta.HasValue && IsContinuousProseScroll)
+                else if (handoffFromNextDelta.HasValue && UsesContinuousChapterScroll)
                 {
                     resolvedCarryUp = handoffFromNextDelta.Value - _activeHandoffScrollDelta;
                 }
@@ -240,7 +240,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     InstallContinuousScrollOffset(carryDown);
                 }
-                else if (resolvedCarryUp is { } carryUp && IsContinuousProseScroll)
+                else if (resolvedCarryUp is { } carryUp && UsesContinuousChapterScroll)
                 {
                     var targetOffset = ContinuousNextChapterStartY - carryUp;
                     InstallContinuousScrollOffset(targetOffset);
@@ -356,14 +356,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return engine.Compose(content, options, cancellationToken);
     }
 
-    private static ContinuousChapterPreview? ComposeScrollNextChapter(
+    private ContinuousChapterPreview? ComposeScrollNextChapter(
         string? nextChapterPath,
         TypesetLayoutOptions options,
         ReaderLayoutSettings settings,
         TypesetEngine engine,
         CancellationToken cancellationToken)
     {
-        if (!options.ContinuousScroll
+        if (!(options.ContinuousScroll || (SeamlessWebtoonChapters && options.SeamlessImageScroll))
             || string.IsNullOrWhiteSpace(nextChapterPath)
             || !File.Exists(nextChapterPath))
         {

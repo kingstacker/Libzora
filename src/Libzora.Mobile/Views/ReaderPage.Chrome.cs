@@ -66,7 +66,7 @@ public partial class ReaderPage
             double chapterRatio;
             if (_bookPageCounts.Length == _epubDocument.Chapters.Count)
             {
-                (chapter, chapterRatio) = IsEpubScrollMode
+                (chapter, chapterRatio) = UsesContinuousChapterScroll
                     ? ReaderBookProgressPolicy.MapScrollPercentToChapterTarget(_bookPageCounts, percent)
                     : ReaderBookProgressPolicy.MapPercentToChapterTarget(_bookPageCounts, percent);
             }
@@ -185,6 +185,7 @@ public partial class ReaderPage
     private bool IsMangaVerticalScroll => IsMangaMode && _shell.Preferences.Current.MangaDirection == (int)MobileMangaDirection.VerticalScroll;
     private bool IsEpubScrollMode => !_isPdf && !IsMangaMode && _layout.FlowMode == 0;
     private bool IsContinuousVerticalScroll => IsMangaVerticalScroll || IsEpubScrollMode;
+    private bool UsesContinuousChapterScroll => IsEpubScrollMode || (_usesNativeFrontend && IsMangaVerticalScroll);
     private bool IsMangaZoomed => IsMangaMode && _readerHost is NativeReaderHost manga && manga.MangaZoom > 1.01;
     private bool IsMangaPannable => IsMangaZoomed || IsMangaVerticalScroll;
     private bool IsRightToLeftPaging => (!_isPdf && _shell.Preferences.Current.MangaMode && _shell.Preferences.Current.MangaDirection == (int)MobileMangaDirection.RightToLeft)

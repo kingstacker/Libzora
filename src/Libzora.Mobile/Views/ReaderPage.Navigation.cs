@@ -330,6 +330,7 @@ public partial class ReaderPage
 
     private void SyncScrollNextChapterPath(NativeReaderHost host, int chapter)
     {
+        host.SeamlessWebtoonChapters = _usesNativeFrontend;
         string? nextPath = null;
         if (_epubDocument is not null)
         {
@@ -421,7 +422,7 @@ public partial class ReaderPage
                 if (targetChapter >= 0)
                 {
                     await prepSession.EnsureChapterReadyAsync(targetChapter, cancellationToken);
-                    if (IsEpubScrollMode)
+                    if (UsesContinuousChapterScroll)
                     {
                         var nextReading = ResolveReadingChapter(targetChapter + 1, 1);
                         if (nextReading > targetChapter && nextReading < doc.Chapters.Count)
@@ -614,7 +615,7 @@ public partial class ReaderPage
                 if (direction != 0 && !_turning && !_disposed && IsContinuousVerticalScroll
                     && _readerHost is NativeReaderHost host)
                 {
-                    if (!IsEpubScrollMode)
+                    if (!UsesContinuousChapterScroll)
                     {
                         StopScrollInertia();
                     }
@@ -719,7 +720,7 @@ public partial class ReaderPage
         var pages = Math.Max(1, host.PageCount);
         var page = Math.Clamp(host.CurrentPage, 0, pages - 1);
         var pagePosition = BookPagePosition(page, pages);
-        _overallProgress = IsEpubScrollMode
+        _overallProgress = UsesContinuousChapterScroll
             ? CalculateEpubProgressFraction(host.GetScrollState().Ratio)
             : CalculateEpubProgressFraction(page, pages);
         PresentPosition(title, pagePosition, deferNativePresentation);

@@ -4,7 +4,7 @@ using Libzora.Layout;
 
 namespace Libzora;
 
-/// <summary>Bounded, two-sided chapter runway for finger-locked prose scrolling.</summary>
+/// <summary>Bounded, two-sided chapter runway for finger-locked scrolling.</summary>
 public sealed partial class NativeReaderHost
 {
     private sealed record ContinuousChapterPreview(
@@ -27,10 +27,10 @@ public sealed partial class NativeReaderHost
     private double _partialScrollOverflow;
     private Uri? _loadedChapterSource;
 
-    private bool HasNextContinuousPreview => IsContinuousProseScroll
+    private bool HasNextContinuousPreview => UsesContinuousChapterScroll
         && _layout?.IsComplete == true && _scrollNextChapterLayout is { Pages.Count: > 0 };
 
-    private bool HasPreviousContinuousPreview => IsContinuousProseScroll
+    private bool HasPreviousContinuousPreview => UsesContinuousChapterScroll
         && _scrollPreviousChapterPreview is { Layout.IsComplete: true, Layout.Pages.Count: > 0 };
 
     private double ContinuousPreviousChapterStartY => HasPreviousContinuousPreview
@@ -39,7 +39,7 @@ public sealed partial class NativeReaderHost
 
     public bool IsContinuousScrollHandoffPending => _activeHandoffDirection != 0;
     public bool IsNavigationPending => _composePending;
-    public bool IsReadingPositionInLoadedChapter => !IsContinuousProseScroll
+    public bool IsReadingPositionInLoadedChapter => !UsesContinuousChapterScroll
         || (_scrollOffset + _partialScrollOverflow >= 0
             && (!HasNextContinuousPreview || _scrollOffset + _partialScrollOverflow < ContinuousNextChapterStartY));
     public string? LoadedChapterPath => _content?.ChapterPath;
@@ -58,7 +58,7 @@ public sealed partial class NativeReaderHost
     }
 
     private ContinuousChapterPreview? CaptureContinuousChapter() =>
-        IsContinuousProseScroll && !HasLoadedFootnoteFragment && _content is not null && _layout is { IsComplete: true }
+        UsesContinuousChapterScroll && !HasLoadedFootnoteFragment && _content is not null && _layout is { IsComplete: true }
             && _installedLayoutSettings is not null
             ? new(_content.ChapterPath, _content, _layout, _installedLayoutSettings) : null;
 
@@ -74,7 +74,7 @@ public sealed partial class NativeReaderHost
     {
         _scrollOffset = ClampLiveScrollOffset(requested);
         var remaining = requested - _scrollOffset;
-        _partialScrollOverflow = IsContinuousProseScroll
+        _partialScrollOverflow = UsesContinuousChapterScroll
             && ((remaining > 0 && (_layout?.IsComplete == false || _scrollNextChapterPath is not null))
                 || (remaining < 0 && _scrollPreviousChapterPath is not null)) ? remaining : 0;
     }
@@ -83,7 +83,7 @@ public sealed partial class NativeReaderHost
     private bool CancelReversedContinuousHandoff(double? down, double? up)
     {
         var canceled = down is < 0 || up is <= 0;
-        if (!canceled || !IsContinuousProseScroll || _content is null) return false;
+        if (!canceled || !UsesContinuousChapterScroll || _content is null) return false;
         var originalOffset = _activeHandoffScrollOrigin + _activeHandoffScrollDelta;
         _activeHandoffDirection = 0;
         _activeHandoffScrollDelta = 0;
@@ -100,7 +100,7 @@ public sealed partial class NativeReaderHost
     /// <summary>Replay residual motion after the mobile navigation lock releases.</summary>
     public void ContinueContinuousScrollAfterNavigation()
     {
-        if (_disposed || !IsContinuousProseScroll || _composePending || IsContinuousScrollHandoffPending) return;
+        if (_disposed || !UsesContinuousChapterScroll || _composePending || IsContinuousScrollHandoffPending) return;
         var requested = _scrollOffset + _partialScrollOverflow;
         if (requested < 0 && _scrollPreviousChapterPath is not null)
         {
@@ -123,7 +123,7 @@ public sealed partial class NativeReaderHost
     private void PreloadPreviousContinuousChapter()
     {
         _previousChapterPreviewCts?.Cancel();
-        if (!IsContinuousProseScroll || _scrollPreviousChapterPath is not { } path
+        if (!UsesContinuousChapterScroll || _scrollPreviousChapterPath is not { } path
             || _content is null || _options is null) return;
         var settings = _settings;
         var options = _options;

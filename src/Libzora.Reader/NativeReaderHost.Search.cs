@@ -168,7 +168,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         var viewportWidth = Math.Max(1, Bounds.Width);
         var viewportHeight = Math.Max(1, Bounds.Height);
-        if (IsContinuousProseScroll)
+        if (UsesContinuousChapterScroll)
         {
             var maximum = MaxScrollOffset;
             var ratio = maximum > 0 ? Math.Clamp(_scrollOffset / maximum, 0, 1)

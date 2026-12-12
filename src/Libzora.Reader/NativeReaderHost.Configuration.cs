@@ -108,10 +108,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (!IsSpread || !_settings.MangaMode)
             _spreadCompanionLayout = null;
 
-        var scrollNextNeeded = IsContinuousProseScroll
+        var scrollNextNeeded = UsesContinuousChapterScroll
             && !string.IsNullOrEmpty(_scrollNextChapterPath)
             && !string.Equals(_scrollNextChapterPath, _scrollNextChapterLayoutPath, StringComparison.OrdinalIgnoreCase);
-        if (!IsContinuousProseScroll)
+        if (!UsesContinuousChapterScroll)
         {
             _scrollNextChapterLayout = null;
             _scrollNextChapterLayoutPath = null;

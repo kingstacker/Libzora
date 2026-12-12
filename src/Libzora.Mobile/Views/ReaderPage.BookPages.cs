@@ -94,7 +94,7 @@ public partial class ReaderPage
         EnsureBookPageCountsScheduled(document);
         if (_bookPageCounts.Length == document.Chapters.Count)
         {
-            return IsEpubScrollMode
+            return UsesContinuousChapterScroll
                 ? ReaderBookProgressPolicy.CalculateScrollFraction(_bookPageCounts, _chapterIndex, chapterRatio)
                 : ReaderBookProgressPolicy.CalculateFraction(_bookPageCounts, _chapterIndex, chapterRatio);
         }

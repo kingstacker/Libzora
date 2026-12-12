@@ -282,6 +282,10 @@ internal sealed class S3SyncState
     public string StorageIdentity { get; set; } = string.Empty;
     public DateTimeOffset? LastSyncAt { get; set; }
     public S3SyncSnapshot? LastUploadedSnapshot { get; set; }
+    // Device-local retry state, not a successful baseline. Keeps encrypted
+    // uploads addressable before the first snapshot publishes their random salt.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? PendingBlobNamingSalts { get; set; }
     public List<S3SyncTombstone> Tombstones { get; set; } = [];
     // Local-only knowledge used by the lazy book-file download flow. These
     // fields are intentionally kept out of S3SyncSnapshot: the wire format

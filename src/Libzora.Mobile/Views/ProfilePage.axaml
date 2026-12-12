@@ -132,7 +132,7 @@
                       VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
         </Grid>
       </Button>
-      <Button Classes="row" Click="OnVersionClick">
+      <Button Classes="row" Name="VersionRow">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="版本" VerticalAlignment="Center" />
           <TextBlock Grid.Column="1" Name="VersionText" Classes="muted" FontSize="14"

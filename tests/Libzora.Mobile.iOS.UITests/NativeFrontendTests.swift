@@ -2206,6 +2206,14 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 5))
         tabs.buttons["维基百科"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.wikipedia"].waitForExistence(timeout: 10))
+        let send = app.buttons["reader.dictionary.wikipedia.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.label.contains("wikipedia.org"))
+        tabs.buttons["本地词典"].tap()
+        XCTAssertFalse(send.exists)
+        tabs.buttons["维基百科"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
         let result = app.descendants(matching: .any)["reader.dictionary.wikipedia.result"]
         let noResult = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '没有找到同名维基百科条目'")).firstMatch

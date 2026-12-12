@@ -253,9 +253,11 @@ internal sealed partial class IOSNativeFrontend
             case "settings.membership.kick":
                 await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);
                 return Data(("message", UiText.Get("设备已退出登录。")));
+#if DEBUG
             case "settings.developer.toggle":
-                if (!_shell.TryToggleDeveloperMode(Text(args, "password"))) throw new InvalidOperationException(UiText.Get("密码错误"));
+                _shell.ToggleDeveloperMode();
                 break;
+#endif
             case "settings.legal.get":
                 return LegalDocuments.GetDocument(Text(args, "kind") switch
                 {

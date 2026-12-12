@@ -146,6 +146,7 @@ public partial class ReaderPage
     private Task? _activeTransitionTask;
     private long _activeTurnId;
     private ReaderTransitionPlayer.InteractiveTransitionSession? _interactiveDrag;
+    private NativeReaderHost? _chapterDragHost;
     private int _interactiveDragDirection;
     private int _interactiveDragVisualDirection;
     private bool _dragAttempted;
@@ -164,7 +165,9 @@ public partial class ReaderPage
         TransitionFront,
         TransitionEdge,
         ReaderPaper,
-        ReaderHostSlot);
+        ReaderHostSlot,
+        PageInk: _usesNativeFrontend && !_isPdf && !IsMangaMode && !IsEpubScrollMode
+            ? _readerHost as NativeReaderHost : null);
 
     private static int ResolveTransitionAnimation(MobilePageAnimation animation) => animation switch
     {
@@ -226,7 +229,12 @@ public partial class ReaderPage
 
     private void RevertPendingDragScroll()
     {
-        if (_readerHost is NativeReaderHost host && _interactiveDragDirection != 0)
+        if (_chapterDragHost is { } preview)
+        {
+            _chapterDragHost = null;
+            preview.EndChapterDragPreview();
+        }
+        else if (_readerHost is NativeReaderHost host && _interactiveDragDirection != 0)
         {
             _suppressScrollUpdatesDuringDrag = true;
             try
@@ -491,7 +499,7 @@ public partial class ReaderPage
     {
         if (!_ready || IsChromeVisible || _isPdf || _turning) return;
         if (_activeTransitionTask is { IsCompleted: false }) return;
-        if (_readerHost is not NativeReaderHost host || !host.IsLayoutComplete) return;
+        if (_readerHost is not NativeReaderHost host || host.IsNavigationPending) return;
 
         var animation = IsPowerSavingActive
             ? ReaderTransitionPlayer.AnimationNone
@@ -500,7 +508,10 @@ public partial class ReaderPage
             return;
 
         var direction = MobileReaderPagingPolicy.SwipeDirection(dx, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
-        if (direction == 0 || !host.CanTurn(direction)) return;
+        if (direction == 0) return;
+        var boundary = !host.CanTurn(direction);
+        if (!host.IsLayoutComplete && !host.PaginatedChapterPreloadEnabled) return;
+        if (boundary && !host.CanPreviewChapterDrag(direction)) return;
 
         var visualDirection = MobileReaderPagingPolicy.VisualDirection(direction, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
         _suppressScrollUpdatesDuringDrag = true;
@@ -512,8 +523,23 @@ public partial class ReaderPage
             return;
         }
 
-        host.SetResumeMarker(null);
-        host.TurnPage(direction);
+        if (boundary)
+        {
+            // The preview is paint-only. Leave progress, bookmarks and speech
+            // on the outgoing page until the user commits the gesture.
+            _suppressScrollUpdatesDuringDrag = false;
+            if (!host.TryBeginChapterDragPreview(direction))
+            {
+                session.Cancel();
+                return;
+            }
+            _chapterDragHost = host;
+        }
+        else
+        {
+            host.SetResumeMarker(null);
+            host.TurnPage(direction);
+        }
         _interactiveDrag = session;
         _interactiveDragDirection = direction;
         _interactiveDragVisualDirection = visualDirection;
@@ -679,11 +705,10 @@ public partial class ReaderPage
         var remaining = Math.Abs(target - drag.Progress);
         var durationMs = MobileReaderPagingPolicy.SwipeSettleDuration(
             remaining, _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation);
-        var task = drag.FinishAsync(
-            target,
-            durationMs,
-            transitionCts.Token,
-            onBeforeReset: commit ? CommitPendingDragScroll : RevertPendingDragScroll);
+        var task = _chapterDragHost is { } preview
+            ? FinishChapterDragAsync(preview, drag, commit, durationMs, transitionCts.Token)
+            : drag.FinishAsync(target, durationMs, transitionCts.Token,
+                onBeforeReset: commit ? CommitPendingDragScroll : RevertPendingDragScroll);
         _activeTransitionTask = task;
         try
         {

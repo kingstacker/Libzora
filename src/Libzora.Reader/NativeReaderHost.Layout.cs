@@ -332,6 +332,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public override void Render(DrawingContext context)
     {
+        if (_chapterDragBitmap is { } preview)
+        {
+            context.DrawImage(preview, new Rect(Bounds.Size));
+            return;
+        }
         if (TryRenderCachedScroll(context)) return;
         var width = Math.Max(1, Bounds.Width);
         var height = Math.Max(1, Bounds.Height);

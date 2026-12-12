@@ -3,6 +3,14 @@ import UIKit
 import Combine
 import ImageIO
 
+extension NativeStore {
+    var ambientFallbackCovers: [NativeVisibleCover] {
+        library.filter { $0.coverPath != nil }
+            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
+            .prefix(18).compactMap { NativeVisibleCover($0) }
+    }
+}
+
 struct NativeShell: View {
     @ObservedObject var store: NativeStore
     @ObservedObject private var previewCenter = NativeBookPreviewCenter.shared
@@ -16,14 +24,6 @@ struct NativeShell: View {
         case 2: return .dark
         default: return systemColorScheme
         }
-    }
-    private var ambientBooks: [LibraryBook] {
-        Array(store.library.filter { $0.coverPath != nil }
-            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }.prefix(18))
-    }
-    private var ambientKey: String {
-        guard store.preferences.colorfulMode else { return "off" }
-        return ambientBooks.map { "\($0.coverPath ?? "")|\($0.updatedAt)" }.joined(separator: "\n")
     }
     private var showingLaunch: Bool { store.preparingLibrary || store.restoringReader }
     private var showingWelcome: Bool {
@@ -39,15 +39,24 @@ struct NativeShell: View {
             store.seriesSnapshot(for: request.seriesID).map { (request, $0) }
         }
         GeometryReader { geometry in
-            TabView(selection: $selectedTab) {
-                NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
-                NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
-                NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
-                NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+            // A stable parent owns the launch task. Do not construct and lay out
+            // an empty library under the icon, then rebuild it for the snapshot.
+            // Failure must mount the same tabs so the retry button remains usable.
+            ZStack {
+                if store.preparingLibrary {
+                    Color.clear
+                } else {
+                    TabView(selection: $selectedTab) {
+                        NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
+                        NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
+                        NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
+                        NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+                    }
+                }
             }
             .opacity(showingLaunch ? 0 : 1)
             .offset(x: showingWelcome && !UIAccessibility.isReduceMotionEnabled ? geometry.size.width : 0)
@@ -115,14 +124,17 @@ struct NativeShell: View {
         }
         .modifier(NativeFeedback(store: store, active: store.readerBook == nil))
         .disabled(store.restartRequired || store.dataBusy)
-        .task(id: ambientKey) {
-            guard store.preferences.colorfulMode else {
-                store.ambient.clear(); return
+        // The library array has copy-on-write identity on unrelated shell
+        // updates. Only order the recent covers when the input actually changes.
+        .task(id: store.preferences.colorfulMode ? store.library : nil) {
+            guard store.preferences.colorfulMode else { store.ambient.clear(); return }
+            let fallback = store.ambientFallbackCovers
+            guard !fallback.isEmpty else {
+                if store.libraryLoaded { store.ambient.clear() }
+                return
             }
-            if store.library.isEmpty { store.ambient.visibleColors = [] }
-            let paths = ambientBooks.compactMap(\.coverPath)
-            let colors = await Task.detached(priority: .utility) { NativeAmbientPalette.extract(paths: paths) }.value
-            guard !Task.isCancelled else { return }
+            let colors = await store.ambient.sampler.fallback(fallback)
+            guard !Task.isCancelled, store.preferences.colorfulMode else { return }
             if store.ambient.fallbackColors != colors {
                 store.ambient.fallbackColors = colors
             }
@@ -132,6 +144,9 @@ struct NativeShell: View {
         }
         .onReceive(store.$preparingLibrary) { preparing in
             if !preparing { showRequestedTabIfPossible() }
+        }
+        .onReceive(store.$libraryLoaded) { loaded in
+            if loaded && !store.preparingLibrary { showRequestedTabIfPossible() }
         }
         .onReceive(store.$readerPresentationActive) { active in
             if !active { showRequestedTabIfPossible() }
@@ -144,11 +159,13 @@ struct NativeShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .overlay {
             if store.restartRequired {
@@ -215,11 +232,11 @@ struct NativeShell: View {
         store.widgetNavigationTask?.cancel()
         let revision = store.widgetNavigationIntent.revision
         store.widgetNavigationTask = Task { @MainActor in
-            // @Published delivers before its stored value changes.
-            await Task.yield()
+            // This new MainActor task runs after the publishing setter returns.
+            guard !Task.isCancelled else { return }
             // A target tab needs the modal gone, not a completed database
             // save. Book opens still serialize behind closingReader separately.
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else { return }
             // Switch the tab quietly under the active snapshot/icon overlay while the destination loads.
@@ -239,12 +256,8 @@ struct NativeShell: View {
                   CACurrentMediaTime() < readinessDeadline {
                 await NativeDisplayFrame.waitForCommit()
             }
-            if store.launchBrandActive {
-                await store.waitForMinimumLaunchBrandHold()
-                await store.waitForInitialAmbientColorsIfNeeded()
-                guard !Task.isCancelled else { return }
-            }
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard !Task.isCancelled else { return }
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else {
                 if store.pendingOpenBookId == nil && store.requestedTab == nil {

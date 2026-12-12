@@ -149,8 +149,31 @@ struct NativeLibraryLogicTests {
               "iPad top inset matches legacy 24pt floor minus internal page margin")
     }
 
+    private static func testReadingFormats() {
+        check(!book("1", "Single", files: ["Story"]).hasMultipleFiles, "Single-file details need no format chooser")
+        check(book("2", "Two copies", files: ["Story", "Story"]).hasMultipleFiles,
+              "Use file identities, not distinct names or a preferred format")
+        let payload = #"""
+        {"preferredFileId":"remote","files":[
+          {"id":"remote","name":"Book.pdf","format":"PDF","size":"2 MB","readable":true,"local":false},
+          {"id":"notes","name":"Notes.bin","format":"BIN","size":"1 KB","readable":false,"local":true},
+          {"id":"epub","name":"Book.epub","format":"EPUB","size":"1 MB","readable":true,"local":true},
+          {"id":"pdf","name":"Book.pdf","format":"PDF","size":"2 MB","readable":true,"local":true}
+        ]}
+        """#
+        guard let snapshot = try? JSONDecoder().decode(NativeBookFilesSnapshot.self, from: Data(payload.utf8))
+        else { fatalError("The book.files contract must remain decodable") }
+        check(snapshot.readingFiles.map(\.id) == ["epub", "pdf", "remote"],
+              "Downloaded formats come first even if the last-read file is cloud-only")
+        check(snapshot.readingFiles.filter(\.canReadLocally).map(\.id) == ["epub", "pdf"],
+              "Only exact local, supported files can be picked for reading")
+        check(snapshot.files.map(\.id) == ["remote", "notes", "epub", "pdf"] && snapshot.preferredFileId == "remote",
+              "Building a reading list must not alter the export list or recent file")
+    }
+
     static func main() {
         testAdaptiveLayout()
+        testReadingFormats()
         check(NativeSeriesPresentationPolicy.duration(reduceMotion: false) == 0.26,
               "Panel and badge share a 260ms animation and teardown boundary")
         check(NativeSeriesPresentationPolicy.duration(reduceMotion: true) == 0.12,

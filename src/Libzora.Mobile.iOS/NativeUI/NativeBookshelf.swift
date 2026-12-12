@@ -22,11 +22,9 @@ struct NativeLibraryPage: View {
     @StateObject private var bookDestinations = NativeShelfBookDestinations()
     @StateObject private var scrollState = NativeLibraryScrollState()
     @State private var mastheadHeight: CGFloat = NativeAdaptiveLayout.mastheadTopInset + NativeAdaptiveLayout.mastheadHeight + 4
-    @State private var pageVisible = false
-    @State private var viewportSize: CGSize = .zero
-    @State private var visibleCovers: [NativeVisibleCover] = []
-    @State private var visibleRegions: [NativeAmbientCoverRegion] = []
-    @State private var sampledColors: [NativeVisibleCover: NativeAmbientColor] = [:]
+    private var tracksAmbient: Bool {
+        isActive && store.readerBook == nil && store.preferences.colorfulMode && !store.preferences.collectionsView
+    }
 
     /// Page labels sit on the colour wash rather than a card; keep them readable there.
     private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
@@ -83,6 +81,7 @@ struct NativeLibraryPage: View {
                     else if store.preferences.collectionsView { foldersView(width: pageWidth) }
                     else { booksView(width: pageWidth) }
                 }
+                .coordinateSpace(name: NativeLibraryScrollState.contentSpace)
                 .frame(width: pageWidth)
                 .frame(maxWidth: .infinity)
                 .background {
@@ -101,17 +100,6 @@ struct NativeLibraryPage: View {
                 .modifier(NativeLibraryScrollPhaseObserver(state: scrollState))
                 .accessibilityIdentifier(store.libraryLoaded ? "library.ready" : "library.loading")
                 .coordinateSpace(name: NativeLibraryScrollState.space)
-                .onAppear {
-                    viewportSize = geometry.size
-                    scrollState.onScrollBucketChanged = { offset in
-                        updateVisibleAmbientRegions(offset: offset)
-                    }
-                    updateVisibleAmbientRegions(offset: scrollState.offset)
-                }
-                .onChange(of: geometry.size) { size in
-                    viewportSize = size
-                    updateVisibleAmbientRegions(offset: scrollState.offset)
-                }
                 .overlay(alignment: .top) {
                     NativeLibraryFloatingMastheadHost(chrome: scrollState.chrome, slideDistance: mastheadHeight) {
                         masthead(floating: true)
@@ -177,143 +165,10 @@ struct NativeLibraryPage: View {
                 }
             }
         }
-        .onAppear {
-            pageVisible = true
-            updateVisibleAmbientRegions(offset: scrollState.offset)
-            publishVisibleColors()
-        }
-        .onDisappear { pageVisible = false }
-        .onChange(of: isActive) { active in
-            if active {
-                updateVisibleAmbientRegions(offset: scrollState.offset)
-                publishVisibleColors()
-            }
-        }
-        .onChange(of: store.preferences.colorfulMode) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
-        .onChange(of: store.preferences.listView) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
-        .onChange(of: store.preferences.galleryMode) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
-        .onChange(of: store.preferences.collectionsView) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
-        .onChange(of: store.preferences.stackBookSeries) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
-        .onChange(of: books.map(\.id)) { _ in updateVisibleAmbientRegions(offset: scrollState.offset) }
+        .onAppear { scrollState.setAmbientActive(tracksAmbient, ambient: store.ambient) }
+        .onDisappear { scrollState.setAmbientActive(false, ambient: store.ambient) }
+        .onChange(of: tracksAmbient) { scrollState.setAmbientActive($0, ambient: store.ambient) }
         .task(id: filterRequest) { await updateFilterResults(for: filterRequest) }
-        .task(id: visibleCovers) {
-            guard store.preferences.colorfulMode else { return }
-            let missing = visibleCovers.filter {
-                sampledColors[$0] == nil && store.ambient.sampledCoverColors[$0] == nil
-            }
-            guard !missing.isEmpty else {
-                publishVisibleColors()
-                return
-            }
-            // Coalesce boundary changes without doing image decoding on each frame.
-            do { try await Task.sleep(nanoseconds: 120_000_000) }
-            catch { return }
-            let stillMissing = visibleCovers.filter {
-                sampledColors[$0] == nil && store.ambient.sampledCoverColors[$0] == nil
-            }
-            guard !stillMissing.isEmpty else {
-                publishVisibleColors()
-                return
-            }
-            let samples = await Task.detached(priority: .utility) {
-                stillMissing.compactMap { cover -> (NativeVisibleCover, NativeAmbientColor)? in
-                    guard let color = NativeAmbientPalette.extract(paths: [cover.path]).first else { return nil }
-                    return (cover, color)
-                }
-            }.value
-            guard !Task.isCancelled else { return }
-            if sampledColors.count > 300 {
-                let keep = Set(visibleCovers)
-                sampledColors = sampledColors.filter { keep.contains($0.key) }
-            }
-            for (cover, color) in samples {
-                sampledColors[cover] = color
-                store.ambient.sampledCoverColors[cover] = color
-            }
-            publishVisibleColors()
-        }
-    }
-    private func updateVisibleAmbientRegions(offset: CGFloat) {
-        guard isActive, pageVisible, store.readerBook == nil, store.preferences.colorfulMode,
-              !store.preferences.collectionsView else { return }
-        let currentBooks = books
-        let stack = store.preferences.stackBookSeries && query.isEmpty && filter == 0 && advancedFilter.count == 0
-        let displayed: [LibraryBook] = stack
-            ? NativeBookSeries.entries(currentBooks).compactMap { entry in
-                switch entry {
-                case .book(let book): return book
-                case .series(let series): return store.frontBook(for: series)
-                }
-            }
-            : currentBooks
-        guard !displayed.isEmpty, viewportSize.height > 0 else { return }
-
-        let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: viewportSize.width)
-        let hasContinue = query.isEmpty && filter <= 1 && store.continueBookId.flatMap { id in
-            currentBooks.first { $0.id == id }
-        } != nil
-        let headerHeight: CGFloat = 124 + (hasContinue ? 92 : 0)
-        let viewportH = max(1, viewportSize.height)
-        let listView = store.preferences.listView
-        let gallery = store.preferences.galleryMode && !listView
-        let cols = listView ? 1 : max(1, NativeBookShelf.columnCount(pageWidth: pageWidth))
-        let coverW = NativeBookShelf.coverWidth(pageWidth: pageWidth)
-        let rowStride: CGFloat = listView
-            ? 86
-            : coverW * 1.45 + (gallery ? 18 : 74)
-        let totalRows = (displayed.count + cols - 1) / cols
-        guard totalRows > 0 else { return }
-
-        let firstRow = max(0, min(totalRows - 1, Int(floor((offset - headerHeight) / rowStride))))
-        let lastRow = max(firstRow, min(totalRows - 1, Int(floor((offset + viewportH - headerHeight) / rowStride))))
-
-        var regions: [NativeAmbientCoverRegion] = []
-        regions.reserveCapacity(9)
-        for rowIdx in firstRow...lastRow {
-            let rowTop = headerHeight + CGFloat(rowIdx) * rowStride
-            let rowBottom = rowTop + rowStride
-            let visibleTop = max(offset, rowTop)
-            let visibleBottom = min(offset + viewportH, rowBottom)
-            let fraction = Double(max(0, visibleBottom - visibleTop)) / Double(max(1, rowStride))
-            let rowCenterY = (visibleTop + visibleBottom) / 2 - offset
-            let bandRow = min(2, max(0, Int(rowCenterY / viewportH * 3)))
-            let visibility = max(0.25, (fraction * 4).rounded() / 4)
-
-            for colIdx in 0..<cols {
-                let idx = rowIdx * cols + colIdx
-                guard idx < displayed.count else { break }
-                guard let path = displayed[idx].coverPath else { continue }
-                let bandCol = listView || cols <= 1 ? 1 : min(2, colIdx * 3 / cols)
-                regions.append(NativeAmbientCoverRegion(
-                    cover: NativeVisibleCover(path: path, version: displayed[idx].updatedAt),
-                    column: bandCol,
-                    row: bandRow,
-                    visibility: visibility))
-                if regions.count == 9 { break }
-            }
-            if regions.count == 9 { break }
-        }
-
-        let covers = regions.map(\.cover)
-        if covers != visibleCovers { visibleCovers = covers }
-        if regions != visibleRegions {
-            visibleRegions = regions
-            publishVisibleColors()
-        }
-    }
-    private func publishVisibleColors() {
-        guard isActive, pageVisible, store.readerBook == nil, store.preferences.colorfulMode,
-              !store.preferences.collectionsView else { return }
-        let samples = visibleRegions.compactMap { region -> NativeAmbientSample? in
-            guard let color = sampledColors[region.cover] ?? store.ambient.sampledCoverColors[region.cover] else { return nil }
-            return NativeAmbientSample(color: color, column: region.column, row: region.row,
-                                       visibility: region.visibility)
-        }
-        let colors = NativeAmbientPalette.regionalColors(samples)
-        guard !colors.isEmpty, store.ambient.visibleColors != colors else { return }
-        // `NativeAmbientBackground` animates color transitions locally so scroll
-        // updates never schedule cross-tree SwiftUI animations on the shelf grid.
-        store.ambient.visibleColors = colors
     }
     private func masthead(floating: Bool) -> some View {
         HStack(spacing: 0) {
@@ -426,7 +281,7 @@ struct NativeLibraryPage: View {
                     .foregroundStyle(mutedText).padding(.bottom, 14)
                 if books.isEmpty { emptyView }
                 else {
-                    NativeBookShelf(store: store, books: books, pageWidth: pageWidth, tracksVisibleCovers: true,
+                    NativeBookShelf(store: store, books: books, pageWidth: pageWidth, ambientScroll: tracksAmbient ? scrollState : nil,
                                     stackSeries: store.preferences.stackBookSeries && query.isEmpty
                                         && filter == 0 && advancedFilter.count == 0,
                                     selectionMode: selection.active,

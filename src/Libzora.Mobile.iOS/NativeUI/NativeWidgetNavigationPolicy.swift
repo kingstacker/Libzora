@@ -33,6 +33,18 @@ struct NativeWidgetNavigationIntent {
 }
 
 enum NativeWidgetNavigationPolicy {
+    enum LaunchDestination { case shelf, tab, reader, retry }
+
+    static let launchTransitionDuration = 0.18
+
+    /// The first library result, never a timer or a cosmetic task, gates entry.
+    static func launchDestination(libraryLoaded: Bool, cancelled: Bool,
+                                  requestedTab: Int?, hasReader: Bool) -> LaunchDestination {
+        guard libraryLoaded && !cancelled else { return .retry }
+        if requestedTab != nil { return .tab }
+        return hasReader ? .reader : .shelf
+    }
+
     /// Backend opening/closing flags are intentionally not presentation gates.
     /// Tabs need only a prepared shell and an actually dismissed reader modal.
     static func canPresentTab(libraryPreparing: Bool, readerVisible: Bool) -> Bool {

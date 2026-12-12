@@ -15,12 +15,22 @@ public sealed class IOSFileImportSource : IFileImportSource
 
     public async Task<IReadOnlyList<string>> PickFilesAsync(CancellationToken cancellationToken = default)
     {
+        var batch = await PickBatchAsync(booksOnly: false, cancellationToken);
+        // Non-book callers (e.g. profile/backup restore) must not silently
+        // substitute the next item if the requested item was unreadable.
+        if (batch.Failures.Count == 0) return batch.Files;
+        ReleaseFiles(batch.Files);
+        throw new InvalidOperationException(string.Join("\n", batch.Failures));
+    }
+
+    internal async Task<IOSImportBatch> PickBatchAsync(bool booksOnly, CancellationToken cancellationToken)
+    {
         await _pickerGate.WaitAsync(cancellationToken);
-        try { return await PickFilesCoreAsync(cancellationToken); }
+        try { return await PickFilesCoreAsync(booksOnly, cancellationToken); }
         finally { _pickerGate.Release(); }
     }
 
-    private static async Task<IReadOnlyList<string>> PickFilesCoreAsync(CancellationToken cancellationToken)
+    private static async Task<IOSImportBatch> PickFilesCoreAsync(bool booksOnly, CancellationToken cancellationToken)
     {
         var picked = new TaskCompletionSource<IReadOnlyList<NSUrl>>(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -51,10 +61,10 @@ public sealed class IOSFileImportSource : IFileImportSource
             }
         });
 
+        IReadOnlyList<NSUrl> urls;
         try
         {
-            var urls = await picked.Task.WaitAsync(cancellationToken);
-            return await CopyToCacheAsync(urls, cancellationToken);
+            urls = await picked.Task.WaitAsync(cancellationToken);
         }
         finally
         {
@@ -72,89 +82,48 @@ public sealed class IOSFileImportSource : IFileImportSource
             });
             await dismissed.Task;
         }
-    }
-
-    private static async Task<IReadOnlyList<string>> CopyToCacheAsync(
-        IReadOnlyList<NSUrl> urls,
-        CancellationToken cancellationToken)
-    {
-        if (urls.Count == 0) return [];
-
-        var directory = Path.Combine(Path.GetTempPath(), "imports");
-        Directory.CreateDirectory(directory);
-
-        var batchDirectory = Path.Combine(directory, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(batchDirectory);
-
-        var files = new List<string>(urls.Count);
-        try
+        return await Task.Run(async () =>
         {
-            foreach (var url in urls)
+            var batch = new IOSImportBatch();
+            try
             {
+                foreach (var url in urls)
+                    await batch.StagePickedAsync(url.Path, booksOnly, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (url.Path is not { } source || !File.Exists(source)) continue;
-
-                var access = url.StartAccessingSecurityScopedResource();
-                try
-                {
-                    var name = SafeFileName(url.LastPathComponent);
-                    var target = Path.Combine(batchDirectory, name);
-                    if (File.Exists(target))
-                    {
-                        var collisionDirectory = Path.Combine(directory, Guid.NewGuid().ToString("N"));
-                        Directory.CreateDirectory(collisionDirectory);
-                        target = Path.Combine(collisionDirectory, name);
-                    }
-                    files.Add(target);
-                    await using var input = File.OpenRead(source);
-                    await using var output = File.Create(target);
-                    await input.CopyToAsync(output, cancellationToken);
-                }
-                finally
-                {
-                    if (access) url.StopAccessingSecurityScopedResource();
-                }
+                return batch;
             }
-            return files;
-        }
-        catch
-        {
-            DeleteFiles(files);
-            throw;
-        }
+            catch
+            {
+                IOSImportBatch.DeleteFiles(batch.Files);
+                throw;
+            }
+        }, cancellationToken);
     }
 
-    public void ReleaseFiles(IReadOnlyList<string> files) => DeleteFiles(files);
+    public void ReleaseFiles(IReadOnlyList<string> files) => IOSImportBatch.DeleteFiles(files);
 
-    /// <summary>
-    /// Copies a security-scoped external file URL (for example from Files or Share/Open In)
-    /// into the temporary import directory before the system revokes access.
-    /// </summary>
-    internal static string? CopyExternalUrlToCache(NSUrl url)
-    {
-        if (!url.IsFileUrl || url.Path is not { } source || !File.Exists(source)) return null;
-        var directory = Path.Combine(Path.GetTempPath(), "imports");
-        Directory.CreateDirectory(directory);
-        var fileDirectory = Path.Combine(directory, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(fileDirectory);
-        var target = Path.Combine(fileDirectory, SafeFileName(url.LastPathComponent));
-        var access = url.StartAccessingSecurityScopedResource();
-        try
-        {
-            File.Copy(source, target, overwrite: true);
-        }
-        catch
-        {
-            DeleteFiles([target]);
-            throw;
-        }
-        finally
-        {
-            if (access) url.StopAccessingSecurityScopedResource();
-        }
-        CleanupInboxCopyIfNeeded(source);
-        return target;
-    }
+    internal static Task<IOSImportBatch> CopyExternalUrlToCacheAsync(NSUrl url) =>
+        IOSImportBatch.StageExternalAsync(url.LastPathComponent,
+            url.StartAccessingSecurityScopedResource, url.StopAccessingSecurityScopedResource, target =>
+            {
+                // Use the coordinated URL, which can differ from the incoming
+                // URL. Never let a managed exception escape a native callback.
+                using var coordinator = new NSFileCoordinator();
+                Exception? failure = null;
+                var copied = false;
+                coordinator.CoordinateRead(url, 0, out var error, resolved =>
+                {
+                    try
+                    {
+                        File.Copy(resolved.Path ?? throw new FileNotFoundException(), target);
+                        copied = true;
+                    }
+                    catch (Exception ex) { failure = ex; }
+                });
+                if (failure is not null) throw failure;
+                if (error is not null || !copied) throw new IOException();
+                if (url.Path is { } source) CleanupInboxCopyIfNeeded(source);
+            });
 
     private static void CleanupInboxCopyIfNeeded(string sourcePath)
     {
@@ -166,23 +135,6 @@ public sealed class IOSFileImportSource : IFileImportSource
         try { File.Delete(fullSource); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-
-    internal static void DeleteFiles(IEnumerable<string> files)
-    {
-        var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "imports")) + Path.DirectorySeparatorChar;
-        foreach (var file in files)
-        {
-            if (!Path.GetFullPath(file).StartsWith(root, StringComparison.Ordinal)) continue;
-            try { File.Delete(file); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            var parent = Path.GetDirectoryName(Path.GetFullPath(file));
-            if (parent is null || !parent.StartsWith(root, StringComparison.Ordinal)) continue;
-            try { Directory.Delete(parent); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
     }
 
     private static UIViewController? TopViewController()
@@ -203,14 +155,4 @@ public sealed class IOSFileImportSource : IFileImportSource
             controller = presented;
         return controller;
     }
-
-    private static string SafeFileName(string? name)
-    {
-        var trimmed = Path.GetFileName(name);
-        if (string.IsNullOrWhiteSpace(trimmed)) trimmed = $"import-{Guid.NewGuid():N}";
-        foreach (var invalid in Path.GetInvalidFileNameChars())
-            trimmed = trimmed.Replace(invalid, '_');
-        return trimmed;
-    }
-
 }

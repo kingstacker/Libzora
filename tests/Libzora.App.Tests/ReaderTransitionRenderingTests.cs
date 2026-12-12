@@ -203,8 +203,10 @@ public sealed class ReaderTransitionRenderingTests(SettingsUiSession session)
         return true;
     }, CancellationToken.None);
 
-    [Fact]
-    public Task HiDpiCapturePreservesFullViewportWithoutBottomMagnification() => session.Session.Dispatch(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task HiDpiCapturePreservesFullViewportWithoutBottomMagnification(bool singlePass) => session.Session.Dispatch(async () =>
     {
         var paper = new SolidColorBrush(Colors.White);
         var content = new InkPage();
@@ -229,11 +231,12 @@ public sealed class ReaderTransitionRenderingTests(SettingsUiSession session)
         {
             window.Show();
             await ReaderTests.Render();
-            var surface = new ReaderTransitionSurface(hostSlot, snapshot, trail, front, edge, root, hostSlot);
+            var surface = new ReaderTransitionSurface(hostSlot, snapshot, trail, front, edge, root, hostSlot, content);
             const double scaling = 3.0;
-            using var backdrop = ReaderTransitionPlayer.CaptureBackdrop(surface, scaling)!;
-            using var captured = ReaderTransitionPlayer.Capture(hostSlot, backdrop, scaling)!;
-            Assert.NotNull(backdrop);
+            using var backdrop = singlePass ? null : ReaderTransitionPlayer.CaptureBackdrop(surface, scaling);
+            using var captured = singlePass
+                ? ReaderTransitionPlayer.CaptureBackdrop(surface, scaling, includeContent: true)
+                : ReaderTransitionPlayer.Capture(hostSlot, backdrop!, scaling);
             Assert.NotNull(captured);
             Assert.Equal(360 * 3, captured.PixelSize.Width);
             Assert.Equal(240 * 3, captured.PixelSize.Height);

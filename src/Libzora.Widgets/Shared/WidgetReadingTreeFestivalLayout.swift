@@ -57,6 +57,21 @@ struct KkTreeFestivalScene: Equatable {
         return KkTreeFestivalScene(motif: motif, primaryBounds: bounds)
     }
 
+    /// A garland can hang across a canopy but should never cross the eyes of
+    /// a reading pet. The same transform applies at every milestone and size.
+    var petTransform: CGAffineTransform {
+        switch motif {
+        case .pairedLanterns, .lanternFestoon, .pennantGarland:
+            return CGAffineTransform(translationX: -5, y: -28)
+        case .heartGarland: return CGAffineTransform(translationX: 0, y: -23)
+        case .weepingWillow, .chrysanthemums: return CGAffineTransform(translationX: -11, y: 0)
+        case .wrappedZongzi: return CGAffineTransform(translationX: 0, y: -31)
+        case .starAndBaubles:
+            return CGAffineTransform(translationX: -5, y: -11).scaledBy(x: 1, y: 0.6)
+        default: return .identity
+        }
+    }
+
     func mappedBounds(in size: CGSize) -> CGRect {
         let viewport = KkTreeSkeleton.viewport(in: size)
         return CGRect(origin: viewport.map(primaryBounds.origin),

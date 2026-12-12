@@ -37,3 +37,27 @@ struct NativePendingMaterialDeletes {
     mutating func finish(_ id: String) { ids.remove(id) }
     func includes(_ id: String) -> Bool { ids.contains(id) }
 }
+
+/// Each explicit send is scoped to one visible word. Re-rendering (including
+/// appearance changes) has no authority to start a network request.
+struct NativeWikipediaConsent {
+    struct Request: Equatable {
+        let term: String
+        fileprivate let id = UUID()
+    }
+
+    private(set) var pending: Request?
+
+    mutating func approve(term: String, showingWikipedia: Bool) {
+        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showingWikipedia, !query.isEmpty, pending == nil else { return }
+        pending = Request(term: query)
+    }
+
+    mutating func cancel() { pending = nil }
+
+    func accepts(_ request: Request, term: String, showingWikipedia: Bool) -> Bool {
+        showingWikipedia && pending == request
+            && request.term == term.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

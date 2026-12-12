@@ -289,8 +289,9 @@ internal sealed partial class IOSNativeFrontend
             ?? throw new InvalidOperationException(UiText.Get("Kindle 邮箱只接收 EPUB 或 PDF。"));
         var path = _shell.Modules.Library.Books.GetAbsoluteFilePath(file);
         if (!File.Exists(path)) throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请先打开一次以下载。"));
-        await _shell.Modules.Integrations.KindleEmail.SendAsync(settings, path, book.Title, cancellationToken: token);
-        _shell.ShowToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
+        if (await IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+                settings, path, book.Title, ConfirmAsync, _shell.Modules.Integrations.KindleEmail.SendAsync, token))
+            _shell.ShowToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
     }
 
     private string? ResolveExistingCoverPath(string? coverPath)

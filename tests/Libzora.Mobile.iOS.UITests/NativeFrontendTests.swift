@@ -2183,6 +2183,14 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 5))
         tabs.buttons["维基百科"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.wikipedia"].waitForExistence(timeout: 10))
+        let send = app.buttons["reader.dictionary.wikipedia.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.label.contains("wikipedia.org"))
+        tabs.buttons["本地词典"].tap()
+        XCTAssertFalse(send.exists)
+        tabs.buttons["维基百科"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
         let result = app.descendants(matching: .any)["reader.dictionary.wikipedia.result"]
         let noResult = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '没有找到同名维基百科条目'")).firstMatch
@@ -2306,15 +2314,32 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         let entryId = entry.identifier
         let position = app.staticTexts["reader.position"]
-        // Real touches in both the cover and the title area only fold children.
-        book.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5)).tap()
+        let headerId = book.identifier
+        let headerFrame = book.frame
+        let cover = book.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5))
+        XCTAssertEqual(book.value as? String, "收起")
+        attachScreenshot("阅读资料-封面行初始")
+        // Keep a press long enough to inspect feedback during a simulator recording.
+        cover.press(forDuration: 0.35)
         XCTAssertTrue(waitUntil { !self.app.buttons[entryId].exists })
+        XCTAssertEqual(book.identifier, headerId)
+        XCTAssertEqual(book.frame, headerFrame)
+        XCTAssertEqual(book.value as? String, "展开")
         XCTAssertFalse(position.exists)
         attachScreenshot("阅读资料-封面行收起")
+        cover.tap()
+        XCTAssertTrue(app.buttons[entryId].waitForExistence(timeout: 10))
+        XCTAssertEqual(book.value as? String, "收起")
+        XCTAssertEqual(book.frame, headerFrame)
+        XCTAssertFalse(position.exists)
+        attachScreenshot("阅读资料-封面行展开")
+
+        // The chevron and title share the same target and never enter the reader.
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { !self.app.buttons[entryId].exists })
         book.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons[entryId].waitForExistence(timeout: 10))
         XCTAssertFalse(position.exists)
-        attachScreenshot("阅读资料-封面行展开")
 
         app.buttons[entryId].tap()
         XCTAssertTrue(position.waitForExistence(timeout: 40))

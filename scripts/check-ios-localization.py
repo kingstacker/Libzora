@@ -16,6 +16,9 @@ PLACEHOLDER = re.compile(r"(?<!\{)\{([0-9]+)(?:,[+-]?[0-9]+)?(?::[^{}]+)?\}(?!\}
 # deliberately use their own names so they can be found in either language.
 VERBATIM = {"京华老宋体", "简体中文", "繁體中文", "日本語"}
 TARGET_LANGUAGES = ("en-US", "zh-Hant", "ja-JP", "de-DE", "fr-FR", "ko-KR", "es-ES", "it-IT", "pt-BR")
+# AGENTS.md: maintain zh-CN source, English and Traditional Chinese during development.
+# New languages are strict until explicitly deferred. Existing translations are always checked.
+DEFERRED_LANGUAGES = {"ja-JP", "de-DE", "fr-FR", "ko-KR", "es-ES", "it-IT", "pt-BR"}
 ALLOW_HAN_LANGUAGES = {"zh-Hant", "ja-JP"}
 
 
@@ -115,6 +118,35 @@ def swift_strings(text: str) -> list[SwiftString]:
     return result
 
 
+def valid_placeholders(source: str, translated: str) -> bool:
+    for text in (source, translated):
+        remainder = PLACEHOLDER.sub("", text).replace("{{", "").replace("}}", "")
+        if "{" in remainder or "}" in remainder:
+            return False
+    return Counter(PLACEHOLDER.findall(source)) == Counter(PLACEHOLDER.findall(translated))
+
+
+def mobile_catalog(path: Path, language: str) -> dict[str, str]:
+    """Validate each file before merging: a later override must not hide broken data."""
+    def unique(pairs: list[tuple[str, str]]) -> dict[str, str]:
+        entries = dict(pairs)
+        if len(entries) != len(pairs):
+            raise ValueError("duplicate catalog key")
+        return entries
+
+    entries = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError("expected a non-empty catalog object")
+    for source, value in entries.items():
+        if not source.strip() or not isinstance(value, str) or not value.strip():
+            raise ValueError(f"empty or invalid entry: {source!r}")
+        if not valid_placeholders(source, value):
+            raise ValueError(f"formatting arguments differ: {source!r}")
+        if language not in ALLOW_HAN_LANGUAGES and HAN.search(value) and source not in VERBATIM:
+            raise ValueError(f"translation still contains Han characters: {source!r}")
+    return entries
+
+
 def catalogs(root: Path) -> dict[str, dict[str, str]]:
     namespace = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 
@@ -133,14 +165,25 @@ def catalogs(root: Path) -> dict[str, dict[str, str]]:
     result: dict[str, dict[str, str]] = {}
     for language in TARGET_LANGUAGES:
         values: dict[str, str] = dict(shared_english) if language == "en-US" else {}
+        primary = localization_dir / f"Strings.{language}.json"
+        if not primary.is_file():
+            raise ValueError(f"missing catalog: {primary.name}")
         for path in sorted(localization_dir.glob(f"*.{language}.json")):
-            values.update(json.loads(path.read_text(encoding="utf-8")))
+            try:
+                values.update(mobile_catalog(path, language))
+            except ValueError as error:
+                raise ValueError(f"{path.name}: {error}") from error
         result[language] = values
     return result
 
 
-def check(root: Path) -> int:
-    by_language = catalogs(root)
+def check(root: Path, strict: bool = False) -> int:
+    try:
+        by_language = catalogs(root)
+    except (OSError, ValueError, ET.ParseError) as error:
+        print(f"Invalid localization catalog: {error}")
+        return 1
+    fallbacks: Counter[str] = Counter()
     english = by_language["en-US"]
     failures: list[str] = []
     keys: set[str] = set()
@@ -179,19 +222,28 @@ def check(root: Path) -> int:
                 line = text.count("\n", 0, match.start()) + 1
                 failures.append(f"{path.relative_to(root)}:{line}: missing backend translation: {source!r}")
     for source in sorted(keys):
-        source_placeholders = Counter(PLACEHOLDER.findall(source))
+        # NativeLocalization.text and MobileUiTextCatalog.Translate both fall back
+        # to English. Never fall back to the Chinese source for an absent English key.
+        fallback = english.get(source, "")
+        can_fallback = (bool(fallback.strip()) and valid_placeholders(source, fallback)
+                        and (source in VERBATIM or not HAN.search(fallback)))
         for language in TARGET_LANGUAGES:
             values = by_language[language]
             if source not in values:
+                if not strict and language in DEFERRED_LANGUAGES and can_fallback:
+                    fallbacks[language] += 1
+                    continue
                 failures.append(f"[{language}] missing translation: {source!r}")
                 continue
             translated = values[source]
-            if not translated:
+            if not translated.strip():
                 failures.append(f"[{language}] empty translation: {source!r}")
             if language not in ALLOW_HAN_LANGUAGES and HAN.search(translated) and source not in VERBATIM:
                 failures.append(f"[{language}] translation still contains Han characters: {source!r}: {translated!r}")
-            if source_placeholders != Counter(PLACEHOLDER.findall(translated)):
+            if not valid_placeholders(source, translated):
                 failures.append(f"[{language}] formatting arguments differ: {source!r}: {translated!r}")
+    for language, count_missing in sorted(fallbacks.items()):
+        print(f"[{language}] {count_missing} missing translations using English fallback (run --strict for details)")
     for failure in failures:
         print(failure)
     print(f"iOS UI localization ({len(TARGET_LANGUAGES)} target languages): {count} native and {backend_count} backend occurrences, {len(keys)} source keys; {len(failures)} errors")
@@ -201,7 +253,9 @@ def check(root: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    return check(parser.parse_args().root.resolve())
+    parser.add_argument("--strict", action="store_true", help="require all translations for stable release validation")
+    args = parser.parse_args()
+    return check(args.root.resolve(), args.strict)
 
 
 if __name__ == "__main__":

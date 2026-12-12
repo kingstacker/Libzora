@@ -58,7 +58,9 @@ python3 scripts/generate-desktop-localization.py   # desktop-only; zh-Hant needs
 python3 scripts/desktop-localization/auto-translate.py   # batched desktop translation; --merge-only writes maps
 python3 scripts/auto-translate-website.py          # batched website translation
 python3 scripts/auto-translate-legal.py --page privacy --language de-DE
-python3 scripts/check-ios-localization.py
+python3 -I scripts/test-ios-localization.py
+python3 -I scripts/check-ios-localization.py          # development: reports seven deferred languages' English fallbacks
+python3 -I scripts/check-ios-localization.py --strict # required for stable release: no missing translations
 python3 scripts/check-desktop-localization.py
 python3 scripts/check-website-localization.py
 ```

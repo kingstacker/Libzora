@@ -12,6 +12,7 @@ struct NativeMarkdownView: View {
     private let imageMaxHeight: CGFloat
     private let selectable: Bool
     private let blockSpacing: CGFloat
+    private let materialCardLayout: Bool
     private let onCitationTap: ((AiSource) -> Void)?
 
     init(
@@ -22,15 +23,17 @@ struct NativeMarkdownView: View {
         imageMaxHeight: CGFloat = 320,
         selectable: Bool = true,
         blockSpacing: CGFloat = 10,
+        materialCardLayout: Bool = false,
         onCitationTap: ((AiSource) -> Void)? = nil
     ) {
-        self.blocks = NativeMarkdownParser.parse(source)
+        self.blocks = NativeMarkdownParser.parse(source, preserveParagraphIndentation: materialCardLayout)
         self.baseSize = fontSize
         self.muted = muted
         self.sources = sources
         self.imageMaxHeight = imageMaxHeight
         self.selectable = selectable
         self.blockSpacing = blockSpacing
+        self.materialCardLayout = materialCardLayout
         self.onCitationTap = onCitationTap
     }
 
@@ -60,7 +63,8 @@ struct NativeMarkdownView: View {
             muted: muted,
             sources: sources,
             imageMaxHeight: imageMaxHeight,
-            blockSpacing: blockSpacing
+            blockSpacing: blockSpacing,
+            materialCardLayout: materialCardLayout
         )
     }
 }
@@ -74,6 +78,7 @@ private struct NativeMarkdownBlocks: View {
     var sources: [AiSource] = []
     var imageMaxHeight: CGFloat = 320
     var blockSpacing: CGFloat = 10
+    var materialCardLayout = false
 
     private var textColor: Color { muted ? NativeTheme.secondary : NativeTheme.ink }
 
@@ -87,16 +92,13 @@ private struct NativeMarkdownBlocks: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(textColor)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, materialCardLayout ? 2 : 0)
                 case let .paragraph(text):
-                    Text(NativeMarkdownInlineRenderer.attributed(text, baseSize: baseSize, muted: muted))
-                        .font(NativeTheme.font(baseSize))
-                        .lineSpacing(baseSize >= 15 ? 5 : 3)
-                        .foregroundStyle(textColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                    paragraph(text)
                 case let .list(items):
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            HStack(alignment: materialCardLayout ? .top : .firstTextBaseline, spacing: 8) {
                                 if let checked = item.checked {
                                     Image(systemName: checked ? "checkmark.square.fill" : "square")
                                         .font(.system(size: max(13, baseSize - 1), weight: .regular))
@@ -114,7 +116,8 @@ private struct NativeMarkdownBlocks: View {
                                     muted: muted,
                                     sources: sources,
                                     imageMaxHeight: imageMaxHeight,
-                                    blockSpacing: blockSpacing
+                                    blockSpacing: blockSpacing,
+                                    materialCardLayout: materialCardLayout
                                 )
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -126,20 +129,7 @@ private struct NativeMarkdownBlocks: View {
                 case let .math(latex):
                     NativeMarkdownMathBlock(latex: latex, baseSize: baseSize)
                 case let .quote(inner):
-                    HStack(alignment: .top, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(NativeTheme.strong)
-                            .frame(width: 3)
-                        NativeMarkdownBlocks(
-                            blocks: inner,
-                            baseSize: baseSize,
-                            muted: true,
-                            sources: sources,
-                            imageMaxHeight: imageMaxHeight,
-                            blockSpacing: blockSpacing
-                        )
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                    quote(inner)
                 case .rule:
                     Rectangle()
                         .fill(NativeTheme.divider)
@@ -152,6 +142,56 @@ private struct NativeMarkdownBlocks: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func paragraph(_ text: String) -> some View {
+        // Reuse the card's UIKit line layout for plain prose. Keep rich SwiftUI
+        // spans (links, inline math, emphasis, code) on their existing renderer.
+        if materialCardLayout, let plain = NativeMarkdownInlineParser.plainProse(text) {
+            NativeMaterialBodyText(text: plain, fontSize: baseSize, secondary: muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(NativeMarkdownInlineRenderer.attributed(text, baseSize: baseSize, muted: muted))
+                .font(NativeTheme.font(baseSize))
+                .lineSpacing(materialCardLayout ? 4 : (baseSize >= 15 ? 5 : 3))
+                .foregroundStyle(textColor)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func quote(_ inner: [NativeMarkdownBlock]) -> some View {
+        let source = materialCardLayout ? NativeMarkdownParser.materialQuoteSource(inner.last) : nil
+        let body = source == nil ? inner : Array(inner.dropLast())
+        return HStack(alignment: .top, spacing: materialCardLayout ? 8 : 10) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(materialCardLayout ? NativeTheme.muted.opacity(0.34) : NativeTheme.strong)
+                .frame(width: materialCardLayout ? 2 : 3)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                NativeMarkdownBlocks(
+                    blocks: body,
+                    baseSize: baseSize,
+                    muted: true,
+                    sources: sources,
+                    imageMaxHeight: imageMaxHeight,
+                    blockSpacing: blockSpacing,
+                    materialCardLayout: materialCardLayout
+                )
+                if let source {
+                    Text(verbatim: "— " + source)
+                        .font(NativeTheme.font(max(12, baseSize - 2), relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.muted)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: materialCardLayout ? .infinity : nil, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func headingSize(_ level: Int) -> CGFloat {

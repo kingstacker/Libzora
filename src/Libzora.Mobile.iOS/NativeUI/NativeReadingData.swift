@@ -232,9 +232,10 @@ struct NativeMaterials: View {
             },
             onDelete: { await delete(item) }
         ) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
                 if item.kind == "highlight" || item.kind == "note" {
                     NativeHighlightVerticalIndicator(style: item.underlineStyle, colorHex: item.highlightColor)
+                        .frame(width: 18, alignment: .center)
                 } else {
                     Image(systemName: item.kind == "bookmark" ? "bookmark" : "square.and.pencil")
                         .font(.system(size: 17, weight: .regular)).foregroundStyle(mutedText).frame(width: 18).padding(.top, 1)
@@ -248,7 +249,8 @@ struct NativeMaterials: View {
                             muted: false,
                             imageMaxHeight: 240,
                             selectable: false,
-                            blockSpacing: 8
+                            blockSpacing: 10,
+                            materialCardLayout: true
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
@@ -691,7 +693,7 @@ private struct NativeMedalReveal: Shape {
 /// Justified, non-interactive body text for material cards. Disables iOS's
 /// default push-out line-break strategy so CJK excerpts and notes align cleanly
 /// to the trailing card margin without ragged right-side gaps.
-private struct NativeMaterialBodyText: View {
+struct NativeMaterialBodyText: View {
     let text: String
     let fontSize: CGFloat
     let secondary: Bool

@@ -43,7 +43,23 @@ final class NativeFishAudioModelTests: XCTestCase {
         waitForModel("S3 Pro")
         app.buttons["speech.save"].tap()
         XCTAssertTrue(engine.waitForNonExistence(timeout: 10))
+        // Losing the entitlement in a new process exposes system-only
+        // settings even with an existing Fish model and saved selection.
+        let memberArguments = app.launchArguments
         app.terminate()
+        app.launchArguments.removeAll { $0 == "--native-member-entitlement-fixture=lifetime" }
+        app.launch()
+        openSettings(requirePremiumPicker: false)
+        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(engine.exists)
+        XCTAssertTrue(voice.exists)
+        app.buttons["speech.save"].tap()
+        XCTAssertTrue(app.buttons["speech.save"].waitForNonExistence(timeout: 10))
+
+        // Paying again restores the parked Fish configuration; saving
+        // Free system speech did not overwrite either the model or provider.
+        app.terminate()
+        app.launchArguments = memberArguments
         app.launch()
         openSettings()
         waitForModel("S3 Pro")
@@ -64,12 +80,12 @@ final class NativeFishAudioModelTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         openSettings(requirePremiumPicker: false)
-        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.segmentedControls["speech.provider"].exists)
         XCTAssertTrue(app.buttons["speech.system.voice"].exists)
         XCTAssertFalse(app.secureTextFields["speech.fish.key"].exists)
         app.buttons["speech.save"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].firstMatch.waitForNonExistence(timeout: 10))
     }
 
     private func waitForModel(_ name: String) {

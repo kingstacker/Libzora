@@ -349,10 +349,11 @@ struct NativeSettingsRow: View {
     var chevron = true
     var detailColor = NativeTheme.muted
     var verticalPadding: CGFloat = 13
+    var preservesFullValue = false
     var body: some View {
         let _ = uiFont
         HStack(spacing: 8) {
-            if #available(iOS 16, *), NativeLocalization.language == "en-US", !value.isEmpty {
+            if #available(iOS 16, *), !value.isEmpty, preservesFullValue || NativeLocalization.language == "en-US" {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         Text(title).font(NativeTheme.font()).fixedSize()
@@ -362,6 +363,9 @@ struct NativeSettingsRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title).font(NativeTheme.font())
                         Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor)
+                            .multilineTextAlignment(preservesFullValue ? .trailing : .leading)
+                            .frame(maxWidth: preservesFullValue ? .infinity : nil,
+                                   alignment: preservesFullValue ? .trailing : .leading)
                     }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
@@ -370,7 +374,11 @@ struct NativeSettingsRow: View {
                 if !value.isEmpty { Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).lineLimit(1).minimumScaleFactor(0.85) }
             }
             if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(detailColor.opacity(0.85)) }
-        }.frame(minHeight: 22).padding(.vertical, verticalPadding).contentShape(Rectangle())
+        }
+        .frame(minHeight: 22)
+        .padding(.vertical, verticalPadding)
+        .frame(minHeight: preservesFullValue ? 44 : nil)
+        .contentShape(Rectangle())
     }
 }
 

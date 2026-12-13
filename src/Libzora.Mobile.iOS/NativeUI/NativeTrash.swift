@@ -29,7 +29,7 @@ struct NativeTrash: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.trailing, 80).padding(16)
-                            .background(NativeTheme.surface.opacity(store.preferences.colorfulMode ? 0.85 : 1),
+                            .background(NativeTheme.surface.opacity(store.isColorfulModeActive ? 0.85 : 1),
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         // This sibling overlay is above, not inside, the card's UIKit touch layer.

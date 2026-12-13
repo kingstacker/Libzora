@@ -60,9 +60,17 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=20261213-membership`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
+      if (language !== "en-US" && !copy.membershipPreviewTitle) {
+        // Deferred language catalogs retain their existing translations. New
+        // launch details fall back to English rather than older offers.
+        const english = await loadTranslations("en-US");
+        for (const [key, value] of Object.entries(english)) {
+          if (key.startsWith("membershipPreview") && !copy[key]) copy[key] = value;
+        }
+      }
       translationCache.set(language, copy);
       return copy;
     }

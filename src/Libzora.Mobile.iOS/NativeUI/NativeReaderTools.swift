@@ -219,7 +219,7 @@ struct NativeDictionary: View {
                     if !localStatus.isEmpty {
                         Text(localStatus)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                     }
                 }
             }
@@ -271,7 +271,7 @@ struct NativeDictionary: View {
                     Text(L("支持 MDX（可同时选择配套 CSS）、TXT、TSV、CSV 等词典格式。"))
                 }
                 .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
             .disabled(managementBusy)
         }.navigationTitle(L("本地词典")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)

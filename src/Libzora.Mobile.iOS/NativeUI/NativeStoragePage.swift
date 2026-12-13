@@ -27,11 +27,11 @@ struct NativeStoragePage: View {
     @State private var message: String?
 
     private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
-    private var detailColor: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    private var secondaryColor: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 
     private var cardDividerColor: Color {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         }
         return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
@@ -76,7 +76,7 @@ struct NativeStoragePage: View {
             .padding(.bottom, 28)
         }
         .background {
-            if store.preferences.colorfulMode {
+            if store.isColorfulModeActive {
                 NativeAmbientBackground()
             } else {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
@@ -231,7 +231,7 @@ struct NativeStoragePage: View {
         return VStack(spacing: 0) { content() }
             .frame(maxWidth: .infinity)
             .background {
-                if store.preferences.colorfulMode {
+                if store.isColorfulModeActive {
                     shape.fill(.regularMaterial)
                 } else {
                     shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
@@ -240,7 +240,7 @@ struct NativeStoragePage: View {
             .clipShape(shape)
             .overlay {
                 shape.stroke(
-                    store.preferences.colorfulMode
+                    store.isColorfulModeActive
                         ? Color.white.opacity(scheme == .dark ? 0.12 : 0.45)
                         : (scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)),
                     lineWidth: 0.5

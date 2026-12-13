@@ -198,7 +198,7 @@ struct NativeMastheadGlass: View {
         ZStack {
             Rectangle().fill(.regularMaterial)
             NativeTheme.page.opacity(0.15)
-            if store.preferences.colorfulMode {
+            if store.isColorfulModeActive {
                 NativeAmbientWash(colorsOverride: colors).opacity(0.22)
             }
         }

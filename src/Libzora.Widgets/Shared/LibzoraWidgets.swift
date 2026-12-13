@@ -9,7 +9,7 @@ struct KkProvider: TimelineProvider {
     private func configured(_ entry: KkEntry) -> KkEntry {
         var result = entry
         #if os(iOS)
-        if showsCompanion { result.companion = ReadingCompanion.load(from: KkSnapshotStore.rootURL) }
+        if showsCompanion { result.companion = ReadingCompanion.allowed(from: KkSnapshotStore.rootURL, at: entry.date) }
         #endif
         return result
     }
@@ -29,7 +29,14 @@ struct KkProvider: TimelineProvider {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
         let midnightRollover = tomorrow?.addingTimeInterval(2) ?? twentyMinutes
         let next = min(twentyMinutes, midnightRollover)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        var entries = [entry]
+        #if os(iOS)
+        if showsCompanion, entry.companion != .tree,
+           let expiry = ReadingCompanion.perksDeadline(from: KkSnapshotStore.rootURL), expiry > now {
+            entries.append(self.entry(at: expiry))
+        }
+        #endif
+        completion(Timeline(entries: entries, policy: .after(next)))
     }
 
     private func entry(at date: Date = Date()) -> KkEntry {

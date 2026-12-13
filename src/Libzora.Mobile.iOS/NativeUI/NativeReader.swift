@@ -313,7 +313,7 @@ struct NativeReaderPage: View {
                 containerFrame: containerFrame,
                 colorScheme: readerColorScheme,
                 paper: paper,
-                usesAmbient: !powerSavingActive && store.preferences.readerThemeFollowsAppearance && store.preferences.colorfulMode,
+                usesAmbient: !powerSavingActive && store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive,
                 ambientOpacity: appColorScheme == .dark ? 0.14 : 0.10,
                 content: ZStack(alignment: .topLeading) {
                     paper
@@ -511,7 +511,7 @@ struct NativeReaderPage: View {
                     }
                         .modifier(NativeReaderTocSheetBackground(
                             enabled: panel == .toc, paper: paper,
-                            usesAmbient: store.preferences.readerThemeFollowsAppearance && store.preferences.colorfulMode,
+                            usesAmbient: store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive,
                             ambientOpacity: appColorScheme == .dark ? 0.14 : 0.10))
                         .modifier(NativeAssistantSheetDetents(enabled: panel == .assistant))
                 }
@@ -1184,7 +1184,7 @@ struct NativeReaderPage: View {
     @ViewBuilder private func panelContent(_ panel: ReaderPanel) -> some View {
         switch panel {
         case .toc: NativeReaderTocView(store: store, isPdf: reader.isPdf, paper: paper,
-                                      usesAmbient: store.preferences.readerThemeFollowsAppearance && store.preferences.colorfulMode,
+                                      usesAmbient: store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive,
                                       ambientOpacity: appColorScheme == .dark ? 0.14 : 0.10,
                                       close: { self.panel = nil })
         case .typography: NativeTypography(store: store, isPdf: reader.isPdf)
@@ -1240,7 +1240,7 @@ struct NativeReaderPage: View {
 
     @ViewBuilder
     private func ambientOverlay(size: CGSize) -> some View {
-        if !powerSavingActive && store.preferences.readerThemeFollowsAppearance && store.preferences.colorfulMode {
+        if !powerSavingActive && store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive {
             // The wash spans the entire window, including safe areas and
             // iPad margins, without shrinking the transition surface.
             NativeAmbientWash()
@@ -1433,7 +1433,7 @@ struct NativeReaderPage: View {
         safeInsets: EdgeInsets,
         fullSize: CGSize
     ) -> some View {
-        let usesAmbient = store.preferences.readerThemeFollowsAppearance && store.preferences.colorfulMode
+        let usesAmbient = store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive
         let resizing = assistantSidebarDragWidth != nil
         let assistantKeyboardInset = assistantInputFocused ? keyboardHeight : 0
         return HStack(spacing: 0) {

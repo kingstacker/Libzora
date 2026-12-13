@@ -58,7 +58,7 @@ struct NativeBookShelf: View {
     private var columns: Int { Self.columnCount(pageWidth: pageWidth) }
     private var coverWidth: CGFloat { Self.coverWidth(pageWidth: pageWidth) }
     private var galleryMode: Bool { store.preferences.galleryMode && !store.preferences.listView }
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
 
     var body: some View {
         let list = store.preferences.listView
@@ -261,7 +261,7 @@ final class NativeShelfBookDestinations: ObservableObject {
             galleryMode: !isListRow && source != .seriesVolume && store.preferences.galleryMode,
             sourceFrame: sourceFrame,
             coverWidth: width,
-            muted: store.preferences.colorfulMode && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
+            muted: store.isColorfulModeActive && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
             showRating: store.preferences.showBookRating,
             showSyncStatus: store.preferences.showBookSyncStatus,
             actions: menuItems))
@@ -330,7 +330,7 @@ final class NativeBookLinkView: UIButton {
 struct NativeLibraryDisplayMenu: View {
     @ObservedObject var store: NativeStore
     var onSelectBooks: (() -> Void)? = nil
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Menu {
             if let onSelectBooks {
@@ -375,7 +375,7 @@ struct NativeLibraryDisplayMenu: View {
 
 struct NativeBookSortMenu: View {
     @ObservedObject var store: NativeStore
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Menu {
             Picker(L("排序"), selection: Binding(get: { store.preferences.sort }, set: { sort in
@@ -396,7 +396,7 @@ struct NativeBookSortMenu: View {
 struct NativeBookLayoutButton: View {
     @ObservedObject var store: NativeStore
     let identifier: String
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Button {
             var value = store.preferences; value.listView.toggle()

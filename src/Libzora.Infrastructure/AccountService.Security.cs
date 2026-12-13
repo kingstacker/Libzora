@@ -16,6 +16,20 @@ public sealed partial class AccountService
             throw new InvalidOperationException("请先登录当前区域的账号。");
     }
 
+    /// <summary>A purpose-bound digest for matching device-protected offline perks to the same session after restart.</summary>
+    public async Task<string?> GetLocalPerksSessionBindingAsync(AccountChangeScope scope, CancellationToken token = default)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (!MatchesAccountScope(scope) || _session is null) return null;
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("libzora:local-member-perks:v1|" + _session.Token)));
+        }
+        finally { _gate.Release(); }
+    }
+
     /// <summary>Clear a revoked, passwordless Apple session locally, including while offline.
     /// The expected identity prevents a delayed platform callback from signing out another account.</summary>
     public async Task<AccountStatus> InvalidateAppleCredentialAsync(Guid accountId, AccountRegion region,

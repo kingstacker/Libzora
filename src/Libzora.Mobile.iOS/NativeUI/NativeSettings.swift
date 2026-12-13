@@ -11,10 +11,10 @@ struct NativeProfilePage: View {
 
     private var account: AccountStatus? { store.account }
     private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
-    private var secondaryColor: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
-    private var detailColor: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var cardDividerColor: Color {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         }
         return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
@@ -51,7 +51,7 @@ struct NativeProfilePage: View {
     }
 
     @ViewBuilder private var profileBackground: some View {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             NativeAmbientBackground()
         } else {
             Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
@@ -98,7 +98,7 @@ struct NativeProfilePage: View {
                 }.accessibilityIdentifier("profile.kindle")
                 if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
                     cardDivider()
-                    NavigationLink { NativeCompanionSettings() } label: {
+                    NavigationLink { NativeCompanionSettings(store: store) } label: {
                         profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
                     }.accessibilityIdentifier("profile.companion")
                 }
@@ -286,7 +286,7 @@ struct NativeProfilePage: View {
         return VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity)
             .background {
-                if store.preferences.colorfulMode {
+                if store.isColorfulModeActive {
                     shape.fill(.regularMaterial)
                 } else {
                     shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
@@ -295,7 +295,7 @@ struct NativeProfilePage: View {
             .clipShape(shape)
             .overlay {
                 shape.stroke(
-                    store.preferences.colorfulMode
+                    store.isColorfulModeActive
                         ? Color.white.opacity(scheme == .dark ? 0.12 : 0.45)
                         : (scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)),
                     lineWidth: 0.5
@@ -452,11 +452,11 @@ struct NativeBackupPage: View {
                             Text(L("正在处理…"))
                         }
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                     }
                     Text(L("备份包含书库、阅读进度、书签与批注。导出与恢复都需要同步密钥；密钥不会写入备份。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
         }
@@ -521,10 +521,21 @@ struct NativeLibrarySettings: View {
                     var value = store.preferences; value.galleryMode = enabled
                     store.setPreferences(value)
                 }))
-                settingToggle(L("炫彩模式"), identifier: "library.settings.colorful", isOn: Binding(get: { store.preferences.colorfulMode }, set: { enabled in
-                    var value = store.preferences; value.colorfulMode = enabled
-                    store.setPreferences(value)
-                }))
+                if store.memberPerksUnlocked {
+                    settingToggle(L("炫彩模式"), identifier: "library.settings.colorful", isOn: Binding(
+                        get: { store.isColorfulModeActive }, set: { store.setColorfulMode($0) }))
+                } else {
+                    HStack(spacing: 8) {
+                        Text(L("炫彩模式")).font(NativeTheme.font())
+                        Spacer(minLength: 12)
+                        Label(L("会员专享"), systemImage: "lock")
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                    }
+                    .frame(minHeight: 28)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("library.settings.colorful.locked")
+                }
             }
             Section {
                 settingToggle(L("按系列叠放"), identifier: "library.settings.stackBookSeries", isOn: Binding(get: { store.preferences.stackBookSeries }, set: { enabled in
@@ -534,7 +545,7 @@ struct NativeLibrarySettings: View {
             } footer: {
                 Text(L("同一系列的多本书在书架中叠放显示；关闭后每本书单独显示。"))
                     .font(NativeTheme.font(12, relativeTo: .caption))
-                    .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
             Section {
                 settingToggle(L("导入后预缓存"), identifier: "library.settings.precacheOnImport", isOn: Binding(
@@ -627,14 +638,14 @@ struct NativeAiSettings: View {
                     if !status.isEmpty {
                         Text(status)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                             .textSelection(.enabled)
                             .accessibilityIdentifier("ai.status")
                     }
                     if assistantConsent {
                         Text(L("已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。"))
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                     }
                 }
             }
@@ -792,7 +803,7 @@ struct NativeEmailSettings: View {
                 if !status.isEmpty {
                     Text(status)
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
         }.textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)

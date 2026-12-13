@@ -20,7 +20,7 @@ struct NativeMaterials: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDeletes = NativePendingMaterialDeletes()
     @State private var editingReflection: (bookId: String, title: String)?
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private struct BookGroup: Identifiable {
         let id: String
         var records: [MaterialRecord]
@@ -321,8 +321,8 @@ struct NativeReadingDashboard: View {
     @State private var allMedals = false
     @State private var loadRevision = 0
     private var dashboard: ReadingDashboard? { value?.dashboard }
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    private var secondaryText: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 
     var body: some View {
         GeometryReader { geometry in

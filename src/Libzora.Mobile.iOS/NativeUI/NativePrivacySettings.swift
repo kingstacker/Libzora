@@ -27,7 +27,7 @@ struct NativePrivacySettings: View {
             } footer: {
                 Text(L("本机会记住你的授权。撤销后，下次使用对应功能时会再次询问。"))
                     .font(NativeTheme.font(12, relativeTo: .caption))
-                    .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
         }
         .disabled(busy)

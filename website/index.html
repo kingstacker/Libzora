@@ -455,95 +455,93 @@
         <div class="wrap">
           <div class="section-head">
             <p class="label" data-i18n="membershipKicker">MEMBERSHIP</p>
-            <h2 data-i18n="membershipTitle">Free / 试用订阅 / 买断订阅</h2>
-            <p class="lead" data-i18n="membershipLead">当前发布的版本全部功能免费，自备 S3 / WebDAV 跨端同步无需登录；账号注册、购买与支付暂未上线。以下会员方案为账号服务上线后的规划。</p>
+            <h2 data-i18n="membershipPreviewTitle">会员方案</h2>
+            <p class="lead" data-i18n="membershipPreviewLead">以下为会员方案预告。7 天试用与永久会员开放相同权益，试用仅限 7 天。购买与试用领取尚未开放。</p>
           </div>
 
           <div class="region-tabs" role="tablist" aria-label="服务器区域" data-i18n-label="membershipRegionLabel">
             <button
               class="region-tab"
-              id="region-tab-china"
-              type="button"
-              role="tab"
-              aria-selected="true"
-              aria-controls="region-panel-china"
-              data-region-tab
-            >
-              <span data-i18n="regionChina">中国区</span>
-              <span class="region-tab-badge" data-i18n="regionUnavailable">暂未上线</span>
-            </button>
-            <button
-              class="region-tab"
               id="region-tab-international"
               type="button"
               role="tab"
-              aria-selected="false"
+              aria-selected="true"
               aria-controls="region-panel-international"
-              tabindex="-1"
               data-region-tab
             >
               <span data-i18n="regionInternational">国际区</span>
+              <span class="region-tab-badge" data-i18n="membershipPreviewBadge">方案预告</span>
+            </button>
+            <button
+              class="region-tab"
+              id="region-tab-china"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              tabindex="-1"
+              aria-controls="region-panel-china"
+              data-region-tab
+            >
+              <span data-i18n="membershipPreviewChina">中国大陆</span>
               <span class="region-tab-badge" data-i18n="regionUnavailable">暂未上线</span>
             </button>
           </div>
 
-          <div class="region-panel" id="region-panel-china" role="tabpanel" aria-labelledby="region-tab-china" tabindex="0">
-            <p class="region-notice" data-i18n="chinaNotice">中国区会员暂未上线，以下方案为上线预告；购买和开通方式以实际渠道公告为准。</p>
+          <div class="region-panel" id="region-panel-international" role="tabpanel" aria-labelledby="region-tab-international" tabindex="0">
+            <p class="region-notice" data-i18n="membershipPreviewInternational">美国首发价与正式价如下，其他地区的实际价格以当地购买渠道为准。</p>
             <div class="plans">
               <article class="plan">
-                <h3 class="plan-name">Free</h3>
+                <h3 class="plan-name" data-i18n="membershipPreviewFreeName">免费版</h3>
                 <p class="plan-tagline" data-i18n="planFreeTagline">让阅读自由开始</p>
-                <p class="plan-price">¥0</p>
+                <p class="plan-price">US$0</p>
                 <p class="plan-period" data-i18n="planFreePeriod">永久免费</p>
                 <ul class="plan-features">
                   <li data-i18n="planFreeFeature1">完整本地阅读与书库管理</li>
-                  <li data-i18n="planFreeFeature2">USB Kindle 书籍双向同步</li>
-                  <li data-i18n="planFreeFeature3">USB Kindle 批注双向同步</li>
-                  <li data-i18n="planFreeFeature4">插件扩展与自配 AI 接口</li>
+                  <li data-i18n="membershipPreviewReadAloud">iOS 系统语音听书</li>
+                  <li data-i18n="membershipPreviewTree">iOS 阅读伙伴：小树</li>
                 </ul>
-                <p class="plan-foot" data-i18n="planFreeFoot">当前版本可直接使用自备 S3 / WebDAV 跨端同步</p>
               </article>
 
               <article class="plan">
-                <h3 class="plan-name" data-i18n="planTrialName">试用订阅</h3>
+                <h3 class="plan-name" data-i18n="membershipPreviewTrialName">7 天试用会员</h3>
                 <p class="plan-tagline" data-i18n="planTrialTagline">先体验，再决定</p>
-                <p class="plan-price">¥0</p>
+                <p class="plan-price">US$0</p>
                 <p class="plan-period" data-i18n="planTrialPeriod">7 天免费试用 · 每账号一次</p>
                 <ul class="plan-features">
                   <li data-i18n="planTrialFeature1">包含全部 Free 权益</li>
-                  <li data-i18n="planTrialFeature2">解锁自备 S3 / WebDAV 同步</li>
-                  <li data-i18n="planTrialFeature3">同步跨端书籍与阅读进度</li>
-                  <li data-i18n="planTrialFeature4">同步跨端书签与批注</li>
-                  <li data-i18n="planTrialFeature5">账号最多登录 6 台设备</li>
+                  <li data-i18n="membershipPreviewSync">使用自备存储进行多端同步</li>
+                  <li data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</li>
+                  <li data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</li>
+                  <li data-i18n="membershipPreviewColorful">iOS 炫彩模式</li>
                 </ul>
-                <p class="plan-foot" data-i18n="planTrialFoot">由用户在账号中心主动领取，不自动开通</p>
+                <p class="plan-foot" data-i18n="membershipPreviewTrialFoot">与永久会员权益相同，限 7 天</p>
               </article>
 
               <article class="plan plan-featured">
-                <h3 class="plan-name" data-i18n="planLifetimeName">买断订阅</h3>
+                <h3 class="plan-name" data-i18n="membershipPreviewLifetimeName">永久会员</h3>
                 <p class="plan-tagline" data-i18n="planLifetimeTagline">你的书库，由你掌控</p>
-                <p class="plan-price">¥128</p>
-                <p class="plan-period" data-i18n="planLifetimePeriod">¥128 永久 · 一次购买，无需续费</p>
+                <p class="plan-price">US$29.99</p>
+                <p class="plan-period" data-i18n="membershipPreviewLifetimePeriod">美国首发价 · 正式价 US$34.99 · 一次购买，无需续费</p>
                 <ul class="plan-features">
                   <li data-i18n="planLifetimeFeature1">包含全部 Free 权益</li>
-                  <li data-i18n="planLifetimeFeature2">永久解锁自备 S3 / WebDAV 同步</li>
-                  <li data-i18n="planLifetimeFeature3">同步跨端书籍与阅读进度</li>
-                  <li data-i18n="planLifetimeFeature4">同步跨端书签与批注</li>
-                  <li data-i18n="planLifetimeFeature5">账号最多登录 6 台设备</li>
+                  <li data-i18n="membershipPreviewSync">使用自备存储进行多端同步</li>
+                  <li data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</li>
+                  <li data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</li>
+                  <li data-i18n="membershipPreviewColorful">iOS 炫彩模式</li>
                 </ul>
-                <p class="plan-foot" data-i18n="planLifetimeFoot">买断权益直接绑定账号。购买和开通方式以实际渠道公告为准；开通后刷新权益。需自备 S3 / WebDAV，存储与流量费用自付</p>
+                <p class="plan-foot" data-i18n="membershipPreviewLifetimeFoot">权益绑定 Libzora 账号</p>
               </article>
             </div>
 
             <!-- is-yes / is-no cells draw their mark in CSS; the hidden text is what screen readers read. -->
             <table class="compare-table">
-              <caption class="visually-hidden" data-i18n="compareCaption">中国区会员权益对比</caption>
+              <caption class="visually-hidden" data-i18n="membershipPreviewCaption">国际区会员权益对比</caption>
               <thead>
                 <tr>
                   <th scope="col" data-i18n="compareFeature">功能</th>
-                  <th scope="col">Free</th>
-                  <th scope="col" data-i18n="planTrialName">试用订阅</th>
-                  <th scope="col" data-i18n="planLifetimeName">买断订阅</th>
+                  <th scope="col" data-i18n="membershipPreviewFreeName">免费版</th>
+                  <th scope="col" data-i18n="membershipPreviewTrialName">7 天试用会员</th>
+                  <th scope="col" data-i18n="membershipPreviewLifetimeName">永久会员</th>
                 </tr>
               </thead>
               <tbody>
@@ -551,7 +549,7 @@
                   <th scope="row" data-i18n="comparePrice">价格</th>
                   <td><span data-i18n="compareFreePrice">免费</span></td>
                   <td><span data-i18n="compareTrialPrice">7 天免费试用</span></td>
-                  <td><span data-i18n="compareLifetimePrice">¥128 永久</span></td>
+                  <td><span data-i18n="membershipPreviewCompareLifetimePrice">US$29.99 首发 · US$34.99 正式</span></td>
                 </tr>
                 <tr>
                   <th scope="row" data-i18n="compareLocal">完整本地书库管理与阅读</th>
@@ -560,19 +558,19 @@
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="compareUsbBooks">USB Kindle 书籍双向同步</th>
+                  <th scope="row" data-i18n="membershipPreviewUsbBooks">USB Kindle 书籍双向同步（桌面端）</th>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="compareUsbNotes">USB Kindle 批注双向同步</th>
+                  <th scope="row" data-i18n="membershipPreviewUsbNotes">USB Kindle 批注双向同步（桌面端）</th>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                 </tr>
                 <tr>
-                  <th scope="row" data-i18n="comparePlugins">插件功能</th>
+                  <th scope="row" data-i18n="membershipPreviewPlugins">插件扩展（桌面端）</th>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
@@ -580,6 +578,36 @@
                 <tr>
                   <th scope="row" data-i18n="compareAi">自配 AI 接口</th>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="membershipPreviewReadAloud">iOS 系统语音听书</th>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="membershipPreviewTree">iOS 阅读伙伴：小树</th>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</th>
+                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</th>
+                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="membershipPreviewColorful">iOS 炫彩模式</th>
+                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                   <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
                 </tr>
@@ -615,21 +643,15 @@
                 </tr>
               </tbody>
             </table>
-            <p class="compare-note" data-i18n="compareExpiryNote">7 天试用由用户主动领取，每账号一次。过期只停用付费同步，不删除自备数据或本地书库；买断永久、无需续费。</p>
+            <p class="compare-note" data-i18n="membershipPreviewStorage">使用自备 S3 / WebDAV；iOS 还支持使用自己的 iCloud。会员不包含存储空间或第三方语音服务费用。</p>
+            <p class="compare-note" data-i18n="membershipPreviewExpiry">7 天试用需主动领取，每账号一次。到期恢复免费权益，不删除本地书库或存储中的数据。</p>
             <p class="compare-note" data-i18n="compareCompatibilityNote">USB Kindle 双向批注同步的兼容范围因设备型号和书籍格式而异。</p>
           </div>
 
-          <div
-            class="region-panel"
-            id="region-panel-international"
-            role="tabpanel"
-            aria-labelledby="region-tab-international"
-            tabindex="0"
-            hidden
-          >
+          <div class="region-panel" id="region-panel-china" role="tabpanel" aria-labelledby="region-tab-china" tabindex="0" hidden>
             <div class="region-soon">
-              <h3 class="region-soon-title" data-i18n="intlTitle">国际区会员暂未上线</h3>
-              <p class="region-soon-body" data-i18n="intlBody">上线后将在这里公布国际区的价格与会员权益。</p>
+              <h3 class="region-soon-title" data-i18n="membershipPreviewChinaTitle">中国大陆会员暂不上线</h3>
+              <p class="region-soon-body" data-i18n="membershipPreviewChinaPrice">永久会员拟定首发价 ¥88，正式价 ¥128。当前不开放购买或试用。</p>
             </div>
           </div>
         </div>
@@ -819,6 +841,6 @@
       </div>
     </footer>
 
-    <script src="app.js?v=20261129-i18n" defer></script>
+    <script src="app.js?v=20261213-membership" defer></script>
   </body>
 </html>

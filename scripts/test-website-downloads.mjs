@@ -214,3 +214,41 @@ test('the no-JavaScript build uses the same GitHub package URLs, never mirror UR
   assert.deepEqual(urls.sort(), packages.map(asset => asset.browser_download_url).sort());
   assert(!result.stdout.includes('libzora.org/dl/'));
 });
+
+test('membership preview shows US prices by default and no checkout for China Mainland', () => {
+  const membership = html.match(/<section class="section membership"[\s\S]*?<\/section>/)?.[0];
+  assert(membership);
+  assert.match(membership, /id="region-tab-international"[\s\S]*?aria-selected="true"/);
+  assert.match(membership, /id="region-panel-china"[^>]+hidden/);
+  assert.match(membership, /US\$29\.99/);
+  assert.match(membership, /US\$34\.99/);
+  assert.match(membership, /¥88[^<]*¥128/);
+  assert.doesNotMatch(membership, /<a\b|<form\b/);
+  const entitlement = suffix => {
+    const row = new RegExp(`<th scope="row" data-i18n="membershipPreview${suffix}">[^<]+</th>([\\s\\S]*?)</tr>`).exec(membership);
+    assert(row, suffix);
+    return [...row[1].matchAll(/<td class="(is-yes|is-no)">/g)].map(match => match[1]);
+  };
+  for (const key of ['ReadAloud', 'Tree']) {
+    assert.deepEqual(entitlement(key), ['is-yes', 'is-yes', 'is-yes']);
+  }
+  for (const key of ['CustomTts', 'Companions', 'Colorful']) {
+    assert.deepEqual(entitlement(key), ['is-no', 'is-yes', 'is-yes']);
+  }
+});
+
+test('deferred locales use current membership copy, not their obsolete offers', async () => {
+  const h = harness();
+  h.context.fetch = async url => ({
+    ok: true,
+    json: async () => JSON.parse(readFileSync(new URL(`../website/${url}`, import.meta.url), 'utf8')),
+  });
+  const english = await h.run('loadTranslations("en-US")');
+  const japanese = await h.run('loadTranslations("ja-JP")');
+  const simplifiedChinese = await h.run('loadTranslations("zh-CN")');
+  for (const key of Object.keys(english).filter(key => key.startsWith('membershipPreview'))) {
+    assert.equal(japanese[key], english[key], key);
+    assert.notEqual(simplifiedChinese[key], english[key], key);
+  }
+  assert.notEqual(japanese.regionInternational, english.regionInternational);
+});

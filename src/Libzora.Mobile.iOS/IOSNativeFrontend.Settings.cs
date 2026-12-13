@@ -255,11 +255,15 @@ internal sealed partial class IOSNativeFrontend
             case "settings.membership.storekit.verify":
                 return await modules.Accounts.Service.VerifyStoreKitTransactionAsync(ExpectedAccountScope(args),
                     Text(args, "productId"), Text(args, "transactionId"), token);
-#elif DEBUG
-            case "settings.membership.trialClaim":
-                await modules.Accounts.Membership.ClaimTrialAsync(token);
-                return await modules.Accounts.Membership.RefreshAsync(token);
 #endif
+            case "settings.membership.trialClaim":
+                var trialScope = ExpectedAccountScope(args);
+                if (trialScope.Region != AccountRegion.International
+                    || !string.Equals(trialScope.ServerUrl,
+                        AccountServerEndpoints.Resolve(trialScope.Region, environmentOverride: null), StringComparison.Ordinal))
+                    throw new InvalidOperationException(UiText.Get("当前暂未开放试用领取。"));
+                await modules.Accounts.Membership.ClaimTrialAsync(token, trialScope);
+                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
             case "settings.membership.kick":
                 await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);
                 return Data(("message", UiText.Get("设备已退出登录。")));
@@ -348,33 +352,48 @@ internal sealed partial class IOSNativeFrontend
                 await modules.Integrations.KindleEmailSettings.SaveAsync(KindleEmailSettings.Normalize(email), token);
                 break;
             case "settings.speech.get":
+                var paidSpeech = IOSMemberPerks.IsUnlocked;
                 var detectedLanguage = _reader?.NativeGetSpeechLanguage() ?? "zh";
                 var savedSpeech = await modules.Reader.TtsSettings.LoadAsync(token);
                 using (var engine = new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts")))
                     return Data(("settings", savedSpeech),
                         ("voices", (await engine.GetVoicesAsync(token)).ToArray()),
                         ("detectedLanguage", detectedLanguage),
-                        ("provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider),
+                        ("provider", IOSFishAudioSettings.EffectiveSelected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider),
                         ("fishVoices", FishAudioTtsEngine.PresetVoices.ToArray()),
                         ("fishVoice", IOSFishAudioSettings.FishVoice),
                         ("fishModel", IOSFishAudioSettings.Model),
                         ("fishModels", FishAudioModelCatalog.Models.ToArray()),
-                        ("customVoices", IOSFishAudioSettings.CustomVoices),
+                        ("customVoices", paidSpeech ? IOSFishAudioSettings.CustomVoices : Array.Empty<TtsVoiceInfo>()),
                         ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
-                        ("hasApiKey", !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
+                        ("hasApiKey", paidSpeech && !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
             case "settings.speech.save":
                 _reader?.NativeCancelSpeechCache();
                 CancelSpeechPreview();
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
-                var selectFish = Text(args, "provider", IOSFishAudioSettings.Selected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
+                var selectFish = Text(args, "provider", IOSFishAudioSettings.EffectiveSelected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
                     == FishAudioTtsEngine.ProviderId;
                 var apiKey = Text(args, "apiKey", "");
+                if (selectFish || !string.IsNullOrWhiteSpace(apiKey)) RequireMemberPerks();
+                if (!IOSMemberPerks.IsUnlocked)
+                {
+                    var systemVoice = Text(args, "voice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : speech.Voice);
+                    speech.Speed = args.GetProperty("speed").GetDouble();
+                    speech.AutoAdvance = Flag(args, "autoAdvance", speech.AutoAdvance);
+                    IOSFishAudioSettings.SaveSystemVoice(systemVoice);
+                    // Keep the member's Fish choice and Keychain configuration.
+                    if (!IOSFishAudioSettings.Selected) speech.Voice = systemVoice;
+                    await modules.Reader.TtsSettings.SaveAsync(speech, token);
+                    if (_reader is { } systemReader) await systemReader.NativeReloadSpeechSettingsAsync();
+                    break;
+                }
                 var fishModel = FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model));
                 var recreateEngine = selectFish != IOSFishAudioSettings.Selected || !string.IsNullOrWhiteSpace(apiKey)
                     || fishModel != IOSFishAudioSettings.Model;
                 if (recreateEngine && _reader is { } readerBeforeSave)
                     await readerBeforeSave.NativeStopSpeechAsync();
                 var previousSystemVoice = IOSFishAudioSettings.Selected ? null : speech.Voice;
+                RequireMemberPerks();
                 IOSFishAudioSettings.SaveKey(apiKey);
                 speech.Model = selectFish ? fishModel : string.Empty;
                 speech.Voice = Text(args, "voice", speech.Voice);
@@ -387,6 +406,7 @@ internal sealed partial class IOSNativeFrontend
                     await activeReader.NativeReloadSpeechSettingsAsync(recreateEngine);
                 break;
             case "settings.speech.model":
+                RequireMemberPerks();
                 _reader?.NativeCancelSpeechCache();
                 CancelSpeechPreview();
                 var selectedModel = FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model));
@@ -400,11 +420,13 @@ internal sealed partial class IOSNativeFrontend
                     await readerAfterModel.NativeReloadSpeechSettingsAsync(recreateEngine: true);
                 break;
             case "settings.speech.custom.add":
+                RequireMemberPerks();
                 var customVoices = FishAudioCustomVoiceCatalog.AddOrUpdate(IOSFishAudioSettings.CustomVoices,
                     Text(args, "name", ""), Text(args, "id", ""));
                 IOSFishAudioSettings.SaveCustomVoices(customVoices);
                 return Data(("customVoices", customVoices));
             case "settings.speech.custom.delete":
+                RequireMemberPerks();
                 _reader?.NativeCancelSpeechCache();
                 var deleteId = Text(args, "id", "");
                 var remainingCustomVoices = FishAudioCustomVoiceCatalog.Remove(IOSFishAudioSettings.CustomVoices, deleteId);
@@ -424,6 +446,12 @@ internal sealed partial class IOSNativeFrontend
             case "settings.speech.voice":
                 _reader?.NativeCancelSpeechCache();
                 var speechForVoice = await modules.Reader.TtsSettings.LoadAsync(token);
+                if (!IOSMemberPerks.IsUnlocked && IOSFishAudioSettings.Selected)
+                {
+                    IOSFishAudioSettings.SaveSystemVoice(Text(args, "voice", IOSFishAudioSettings.SystemVoice));
+                    if (_reader is { } fallbackReader) await fallbackReader.NativeReloadSpeechSettingsAsync();
+                    break;
+                }
                 speechForVoice.Voice = Text(args, "voice", speechForVoice.Voice);
                 await modules.Reader.TtsSettings.SaveAsync(speechForVoice, token);
                 if (_reader is { } readerForVoice)
@@ -482,8 +510,9 @@ internal sealed partial class IOSNativeFrontend
                 return;
             }
 
+            RequireMemberPerks();
             var key = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : IOSFishAudioSettings.ReadKey();
-            using var engine = new FishAudioTtsEngine(() => key);
+            using var engine = new FishAudioTtsEngine(() => key, networkEnabled: () => IOSMemberPerks.IsUnlocked);
             var generated = await engine.SynthesizeAsync(sample, options, previewToken);
             tempAudioPath = generated.AudioPath;
             if (!generated.IsSuccess || string.IsNullOrWhiteSpace(generated.AudioPath))

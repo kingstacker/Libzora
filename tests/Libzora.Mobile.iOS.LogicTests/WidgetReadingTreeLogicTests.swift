@@ -76,6 +76,16 @@ struct WidgetReadingTreeLogicTests {
         var reloads = 0
         try ReadingCompanion.dog.select(in: root) { reloads += 1 }
         check(ReadingCompanion.load(from: root) == .dog, "Dog selection available to widget")
+        let now = Date(timeIntervalSince1970: 1800000000)
+        let perk = root.appendingPathComponent("companion-perks.txt")
+        check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Unsigned-in/Free never shows stored pet")
+        try Data("1800000120".utf8).write(to: perk)
+        check(ReadingCompanion.allowed(from: root, at: now) == .dog, "Active perks preserve stored pet")
+        check(ReadingCompanion.allowed(from: root, at: now.addingTimeInterval(120)) == .tree, "Trial or cached permission expires at deadline")
+        try Data("malformed".utf8).write(to: perk)
+        check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Malformed proof fails closed")
+        try manager.removeItem(at: perk)
+        check(ReadingCompanion.load(from: root) == .dog, "Downgrade does not erase saved pet")
         let snapshot = root.appendingPathComponent("snapshot.json")
         let marker = Data("unchanged".utf8)
         try marker.write(to: snapshot)

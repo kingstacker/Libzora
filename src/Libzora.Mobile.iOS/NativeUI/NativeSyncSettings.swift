@@ -141,7 +141,7 @@ struct NativeSyncSettings: View {
                     if !status.isEmpty {
                         Text(status)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                             .textSelection(.enabled)
                             .accessibilityIdentifier("sync.status")
                     }
@@ -276,7 +276,7 @@ struct NativeSyncSettings: View {
     private func footerCaption(_ text: String) -> some View {
         Text(text)
             .font(NativeTheme.font(12, relativeTo: .caption))
-            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
     }
     private func field(_ title: String, text: Binding<String>) -> some View {
         NativeInlineTextField(title: title, text: text).textInputAutocapitalization(.never).disableAutocorrection(true)

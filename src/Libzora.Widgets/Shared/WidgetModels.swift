@@ -136,6 +136,19 @@ enum ReadingCompanion: String, CaseIterable {
         return ReadingCompanion(rawValue: value) ?? .tree
     }
 
+    /// Shared entitlement contains only a deadline, never account data.
+    static func perksDeadline(from root: URL?) -> Date? {
+        guard let url = root?.appendingPathComponent("companion-perks.txt"),
+              let seconds = try? String(contentsOf: url, encoding: .utf8),
+              let epoch = Int64(seconds), epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+    }
+
+    static func allowed(from root: URL?, at date: Date) -> ReadingCompanion {
+        guard let deadline = perksDeadline(from: root), deadline > date else { return .tree }
+        return load(from: root)
+    }
+
     /// Don't invalidate timelines for repeated taps. A failed write must never
     /// change the selection shown by the app.
     func select(in root: URL?, reload: () -> Void) throws {

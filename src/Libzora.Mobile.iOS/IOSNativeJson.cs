@@ -205,12 +205,13 @@ internal static class IOSNativeRequestPolicy
 
     // Only after a successful user login or explicit save of automatic sync.
     // A shelf refresh, AI request or one-off sync must not revive a prior opt-out.
-    internal static bool ResumesAutomaticServices(string command, object? result, S3SyncSettings? saved) =>
+    internal static bool ResumesAutomaticServices(string command, object? result) =>
         command switch
         {
             "settings.account.login" or "settings.account.apple.login" or "settings.account.register.confirm" =>
                 result is AccountStatus { IsLoggedIn: true, RequiresDataRestart: false },
-            "settings.sync.save" => saved is { Enabled: true, AutomaticSyncEnabled: true },
+            "settings.sync.save" => result is IReadOnlyDictionary<string, object?> outcome
+                && outcome.TryGetValue("resumesAutomaticServices", out var resume) && resume is true,
             _ => false
         };
 
@@ -218,7 +219,7 @@ internal static class IOSNativeRequestPolicy
     {
         // The narrow backup bridge reads only local flags and may disable
         // a connection. Both requests still require onboarding consent.
-        "settings.sync.local" or "settings.sync.local.get" => false,
+        "settings.sync.local" or "settings.sync.local.get" or "settings.sync.get" => false,
         "settings.account.avatar.get" or "settings.account.avatar.save" => false,
         "reader.open" or "book.export" => false,
         "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" => onlineVoice,
@@ -234,7 +235,7 @@ internal static class IOSNativeRequestPolicy
     };
 
     internal static bool RequiresConsent(string command, JsonElement args) =>
-        command is "settings.sync.local" or "settings.sync.local.get" or "reader.open" or
+        command is "settings.sync.local" or "settings.sync.local.get" or "settings.sync.get" or "reader.open" or
             "book.export" or "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" or "settings.speech.preview"
         || RequiresNetwork(command, args, onlineVoice: false);
 }

@@ -479,16 +479,101 @@ final class NativeICloudReadinessTests: XCTestCase {
         XCTAssertFalse(app.buttons["sync.icloud.recheck"].exists)
         XCTAssertFalse(app.textFields["sync.prefix"].exists)
         XCTAssertFalse(app.staticTexts["iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"].exists)
-        let run = app.buttons["sync.run"]
-        reveal(run, in: app)
-        XCTAssertTrue(run.exists)
-        XCTAssertFalse(run.isEnabled)
-        XCTAssertFalse(app.buttons["sync.test"].isEnabled)
-        XCTAssertFalse(app.buttons["sync.save"].isEnabled)
+        for identifier in ["sync.run", "sync.test", "sync.save"] {
+            XCTAssertFalse(app.buttons[identifier].exists)
+        }
     }
 
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 { if element.isHittable { return }; app.swipeUp() }
+}
+
+/// Never contacts a real account or cloud provider. Opens the real profile
+/// navigation and uses memory-only responses inside the Debug preview bundle.
+final class NativeCloudSyncAccessTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    private func open(_ mode: String) {
+        continueAfterFailure = false
+        app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
+                               "--libzora-test-cloud-sync=\(mode)", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let profile = app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 30))
+        profile.tap()
+        let entry = app.buttons["profile.sync"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        entry.tap()
+        XCTAssertTrue(app.navigationBars["同步"].waitForExistence(timeout: 10))
+    }
+
+    private func noAccountOrKeyEditor() {
+        for id in ["sync.account", "sync.encryptionKey", "sync.encryptionKeyConfirm", "backup.local.key", "backup.local.confirm"] {
+            XCTAssertFalse(app.descendants(matching: .any)[id].exists)
+        }
+    }
+
+    func testSignedOutAndFreeCanPreviewWithoutCloudActions() {
+        for mode in ["signed-out", "free"] {
+            open(mode)
+            let message = app.staticTexts["sync.access"]
+            XCTAssertTrue(message.waitForExistence(timeout: 10))
+            XCTAssertTrue(message.label.contains(mode == "free" ? "会员" : "登录"))
+            let options = app.segmentedControls["sync.provider"]
+            XCTAssertTrue(options.exists)
+            XCTAssertFalse(options.isEnabled)
+            let enable = app.switches["sync.enable"]
+            XCTAssertTrue(enable.exists)
+            XCTAssertFalse(enable.isEnabled)
+            XCTAssertEqual(enable.value as? String, "0")
+            XCTAssertFalse(app.switches["自动同步"].exists)
+            for id in ["sync.test", "sync.run", "sync.save", "sync.backup"] { XCTAssertFalse(app.buttons[id].exists) }
+            noAccountOrKeyEditor()
+            app.terminate()
+        }
+    }
+
+    func testMemberUsesBackupKeyAndRefreshesOnReturn() {
+        open("paid-no-key")
+        defer { app.terminate() }
+        let backup = app.buttons["sync.backup"]
+        XCTAssertTrue(backup.waitForExistence(timeout: 10))
+        noAccountOrKeyEditor()
+        XCTAssertFalse(app.switches["sync.enable"].isEnabled)
+        backup.tap()
+        let state = app.staticTexts["backup.local.state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        XCTAssertEqual(state.label, "未设置")
+        for field in ["backup.local.key", "backup.local.confirm"] {
+            let input = app.secureTextFields[field]
+            input.tap()
+            input.typeText("fixture-sync-key-2026")
+        }
+        app.buttons["backup.local.save"].tap()
+        app.alerts.buttons["使用此密钥"].tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "同步密钥已设置。"), object: state)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
+        app.navigationBars.buttons["返回"].tap()
+        let enable = app.switches["sync.enable"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == YES"), object: enable)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        noAccountOrKeyEditor()
+        XCTAssertFalse(backup.exists)
+    }
+
+    func testMemberWithExistingKeyCanEnableWithoutEditingOrSendingKey() {
+        open("paid")
+        defer { app.terminate() }
+        let enable = app.switches["sync.enable"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 10))
+        XCTAssertTrue(enable.isEnabled)
+        noAccountOrKeyEditor()
+        // SwiftUI exposes the full settings row as a switch accessibility
+        // element, while the visible UISwitch responds at the trailing edge.
+        enable.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: enable)
+        let result = XCTWaiter.wait(for: [on], timeout: 10)
+        let blocked = app.staticTexts["sync.access"]
+        XCTAssertEqual(result, .completed, blocked.exists ? blocked.label : "The enable switch did not turn on.")
     }
 }
 

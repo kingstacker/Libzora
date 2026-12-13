@@ -165,7 +165,7 @@ public sealed partial class S3SyncService : ISyncService
     // Bind the caller before queuing, then verify against the account service
     // inside the transfer gate. Legacy clients keep their existing preflight.
     private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
-        CancellationToken token, bool saving = false, bool preview = false)
+        CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false)
     {
         if (_features is not DeviceMembershipService { RequireSyncBuyout: true } membership)
         {
@@ -174,7 +174,7 @@ public sealed partial class S3SyncService : ISyncService
             return null;
         }
 
-        if (saving && !settings.Enabled)
+        if (saving && !requireVerifiedSave && !settings.Enabled)
         {
             // A local-only disable or backup key edit must stay available offline.
             // No provider, account, credentials or auto-sync edits are exempt.

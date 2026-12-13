@@ -1156,8 +1156,7 @@ final class NativeFrontendTests: XCTestCase {
             let message = app.staticTexts["sync.access"]
             XCTAssertTrue(message.waitForExistence(timeout: 15))
             XCTAssertFalse(providers.isEnabled)
-            let run = app.buttons["sync.run"]
-            reveal(run); XCTAssertFalse(run.isEnabled)
+            XCTAssertFalse(app.buttons["sync.run"].exists)
             attachScreenshot("Free-自备同步需试用或买断")
             tapAccountElement(app.navigationBars["同步"].buttons.firstMatch)
         }
@@ -1352,24 +1351,19 @@ final class NativeFrontendTests: XCTestCase {
         let target = providers.buttons["iCloud"].isSelected ? "WebDAV" : "iCloud"
         providers.buttons[target].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertEqual(selected, providers.buttons.allElementsBoundByIndex.filter { $0.isSelected }.map(\.label))
-        for name in ["启用同步", "自动同步"] {
-            let toggle = app.switches[name].firstMatch
-            XCTAssertTrue(toggle.exists)
-            XCTAssertFalse(toggle.isEnabled)
-            XCTAssertEqual(toggle.value as? String, "0")
+        let enable = app.switches["sync.enable"]
+        XCTAssertTrue(enable.exists)
+        XCTAssertFalse(enable.isEnabled)
+        XCTAssertEqual(enable.value as? String, "0")
+        XCTAssertFalse(app.switches["自动同步"].exists)
+        for identifier in ["sync.account", "sync.encryptionKey", "sync.encryptionKeyConfirm", "sync.run", "sync.test", "sync.save"] {
+            XCTAssertFalse(app.descendants(matching: .any)[identifier].exists)
         }
         XCTAssertFalse(app.textFields["服务地址"].exists)
         XCTAssertFalse(app.secureTextFields["Secret Key"].exists)
         XCTAssertFalse(app.buttons["导入连接参数"].exists)
         XCTAssertFalse(app.buttons["导出连接参数"].exists)
-        let key = app.secureTextFields["sync.encryptionKey"]
-        reveal(key)
-        XCTAssertTrue(key.exists && key.isEnabled)
-        for identifier in ["sync.run", "sync.test", "sync.save"] {
-            let button = app.buttons[identifier]
-            reveal(button); XCTAssertTrue(button.exists); XCTAssertFalse(button.isEnabled)
-        }
-        attachScreenshot("云同步-未登录仅保留本地密钥")
+        attachScreenshot("云同步-未登录预览")
     }
 
     func testCollectionPromptCanBeOpenedAgainAfterKeyboardDismissal() {

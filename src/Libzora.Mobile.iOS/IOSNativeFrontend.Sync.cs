@@ -9,16 +9,14 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
-    private S3SyncSettings? _syncDraft;
-
     private async Task<object> DispatchSyncSettingsAsync(string command, JsonElement args, CancellationToken token,
         MobileDataCoordinator.OperationLease operation)
     {
         var modules = _shell.Modules;
+        if (modules.Sync.Service is not S3SyncService service) throw new InvalidOperationException();
         if (command is "settings.sync.local.get" or "settings.sync.local")
         {
             // Never send a saved key or any provider credentials to the offline form.
-            if (modules.Sync.Service is not S3SyncService service) throw new InvalidOperationException();
             if (command == "settings.sync.local.get")
             {
                 var state = await service.LocalBackupStateAsync(token);
@@ -34,59 +32,39 @@ internal sealed partial class IOSNativeFrontend
             await service.SaveLocalBackupAsync(args.GetProperty("expectedSessionGeneration").GetInt64(), key, token);
             return Data();
         }
-        // Keep the initiating account alive across async validation, picker and
-        // deletion prompts. The engine still authorizes after its transfer gate.
-        using var syncScope = command == "settings.sync.get" ? null
-            : await modules.Accounts.Membership.TrackSyncAsync(_syncDraft?.Provider ?? SyncProvider.S3, token);
-        if (syncScope is not null)
-        {
-            syncScope.RequireScope(ExpectedAccountScope(args));
-            token = syncScope.Token;
-            if (command is "settings.sync.access" or "settings.sync.import" or "settings.sync.export")
-            {
-                var profile = await modules.Sync.Service.LoadSettingsAsync(token);
-                syncScope.RequireOwner(profile.Settings);
-                var deadline = await syncScope.AuthorizeAsync();
-                if (command == "settings.sync.access")
-                    return Data(("syncUntil", deadline?.ToUnixTimeMilliseconds() ?? 0L));
-            }
-        }
+        // Preview uses a recent in-memory device observation for this exact
+        // session. It never calls the membership API or contacts storage.
+        if (command == "settings.sync.get")
+            return await ReadSyncPageAsync(service, token);
+
+        var expected = ExpectedAccountScope(args);
+        var current = await service.LoadLocalConnectionProfileAsync(token);
+        var settings = ReadSyncSettings(args, current.Settings);
+        using var syncScope = await modules.Accounts.Membership.TrackSyncAsync(settings.Provider, token);
+        syncScope.RequireScope(expected);
+        token = syncScope.Token;
+        syncScope.RequireOwner(current.Settings with { AccountRegion = modules.DataRegion });
+        settings = settings with { AccountRegion = modules.DataRegion, ProviderChosenByUser = true };
         switch (command)
         {
-            case "settings.sync.get":
-                var stored = await Task.Run(() => modules.Sync.Service.LoadSettingsAsync(token), token);
-                _syncDraft = stored.Settings;
-                return Data(("settings", stored.Settings), ("suspended", stored.Suspended), ("summary", await Task.Run(() => SyncSummaryAsync(stored, token), token)),
-                    ("providers", modules.Sync.Service.AvailableProviders.Select(provider =>
-                        Data(("provider", (int)provider.Provider), ("displayName", provider.DisplayName))).ToArray()));
+            case "settings.sync.access":
+                var deadline = await syncScope.AuthorizeAsync();
+                return Data(("syncUntil", deadline?.ToUnixTimeMilliseconds() ?? 0L));
             case "settings.sync.readiness":
-                // Recheck only the existing draft: LoadSettingsAsync can bind a system account
-                // synchronously and must not run before the bounded background readiness probe.
-                return await modules.Sync.Service.CheckProviderReadinessAsync(
-                    ReadSyncSettings(args, _syncDraft ?? new S3SyncSettings()), token);
+                // The raw local snapshot never probes or binds the Apple account.
+                return await service.CheckProviderReadinessAsync(settings, token);
             case "settings.sync.save":
             case "settings.sync.test":
             case "settings.sync.run":
-                var current = await modules.Sync.Service.LoadSettingsAsync(token);
-                var settings = ReadSyncSettings(args, _syncDraft ?? current.Settings);
-                // Saving this form records the user's explicit provider choice.
-                settings = settings with { AccountRegion = modules.DataRegion, ProviderChosenByUser = true };
-                if (command == "settings.sync.run") settings = settings with { Enabled = true };
-                if ((settings.Enabled || command != "settings.sync.save") && settings.Validate() is { } invalid)
-                    throw new InvalidOperationException(invalid);
                 if (command == "settings.sync.test")
                 {
-                    await modules.Sync.Service.TestConnectionAsync(settings, token);
+                    await service.TestConnectionUsingLocalKeyAsync(settings, token);
                     return Data(("message", UiText.Get("连接成功")));
                 }
-                if (!string.Equals(settings.EncryptionKey, current.Settings.EncryptionKey, StringComparison.Ordinal)
-                    && !Flag(args, "encryptionKeyConfirmed"))
-                    throw new InvalidOperationException(UiText.Get("请先确认同步密钥。"));
-                await modules.Sync.Service.SaveSettingsAsync(current.DeviceId, settings, token);
-                // Platform account bindings are added by the service on save.
-                settings = (await modules.Sync.Service.LoadSettingsAsync(token)).Settings;
-                _syncDraft = settings;
-                if (command == "settings.sync.save") return Data();
+                if (command == "settings.sync.run") settings = settings with { Enabled = true };
+                settings = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
+                if (command == "settings.sync.save")
+                    return Data(("resumesAutomaticServices", settings.Enabled && settings.AutomaticSyncEnabled));
                 await modules.Library.Books.InitializeAsync(token);
                 await _shell.EnsureReaderDataAsync();
                 var result = await _shell.Sync.RunAsync(new S3SyncStoredSettings(current.DeviceId, settings),
@@ -97,20 +75,20 @@ internal sealed partial class IOSNativeFrontend
                     : result.Changed ? UiText.Get("同步完成：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注。", result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied)
                     : UiText.Get("同步完成，当前已是最新。")), ("warning", result?.Warning is { } warning ? UiText.Localize(warning) : null));
             case "settings.sync.import":
-                var syncCurrent = await modules.Sync.Service.LoadSettingsAsync(token);
-                var importDraft = ReadSyncSettings(args, _syncDraft ?? syncCurrent.Settings);
+                await syncScope.AuthorizeAsync();
+                var importDraft = settings with { EncryptionKey = string.Empty };
                 var files = await _shell.Services.ImportSource.PickFilesAsync(token);
                 try
                 {
-                    if (files.Count == 0) return importDraft;
+                    if (files.Count == 0) return SyncFormData(importDraft);
                     if (files.Count != 1) throw new InvalidOperationException(UiText.Get("请选择一个同步参数文件。"));
-                    _syncDraft = await SyncConnectionProfileService.ImportAsync(files[0], importDraft, token);
-                    return _syncDraft;
+                    var imported = await SyncConnectionProfileService.ImportAsync(files[0], importDraft, token);
+                    return SyncFormData(imported);
                 }
                 finally { _shell.Services.ImportSource.ReleaseFiles(files); }
             case "settings.sync.export":
-                var exportCurrent = await modules.Sync.Service.LoadSettingsAsync(token);
-                await ExportSyncProfileAsync(ReadSyncSettings(args, _syncDraft ?? exportCurrent.Settings), token);
+                await syncScope.AuthorizeAsync();
+                await ExportSyncProfileAsync(settings with { EncryptionKey = string.Empty }, token);
                 break;
             default: throw new InvalidOperationException(UiText.Get("未知设置操作：{0}", command));
         }
@@ -127,17 +105,62 @@ internal sealed partial class IOSNativeFrontend
         _ => UiText.Localize(source)
     };
 
+    private async Task<object> ReadSyncPageAsync(S3SyncService service, CancellationToken token)
+    {
+        var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+        var now = DateTimeOffset.UtcNow;
+        var available = service.AvailableProviders.Select(provider =>
+            Data(("provider", (int)provider.Provider), ("displayName", provider.DisplayName))).ToArray();
+        object Preview(AccountStatus status, string message) =>
+            Data(("settings", SyncFormData(new S3SyncSettings())), ("hasKey", false),
+                ("enabled", false), ("summary", message), ("providers", available),
+                ("sessionGeneration", status.SessionGeneration));
+        if (account.RequiresDataRestart || account.Region != _shell.Modules.DataRegion)
+            return Preview(account, SyncAccessMessage(SyncBuyoutSession.Unavailable));
+        var stored = await service.LoadLocalConnectionProfileAsync(token);
+        var profile = stored.Settings;
+        var bound = profile.AccountUserId != Guid.Empty || profile.AccountServerUrl.Length != 0;
+        var owner = !bound || (profile.AccountUserId == account.User?.Id && profile.AccountServerUrl == account.ServerUrl
+            && profile.AccountRegion == account.Region);
+        var verified = SameMemberScope(_perkScope, account)
+            ? BoundedPerkDeadline(account, _perkStatus, _verifiedAt, now) : null;
+        var summary = !AccountAvailability.IsAccountAvailable(account.Region) ? SyncAccessMessage(SyncBuyoutSession.Unavailable)
+            : !account.IsLoggedIn ? SyncAccessMessage(SyncBuyoutSession.SignIn)
+            : verified is null ? UiText.Get("需要 7 天试用会员或永久会员。")
+            : !owner ? SyncAccessMessage(SyncBuyoutSession.WrongAccount)
+            : await Task.Run(() => SyncSummaryAsync(stored, token), token);
+        // Reading the local profile and sync baseline can suspend. Never
+        // bridge a previous session's credentials if scope changed meanwhile.
+        var latest = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+        if (!SameMemberScope(account, latest) || latest.RequiresDataRestart)
+            return Preview(latest, SyncAccessMessage(SyncBuyoutSession.SignIn));
+        var access = owner && AccountAvailability.IsAccountAvailable(latest.Region) && SameMemberScope(_perkScope, latest)
+            ? BoundedPerkDeadline(latest, _perkStatus, _verifiedAt, DateTimeOffset.UtcNow) : null;
+        if (verified is not null && owner && access is null)
+            summary = UiText.Get("需要 7 天试用会员或永久会员。");
+        var showProfile = access is not null;
+        var provider = service.AvailableProviders.Any(item => item.Provider == profile.Provider) ? profile.Provider : SyncProvider.S3;
+        var draft = showProfile ? profile with { Provider = provider, Enabled = profile.Enabled && profile.Provider == provider }
+            : new S3SyncSettings { Provider = provider };
+        return Data(("settings", SyncFormData(draft)), ("hasKey", showProfile && !string.IsNullOrWhiteSpace(profile.EncryptionKey)),
+            ("enabled", profile.Enabled), ("summary", summary), ("providers", available),
+            ("sessionGeneration", account.SessionGeneration),
+            ("access", access is { } deadline ? Data(("syncUntil", deadline.ToUnixTimeMilliseconds())) : null));
+    }
+
+    // Explicit UI allowlist: never serialize the encryption key, account
+    // binding, or hidden provider secret bags through the settings bridge.
+    private static object SyncFormData(S3SyncSettings value) => Data(
+        ("provider", (int)value.Provider), ("providerChosenByUser", value.ProviderChosenByUser),
+        ("enabled", value.Enabled), ("automaticSyncEnabled", value.AutomaticSyncEnabled),
+        ("downloadBookFilesOnSync", value.DownloadBookFilesOnSync), ("endpoint", value.Endpoint),
+        ("accessKey", value.AccessKey), ("secretKey", value.SecretKey), ("webDavEndpoint", value.WebDavEndpoint),
+        ("webDavUsername", value.WebDavUsername), ("webDavPassword", value.WebDavPassword),
+        ("bucket", value.Bucket), ("region", value.Region), ("pathStyle", value.PathStyle),
+        ("skipTlsVerify", value.SkipTlsVerify), ("prefix", value.Prefix));
+
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
     {
-        if (_shell.Services.RequireSyncBuyout)
-        {
-            var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
-            if (!AccountAvailability.IsAccountAvailable(account.Region)) return SyncAccessMessage(SyncBuyoutSession.Unavailable);
-            if (account.RequiresDataRestart) return UiText.Get("区域已切换，请重新打开应用后使用该区域的独立书库和同步。");
-            if (!account.IsLoggedIn) return SyncAccessMessage(SyncBuyoutSession.SignIn);
-            if (stored.Suspended && stored.Settings.AccountUserId == Guid.Empty)
-                return SyncAccessMessage(SyncBuyoutSession.Unbound);
-        }
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
         var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
         return status.LastSyncAt is { } last
@@ -162,7 +185,7 @@ internal sealed partial class IOSNativeFrontend
             AccessKey = draft.AccessKey, SecretKey = draft.SecretKey, WebDavEndpoint = draft.WebDavEndpoint,
             WebDavUsername = draft.WebDavUsername, WebDavPassword = draft.WebDavPassword,
             Bucket = draft.Bucket, Region = draft.Region, PathStyle = draft.PathStyle,
-            SkipTlsVerify = draft.SkipTlsVerify, Prefix = draft.Prefix, EncryptionKey = draft.EncryptionKey,
+            SkipTlsVerify = draft.SkipTlsVerify, Prefix = draft.Prefix,
             AccountRegion = current.AccountRegion, AccountServerUrl = current.AccountServerUrl, AccountUserId = current.AccountUserId
         });
     }

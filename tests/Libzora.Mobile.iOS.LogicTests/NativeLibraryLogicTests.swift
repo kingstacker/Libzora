@@ -304,35 +304,16 @@ struct NativeLibraryLogicTests {
                             book("two", "Story Volume 2", series: "Story", index: 2)])
         check(finite.books.map(\.id) == ["one", "two"], "Non-finite positions fall back to safe title inference")
 
-        for operation in ["save", "run"] {
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "new", savedKey: "old", confirmation: "") == .mismatch,
-                  "\(operation) rejects missing second key input")
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "new", savedKey: "old", confirmation: "different") == .mismatch,
-                  "\(operation) rejects inconsistent key input")
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "new", savedKey: "old", confirmation: "new") == .confirm,
-                  "\(operation) must request explicit confirmation before persistence")
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "", savedKey: "old", confirmation: "") == .confirm,
-                  "\(operation) must confirm clearing an existing key")
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "old", savedKey: "old", confirmation: "") == .proceed,
-                  "\(operation) preserves normal use of an unchanged key")
-        }
-        for operation in ["test", "import", "export"] {
-            check(NativeSyncKeyConfirmation.decision(operation: operation, key: "new", savedKey: "old", confirmation: "") == .proceed,
-                  "\(operation) does not persist the encryption key")
-        }
-
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "", savedKey: "", confirmation: "") == .missingKey,
-              "Enabling sync with empty key requires setting key")
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "   ", savedKey: "old", confirmation: "") == .missingKey,
-              "Enabling sync after clearing key requires setting key")
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "new", savedKey: "", confirmation: "") == .unconfirmedKey,
-              "Enabling sync with unconfirmed new key prompts for confirmation")
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "new", savedKey: "old", confirmation: "diff") == .unconfirmedKey,
-              "Enabling sync with mismatched key confirmation prompts for confirmation")
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "new", savedKey: "", confirmation: "new") == .allow,
-              "Enabling sync succeeds once new key matches confirmation")
-        check(NativeSyncKeyConfirmation.canEnableSync(key: "saved", savedKey: "saved", confirmation: "") == .allow,
-              "Enabling sync succeeds when key is already saved")
+        check(!NativeSyncKeyConfirmation.matches(key: "", confirmation: ""),
+              "The backup editor does not clear a stored key")
+        check(!NativeSyncKeyConfirmation.matches(key: "   ", confirmation: "   "),
+              "The backup editor rejects whitespace-only keys")
+        check(!NativeSyncKeyConfirmation.matches(key: "new", confirmation: ""),
+              "The backup editor requires a second input")
+        check(!NativeSyncKeyConfirmation.matches(key: "new", confirmation: "different"),
+              "The backup editor rejects mismatched keys")
+        check(NativeSyncKeyConfirmation.matches(key: "new", confirmation: "new"),
+              "Matching nonempty keys can be explicitly confirmed by the backup editor")
 
         // Batch book selection policy.
         let toggled = NativeLibraryBatchPolicy.toggle("b1", in: [])

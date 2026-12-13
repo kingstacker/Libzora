@@ -301,6 +301,7 @@ final class NativeStore: ObservableObject {
     }
     var accountRevision = 0
     @Published var accountDevicesRevision = 0
+    @Published var syncAccessRevision = 0
     @Published var memberPerksUnlocked = false
     var accountRefreshTask: Task<Void, Never>?
     var pendingAppleWrite: (scope: NativeAccountScope, id: String)?
@@ -525,6 +526,7 @@ final class NativeStore: ObservableObject {
         case "accountChanged":
             if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
         case "memberPerks": memberPerksUnlocked = event.enabled ?? false
+        case "syncAccessChanged": syncAccessRevision += 1
         case "accountDevicesChanged": accountDevicesRevision += 1
         case "appleCredential":
             if let identifier = event.appleUserIdentifier, let updated = event.account {

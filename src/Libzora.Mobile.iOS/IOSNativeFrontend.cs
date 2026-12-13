@@ -337,7 +337,7 @@ internal sealed partial class IOSNativeFrontend
             var args = document.RootElement.TryGetProperty("args", out var value) ? value : default;
             var result = await DispatchAsync(command, args, cancellation.Token);
             if (_shell.Services.NetworkPermit.IsCancellationRequested &&
-                IOSNativeRequestPolicy.ResumesAutomaticServices(command, result, _syncDraft))
+                IOSNativeRequestPolicy.ResumesAutomaticServices(command, result))
             {
                 IOSMobileHost.ResumeAutomaticServices(_shell.Services.NetworkAccess!);
                 Publish(Data(("type", "automaticServices"), ("enabled", true)));

@@ -102,6 +102,61 @@ public sealed partial class ReaderPageTransitionTests
         }
     }, CancellationToken.None);
 
+    [Fact]
+    public Task WebtoonWarmScrollMovesCachedPixelsWithoutRepainting() => session.Session.Dispatch(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([1320, 1510, 1770], webtoon: true);
+        fixture.Host.SeekToPixelScroll(20);
+        await Render();
+        DrawHost(fixture.Host);
+        var tiles = GetField<object>(fixture.Host, "_scrollTiles");
+        var before = TileCounter(tiles, "PaintCount");
+        var clock = Stopwatch.StartNew();
+        for (var step = 0; step < 60; step++)
+        {
+            fixture.Host.ScrollByPixel(1);
+            DrawHost(fixture.Host);
+        }
+        Assert.Equal(before, TileCounter(tiles, "PaintCount"));
+        Assert.True(TileCounter(tiles, "HitCount") >= 60);
+        Assert.Null(GetField<object?>(fixture.Host, "_bitmap"));
+        var cachedMilliseconds = clock.Elapsed.TotalMilliseconds;
+        fixture.Host.UseCachedScrollRendering = false;
+        fixture.Host.SeekToPixelScroll(20);
+        DrawHost(fixture.Host);
+        clock.Restart();
+        for (var step = 0; step < 60; step++)
+        {
+            fixture.Host.ScrollByPixel(1);
+            DrawHost(fixture.Host);
+        }
+        var legacyMilliseconds = clock.Elapsed.TotalMilliseconds;
+        output.WriteLine($"60-frame webtoon warm scroll: tile renderer {cachedMilliseconds:F2} ms, legacy raster renderer {legacyMilliseconds:F2} ms; 0 tile repaints.");
+        Assert.True(cachedMilliseconds < legacyMilliseconds,
+            $"Cached webtoon scrolling must beat repainting on every frame ({cachedMilliseconds:F2} ms vs {legacyMilliseconds:F2} ms).");
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonCachedTilesMatchLegacyAcrossSeamsAndZoomFallback() => session.Session.Dispatch(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([1320, 1510, 1770], webtoon: true);
+        foreach (var offset in new[] { 0d, 255d, 256d, 257d, fixture.NextStart - 400d })
+        {
+            fixture.Host.SeekToPixelScroll(offset);
+            fixture.Host.UseCachedScrollRendering = false;
+            var legacy = CaptureHost(fixture.Host);
+            fixture.Host.UseCachedScrollRendering = true;
+            var cached = CaptureHost(fixture.Host);
+            Assert.Equal(legacy, cached);
+        }
+        fixture.Host.SetMangaZoom(2.0);
+        DrawHost(fixture.Host);
+        Assert.NotNull(GetField<object?>(fixture.Host, "_bitmap"));
+        fixture.Host.ResetMangaZoom();
+        DrawHost(fixture.Host);
+        Assert.Null(GetField<object?>(fixture.Host, "_bitmap"));
+    }, CancellationToken.None);
+
     private static long TileCounter(object cache, string name) =>
         (long)cache.GetType().GetProperty(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cache)!;
 

@@ -35,7 +35,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (layout is null || layout.Pages.Count == 0) return;
 
         var currentSlice = IsScroll
-            ? Math.Clamp((int)(_scrollOffset / Math.Max(1, Bounds.Height)), 0, layout.Pages.Count - 1)
+            ? Math.Clamp((int)(_scrollOffset / Math.Max(1, ScrollPageHeight)), 0, layout.Pages.Count - 1)
             : Math.Clamp(_pageIndex, 0, layout.Pages.Count - 1);
         var first = manga ? Math.Max(0, currentSlice - 1) : currentSlice;
         var last = Math.Min(layout.Pages.Count - 1, currentSlice + (manga ? 2 : IsSpread ? 2 : 1));
@@ -77,6 +77,18 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         var warmCrop = manga && _settings.MangaAutoCrop;
+        if (!warmCrop)
+        {
+            lock (ImageCacheLock)
+            {
+                var allWarm = true;
+                foreach (var path in paths)
+                {
+                    if (!ImageCache.ContainsKey(path)) { allWarm = false; break; }
+                }
+                if (allWarm) return;
+            }
+        }
         _imagePrefetchCancellation?.Cancel();
         _imagePrefetchCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();

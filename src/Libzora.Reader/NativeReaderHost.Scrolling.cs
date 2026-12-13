@@ -314,7 +314,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         InvalidateVisual();
         if (_settings.MangaMode)
         {
-            var slice = (int)(next / Math.Max(1, Bounds.Height));
+            var sliceStep = IsWebtoonScroll ? Math.Max(1, ScrollPageHeight * 0.5) : Math.Max(1, ScrollPageHeight);
+            var slice = (int)Math.Floor(next / sliceStep);
             if (slice != _lastPrefetchedSlice)
             {
                 _lastPrefetchedSlice = slice;

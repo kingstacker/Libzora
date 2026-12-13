@@ -13,6 +13,7 @@ public sealed partial class NativeReaderHost
 {
     /// <summary>Opt-in for the iOS native frontend. Other reader heads retain their existing painter.</summary>
     public bool UseCachedScrollRendering { get; set; }
+    private bool CanUseCachedScroll => UseCachedScrollRendering && UsesContinuousChapterScroll && _mangaZoom <= 1.01;
     private NativeReaderScrollTileCache? _scrollTiles;
     private long _scrollPaintRevision;
     private ScrollScene? _scrollRenderScene;
@@ -52,7 +53,7 @@ public sealed partial class NativeReaderHost
 
     private bool TryRenderCachedScrollCore(DrawingContext context)
     {
-        if (!UseCachedScrollRendering || !IsContinuousProseScroll || _layout is null || _options is null
+        if (!CanUseCachedScroll || _layout is null || _options is null
             || _disposed || Bounds.Width < 1 || Bounds.Height < 1) return false;
         var scale = CurrentScaling;
         var pixelWidth = Math.Max(1, (int)Math.Ceiling(Bounds.Width * scale));
@@ -62,7 +63,7 @@ public sealed partial class NativeReaderHost
         var last = (int)Math.Floor((_scrollOffset + Bounds.Height - 1 / scale) / tileHeight);
         var bytes = (long)pixelWidth * (tilePixels + 2) * 4;
         if (bytes * (last - first + 1) > ScrollTileBudget) return false;
-        if (!double.IsFinite(_scrollOffset) || last - first > 8) return false;
+        if (!double.IsFinite(_scrollOffset) || last - first > 16) return false;
         var scene = new ScrollScene(_layout,
             HasPreviousContinuousPreview ? _scrollPreviousChapterPreview?.Layout : null,
             HasNextContinuousPreview ? _scrollNextChapterLayout : null,
@@ -103,7 +104,7 @@ public sealed partial class NativeReaderHost
         // timer callback), and only after the scroll has been quiet for a
         // while. A failed speculative tile simply remains unpainted.
         if (_scrollPrewarmTileIndex != int.MinValue && Equals(_scrollPrewarmScene, scene)
-            && _scrollTiles.Get(_scrollPrewarmTileIndex) is null && _scrollTiles.Snapshot.Count < 8)
+            && _scrollTiles.Get(_scrollPrewarmTileIndex) is null && _scrollTiles.CanStore(bytes))
             CreateScrollTile(_scrollPrewarmTileIndex, scene, pixelWidth, tilePixels);
         _scrollPrewarmTileIndex = int.MinValue;
         _scrollPrewarmScene = null;
@@ -159,7 +160,7 @@ public sealed partial class NativeReaderHost
             _scrollTilePrewarmTimer.Tick += (_, _) =>
             {
                 _scrollTilePrewarmTimer!.Stop();
-                if (_disposed || !UseCachedScrollRendering || !IsContinuousProseScroll
+                if (_disposed || !CanUseCachedScroll
                     || _scrollTiles is null || _scrollPrewarmTileIndex == int.MinValue) return;
                 // Never allocate or paint from the timer: ask the next render
                 // pass to include one speculative neighbour instead.

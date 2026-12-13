@@ -184,6 +184,8 @@ internal sealed partial class IOSNativeFrontend
             var binding = deadline is null ? null
                 : await _shell.Modules.Accounts.Service.GetLocalPerksSessionBindingAsync(PerkScope(current));
             if (deadline is not null && (binding is null || !SameMemberScope(_perkScope, current))) return;
+            var previous = SameMemberScope(_perkScope, current)
+                ? BoundedPerkDeadline(current, _perkStatus, _verifiedAt, now) : null;
             _perkScope = current;
             _perkStatus = status;
             _offlineDeadline = null;
@@ -191,6 +193,8 @@ internal sealed partial class IOSNativeFrontend
             _lastPerkRefresh = now;
             SetMemberPerks(deadline);
             SaveOfflinePerks(binding, deadline);
+            if ((previous is null) != (deadline is null))
+                Publish(Data(("type", "syncAccessChanged")));
         }
         catch (Exception) { SetMemberPerks(null); }
     }
@@ -212,6 +216,7 @@ internal sealed partial class IOSNativeFrontend
         {
             _perkStatus = null;
             _offlineDeadline = null;
+            Publish(Data(("type", "syncAccessChanged")));
             SaveOfflinePerks(null, null);
             SetMemberPerks(null);
         }

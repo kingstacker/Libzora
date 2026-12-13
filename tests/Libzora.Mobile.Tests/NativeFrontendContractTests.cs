@@ -141,7 +141,7 @@ public sealed class NativeFrontendContractTests
     [InlineData("settings.sync.local", "{}", false, false)]
     [InlineData("settings.sync.local.get", "{}", false, false)]
     [InlineData("settings.sync.local.run", "{}", false, true)]
-    [InlineData("settings.sync.get", "{}", false, true)]
+    [InlineData("settings.sync.get", "{}", false, false)]
     [InlineData("settings.sync.access", "{}", false, true)]
     [InlineData("settings.sync.save", "{}", false, true)]
     [InlineData("settings.sync.test", "{}", false, true)]
@@ -174,16 +174,16 @@ public sealed class NativeFrontendContractTests
         Assert.True(IOSNativeRequestPolicy.AllowAutomaticServices("allowed"));
         Assert.False(IOSNativeRequestPolicy.AllowAutomaticServices("offline"));
         var account = new AccountStatus("https://account.invalid", new AccountUser(Guid.NewGuid(), "sample"), null);
-        var sync = new S3SyncSettings { Enabled = true, AutomaticSyncEnabled = true };
+        var saved = new Dictionary<string, object?> { ["resumesAutomaticServices"] = true };
         foreach (var command in new[] { "settings.profile", "settings.account.get", "settings.sync.get",
                      "settings.sync.run", "settings.sync.local", "reader.ai", "reader.speech" })
-            Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices(command, account, sync));
-        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { User = null }, null));
-        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { RequiresDataRestart = true }, null));
-        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account, null));
-        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync with { AutomaticSyncEnabled = false }));
-        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync with { Enabled = false }));
-        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null, sync));
+            Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices(command, account));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { User = null }));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account with { RequiresDataRestart = true }));
+        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.account.login", account));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", new Dictionary<string, object?> { ["resumesAutomaticServices"] = false }));
+        Assert.False(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", null));
+        Assert.True(IOSNativeRequestPolicy.ResumesAutomaticServices("settings.sync.save", saved));
     }
 
     [Fact]

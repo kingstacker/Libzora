@@ -357,7 +357,7 @@ internal sealed partial class IOSNativeFrontend
                 throw;
             }
             if (_shell.Services.NetworkPermit.IsCancellationRequested &&
-                IOSNativeRequestPolicy.ResumesAutomaticServices(command, result, _syncDraft))
+                IOSNativeRequestPolicy.ResumesAutomaticServices(command, result))
             {
                 IOSMobileHost.ResumeAutomaticServices(_shell.Services.NetworkAccess!);
                 Publish(Data(("type", "automaticServices"), ("enabled", true)));

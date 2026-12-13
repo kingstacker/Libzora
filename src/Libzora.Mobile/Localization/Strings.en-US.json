@@ -412,6 +412,7 @@
   "目录前缀": "Path Prefix",
   "同步时下载书籍文件": "Download Book Files During Sync",
   "跳过 TLS 验证": "Skip TLS Verification",
+  "请先在「备份与恢复」设置同步密钥。": "Set a sync key in Backup & Restore first.",
   "同步密钥（云同步与备份必填）": "Sync key (required for cloud sync & backups)",
   "再次输入同步密钥": "Confirm sync key",
   "设置或更改密钥时需要输入两次，并在弹窗中确认。密钥由你自行牢记，不会上传或写入备份。遗忘后无法解密已有数据，设置新密钥也无法恢复旧数据。": "Enter a new or changed key twice, then confirm it in the alert. Keep the key safe yourself: it is never uploaded or included in backups. If you forget it, your existing data cannot be decrypted. A new key cannot restore old data.",

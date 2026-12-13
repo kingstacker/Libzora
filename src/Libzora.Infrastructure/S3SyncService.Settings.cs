@@ -126,9 +126,17 @@ public sealed partial class S3SyncService : ISyncService
     public event EventHandler? RemoteSettingsApplied;
 
     public async Task SaveSettingsAsync(
-        string deviceId,
-        S3SyncSettings settings,
-        CancellationToken cancellationToken = default)
+        string deviceId, S3SyncSettings settings, CancellationToken cancellationToken = default) =>
+        _ = await SaveSettingsCoreAsync(deviceId, settings, preserveLocalKey: false, cancellationToken);
+
+    // iOS keeps key edits in Backup & Restore. Read and preserve the key
+    // within the same gate as that editor, not from a client or old snapshot.
+    public Task<S3SyncSettings> SaveConnectionUsingLocalKeyAsync(
+        string deviceId, S3SyncSettings settings, CancellationToken cancellationToken) =>
+        SaveSettingsCoreAsync(deviceId, settings, preserveLocalKey: true, cancellationToken);
+
+    private async Task<S3SyncSettings> SaveSettingsCoreAsync(string deviceId, S3SyncSettings settings,
+        bool preserveLocalKey, CancellationToken cancellationToken)
     {
         var normalized = S3SyncSettings.Normalize(settings);
         if (_providers.TryGet(normalized, out var factory))
@@ -148,7 +156,7 @@ public sealed partial class S3SyncService : ISyncService
             await _accounts!.EnsureSyncRegionAsync(dataRegion, cancellationToken);
             normalized = normalized with { AccountRegion = dataRegion };
         }
-        using var session = await EnterTransferAsync(normalized, cancellationToken, saving: true);
+        using var session = await EnterTransferAsync(normalized, cancellationToken, saving: true, requireVerifiedSave: preserveLocalKey);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {
@@ -160,7 +168,13 @@ public sealed partial class S3SyncService : ISyncService
                 if (normalized.Enabled && factory is ISyncProviderAccountBinding binding)
                     normalized = binding.BindAccount(normalized, allowAccountChange: true);
             }
+            if (preserveLocalKey)
+            {
+                normalized = normalized with { EncryptionKey = current.Settings.EncryptionKey };
+                if (normalized.Enabled) ThrowIfInvalid(normalized);
+            }
             await PersistSettingsAsync(deviceId, current, normalized, cancellationToken);
+            return normalized;
         }
         finally
         {
@@ -170,6 +184,12 @@ public sealed partial class S3SyncService : ISyncService
 
     // Device-only operations. Never use a provider binding, readiness probe
     // or membership request, even if the profile changes while waiting.
+    public async Task<S3SyncStoredSettings> LoadLocalConnectionProfileAsync(CancellationToken token)
+    {
+        await CheckLocalAccountAsync(token);
+        return await _settingsStore.LoadAsync(token, initializeIfMissing: false);
+    }
+
     public async Task<(bool HasKey, bool Enabled, long Generation)> LocalBackupStateAsync(CancellationToken token)
     {
         var account = await CheckLocalAccountAsync(token);
@@ -245,17 +265,28 @@ public sealed partial class S3SyncService : ISyncService
         }
     }
 
-    public async Task TestConnectionAsync(
-        S3SyncSettings settings,
-        CancellationToken cancellationToken = default)
+    public Task TestConnectionAsync(S3SyncSettings settings, CancellationToken cancellationToken = default) =>
+        TestConnectionCoreAsync(settings, useLocalKey: false, cancellationToken);
+
+    public Task TestConnectionUsingLocalKeyAsync(S3SyncSettings settings, CancellationToken cancellationToken) =>
+        TestConnectionCoreAsync(settings, useLocalKey: true, cancellationToken);
+
+    private async Task TestConnectionCoreAsync(S3SyncSettings settings, bool useLocalKey, CancellationToken cancellationToken)
     {
         var normalized = NormalizeTransferSettings(settings);
-        ThrowIfInvalid(normalized);
+        if (!useLocalKey) ThrowIfInvalid(normalized);
 
         using var session = await EnterTransferAsync(normalized, cancellationToken, preview: true);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {
+            if (useLocalKey)
+            {
+                var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
+                session?.RequireOwner(current.Settings with { AccountRegion = normalized.AccountRegion });
+                normalized = normalized with { EncryptionKey = current.Settings.EncryptionKey };
+                ThrowIfInvalid(normalized);
+            }
             ResetEncryptionSession();
             using var client = CreateStore(normalized);
             // Validate every device snapshot before a probe: a supported older

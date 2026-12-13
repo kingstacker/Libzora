@@ -597,6 +597,40 @@ public sealed class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
+    public async Task IOSConnectionCannotSaveOrProbeUsingAKeyFromItsDraft()
+    {
+        await Login();
+        var initial = await _sync.LoadLocalConnectionProfileAsync(default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sync.SaveConnectionUsingLocalKeyAsync(initial.DeviceId, _settings, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sync.TestConnectionUsingLocalKeyAsync(_settings, default));
+        Assert.Equal(0, _store.Opens);
+        Assert.False((await _sync.LocalBackupStateAsync(default)).HasKey);
+    }
+
+    [Fact]
+    public async Task IOSConnectionSaveKeepsTheCurrentBackupKeyInsteadOfAStaleDraft()
+    {
+        await Login();
+        var backup = await _sync.LocalBackupStateAsync(default);
+        var oldKey = _settings.EncryptionKey;
+        await _sync.SaveLocalBackupAsync(backup.Generation, oldKey, default);
+        var initial = await _sync.LoadLocalConnectionProfileAsync(default);
+        var replacement = Guid.NewGuid().ToString("N");
+        await _sync.SaveLocalBackupAsync(backup.Generation, replacement, default);
+
+        var fromCloudPage = _settings with { EncryptionKey = oldKey };
+        var saved = await _sync.SaveConnectionUsingLocalKeyAsync(initial.DeviceId, fromCloudPage, default);
+        Assert.True(saved.Enabled && saved.EncryptionKey == replacement);
+        Assert.True((await _sync.LoadLocalConnectionProfileAsync(default)).Settings.EncryptionKey == replacement);
+        await _sync.SaveLocalBackupAsync(backup.Generation, null, default);
+        var disabled = await _sync.LoadLocalConnectionProfileAsync(default);
+        Assert.False(disabled.Settings.Enabled);
+        Assert.True(disabled.Settings.EncryptionKey == replacement);
+    }
+
+    [Fact]
     public async Task ReloadedProviderOptionsAndProtectedValuesCompareByContent()
     {
         await Login();

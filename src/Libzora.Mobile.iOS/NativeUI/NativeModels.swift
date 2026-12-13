@@ -218,10 +218,6 @@ struct SyncForm: Codable {
     var pathStyle = false
     var skipTlsVerify = false
     var prefix = "libzora"
-    var encryptionKey = ""
-    var accountRegion = 0
-    var accountServerUrl = ""
-    var accountUserId = "00000000-0000-0000-0000-000000000000"
 }
 struct NativeSyncProviderOption: Decodable, Identifiable {
     let provider: Int
@@ -237,7 +233,10 @@ struct NativeSyncReadiness: Decodable {
 }
 
 struct SyncFormSnapshot: Decodable {
-    let suspended: Bool?
+    let hasKey: Bool
+    let enabled: Bool
+    let sessionGeneration: Int64
+    let access: NativeSyncAccess?
     let settings: SyncForm
     let summary: String
     let providers: [NativeSyncProviderOption]?

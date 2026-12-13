@@ -183,7 +183,7 @@ final class NativeStore: ObservableObject {
     let handler: ManagedRequest
     let readerController: UIViewController
     /// Shown during cold launch (into library, restored reader, or widget target)
-    /// so the Libzora icon page stays visible until the destination slides in.
+    /// so the Libzora icon page stays visible until its in-place fade out.
     @Published var launchBrandActive = true
     @Published var openingBookTransition: NativeBookOpenTransition?
     @Published var openingBookReadyId: UUID?
@@ -539,9 +539,8 @@ final class NativeStore: ObservableObject {
     }
 
     /// The root owns startup, rather than waiting for a tab's onAppear. Cold
-    /// launch keeps the Libzora icon page visible while the shelf loads, then
-    /// slides left into the main interface or directly into the restored book
-    /// (or widget target) without flashing the library.
+    /// launch keeps the Libzora icon page visible until the first destination
+    /// is ready, then fades it out over that destination without moving it.
     func prepareLaunch(viewport: CGSize) async {
         guard !launchStarted else { return }
         launchStarted = true
@@ -601,7 +600,14 @@ final class NativeStore: ObservableObject {
                 pendingReaderRestore = nil
                 UserDefaults.standard.removeObject(forKey: Self.lastReaderKey)
             }
-            let handoff = createLaunchBrandSlideTransition()
+            let handoff = createLaunchBrandFadeTransition()
+            // A widget link arriving mid-fade can finish this cover before
+            // capturing its own (now warm) starting page.
+            activeWidgetTabTransition = handoff
+            defer {
+                handoff?.finish()
+                if activeWidgetTabTransition === handoff { activeWidgetTabTransition = nil }
+            }
             dismissLaunchBrandCover()
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -613,11 +619,7 @@ final class NativeStore: ObservableObject {
             if Task.isCancelled {
                 handoff?.finish()
             } else {
-                await handoff?.show(
-                    navigationWindow?.rootViewController?.view,
-                    animation: .slide,
-                    duration: NativeWidgetNavigationPolicy.launchTransitionDuration
-                )
+                await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
             }
         } else {
             preparingLibrary = false

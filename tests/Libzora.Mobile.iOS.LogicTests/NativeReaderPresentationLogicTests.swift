@@ -18,8 +18,18 @@ struct NativeReaderPresentationLogicTests {
                 check(launch(true, false, target, pending) == expected, "The latest explicit tab wins over saved state")
             }
         }
-        check(NativeWidgetNavigationPolicy.launchTransitionDuration <= 0.2
-            && NativeReaderPresentationPolicy.widgetTransitionDuration <= 0.2, "Do not add a branding delay to first use")
+        check(NativeWidgetNavigationPolicy.launchTransitionDuration > 0
+            && NativeWidgetNavigationPolicy.launchTransitionDuration <= 0.2
+            && NativeReaderPresentationPolicy.widgetTransitionDuration <= 0.2,
+            "The icon fade is visible but does not add a long branding delay to first use")
+        for reduceMotion in [false, true] {
+            for powerSaving in [false, true] {
+                let expected: NativeBookOpenAnimation = reduceMotion || powerSaving ? .none : .fade
+                check(NativeBookOpenTransitionPolicy.launchBrandAnimation(
+                    reduceMotion: reduceMotion, powerSaving: powerSaving) == expected,
+                    "Both icon cold starts and cold widget tab handoffs fade the launch cover, unless motion is disabled")
+            }
+        }
         var entry = NativeReaderPresentationPolicy()
         check(!entry.begin(ready: false, frameReady: false, frameRevision: 0,
             acknowledgedRevision: nil, hasError: false, sessionIsCurrent: true), "A mounted reader is not a rendered page")

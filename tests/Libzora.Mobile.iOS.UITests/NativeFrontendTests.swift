@@ -2999,7 +2999,7 @@ final class NativeFrontendTests: XCTestCase {
     }
 
     func testColdLaunchSplashAndDirectReaderRestore() throws {
-        // Part 1: Cold launch into library shows the icon brand cover and slides left without "正在载入书库…".
+        // Part 1: Cold launch into library fades the icon brand cover without "正在载入书库…".
         app.terminate()
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
         app.launch()
@@ -3011,7 +3011,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse(app.otherElements["launch.screen"].exists)
         XCTAssertFalse(app.staticTexts["launch.brand"].exists)
 
-        // Open a book so lastReaderKey is saved, then cold-relaunch to verify icon launch -> slide into reader.
+        // Open a book so lastReaderKey is saved, then cold-relaunch to verify icon launch -> fade into reader.
         try openBook(containing: "Native UI EPUB", revealControls: false)
         let position = app.staticTexts["reader.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 40))

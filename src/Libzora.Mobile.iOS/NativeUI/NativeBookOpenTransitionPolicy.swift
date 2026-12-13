@@ -203,14 +203,24 @@ enum NativeBookOpenTransitionPolicy {
         (openingSourceKey == key && readerPresentationActive) || closingSourceKey == key
     }
 
+    /// The process launch cover always fades in place, independent of reader settings.
+    static func launchBrandAnimation(reduceMotion: Bool, powerSaving: Bool) -> NativeBookOpenAnimation {
+        reduceMotion || powerSaving ? .none : .fade
+    }
+
     static func openAnimation(
         source: NativeBookOpenSource,
         animated: Bool,
         reduceMotion: Bool,
         powerSaving: Bool,
-        pageAnimation: Int
+        pageAnimation: Int,
+        launchBrandActive: Bool = false
     ) -> NativeBookOpenAnimation {
-        guard animated, !reduceMotion, !powerSaving else { return .none }
+        guard animated else { return .none }
+        if launchBrandActive {
+            return launchBrandAnimation(reduceMotion: reduceMotion, powerSaving: powerSaving)
+        }
+        guard !reduceMotion, !powerSaving else { return .none }
         if source == .library || source == .continueReading || source == .dashboard { return .cover }
         if source == .widget || source == .materials || source == .restore { return .slide }
         switch pageAnimation {

@@ -384,45 +384,20 @@ extension NativeStore {
         return overlay
     }
 
-    func captureLaunchBrandSnapshot() -> UIImage? {
-        guard let window = navigationWindow,
-              window.bounds.width > 10, window.bounds.height > 10 else { return nil }
-        let sourceView: UIView
-        if let overlay = launchBrandOverlay as? NativeLaunchBrandOverlayView {
-            overlay.frame = window.bounds
-            applyBrandOverlayStyle(overlay)
-            overlay.refreshAppearance()
-            overlay.layoutIfNeeded()
-            sourceView = overlay
-        } else {
-            let overlay = NativeLaunchBrandOverlayView(frame: window.bounds)
-            applyBrandOverlayStyle(overlay)
-            overlay.layoutIfNeeded()
-            sourceView = overlay
-        }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = min(window.screen.scale, 2)
-        format.opaque = true
-        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { ctx in
-            sourceView.layer.render(in: ctx.cgContext)
-        }
-    }
-
-    func createLaunchBrandSlideTransition(paper: UIColor? = nil) -> NativePageSlideTransition? {
-        let window = navigationWindow
-        let canAnimate = !UIAccessibility.isReduceMotionEnabled
-            && !preferences.isPowerSaving(systemLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
-        guard canAnimate else { return nil }
-        let background = paper ?? launchBrandPageColor ?? window?.backgroundColor ?? .systemBackground
-        // This dedicated, noninteractive icon view already is the old page.
-        // Transfer it to the transition instead of rasterizing the full screen.
-        if let window, let overlay = launchBrandOverlay as? NativeLaunchBrandOverlayView,
-           overlay.superview === window, window.bounds.width > 10, window.bounds.height > 10 {
-            launchBrandOverlay = nil
-            overlay.layer.zPosition = 0
-            return NativePageSlideTransition(window: window, oldPageView: overlay, paper: background)
-        }
-        return NativePageSlideTransition(window: window, snapshot: captureLaunchBrandSnapshot(), paper: background)
+    func createLaunchBrandFadeTransition() -> NativePageSlideTransition? {
+        guard launchBrandActive, !restartRequired, !dataBusy,
+              let window = navigationWindow, window.bounds.width > 10, window.bounds.height > 10,
+              NativeBookOpenTransitionPolicy.launchBrandAnimation(
+                reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                powerSaving: preferences.isPowerSaving(systemLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+              ) == .fade else { return nil }
+        // Transfer the actual icon page before dismissing it. Fade this view
+        // above the live destination, without rasterizing either page.
+        let overlay = ensureLaunchBrandOverlay(in: window)
+        launchBrandOverlay = nil
+        overlay.layer.zPosition = 0
+        let background = launchBrandPageColor ?? window.backgroundColor ?? .systemBackground
+        return NativePageSlideTransition(window: window, oldPageView: overlay, paper: background)
     }
 
     func dismissLaunchBrandCover() {

@@ -39,12 +39,13 @@ internal sealed partial class IOSNativeFrontend
 
         var expected = ExpectedAccountScope(args);
         var current = await service.LoadLocalConnectionProfileAsync(token);
-        var settings = ReadSyncSettings(args, current.Settings);
+        var settings = command == "settings.sync.run" ? current.Settings : ReadSyncSettings(args, current.Settings);
         using var syncScope = await modules.Accounts.Membership.TrackSyncAsync(settings.Provider, token);
         syncScope.RequireScope(expected);
         token = syncScope.Token;
         syncScope.RequireOwner(current.Settings with { AccountRegion = modules.DataRegion });
-        settings = settings with { AccountRegion = modules.DataRegion, ProviderChosenByUser = true };
+        if (command != "settings.sync.run")
+            settings = settings with { AccountRegion = modules.DataRegion, ProviderChosenByUser = true };
         switch (command)
         {
             case "settings.sync.access":
@@ -53,21 +54,24 @@ internal sealed partial class IOSNativeFrontend
             case "settings.sync.readiness":
                 // The raw local snapshot never probes or binds the Apple account.
                 return await service.CheckProviderReadinessAsync(settings, token);
-            case "settings.sync.save":
             case "settings.sync.test":
+                await service.TestConnectionUsingLocalKeyAsync(settings, token);
+                return Data(("message", UiText.Get("连接成功")));
+            case "settings.sync.save":
+                var saved = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
+                return Data(("resumesAutomaticServices", saved.Enabled && saved.AutomaticSyncEnabled));
             case "settings.sync.run":
-                if (command == "settings.sync.test")
-                {
-                    await service.TestConnectionUsingLocalKeyAsync(settings, token);
-                    return Data(("message", UiText.Get("连接成功")));
-                }
-                if (command == "settings.sync.run") settings = settings with { Enabled = true };
-                settings = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
-                if (command == "settings.sync.save")
-                    return Data(("resumesAutomaticServices", settings.Enabled && settings.AutomaticSyncEnabled));
+                // Run never writes settings, enables sync or consumes fields
+                // from a draft. The transfer gate rechecks the saved profile.
+                var selected = OptionalText(args, "providerId");
+                if (!IOSNativeRequestPolicy.MayRunSavedSync(settings, selected))
+                    throw new InvalidOperationException(UiText.Get("请先保存并启用当前同步方式。"));
+                var active = await service.LoadSettingsAsync(token);
+                if (!IOSNativeRequestPolicy.MayRunSavedSync(active.Settings, selected))
+                    throw new InvalidOperationException(UiText.Get("请先保存并启用当前同步方式。"));
                 await modules.Library.Books.InitializeAsync(token);
                 await _shell.EnsureReaderDataAsync();
-                var result = await _shell.Sync.RunAsync(new S3SyncStoredSettings(current.DeviceId, settings),
+                var result = await _shell.Sync.RunAsync(active,
                     new Progress<string>(message => Publish(Data(("type", "status"), ("channel", "sync"), ("message", UiText.Localize(message))))),
                     (exception, _) => ConfirmAsync(UiText.Get("确认同步删除"), UiText.Get("{0}\n\n继续后，这些删除会同步到其他设备。", UiText.Localize(exception.Message)), UiText.Get("同步这些删除")), token, operation);
                 return Data(("message", result is null ? UiText.Get("已取消，未同步删除。") : result.IsPartial
@@ -83,7 +87,7 @@ internal sealed partial class IOSNativeFrontend
                     if (files.Count == 0) return SyncFormData(importDraft);
                     if (files.Count != 1) throw new InvalidOperationException(UiText.Get("请选择一个同步参数文件。"));
                     var imported = await SyncConnectionProfileService.ImportAsync(files[0], importDraft, token);
-                    return SyncFormData(imported);
+                    return SyncFormData(imported with { Enabled = false });
                 }
                 finally { _shell.Services.ImportSource.ReleaseFiles(files); }
             case "settings.sync.export":
@@ -110,7 +114,7 @@ internal sealed partial class IOSNativeFrontend
         var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
         var now = DateTimeOffset.UtcNow;
         var available = service.AvailableProviders.Select(provider =>
-            Data(("provider", (int)provider.Provider), ("displayName", provider.DisplayName))).ToArray();
+            Data(("provider", (int)provider.Provider), ("providerId", provider.Id), ("displayName", provider.DisplayName))).ToArray();
         object Preview(AccountStatus status, string message) =>
             Data(("settings", SyncFormData(new S3SyncSettings())), ("hasKey", false),
                 ("enabled", false), ("summary", message), ("providers", available),
@@ -139,9 +143,16 @@ internal sealed partial class IOSNativeFrontend
         if (verified is not null && owner && access is null)
             summary = UiText.Get("需要 7 天试用会员或永久会员。");
         var showProfile = access is not null;
-        var provider = service.AvailableProviders.Any(item => item.Provider == profile.Provider) ? profile.Provider : SyncProvider.S3;
-        var draft = showProfile ? profile with { Provider = provider, Enabled = profile.Enabled && profile.Provider == provider }
-            : new S3SyncSettings { Provider = provider };
+        var catalog = service.AvailableProviders;
+        var match = catalog.FirstOrDefault(option => string.Equals(option.Id, profile.EffectiveProviderId, StringComparison.OrdinalIgnoreCase));
+        var choice = match ?? catalog.FirstOrDefault();
+        var provider = choice?.Provider ?? SyncProvider.S3;
+        var customId = choice is { Provider: SyncProvider.Custom } custom ? custom.Id : string.Empty;
+        var draft = (showProfile ? profile : new S3SyncSettings()) with
+        {
+            Provider = provider, CustomProviderId = customId,
+            Enabled = showProfile && profile.Enabled && match is not null
+        };
         return Data(("settings", SyncFormData(draft)), ("hasKey", showProfile && !string.IsNullOrWhiteSpace(profile.EncryptionKey)),
             ("enabled", profile.Enabled), ("summary", summary), ("providers", available),
             ("sessionGeneration", account.SessionGeneration),
@@ -151,7 +162,7 @@ internal sealed partial class IOSNativeFrontend
     // Explicit UI allowlist: never serialize the encryption key, account
     // binding, or hidden provider secret bags through the settings bridge.
     private static object SyncFormData(S3SyncSettings value) => Data(
-        ("provider", (int)value.Provider), ("providerChosenByUser", value.ProviderChosenByUser),
+        ("provider", (int)value.Provider), ("providerId", value.EffectiveProviderId), ("providerChosenByUser", value.ProviderChosenByUser),
         ("enabled", value.Enabled), ("automaticSyncEnabled", value.AutomaticSyncEnabled),
         ("downloadBookFilesOnSync", value.DownloadBookFilesOnSync), ("endpoint", value.Endpoint),
         ("accessKey", value.AccessKey), ("secretKey", value.SecretKey), ("webDavEndpoint", value.WebDavEndpoint),
@@ -171,22 +182,36 @@ internal sealed partial class IOSNativeFrontend
 
     private S3SyncSettings ReadSyncSettings(JsonElement args, S3SyncSettings current)
     {
-        var draft = Read(args.GetProperty("settings"), current, IOSNativeJsonContext.Default.S3SyncSettings);
+        var raw = args.GetProperty("settings");
+        var draft = Read(raw, current, IOSNativeJsonContext.Default.S3SyncSettings);
         if (draft.Provider == SyncProvider.AccountServer)
             throw new InvalidOperationException(MemberEntitlements.AccountCloudRequirement);
-        if (!_shell.Modules.Sync.Service.AvailableProviders.Any(provider => provider.Provider == draft.Provider))
+        // The catalog uses stable IDs and may grow; new providers stay
+        // preview-only until they have a dedicated safe editor.
+        if (draft.Provider is not (SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud)
+            || !_shell.Modules.Sync.Service.AvailableProviders.Any(provider =>
+                provider.Provider == draft.Provider && string.Equals(provider.Id, draft.EffectiveProviderId, StringComparison.Ordinal)))
             throw new InvalidOperationException(UiText.Get("当前平台不支持此同步方式。"));
-        // Preserve service settings the phone doesn't edit, including fields
-        // loaded by an imported connection profile.
-        return S3SyncSettings.Normalize(current with
+        var common = current with
         {
             Provider = draft.Provider, Enabled = draft.Enabled, AutomaticSyncEnabled = draft.AutomaticSyncEnabled,
-            DownloadBookFilesOnSync = draft.DownloadBookFilesOnSync, Endpoint = draft.Endpoint,
-            AccessKey = draft.AccessKey, SecretKey = draft.SecretKey, WebDavEndpoint = draft.WebDavEndpoint,
-            WebDavUsername = draft.WebDavUsername, WebDavPassword = draft.WebDavPassword,
-            Bucket = draft.Bucket, Region = draft.Region, PathStyle = draft.PathStyle,
-            SkipTlsVerify = draft.SkipTlsVerify, Prefix = draft.Prefix,
-            AccountRegion = current.AccountRegion, AccountServerUrl = current.AccountServerUrl, AccountUserId = current.AccountUserId
+            DownloadBookFilesOnSync = draft.DownloadBookFilesOnSync, Prefix = draft.Prefix,
+            SkipTlsVerify = draft.Provider != SyncProvider.ICloud && draft.SkipTlsVerify
+        };
+        // Ignore forged, irrelevant credential fields as well as hiding them
+        // in Swift; each provider only edits its own persisted fields.
+        return S3SyncSettings.Normalize(draft.Provider switch
+        {
+            SyncProvider.S3 => common with
+            {
+                Endpoint = draft.Endpoint, AccessKey = draft.AccessKey, SecretKey = draft.SecretKey,
+                Bucket = draft.Bucket, Region = draft.Region, PathStyle = draft.PathStyle
+            },
+            SyncProvider.WebDav => common with
+            {
+                WebDavEndpoint = draft.WebDavEndpoint, WebDavUsername = draft.WebDavUsername, WebDavPassword = draft.WebDavPassword
+            },
+            _ => common
         });
     }
 }

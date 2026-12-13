@@ -451,7 +451,7 @@ final class NativeLegacyLibraryAccountTests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "中国区")
         ).firstMatch.exists)
         app.buttons["profile.sync"].tap()
-        XCTAssertTrue(app.segmentedControls["sync.provider"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sync.provider"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["sync.account"].exists)
         XCTAssertFalse(app.segmentedControls["account.mode"].exists)
 
@@ -518,9 +518,9 @@ final class NativeCloudSyncAccessTests: XCTestCase {
             let message = app.staticTexts["sync.access"]
             XCTAssertTrue(message.waitForExistence(timeout: 10))
             XCTAssertTrue(message.label.contains(mode == "free" ? "会员" : "登录"))
-            let options = app.segmentedControls["sync.provider"]
+            let options = app.buttons["sync.provider"]
             XCTAssertTrue(options.exists)
-            XCTAssertFalse(options.isEnabled)
+            XCTAssertTrue(options.isEnabled)
             let enable = app.switches["sync.enable"]
             XCTAssertTrue(enable.exists)
             XCTAssertFalse(enable.isEnabled)
@@ -560,6 +560,62 @@ final class NativeCloudSyncAccessTests: XCTestCase {
         XCTAssertFalse(backup.exists)
     }
 
+    func testProviderMenuShowsDynamicChoicesAndRelevantFieldsOnly() {
+        open("paid")
+        defer { app.terminate() }
+        let menu = app.buttons["sync.provider"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertEqual(menu.value as? String, "S3")
+        XCTAssertTrue(app.textFields["sync.s3.bucket"].exists)
+        XCTAssertFalse(app.textFields["sync.webdav.endpoint"].exists)
+        XCTAssertFalse(app.buttons["sync.run"].exists)
+
+        func choose(_ title: String) {
+            menu.tap()
+            let target = app.buttons[title]
+            XCTAssertTrue(target.waitForExistence(timeout: 5))
+            target.tap()
+            XCTAssertEqual(menu.value as? String, title)
+        }
+
+        choose("WebDAV")
+        XCTAssertTrue(app.textFields["sync.webdav.endpoint"].exists)
+        XCTAssertTrue(app.secureTextFields["sync.webdav.password"].exists)
+        XCTAssertFalse(app.textFields["sync.s3.bucket"].exists)
+        XCTAssertFalse(app.buttons["sync.run"].exists)
+
+        choose("iCloud")
+        XCTAssertTrue(app.descendants(matching: .any)["sync.icloud.info"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.textFields["sync.prefix"].exists)
+        XCTAssertFalse(app.textFields["sync.webdav.endpoint"].exists)
+        XCTAssertFalse(app.textFields["sync.s3.bucket"].exists)
+        XCTAssertFalse(app.buttons["sync.connectionFile"].exists)
+        // Same actual connection test as S3/WebDAV. A signed-out system
+        // account makes the test unavailable until readiness succeeds.
+        let test = app.buttons["sync.test"]
+        for _ in 0..<3 where !test.isHittable { app.swipeUp() }
+        XCTAssertTrue(test.exists)
+        XCTAssertFalse(test.isEnabled)
+        let retry = app.buttons["sync.icloud.recheck"]
+        for _ in 0..<3 where !retry.isHittable { app.swipeDown() }
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        retry.tap()
+        for _ in 0..<3 where !test.isHittable { app.swipeUp() }
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == YES"), object: test)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertFalse(retry.exists)
+        for _ in 0..<3 where !menu.isHittable { app.swipeDown() }
+
+        // Both future options have the same provider kind but distinct IDs.
+        choose("Future One")
+        XCTAssertFalse(app.switches["sync.enable"].isEnabled)
+        XCTAssertFalse(app.textFields["sync.prefix"].exists)
+        choose("Future Two")
+        XCTAssertFalse(app.switches["sync.enable"].isEnabled)
+        choose("S3")
+        XCTAssertTrue(app.textFields["sync.s3.bucket"].exists)
+    }
+
     func testMemberWithExistingKeyCanEnableWithoutEditingOrSendingKey() {
         open("paid")
         defer { app.terminate() }
@@ -574,6 +630,16 @@ final class NativeCloudSyncAccessTests: XCTestCase {
         let result = XCTWaiter.wait(for: [on], timeout: 10)
         let blocked = app.staticTexts["sync.access"]
         XCTAssertEqual(result, .completed, blocked.exists ? blocked.label : "The enable switch did not turn on.")
+        XCTAssertFalse(app.buttons["sync.run"].exists, "The unsaved enable switch cannot run sync.")
+        let save = app.buttons["sync.save"]
+        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.exists)
+        save.tap()
+        let manual = app.buttons["sync.run"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+        XCTAssertTrue(manual.isEnabled)
+        manual.tap()
+        XCTAssertTrue(app.staticTexts["sync.status"].waitForExistence(timeout: 10))
     }
 }
 

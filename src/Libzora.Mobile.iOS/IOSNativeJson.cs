@@ -198,6 +198,10 @@ internal static class IOSReaderPrivacy
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy
 {
+    internal static bool MayRunSavedSync(S3SyncSettings saved, string? selectedProviderId) =>
+        saved.Enabled && !string.IsNullOrEmpty(selectedProviderId)
+            && string.Equals(saved.EffectiveProviderId, selectedProviderId, StringComparison.Ordinal);
+
     // The retired first-run preference may suppress unattended work only.
     // Fresh installs use iOS policy directly. Never infer permission from a
     // legal/feature disclosure, a reachability probe or a network response.

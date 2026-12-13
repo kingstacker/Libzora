@@ -11,6 +11,7 @@ internal sealed partial class IOSNativeFrontend
     private int _iCloudPreviewRechecks;
     private bool _previewBackupKeySaved;
     private bool _previewSyncEnabled;
+    private SyncProvider _previewSyncProvider;
     private readonly AccountUser _syncPreviewUser = new(Guid.NewGuid(), "sync_preview");
 
     // Memory-only UI states, isolated from real iCloud, account credentials and sync settings.
@@ -37,16 +38,18 @@ internal sealed partial class IOSNativeFrontend
         {
             result = Data(("settings", SyncFormData(new S3SyncSettings
             {
-                Provider = fakeICloud ? SyncProvider.ICloud : SyncProvider.S3, Prefix = "preview",
+                Provider = fakeICloud ? SyncProvider.ICloud : _previewSyncProvider, Prefix = "preview",
                 AutomaticSyncEnabled = paid, Enabled = _previewSyncEnabled
             })), ("summary", paid ? "" : memberMode == "free" ? UiText.Get("需要 7 天试用会员或永久会员。")
                     : SyncAccessMessage(SyncBuyoutSession.SignIn)),
                 ("hasKey", hasKey), ("enabled", _previewSyncEnabled), ("sessionGeneration", generation),
                 ("access", paid ? Data(("syncUntil", 0L)) : null), ("providers", new[]
             {
-                Data(("provider", 0), ("displayName", "S3")),
-                Data(("provider", 1), ("displayName", "WebDAV")),
-                Data(("provider", 3), ("displayName", "iCloud"))
+                Data(("provider", 0), ("providerId", "s3"), ("displayName", "S3")),
+                Data(("provider", 1), ("providerId", "webdav"), ("displayName", "WebDAV")),
+                Data(("provider", 3), ("providerId", "icloud"), ("displayName", "iCloud")),
+                Data(("provider", 4), ("providerId", "future-one"), ("displayName", "Future One")),
+                Data(("provider", 4), ("providerId", "future-two"), ("displayName", "Future Two"))
             }));
             return true;
         }
@@ -69,10 +72,25 @@ internal sealed partial class IOSNativeFrontend
         }
         if (paid && hasKey && command is ("settings.sync.access" or "settings.sync.test" or "settings.sync.run" or "settings.sync.save"))
         {
-            if (args.GetProperty("settings").TryGetProperty("encryptionKey", out _))
-                throw new InvalidOperationException("Unexpected key in cloud sync payload.");
-            if (command == "settings.sync.run") _previewSyncEnabled = true;
-            if (command == "settings.sync.save") _previewSyncEnabled = Flag(args.GetProperty("settings"), "enabled");
+            if (command == "settings.sync.run")
+            {
+                var saved = new S3SyncSettings { Enabled = _previewSyncEnabled, Provider = _previewSyncProvider };
+                if (args.TryGetProperty("settings", out _) || !IOSNativeRequestPolicy.MayRunSavedSync(saved, OptionalText(args, "providerId")))
+                    throw new InvalidOperationException("Manual preview run requires an enabled saved connection.");
+                result = Data(("message", UiText.Get("同步完成，当前已是最新。")));
+                return true;
+            }
+            var payload = args.GetProperty("settings");
+            var provider = (SyncProvider)payload.GetProperty("provider").GetInt32();
+            if (payload.TryGetProperty("encryptionKey", out _)
+                || (provider != SyncProvider.S3 && payload.TryGetProperty("secretKey", out _))
+                || (provider != SyncProvider.WebDav && payload.TryGetProperty("webDavPassword", out _)))
+                throw new InvalidOperationException("Unexpected credential in cloud sync payload.");
+            if (command == "settings.sync.save")
+            {
+                _previewSyncEnabled = Flag(payload, "enabled");
+                _previewSyncProvider = provider;
+            }
             result = command == "settings.sync.access" ? Data(("syncUntil", 0L)) : Data(("message", UiText.Get("连接成功")));
             return true;
         }

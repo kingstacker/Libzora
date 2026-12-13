@@ -166,6 +166,14 @@ struct AccountMembership: Decodable {
         }
         return "Free"
     }
+    // Account history can contain old timed plans; only show a used trial for a
+    // canonical seven-day claim rather than inferring it from FeatureExpiresAt.
+    var sevenDayTrialEnd: Date? {
+        guard trialClaimed == true,
+              let start = Self.date(trialClaimedAt), let end = Self.date(trialExpiresAt),
+              abs(end.timeIntervalSince(start) - 7 * 86_400) < 0.01 else { return nil }
+        return Self.date(featureExpiresAt).map { min($0, end) } ?? end
+    }
     var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
     var planExpiryText: String {
         if plan == "trial", let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }

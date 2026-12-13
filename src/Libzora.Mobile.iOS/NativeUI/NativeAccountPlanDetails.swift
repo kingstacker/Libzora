@@ -1,0 +1,129 @@
+import SwiftUI
+
+/// Catalog entries describe the plan; they never grant or infer account entitlements.
+enum NativeMembershipPlan: String, CaseIterable, Identifiable {
+    case free, trial, lifetime
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .free: return L("免费版")
+        case .trial: return L("7 天试用会员")
+        case .lifetime: return L("永久会员")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .free: return "book"
+        case .trial: return "clock"
+        case .lifetime: return "book.closed"
+        }
+    }
+
+    var duration: String {
+        switch self {
+        case .free: return L("永久免费")
+        case .trial: return L("7 天免费试用 · 每账号一次")
+        case .lifetime: return L("永久有效 · 一次购买，无需续费")
+        }
+    }
+}
+
+struct NativeMembershipPlanDetail<Actions: View>: View {
+    @Environment(\.locale) private var uiLocale
+    let plan: NativeMembershipPlan
+    let actions: Actions
+
+    init(plan: NativeMembershipPlan, @ViewBuilder actions: () -> Actions) {
+        self.plan = plan
+        self.actions = actions()
+    }
+
+    var body: some View {
+        let _ = uiLocale
+        let accent = NativeTheme.planAccent(plan.rawValue)
+
+        NativeForm {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Image(systemName: plan.symbol)
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
+                    Text(plan.title)
+                        .font(NativeTheme.font(25, relativeTo: .title2).weight(.semibold))
+                        .foregroundStyle(NativeTheme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("membership.detail.\(plan.rawValue)")
+                    Text(plan.duration)
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 9)
+            }
+
+            if plan == .free {
+                Section(L("方案权益")) {
+                    benefit(L("完整本地阅读与书库管理"), id: "localReading")
+                    benefit(L("本地备份"), id: "localBackup")
+                    benefit(L("自配 AI 接口"), id: "byoAI")
+                }
+                // The site is cross-platform. Do not promise USB Kindle or plugin
+                // support in the iOS app just because the desktop catalog lists it.
+                Section(L("桌面版权益")) {
+                    benefit(L("USB Kindle 书籍双向同步"), id: "kindleBooks")
+                    benefit(L("USB Kindle 批注双向同步"), id: "kindleNotes")
+                    benefit(L("插件扩展"), id: "plugins")
+                }
+            } else {
+                Section {
+                    benefit(L("包含全部免费版权益"), id: "free")
+                    benefit(L("自备 S3 / WebDAV 同步"), id: "provider")
+                    benefit(L("同步跨端书籍与阅读进度"), id: "booksAndProgress")
+                    benefit(L("同步跨端书签与批注"), id: "bookmarksAndAnnotations")
+                } header: {
+                    Text(L("方案权益"))
+                } footer: {
+                    Text(L("需自备 S3 / WebDAV，存储与流量费用自付。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+                if plan == .trial {
+                    Section {
+                        Text(L("试用期内享有与永久会员相同的权益，到期后只停用付费同步，不删除本地书库或自备存储中的数据。"))
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                    }
+                }
+            }
+
+            actions
+        }
+        .navigationTitle(L("会员权益"))
+        .navigationBarTitleDisplayMode(.inline)
+        .nativeBackButton()
+        .modifier(NativeHideTabBar())
+    }
+
+    private func benefit(_ title: String, id: String) -> some View {
+        Label {
+            Text(title)
+                .font(NativeTheme.font(15, relativeTo: .body))
+                .foregroundStyle(NativeTheme.ink)
+        } icon: {
+            Image(systemName: "checkmark")
+                .foregroundStyle(NativeTheme.planAccent(plan.rawValue))
+                .accessibilityHidden(true)
+        }
+        .accessibilityIdentifier("membership.detail.benefit.\(id)")
+    }
+}
+
+extension NativeMembershipPlanDetail where Actions == EmptyView {
+    init(plan: NativeMembershipPlan) {
+        self.init(plan: plan) { EmptyView() }
+    }
+}

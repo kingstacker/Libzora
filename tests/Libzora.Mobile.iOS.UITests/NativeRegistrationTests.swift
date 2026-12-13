@@ -504,6 +504,40 @@ final class NativeAccountSecurityTests: XCTestCase {
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 
+    func testMembershipCardsOpenSeparatePlans() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let free = app.descendants(matching: .any)["membership.plan.free"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        XCTAssertTrue(wait { free.value as? String == "当前方案" })
+        XCTAssertTrue(app.staticTexts["account.email.verified"].exists)
+        XCTAssertFalse(app.staticTexts["membership.sync.features"].exists)
+        print("LIBZORA_VISUAL_CHECKPOINT:会员-三卡")
+
+        for plan in ["free", "trial", "lifetime"] {
+            let card = app.descendants(matching: .any)["membership.plan.\(plan)"].firstMatch
+            reveal(card)
+            XCTAssertTrue(card.isHittable)
+            card.tap()
+            let heading = app.staticTexts["membership.detail.\(plan)"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 15))
+            if plan == "trial" { print("LIBZORA_VISUAL_CHECKPOINT:会员-试用详情") }
+            if plan != "free" {
+                XCTAssertTrue(app.descendants(matching: .any)["membership.detail.benefit.provider"].firstMatch.exists)
+                XCTAssertTrue(app.descendants(matching: .any)["membership.detail.benefit.booksAndProgress"].firstMatch.exists)
+                XCTAssertTrue(app.descendants(matching: .any)["membership.detail.benefit.bookmarksAndAnnotations"].firstMatch.exists)
+            }
+            XCTAssertFalse(app.buttons["membership.trial.claim"].exists)
+            XCTAssertFalse(app.buttons["membership.buy.sync"].exists)
+            app.navigationBars.buttons["返回"].tap()
+            XCTAssertTrue(free.waitForExistence(timeout: 15))
+        }
+        XCTAssertTrue(wait { free.value as? String == "当前方案" }, "Browsing plans cannot change current membership")
+        reveal(app.buttons["account.profile.open"])
+        XCTAssertTrue(app.buttons["account.profile.open"].exists)
+        XCTAssertTrue(app.buttons["account.password.open"].exists)
+    }
+
     func testDeletionRequiresSeparateConfirmationAndKeepsStatusAfterSignOut() {
         app.terminate()
         app.launchArguments.append("--libzora-test-account-deletion")

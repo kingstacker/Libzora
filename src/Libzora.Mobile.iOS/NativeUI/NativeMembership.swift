@@ -12,6 +12,8 @@ struct NativeMembershipSections: View {
     @State private var loadGeneration = 0
     @State private var task: Task<Void, Never>?
     @State private var kickTarget: AccountDevice?
+    @State private var selectedPlan: NativeMembershipPlan = .free
+    @State private var showingPlan = false
 
     private static let refreshTimeoutNanoseconds: UInt64 = 10_000_000_000
 
@@ -61,32 +63,9 @@ struct NativeMembershipSections: View {
             Section {
                 VStack(spacing: 8) {
                     ForEach(NativeMembershipPlan.allCases) { plan in
-                        NavigationLink {
-                            NativeMembershipPlanDetail(plan: plan) {
-                                if plan == .trial {
-                                    Section {
-                                        Text(trialStatus)
-                                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                                            .foregroundStyle(NativeTheme.secondary)
-                                            .accessibilityIdentifier("membership.trial.status")
-                                    }
-                                }
-                                if plan == .lifetime, store.syncPurchaseEnabled,
-                                   let scope = store.account?.scope, !signingOut {
-                                    NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
-                                                          member: verifiedMember,
-                                                          username: store.account?.user?.username ?? "",
-                                                          region: store.account?.regionName ?? "") {
-                                        perform { await refresh() }
-                                    }
-                                } else if plan == .lifetime, currentPlan != .lifetime {
-                                    Section {
-                                        Text(L("当前暂未开放购买。"))
-                                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                                            .foregroundStyle(NativeTheme.secondary)
-                                    }
-                                }
-                            }
+                        Button {
+                            selectedPlan = plan
+                            showingPlan = true
                         } label: {
                             NativeMembershipPlanCard(plan: plan, current: currentPlan == plan)
                         }
@@ -95,6 +74,13 @@ struct NativeMembershipSections: View {
                         .accessibilityValue(currentPlan == plan ? L("当前方案") : "")
                         .accessibilityIdentifier("membership.plan.\(plan.rawValue)")
                     }
+                }
+                // One hidden push link keeps Form from taking over the card taps
+                // and drawing a second disclosure chevron on every card.
+                .background {
+                    NavigationLink(isActive: $showingPlan) {
+                        planDetail(selectedPlan)
+                    } label: { EmptyView() }.hidden()
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                 .listRowBackground(Color.clear)
@@ -163,6 +149,34 @@ struct NativeMembershipSections: View {
             Button(L("取消"), role: .cancel) { kickTarget = nil }
         } message: { Text(L("此设备会退出登录并释放名额。")) }
         .onDisappear { task?.cancel() }
+    }
+
+    private func planDetail(_ plan: NativeMembershipPlan) -> some View {
+        NativeMembershipPlanDetail(plan: plan) {
+            if plan == .trial {
+                Section {
+                    Text(trialStatus)
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("membership.trial.status")
+                }
+            }
+            if plan == .lifetime, store.syncPurchaseEnabled,
+               let scope = store.account?.scope, !signingOut {
+                NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
+                                      member: verifiedMember,
+                                      username: store.account?.user?.username ?? "",
+                                      region: store.account?.regionName ?? "") {
+                    perform { await refresh() }
+                }
+            } else if plan == .lifetime, currentPlan != .lifetime {
+                Section {
+                    Text(L("当前暂未开放购买。"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+            }
+        }
     }
 
     private var isMembershipFailed: Bool {

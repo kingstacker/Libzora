@@ -141,14 +141,19 @@ public sealed partial class TtsService : IDisposable
 
     private TtsOptions BuildOptions(TtsSettings settings, string? resolvedLanguage = null)
     {
+        return BuildOptionsForProvider(settings, _engine?.Id, resolvedLanguage);
+    }
+
+    private static TtsOptions BuildOptionsForProvider(TtsSettings settings, string? provider, string? resolvedLanguage = null)
+    {
         var options = settings.ToOptions();
         var language = TtsLanguageDetector.NormalizeTag(
             string.IsNullOrWhiteSpace(resolvedLanguage) ? settings.VoiceCulture : resolvedLanguage);
         return TtsOptions.Normalize(options with
         {
-            Provider = _engine?.Id ?? options.Provider,
+            Provider = provider ?? options.Provider,
             Language = language,
-            AudioFormat = _engine?.Id switch
+            AudioFormat = provider switch
             {
                 "local-system-tts" => "wav",
                 FishAudioTtsEngine.ProviderId => "mp3",

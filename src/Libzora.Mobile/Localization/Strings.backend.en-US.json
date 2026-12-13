@@ -284,5 +284,19 @@
   "注册验证码不正确，请检查邮件中的验证码。": "Incorrect registration code. Check the code in your email.",
   "有效期以邮件为准。": "See the email for the code expiry.",
   "若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。": "If this account supports email password recovery, we will send a code. Check your email and set a new password. See the email for the code expiry.",
-  "验证码已发送至注册邮箱，有效期以邮件为准。": "A code has been sent to your registered email address. See the email for the code expiry."
+  "验证码已发送至注册邮箱，有效期以邮件为准。": "A code has been sent to your registered email address. See the email for the code expiry.",
+  "已有章节正在缓存。": "A chapter download is already running.",
+  "当前书籍不支持章节缓存。": "This book does not support chapter downloads.",
+  "当前处于离线状态，无法请求在线语音，请检查网络连接。": "You are offline. Reconnect to use online narration.",
+  "所选系统语音未下载，请在系统设置中下载后重试。": "The selected system voice is not downloaded. Download it in Settings and try again.",
+  "朗读设置已更改，请重新确认缓存。": "Narration settings changed. Review your selection and try again.",
+  "本次选择的正文过多，请分批缓存。": "The selected text is too long. Download fewer chapters at a time.",
+  "章节缓存未完成，请检查网络、语音设置和设备存储后重试。": "The download did not finish. Check your connection, voice settings, and device storage, then try again.",
+  "请先停止听书，再缓存章节。": "Stop narration before downloading chapters.",
+  "请先取消章节缓存，或等缓存完成后再听书。": "Cancel the download or wait for it to finish before listening.",
+  "请先填写 Fish Audio API Key。": "Enter your Fish Audio API key first.",
+  "请选择 1 至 20 个不同的章节。": "Select 1 to 20 different chapters.",
+  "选中的章节不可用。": "The selected chapters are unavailable.",
+  "选中的章节没有可朗读的正文。": "The selected chapters contain no readable text.",
+  "目录还在准备，请稍后刷新。": "The table of contents is still being prepared. Refresh in a moment."
 }

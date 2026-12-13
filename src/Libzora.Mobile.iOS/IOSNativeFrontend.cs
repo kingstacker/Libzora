@@ -405,7 +405,11 @@ internal sealed partial class IOSNativeFrontend
                 return Data();
             case "settings.speech.revoke":
                 CancelSpeechPreview();
-                if (_reader is { } reading) await reading.NativeStopSpeechAsync();
+                if (_reader is { } reading)
+                {
+                    reading.NativeCancelSpeechCache();
+                    await reading.NativeStopSpeechAsync();
+                }
                 NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.SpeechKey);
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.fishPreview.v1");

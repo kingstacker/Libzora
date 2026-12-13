@@ -63,6 +63,7 @@ public partial class ReaderPage
             CancelInteractiveDragImmediate();
             CancelActiveTransition();
             CancelSpeechPreparation();
+            NativeCancelSpeechCache();
             ClearSpeechSleepTimer();
             _tts?.Dispose();
             _ttsNetworkMonitor?.Dispose();

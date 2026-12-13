@@ -11,7 +11,7 @@ namespace Libzora.Infrastructure;
 /// SQLite metadata index (<c>tts-cache.db</c>) tracking LRU access, generation
 /// status, playback checkpoints, and local cache/prefetch telemetry.
 /// </summary>
-public sealed class TtsCacheManager
+public sealed partial class TtsCacheManager
 {
     public const long DefaultMaximumBytes = 2L * 1024 * 1024 * 1024;
     private static readonly string[] CacheAudioExtensions = [".mp3", ".wav", ".ogg", ".opus"];

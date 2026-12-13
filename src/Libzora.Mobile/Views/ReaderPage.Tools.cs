@@ -614,7 +614,8 @@ public partial class ReaderPage
             }).GetTask(),
             Language: _epubDocument?.Language ?? speech.Language,
             ParagraphEndOffsets: speech.ParagraphEndOffsets,
-            HasNextChapter: ResolveReadingChapter(chapterIndex + 1, 1) >= 0);
+            HasNextChapter: ResolveReadingChapter(chapterIndex + 1, 1) >= 0,
+            OfflineCacheRevision: _bookFile.Sha256);
     }
 
     private async Task<bool> AdvanceForSpeechAsync()

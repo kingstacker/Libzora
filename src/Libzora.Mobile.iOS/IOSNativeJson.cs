@@ -114,6 +114,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(NativeReaderMedia))]
 [JsonSerializable(typeof(NativeReaderFootnote))]
 [JsonSerializable(typeof(NativeReaderTocItem[]))]
+[JsonSerializable(typeof(NativeSpeechCacheChapter[]))]
 [JsonSerializable(typeof(NativeReaderSearchItem[]))]
 [JsonSerializable(typeof(NativeReaderSearchBatch))]
 [JsonSerializable(typeof(NativeMaterial[]))]
@@ -219,7 +220,7 @@ internal static class IOSNativeRequestPolicy
         // a connection. Both requests still require onboarding consent.
         "settings.sync.local" or "settings.sync.local.get" => false,
         "reader.open" or "book.export" => false,
-        "reader.speech" or "reader.selectionSpeech" => onlineVoice,
+        "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" => onlineVoice,
         "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&
             args.TryGetProperty("provider", out var provider) && provider.GetString() == FishAudioTtsEngine.ProviderId,
         "reader.translate" or "reader.ai" or "reader.fontDownload" or "book.kindle" or
@@ -233,7 +234,7 @@ internal static class IOSNativeRequestPolicy
 
     internal static bool RequiresConsent(string command, JsonElement args) =>
         command is "settings.sync.local" or "settings.sync.local.get" or "reader.open" or
-            "book.export" or "reader.speech" or "reader.selectionSpeech" or "settings.speech.preview"
+            "book.export" or "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" or "settings.speech.preview"
         || RequiresNetwork(command, args, onlineVoice: false);
 }
 

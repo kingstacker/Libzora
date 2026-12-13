@@ -129,17 +129,15 @@ private final class NativeCaptchaController: UIViewController, WKNavigationDeleg
         finish(with: .failure(NativeFailure(message: L("人机验证页面无法打开，请稍后再试。"))))
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        trusted = webView.url?.scheme == page.scheme && webView.url?.host == page.host
-            && webView.url?.port == page.port && webView.url?.path == page.path
+        trusted = NativeCaptchaNavigationPolicy.isChallengePage(webView.url, expected: page)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-        let same = url.scheme == page.scheme && url.host == page.host && url.port == page.port && url.path == page.path
-        let challengeFrame = navigationAction.targetFrame?.isMainFrame == false
-            && url.scheme == "https" && url.host == "challenges.cloudflare.com"
-        if navigationAction.targetFrame?.isMainFrame != false { trusted = false }
-        decisionHandler(same || challengeFrame ? .allow : .cancel)
+        let isSubframe = navigationAction.targetFrame?.isMainFrame == false
+        if !isSubframe { trusted = false }
+        decisionHandler(NativeCaptchaNavigationPolicy.allows(url, expected: page, isSubframe: isSubframe)
+            ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }

@@ -9,6 +9,9 @@ final class NativeProfilePageTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore"]
+        if name.contains("testProfileFlatGroupsAcrossThemes") {
+            app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
+        }
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
     }

@@ -24,12 +24,12 @@ struct NativeLibraryPage: View {
     @State private var mastheadHeight: CGFloat = NativeAdaptiveLayout.mastheadTopInset + NativeAdaptiveLayout.mastheadHeight + 4
     private var showingSearchField: Bool { searching && !selection.active }
     private var tracksAmbient: Bool {
-        isActive && store.readerBook == nil && store.preferences.colorfulMode && !store.preferences.collectionsView
+        isActive && store.readerBook == nil && store.isColorfulModeActive && !store.preferences.collectionsView
     }
 
     /// Page labels sit on the colour wash rather than a card; keep them readable there.
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    private var secondaryText: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 
     private var filterRequest: NativeLibraryFilterRequest {
         NativeLibraryFilterRequest(selection: advancedFilter, books: store.library)

@@ -373,7 +373,7 @@ struct NativeCloseAccountSheet: View {
                         Text(needsApple ? hint + " " + (NativeAppleSignInCoordinator.available
                              ? copy.appleRequired : copy.appleUnavailable) : hint)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                         if !closeError.isEmpty {
                             Text(closeError)
                                 .font(NativeTheme.font(12, relativeTo: .caption))

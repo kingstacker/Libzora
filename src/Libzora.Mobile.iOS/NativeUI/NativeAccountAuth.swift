@@ -138,7 +138,7 @@ struct NativeAccountAuthView: View {
 
     private var background: some View {
         Group {
-            if store.preferences.colorfulMode {
+            if store.isColorfulModeActive {
                 NativeAmbientBackground()
             } else {
                 NativeTheme.page
@@ -171,7 +171,7 @@ struct NativeAccountAuthView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(subtitle)
                 .font(NativeTheme.font(13.5, relativeTo: .subheadline))
-                .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }

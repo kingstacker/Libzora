@@ -173,6 +173,15 @@ final class NativeFrontendTests: XCTestCase {
         // Tests start on the shelf rather than reopening the last reading
         // session left by an earlier run.
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
+        let vividMemberTests = [
+            "testAccountBackButtonLongPressAndSwipeBack", "testLibraryColorfulBackground",
+            "testColorfulBackgroundChangesPaletteWhileScrolling", "testColorfulModeOnCollectionsMaterialsAndReadingData",
+            "testLibraryColorfulModeShowsAndPersists", "testReaderPaperColorSurroundsThePage",
+            "testReaderFollowAfterInkReturnsToLightPaper", "testColorfulModeLocksWithoutMembershipAndKeepsPreference"
+        ]
+        if vividMemberTests.contains(where: { name.contains($0) }) {
+            app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
+        }
         if name.contains("testReaderOfflineCacheChapterSelectionAndCancellation") {
             app.launchArguments += ["--libzora-test-speech-cache"]
         }
@@ -780,6 +789,40 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(colorful.waitForExistence(timeout: 10))
         if colorful.value as? String == "1" { colorful.tap() }
         XCTAssertTrue(waitUntil { colorful.value as? String == "0" })
+    }
+
+    func testColorfulModeLocksWithoutMembershipAndKeepsPreference() {
+        let fixture = "--native-member-entitlement-fixture=lifetime"
+        let colorful = app.switches["library.settings.colorful"]
+        openLibrarySettings()
+        XCTAssertTrue(colorful.waitForExistence(timeout: 10))
+        let originallyEnabled = colorful.value as? String == "1"
+        if !originallyEnabled { colorful.tap() }
+        XCTAssertTrue(waitUntil { colorful.value as? String == "1" })
+
+        // Re-enter without the member fixture, keeping the same local data.
+        // The previously enabled value must not expose a functional switch.
+        app.terminate()
+        let memberLaunchArguments = app.launchArguments
+        app.launchArguments.removeAll { $0 == fixture }
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
+        openLibrarySettings()
+        let locked = app.descendants(matching: .any)["library.settings.colorful.locked"].firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 10))
+        XCTAssertFalse(colorful.exists)
+
+        app.terminate()
+        app.launchArguments = memberLaunchArguments
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
+        openLibrarySettings()
+        XCTAssertTrue(colorful.waitForExistence(timeout: 10))
+        XCTAssertEqual(colorful.value as? String, "1", "Loss of eligibility must not overwrite the stored preference.")
+        if !originallyEnabled {
+            colorful.tap()
+            XCTAssertTrue(waitUntil { colorful.value as? String == "0" })
+        }
     }
 
     func testLibraryColorfulModeShowsAndPersists() throws {

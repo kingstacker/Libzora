@@ -14,6 +14,9 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore"]
+        if name.contains("testProfileAndBookDetailsRetainNavigationAcrossRotation") || name.contains("testTopLevelPagesUseShelfHeadersAndEdges") {
+            app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
+        }
         app.launch()
         XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 40))
     }

@@ -519,7 +519,7 @@ struct NativeForm<Content: View>: View {
         List {
             content
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                .listRowBackground(NativeGroupedRowBackground(colorfulMode: store.preferences.colorfulMode))
+                .listRowBackground(NativeGroupedRowBackground(colorfulMode: store.isColorfulModeActive))
         }.listStyle(.insetGrouped).textCase(nil).font(NativeTheme.font()).buttonStyle(.borderless)
             .modifier(NativeGroupedListBackground())
     }
@@ -539,7 +539,7 @@ struct NativeGroupedRowBackground: View {
 struct NativeGroupedListBackground: ViewModifier {
     @EnvironmentObject private var store: NativeStore
     @ViewBuilder func body(content: Content) -> some View {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             if #available(iOS 16.0, *) { content.scrollContentBackground(.hidden).background(NativeAmbientBackground()) }
             else { content.background(NativeAmbientBackground()) }
         } else {

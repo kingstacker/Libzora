@@ -182,7 +182,7 @@ struct NativeAmbientBackground: View {
     }
     var body: some View {
         NativeAmbientBackgroundBody(
-            colorfulMode: store.preferences.colorfulMode,
+            colorfulMode: store.isColorfulModeActive,
             animateChanges: !store.launchBrandActive && !store.preparingLibrary,
             ambient: store.ambient,
             fallback: fallback,
@@ -212,11 +212,23 @@ private struct NativeAmbientBackgroundBody: View {
 
 @MainActor
 extension NativeStore {
+    /// Stored preferences are not entitlements. Keep the selection on
+    /// downgrade, but never start sampling or render ambient color until
+    /// the current account is eligible again.
+    var isColorfulModeActive: Bool { memberPerksUnlocked && preferences.colorfulMode }
+
+    func setColorfulMode(_ enabled: Bool) {
+        guard memberPerksUnlocked else { return }
+        var value = preferences
+        value.colorfulMode = enabled
+        setPreferences(value)
+    }
+
     /// The cached palette can appear immediately. A first-time extraction
     /// warms the shelf in the background, never gating a usable destination.
     func startInitialAmbientPreparation(viewport: CGSize) {
         initialAmbientTask?.cancel()
-        guard preferences.colorfulMode else {
+        guard isColorfulModeActive else {
             ambient.clear()
             initialAmbientTask = nil
             return
@@ -260,7 +272,7 @@ extension NativeStore {
             let colors = await sampler.fallback(fallback)
             guard let self, !Task.isCancelled else { return }
             defer { self.initialAmbientTask = nil }
-            guard self.preferences.colorfulMode, self.ambient.sampler === sampler else { return }
+            guard self.isColorfulModeActive, self.ambient.sampler === sampler else { return }
             if self.ambient.fallbackColors != colors {
                 self.ambient.fallbackColors = colors
             }

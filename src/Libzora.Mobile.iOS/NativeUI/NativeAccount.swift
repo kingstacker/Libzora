@@ -160,7 +160,7 @@ struct NativeAccountPage: View {
     private func accountFooterText(_ text: String) -> some View {
         Text(text)
             .font(NativeTheme.font(12, relativeTo: .caption))
-            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
     }
 
     /// The registered email can only be verified while signed in; recovery and
@@ -191,7 +191,7 @@ struct NativeAccountPage: View {
                 if user.email != nil {
                     Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
         }

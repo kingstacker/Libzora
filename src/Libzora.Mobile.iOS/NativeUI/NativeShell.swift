@@ -126,15 +126,20 @@ struct NativeShell: View {
         .disabled(store.restartRequired || store.dataBusy)
         // The library array has copy-on-write identity on unrelated shell
         // updates. Only order the recent covers when the input actually changes.
-        .task(id: store.preferences.colorfulMode ? store.library : nil) {
-            guard store.preferences.colorfulMode else { store.ambient.clear(); return }
+        .task(id: store.isColorfulModeActive ? store.library : nil) {
+            guard store.isColorfulModeActive else {
+                store.initialAmbientTask?.cancel()
+                store.initialAmbientTask = nil
+                store.ambient.clear()
+                return
+            }
             let fallback = store.ambientFallbackCovers
             guard !fallback.isEmpty else {
                 if store.libraryLoaded { store.ambient.clear() }
                 return
             }
             let colors = await store.ambient.sampler.fallback(fallback)
-            guard !Task.isCancelled, store.preferences.colorfulMode else { return }
+            guard !Task.isCancelled, store.isColorfulModeActive else { return }
             if store.ambient.fallbackColors != colors {
                 store.ambient.fallbackColors = colors
             }

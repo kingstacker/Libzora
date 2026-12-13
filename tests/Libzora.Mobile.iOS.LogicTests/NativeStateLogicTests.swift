@@ -283,8 +283,13 @@ struct NativeStateLogicTests {
                 source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
                 "A widget-opened book closes with a page slide, never a cover flip")
             check(NativeBookOpenTransitionPolicy.openAnimation(
-                source: .restore, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "Cold-launch reader restore always slides in from the icon page")
+                source: .restore, animated: true, reduceMotion: false, powerSaving: false,
+                pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
+                "Cold-launch reader restore fades from the icon page regardless of the reader animation preference")
+            check(NativeBookOpenTransitionPolicy.openAnimation(
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false,
+                pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
+                "The same widget source fades into the book only while the cold-launch icon cover is active")
             check(NativeBookOpenTransitionPolicy.closeAnimation(
                 source: .restore, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
                 "Closing a launch-restored book slides back cleanly")
@@ -307,11 +312,17 @@ struct NativeStateLogicTests {
                 "Non-cover close keeps its real entry source")
         }
         check(NativeBookOpenTransitionPolicy.openAnimation(
-            source: .restore, animated: true, reduceMotion: true, powerSaving: false, pageAnimation: 3) == .none,
+            source: .restore, animated: true, reduceMotion: true, powerSaving: false,
+            pageAnimation: 3, launchBrandActive: true) == .none,
             "Cold-launch reader restore respects Reduce Motion")
         check(NativeBookOpenTransitionPolicy.openAnimation(
-            source: .restore, animated: true, reduceMotion: false, powerSaving: true, pageAnimation: 3) == .none,
+            source: .restore, animated: true, reduceMotion: false, powerSaving: true,
+            pageAnimation: 3, launchBrandActive: true) == .none,
             "Cold-launch reader restore respects power saving")
+        check(NativeBookOpenTransitionPolicy.openAnimation(
+            source: .widget, animated: false, reduceMotion: false, powerSaving: false,
+            pageAnimation: 3, launchBrandActive: true) == .none,
+            "A cold widget handoff still honors an explicitly nonanimated open")
         check(NativeBookOpenTransitionPolicy.openAnimation(
             source: .widget, animated: true, reduceMotion: true, powerSaving: false, pageAnimation: 3) == .none,
             "Widget navigation respects Reduce Motion")

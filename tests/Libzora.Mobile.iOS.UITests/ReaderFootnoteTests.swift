@@ -432,7 +432,7 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertFalse(app.scrollViews["library.ready"].isHittable)
         checkpoint("小组件冷启动-目标未就绪时保持图标页")
         XCTAssertTrue(waitUntil(timeout: 40) { self.position.isHittable && !brand.exists })
-        checkpoint("小组件冷启动-图标左滑进入目标正文")
+        checkpoint("小组件冷启动-图标淡出进入目标正文")
     }
 
     func testWidgetColdDashboardStartsAtTheIconAndSelectsItsTab() throws {
@@ -443,7 +443,7 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["page.dashboard"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.tabBars.buttons["统计"].isSelected)
         XCTAssertFalse(position.exists)
-        checkpoint("小组件冷启动-图标左滑进入阅读数据")
+        checkpoint("小组件冷启动-图标淡出进入阅读数据")
     }
 
     private func libraryBook(_ label: String) -> XCUIElement {

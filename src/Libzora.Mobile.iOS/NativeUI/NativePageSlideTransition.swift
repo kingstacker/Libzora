@@ -1,8 +1,8 @@
 import UIKit
 
-/// Two immutable page snapshots animated by Core Animation. The live Avalonia
-/// surface never moves, changes bounds or reflows during this handoff. UIKit
-/// drives the composited layers at the display's supported refresh rate.
+/// UIKit overlay for committed page handoffs. Warm slides move immutable
+/// snapshots; a cold fade reveals the live destination without moving or
+/// reflowing it. Core Animation drives both at the display's refresh rate.
 @MainActor
 final class NativePageSlideTransition {
     let id = UUID()
@@ -65,18 +65,29 @@ final class NativePageSlideTransition {
         if animation == .slide { newPage.transform = CGAffineTransform(translationX: direction * width, y: 0) }
         if animation == .fade { newPage.alpha = 0 }
         guard animation.isPageAnimation else { finish(); return }
+        await animate(duration: duration) {
+            newPage.transform = .identity
+            newPage.alpha = 1
+            if animation == .slide {
+                self.oldPage.transform = CGAffineTransform(translationX: -direction * width, y: 0)
+            }
+        }
+    }
+
+    /// Fade the old brand page away above the already-mounted destination.
+    /// No destination snapshot or translation is needed on a cold launch.
+    func revealLiveDestination(duration: Double) async {
+        guard !finished, let window, overlay.bounds.size == window.bounds.size else { finish(); return }
+        await animate(duration: duration) { self.overlay.alpha = 0 }
+    }
+
+    private func animate(duration: Double, changes: @escaping () -> Void) async {
         await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled, !finished else { continuation.resume(); finish(); return }
                 self.continuation = continuation
                 if !UIView.areAnimationsEnabled { UIView.setAnimationsEnabled(true) }
-                let animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut) {
-                    newPage.transform = .identity
-                    newPage.alpha = 1
-                    if animation == .slide {
-                        self.oldPage.transform = CGAffineTransform(translationX: -direction * width, y: 0)
-                    }
-                }
+                let animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut, animations: changes)
                 self.animator = animator
                 animator.addCompletion { [weak self] _ in self?.finish() }
                 animator.startAnimation()

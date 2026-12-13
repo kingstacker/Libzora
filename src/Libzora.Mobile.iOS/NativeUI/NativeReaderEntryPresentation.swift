@@ -122,12 +122,11 @@ struct NativeReaderEntryPresentation: ViewModifier {
               store.widgetNavigationIntent.isCurrent(navigationRevision) else { return }
         let window = store.navigationWindow
         let handoff: NativePageSlideTransition?
+        let coldLaunch = store.launchBrandActive
         if !animation.isPageAnimation {
             handoff = nil
-        } else if store.launchBrandActive {
-            let snapshot = store.readerEntrySnapshot ?? store.captureLaunchBrandSnapshot()
-            handoff = NativePageSlideTransition(window: window, snapshot: snapshot,
-                                                paper: store.launchBrandPageColor ?? UIColor(paper))
+        } else if coldLaunch {
+            handoff = store.createLaunchBrandFadeTransition()
         } else if !loadingFeedback, let oldView = store.takeWidgetEntrySnapshotCover() {
             handoff = NativePageSlideTransition(window: window, oldPageView: oldView, paper: UIColor(paper))
         } else {
@@ -148,13 +147,17 @@ struct NativeReaderEntryPresentation: ViewModifier {
         await NativeDisplayFrame.waitForCommit()
         guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
               store.widgetNavigationIntent.isCurrent(navigationRevision) else { handoff?.finish(); return }
-        let duration = store.readerOpenSource == .widget || store.readerOpenSource == .restore
-            ? NativeReaderPresentationPolicy.widgetTransitionDuration
-            : NativeBookOpenTransitionPolicy.pageTransitionDuration
-        let snapshot = handoff == nil ? nil : await store.captureReaderPresentationSnapshot(sessionId: sessionId)
-        guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
-              store.widgetNavigationIntent.isCurrent(navigationRevision) else { handoff?.finish(); return }
-        await handoff?.show(store.readerPresentationView, snapshot: snapshot, animation: animation, duration: duration)
+        if coldLaunch {
+            await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
+        } else {
+            let duration = store.readerOpenSource == .widget || store.readerOpenSource == .restore
+                ? NativeReaderPresentationPolicy.widgetTransitionDuration
+                : NativeBookOpenTransitionPolicy.pageTransitionDuration
+            let snapshot = handoff == nil ? nil : await store.captureReaderPresentationSnapshot(sessionId: sessionId)
+            guard !Task.isCancelled, store.session.appearanceSessionId == sessionId,
+                  store.widgetNavigationIntent.isCurrent(navigationRevision) else { handoff?.finish(); return }
+            await handoff?.show(store.readerPresentationView, snapshot: snapshot, animation: animation, duration: duration)
+        }
         if transition === handoff { transition = nil }
         if !Task.isCancelled, store.widgetNavigationIntent.isCurrent(navigationRevision) {
             store.completeReaderEntry(sessionId: sessionId)

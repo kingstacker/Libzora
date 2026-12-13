@@ -269,8 +269,9 @@ struct NativeShell: View {
             }
             store.requestedTab = nil
             let handoff: NativePageSlideTransition?
-            if store.launchBrandActive {
-                handoff = store.createLaunchBrandSlideTransition()
+            let coldLaunch = store.launchBrandActive
+            if coldLaunch {
+                handoff = store.createLaunchBrandFadeTransition()
                 store.dismissLaunchBrandCover()
             } else {
                 handoff = store.takeWidgetTabTransition()
@@ -282,8 +283,12 @@ struct NativeShell: View {
             }
             await NativeDisplayFrame.waitForCommit()
             guard !Task.isCancelled, store.widgetNavigationIntent.isCurrent(revision) else { return }
-            await handoff?.show(store.navigationWindow?.rootViewController?.view, animation: .slide,
-                                duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
+            if coldLaunch {
+                await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
+            } else {
+                await handoff?.show(store.navigationWindow?.rootViewController?.view, animation: .slide,
+                                    duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
+            }
             if !Task.isCancelled { store.widgetNavigationIntent.markPresented(revision) }
         }
     }

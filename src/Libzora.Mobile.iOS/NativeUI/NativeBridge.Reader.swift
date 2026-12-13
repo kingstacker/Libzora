@@ -222,7 +222,8 @@ extension NativeStore {
             animated: animated,
             reduceMotion: UIAccessibility.isReduceMotionEnabled,
             powerSaving: powerSaving,
-            pageAnimation: preferences.readerPageAnimation
+            pageAnimation: preferences.readerPageAnimation,
+            launchBrandActive: launchBrandActive
         )
         readerOpenSource = source
         readerOpenAnimation = animation
@@ -230,9 +231,8 @@ extension NativeStore {
         if useLiveWindowCover && widgetEntrySnapshotCover == nil {
             beginWidgetEntrySnapshotCover()
         }
-        readerEntrySnapshot = (source == .widget || source == .restore || source == .external) && launchBrandActive
-            ? (pendingWidgetReaderSnapshot ?? captureLaunchBrandSnapshot())
-            : nil
+        // The cold reader keeps the original brand cover, not a raster copy.
+        readerEntrySnapshot = nil
         pendingWidgetReaderSnapshot = nil
         lastBookOpenOrigin = animated && source != .widget ? sourceKey.map { (book.id, $0) } : nil
         clearClosingBookTransition()

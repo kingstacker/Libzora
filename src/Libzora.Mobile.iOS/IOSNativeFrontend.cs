@@ -61,7 +61,6 @@ internal sealed partial class IOSNativeFrontend
             publish: PublishWidgetSnapshotAsync,
             published: ReloadWidgets);
         InitializeReaderCacheWarmup();
-        InitializeMemberPerks();
         shell.NativeToast = message => Publish(Data(("type", "toast"), ("message", message)));
         shell.NativeConfirmation = ConfirmAsync;
         shell.NativeRestartRequired = () => Publish(Data(("type", "restart")));
@@ -268,6 +267,7 @@ internal sealed partial class IOSNativeFrontend
         var controller = ObjCRuntime.Runtime.GetNSObject<UIViewController>(pointer)
             ?? throw new InvalidOperationException(UiText.Get("无法绑定 SwiftUI 界面。"));
         window.RootViewController = controller;
+        frontend.InitializeMemberPerks();
         window.BackgroundColor = UIColor.SystemBackground;
         // The managed preferences are already loaded. Publish them before the
         // first frame, so an early native tap never saves Swift's placeholders
@@ -342,7 +342,7 @@ internal sealed partial class IOSNativeFrontend
                 IOSMobileHost.ResumeAutomaticServices(_shell.Services.NetworkAccess!);
                 Publish(Data(("type", "automaticServices"), ("enabled", true)));
                 _shell.StartNativeServices();
-                        _ = RefreshMemberPerksAsync(force: true);
+                _ = RefreshMemberPerksAsync(force: true);
             }
             ResolveRequest(id, Serialize(Data(("ok", true), ("result", result))));
         }

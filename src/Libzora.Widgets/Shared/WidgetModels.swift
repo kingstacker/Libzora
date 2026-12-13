@@ -125,9 +125,12 @@ struct KkDay: Decodable, Identifiable {
 
 /// A device-local choice, separate from reading data and the widget snapshot.
 enum ReadingCompanion: String, CaseIterable {
-    case tree, dog, cat
+    case tree, cat, dog, cloud, fox, dumpling
 
     static let widgetKind = "LibzoraTree"
+    var isMemberRole: Bool { self != .tree }
+    var assetName: String { rawValue }
+    func effective(member: Bool) -> ReadingCompanion { member || !isMemberRole ? self : .tree }
     private static let file = "companion.txt"
 
     static func load(from root: URL?) -> ReadingCompanion {
@@ -145,8 +148,8 @@ enum ReadingCompanion: String, CaseIterable {
     }
 
     static func allowed(from root: URL?, at date: Date) -> ReadingCompanion {
-        guard let deadline = perksDeadline(from: root), deadline > date else { return .tree }
-        return load(from: root)
+        let member = perksDeadline(from: root).map { $0 > date } ?? false
+        return member ? load(from: root) : .tree
     }
 
     /// Don't invalidate timelines for repeated taps. A failed write must never
@@ -173,6 +176,32 @@ enum ReadingCompanion: String, CaseIterable {
             case .graduate: return 1
             }
         }
+    }
+}
+
+/// Unit-square geometry used by both the iOS picker and WidgetKit. Stage
+/// accessories and seasonal badges occupy disjoint edge slots, away from faces.
+enum CompanionMascotLayout {
+    static let faceSafeZone = CGRect(x: 0.29, y: 0.29, width: 0.42, height: 0.40)
+    static let leftProp = CGRect(x: 0.035, y: 0.73, width: 0.25, height: 0.21)
+    static let rightProp = CGRect(x: 0.735, y: 0.73, width: 0.23, height: 0.21)
+    static let twoFestivalSlots = [
+        CGRect(x: 0.035, y: 0.055, width: 0.175, height: 0.17),
+        CGRect(x: 0.79, y: 0.055, width: 0.175, height: 0.17)
+    ]
+    static let seasonalSlot = CGRect(x: 0.83, y: 0.29, width: 0.14, height: 0.14)
+    static let readingSlot = CGRect(x: 0.025, y: 0.33, width: 0.15, height: 0.15)
+
+    static func imageFrame(stage: ReadingCompanion.Milestone) -> CGRect {
+        // Softly float before the first visit, then settle at the mature ground line.
+        let shift: CGFloat = stage == .nest ? -0.015 : stage == .peek ? 0.024 : 0
+        let size = stage.scale
+        return CGRect(x: 0.50 - size / 2 + shift, y: 0.93 * (1 - size), width: size, height: size)
+    }
+
+    static func fit(_ frame: CGRect) -> CGRect {
+        let side = min(frame.width, frame.height)
+        return CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
     }
 }
 
@@ -374,9 +403,9 @@ enum WidgetLocalization {
     static func companionPickerName(_ role: ReadingCompanion, _ lang: WidgetLanguage) -> String {
         if role == .tree {
             switch lang {
-            case .zhCN: return "小树"
-            case .zhHant: return "小樹"
-            case .enUS: return "Little Tree"
+            case .zhCN: return "小树苗"
+            case .zhHant: return "小樹苗"
+            case .enUS: return "Seedling"
             default: break
             }
         }
@@ -388,6 +417,9 @@ enum WidgetLocalization {
         case .tree: return treeTitle(lang)
         case .dog: return pick(lang, [.zhCN: "小狗", .zhHant: "小狗", .enUS: "Puppy"])
         case .cat: return pick(lang, [.zhCN: "小猫", .zhHant: "小貓", .enUS: "Kitten"])
+        case .cloud: return pick(lang, [.zhCN: "小云朵", .zhHant: "小雲朵", .enUS: "Little Cloud"])
+        case .fox: return pick(lang, [.zhCN: "小狐狸", .zhHant: "小狐狸", .enUS: "Little Fox"])
+        case .dumpling: return pick(lang, [.zhCN: "小团子", .zhHant: "小糰子", .enUS: "Little Dumpling"])
         }
     }
 

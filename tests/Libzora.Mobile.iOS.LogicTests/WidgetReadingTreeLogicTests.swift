@@ -24,14 +24,14 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionName(.cat, app) == "小貓", "Picker follows the app override")
         check(WidgetLocalization.companionName(.cat, device) == "Kitten", "Widget follows device language")
         for (language, settings, tree, widget) in [
-            (WidgetLanguage.zhCN, "小组件", "小树", "阅读之树"),
-            (.zhHant, "小工具", "小樹", "閱讀之樹"),
-            (.enUS, "Widgets", "Little Tree", "Reading Tree")
+            (WidgetLanguage.zhCN, "小组件", "小树苗", "阅读之树"),
+            (.zhHant, "小工具", "小樹苗", "閱讀之樹"),
+            (.enUS, "Widgets", "Seedling", "Reading Tree")
         ] {
             check(WidgetLocalization.companionSettingsTitle(language) == settings, "Settings row")
             check(WidgetLocalization.companionPickerName(.tree, language) == tree, "Short tree picker label")
             check(WidgetLocalization.companionName(.tree, language) == widget, "Unchanged widget label")
-            for pet in [ReadingCompanion.dog, .cat] {
+            for pet in ReadingCompanion.allCases where pet.isMemberRole {
                 check(WidgetLocalization.companionPickerName(pet, language) == WidgetLocalization.companionName(pet, language),
                       "Pet names remain shared")
             }
@@ -41,6 +41,27 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
         check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
 
+        check(ReadingCompanion.allCases.map(\.assetName) == ["tree", "cat", "dog", "cloud", "fox", "dumpling"],
+              "Six stable asset and persistence names")
+        for role in ReadingCompanion.allCases {
+            check(role.effective(member: true) == role, "Trial and Lifetime unlock the selected companion")
+            check(role.effective(member: false) == .tree, "Free always shows the seedling")
+            for lang in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                check(!WidgetLocalization.companionPickerName(role, lang).isEmpty, "Every active language names every role")
+            }
+        }
+        let face = CompanionMascotLayout.faceSafeZone
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let slots = CompanionMascotLayout.twoFestivalSlots + [
+            CompanionMascotLayout.seasonalSlot, CompanionMascotLayout.readingSlot,
+            CompanionMascotLayout.leftProp, CompanionMascotLayout.rightProp
+        ]
+        for (i, slot) in slots.enumerated() {
+            check(unit.contains(slot) && !face.intersects(slot), "Keep all iOS stage and seasonal props away from facial features")
+            check(!slots.dropFirst(i + 1).contains(where: { $0.intersects(slot) }), "Combined festival and growth props never overlap")
+        }
+        check(CompanionMascotLayout.fit(CGRect(x: 0, y: 0, width: 188, height: 140)) ==
+              CGRect(x: 24, y: 0, width: 140, height: 140), "Center mascot fitted to medium widget")
         var marks = Set<ReadingCompanion.Milestone>()
         var previousSize: CGFloat = 0
         for stage in KkTreeStage.allCases {
@@ -50,6 +71,9 @@ struct WidgetReadingTreeLogicTests {
             check(marks.insert(profile.stage.petMilestone).inserted, "Distinct portrait at each threshold")
             check(stage.petMilestone.scale > previousSize, "Pet grows monotonically")
             previousSize = stage.petMilestone.scale
+            let portrait = CompanionMascotLayout.imageFrame(stage: stage.petMilestone)
+            check(unit.contains(portrait), "Every iOS growth stage fits the portrait canvas")
+            check(abs(portrait.minY + portrait.height * 0.93 - 0.93) < 0.0001, "Growth keeps the common ground line")
             for language in [WidgetLanguage.zhCN, .zhHant, .enUS] {
                 check(!stage.petTitle(language).isEmpty, "Localized pet stage")
                 if let next = profile.nextStage {
@@ -97,6 +121,15 @@ struct WidgetReadingTreeLogicTests {
         check(ReadingCompanion.load(from: root) == .tree, "Switch back to tree")
         check((try? Data(contentsOf: snapshot)) == marker, "Never replace reading progress")
         let file = root.appendingPathComponent("companion.txt")
+        for role in [ReadingCompanion.cloud, .fox, .dumpling] {
+            try role.select(in: root) { reloads += 1 }
+            check(ReadingCompanion.load(from: root) == role, "New choice round trips")
+            check(ReadingCompanion.allowed(from: root, at: now) == .tree, "No proof defaults new roles to tree")
+            try Data("1800000120".utf8).write(to: perk)
+            check(ReadingCompanion.allowed(from: root, at: now) == role, "Widget reads new role with proof")
+            check(ReadingCompanion.allowed(from: root, at: now.addingTimeInterval(120)) == .tree, "Expiry reverts without erasure")
+            try manager.removeItem(at: perk)
+        }
         try Data("unknown".utf8).write(to: file)
         check(ReadingCompanion.load(from: root) == .tree, "Unknown roles fall back to tree")
         try Data([0xff]).write(to: file)
@@ -105,7 +138,7 @@ struct WidgetReadingTreeLogicTests {
             try ReadingCompanion.dog.select(in: snapshot) { reloads += 1 }
             check(false, "Expected unwritable directory to fail")
         } catch {
-            check(reloads == 3, "Failed writes don't reload")
+            check(reloads == 6, "Failed writes don't reload")
         }
     }
 

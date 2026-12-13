@@ -129,6 +129,8 @@
          linked here even though the phone app does not expose AI yet. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" ExcludeAssets="native" />
     <!-- Rasterized from the desktop's AccountTreeAvatarView at 3x. -->
+    <BundleResource Include="../Libzora.Widgets/CompanionAssets/*.png"
+                    LogicalName="ReadingCompanions/%(Filename)%(Extension)" />
     <BundleResource Include="Assets/AccountAvatars/*.png" LogicalName="AccountAvatars/%(Filename)%(Extension)" />
     <BundleResource Include="PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy" />
     <!-- PDFium matches the Android head so PDF reading and text selection work
@@ -167,6 +169,7 @@
 
   <ItemGroup Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != ''">
     <SwiftWidgetSource Include="$(WidgetSourceRoot)/*.swift" />
+    <WidgetCompanionResource Include="../Libzora.Widgets/CompanionAssets/*.png" />
     <WidgetFontResource Include="../Libzora.App/Assets/Fonts/KingHwaOldSong-v3.0.ttf;../Libzora.App/Assets/Fonts/KingHwaOldSong-LICENSE.txt" />
     <!-- The .NET iOS SDK copies and signs these additional app extensions. -->
     <AdditionalAppExtensions Include="$(WidgetSwiftOutput)">
@@ -222,7 +225,7 @@
 
   <Target Name="BuildSwiftWidgets" BeforeTargets="_ExtendAppExtensionReferences"
           Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != ''"
-          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/PrivacyInfo.xcprivacy;$(WidgetProvisioningProfile)"
+          Inputs="@(SwiftWidgetSource);@(WidgetFontResource);@(WidgetCompanionResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/PrivacyInfo.xcprivacy;$(WidgetProvisioningProfile)"
           Outputs="$(WidgetSwiftOutput)/LibzoraWidgets.appex/LibzoraWidgets;$(WidgetGeneratedEntitlements)">
     <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(WidgetProvisioningProfile)&quot;" />
   </Target>

@@ -213,6 +213,21 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
             )
             self.assertTrue(any("ITMS-90542" in err for err in errors))
 
+    def test_ipa_verifier_rejects_bouncy_castle_runtime_but_allows_license(self):
+        with tempfile.TemporaryDirectory() as raw_root:
+            app_dir = self._create_valid_synthetic_app(Path(raw_root))
+            (app_dir / "BouncyCastle.Cryptography.dll").touch()
+            (app_dir / "BouncyCastle.Cryptography.aotdata.arm64").touch()
+            (app_dir / "BouncyCastle-LICENSE.html").touch()
+            errors = IPA_VERIFIER.verify_app_bundle(app_dir, allow_unsigned=True, check_macho=False)
+            self.assertEqual(
+                [
+                    "Unexpected Bouncy Castle runtime payload: BouncyCastle.Cryptography.aotdata.arm64",
+                    "Unexpected Bouncy Castle runtime payload: BouncyCastle.Cryptography.dll",
+                ],
+                [error for error in errors if "Bouncy Castle" in error],
+            )
+
     def test_ipa_verifier_requires_widget_device_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = self._create_valid_synthetic_app(Path(tmp))

@@ -95,7 +95,6 @@ integration and is excluded from Release binaries; its upstream FAQ is included.
 | bblanchon.PDFium.Linux | 152.0.7961 | Apache-2.0 | Copyright © Benoît Blanchon 2017-2025 | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/bblanchon.PDFium.Android/152.0.7961/LICENSE) |
 | bblanchon.PDFium.macOS | 152.0.7961 | Apache-2.0 | Copyright © Benoît Blanchon 2017-2025 | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/bblanchon.PDFium.Android/152.0.7961/LICENSE) |
 | bblanchon.PDFium.Win32 | 152.0.7961 | Apache-2.0 | Copyright © Benoît Blanchon 2017-2025 | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/bblanchon.PDFium.Android/152.0.7961/LICENSE) |
-| BouncyCastle.Cryptography | 2.7.0 | MIT | Copyright © Legion of the Bouncy Castle Inc. 2000-2026 | [LICENSE.md](ThirdParty/Notices/packages/BouncyCastle.Cryptography/2.7.0/LICENSE.md) |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | (c) .NET Foundation and Contributors. All rights reserved. | [License.md](ThirdParty/Notices/packages/CommunityToolkit.Mvvm/8.4.2/License.md), [ThirdPartyNotices.txt](ThirdParty/Notices/packages/CommunityToolkit.Mvvm/8.4.2/ThirdPartyNotices.txt) |
 | DotNetG2P.Chinese | 1.10.0 | Apache-2.0 | Copyright (c) 2026 ayutaz | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/DotNetG2P.Chinese/1.10.0/LICENSE), [NOTICE](ThirdParty/Notices/packages/DotNetG2P.Chinese/1.10.0/NOTICE), [THIRD-PARTY-NOTICES.md](ThirdParty/Notices/packages/DotNetG2P.Chinese/1.10.0/THIRD-PARTY-NOTICES.md) |
 | Google.Protobuf | 3.30.2 | BSD-3-Clause | Copyright 2015, Google Inc. | [LICENSE](ThirdParty/Notices/packages/Google.Protobuf/3.30.2/LICENSE) |
@@ -108,7 +107,7 @@ integration and is excluded from Release binaries; its upstream FAQ is included.
 | HarfBuzzSharp.NativeAssets.Win32 | 8.3.1.3 | MIT | © Microsoft Corporation. All rights reserved. | [THIRD-PARTY-NOTICES.txt](ThirdParty/Notices/packages/HarfBuzzSharp.NativeAssets.Android/8.3.1.3/THIRD-PARTY-NOTICES.txt), [LICENSE.txt](ThirdParty/Notices/packages/HarfBuzzSharp/8.3.1.3/LICENSE.txt) |
 | HtmlAgilityPack | 1.12.4 | MIT | Copyright © ZZZ Projects Inc. | [LICENSE](ThirdParty/Notices/packages/HtmlAgilityPack/1.12.4/LICENSE) |
 | Jint | 4.17.0 | BSD-2-Clause | Sebastien Ros | [LICENSE.txt](ThirdParty/Notices/packages/Jint/4.17.0/LICENSE.txt) |
-| MailKit | 4.18.0 | MIT | .NET Foundation and Contributors | [LICENSE](ThirdParty/Notices/packages/MailKit/4.18.0/LICENSE) |
+| MailKitLite | 4.18.0 | MIT | .NET Foundation and Contributors | [LICENSE](ThirdParty/Notices/packages/MailKitLite/4.18.0/LICENSE) |
 | Markdig | 1.5.0 | BSD-2-Clause | Alexandre Mutel | [license.txt](ThirdParty/Notices/packages/Markdig/1.5.0/license.txt) |
 | MicroCom.Runtime | 0.11.6 | MIT | Copyright 2021 © Nikita Tsukanov | [LICENSE](ThirdParty/Notices/packages/MicroCom.Runtime/0.11.6/LICENSE) |
 | Microsoft.AspNetCore.App.Runtime.linux-arm64 | 10.0.11 | MIT | © Microsoft Corporation. All rights reserved. | [LICENSE.txt](ThirdParty/Notices/packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/LICENSE.txt), [THIRD-PARTY-NOTICES.TXT](ThirdParty/Notices/packages/Microsoft.AspNetCore.App.Runtime.linux-arm64/10.0.11/THIRD-PARTY-NOTICES.TXT) |
@@ -189,7 +188,7 @@ integration and is excluded from Release binaries; its upstream FAQ is included.
 | Microsoft.WindowsDesktop.App.Runtime.win-x64 | 10.0.11 | MIT | © Microsoft Corporation. All rights reserved. | [LICENSE](ThirdParty/Notices/packages/Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.11/LICENSE) |
 | Microsoft.WindowsDesktop.App.Runtime.win-x64 | 10.0.16 | MIT | © Microsoft Corporation. All rights reserved. | [LICENSE](ThirdParty/Notices/packages/Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.11/LICENSE) |
 | Microsoft.WindowsDesktop.App.Runtime.win-x64 | 8.0.30 | MIT | © Microsoft Corporation. All rights reserved. | [LICENSE](ThirdParty/Notices/packages/Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.11/LICENSE) |
-| MimeKit | 4.18.0 | MIT | .NET Foundation and Contributors | [LICENSE](ThirdParty/Notices/packages/MimeKit/4.18.0/LICENSE) |
+| MimeKitLite | 4.18.0 | MIT | .NET Foundation and Contributors | [LICENSE](ThirdParty/Notices/packages/MimeKitLite/4.18.0/LICENSE) |
 | ModelContextProtocol | 2.2.0 | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/ModelContextProtocol/2.2.0/LICENSE) |
 | ModelContextProtocol.Core | 2.2.0 | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | [Apache-2.0.txt](ThirdParty/Notices/licenses/Apache-2.0.txt), [LICENSE](ThirdParty/Notices/packages/ModelContextProtocol/2.2.0/LICENSE) |
 | NAudio | 3.0.1 | MIT | © Mark Heath 2026 | [LICENSE](ThirdParty/Notices/packages/NAudio/3.0.1/LICENSE) |

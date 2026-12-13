@@ -1,5 +1,9 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Libzora.Core;
 using Libzora.Infrastructure;
+using MimeKit;
 
 namespace Libzora.Tests;
 
@@ -81,6 +85,133 @@ public sealed class KindleEmailTests
             new KindleEmailSender().SendTestAsync(new KindleEmailSettings()));
 
         Assert.Contains("请输入有效的 Kindle 收件邮箱地址", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SendsTestMessageAndBookAttachmentOverLoopbackSmtp()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var settings = new KindleEmailSettings
+        {
+            KindleEmailAddress = "kindle@example.com",
+            SenderEmailAddress = "sender@example.com",
+            SmtpHost = IPAddress.Loopback.ToString(),
+            SmtpPort = ((IPEndPoint)listener.LocalEndpoint).Port,
+            SmtpUsername = "fixture-user",
+            SmtpPassword = "fixture-value",
+            EnableSsl = false
+        };
+        var sender = new KindleEmailSender();
+        var receiveTest = ReceiveFixtureMessageAsync(listener, timeout.Token);
+        await Task.WhenAll(receiveTest, sender.SendTestAsync(settings, timeout.Token));
+        var testMessage = await receiveTest;
+        Assert.False(string.IsNullOrWhiteSpace(testMessage.Subject));
+        Assert.Empty(testMessage.Attachments);
+
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            const string filename = "示例.epub";
+            var path = Path.Combine(root, filename);
+            byte[] payload = [0, 1, 2, 127, 128, 255];
+            await File.WriteAllBytesAsync(path, payload, timeout.Token);
+            var receiveBook = ReceiveFixtureMessageAsync(listener, timeout.Token);
+            await Task.WhenAll(receiveBook, sender.SendAsync(settings, path, "示例", timeout.Token));
+            var message = await receiveBook;
+            Assert.Equal("示例", message.Subject);
+            var attachment = Assert.IsType<MimePart>(Assert.Single(message.Attachments));
+            Assert.Equal(filename, attachment.FileName);
+            using var decoded = new MemoryStream();
+            var content = attachment.Content;
+            Assert.NotNull(content);
+            await content.DecodeToAsync(decoded, timeout.Token);
+            Assert.Equal(payload, decoded.ToArray());
+        }
+        finally
+        {
+            TestHelpers.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task RequiresStartTlsBeforeSendingCredentials()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var sending = new KindleEmailSender().SendTestAsync(new KindleEmailSettings
+        {
+            KindleEmailAddress = "kindle@example.com",
+            SenderEmailAddress = "sender@example.com",
+            SmtpHost = IPAddress.Loopback.ToString(),
+            SmtpPort = ((IPEndPoint)listener.LocalEndpoint).Port,
+            SmtpUsername = "fixture-user",
+            SmtpPassword = "fixture-value",
+            EnableSsl = true
+        }, timeout.Token);
+        using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var stream = connection.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, Encoding.ASCII, leaveOpen: true)
+        {
+            NewLine = "\r\n",
+            AutoFlush = true
+        };
+        await writer.WriteLineAsync("220 loopback.example ESMTP fixture");
+        Assert.StartsWith("EHLO ", await reader.ReadLineAsync(timeout.Token));
+        await writer.WriteLineAsync("250-loopback.example\r\n250 AUTH PLAIN");
+        await Assert.ThrowsAsync<NotSupportedException>(() => sending);
+        Assert.Null(await reader.ReadLineAsync(timeout.Token));
+    }
+
+    private static async Task<MimeMessage> ReceiveFixtureMessageAsync(TcpListener listener, CancellationToken token)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(token);
+        using var stream = connection.GetStream();
+        using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true)
+        {
+            NewLine = "\r\n",
+            AutoFlush = true
+        };
+        await writer.WriteLineAsync("220 loopback.example ESMTP fixture");
+        var data = new StringBuilder();
+        var authenticated = false;
+        while (await reader.ReadLineAsync(token) is { } command)
+        {
+            if (command.StartsWith("EHLO ", StringComparison.Ordinal))
+                await writer.WriteLineAsync("250-loopback.example\r\n250 AUTH PLAIN");
+            else if (command.StartsWith("AUTH PLAIN ", StringComparison.Ordinal))
+            {
+                authenticated = true;
+                await writer.WriteLineAsync("235 Authentication successful");
+            }
+            else if (command.StartsWith("MAIL FROM:", StringComparison.Ordinal) ||
+                     command.StartsWith("RCPT TO:", StringComparison.Ordinal))
+            {
+                Assert.True(authenticated);
+                await writer.WriteLineAsync("250 OK");
+            }
+            else if (command == "DATA")
+            {
+                await writer.WriteLineAsync("354 End with dot");
+                while (await reader.ReadLineAsync(token) is { } line && line != ".")
+                    data.Append(line.StartsWith("..", StringComparison.Ordinal) ? line[1..] : line).Append("\r\n");
+                await writer.WriteLineAsync("250 Accepted");
+            }
+            else if (command == "QUIT")
+            {
+                await writer.WriteLineAsync("221 Bye");
+                using var message = new MemoryStream(Encoding.UTF8.GetBytes(data.ToString()));
+                return await MimeMessage.LoadAsync(message, token);
+            }
+            else
+                throw new InvalidOperationException("Unexpected fixture SMTP command.");
+        }
+
+        throw new IOException("SMTP connection closed before QUIT.");
     }
 
     [Fact]

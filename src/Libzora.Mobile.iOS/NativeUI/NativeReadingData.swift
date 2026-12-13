@@ -1,14 +1,10 @@
 import SwiftUI
 import UIKit
 
-// PlainButtonStyle dims the entire label while pressed, including the cover.
-// Draw feedback behind the row so the image remains at full opacity.
+// Keep the cover at full opacity and let the chevron alone indicate expansion.
 private struct MaterialHeaderButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
-        }
+        configuration.label
     }
 }
 

@@ -247,12 +247,16 @@ struct NativeMaterials: View {
                     Text("\(item.kindLabel) · \(item.locationText)").font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText).lineLimit(1)
                     if item.kind == "reflection" {
                         let preview = NativeBookReflectionPolicy.plainPreviewText(from: item.note)
-                        NativeMaterialBodyText(
-                            text: preview.isEmpty ? L("（图片内容）") : preview,
-                            fontSize: 14,
-                            secondary: false,
-                            lineLimit: 3
-                        )
+                        let hasImages = item.note.contains("![") && item.note.contains("](data:image/")
+                        if !preview.isEmpty || !hasImages {
+                            NativeMaterialBodyText(
+                                text: preview.isEmpty ? L("（图片内容）") : preview,
+                                fontSize: 14,
+                                secondary: false,
+                                lineLimit: 3
+                            )
+                        }
+                        if hasImages { NativeReflectionImageStrip(markdown: item.note) }
                     } else {
                         NativeMaterialBodyText(text: item.quote, fontSize: 14, secondary: false)
                         if !item.note.isEmpty {

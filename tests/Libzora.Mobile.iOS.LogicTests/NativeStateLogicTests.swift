@@ -673,6 +673,36 @@ struct NativeStateLogicTests {
         )
         check(mappedBack == afterImgDisplay, "Raw-to-display selection mapping round-trips")
 
+        let embedded = "data:image/png;base64,AAAA"
+        let desktopImage = "![封面](\(embedded) =160x240)"
+        let previewSource = "![x](https://example.com/a)![x](file:///photo)" + desktopImage
+            + "![a](data:image/jpeg;base64,BBBB)![b](data:image/jpeg;base64,CCCC)![c](data:image/jpeg;base64,DDDD)"
+        check(NativeReflectionDocumentCodec.previewURLs(in: previewSource)
+            == [embedded, "data:image/jpeg;base64,BBBB", "data:image/jpeg;base64,CCCC"],
+              "Cards load only three embedded images and strip desktop size metadata")
+        let mixedText = "读📚后记" + desktopImage
+        let inserted = NativeReflectionDocumentCodec.insertingImage(
+            url: embedded, alt: "图片", into: mixedText, selection: (mixedText as NSString).range(of: "📚"))
+        let images = NativeReflectionDocumentCodec.parseImages(in: inserted.text)
+        check(images.displayText == "读📚\n\n\u{FFFC}\n\n后记\u{FFFC}" && images.tokens.count == 2,
+              "Inserting after selected text preserves emoji, following text and embedded images")
+        check(inserted.selection.location == (inserted.text as NSString).range(of: "后记").location,
+              "Image insertion returns an exact UTF-16 caret")
+        if let token = images.tokens.first {
+            let removed = NativeReflectionDocumentCodec.removingImage(
+                at: token.rawRange, matching: token.rawToken, from: inserted.text)
+            check(removed?.text == "读📚\n\n\n\n后记" + desktopImage,
+                  "Explicit image removal preserves adjacent text and the original desktop token")
+            check(NativeReflectionDocumentCodec.removingImage(
+                at: token.rawRange, matching: token.rawToken, from: "x" + inserted.text) == nil,
+                  "A stale image selection cannot delete a shifted token")
+        }
+        let imageOnly = NativeReflectionDocumentCodec.insertingImage(
+            url: embedded, alt: "图片", into: "", selection: NSRange(location: 0, length: 0))
+        check(NativeBookReflectionPolicy.plainPreviewText(from: imageOnly.text).isEmpty
+              && NativeReflectionDocumentCodec.previewURLs(in: imageOnly.text) == [embedded],
+              "Image-only reflections show thumbnails even when the plain-text preview is empty")
+
         let mdDoc = "# 主标题\n> 引用一段\n- 列表项\n1. 编号项\n---\n包含**粗体**、*斜体*、~~删~~、`code`和[链接](https://example.com)"
         let parsedLines = NativeReflectionMarkdownRanges.parseLines(in: mdDoc)
         check(parsedLines.count == 6, "Markdown range parser splits all six lines")

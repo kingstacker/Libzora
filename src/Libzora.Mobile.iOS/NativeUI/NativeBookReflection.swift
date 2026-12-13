@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct NativeBookReflectionEditor: View {
     @ObservedObject var store: NativeStore
@@ -18,6 +19,10 @@ struct NativeBookReflectionEditor: View {
     @State private var showingCitations = false
     @State private var showingLinkPrompt = false
     @State private var showingPhotoPicker = false
+    @State private var showingImageFiles = false
+    @State private var insertingImage = false
+    @State private var imageSelection = NSRange(location: 0, length: 0)
+    @State private var selectedImage: NativeReflectionImageSelection?
     @State private var linkInput = "https://"
     @State private var linkError: String?
     @State private var error: String?
@@ -73,7 +78,8 @@ struct NativeBookReflectionEditor: View {
                             text: $content,
                             selection: $selection,
                             useSystemFont: store.preferences.uiFont == 1,
-                            editable: editState.canEdit && !busy
+                            editable: editState.canEdit && !busy,
+                            onImage: { selectedImage = $0 }
                         )
                         .disabled(busy)
                         .accessibilityIdentifier("reflection.editor")
@@ -135,43 +141,81 @@ struct NativeBookReflectionEditor: View {
         }
         .sheet(isPresented: $showingLinkPrompt) { linkSheet }
         .sheet(isPresented: $showingPhotoPicker) {
-            NativeReflectionPhotoPicker { image in
-                if let image { insertImage(image) }
+            NativeReflectionPhotoPicker { provider in
+                showingPhotoPicker = false
+                guard let provider else { return }
+                prepareImage {
+                    await withCheckedContinuation { continuation in
+                        // PHPicker owns the temporary URL only for this callback.
+                        provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                            continuation.resume(returning: url.flatMap(NativeReflectionImages.dataURL))
+                        }
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showingImageFiles, allowedContentTypes: [.image]) { result in
+            switch result {
+            case .success(let url):
+                prepareImage {
+                    await Task.detached(priority: .userInitiated) {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        return NativeReflectionImages.dataURL(from: url)
+                    }.value
+                }
+            case .failure(let failure):
+                if (failure as? CocoaError)?.code != .userCancelled { error = failure.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedImage) { selected in
+            NativeReflectionImageViewer(selected: selected) {
+                guard !busy, editState.canEdit,
+                      let updated = NativeReflectionDocumentCodec.removingImage(
+                          at: selected.range, matching: selected.token, from: content) else { return }
+                content = updated.text
+                selection = updated.selection
+                selectedImage = nil
             }
         }
     }
 
     private var formattingToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                toolbarButton("H1", label: L("一级标题")) { applyLinePrefix("# ", isHeading: true) }
-                toolbarButton("H2", label: L("二级标题")) { applyLinePrefix("## ", isHeading: true) }
-                toolbarButton("H3", label: L("三级标题")) { applyLinePrefix("### ", isHeading: true) }
-                toolbarButton("B", label: L("粗体"), bold: true) { applyBold() }
-                toolbarIconButton("text.quote", label: L("引用")) { applyLinePrefix("> ", isHeading: false) }
-                toolbarButton(L("引用批注"), label: L("引用批注")) { showingCitations = true }
-                toolbarIconButton("list.bullet", label: L("无序列表")) { applyLinePrefix("- ", isHeading: false) }
-                toolbarIconButton("list.number", label: L("有序列表")) { applyLinePrefix("1. ", isHeading: false) }
-                toolbarIconButton("link", label: L("链接")) {
-                    linkInput = "https://"
-                    linkError = nil
-                    showingLinkPrompt = true
+        HStack(spacing: 8) {
+            // Keep insertion visible even when the formatting tools overflow.
+            Menu {
+                Button { imageSelection = selection; showingPhotoPicker = true } label: {
+                    Label(L("从照片选择"), systemImage: "photo.on.rectangle")
                 }
-                Menu {
-                    Button { showingPhotoPicker = true } label: {
-                        Label(L("从照片选择"), systemImage: "photo.on.rectangle")
-                    }
-                    Button { pickImageFromFiles() } label: {
-                        Label(L("从文件选择"), systemImage: "folder")
-                    }
-                } label: {
-                    Image(systemName: "photo")
-                        .font(.system(size: 14, weight: .regular))
-                        .frame(minWidth: 36, minHeight: 32)
-                        .padding(.horizontal, 6)
-                        .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 8))
+                Button { imageSelection = selection; showingImageFiles = true } label: {
+                    Label(L("从文件选择"), systemImage: "folder")
                 }
-                .accessibilityLabel(L("插入图片"))
+            } label: {
+                Group {
+                    if insertingImage { ProgressView() }
+                    else { Image(systemName: "photo").font(.system(size: 17)) }
+                }
+                .frame(width: 44, height: 36)
+                .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .accessibilityLabel(L("插入图片"))
+            .accessibilityIdentifier("reflection.insertImage")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    toolbarButton("H1", label: L("一级标题")) { applyLinePrefix("# ", isHeading: true) }
+                    toolbarButton("H2", label: L("二级标题")) { applyLinePrefix("## ", isHeading: true) }
+                    toolbarButton("H3", label: L("三级标题")) { applyLinePrefix("### ", isHeading: true) }
+                    toolbarButton("B", label: L("粗体"), bold: true) { applyBold() }
+                    toolbarIconButton("text.quote", label: L("引用")) { applyLinePrefix("> ", isHeading: false) }
+                    toolbarButton(L("引用批注"), label: L("引用批注")) { showingCitations = true }
+                    toolbarIconButton("list.bullet", label: L("无序列表")) { applyLinePrefix("- ", isHeading: false) }
+                    toolbarIconButton("list.number", label: L("有序列表")) { applyLinePrefix("1. ", isHeading: false) }
+                    toolbarIconButton("link", label: L("链接")) {
+                        linkInput = "https://"
+                        linkError = nil
+                        showingLinkPrompt = true
+                    }
+                }
             }
         }
     }
@@ -276,43 +320,23 @@ struct NativeBookReflectionEditor: View {
         selection = NSRange(location: start + (markdown as NSString).length, length: 0)
     }
 
-    private func insertImage(_ image: UIImage) {
-        let resized = resizeImageIfNeeded(image, maxDimension: 1400)
-        guard let data = resized.jpegData(compressionQuality: 0.85) else { return }
-        let dataUrl = "data:image/jpeg;base64,\(data.base64EncodedString())"
-        let block = "![\(L("图片"))](\(dataUrl))"
-        let result = NativeBookReflectionPolicy.insertBlock(block, into: content, selection: selection)
-        content = result.text
-        selection = result.selection
-    }
-
-    private func resizeImageIfNeeded(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
-        let size = image.size
-        let longest = max(size.width, size.height)
-        guard longest > maxDimension, longest > 0 else { return image }
-        let scale = maxDimension / longest
-        let target = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
-        let renderer = UIGraphicsImageRenderer(size: target)
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-    }
-
-    private func pickImageFromFiles() {
+    @MainActor
+    private func prepareImage(_ load: @escaping () async -> String?) {
+        guard !busy, editState.canEdit else { return }
         busy = true
+        insertingImage = true
+        error = nil
+        let insertion = imageSelection
         Task {
-            defer { busy = false }
-            do {
-                let result: PickedImageData = try await store.request("reflection.pickImage")
-                if let dataUrl = result.dataUrl, !dataUrl.isEmpty {
-                    let block = "![\(L("图片"))](\(dataUrl))"
-                    let updated = NativeBookReflectionPolicy.insertBlock(block, into: content, selection: selection)
-                    content = updated.text
-                    selection = updated.selection
-                }
-            } catch {
-                self.error = error.localizedDescription
+            defer { insertingImage = false; busy = false }
+            guard let dataURL = await load() else {
+                error = L("无法插入图片：{0}", L("请选择不超过 32 MB 的有效图片。"))
+                return
             }
+            let updated = NativeReflectionDocumentCodec.insertingImage(
+                url: dataURL, alt: L("图片"), into: content, selection: insertion)
+            content = updated.text
+            selection = updated.selection
         }
     }
 
@@ -475,7 +499,7 @@ private struct NativeReflectionCitationPicker: View {
 }
 
 private struct NativeReflectionPhotoPicker: UIViewControllerRepresentable {
-    let onPicked: (UIImage?) -> Void
+    let onPicked: (NSItemProvider?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
 
@@ -491,24 +515,14 @@ private struct NativeReflectionPhotoPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        let onPicked: (UIImage?) -> Void
+        let onPicked: (NSItemProvider?) -> Void
 
-        init(onPicked: @escaping (UIImage?) -> Void) {
+        init(onPicked: @escaping (NSItemProvider?) -> Void) {
             self.onPicked = onPicked
         }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            picker.dismiss(animated: true)
-            guard let provider = results.first?.itemProvider,
-                  provider.canLoadObject(ofClass: UIImage.self) else {
-                onPicked(nil)
-                return
-            }
-            provider.loadObject(ofClass: UIImage.self) { object, _ in
-                DispatchQueue.main.async {
-                    self.onPicked(object as? UIImage)
-                }
-            }
+            onPicked(results.first?.itemProvider)
         }
     }
 }

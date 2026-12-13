@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 LANGUAGES = ("zh-CN", "zh-Hant", "en-US", "ja-JP", "de-DE", "fr-FR", "ko-KR", "es-ES", "it-IT", "pt-BR")
+ACTIVE_LANGUAGES = {"zh-CN", "zh-Hant", "en-US"}
 HAN = re.compile(r"[㐀-鿿]")
 # Brand names and format tokens are intentionally identical everywhere.
 VERBATIM_KEYS = {
@@ -37,7 +38,12 @@ def check(root: Path) -> int:
         if language not in catalogs:
             continue
         catalog = catalogs[language]
-        missing = sorted(set(base) - set(catalog))
+        missing = set(base) - set(catalog)
+        deferred_membership = {
+            key for key in missing
+            if language not in ACTIVE_LANGUAGES and key.startswith("membershipPreview")
+        }
+        missing = sorted(missing - deferred_membership)
         extra = sorted(set(catalog) - set(base))
         if missing:
             failures.append(f"[{language}] missing {len(missing)} keys: {missing[:8]}")
@@ -55,7 +61,11 @@ def check(root: Path) -> int:
                     and value == english.get(key)):
                 untranslated += 1
         if language != "en-US":
-            reports.append(f"{language}: {len(catalog) - untranslated}/{len(catalog)} translated, {untranslated} English fallback")
+            fallback = untranslated + len(deferred_membership)
+            reports.append(
+                f"{language}: {len(catalog) - untranslated}/{len(catalog) + len(deferred_membership)} translated, "
+                f"{fallback} English fallback"
+            )
 
     html = (root / "website/index.html").read_text(encoding="utf-8")
     used = set(re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', html))

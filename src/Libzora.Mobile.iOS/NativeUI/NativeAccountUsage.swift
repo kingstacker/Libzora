@@ -11,7 +11,8 @@ enum NativeMembershipLoadState: Equatable {
 /// Account identity and actions; plan information belongs to its own card.
 struct NativeAccountHeader: View {
     @Environment(\.locale) private var uiLocale
-    let account: AccountStatus?
+    @ObservedObject var store: NativeStore
+    private var account: AccountStatus? { store.account }
     let busy: Bool
     let signingOut: Bool
     let accountStatus: String
@@ -22,11 +23,8 @@ struct NativeAccountHeader: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
-                ZStack {
-                    Circle().fill(NativeTheme.planFree.opacity(0.12))
-                    Image(systemName: "person.crop.circle").font(.system(size: 21, weight: .medium))
-                        .foregroundStyle(NativeTheme.planFree)
-                }.frame(width: 44, height: 44).accessibilityHidden(true)
+                NativeAccountAvatarButton(store: store)
+                    .disabled(signingOut)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(account?.user?.username ?? "").font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.tail)

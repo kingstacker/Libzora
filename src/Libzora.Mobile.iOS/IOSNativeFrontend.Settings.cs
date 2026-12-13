@@ -53,6 +53,9 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.captcha":
                 return await modules.Accounts.Service.GetCaptchaRequestAsync(Text(args, "serverUrl"), Text(args, "action"), token,
                     Guid.TryParse(OptionalText(args, "registrationId"), out var pendingId) ? pendingId : null);
+            case "settings.account.avatar.get":
+            case "settings.account.avatar.save":
+                return await DispatchAccountAvatarAsync(command, args, token);
             case "settings.account.get":
                 return await modules.Accounts.Service.GetStatusAsync(Flag(args, "validateSession"), token);
             case "settings.account.select":

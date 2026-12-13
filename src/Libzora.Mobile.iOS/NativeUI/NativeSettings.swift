@@ -39,6 +39,9 @@ struct NativeProfilePage: View {
             membership = nil
             if showAccountEntry && store.canRefreshAutomatically { await loadMembership() }
         }
+        .task(id: store.accountAvatarScope) {
+            if let scope = store.accountAvatarScope { try? await store.loadAccountAvatar(for: scope) }
+        }
         .task(id: store.uiLanguage) {
             do {
                 let revision = store.accountRevision
@@ -190,6 +193,7 @@ struct NativeProfilePage: View {
                     .padding(.vertical, 16)
                     .contentShape(Rectangle())
                 }.accessibilityIdentifier("profile.account")
+                    .accessibilityValue(store.accountAvatarName)
                 cardDivider()
             } else if showAccountEntry, account != nil {
                 Text(L("当前书库暂不支持账号服务，仍可在本地阅读。"))
@@ -324,7 +328,9 @@ struct NativeProfilePage: View {
                 .fill(NativeTheme.strong)
             Circle()
                 .stroke(Color.primary.opacity(scheme == .dark ? 0.12 : 0.06), lineWidth: 0.5)
-            if signedIn {
+            if signedIn, let artwork = store.accountAvatarArtwork {
+                Image(uiImage: artwork).resizable().scaledToFit().clipShape(Circle())
+            } else if signedIn {
                 Text(String(name.prefix(1)))
                     .font(NativeTheme.font(21, relativeTo: .headline).weight(.semibold))
                     .foregroundStyle(NativeTheme.secondary)

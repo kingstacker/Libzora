@@ -64,7 +64,7 @@ struct NativeMembershipSections: View {
     var body: some View {
         Group {
             Section {
-                NativeAccountHeader(account: store.account, busy: busy, signingOut: signingOut,
+                NativeAccountHeader(store: store, busy: busy, signingOut: signingOut,
                                     accountStatus: accountStatus,
                                     refresh: { perform { await refresh() } }, signOut: onSignOut)
             }

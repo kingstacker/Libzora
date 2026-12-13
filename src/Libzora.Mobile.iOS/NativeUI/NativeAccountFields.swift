@@ -34,6 +34,15 @@ struct NativeAccountFieldRow<Content: View>: View {
     }
 }
 
+extension View {
+    /// Let the system show the selected keyboard for ordinary account fields.
+    /// A semantic AutoFill hint can still influence iOS input selection, even
+    /// when the keyboard type is default. Never apply this to a password field.
+    func nativeAccountPlainInput() -> some View {
+        self.textContentType(nil).keyboardType(.default)
+    }
+}
+
 struct NativeAccountTextField: View {
     let icon: String
     let title: String
@@ -42,16 +51,13 @@ struct NativeAccountTextField: View {
     let focus: FocusState<NativeAccountInput?>.Binding
     let input: NativeAccountInput
     let next: NativeAccountInput?
-    let contentType: UITextContentType
 
     var body: some View {
         NativeAccountFieldRow(icon: icon, focus: { focus.wrappedValue = input }) {
             TextField("", text: $text, prompt: Text(title).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
-                .textContentType(contentType)
-                // Keep AutoFill hints without requesting a field-specific layout.
-                .keyboardType(.default)
+                .nativeAccountPlainInput()
                 .focused(focus, equals: input)
                 .submitLabel(next == nil ? .done : .next)
                 .onSubmit { focus.wrappedValue = next }

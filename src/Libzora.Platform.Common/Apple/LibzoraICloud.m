@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define LZ_EXPORT __attribute__((visibility("default")))
 // Strings crossing the ABI are malloc-owned UTF-8, freed by lz_icloud_free.
@@ -229,6 +230,49 @@ LZ_EXPORT void lz_icloud_coordinator_release(void *handle)
     } @catch (NSException *exception) { /* Never unwind across the ABI. */ } }
 }
 
+// NSFileCoordinator can change the spelling of the Darwin /var anchor. Only
+// restore the caller's spelling for that exact alias, never a moved item.
+// Do not resolve user-controlled symlinks or canonicalize names or case here.
+static BOOL LZSameVarItem(const char *requested, const char *returned)
+{
+    if (!requested || !returned) return NO;
+    const char *plain = requested, *prefixed = returned;
+    static const char prefix[] = "/private/var/";
+    if (strncmp(plain, prefix, sizeof(prefix) - 1) == 0) {
+        plain = returned;
+        prefixed = requested;
+    }
+    if (strncmp(plain, "/var/", 5) != 0 || !plain[5] ||
+        strncmp(prefixed, prefix, sizeof(prefix) - 1) != 0 ||
+        strcmp(plain, prefixed + sizeof("/private") - 1) != 0) return NO;
+    for (const char *part = plain + 5; part; ) {
+        const char *next = strchr(part, '/');
+        size_t count = next ? (size_t)(next - part) : strlen(part);
+        if (!count || (count == 1 && part[0] == '.') ||
+            (count == 2 && part[0] == '.' && part[1] == '.')) return NO;
+        part = next ? next + 1 : NULL;
+    }
+
+    struct stat a, b;
+    if (stat("/var", &a) != 0 || lstat("/private/var", &b) != 0 ||
+        !S_ISDIR(a.st_mode) || !S_ISDIR(b.st_mode) || a.st_dev != b.st_dev || a.st_ino != b.st_ino)
+        return NO;
+
+    // A new upload can be absent, but its parent must be the same directory.
+    // lstat does not follow a link at the final component. The managed accessor
+    // still enforces the root boundary and checks every relative component.
+    NSString *parent = [NSString stringWithUTF8String:plain].stringByDeletingLastPathComponent;
+    NSString *other = [NSString stringWithUTF8String:prefixed].stringByDeletingLastPathComponent;
+    if (!parent || !other || lstat(parent.fileSystemRepresentation, &a) != 0 ||
+        lstat(other.fileSystemRepresentation, &b) != 0 || !S_ISDIR(a.st_mode) || !S_ISDIR(b.st_mode) ||
+        a.st_dev != b.st_dev || a.st_ino != b.st_ino) return NO;
+    if (lstat(plain, &a) == 0)
+        return !S_ISLNK(a.st_mode) && lstat(prefixed, &b) == 0 && !S_ISLNK(b.st_mode)
+            && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (errno != ENOENT) return NO;
+    return lstat(prefixed, &b) != 0 && errno == ENOENT;
+}
+
 LZ_EXPORT int lz_icloud_coordinate(void *handle, const char *path, int access,
                                   LZAccessor callback, void *context, char **error)
 {
@@ -244,7 +288,9 @@ LZ_EXPORT int lz_icloud_coordinate(void *handle, const char *path, int access,
         __block int callbackResult = 0;
         void (^accessor)(NSURL *) = ^(NSURL *relocatedURL) {
             called = YES;
-            NSURL *relocatedLogical = LZLogicalURL(relocatedURL.path.UTF8String);
+            NSString *coordinated = relocatedURL.path;
+            NSURL *relocatedLogical = LZSameVarItem(path, coordinated.UTF8String)
+                ? logical : LZLogicalURL(coordinated.UTF8String);
             callbackResult = callback(context, relocatedLogical.path.UTF8String);
         };
         if (access == 0) {

@@ -223,10 +223,8 @@ struct NativeAccountAuthView: View {
                 }
                 textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
                         identifier: "account.emailField", input: .email,
-                        next: registration.pending == nil ? .password(shown: showPassword) : .registrationCode,
+                        next: registration.isResumed ? .registrationCode : .password(shown: showPassword),
                         contentType: .emailAddress)
-                rowDivider
-                registrationCodeRow
                 if !registration.isResumed {
                     rowDivider
                     secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
@@ -234,8 +232,11 @@ struct NativeAccountAuthView: View {
                               next: .confirmation(shown: showConfirmation), contentType: .newPassword)
                     rowDivider
                     secureRow(icon: "lock", placeholder: L("再次确认密码"), text: $confirmation,
-                              shown: $showConfirmation, identifier: "account.confirmation", confirmation: true, contentType: .newPassword)
+                              shown: $showConfirmation, identifier: "account.confirmation", confirmation: true,
+                              next: registration.pending == nil ? nil : .registrationCode, contentType: .newPassword)
                 }
+                rowDivider
+                registrationCodeRow
             } else {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
                         identifier: "account.usernameField", input: .identifier, next: .password(shown: showPassword),

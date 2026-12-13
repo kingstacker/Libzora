@@ -168,11 +168,13 @@ final class NativeRegistrationTests: XCTestCase {
         tab.tap()
         let user = app.textFields["account.usernameField"]
         let email = app.textFields["account.emailField"]
+        let confirmation = app.secureTextFields["account.confirmation"]
         let code = app.textFields["account.registration.code"]
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         assertNoRegionPicker()
         XCTAssertLessThan(user.frame.midY, email.frame.midY)
-        XCTAssertLessThan(email.frame.midY, code.frame.midY)
+        XCTAssertLessThan(email.frame.midY, confirmation.frame.midY)
+        XCTAssertLessThan(confirmation.frame.midY, code.frame.midY)
         XCTAssertFalse(app.buttons["account.registration.resume"].exists)
         XCTAssertFalse(app.buttons["邮箱验证"].exists)
         let address = "reader@example.invalid"

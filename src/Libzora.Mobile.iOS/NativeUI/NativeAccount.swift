@@ -166,12 +166,9 @@ struct NativeAccountPage: View {
     /// The registered email can only be verified while signed in; recovery and
     /// verification use the server's code policy and expiry.
     @ViewBuilder private var emailVerificationSection: some View {
-        Section {
-            if let user = store.account?.user {
-                if user.emailVerified == true {
-                    Text(L("注册邮箱已验证。")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
-                        .accessibilityIdentifier("account.email.verified")
-                } else if user.email == nil {
+        if let user = store.account?.user, user.emailVerified != true {
+            Section {
+                if user.email == nil {
                     Text(L("此账号未设置注册邮箱，无法验证或找回密码。"))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                         .accessibilityIdentifier("account.email.missing")
@@ -188,14 +185,14 @@ struct NativeAccountPage: View {
                             .contentShape(Rectangle())
                     }.disabled(verificationResendAt > registrationNow).accessibilityIdentifier("account.email.send")
                 }
-            }
-        } header: {
-            Text(L("邮箱验证"))
-        } footer: {
-            if let user = store.account?.user, user.emailVerified != true, user.email != nil {
-                Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
-                    .font(NativeTheme.font(12, relativeTo: .caption))
-                    .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+            } header: {
+                Text(L("邮箱验证"))
+            } footer: {
+                if user.email != nil {
+                    Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                }
             }
         }
     }

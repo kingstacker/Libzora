@@ -12,36 +12,81 @@ struct NativeMembershipSections: View {
     @State private var loadGeneration = 0
     @State private var task: Task<Void, Never>?
     @State private var kickTarget: AccountDevice?
+    @State private var selectedPlan: NativeMembershipPlan = .free
+    @State private var showingPlan = false
 
     private static let refreshTimeoutNanoseconds: UInt64 = 10_000_000_000
 
-    // A display hint only. The engine obtains a fresh decision for every operation.
-    private var syncUnlocked: Bool {
-        guard loadState == .loaded, let status = details, let account = store.account,
-              !account.requiresDataRestart, store.isAccountAvailable(for: account.region),
-              account.scope?.accountId == status.membership.accountId, account.region == status.membership.region
-        else { return false }
-        guard let until = status.syncUntil else { return false }
-        return status.isCurrentDeviceActive && status.canUseFeatures && NativeSyncAccess(syncUntil: until).active()
+    // A display hint only. Entitlement enforcement remains in the account service.
+    private var verifiedMember: AccountMembership? {
+        guard loadState == .loaded, let member = details?.membership,
+              let account = store.account, !account.requiresDataRestart,
+              store.isAccountAvailable(for: account.region),
+              account.scope?.accountId == member.accountId, account.region == member.region
+        else { return nil }
+        return member
+    }
+
+    private var currentPlan: NativeMembershipPlan? {
+        guard let member = verifiedMember else { return nil }
+        switch member.plan {
+        case "lifetime": return .lifetime
+        case "trial":
+            // Legacy timed plans share the trial tier string. Positive syncUntil is
+            // emitted only for a sanctioned seven-day trial, never a historical plan.
+            guard member.trialClaimed == true, member.trialExpiresAt != nil,
+                  let until = details?.syncUntil, until > 0, NativeSyncAccess(syncUntil: until).active()
+            else { return nil }
+            return .trial
+        default: return .free
+        }
+    }
+
+    private var trialStatus: String {
+        guard let member = verifiedMember else { return L("当前暂未开放试用领取。") }
+        if currentPlan == .trial { return member.planExpiryText }
+        if let end = member.sevenDayTrialEnd, currentPlan != .lifetime {
+            if end <= Date() { return L("7 天试用已到期。") }
+            if member.proExpiresAt == nil, member.plan == "trial" { return L("会员信息暂不可用") }
+        }
+        if member.plan == "trial" { return L("当前账号保留历史期限权益，不属于 7 天试用。") }
+        return L("当前暂未开放试用领取。")
     }
 
     var body: some View {
         Group {
             Section {
-                NativeAccountHeader(account: store.account, membership: details?.membership,
-                                    loadState: loadState, busy: busy, signingOut: signingOut,
+                NativeAccountHeader(account: store.account, busy: busy, signingOut: signingOut,
                                     accountStatus: accountStatus,
-                                    refresh: { perform { await refresh() } }, signOut: onSignOut,
-                                    syncUnlocked: syncUnlocked)
+                                    refresh: { perform { await refresh() } }, signOut: onSignOut)
             }
-            if details != nil && loadState == .loaded { NativeSyncEntitlements(unlocked: syncUnlocked) }
-            if store.syncPurchaseEnabled, let scope = store.account?.scope, !signingOut {
-                NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
-                                      member: loadState == .loaded ? details?.membership : nil,
-                                      username: store.account?.user?.username ?? "",
-                                      region: store.account?.regionName ?? "") {
-                    perform { await refresh() }
+            Section {
+                VStack(spacing: 8) {
+                    ForEach(NativeMembershipPlan.allCases) { plan in
+                        Button {
+                            selectedPlan = plan
+                            showingPlan = true
+                        } label: {
+                            NativeMembershipPlanCard(plan: plan, current: currentPlan == plan)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(plan.title)
+                        .accessibilityValue(currentPlan == plan ? L("当前方案") : "")
+                        .accessibilityIdentifier("membership.plan.\(plan.rawValue)")
+                    }
                 }
+                // One hidden push link keeps Form from taking over the card taps
+                // and drawing a second disclosure chevron on every card.
+                .background {
+                    NavigationLink(isActive: $showingPlan) {
+                        planDetail(selectedPlan)
+                    } label: { EmptyView() }.hidden()
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } header: {
+                Text(L("会员方案"))
             }
             Section(devicesSectionHeader) {
                 if let details {
@@ -104,6 +149,34 @@ struct NativeMembershipSections: View {
             Button(L("取消"), role: .cancel) { kickTarget = nil }
         } message: { Text(L("此设备会退出登录并释放名额。")) }
         .onDisappear { task?.cancel() }
+    }
+
+    private func planDetail(_ plan: NativeMembershipPlan) -> some View {
+        NativeMembershipPlanDetail(plan: plan) {
+            if plan == .trial {
+                Section {
+                    Text(trialStatus)
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("membership.trial.status")
+                }
+            }
+            if plan == .lifetime, store.syncPurchaseEnabled,
+               let scope = store.account?.scope, !signingOut {
+                NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
+                                      member: verifiedMember,
+                                      username: store.account?.user?.username ?? "",
+                                      region: store.account?.regionName ?? "") {
+                    perform { await refresh() }
+                }
+            } else if plan == .lifetime, currentPlan != .lifetime {
+                Section {
+                    Text(L("当前暂未开放购买。"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+            }
+        }
     }
 
     private var isMembershipFailed: Bool {
@@ -205,6 +278,88 @@ struct NativeMembershipSections: View {
             let _: MessageResult = try await store.request("settings.membership.kick", ["deviceId": device.deviceId])
             try await store.reloadAccount()
             if store.account?.isLoggedIn == true { await refresh() }
+        }
+    }
+}
+
+private struct NativeMembershipPlanCard: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
+    let plan: NativeMembershipPlan
+    let current: Bool
+
+    private var ink: Color { plan == .lifetime ? .white : NativeTheme.ink }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                if current && textSize.isAccessibilitySize { badge }
+            }
+            Spacer(minLength: 0)
+            if current && !textSize.isAccessibilitySize { badge }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ink.opacity(0.78))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .frame(minHeight: 55)
+        .background {
+            switch plan {
+            case .free:
+                shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
+            case .trial:
+                shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    .overlay { shape.strokeBorder(NativeTheme.planTrial.opacity(0.11), lineWidth: 1) }
+            case .lifetime:
+                shape.fill(LinearGradient(
+                    colors: scheme == .dark
+                        ? [Color(red: 0.31, green: 0.27, blue: 0.44), Color(red: 0.36, green: 0.32, blue: 0.48)]
+                        : [Color(red: 0.36, green: 0.35, blue: 0.48), Color(red: 0.39, green: 0.39, blue: 0.52)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
+                .overlay(alignment: .trailing) {
+                    NativeMembershipBookPages()
+                        .stroke(.white.opacity(0.14), lineWidth: 1)
+                        .frame(width: 104)
+                        .padding(.trailing, 18)
+                        .accessibilityHidden(true)
+                }
+                .clipShape(shape)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var title: some View {
+        Text(plan.title)
+            .font(NativeTheme.font(18, relativeTo: .headline))
+            .foregroundStyle(ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var badge: some View {
+        NativePlanBadge(text: L("当前方案"), accent: plan == .lifetime ? .white : NativeTheme.success)
+    }
+}
+
+/// Small decorative page edges echo the desktop plan and leave the label legible.
+private struct NativeMembershipBookPages: Shape {
+    func path(in rect: CGRect) -> Path {
+        let fold = CGPoint(x: rect.width * 0.38, y: rect.height * 1.06)
+        return Path { path in
+            for index in 0..<6 {
+                let layer = CGFloat(index)
+                path.move(to: CGPoint(x: 0, y: rect.height * (0.70 + layer * 0.055)))
+                path.addQuadCurve(to: fold,
+                                  control: CGPoint(x: rect.width * 0.25, y: rect.height * (0.70 + layer * 0.04)))
+                path.addQuadCurve(to: CGPoint(x: rect.width, y: rect.height * (0.05 + layer * 0.13)),
+                                  control: CGPoint(x: rect.width * (0.64 + layer * 0.035),
+                                                   y: rect.height * (0.11 + layer * 0.10)))
+            }
         }
     }
 }

@@ -1089,23 +1089,13 @@ final class NativeFrontendTests: XCTestCase {
         confirmPendingRegistration(outbox, baseline: baseline)
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
-        // Signing in recreates the form at the top. A busy simulator can keep
-        // the old bottom offset for a moment, so walk back up before looking
-        // for the membership rows below it.
-        for _ in 0..<4 {
-            let tier = app.staticTexts["membership.tier"]
-            if tier.exists && tier.isHittable { break }
-            app.swipeDown()
-        }
-        let tier = app.staticTexts["membership.tier"]
-        reveal(tier)
-        XCTAssertTrue(tier.waitForExistence(timeout: 20))
-        XCTAssertEqual(tier.label, "Free")
-        XCTAssertTrue(app.staticTexts["membership.sync"].label.contains("7 天试用期内与永久买断"))
-        let features = app.staticTexts["membership.sync.features"]
-        reveal(features)
-        XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("7 天试用期内与永久买断"))
+        // Signed-in cards are navigation, not inline plan disclosures.
+        let freePlan = app.descendants(matching: .any)["membership.plan.free"].firstMatch
+        reveal(freePlan)
+        XCTAssertTrue(freePlan.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { freePlan.value as? String == "当前方案" })
+        XCTAssertFalse(app.staticTexts["membership.sync"].exists)
+        XCTAssertFalse(app.staticTexts["membership.sync.features"].exists)
         XCTAssertFalse(app.staticTexts["membership.storage.quota"].exists)
         XCTAssertFalse(app.staticTexts["membership.download.quota"].exists)
         attachScreenshot("会员-Free自备同步权益")
@@ -1117,14 +1107,14 @@ final class NativeFrontendTests: XCTestCase {
         reveal(current)
         XCTAssertTrue(current.waitForExistence(timeout: 15))
         attachScreenshot("会员-Free与当前设备")
-        let refresh = app.buttons["membership.rights.refresh"]
-        reveal(refresh)
+        let refresh = app.buttons["membership.refresh"]
+        for _ in 0..<6 { if refresh.isHittable { break }; app.swipeDown() }
         XCTAssertTrue(refresh.waitForExistence(timeout: 15))
-        XCTAssertEqual(refresh.label, "刷新权益")
+        XCTAssertEqual(refresh.label, "刷新")
         tapAccountElement(refresh)
         XCTAssertTrue(waitUntil { refresh.isEnabled })
-        reveal(tier)
-        XCTAssertEqual(tier.label, "Free", "Refreshing must not grant permanent rights to a new account")
+        XCTAssertTrue(waitUntil { freePlan.value as? String == "当前方案" },
+                      "Refreshing must not grant permanent rights to a new account")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'membership.buy.'")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'membership.order.'")).firstMatch.exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'membership.activation.'")).firstMatch.exists)
@@ -1154,7 +1144,7 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    /// A new account must not receive a trial or see a trial claim prompt.
+    /// Viewing the trial plan must not grant a trial or surface a disabled claim.
     func testNoTrialOfferForNewAccount() throws {
         let outbox = try RegistrationTestOutbox(region: "INTERNATIONAL")
         let baseline = outbox.snapshot()
@@ -1181,11 +1171,11 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
 
-        let features = app.staticTexts["membership.sync.features"]
-        reveal(features)
-        XCTAssertTrue(features.waitForExistence(timeout: 15))
-        XCTAssertTrue(features.label.contains("7 天试用期内与永久买断"))
-        XCTAssertEqual(app.staticTexts["membership.tier"].label, "Free")
+        let trial = app.descendants(matching: .any)["membership.plan.trial"].firstMatch
+        reveal(trial)
+        XCTAssertTrue(trial.waitForExistence(timeout: 15))
+        tapAccountElement(trial)
+        XCTAssertTrue(app.staticTexts["membership.detail.trial"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.switches["membership.trial.toggle"].exists)
         XCTAssertFalse(app.buttons["membership.trial.claim"].exists)
         XCTAssertFalse(app.buttons["membership.buy.sync"].exists, "A demo server without StoreKit must not present a purchase")

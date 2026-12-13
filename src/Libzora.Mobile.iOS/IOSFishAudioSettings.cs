@@ -12,6 +12,24 @@ internal static class IOSFishAudioSettings
 {
     private const string Prefix = "libzora.speech.fish.";
     public static bool Selected => NSUserDefaults.StandardUserDefaults.BoolForKey(Prefix + "selected");
+    public static bool EffectiveSelected => Selected
+#if LIBZORA_SWIFT_UI
+        && IOSMemberPerks.IsUnlocked
+#endif
+        ;
+
+    public static TtsSettings EffectiveSettings(TtsSettings settings)
+    {
+        if (!Selected) return settings;
+        settings.Model = EffectiveSelected ? Model : string.Empty;
+        settings.Voice = EffectiveSelected ? FishVoice : SystemVoice;
+        settings.AudioFormat = EffectiveSelected ? "mp3" : "wav";
+        return settings;
+    }
+
+    public static void SaveSystemVoice(string voice) =>
+        NSUserDefaults.StandardUserDefaults.SetString(voice, Prefix + "systemVoice");
+
     public static string FishVoice => NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "voice")
         ?? FishAudioTtsEngine.PresetVoices[0].Id;
     public static string Model => FishAudioModelCatalog.Normalize(
@@ -102,8 +120,8 @@ internal static class IOSFishAudioSettings
 #if DEBUG
         if (IOSTtsBufferDiagnostics.Enabled) return new IOSTtsBufferDiagnostics.Engine();
 #endif
-        if (!Selected) return new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"));
+        if (!EffectiveSelected) return new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"));
         var key = ReadKey();
-        return new FishAudioTtsEngine(() => key);
+        return new FishAudioTtsEngine(() => key, networkEnabled: () => EffectiveSelected);
     }
 }

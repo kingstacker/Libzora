@@ -859,5 +859,13 @@
   "发送并缓存所选章节（{0} 章）": "Send and cache selected chapters ({0})",
   "停止朗读后缓存": "Stop playback to cache",
   "正在缓存": "Caching",
-  "测试章节 {0}": "Test chapter {0}"
+  "测试章节 {0}": "Test chapter {0}",
+  "需要 7 天试用会员或永久会员。": "Requires a 7-day trial or Lifetime membership.",
+  "自定义朗读语音": "Custom text-to-speech",
+  "系统语音听书": "Read aloud with system voices",
+  "阅读伙伴：小树": "Reading companion: Tree",
+  "更多阅读伙伴：小狗、小猫": "More reading companions: Dog and Cat",
+  "试用期内享有永久会员权益。到期后回到免费版，不删除书库、同步数据或设置。": "The trial includes all Lifetime benefits. After it ends, you return to Free and keep your library, synced data and settings.",
+  "开启 7 天免费试用": "Start 7-day free trial",
+  "试用结束后自动恢复免费版，不会收费。": "Returns to Free when the trial ends. You will not be charged."
 }

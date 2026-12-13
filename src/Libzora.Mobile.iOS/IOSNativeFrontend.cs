@@ -61,6 +61,7 @@ internal sealed partial class IOSNativeFrontend
             publish: PublishWidgetSnapshotAsync,
             published: ReloadWidgets);
         InitializeReaderCacheWarmup();
+        InitializeMemberPerks();
         shell.NativeToast = message => Publish(Data(("type", "toast"), ("message", message)));
         shell.NativeConfirmation = ConfirmAsync;
         shell.NativeRestartRequired = () => Publish(Data(("type", "restart")));
@@ -82,6 +83,7 @@ internal sealed partial class IOSNativeFrontend
             ResumeReaderSurfaceRendering(_reader);
             _reader?.Resume();
             _ = shell.CheckDevicesIfDueAsync();
+            _ = RefreshMemberPerksAsync(force: false);
         }));
         _observers.Add(UIApplication.Notifications.ObserveWillResignActive((_, _) =>
         {
@@ -134,7 +136,7 @@ internal sealed partial class IOSNativeFrontend
 
     private Task PublishWidgetSnapshotAsync(CancellationToken cancellationToken)
     {
-        var colorfulMode = _shell.Preferences.Current.ColorfulMode;
+        var colorfulMode = IOSMemberPerks.IsUnlocked && _shell.Preferences.Current.ColorfulMode;
         var themeMode = (int)_shell.Preferences.Current.ThemeMode;
         var uiFont = (int)_shell.Preferences.Current.UiFont;
         return Task.Run(() => WidgetSnapshotPublisher.PublishAsync(
@@ -340,6 +342,7 @@ internal sealed partial class IOSNativeFrontend
                 IOSMobileHost.ResumeAutomaticServices(_shell.Services.NetworkAccess!);
                 Publish(Data(("type", "automaticServices"), ("enabled", true)));
                 _shell.StartNativeServices();
+                        _ = RefreshMemberPerksAsync(force: true);
             }
             ResolveRequest(id, Serialize(Data(("ok", true), ("result", result))));
         }
@@ -378,7 +381,7 @@ internal sealed partial class IOSNativeFrontend
         }
         if (MobileDataCoordinator.IsRestartRequired)
             throw new InvalidOperationException(UiText.Get("请完全关闭并重新打开应用后继续使用。"));
-        var onlineVoice = (command is "reader.speech" or "reader.selectionSpeech") && IOSFishAudioSettings.Selected;
+        var onlineVoice = (command is "reader.speech" or "reader.selectionSpeech") && IOSFishAudioSettings.EffectiveSelected;
         if (IOSNativeRequestPolicy.RequiresConsent(command, args)) RequireOnboardingAcceptance();
         if (command is "reader.speech" or "reader.selectionSpeech")
         {
@@ -386,8 +389,10 @@ internal sealed partial class IOSNativeFrontend
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
                 _readerCancellation?.Token ?? CancellationToken.None);
             if (current is null || !await AuthorizeSpeechAsync(session.Token)
-                || !ReferenceEquals(current, _reader) || onlineVoice != IOSFishAudioSettings.Selected)
+                || !ReferenceEquals(current, _reader) || onlineVoice != IOSFishAudioSettings.EffectiveSelected)
                 return Data();
+            await _speechPerkTransition;
+            if (!ReferenceEquals(current, _reader) || onlineVoice != IOSFishAudioSettings.EffectiveSelected) return Data();
             session.Token.ThrowIfCancellationRequested();
         }
         if (command == "settings.speech.preview" && !await AuthorizeSpeechAsync(token))
@@ -414,6 +419,10 @@ internal sealed partial class IOSNativeFrontend
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.fishPreview.v1");
                 return Data();
+            case "membership.perks":
+                _ = RefreshMemberPerksAsync(force: false);
+                Publish(Data(("type", "memberPerks"), ("enabled", IOSMemberPerks.IsUnlocked)));
+                return IOSMemberPerks.IsUnlocked;
             case "library.get":
                 return await GetLibraryAsync(token);
             case "library.filterOptions":
@@ -442,6 +451,7 @@ internal sealed partial class IOSNativeFrontend
                     {
                         IOSMobileHost.OnboardingAccepted();
                         _shell.StartNativeServices();
+                        _ = RefreshMemberPerksAsync(force: true);
                     }
                     await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
                     UpdateReaderCacheWarmupState();

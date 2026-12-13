@@ -3,6 +3,7 @@ import WidgetKit
 
 @available(iOS 17.0, *)
 struct NativeCompanionSettings: View {
+    @ObservedObject var store: NativeStore
     static let isInstalled: Bool = {
         guard let plugins = Bundle.main.builtInPlugInsURL else { return false }
         return FileManager.default.fileExists(atPath: plugins.appendingPathComponent("LibzoraWidgets.appex").path)
@@ -21,6 +22,10 @@ struct NativeCompanionSettings: View {
     @State private var selection: ReadingCompanion = .tree
     @State private var failed = false
 
+    private var effectiveSelection: ReadingCompanion {
+        store.memberPerksUnlocked ? selection : .tree
+    }
+
     var body: some View {
         NativeForm {
             Section {
@@ -34,7 +39,11 @@ struct NativeCompanionSettings: View {
                                 .font(NativeTheme.font())
                                 .foregroundStyle(NativeTheme.ink)
                             Spacer(minLength: 8)
-                            if selection == role {
+                            if !store.memberPerksUnlocked && role != .tree {
+                                Image(systemName: "lock")
+                                    .foregroundStyle(NativeTheme.secondary)
+                                    .accessibilityHidden(true)
+                            } else if effectiveSelection == role {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(Color(uiColor: .systemBlue))
@@ -43,7 +52,9 @@ struct NativeCompanionSettings: View {
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel(title(role))
-                    .accessibilityAddTraits(selection == role ? .isSelected : [])
+                    .accessibilityAddTraits(effectiveSelection == role ? .isSelected : [])
+                    .accessibilityHint(role != .tree && !store.memberPerksUnlocked ? L("需要 7 天试用会员或永久会员。") : "")
+                    .disabled(role != .tree && !store.memberPerksUnlocked)
                     .accessibilityIdentifier("profile.companion.option.\(role.rawValue)")
                 }
             } footer: {
@@ -88,7 +99,7 @@ struct NativeCompanionSettings: View {
     }
 
     private func choose(_ role: ReadingCompanion) {
-        guard role != selection else { return }
+        guard store.memberPerksUnlocked || role == .tree, role != effectiveSelection else { return }
         do {
             try role.select(in: Self.root) {
                 WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)

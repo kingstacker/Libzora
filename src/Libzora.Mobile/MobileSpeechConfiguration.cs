@@ -20,7 +20,7 @@ public static class MobileSpeechConfiguration
                 settings.AudioFormat = "mp3";
             }
         }
-        return settings;
+        return services.ResolveNativeTtsSettings?.Invoke(settings) ?? settings;
     }
 
     public static async Task<ITtsEngine> CreateEngineAsync(MobileServices services,

@@ -295,6 +295,7 @@ final class NativeStore: ObservableObject {
     }
     var accountRevision = 0
     @Published var accountDevicesRevision = 0
+    @Published var memberPerksUnlocked = false
     var accountRefreshTask: Task<Void, Never>?
     var pendingAppleWrite: (scope: NativeAccountScope, id: String)?
     var pendingAppleRevocation = false
@@ -361,6 +362,10 @@ final class NativeStore: ObservableObject {
         restoringReader = savedReader != nil
         appleRevokedCancellable = observeAppleCredentials()
         refreshAccountForCredentialCheck()
+        Task { [weak self] in
+            guard let self else { return }
+            let _: Bool? = try? await self.request("membership.perks")
+        }
 #if DEBUG
         // XCTest.open(URL) can omit launch arguments. This isolated fixture
         // hook enters the same widget pipeline before the first library load.
@@ -507,17 +512,20 @@ final class NativeStore: ObservableObject {
                     sources: event.sources ?? [])
             }
         case "restart":
+            memberPerksUnlocked = false
             restartRequired = true
             dismissLaunchBrandCover()
         case "toast": showToast(event.message ?? "", success: event.status == "success")
         case "accountChanged":
             if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
+        case "memberPerks": memberPerksUnlocked = event.enabled ?? false
         case "accountDevicesChanged": accountDevicesRevision += 1
         case "appleCredential":
             if let identifier = event.appleUserIdentifier, let updated = event.account {
                 rememberAppleCredentialIdentifier(identifier, for: updated)
             }
         case "accountInvalidated":
+            memberPerksUnlocked = false
             // Legacy/fixture events still preserve the selected region and endpoint.
             account = event.account ?? account.map {
                 AccountStatus(serverUrl: $0.serverUrl, user: nil, expiresAt: nil, isLoggedIn: false,

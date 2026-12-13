@@ -98,7 +98,7 @@ struct NativeProfilePage: View {
                 }.accessibilityIdentifier("profile.kindle")
                 if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
                     cardDivider()
-                    NavigationLink { NativeCompanionSettings() } label: {
+                    NavigationLink { NativeCompanionSettings(store: store) } label: {
                         profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
                     }.accessibilityIdentifier("profile.companion")
                 }

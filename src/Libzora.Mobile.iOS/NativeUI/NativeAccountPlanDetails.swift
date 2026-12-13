@@ -70,6 +70,8 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                     benefit(L("完整本地阅读与书库管理"), id: "localReading")
                     benefit(L("本地备份"), id: "localBackup")
                     benefit(L("自配 AI 接口"), id: "byoAI")
+                    benefit(L("系统语音听书"), id: "systemSpeech")
+                    benefit(L("阅读伙伴：小树"), id: "freeCompanion")
                 }
                 // The site is cross-platform. Do not promise USB Kindle or plugin
                 // support in the iOS app just because the desktop catalog lists it.
@@ -84,6 +86,9 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                     benefit(L("自备 S3 / WebDAV 同步"), id: "provider")
                     benefit(L("同步跨端书籍与阅读进度"), id: "booksAndProgress")
                     benefit(L("同步跨端书签与批注"), id: "bookmarksAndAnnotations")
+                    benefit(L("自定义朗读语音"), id: "customSpeech")
+                    benefit(L("更多阅读伙伴：小狗、小猫"), id: "memberCompanions")
+                    benefit(L("炫彩模式"), id: "colorful")
                 } header: {
                     Text(L("方案权益"))
                 } footer: {
@@ -93,7 +98,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                 }
                 if plan == .trial {
                     Section {
-                        Text(L("试用期内享有与永久会员相同的权益，到期后只停用付费同步，不删除本地书库或自备存储中的数据。"))
+                        Text(L("试用期内享有永久会员权益。到期后回到免费版，不删除书库、同步数据或设置。"))
                             .font(NativeTheme.font(13, relativeTo: .subheadline))
                             .foregroundStyle(NativeTheme.secondary)
                     }

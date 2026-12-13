@@ -35,7 +35,7 @@ struct NativeSpeechSettings: View {
     @State private var busy = false
     @State private var previewing = false
 
-    private var isFish: Bool { provider == "fish-audio" }
+    private var isFish: Bool { store.memberPerksUnlocked && provider == "fish-audio" }
     private var selectedModel: SpeechModel? { fishModels.first(where: { $0.id == fishModel }) }
     private var selectedVoiceCulture: String {
         if isFish { return "zh-CN" }
@@ -49,12 +49,22 @@ struct NativeSpeechSettings: View {
     var body: some View {
         NativeForm {
             Section(L("朗读引擎")) {
-                Picker(L("朗读引擎"), selection: $provider) {
-                    Text(L("系统语音")).tag("edge-tts")
-                    Text("Fish Audio").tag("fish-audio")
+                if store.memberPerksUnlocked {
+                    Picker(L("朗读引擎"), selection: $provider) {
+                        Text(L("系统语音")).tag("edge-tts")
+                        Text("Fish Audio").tag("fish-audio")
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("speech.provider")
+                } else {
+                    Label(L("系统语音"), systemImage: "speaker.wave.2")
+                    Label(L("自定义朗读语音"), systemImage: "lock")
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("speech.custom.locked")
+                    Text(L("需要 7 天试用会员或永久会员。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("speech.provider")
             }
             if isFish {
                 Section {
@@ -163,7 +173,7 @@ struct NativeSpeechSettings: View {
                     store.perform {
                         defer { busy = false; apiKey = "" }
                         try await store.command("settings.speech.save", [
-                            "provider": provider, "voice": isFish ? fishVoice : systemVoice,
+                            "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
                             "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
                         ])
                         close()
@@ -191,6 +201,9 @@ struct NativeSpeechSettings: View {
                 ready = true
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
+        }
+        .onChange(of: store.memberPerksUnlocked) { unlocked in
+            if !unlocked { provider = "edge-tts"; apiKey = "" }
         }
         .onDisappear {
             apiKey = ""
@@ -264,7 +277,7 @@ struct NativeSpeechSettings: View {
         store.perform {
             defer { previewing = false }
             try await store.command("settings.speech.preview", [
-                "provider": provider,
+                "provider": isFish ? "fish-audio" : "edge-tts",
                 "voice": voice,
                 "model": fishModel,
                 "culture": culture,

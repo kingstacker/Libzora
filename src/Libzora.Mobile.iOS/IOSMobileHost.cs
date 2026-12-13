@@ -60,6 +60,7 @@ internal static class IOSMobileHost
         {
 #if LIBZORA_SWIFT_UI
             UsesNativeRoot = true,
+            ResolveNativeTtsSettings = IOSFishAudioSettings.EffectiveSettings,
             NetworkAccess = new MobileNetworkAccess(IOSNativeRequestPolicy.AllowAutomaticServices(
                 NSUserDefaults.StandardUserDefaults.StringForKey(LegacyNetworkKey)))
 #endif

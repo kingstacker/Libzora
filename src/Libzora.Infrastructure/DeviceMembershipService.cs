@@ -55,12 +55,12 @@ public sealed class DeviceMembershipService(AccountService accounts) : IDeviceFe
     public Task CancelOrderAsync(Guid order, CancellationToken token = default) =>
         Task.FromException(new InvalidOperationException(UiText.Get("账号服务仅用于功能激活与验证，不处理购买订单。")));
 
-    /// <summary>Claims the one-time free trial. Only called after the user turns on the claim switch.</summary>
-    public async Task<AccountMembership> ClaimTrialAsync(CancellationToken token = default)
+    /// <summary>Claims the one-time free trial after an explicit user action.</summary>
+    public async Task<AccountMembership> ClaimTrialAsync(CancellationToken token = default, AccountChangeScope? expectedScope = null)
     {
         var reply = await accounts.MemberRequestAsync(HttpMethod.Post, "trial",
             AccountJsonContext.Default.AccountMembership, null, token,
-            UiText.Get("请先登录当前区域的账号后领取免费试用。"));
+            UiText.Get("请先登录当前区域的账号后领取免费试用。"), expectedScope);
         if (reply.Value.AccountId != reply.Scope.User?.Id || reply.Value.Region != reply.Scope.Region
             || !reply.Value.TrialClaimed || reply.Value.TrialClaimedAt is null || reply.Value.TrialExpiresAt is null)
             throw new InvalidOperationException("账号服务返回了无效的试用状态。");

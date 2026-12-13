@@ -7,7 +7,7 @@ final class NativeFishAudioModelTests: XCTestCase {
 
     func testModelListDefaultAndRestartPersistenceWithoutCredentials() {
         continueAfterFailure = false
-        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
+        app.launchArguments = ["--native-member-entitlement-fixture=lifetime", "--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         defer { app.terminate() }
@@ -57,6 +57,21 @@ final class NativeFishAudioModelTests: XCTestCase {
         XCTAssertTrue(engine.waitForNonExistence(timeout: 10))
     }
 
+    func testFreeSpeechUsesSystemAndLocksCustomProvider() {
+        continueAfterFailure = false
+        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+        openSettings(requirePremiumPicker: false)
+        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.segmentedControls["speech.provider"].exists)
+        XCTAssertTrue(app.buttons["speech.system.voice"].exists)
+        XCTAssertFalse(app.secureTextFields["speech.fish.key"].exists)
+        app.buttons["speech.save"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["speech.custom.locked"].waitForNonExistence(timeout: 10))
+    }
+
     private func waitForModel(_ name: String) {
         let selected = app.buttons["speech.fish.model"]
         // Native pickers can expose the selected option as a separate value or in the label.
@@ -65,14 +80,16 @@ final class NativeFishAudioModelTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
     }
 
-    private func openSettings() {
+    private func openSettings(requirePremiumPicker: Bool = true) {
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
         app.tabBars.buttons["我的"].tap()
         let settings = app.buttons["profile.speech"]
         for _ in 0..<5 where !settings.isHittable { app.swipeUp() }
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
-        XCTAssertTrue(app.segmentedControls["speech.provider"].waitForExistence(timeout: 15))
+        if requirePremiumPicker {
+            XCTAssertTrue(app.segmentedControls["speech.provider"].waitForExistence(timeout: 15))
+        }
     }
 
     private func capture(_ name: String) {

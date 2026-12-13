@@ -61,7 +61,7 @@ public sealed partial class AccountService : IDisposable
     /// <summary>Canonical local status, including successful changes and signed-out region/endpoint.</summary>
     public event EventHandler<AccountStatus>? StatusChanged;
     // Also receives device checks made by the monitor, which has its own membership service.
-    internal event Action<AccountStatus, DeviceFeatureStatus>? MembershipChecked;
+    public event Action<AccountStatus, DeviceFeatureStatus>? MembershipChecked;
     internal void NotifyMembershipChecked(AccountStatus scope, DeviceFeatureStatus status) =>
         MembershipChecked?.Invoke(scope, status);
     public Task<DeviceEnrollmentRequest> GetDeviceAsync(CancellationToken token = default) => _identity.GetAsync(token);
@@ -82,12 +82,14 @@ public sealed partial class AccountService : IDisposable
     }
 
     internal async Task<(AccountStatus Scope, T Value)> MemberRequestAsync<T>(HttpMethod method, string action,
-        JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null)
+        JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null,
+        AccountChangeScope? expectedScope = null)
     {
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
+            RequireAccountScope(expectedScope);
             if (_session is null) throw new DeviceFeatureRequiredException(signInMessage ?? "请先登录当前区域的会员账号后使用多端同步。");
             var scope = Status();
             using var request = Request(method, _serverUrl, action, _session.Token);

@@ -14,6 +14,7 @@ struct NativeMembershipSections: View {
     @State private var kickTarget: AccountDevice?
     @State private var selectedPlan: NativeMembershipPlan = .free
     @State private var showingPlan = false
+    @State private var trialError = ""
 
     private static let refreshTimeoutNanoseconds: UInt64 = 10_000_000_000
 
@@ -40,6 +41,13 @@ struct NativeMembershipSections: View {
             return .trial
         default: return .free
         }
+    }
+
+    private var claimableTrialScope: NativeAccountScope? {
+        guard !signingOut, currentPlan == .free, verifiedMember?.trialAvailable == true,
+              verifiedMember?.trialClaimed != true, let scope = store.account?.scope, scope.region == 1
+        else { return nil }
+        return scope
     }
 
     private var trialStatus: String {
@@ -155,10 +163,24 @@ struct NativeMembershipSections: View {
         NativeMembershipPlanDetail(plan: plan) {
             if plan == .trial {
                 Section {
-                    Text(trialStatus)
-                        .font(NativeTheme.font(13, relativeTo: .subheadline))
-                        .foregroundStyle(NativeTheme.secondary)
-                        .accessibilityIdentifier("membership.trial.status")
+                    if let scope = claimableTrialScope {
+                        Button(L("开启 7 天免费试用")) { claimTrial(scope) }
+                            .disabled(busy)
+                            .accessibilityIdentifier("membership.trial.claim")
+                        Text(L("试用结束后自动恢复免费版，不会收费。"))
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                    } else {
+                        Text(trialStatus)
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                            .accessibilityIdentifier("membership.trial.status")
+                    }
+                    if !trialError.isEmpty {
+                        Text(trialError)
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.warning)
+                    }
                 }
             }
             if plan == .lifetime, store.syncPurchaseEnabled,
@@ -175,6 +197,25 @@ struct NativeMembershipSections: View {
                         .font(NativeTheme.font(13, relativeTo: .subheadline))
                         .foregroundStyle(NativeTheme.secondary)
                 }
+            }
+        }
+    }
+
+    private func claimTrial(_ scope: NativeAccountScope) {
+        guard !busy, claimableTrialScope == scope else { return }
+        trialError = ""
+        perform {
+            do {
+                let value: DeviceFeatureStatus = try await store.request(
+                    "settings.membership.trialClaim", scope.bridgeArguments)
+                guard store.account?.scope == scope else { return }
+                details = value
+                status = ""
+                loadState = .loaded
+            } catch {
+                guard !Task.isCancelled, store.account?.scope == scope else { return }
+                trialError = error.localizedDescription
+                await refresh()
             }
         }
     }

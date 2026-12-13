@@ -82,6 +82,7 @@ public sealed record MobileServices(
     bool RequireSyncBuyout = false)
 {
     /// The platform presents its own shelf and consent screen, not Avalonia's tab hierarchy.
+    public Func<TtsSettings, TtsSettings>? ResolveNativeTtsSettings { get; init; }
     public bool UsesNativeRoot { get; init; }
     public MobileNetworkAccess? NetworkAccess { get; init; }
     public CancellationToken NetworkPermit => UsesNativeRoot

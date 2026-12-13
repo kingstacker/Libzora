@@ -19,8 +19,11 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<SpeechCacheConfiguration> GetSpeechCacheConfigurationAsync(CancellationToken token)
     {
-        var fish = IOSFishAudioSettings.Selected;
+        await _speechPerkTransition;
+        var fish = IOSFishAudioSettings.EffectiveSelected;
         var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _shell.Modules.Reader.TtsSettings, token);
+        fish = IOSFishAudioSettings.EffectiveSelected;
+        settings = IOSFishAudioSettings.EffectiveSettings(settings);
         settings.AudioFormat = fish ? "mp3" : "wav";
         var provider = fish ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider;
         string modelName = "";
@@ -117,6 +120,7 @@ internal sealed partial class IOSNativeFrontend
         var fresh = await GetSpeechCacheConfigurationAsync(session.Token);
         if (!ReferenceEquals(reader, _reader) || fresh.Id != config.Id || fresh.Notice is not null)
             throw new InvalidOperationException(fresh.Notice ?? UiText.Get("朗读设置已更改，请重新确认缓存。"));
+        if (fresh.Online) RequireMemberPerks();
         ITtsEngine engine = fresh.Online ? IOSFishAudioSettings.CreateEngine()
             : new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"), requireExactVoice: true);
         if (engine.Id != fresh.Provider)

@@ -9,7 +9,7 @@ public sealed partial class AccountService
 {
     // Synchronous observers run under the session lock: invalidate active operations only.
     // Do not call back into AccountService here or defer revocation until a second network request.
-    internal event Action<AccountStatus, AccountMembership>? StoreKitMembershipVerified;
+    public event Action<AccountStatus, AccountMembership>? StoreKitMembershipVerified;
 
     public async Task<StoreKitConfiguration> GetStoreKitConfigurationAsync(AccountChangeScope scope,
         CancellationToken token = default)

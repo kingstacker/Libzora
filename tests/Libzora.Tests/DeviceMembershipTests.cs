@@ -480,6 +480,39 @@ public sealed class DeviceMembershipTests
     }
 
     [Fact]
+    public async Task StaleTrialClaimCannotConsumeAnotherSessionsTrial()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.TrialAvailable = true;
+        var account = await scope.Accounts.GetStatusAsync();
+        var stale = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration + 1);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Membership.ClaimTrialAsync(expectedScope: stale));
+        Assert.True((await scope.Membership.RefreshAsync()).Membership.TrialAvailable);
+        var member = await scope.Membership.ClaimTrialAsync(expectedScope: stale with { SessionGeneration = account.SessionGeneration });
+        Assert.True(member.TrialClaimed);
+        Assert.Equal(scope.Clock.UtcNow.AddDays(7), member.TrialExpiresAt);
+    }
+
+    [Fact]
+    public async Task OfflinePerkBindingSurvivesRestartButNotSignOutOrScopeChanges()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        var account = await scope.Accounts.GetStatusAsync();
+        var bindingScope = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+        var binding = await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope);
+        Assert.NotNull(binding);
+        Assert.Null(await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope with { AccountId = Guid.NewGuid() }));
+        Assert.Null(await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope with { SessionGeneration = account.SessionGeneration + 1 }));
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
+        var restored = await restarted.GetStatusAsync();
+        Assert.Equal(binding, await restarted.GetLocalPerksSessionBindingAsync(bindingScope with { SessionGeneration = restored.SessionGeneration }));
+        await restarted.SignOutAsync();
+        Assert.Null(await restarted.GetLocalPerksSessionBindingAsync(bindingScope));
+    }
+
+    [Fact]
     public async Task OneTimeTrialUnlocksOnlyCustomSyncAndDoesNotGrantStorageQuotas()
     {
         using var scope = await AccountScope.CreateAsync();

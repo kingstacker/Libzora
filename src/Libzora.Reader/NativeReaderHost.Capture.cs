@@ -23,7 +23,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 {
     public Task<byte[]?> CaptureVisiblePageAsync(CancellationToken cancellationToken)
     {
-        if (UseCachedScrollRendering && IsContinuousProseScroll && _layout is not null)
+        if (CanUseCachedScroll && _layout is not null)
             return Task.FromResult(CaptureCachedScrollPage(cancellationToken));
         var bitmap = _bitmap;
         if (bitmap is null)

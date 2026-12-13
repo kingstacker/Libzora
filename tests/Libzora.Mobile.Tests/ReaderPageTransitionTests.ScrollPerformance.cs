@@ -103,4 +103,25 @@ public sealed partial class ReaderPageTransitionTests
             Assert.InRange(GetField<IList>(fixture.Host, "_continuousHeightCache").Count, 1, 3);
         }
     }, CancellationToken.None);
+
+    [Fact]
+    public Task FrameDrivenWatchdogDoesNotDoubleStepActiveDisplayFrames() => session.Session.Dispatch(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([1320, 1510, 1770], webtoon: true);
+        fixture.Host.SeekToPixelScroll(60);
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var timerTick = typeof(Libzora.Mobile.Views.ReaderPage).GetMethod("OnScrollInertiaTimer", flags)!;
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        SetField(fixture.Reader, "_scrollInertiaVelocityY", 800d);
+        SetField(fixture.Reader, "_scrollInertiaLastTicks", now);
+        SetField(fixture.Reader, "_scrollInertiaLastFrameTicks", now);
+        timerTick.Invoke(fixture.Reader, [null, EventArgs.Empty]);
+        Assert.Equal(60, fixture.Host.GetScrollState().Position, 6);
+
+        var freq = System.Diagnostics.Stopwatch.Frequency;
+        SetField(fixture.Reader, "_scrollInertiaLastFrameTicks", now - (long)(0.08 * freq));
+        SetField(fixture.Reader, "_scrollInertiaLastTicks", now - (long)(0.016 * freq));
+        timerTick.Invoke(fixture.Reader, [null, EventArgs.Empty]);
+        Assert.True(fixture.Host.GetScrollState().Position > 60);
+    }, CancellationToken.None);
 }

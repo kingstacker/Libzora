@@ -43,9 +43,9 @@ public partial class ReaderPage
         var generation = ++_scrollInertiaGeneration;
         _scrollInertiaVelocityY = velocity;
         _scrollInertiaLastTicks = now;
-        _scrollInertiaLastFrameTicks = 0;
         var frameDriven = _usesNativeFrontend && UsesContinuousChapterScroll;
         var topLevel = frameDriven ? TopLevel.GetTopLevel(host) : null;
+        _scrollInertiaLastFrameTicks = topLevel is not null ? now : 0;
         void OnFrame(TimeSpan _)
         {
             if (generation != _scrollInertiaGeneration || _disposed) return;
@@ -58,7 +58,7 @@ public partial class ReaderPage
         // motion alive if a scene/headless host temporarily stops delivering RAF.
         _scrollInertiaTimer ??= new DispatcherTimer(DispatcherPriority.Render);
         _scrollInertiaTimer.Stop();
-        _scrollInertiaTimer.Interval = TimeSpan.FromMilliseconds(frameDriven ? 16 : 8);
+        _scrollInertiaTimer.Interval = TimeSpan.FromMilliseconds(frameDriven && topLevel is not null ? 32 : 8);
         _scrollInertiaTimer.Tick -= OnScrollInertiaTimer;
         _scrollInertiaTimer.Tick += OnScrollInertiaTimer;
         _scrollInertiaTimer.Start();
@@ -68,7 +68,7 @@ public partial class ReaderPage
     private void OnScrollInertiaTimer(object? sender, EventArgs e)
     {
         if (_usesNativeFrontend && UsesContinuousChapterScroll && _scrollInertiaLastFrameTicks > 0
-            && (Stopwatch.GetTimestamp() - _scrollInertiaLastFrameTicks) / (double)Stopwatch.Frequency < 0.024)
+            && (Stopwatch.GetTimestamp() - _scrollInertiaLastFrameTicks) / (double)Stopwatch.Frequency < 0.050)
             return;
         AdvanceScrollInertia();
     }

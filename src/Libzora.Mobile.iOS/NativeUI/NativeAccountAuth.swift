@@ -200,12 +200,10 @@ struct NativeAccountAuthView: View {
         VStack(spacing: 0) {
             if resetMode {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
-                        identifier: "account.usernameField", input: .identifier, next: .resetCode,
-                        contentType: .username)
+                        identifier: "account.usernameField", input: .identifier, next: .resetCode)
                 rowDivider
                 textRow(icon: "number", placeholder: L("邮箱验证码"), text: $resetCode,
-                        identifier: "account.reset.code", input: .resetCode, next: .password(shown: showResetPassword),
-                        contentType: .oneTimeCode)
+                        identifier: "account.reset.code", input: .resetCode, next: .password(shown: showResetPassword))
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("新密码（8–128 位）"), text: $resetPassword,
                           shown: $showResetPassword, identifier: "account.reset.password",
@@ -217,14 +215,12 @@ struct NativeAccountAuthView: View {
             } else if register {
                 if !registration.isResumed {
                     textRow(icon: "person", placeholder: L("用户名"), text: $username,
-                            identifier: "account.usernameField", input: .username, next: .email,
-                            contentType: .username)
+                            identifier: "account.usernameField", input: .username, next: .email)
                     rowDivider
                 }
                 textRow(icon: "envelope", placeholder: L("邮箱地址"), text: $email,
                         identifier: "account.emailField", input: .email,
-                        next: registration.isResumed ? .registrationCode : .password(shown: showPassword),
-                        contentType: .emailAddress)
+                        next: registration.isResumed ? .registrationCode : .password(shown: showPassword))
                 if !registration.isResumed {
                     rowDivider
                     secureRow(icon: "lock", placeholder: L("设置密码（8–128 个字符）"), text: $password,
@@ -239,8 +235,7 @@ struct NativeAccountAuthView: View {
                 registrationCodeRow
             } else {
                 textRow(icon: "envelope", placeholder: L("邮箱或用户名"), text: $username,
-                        identifier: "account.usernameField", input: .identifier, next: .password(shown: showPassword),
-                        contentType: .username)
+                        identifier: "account.usernameField", input: .identifier, next: .password(shown: showPassword))
                 rowDivider
                 secureRow(icon: "lock", placeholder: L("密码"), text: $password,
                           shown: $showPassword, identifier: "account.password", contentType: .password)
@@ -264,9 +259,9 @@ struct NativeAccountAuthView: View {
     }
 
     private func textRow(icon: String, placeholder: String, text: Binding<String>, identifier: String,
-                         input: NativeAccountInput, next: NativeAccountInput, contentType: UITextContentType) -> some View {
+                         input: NativeAccountInput, next: NativeAccountInput) -> some View {
         NativeAccountTextField(icon: icon, title: placeholder, text: text, identifier: identifier,
-                               focus: $focusedInput, input: input, next: next, contentType: contentType)
+                               focus: $focusedInput, input: input, next: next)
     }
 
     private func secureRow(icon: String, placeholder: String, text: Binding<String>, shown: Binding<Bool>,
@@ -283,8 +278,7 @@ struct NativeAccountAuthView: View {
                       prompt: Text(L("邮箱验证码")).foregroundColor(NativeTheme.secondary))
                 .font(NativeTheme.font(15))
                 .foregroundStyle(NativeTheme.ink)
-                .textContentType(.oneTimeCode)
-                .keyboardType(.default)
+                .nativeAccountPlainInput()
                 .focused($focusedInput, equals: .registrationCode)
                 .submitLabel(.done)
                 .onSubmit { focusedInput = nil }

@@ -115,6 +115,14 @@
         </StackPanel>
 
         <StackPanel Spacing="10">
+          <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Padding="14,13">
+            <StackPanel Spacing="3">
+              <TextBlock Text="{DynamicResource Ui.Account.Email}" Classes="feedbackCardTitle" />
+              <SelectableTextBlock Name="SupportEmailText" Text="support@libzora.org" FontSize="12"
+                                   Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+
           <Button Name="OpenIssuesButton" Classes="feedbackChannel"
                   AutomationProperties.Name="{DynamicResource Ui.Feedback.OpenIssues}" Click="OnOpenIssuesClick">
             <Grid ColumnDefinitions="36,*,Auto" ColumnSpacing="12">

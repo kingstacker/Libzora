@@ -492,6 +492,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(feedback.exists && feedback.isHittable)
         feedback.tap()
         XCTAssertTrue(app.navigationBars["问题反馈"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["feedback.supportEmail"].label, "support@libzora.org")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.issues").firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.qqGroup").firstMatch.exists)
         XCTAssertFalse(app.staticTexts["feedback.serviceBoundary"].exists)

@@ -8,7 +8,7 @@ using Libzora.Infrastructure;
 
 namespace Libzora;
 
-/// <summary>Lists the two external feedback channels: GitHub Issues and the QQ group.</summary>
+/// <summary>Displays the support email, GitHub Issues link, and QQ group.</summary>
 public partial class FeedbackWindow : Window
 {
     private const string IssuesUrl = "https://github.com/kingstacker/Libzora/issues";

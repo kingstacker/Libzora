@@ -34,6 +34,7 @@ public sealed partial class SettingsTests
             Assert.Null(window.FindControl<TextBlock>("IssuesUrlText"));
             Assert.Null(window.FindControl<TextBlock>("FeedbackServiceNote"));
             Assert.Null(window.FindControl<Button>("OpenAccountCenterButton"));
+            Assert.Equal("support@libzora.org", window.FindControl<SelectableTextBlock>("SupportEmailText")!.Text);
             Assert.True(window.FindControl<Button>("OpenIssuesButton")!.IsEnabled);
             var group = window.FindControl<Button>("CopyUserGroupButton")!;
             Assert.True(group.IsEnabled);

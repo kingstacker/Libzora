@@ -240,7 +240,7 @@ struct NativeStoreKitSection: View {
             .accessibilityIdentifier("membership.rights.refresh")
         } footer: {
             if purchase.offer?.scope == scope {
-                Text(L("一次买断 Libzora 多端同步功能，不含存储空间。请自备 iCloud、S3 或 WebDAV。")
+                Text(L("一次购买，永久解锁会员权益。同步需自备存储，不含存储空间。")
                      + "\n" + L("购买绑定当前 Libzora 账号（{0} · {1}）。换机请登录原账号，并使用购买时的 Apple 账户恢复。", region, username))
             }
         }

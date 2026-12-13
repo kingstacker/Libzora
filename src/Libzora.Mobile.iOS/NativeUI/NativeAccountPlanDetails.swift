@@ -83,7 +83,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
             } else {
                 Section {
                     benefit(L("包含全部免费版权益"), id: "free")
-                    benefit(L("自备 S3 / WebDAV 同步"), id: "provider")
+                    benefit(L("使用自备存储进行多端同步"), id: "provider")
                     benefit(L("同步跨端书籍与阅读进度"), id: "booksAndProgress")
                     benefit(L("同步跨端书签与批注"), id: "bookmarksAndAnnotations")
                     benefit(L("自定义朗读语音"), id: "customSpeech")
@@ -92,7 +92,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                 } header: {
                     Text(L("方案权益"))
                 } footer: {
-                    Text(L("需自备 S3 / WebDAV，存储与流量费用自付。"))
+                    Text(L("同步使用自己的 iCloud、S3 或 WebDAV。会员不包含存储空间或第三方语音服务费用。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.secondary)
                 }

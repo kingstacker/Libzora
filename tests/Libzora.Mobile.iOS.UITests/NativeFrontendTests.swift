@@ -550,7 +550,14 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(feedback.exists && feedback.isHittable)
         feedback.tap()
         XCTAssertTrue(app.navigationBars["问题反馈"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts["feedback.supportEmail"].label, "support@libzora.org")
+        let supportEmail = app.buttons["feedback.supportEmail"]
+        XCTAssertTrue(supportEmail.waitForExistence(timeout: 5))
+        XCTAssertEqual(supportEmail.label, "support@libzora.org")
+        supportEmail.tap()
+        let copied = app.staticTexts["feedback.toast.message"]
+        XCTAssertTrue(copied.waitForExistence(timeout: 5))
+        XCTAssertEqual(copied.label, "已复制")
+        XCTAssertTrue(app.navigationBars["问题反馈"].exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.issues").firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.qqGroup").firstMatch.exists)
         XCTAssertFalse(app.staticTexts["feedback.serviceBoundary"].exists)

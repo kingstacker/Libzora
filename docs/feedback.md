@@ -4,8 +4,9 @@
 
 ## 反馈渠道
 
-桌面“设置 → 关于 → 问题反馈”、iOS“我的 → 问题反馈”以及移动端“我的 → 关于 → 问题反馈”都只提供两个渠道：
+桌面“设置 → 关于 → 问题反馈”和 iOS“我的 → 问题反馈”显示支持邮箱，并保留现有反馈渠道：
 
+- 支持邮箱：`support@libzora.org`，仅显示地址，不在应用内撰写或发送邮件。
 - [GitHub Issues](https://github.com/kingstacker/Libzora/issues)：自行打开并决定是否提交。
 - QQ 交流群：`1109898894`，点击即可复制群号。
 
@@ -21,8 +22,8 @@
 
 - `src/Libzora.Infrastructure/SoftwareLog.cs`：本地日志、脱敏和轮转。
 - `src/Libzora.Infrastructure/SoftwareLogExportService.cs`：将日志及诊断导出到本地 ZIP。
-- `src/Libzora.App/FeedbackWindow.axaml(.cs)`：仅列出 GitHub Issues 与 QQ 群两个渠道。
-- `src/Libzora.Mobile.iOS/NativeUI/NativeFeedback.swift`：原生反馈页，同样只列出这两个渠道。
+- `src/Libzora.App/FeedbackWindow.axaml(.cs)`：显示支持邮箱、GitHub Issues 与 QQ 群。
+- `src/Libzora.Mobile.iOS/NativeUI/NativeFeedback.swift`：原生反馈页，显示相同的联系方式。
 
 ## 退役接口与历史数据
 
@@ -34,6 +35,6 @@
 
 ## 验证范围
 
-桌面界面测试验证中英文反馈页只提供 GitHub Issues 和 QQ 群两个渠道、无表单/截图/日志上传控件，以及查看反馈不请求账号服务。客户端协议测试验证旧反馈调用不联网；SQLite 集成测试验证端点失败关闭、请求体不读取、新库无反馈表、历史记录和文件保留。
+桌面界面测试验证中英文反馈页显示支持邮箱、GitHub Issues 和 QQ 群、无表单/截图/日志上传控件，以及查看反馈不请求账号服务。客户端协议测试验证旧反馈调用不联网；SQLite 集成测试验证端点失败关闭、请求体不读取、新库无反馈表、历史记录和文件保留。
 
 这些本机测试不等于向 GitHub 真实提交、iOS UI 执行或生产部署验证。

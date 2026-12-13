@@ -512,8 +512,8 @@ python3 -I tests/Libzora.Mobile.iOS.UITests/run-tests.py \
 `testAccountMembershipDevicesAndRightsRefresh` 检查 Free 账号刷新后不会自行获得永久权益、
 无激活码或订单入口，以及设备会话撤销；默认套件仍跳过会创建临时账号的用例。
 
-问题反馈页面现在只提供 GitHub Issues 链接和 QQ 群两个渠道，不需要账号服务、相册照片或登录。
-`testAboutShowsFeedbackGuideWithoutSignInOrUploadControls` 检查两个渠道可见且无正文、截图、日志上传控件，
+问题反馈页面显示支持邮箱，并保留 GitHub Issues 链接和 QQ 群，不需要账号服务、相册照片或登录。
+`testAboutShowsFeedbackGuideWithoutSignInOrUploadControls` 检查邮箱和现有渠道可见且无正文、截图、日志上传控件，
 不会打开外部链接或真实提交内容。旧反馈上传用例及桥接命令已退役，详见[问题反馈与本地日志](feedback.md)。
 
 覆盖升级验证使用第二个独立 Bundle `com.kingstacker.libzora.nativeupgradepreview`。

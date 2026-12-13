@@ -552,7 +552,8 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["问题反馈"].waitForExistence(timeout: 10))
         let supportEmail = app.buttons["feedback.supportEmail"]
         XCTAssertTrue(supportEmail.waitForExistence(timeout: 5))
-        XCTAssertEqual(supportEmail.label, "support@libzora.org")
+        XCTAssertEqual(supportEmail.label, "问题反馈邮箱")
+        XCTAssertEqual(supportEmail.value as? String, "support@libzora.org")
         supportEmail.tap()
         let copied = app.staticTexts["feedback.toast.message"]
         XCTAssertTrue(copied.waitForExistence(timeout: 5))

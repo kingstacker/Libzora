@@ -14,25 +14,14 @@ struct NativeFeedbackPage: View {
                     UIPasteboard.general.string = supportEmail
                     store.showToast(L("已复制"), success: true)
                 } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(L("邮箱")).font(NativeTheme.font(15))
-                                .foregroundStyle(NativeTheme.strong)
-                            Text(verbatim: supportEmail)
-                                .font(NativeTheme.font(14))
-                                .foregroundStyle(NativeTheme.muted)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(NativeTheme.muted)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    NativeSettingsRow(
+                        title: L("问题反馈邮箱"), value: supportEmail, chevron: false,
+                        verticalPadding: 2, preservesFullValue: true
+                    )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: supportEmail))
+                .accessibilityLabel(L("问题反馈邮箱"))
+                .accessibilityValue(Text(verbatim: supportEmail))
                 .accessibilityHint(L("复制"))
                 .accessibilityIdentifier("feedback.supportEmail")
 

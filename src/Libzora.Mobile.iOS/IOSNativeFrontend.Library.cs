@@ -96,8 +96,6 @@ internal sealed partial class IOSNativeFrontend
                 return await DeleteBookReflectionAsync(args, token);
             case "reflection.citations":
                 return await GetReflectionCitationsAsync(args, token);
-            case "reflection.pickImage":
-                return await PickReflectionImageAsync(token);
             case "dashboard.get":
                 var period = (ReadingPeriod)Number(args, "period");
                 if (!Enum.IsDefined(period)) throw new InvalidOperationException(UiText.Get("无效的阅读周期。"));
@@ -482,22 +480,6 @@ internal sealed partial class IOSNativeFrontend
                 citation.UpdatedAt,
                 citation.DisplayText))
             .ToArray();
-    }
-
-    private async Task<object> PickReflectionImageAsync(CancellationToken token)
-    {
-        var files = await _shell.Services.ImportSource.PickFilesAsync(token);
-        try
-        {
-            if (files.Count == 0) return Data(("dataUrl", null));
-            var bytes = await File.ReadAllBytesAsync(files[0], token);
-            using var input = new MemoryStream(bytes);
-            using var image = new Bitmap(input);
-            using var output = new MemoryStream();
-            image.Save(output, PngBitmapEncoderOptions.Default);
-            return Data(("dataUrl", "data:image/png;base64," + Convert.ToBase64String(output.ToArray())));
-        }
-        finally { _shell.Services.ImportSource.ReleaseFiles(files); }
     }
 
     private static NativeBookReflection ToNativeReflection(Guid bookId, ReaderBookReflection? reflection)

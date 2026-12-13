@@ -172,6 +172,38 @@ enum NativeReflectionDocumentCodec {
         pattern: #"!\[([^\]\r\n]*)\]\((data:image/[^)\s\r\n]+)(?:\s*=\s*\d+(?:x\d+)?)?\)"#
     )
 
+    static func insertingImage(url: String, alt: String, into text: String, selection: NSRange)
+        -> (text: String, selection: NSRange) {
+        // Insertion must not discard the text selected before opening the picker.
+        let length = (text as NSString).length
+        let location = min(max(0, selection.location), length)
+        let end = location + min(max(0, selection.length), length - location)
+        return NativeBookReflectionPolicy.insertBlock("![\(alt)](\(url))", into: text,
+                                                      selection: NSRange(location: end, length: 0))
+    }
+
+    static func removingImage(at range: NSRange, matching token: String, from text: String)
+        -> (text: String, selection: NSRange)? {
+        let nsText = text as NSString
+        guard range.location >= 0, range.location <= nsText.length, range.length > 0,
+              range.length <= nsText.length - range.location, nsText.substring(with: range) == token,
+              imagePattern.firstMatch(in: text, range: range)?.range == range else { return nil }
+        return (nsText.replacingCharacters(in: range, with: ""), NSRange(location: range.location, length: 0))
+    }
+
+    /// Card previews need only the first few embedded URLs, not another copy
+    /// of an entire image-heavy document. Keep desktop size suffixes out.
+    static func previewURLs(in markdown: String) -> [String] {
+        let text = markdown as NSString
+        var urls: [String] = []
+        imagePattern.enumerateMatches(in: markdown, range: NSRange(location: 0, length: text.length)) { match, _, stop in
+            guard let match else { return }
+            urls.append(text.substring(with: match.range(at: 2)))
+            if urls.count == 3 { stop.pointee = true }
+        }
+        return urls
+    }
+
     static func parseImages(in markdown: String) -> (displayText: String, tokens: [NativeReflectionImageToken]) {
         let nsText = markdown as NSString
         let matches = imagePattern.matches(in: markdown, range: NSRange(location: 0, length: nsText.length))

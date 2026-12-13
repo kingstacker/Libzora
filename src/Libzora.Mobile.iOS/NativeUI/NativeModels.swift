@@ -40,7 +40,6 @@ func requestObject<Value: Encodable>(_ value: Value) throws -> Any {
 
 struct CreatedFolder: Decodable { let id: String; let name: String }
 struct CoverResult: Decodable { let cover: String? }
-struct PickedImageData: Decodable { let dataUrl: String? }
 struct BookReflectionRecord: Decodable, Equatable {
     let bookId: String
     let content: String

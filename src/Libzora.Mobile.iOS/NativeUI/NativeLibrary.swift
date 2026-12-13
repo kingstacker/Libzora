@@ -256,7 +256,10 @@ struct NativeBookDetailPage: View {
                             NativeMarkdownView(reflection.previewMarkdown, fontSize: 13.5, muted: true)
                                 .frame(maxHeight: 150, alignment: .topLeading)
                                 .clipped()
-                        } else {
+                        }
+                        if reflection.content.contains("![") && reflection.content.contains("](data:image/") {
+                            NativeReflectionImageStrip(markdown: reflection.content)
+                        } else if reflection.previewMarkdown.isEmpty {
                             Text(L("（包含图片内容，轻点查看或编辑）"))
                                 .font(NativeTheme.font(13.5))
                                 .foregroundStyle(NativeTheme.secondary)

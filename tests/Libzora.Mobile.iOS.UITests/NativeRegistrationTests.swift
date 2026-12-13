@@ -504,6 +504,37 @@ final class NativeAccountSecurityTests: XCTestCase {
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 
+    func testAccountAvatarPickerSelectsAndRestoresDefault() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let avatar = app.buttons["account.avatar.picker"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 15))
+        avatar.tap()
+
+        let maple = app.buttons["account.avatar.option.maple"]
+        XCTAssertTrue(maple.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { maple.isEnabled })
+        print("LIBZORA_VISUAL_CHECKPOINT:账号头像选择")
+        let reset = app.buttons["account.avatar.reset"]
+        XCTAssertFalse(reset.isEnabled, "An Apple-linked account starts with Libzora's neutral default.")
+        maple.tap()
+        XCTAssertTrue(wait { avatar.isHittable && avatar.value as? String == "枫树" })
+
+        app.navigationBars.buttons["返回"].tap()
+        let profile = app.buttons["profile.account"]
+        XCTAssertTrue(wait { profile.isHittable && profile.value as? String == "枫树" })
+        profile.tap()
+        XCTAssertTrue(wait { avatar.isHittable && avatar.value as? String == "枫树" })
+
+        avatar.tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { reset.isEnabled })
+        reset.tap()
+        XCTAssertTrue(wait { avatar.isHittable && avatar.value as? String != "枫树" })
+        app.buttons["account.logout"].tap()
+        XCTAssertTrue(wait { !avatar.exists })
+    }
+
     func testMembershipCardsOpenSeparatePlans() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()

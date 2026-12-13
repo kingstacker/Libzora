@@ -11,6 +11,7 @@ internal sealed partial class IOSNativeFrontend
     private AccountUser? _securityPreviewUser = new(Guid.NewGuid(), "security_preview",
         "security@example.invalid", true, AppleLinked: true, HasPassword: true);
     private bool _previewDeletionPending;
+    private string? _securityPreviewAvatar;
     private const string SecurityPreviewPassword = "fictional-ui-password";
 
     private async Task<object?> TryAccountSecurityPreviewAsync(string command, JsonElement args)
@@ -23,6 +24,23 @@ internal sealed partial class IOSNativeFrontend
                 if (PreviewDeletionEnabled && _securityPreviewUser is not null)
                     _securityPreviewUser = _securityPreviewUser with { AppleLinked = false };
                 return SecurityPreviewStatus();
+            case "settings.account.avatar.get" when _securityPreviewUser is not null:
+            case "settings.account.avatar.save" when _securityPreviewUser is not null:
+            {
+                var scope = ExpectedAccountScope(args);
+                if (scope.AccountId != _securityPreviewUser.Id || scope.Region != AccountRegion.International
+                    || scope.SessionGeneration != 0 || scope.ServerUrl != SecurityPreviewStatus().ServerUrl)
+                    throw new InvalidOperationException(UiText.Get("请先登录当前区域的账号。"));
+
+                if (command == "settings.account.avatar.save")
+                {
+                    var requestedAvatar = OptionalText(args, "avatarId");
+                    if (requestedAvatar is not null && !AccountAvatarIds.Contains(requestedAvatar))
+                        throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
+                    _securityPreviewAvatar = requestedAvatar;
+                }
+                return Data(("avatarId", _securityPreviewAvatar));
+            }
             case "settings.account.removal":
                 var days = PreviewDeletionEnabled && _securityPreviewUser is not null ? 7 : 0;
                 return Data(("text", AccountRemovalText.For(days)), ("reviewDays", days), ("hasReceipt", _previewDeletionPending));

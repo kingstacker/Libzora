@@ -276,8 +276,14 @@ final class NativeStore: ObservableObject {
         didSet { syncPurchase.bind(self) }
     }
     @Published var internationalAccountAvailable = true
+    @Published var accountAvatar: NativeAccountAvatarSnapshot?
     @Published var account: AccountStatus? {
-        didSet { accountRevision += 1; syncPurchase.bind(self); accountDidChange(from: oldValue) }
+        didSet {
+            accountRevision += 1
+            if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
+            syncPurchase.bind(self)
+            accountDidChange(from: oldValue)
+        }
     }
 
     func isAccountAvailable(for region: Int) -> Bool {

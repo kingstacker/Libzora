@@ -128,9 +128,9 @@
          referenced by Libzora.Infrastructure, so its native framework must be
          linked here even though the phone app does not expose AI yet. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" ExcludeAssets="native" />
-    <!-- Rasterized from the desktop's AccountTreeAvatarView at 3x. -->
     <BundleResource Include="../Libzora.Widgets/CompanionAssets/*.png"
                     LogicalName="ReadingCompanions/%(Filename)%(Extension)" />
+    <!-- Rasterized from the desktop's AccountTreeAvatarView at 3x. -->
     <BundleResource Include="Assets/AccountAvatars/*.png" LogicalName="AccountAvatars/%(Filename)%(Extension)" />
     <BundleResource Include="PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy" />
     <!-- PDFium matches the Android head so PDF reading and text selection work

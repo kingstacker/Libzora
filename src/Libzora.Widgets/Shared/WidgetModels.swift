@@ -167,36 +167,91 @@ enum ReadingCompanion: String, CaseIterable {
 
         var scale: CGFloat {
             switch self {
-            case .nest: return 0.66
-            case .peek: return 0.72
-            case .sprout: return 0.80
-            case .bow: return 0.89
-            case .star: return 0.96
-            case .spectacles: return 0.99
+            case .nest: return 0.71
+            case .peek: return 0.76
+            case .sprout: return 0.82
+            case .bow: return 0.88
+            case .star: return 0.94
+            case .spectacles: return 0.98
             case .graduate: return 1
             }
         }
     }
 }
 
-/// Unit-square geometry used by both the iOS picker and WidgetKit. Stage
-/// accessories and seasonal badges occupy disjoint edge slots, away from faces.
-enum CompanionMascotLayout {
-    static let faceSafeZone = CGRect(x: 0.29, y: 0.29, width: 0.42, height: 0.40)
-    static let leftProp = CGRect(x: 0.035, y: 0.73, width: 0.25, height: 0.21)
-    static let rightProp = CGRect(x: 0.735, y: 0.73, width: 0.23, height: 0.21)
-    static let twoFestivalSlots = [
-        CGRect(x: 0.035, y: 0.055, width: 0.175, height: 0.17),
-        CGRect(x: 0.79, y: 0.055, width: 0.175, height: 0.17)
-    ]
-    static let seasonalSlot = CGRect(x: 0.83, y: 0.29, width: 0.14, height: 0.14)
-    static let readingSlot = CGRect(x: 0.025, y: 0.33, width: 0.15, height: 0.15)
+enum CompanionAttachment: String, CaseIterable {
+    case santa, knot, moon, pumpkin, graduate, blossom
+    var assetName: String { "accessory-" + rawValue }
+    var isHat: Bool { self == .santa || self == .graduate }
+}
 
+/// Positions are in the reference character's unit square. Relatively large
+/// hats sit above the face; the seedling and cloud wear side clips instead to
+/// protect their leaves and their existing purple cap.
+enum CompanionMascotLayout {
     static func imageFrame(stage: ReadingCompanion.Milestone) -> CGRect {
-        // Softly float before the first visit, then settle at the mature ground line.
-        let shift: CGFloat = stage == .nest ? -0.015 : stage == .peek ? 0.024 : 0
+        let shift: CGFloat = stage == .nest ? -0.018 : stage == .peek ? 0.021 : 0
         let size = stage.scale
         return CGRect(x: 0.50 - size / 2 + shift, y: 0.93 * (1 - size), width: size, height: size)
+    }
+
+    struct Placement {
+        let anchor: CGPoint
+        let artAnchor: CGPoint
+        let side: CGFloat
+        let degrees: Double
+
+        var unrotatedFrame: CGRect {
+            CGRect(x: -artAnchor.x * side, y: -artAnchor.y * side, width: side, height: side)
+        }
+
+        func occupiedBounds(alpha: CGRect) -> CGRect {
+            let relative = CGRect(x: (alpha.minX - artAnchor.x) * side,
+                                  y: (alpha.minY - artAnchor.y) * side,
+                                  width: alpha.width * side, height: alpha.height * side)
+            return relative.applying(CGAffineTransform(rotationAngle: degrees * .pi / 180))
+                .offsetBy(dx: anchor.x, dy: anchor.y)
+        }
+    }
+
+    /// Hand-fitted directly on the six approved portraits, including the
+    /// seedling's stem and the left side of the cloud's existing purple cap.
+    static func attachment(_ part: CompanionAttachment, for role: ReadingCompanion,
+                           sideOnly: Bool = false) -> Placement {
+        let recipe: (CGFloat, CGFloat, CGFloat, Double)
+        if sideOnly {
+            switch role {
+            case .tree: recipe = (0.80, 0.746, 0.204, 8)
+            case .cat: recipe = (0.78, 0.787, 0.206, 8)
+            case .dog: recipe = (0.281, 0.575, 0.204, -7)
+            case .cloud: recipe = (0.82, 0.609, 0.20, 8)
+            case .fox: recipe = (0.481, 0.602, 0.199, -4)
+            case .dumpling: recipe = (0.813, 0.815, 0.198, 11)
+            }
+        } else if part.isHat {
+            switch role {
+            case .tree: recipe = (0.383, 0.446, 0.348, -17)
+            case .cat: recipe = (0.54, 0.286, 0.367, 7)
+            case .dog: recipe = (0.56, 0.256, 0.395, 9)
+            case .cloud: recipe = (0.405, 0.29, 0.317, -16)
+            case .fox: recipe = (0.528, 0.27, 0.35, 3)
+            case .dumpling: recipe = (0.50, 0.298, 0.435, -8)
+            }
+        } else {
+            switch role {
+            case .tree: recipe = (0.339, 0.462, 0.247, -15)
+            case .cat: recipe = (0.308, 0.345, 0.238, -11)
+            case .dog: recipe = (0.27, 0.39, 0.267, -14)
+            case .cloud: recipe = (0.496, 0.24, 0.236, 13)
+            case .fox: recipe = (0.359, 0.287, 0.236, -16)
+            case .dumpling: recipe = (0.30, 0.301, 0.23, -14)
+            }
+        }
+        let artAnchor: CGPoint = part.isHat && !sideOnly
+            ? CGPoint(x: 0.45, y: 0.88) : CGPoint(x: 0.5, y: 0.5)
+        let side = sideOnly ? min(recipe.2, 0.17) : recipe.2
+        return Placement(anchor: CGPoint(x: recipe.0, y: recipe.1),
+                         artAnchor: artAnchor, side: side, degrees: recipe.3)
     }
 
     static func fit(_ frame: CGRect) -> CGRect {

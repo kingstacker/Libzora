@@ -50,15 +50,24 @@ struct WidgetReadingTreeLogicTests {
                 check(!WidgetLocalization.companionPickerName(role, lang).isEmpty, "Every active language names every role")
             }
         }
-        let face = CompanionMascotLayout.faceSafeZone
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        let slots = CompanionMascotLayout.twoFestivalSlots + [
-            CompanionMascotLayout.seasonalSlot, CompanionMascotLayout.readingSlot,
-            CompanionMascotLayout.leftProp, CompanionMascotLayout.rightProp
+        let visibleCropByAttachment: [CompanionAttachment: CGRect] = [
+            .graduate: CGRect(x: 16, y: 89, width: 223, height: 160),
+            .santa: CGRect(x: 12, y: 68, width: 230, height: 162),
+            .knot: CGRect(x: 36, y: 20, width: 183, height: 216),
+            .moon: CGRect(x: 30, y: 28, width: 196, height: 199),
+            .blossom: CGRect(x: 18, y: 36, width: 219, height: 183),
+            .pumpkin: CGRect(x: 28, y: 32, width: 199, height: 192)
         ]
-        for (i, slot) in slots.enumerated() {
-            check(unit.contains(slot) && !face.intersects(slot), "Keep all iOS stage and seasonal props away from facial features")
-            check(!slots.dropFirst(i + 1).contains(where: { $0.intersects(slot) }), "Combined festival and growth props never overlap")
+        for role in ReadingCompanion.allCases {
+            for part in CompanionAttachment.allCases {
+                let primary = CompanionMascotLayout.attachment(part, for: role)
+                let secondary = CompanionMascotLayout.attachment(part, for: role, sideOnly: true)
+                let crop = visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
+                check(unit.contains(primary.occupiedBounds(alpha: crop)), "Keep fitted headwear within the character square")
+                check(unit.contains(secondary.occupiedBounds(alpha: crop)), "Keep the secondary pin within the character square")
+                check(secondary.side < primary.side, "Competing holidays use a smaller secondary trim")
+            }
         }
         check(CompanionMascotLayout.fit(CGRect(x: 0, y: 0, width: 188, height: 140)) ==
               CGRect(x: 24, y: 0, width: 140, height: 140), "Center mascot fitted to medium widget")

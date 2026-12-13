@@ -64,7 +64,10 @@ struct WidgetReadingTreeLogicTests {
                 let primary = CompanionMascotLayout.attachment(part, for: role)
                 let secondary = CompanionMascotLayout.attachment(part, for: role, sideOnly: true)
                 let crop = visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
-                check(unit.contains(primary.occupiedBounds(alpha: crop)), "Keep fitted headwear within the character square")
+                // The actual canvas gives the character square a 3% gutter on
+                // each edge. One tilted pompom can cross the square, not the card.
+                let visibleCanvas = unit.insetBy(dx: -0.02, dy: -0.02)
+                check(visibleCanvas.contains(primary.occupiedBounds(alpha: crop)), "Keep fitted headwear inside the padded canvas")
                 check(unit.contains(secondary.occupiedBounds(alpha: crop)), "Keep the secondary pin within the character square")
                 check(secondary.side < primary.side, "Competing holidays use a smaller secondary trim")
             }

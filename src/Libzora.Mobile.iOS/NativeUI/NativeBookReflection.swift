@@ -181,41 +181,39 @@ struct NativeBookReflectionEditor: View {
     }
 
     private var formattingToolbar: some View {
-        HStack(spacing: 8) {
-            // Keep insertion visible even when the formatting tools overflow.
-            Menu {
-                Button { imageSelection = selection; showingPhotoPicker = true } label: {
-                    Label(L("从照片选择"), systemImage: "photo.on.rectangle")
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                toolbarButton("H1", label: L("一级标题")) { applyLinePrefix("# ", isHeading: true) }
+                toolbarButton("H2", label: L("二级标题")) { applyLinePrefix("## ", isHeading: true) }
+                toolbarButton("H3", label: L("三级标题")) { applyLinePrefix("### ", isHeading: true) }
+                toolbarButton("B", label: L("粗体"), bold: true) { applyBold() }
+                toolbarIconButton("text.quote", label: L("引用")) { applyLinePrefix("> ", isHeading: false) }
+                toolbarButton(L("引用批注"), label: L("引用批注")) { showingCitations = true }
+                toolbarIconButton("list.bullet", label: L("无序列表")) { applyLinePrefix("- ", isHeading: false) }
+                toolbarIconButton("list.number", label: L("有序列表")) { applyLinePrefix("1. ", isHeading: false) }
+                toolbarIconButton("link", label: L("链接")) {
+                    linkInput = "https://"
+                    linkError = nil
+                    showingLinkPrompt = true
                 }
-                Button { imageSelection = selection; showingImageFiles = true } label: {
-                    Label(L("从文件选择"), systemImage: "folder")
-                }
-            } label: {
-                Group {
-                    if insertingImage { ProgressView() }
-                    else { Image(systemName: "photo").font(.system(size: 17)) }
-                }
-                .frame(width: 44, height: 36)
-                .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .accessibilityLabel(L("插入图片"))
-            .accessibilityIdentifier("reflection.insertImage")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    toolbarButton("H1", label: L("一级标题")) { applyLinePrefix("# ", isHeading: true) }
-                    toolbarButton("H2", label: L("二级标题")) { applyLinePrefix("## ", isHeading: true) }
-                    toolbarButton("H3", label: L("三级标题")) { applyLinePrefix("### ", isHeading: true) }
-                    toolbarButton("B", label: L("粗体"), bold: true) { applyBold() }
-                    toolbarIconButton("text.quote", label: L("引用")) { applyLinePrefix("> ", isHeading: false) }
-                    toolbarButton(L("引用批注"), label: L("引用批注")) { showingCitations = true }
-                    toolbarIconButton("list.bullet", label: L("无序列表")) { applyLinePrefix("- ", isHeading: false) }
-                    toolbarIconButton("list.number", label: L("有序列表")) { applyLinePrefix("1. ", isHeading: false) }
-                    toolbarIconButton("link", label: L("链接")) {
-                        linkInput = "https://"
-                        linkError = nil
-                        showingLinkPrompt = true
+                Menu {
+                    Button { imageSelection = selection; showingPhotoPicker = true } label: {
+                        Label(L("从照片选择"), systemImage: "photo.on.rectangle")
                     }
+                    Button { imageSelection = selection; showingImageFiles = true } label: {
+                        Label(L("从文件选择"), systemImage: "folder")
+                    }
+                } label: {
+                    Group {
+                        if insertingImage { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "photo").font(.system(size: 14, weight: .regular)) }
+                    }
+                    .frame(minWidth: 36, minHeight: 32)
+                    .padding(.horizontal, 6)
+                    .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 8))
                 }
+                .accessibilityLabel(L("插入图片"))
+                .accessibilityIdentifier("reflection.insertImage")
             }
         }
     }

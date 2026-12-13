@@ -242,17 +242,15 @@ struct NativeMaterials: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(item.kindLabel) · \(item.locationText)").font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText).lineLimit(1)
                     if item.kind == "reflection" {
-                        let preview = NativeBookReflectionPolicy.plainPreviewText(from: item.note)
-                        let hasImages = item.note.contains("![") && item.note.contains("](data:image/")
-                        if !preview.isEmpty || !hasImages {
-                            NativeMaterialBodyText(
-                                text: preview.isEmpty ? L("（图片内容）") : preview,
-                                fontSize: 14,
-                                secondary: false,
-                                lineLimit: 3
-                            )
-                        }
-                        if hasImages { NativeReflectionImageStrip(markdown: item.note) }
+                        NativeMarkdownView(
+                            item.note,
+                            fontSize: 14,
+                            muted: false,
+                            imageMaxHeight: 240,
+                            selectable: false,
+                            blockSpacing: 8
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         NativeMaterialBodyText(text: item.quote, fontSize: 14, secondary: false)
                         if !item.note.isEmpty {

@@ -346,11 +346,17 @@ extension NativeStore {
             && !formats.localizedCaseInsensitiveContains("MOBI")
             && !formats.localizedCaseInsensitiveContains("TXT")
         let isPdfOrManga = isPdfOnly || preferences.mangaMode
-        let footerVisible = preferences.readerProgressDisplay != 4
+        let footerVisible = !preferences.mangaMode && preferences.readerProgressDisplay != 4
         let bodyInset = min(64, max(16, preferences.readerBodyPadding))
         let isContinuousScroll = !isPdfOrManga && preferences.readerFlowMode == 0 && !preferences.readerVerticalWriting
-        let extraFooter: CGFloat = (isPdfOnly || isContinuousScroll) ? (footerVisible ? 24 : 0)
-            : (preferences.mangaMode || !footerVisible ? 0 : max(0, 24 - CGFloat(bodyInset)))
+        let bottomInset = NativeAdaptiveLayout.readerSurfaceBottomInset(
+            isContinuousScroll: isContinuousScroll,
+            isPdf: isPdfOnly,
+            isManga: preferences.mangaMode,
+            footerVisible: footerVisible,
+            safeBottomInset: safe.bottom,
+            bodyInset: CGFloat(bodyInset)
+        )
         let isRegularWidth = window.traitCollection.horizontalSizeClass == .regular
         let topInset = NativeAdaptiveLayout.readerSurfaceTopInset(
             isContinuousScroll: isContinuousScroll,
@@ -359,7 +365,7 @@ extension NativeStore {
             safeTopInset: safe.top,
             bodyInset: CGFloat(bodyInset)
         )
-        let contentHeight = max(1, window.bounds.height - topInset - safe.bottom - extraFooter)
+        let contentHeight = max(1, window.bounds.height - topInset - bottomInset)
         let isTwoPage = NativeAdaptiveLayout.isLandscapeSpread(
             viewportSize: CGSize(width: contentWidth, height: contentHeight),
             isPdf: isPdfOnly,
@@ -377,7 +383,7 @@ extension NativeStore {
             "left": Double(safe.left + sideColumnInset),
             "top": Double(topInset),
             "right": Double(safe.right + sideColumnInset),
-            "bottom": Double(safe.bottom + extraFooter),
+            "bottom": Double(bottomInset),
             "viewportLeft": Double(safe.left),
             "viewportWidth": Double(contentWidth),
             "viewportHeight": Double(contentHeight)

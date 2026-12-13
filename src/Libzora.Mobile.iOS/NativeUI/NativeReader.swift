@@ -107,7 +107,7 @@ struct NativeReaderPage: View {
             ? NativeTheme.font(11.5, relativeTo: .caption2)
             : .custom(bodyFontName, size: 11.5, relativeTo: .caption2)
     }
-    private var footerVisible: Bool { store.preferences.readerProgressDisplay != 4 }
+    private var footerVisible: Bool { !reader.isManga && store.preferences.readerProgressDisplay != 4 }
     /// The footer is drawn over the bottom of the reader surface. The page
     /// already keeps its own bottom margin, so only the part of the footer
     /// strip that the margin does not cover has to be reserved. Reserving the
@@ -120,7 +120,6 @@ struct NativeReaderPage: View {
     }
     private var readerBottomInset: CGFloat {
         guard footerVisible else { return 0 }
-        if reader.isManga { return 0 }
         if reader.isPdf || isContinuousScrollMode { return footerHeight }
         let bodyInset = min(64, max(16, store.preferences.readerBodyPadding))
         return max(0, footerHeight - CGFloat(bodyInset))
@@ -269,7 +268,16 @@ struct NativeReaderPage: View {
                 safeTopInset: horizontalSizeClass == .regular ? safeInsets.top : compactSafeTop,
                 bodyInset: CGFloat(bodyInset)
             )
-            let readingViewportHeight = max(1, fullSize.height - surfaceTopInset - safeInsets.bottom - readerBottomInset)
+            let surfaceBottomInset = NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: isContinuousScrollMode,
+                isPdf: reader.isPdf,
+                isManga: reader.isManga,
+                footerVisible: footerVisible,
+                safeBottomInset: safeInsets.bottom,
+                bodyInset: CGFloat(bodyInset),
+                footerHeight: footerHeight
+            )
+            let readingViewportHeight = max(1, fullSize.height - surfaceTopInset - surfaceBottomInset)
             let isLandscapeSpread = NativeAdaptiveLayout.isLandscapeSpread(
                 viewportSize: CGSize(width: readingViewportWidth, height: readingViewportHeight),
                 isPdf: reader.isPdf,
@@ -287,7 +295,7 @@ struct NativeReaderPage: View {
                 left: safeInsets.leading + sideColumnInset,
                 top: surfaceTopInset,
                 right: safeInsets.trailing + sideColumnInset + layoutSidebarWidth,
-                bottom: safeInsets.bottom + readerBottomInset
+                bottom: surfaceBottomInset
             )
             NativeBookOpenTransitionHost(
                 transition: openTransition,
@@ -1627,12 +1635,14 @@ struct NativeTypography: View {
                 row(L("翻页动画")) {
                     Picker(L("翻页动画"), selection: preference(\.readerPageAnimation)) { Text(L("无")).tag(0); Text(L("淡入")).tag(1); Text(L("平移")).tag(3); Text(L("仿真")).tag(4) }.pickerStyle(.segmented)
                 }
-                row(L("底部进度")) {
-                    Picker(L("底部进度"), selection: preference(\.readerProgressDisplay)) {
-                        Text(L("关")).tag(4)
-                        Text(L("页码")).tag(0); Text(L("章节")).tag(1)
-                        Text(L("剩余时间")).tag(3)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("typography.progressDisplay")
+                if isPdf || !store.preferences.mangaMode {
+                    row(L("底部进度")) {
+                        Picker(L("底部进度"), selection: preference(\.readerProgressDisplay)) {
+                            Text(L("关")).tag(4)
+                            Text(L("页码")).tag(0); Text(L("章节")).tag(1)
+                            Text(L("剩余时间")).tag(3)
+                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.progressDisplay")
+                    }
                 }
                 if isPdf {
                     row(L("阅读模式")) {

@@ -147,6 +147,50 @@ struct NativeLibraryLogicTests {
                 isContinuousScroll: false, isPdfOrManga: false, isRegularWidth: true,
                 safeTopInset: 24, bodyInset: 16) == 8,
               "iPad top inset matches legacy 24pt floor minus internal page margin")
+        check(NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: true,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 24) == 0
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: true, isPdf: false, isManga: true,
+                footerVisible: false, safeBottomInset: 34, bodyInset: 24) == 0,
+              "Manga hides persistent footer and fills down to the bottom edge")
+        check(NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 24) == 34
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 16) == 42
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 36) == 34,
+              "Paged prose with visible footer adds only the uncovered footer margin over safe bottom")
+        check(NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: false, safeBottomInset: 34, bodyInset: 24) == 12
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: false, safeBottomInset: 20, bodyInset: 24) == 12
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: false, isManga: false,
+                footerVisible: false, safeBottomInset: 0, bodyInset: 24) == 0,
+              "Paged prose with footer hidden caps safe bottom at 12pt so 20pt total clears Home Indicator")
+        check(NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: true, isPdf: false, isManga: false,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 24) == 58
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: true, isPdf: false, isManga: false,
+                footerVisible: false, safeBottomInset: 34, bodyInset: 24) == 0,
+              "Continuous scroll prose reserves footer height when shown and runs edge-to-edge when hidden")
+        check(NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: true, isManga: false,
+                footerVisible: true, safeBottomInset: 34, bodyInset: 24) == 58
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: true, isManga: false,
+                footerVisible: false, safeBottomInset: 34, bodyInset: 24) == 12
+              && NativeAdaptiveLayout.readerSurfaceBottomInset(
+                isContinuousScroll: false, isPdf: true, isManga: false,
+                footerVisible: false, safeBottomInset: 0, bodyInset: 24) == 0,
+              "PDF reserves footer height when shown and tightens bottom safe area when hidden")
     }
 
     private static func testReadingFormats() {

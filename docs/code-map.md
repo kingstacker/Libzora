@@ -278,6 +278,7 @@ Large services are split by responsibility so one change opens one file:
 - `src/Libzora.Mobile.iOS/NativeUI/NativePreferenceEdits.swift` — field-level
   optimistic preference writes, rollback baselines, widget-link and filter policies.
 - `NativeUI/NativePrivacySettings.swift` — Profile → Privacy Permissions shows the local AI and speech grants and lets users revoke them independently. Only the corresponding first-use disclosures grant permission; network access is separate.
+- `NativeUI/NativeFeedback.swift`, `IOSDiagnosticLog.cs` — Profile → Feedback: private, bounded iOS cache of allowlisted failures only; preview, explicitly share the reviewed snapshot via `IOSFileShare`, or clear locally. Covered by `IOSDiagnosticLogTests` and `NativeProfilePageTests`.
 - `NativeUI/NativeLegalDocument.swift` — settings navigation to the bundled user agreement and privacy policy.
 - `NativeUI/NativeStoragePage.swift` — storage usage chart, per-category breakdown and cache cleanup.
 - `NativeAmbientSampling.swift` — visible shelf projection, bounded versioned cover sampling and sRGB artwork palette. `NativeAmbientBackground.swift` owns the wash, launch preparation and settled palette persistence; `NativeAmbientLogicTests.swift` covers sampling and layout with synthetic data.

@@ -29,6 +29,7 @@ internal sealed partial class IOSNativeFrontend
     private static Uri? _pendingUrl;
     private static readonly List<Task<IOSImportBatch>> PendingIncomingFiles = [];
     private readonly MobileShell _shell;
+    private readonly IOSDiagnosticLog _diagnostics;
     private readonly WidgetSnapshotCoordinator _widgetSnapshots;
     private readonly AvaloniaView _readerSurface;
     private readonly UIWindow _window;
@@ -51,6 +52,16 @@ internal sealed partial class IOSNativeFrontend
     private IOSNativeFrontend(MobileShell shell, AvaloniaView readerSurface, UIViewController readerController, UIWindow window)
     {
         _shell = shell;
+        // Disposable, app-private Library/Caches, outside the library, backups and sync.
+        int.TryParse(NSBundle.MainBundle.InfoDictionary?["CFBundleVersion"]?.ToString(), out var build);
+        _diagnostics = new IOSDiagnosticLog(Path.Combine(IOSMobileHost.CacheDirectory, "Libzora", "diagnostics"),
+            build, (int)NSProcessInfo.ProcessInfo.OperatingSystemVersion.Major);
+        _diagnostics.Prune();
+#if DEBUG
+        if (NSBundle.MainBundle.BundleIdentifier == "com.kingstacker.libzora.nativepreview"
+            && NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-diagnostic-failure"))
+            _diagnostics.Record("library.get", TimeSpan.FromSeconds(10), new TimeoutException("fixture-not-for-export"));
+#endif
         _readerSurface = readerSurface;
         _readerController = readerController;
         _window = window;
@@ -76,6 +87,7 @@ internal sealed partial class IOSNativeFrontend
         };
         _observers.Add(UIApplication.Notifications.ObserveDidBecomeActive((_, _) =>
         {
+            _diagnostics.Prune();
             _readerCacheForeground = true;
             UpdateReaderCacheWarmupState();
             shell.UiLanguage?.Refresh();
@@ -335,7 +347,15 @@ internal sealed partial class IOSNativeFrontend
             _requests.Add(id, cancellation);
             _requestToken.Value = cancellation.Token;
             var args = document.RootElement.TryGetProperty("args", out var value) ? value : default;
-            var result = await DispatchAsync(command, args, cancellation.Token);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            object result;
+            try { result = await DispatchAsync(command, args, cancellation.Token); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (_shell.Preferences.Current.OnboardingAccepted)
+                    _diagnostics.Record(command, System.Diagnostics.Stopwatch.GetElapsedTime(started), error);
+                throw;
+            }
             if (_shell.Services.NetworkPermit.IsCancellationRequested &&
                 IOSNativeRequestPolicy.ResumesAutomaticServices(command, result, _syncDraft))
             {
@@ -399,6 +419,16 @@ internal sealed partial class IOSNativeFrontend
             return Data();
         switch (command)
         {
+            case "diagnostics.preview":
+                RequireOnboardingAcceptance();
+                return await _diagnostics.PreviewAsync();
+            case "diagnostics.share":
+                RequireOnboardingAcceptance();
+                return await _diagnostics.ShareAsync(Text(args, "preview"),
+                    _shell.Services.FileShare ?? throw new InvalidOperationException());
+            case "diagnostics.clear":
+                await _diagnostics.ClearAsync();
+                return Data();
             case "settings.ai.enter":
                 return await AuthorizeAssistantAsync(token);
             case "settings.ai.revoke":

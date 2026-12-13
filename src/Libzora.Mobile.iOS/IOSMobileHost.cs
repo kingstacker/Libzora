@@ -20,6 +20,11 @@ internal static class IOSMobileHost
         access.SetAllowed(true);
     }
 
+    internal static string CacheDirectory => NSFileManager.DefaultManager
+            .GetUrls(NSSearchPathDirectory.CachesDirectory, NSSearchPathDomain.User)
+            .FirstOrDefault()?.Path
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches");
+
     public static MobileServices Create(IMobileTabBar? tabBar = null)
     {
         // Keep the library in the app's private, backed-up data container, and store
@@ -29,11 +34,7 @@ internal static class IOSMobileHost
             Path.Combine(dataHome, "Libzora"), Path.Combine(dataHome, "Kkindle"));
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
-        var cachesDir = NSFileManager.DefaultManager
-            .GetUrls(NSSearchPathDirectory.CachesDirectory, NSSearchPathDomain.User)
-            .FirstOrDefault()?.Path
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches");
-        var ttsCacheDirectory = Path.Combine(cachesDir, "Libzora", "tts");
+        var ttsCacheDirectory = Path.Combine(CacheDirectory, "Libzora", "tts");
 #if DEBUG
         IOSFishAudioSettings.ImportPreviewCredential();
 #endif

@@ -9,11 +9,59 @@ final class NativeProfilePageTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore"]
+        if name.contains("testDiagnosticPreviewCancelAndClear") {
+            app.launchArguments += ["--libzora-test-diagnostic-failure"]
+        }
         if name.contains("testProfileFlatGroupsAcrossThemes") {
             app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
         }
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 30))
+    }
+
+    // Use only the isolated preview app. Never select a destination on the share sheet.
+    func testDiagnosticPreviewCancelAndClear() {
+        openProfile()
+        let feedback = app.buttons["profile.feedback"]
+        for _ in 0..<6 {
+            if feedback.exists && feedback.isHittable { break }
+            app.swipeUp()
+        }
+        feedback.tap()
+        let review = app.buttons["feedback.diagnostics"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        capture("反馈-本机诊断")
+        review.tap()
+        let preview = app.staticTexts["diagnostics.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.label.hasPrefix("Libzora iOS | build "))
+        XCTAssertTrue(preview.label.contains("Library  Timeout  AtLeast10s"))
+        XCTAssertFalse(preview.label.contains("fixture-not-for-export"))
+        capture("反馈-日志预览")
+        let share = app.buttons["diagnostics.share"]
+        XCTAssertTrue(share.isEnabled)
+        share.tap()
+        let copy = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["拷贝", "复制", "Copy"])).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 15))
+        capture("反馈-系统分享")
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "Close", "取消", "Cancel"])).firstMatch
+        if close.exists { close.tap() } else { app.swipeDown() }
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(preview.exists)
+        app.navigationBars["诊断日志"].buttons.firstMatch.tap()
+        let clear = app.buttons["feedback.clearDiagnostics"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        app.alerts.firstMatch.buttons["取消"].tap()
+        clear.tap()
+        app.alerts.firstMatch.buttons["清空日志"].tap()
+        let cleared = app.staticTexts["feedback.toast.message"]
+        XCTAssertTrue(cleared.waitForExistence(timeout: 5))
+        XCTAssertEqual(cleared.label, "日志已清空")
+        review.tap()
+        XCTAssertTrue(app.staticTexts["diagnostics.empty"].waitForExistence(timeout: 5))
+        XCTAssertFalse(share.isEnabled)
     }
 
     func testProfileFlatGroupsAcrossThemes() {

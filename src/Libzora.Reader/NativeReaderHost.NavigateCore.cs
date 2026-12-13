@@ -128,7 +128,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var (paginatedChapter, paginatedWork) = TakePaginatedChapter(paginatedIdentity,
             allowPartialCompose, composeTextOffset, readingAnchor);
         var companionChapterPath = _spreadCompanionChapterPath;
-        var scrollNextChapterPath = _scrollNextChapterPath;
+        var scrollNextChapterPaths = _scrollNextChapterPaths.Length > 0
+            ? _scrollNextChapterPaths
+            : string.IsNullOrWhiteSpace(_scrollNextChapterPath) ? Array.Empty<string>() : [_scrollNextChapterPath];
+        var reusablePreviews = SnapshotContinuousPreviews(outgoingChapter);
         var isSpread = IsSpread;
         _ = Dispatcher.UIThread.InvokeAsync(async () =>
         {
@@ -166,13 +169,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                         layout,
                         navigationEngine,
                         navigationToken);
-                    var scrollNextLayout = outgoingChapter?.Matches(scrollNextChapterPath ?? "", settings, width, height) == true
-                        ? outgoingChapter
-                        : ComposeScrollNextChapter(scrollNextChapterPath, options, settings,
-                            navigationEngine, navigationToken);
+                    var scrollNext = ComposeScrollNextChapters(scrollNextChapterPaths, options, settings,
+                        navigationEngine, navigationToken, reusablePreviews);
                     var paginatedWeight = paginatedIdentity is null ? 0
                         : paginatedChapter?.Weight ?? EstimatePaginatedWeight(content, layout);
-                    return (content, options, layout, companionLayout, scrollNextLayout, paginatedWeight);
+                    return (content, options, layout, companionLayout, scrollNext, paginatedWeight);
                 }, navigationToken);
 
                 navigationToken.ThrowIfCancellationRequested();
@@ -221,12 +222,30 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _options = composed.options;
                 _layout = composed.layout;
                 _spreadCompanionLayout = composed.companionLayout;
-                _scrollNextChapterPreview = composed.scrollNextLayout;
-                _scrollNextChapterLayout = composed.scrollNextLayout?.Layout;
-                _scrollNextChapterLayoutPath = composed.scrollNextLayout?.Path;
-                _scrollPreviousChapterPreview = handoffDown
-                    && outgoingChapter?.Matches(_scrollPreviousChapterPath ?? "", settings, width, height) == true
-                    ? outgoingChapter : null;
+                _scrollNextChapterPreview = composed.scrollNext.First;
+                _scrollNextChapterLayout = composed.scrollNext.First?.Layout;
+                _scrollNextChapterLayoutPath = composed.scrollNext.First?.Path;
+                _scrollTrailingChapterPreviews = composed.scrollNext.Trailing;
+                if (handoffDown && outgoingChapter?.Matches(_scrollPreviousChapterPath ?? "", settings, width, height) == true)
+                {
+                    _scrollPreviousChapterPreview = outgoingChapter;
+                    var leading = new List<ContinuousChapterPreview>();
+                    for (var i = 1; i < _scrollPreviousChapterPaths.Length; i++)
+                    {
+                        if (FindMatchingContinuousPreview(reusablePreviews, _scrollPreviousChapterPaths[i],
+                                settings, width, height, requireComplete: true) is { } prevLead)
+                            leading.Add(prevLead);
+                        else
+                            break;
+                    }
+                    _scrollLeadingChapterPreviews = leading;
+                }
+                else
+                {
+                    _scrollPreviousChapterPreview = null;
+                    _scrollLeadingChapterPreviews = [];
+                }
+                ++_continuousRunwayVersion;
                 _installedLayoutSettings = settings;
                 _loadedPaginatedSource = paginatedIdentity;
                 RememberInstalledPaginatedChapter(paginatedIdentity, composed.paginatedWeight);
@@ -356,34 +375,60 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return engine.Compose(content, options, cancellationToken);
     }
 
-    private ContinuousChapterPreview? ComposeScrollNextChapter(
-        string? nextChapterPath,
+    private (ContinuousChapterPreview? First, List<ContinuousChapterPreview> Trailing) ComposeScrollNextChapters(
+        IReadOnlyList<string> nextChapterPaths,
         TypesetLayoutOptions options,
         ReaderLayoutSettings settings,
         TypesetEngine engine,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<ContinuousChapterPreview>? existingPreviews = null)
     {
         if (!(options.ContinuousScroll || (SeamlessWebtoonChapters && options.SeamlessImageScroll))
-            || string.IsNullOrWhiteSpace(nextChapterPath)
-            || !File.Exists(nextChapterPath))
+            || nextChapterPaths.Count == 0)
         {
-            return null;
+            return (null, []);
         }
 
-        try
+        ContinuousChapterPreview? ComposeOne(string path)
         {
-            var content = NativeReaderChapterContentCache.Shared.Load(nextChapterPath, options.ParagraphIndent, null, cancellationToken);
-            return new ContinuousChapterPreview(nextChapterPath, content,
-                engine.Compose(content, options, cancellationToken, stopAfterTextOffset: 6000), settings);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            if (FindMatchingContinuousPreview(existingPreviews, path, settings,
+                    options.ViewportWidth, options.ViewportHeight, requireComplete: false) is { } reused)
+            {
+                return reused;
+            }
+            try
+            {
+                var content = NativeReaderChapterContentCache.Shared.Load(path, options.ParagraphIndent, null, cancellationToken);
+                var stopAfter = options.SeamlessImageScroll ? (int?)null : 6000;
+                return new ContinuousChapterPreview(path, content,
+                    engine.Compose(content, options, cancellationToken, stopAfterTextOffset: stopAfter), settings);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return null;
+            }
         }
-        catch (OperationCanceledException)
+
+        var first = ComposeOne(nextChapterPaths[0]);
+        if (first is null) return (null, []);
+        var trailing = new List<ContinuousChapterPreview>();
+        var cumulativeHeight = MeasureContinuousContentHeight(first.Layout, options.ViewportHeight);
+        var targetHeight = options.ViewportHeight * 2.0;
+        for (var index = 1; index < nextChapterPaths.Count && cumulativeHeight < targetHeight; index++)
         {
-            throw;
+            cancellationToken.ThrowIfCancellationRequested();
+            var next = ComposeOne(nextChapterPaths[index]);
+            if (next is null) break;
+            trailing.Add(next);
+            cumulativeHeight += (options.MangaMode ? 0.0 : 52.0)
+                + MeasureContinuousContentHeight(next.Layout, options.ViewportHeight);
         }
-        catch
-        {
-            return null;
-        }
+        return (first, trailing);
     }
 
     private ChapterLayout Compose(

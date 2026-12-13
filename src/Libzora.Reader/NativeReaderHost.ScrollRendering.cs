@@ -26,7 +26,7 @@ public sealed partial class NativeReaderHost
 
     private sealed record ScrollScene(ChapterLayout Layout, ChapterLayout? Previous, ChapterLayout? Next,
         double PreviousOrigin, double NextOrigin, double Width, double PageHeight, double Scale,
-        TypesetPaintTheme Theme, long Revision);
+        TypesetPaintTheme Theme, long Revision, long RunwayVersion);
 
     private void MarkReaderPixelsDirty()
     {
@@ -68,7 +68,7 @@ public sealed partial class NativeReaderHost
             HasPreviousContinuousPreview ? _scrollPreviousChapterPreview?.Layout : null,
             HasNextContinuousPreview ? _scrollNextChapterLayout : null,
             ContinuousPreviousChapterStartY, ContinuousNextChapterStartY,
-            Bounds.Width, ScrollPageHeight, scale, _paintTheme, _scrollPaintRevision);
+            Bounds.Width, ScrollPageHeight, scale, _paintTheme, _scrollPaintRevision, _continuousRunwayVersion);
         _scrollTiles ??= new NativeReaderScrollTileCache(ScrollTileBudget);
         _scrollTiles.BeginDraw(scene, first, last);
         _scrollRenderScene = scene;

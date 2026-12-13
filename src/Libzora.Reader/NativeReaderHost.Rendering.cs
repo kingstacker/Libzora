@@ -99,35 +99,47 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             PaintPage(canvas, p, 0f, (float)(p * pageHeight - contentTop));
         if (HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } previousChapter)
         {
-            var origin = ContinuousPreviousChapterStartY - contentTop;
-            var bottom = origin + previousChapter.Layout.Pages.Count * pageHeight;
-            if (double.IsFinite(origin) && bottom > 0 && origin < visibleHeight)
+            var topCursor = ContinuousPreviousChapterStartY;
+            PaintScrollPreviewPages(canvas, previousChapter.Layout, topCursor - contentTop, visibleHeight, pageHeight);
+            foreach (var leading in _scrollLeadingChapterPreviews)
             {
-                var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
-                var lastPage = Math.Min(previousChapter.Layout.Pages.Count - 1, firstPage + 64);
-                for (var p = firstPage; p <= lastPage; p++)
-                {
-                    var y = origin + p * pageHeight;
-                    if (y >= visibleHeight) break;
-                    PaintLayoutPage(canvas, previousChapter.Layout.Pages[p], 0f, (float)y, includeTextOverlays: false);
-                }
+                topCursor -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
+                var origin = topCursor - contentTop;
+                if (origin + leading.Layout.Pages.Count * pageHeight <= 0) break;
+                PaintScrollPreviewPages(canvas, leading.Layout, origin, visibleHeight, pageHeight);
             }
         }
         if (HasNextContinuousPreview && _scrollNextChapterLayout is { } nextChapter)
         {
-            var origin = ContinuousNextChapterStartY - contentTop;
-            var bottom = origin + nextChapter.Pages.Count * pageHeight;
-            if (double.IsFinite(origin) && bottom > 0 && origin < visibleHeight)
+            var bottomCursor = ContinuousNextChapterStartY;
+            PaintScrollPreviewPages(canvas, nextChapter, bottomCursor - contentTop, visibleHeight, pageHeight);
+            bottomCursor += ComputeContinuousContentHeight(nextChapter) + ContinuousChapterGap;
+            foreach (var trailing in _scrollTrailingChapterPreviews)
             {
-                var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
-                var lastPage = Math.Min(nextChapter.Pages.Count - 1, firstPage + 64);
-                for (var p = firstPage; p <= lastPage; p++)
-                {
-                    var y = origin + p * pageHeight;
-                    if (y >= visibleHeight) break;
-                    PaintLayoutPage(canvas, nextChapter.Pages[p], 0f, (float)y, includeTextOverlays: false);
-                }
+                var origin = bottomCursor - contentTop;
+                if (origin >= visibleHeight) break;
+                PaintScrollPreviewPages(canvas, trailing.Layout, origin, visibleHeight, pageHeight);
+                bottomCursor += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
             }
+        }
+    }
+
+    private void PaintScrollPreviewPages(
+        SKCanvas canvas,
+        ChapterLayout layout,
+        double origin,
+        double visibleHeight,
+        float pageHeight)
+    {
+        var bottom = origin + layout.Pages.Count * pageHeight;
+        if (!double.IsFinite(origin) || bottom <= 0 || origin >= visibleHeight) return;
+        var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
+        var lastPage = Math.Min(layout.Pages.Count - 1, firstPage + 64);
+        for (var p = firstPage; p <= lastPage; p++)
+        {
+            var y = origin + p * pageHeight;
+            if (y >= visibleHeight) break;
+            PaintLayoutPage(canvas, layout.Pages[p], 0f, (float)y, includeTextOverlays: false);
         }
     }
 

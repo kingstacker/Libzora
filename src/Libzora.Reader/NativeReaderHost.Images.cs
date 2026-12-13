@@ -58,15 +58,42 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
         }
         var visiblePathCount = paths.Count;
-        // The current chapter's lookahead stops at its last slice. Warm just
-        // the edge image of an adjacent chapter once its runway is nearby.
+        // The current chapter's lookahead stops at its last slice. Warm edge
+        // images across the upcoming/preceding runway chapters when nearby.
         if (IsWebtoonScroll && !PowerSavingMode)
         {
-            var runway = ScrollPageHeight * 2;
-            if (HasNextContinuousPreview && _scrollOffset + runway >= ContinuousNextChapterStartY)
-                AddEdgeImage(_scrollNextChapterLayout?.Pages[0].Images.FirstOrDefault());
-            if (HasPreviousContinuousPreview && _scrollOffset <= ScrollPageHeight)
-                AddEdgeImage(_scrollPreviousChapterPreview?.Layout.Pages[^1].Images.LastOrDefault());
+            var forwardLimit = _scrollOffset + ScrollPageHeight * 2.2;
+            if (HasNextContinuousPreview && _scrollNextChapterLayout is { } firstNext)
+            {
+                var startY = ContinuousNextChapterStartY;
+                if (startY <= forwardLimit)
+                {
+                    AddEdgeImage(firstNext.Pages[0].Images.FirstOrDefault());
+                    startY += ComputeContinuousContentHeight(firstNext) + ContinuousChapterGap;
+                    foreach (var trailing in _scrollTrailingChapterPreviews)
+                    {
+                        if (startY > forwardLimit) break;
+                        AddEdgeImage(trailing.Layout.Pages[0].Images.FirstOrDefault());
+                        startY += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
+                    }
+                }
+            }
+            var backwardLimit = _scrollOffset - ScrollPageHeight;
+            if (HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } firstPrev)
+            {
+                var endY = 0.0;
+                if (endY >= backwardLimit)
+                {
+                    AddEdgeImage(firstPrev.Layout.Pages[^1].Images.LastOrDefault());
+                    endY = ContinuousPreviousChapterStartY;
+                    foreach (var leading in _scrollLeadingChapterPreviews)
+                    {
+                        if (endY < backwardLimit) break;
+                        AddEdgeImage(leading.Layout.Pages[^1].Images.LastOrDefault());
+                        endY -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
+                    }
+                }
+            }
         }
         if (paths.Count == 0) return;
 

@@ -102,17 +102,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     public void SetScrollNextChapterPath(string? chapterPath)
+        => SetScrollNextChapterPaths(string.IsNullOrWhiteSpace(chapterPath) ? [] : [chapterPath]);
+
+    public void SetScrollNextChapterPaths(IReadOnlyList<string> chapterPaths)
     {
-        var normalized = string.IsNullOrWhiteSpace(chapterPath) ? null : chapterPath;
-        if (string.Equals(_scrollNextChapterPath, normalized, StringComparison.OrdinalIgnoreCase))
+        var nextPaths = new List<string>(4);
+        foreach (var candidate in chapterPaths)
         {
-            return;
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            nextPaths.Add(candidate);
+            if (nextPaths.Count == 4) break;
         }
 
         // Keep the currently rendered _scrollNextChapterLayout intact until
         // NavigateCore or RecomposeAsync atomically installs the next chapter;
         // clearing it eagerly blanks the viewport during chapter handoff.
-        _scrollNextChapterPath = normalized;
+        if (!_scrollNextChapterPaths.SequenceEqual(nextPaths, StringComparer.OrdinalIgnoreCase))
+            _scrollNextChapterPaths = nextPaths.ToArray();
+        _scrollNextChapterPath = _scrollNextChapterPaths.Length > 0 ? _scrollNextChapterPaths[0] : null;
     }
 
     /// <summary>
@@ -175,7 +182,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var height = MeasureContinuousContentHeight(layout, pageHeight);
         lock (_continuousHeightCacheGate)
         {
-            if (_continuousHeightCache.Count == 3) _continuousHeightCache.RemoveAt(0);
+            if (_continuousHeightCache.Count >= 8) _continuousHeightCache.RemoveAt(0);
             _continuousHeightCache.Add((layout, pageHeight, layout.Pages.Count, height));
         }
         return height;
@@ -245,15 +252,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             var baseMax = MaxScrollOffset;
             if (!HasNextContinuousPreview) return baseMax;
-            var nextRunway = Math.Max(0.0, ComputeContinuousContentHeight(_scrollNextChapterLayout) - ScrollPageHeight);
-            return Math.Max(baseMax, ContinuousNextChapterStartY + nextRunway);
+            var runwayEnd = ContinuousNextChapterStartY + ComputeContinuousContentHeight(_scrollNextChapterLayout);
+            foreach (var trailing in _scrollTrailingChapterPreviews)
+                runwayEnd += ContinuousChapterGap + ComputeContinuousContentHeight(trailing.Layout);
+            return Math.Max(baseMax, runwayEnd - ScrollPageHeight);
         }
     }
 
     private double ClampScrollOffset(double value) => Math.Clamp(value, 0, MaxScrollOffset);
 
     private double ClampLiveScrollOffset(double value) =>
-        Math.Clamp(value, ContinuousPreviousChapterStartY, MaxContinuousScrollOffset);
+        Math.Clamp(value, ContinuousPreviousRunwayStartY, MaxContinuousScrollOffset);
 
     public int PageCount => _layout?.Pages.Count ?? 0;
 

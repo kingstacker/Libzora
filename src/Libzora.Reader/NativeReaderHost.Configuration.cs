@@ -116,7 +116,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _scrollNextChapterLayout = null;
             _scrollNextChapterLayoutPath = null;
             _scrollNextChapterPreview = null;
+            _scrollTrailingChapterPreviews = [];
             _scrollPreviousChapterPreview = null;
+            _scrollLeadingChapterPreviews = [];
+            ++_continuousRunwayVersion;
             _previousChapterPreviewCts?.Cancel();
         }
 

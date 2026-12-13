@@ -332,20 +332,31 @@ public partial class ReaderPage
     private void SyncScrollNextChapterPath(NativeReaderHost host, int chapter)
     {
         host.SeamlessWebtoonChapters = _usesNativeFrontend;
-        string? nextPath = null;
+        var nextPaths = new List<string>(4);
+        var previousPaths = new List<string>(2);
         if (_epubDocument is not null)
         {
-            var nextReading = ResolveReadingChapter(chapter + 1, 1);
-            if (nextReading > chapter && nextReading < _epubDocument.Chapters.Count)
+            var nextCursor = chapter;
+            for (var i = 0; i < 4; i++)
             {
-                nextPath = _epubDocument.Chapters[nextReading];
+                var nextReading = ResolveReadingChapter(nextCursor + 1, 1);
+                if (nextReading <= nextCursor || nextReading >= _epubDocument.Chapters.Count) break;
+                nextPaths.Add(_epubDocument.Chapters[nextReading]);
+                nextCursor = nextReading;
+            }
+            var previousCursor = chapter;
+            for (var i = 0; i < 2; i++)
+            {
+                var previousReading = ResolveReadingChapter(previousCursor - 1, -1);
+                if (previousReading < 0 || previousReading >= previousCursor) break;
+                previousPaths.Add(_epubDocument.Chapters[previousReading]);
+                previousCursor = previousReading;
             }
         }
-        host.SetScrollNextChapterPath(nextPath);
-        var previousReading = _epubDocument is null ? -1 : ResolveReadingChapter(chapter - 1, -1);
-        var previousPath = previousReading >= 0 && _epubDocument is not null
-            ? _epubDocument.Chapters[previousReading] : null;
-        host.SetScrollPreviousChapterPath(previousPath);
+        host.SetScrollNextChapterPaths(nextPaths);
+        host.SetScrollPreviousChapterPaths(previousPaths);
+        var previousPath = previousPaths.Count > 0 ? previousPaths[0] : null;
+        var nextPath = nextPaths.Count > 0 ? nextPaths[0] : null;
         if (_usesNativeFrontend)
         {
             var prepared = _epubPreparationSession is not { IsComplete: false } && _epubDocument is not null;
@@ -425,9 +436,15 @@ public partial class ReaderPage
                     await prepSession.EnsureChapterReadyAsync(targetChapter, cancellationToken);
                     if (UsesContinuousChapterScroll)
                     {
-                        var nextReading = ResolveReadingChapter(targetChapter + 1, 1);
-                        if (nextReading > targetChapter && nextReading < doc.Chapters.Count)
+                        var count = IsMangaVerticalScroll ? 3 : 1;
+                        var cursor = targetChapter;
+                        for (var i = 0; i < count; i++)
+                        {
+                            var nextReading = ResolveReadingChapter(cursor + 1, 1);
+                            if (nextReading <= cursor || nextReading >= doc.Chapters.Count) break;
                             await prepSession.EnsureChapterReadyAsync(nextReading, cancellationToken);
+                            cursor = nextReading;
+                        }
                     }
                 }
             }

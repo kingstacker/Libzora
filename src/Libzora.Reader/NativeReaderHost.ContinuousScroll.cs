@@ -19,9 +19,14 @@ public sealed partial class NativeReaderHost
 
     private ContinuousChapterPreview? _scrollNextChapterPreview;
     private ContinuousChapterPreview? _scrollPreviousChapterPreview;
+    private List<ContinuousChapterPreview> _scrollTrailingChapterPreviews = [];
+    private List<ContinuousChapterPreview> _scrollLeadingChapterPreviews = [];
     private ReaderLayoutSettings? _installedLayoutSettings;
+    private string[] _scrollNextChapterPaths = [];
+    private string[] _scrollPreviousChapterPaths = [];
     private string? _scrollPreviousChapterPath;
     private CancellationTokenSource? _previousChapterPreviewCts;
+    private long _continuousRunwayVersion;
     private double _activeHandoffScrollDelta;
     private double _activeHandoffScrollOrigin;
     private double _partialScrollOverflow;
@@ -37,6 +42,18 @@ public sealed partial class NativeReaderHost
         ? -(ComputeContinuousContentHeight(_scrollPreviousChapterPreview!.Layout) + ContinuousChapterGap)
         : 0;
 
+    private double ContinuousPreviousRunwayStartY
+    {
+        get
+        {
+            if (!HasPreviousContinuousPreview) return 0;
+            var startY = ContinuousPreviousChapterStartY;
+            foreach (var leading in _scrollLeadingChapterPreviews)
+                startY -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
+            return startY;
+        }
+    }
+
     public bool IsContinuousScrollHandoffPending => _activeHandoffDirection != 0;
     public bool IsNavigationPending => _composePending;
     public bool IsReadingPositionInLoadedChapter => !UsesContinuousChapterScroll
@@ -45,16 +62,57 @@ public sealed partial class NativeReaderHost
     public string? LoadedChapterPath => _content?.ChapterPath;
 
     public void SetScrollPreviousChapterPath(string? chapterPath)
+        => SetScrollPreviousChapterPaths(string.IsNullOrWhiteSpace(chapterPath) ? [] : [chapterPath]);
+
+    public void SetScrollPreviousChapterPaths(IReadOnlyList<string> chapterPaths)
     {
-        var next = string.IsNullOrWhiteSpace(chapterPath) ? null : chapterPath;
-        if (string.Equals(next, _scrollPreviousChapterPath, StringComparison.Ordinal)) return;
+        var nextPaths = new List<string>(3);
+        foreach (var candidate in chapterPaths)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            nextPaths.Add(candidate);
+            if (nextPaths.Count == 3) break;
+        }
+        if (_scrollPreviousChapterPaths.SequenceEqual(nextPaths, StringComparer.Ordinal)) return;
         _previousChapterPreviewCts?.Cancel();
-        _scrollPreviousChapterPath = next;
+        _scrollPreviousChapterPaths = nextPaths.ToArray();
+        _scrollPreviousChapterPath = _scrollPreviousChapterPaths.Length > 0 ? _scrollPreviousChapterPaths[0] : null;
         if (!IsContinuousScrollHandoffPending && !_composePending)
         {
             _scrollPreviousChapterPreview = null;
+            _scrollLeadingChapterPreviews = [];
+            ++_continuousRunwayVersion;
             PreloadPreviousContinuousChapter();
         }
+    }
+
+    private ContinuousChapterPreview[] SnapshotContinuousPreviews(ContinuousChapterPreview? extra = null)
+    {
+        var list = new List<ContinuousChapterPreview>(8);
+        if (extra is not null) list.Add(extra);
+        if (_scrollNextChapterPreview is not null) list.Add(_scrollNextChapterPreview);
+        list.AddRange(_scrollTrailingChapterPreviews);
+        if (_scrollPreviousChapterPreview is not null) list.Add(_scrollPreviousChapterPreview);
+        list.AddRange(_scrollLeadingChapterPreviews);
+        return list.ToArray();
+    }
+
+    private static ContinuousChapterPreview? FindMatchingContinuousPreview(
+        IReadOnlyList<ContinuousChapterPreview>? pool,
+        string path,
+        ReaderLayoutSettings settings,
+        double width,
+        double height,
+        bool requireComplete)
+    {
+        if (pool is null) return null;
+        foreach (var candidate in pool)
+        {
+            if (candidate.Matches(path, settings, width, height)
+                && (!requireComplete || candidate.Layout.IsComplete))
+                return candidate;
+        }
+        return null;
     }
 
     private ContinuousChapterPreview? CaptureContinuousChapter() =>
@@ -119,17 +177,39 @@ public sealed partial class NativeReaderHost
         }
     }
 
-    /// <summary>Warm the preceding tail without delaying the visible chapter.</summary>
+    /// <summary>Warm the preceding runway without delaying the visible chapter.</summary>
     private void PreloadPreviousContinuousChapter()
     {
         _previousChapterPreviewCts?.Cancel();
-        if (!UsesContinuousChapterScroll || _scrollPreviousChapterPath is not { } path
-            || _content is null || _options is null) return;
+        if (!UsesContinuousChapterScroll || _content is null || _options is null) return;
+        var paths = _scrollPreviousChapterPaths.Length > 0
+            ? _scrollPreviousChapterPaths
+            : string.IsNullOrWhiteSpace(_scrollPreviousChapterPath) ? Array.Empty<string>() : [_scrollPreviousChapterPath];
+        if (paths.Length == 0) return;
         var settings = _settings;
         var options = _options;
-        if (_scrollPreviousChapterPreview?.Matches(path, settings, options.ViewportWidth, options.ViewportHeight) == true)
-            return;
+        if (_scrollPreviousChapterPreview?.Matches(paths[0], settings, options.ViewportWidth, options.ViewportHeight) == true)
+        {
+            var coveredHeight = ComputeContinuousContentHeight(_scrollPreviousChapterPreview.Layout);
+            var target = options.ViewportHeight * 1.6;
+            var allMatched = true;
+            for (var i = 1; i < paths.Length && coveredHeight < target; i++)
+            {
+                if (i - 1 < _scrollLeadingChapterPreviews.Count
+                    && _scrollLeadingChapterPreviews[i - 1].Matches(paths[i], settings, options.ViewportWidth, options.ViewportHeight))
+                {
+                    coveredHeight += ContinuousChapterGap + ComputeContinuousContentHeight(_scrollLeadingChapterPreviews[i - 1].Layout);
+                }
+                else
+                {
+                    allMatched = false;
+                    break;
+                }
+            }
+            if (allMatched) return;
+        }
         var currentContent = _content;
+        var reusable = SnapshotContinuousPreviews();
         var request = new CancellationTokenSource();
         _previousChapterPreviewCts = request;
         var token = request.Token;
@@ -140,23 +220,52 @@ public sealed partial class NativeReaderHost
             IDisposable? fontUse = null;
             try
             {
-                var preview = await Task.Run(() =>
+                var result = await Task.Run(() =>
                 {
                     token.ThrowIfCancellationRequested();
-                    var content = NativeReaderChapterContentCache.Shared.Load(path, settings.ParagraphIndent, null, token);
                     var fonts = FontLibrary;
                     fontUse = fonts.BeginComposition();
                     using var engine = new TypesetEngine(fonts, ownsFonts: false);
                     SelectReaderMainFont(engine, settings.FontFamily);
                     SelectReaderLatinFont(engine, settings.LatinFontFamily);
-                    return new ContinuousChapterPreview(path, content, engine.Compose(content, options, token), settings);
+
+                    ContinuousChapterPreview? ComposePrev(string path)
+                    {
+                        if (FindMatchingContinuousPreview(reusable, path, settings,
+                                options.ViewportWidth, options.ViewportHeight, requireComplete: true) is { } hit)
+                            return hit;
+                        var content = NativeReaderChapterContentCache.Shared.Load(path, settings.ParagraphIndent, null, token);
+                        return new ContinuousChapterPreview(path, content, engine.Compose(content, options, token), settings);
+                    }
+
+                    var first = ComposePrev(paths[0]);
+                    if (first is null) return ((ContinuousChapterPreview?)null, new List<ContinuousChapterPreview>());
+                    var leading = new List<ContinuousChapterPreview>();
+                    var cumulativeHeight = MeasureContinuousContentHeight(first.Layout, options.ViewportHeight);
+                    var targetHeight = options.ViewportHeight * 1.6;
+                    for (var i = 1; i < paths.Length && cumulativeHeight < targetHeight; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var lead = ComposePrev(paths[i]);
+                        if (lead is null) break;
+                        leading.Add(lead);
+                        cumulativeHeight += (options.MangaMode ? 0.0 : 52.0)
+                            + MeasureContinuousContentHeight(lead.Layout, options.ViewportHeight);
+                    }
+                    return (first, leading);
                 }, token);
+                if (result.Item1 is null) return;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (_disposed || token.IsCancellationRequested || !ReferenceEquals(_content, currentContent)
-                        || _settings != settings || !ReferenceEquals(_options, options)
-                        || !string.Equals(path, _scrollPreviousChapterPath, StringComparison.Ordinal)) return;
-                    _scrollPreviousChapterPreview = preview;
+                        || _settings != settings || !ReferenceEquals(_options, options)) return;
+                    var currentPaths = _scrollPreviousChapterPaths.Length > 0
+                        ? _scrollPreviousChapterPaths
+                        : string.IsNullOrWhiteSpace(_scrollPreviousChapterPath) ? Array.Empty<string>() : [_scrollPreviousChapterPath];
+                    if (!currentPaths.SequenceEqual(paths, StringComparer.Ordinal)) return;
+                    _scrollPreviousChapterPreview = result.Item1;
+                    _scrollLeadingChapterPreviews = result.Item2;
+                    ++_continuousRunwayVersion;
                     RetainInstalledLayoutFonts();
                     _bitmapDirty = true;
                     if (IsWebtoonScroll) PrefetchVisibleImages();

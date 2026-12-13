@@ -322,7 +322,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _longPress.Dispose();
         _previousChapterPreviewCts?.Cancel();
         _scrollPreviousChapterPreview = null;
+        _scrollLeadingChapterPreviews = [];
         _scrollNextChapterPreview = null;
+        _scrollTrailingChapterPreviews = [];
         CancelPendingPageClick();
         _relayoutCts?.Cancel();
         _scrollEmitTimer?.Stop();

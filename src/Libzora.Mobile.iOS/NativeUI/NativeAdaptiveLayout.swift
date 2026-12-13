@@ -154,6 +154,47 @@ enum NativeAdaptiveLayout {
         return max(0, safeTop - clampedBody)
     }
 
+    /// Computes the outer bottom padding for the reader host.
+    /// - Manga hides the persistent footer and fills down to the bottom edge so
+    ///   comic panels are not cut off by a blank band or overlaid with text.
+    /// - Prose and PDF reserve the safe bottom plus any footer height not already
+    ///   covered by the page's internal margin while the footer is visible.
+    /// - When the footer is hidden, continuous scroll runs edge-to-edge (matching
+    ///   top) while paged prose (which keeps an 8pt internal `BodyBottomPadding`)
+    ///   and PDF cap the safe-area contribution to 12pt (20pt total on Face ID
+    ///   devices, safely above the ~13pt Home Indicator).
+    static func readerSurfaceBottomInset(
+        isContinuousScroll: Bool,
+        isPdf: Bool,
+        isManga: Bool,
+        footerVisible: Bool,
+        safeBottomInset: CGFloat,
+        bodyInset: CGFloat,
+        footerHeight: CGFloat = 24
+    ) -> CGFloat {
+        if isManga { return 0 }
+        let safeBottom = safeBottomInset.isFinite ? max(0, safeBottomInset) : 0
+        let clampedFooter = footerHeight.isFinite ? max(0, footerHeight) : 24
+        let clampedBody = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
+        if footerVisible {
+            let extraFooter = (isPdf || isContinuousScroll)
+                ? clampedFooter
+                : max(0, clampedFooter - clampedBody)
+            return safeBottom + extraFooter
+        }
+        if isContinuousScroll { return 0 }
+        return min(safeBottom, 12)
+    }
+
+    /// Height of the frosted top backdrop shown behind the system status bar
+    /// whenever reader chrome reveals time/battery over edge-to-edge content.
+    static func readerStatusBarBackdropHeight(statusBarVisible: Bool, safeTopInset: CGFloat) -> CGFloat {
+        guard statusBarVisible else { return 0 }
+        let safeTop = safeTopInset.isFinite ? max(0, safeTopInset) : 0
+        guard safeTop > 0 else { return 0 }
+        return safeTop + 20
+    }
+
     private static func finiteWidth(_ width: CGFloat) -> CGFloat {
         width.isFinite ? max(0, width) : 0
     }

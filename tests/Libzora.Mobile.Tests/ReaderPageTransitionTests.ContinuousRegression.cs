@@ -376,6 +376,42 @@ public sealed partial class ReaderPageTransitionTests
         return true;
     }, CancellationToken.None);
 
+    [Fact]
+    public Task WebtoonShortChaptersFillTheViewportWithTrailingAndLeadingPages() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([540, 540, 540, 540, 540], webtoon: true);
+        var host = fixture.Host;
+        var viewport = host.GetScrollState().ClientHeight;
+        host.SeekToPixelScroll(400);
+        await Render();
+        var png = await host.CaptureVisiblePageAsync(CancellationToken.None);
+        Assert.NotNull(png);
+        using (var pixels = SKBitmap.Decode(png))
+        {
+            int Py(double dip) => Math.Clamp((int)Math.Round(dip * pixels.Height / viewport), 0, pixels.Height - 1);
+            Assert.Equal(SKColors.Red, pixels.GetPixel(pixels.Width / 2, Py(60)));
+            Assert.Equal(SKColors.Blue, pixels.GetPixel(pixels.Width / 2, Py(400)));
+            Assert.Equal(SKColors.Green, pixels.GetPixel(pixels.Width / 2, Py(760)));
+        }
+
+        host.ScrollByPixel(750);
+        await WaitUntil(() => GetField<int>(fixture.Reader, "_chapterIndex") == 2 && !GetField<bool>(fixture.Reader, "_turning"));
+        await WaitUntil(() => GetField<object?>(host, "_scrollPreviousChapterPreview") is not null);
+        Assert.Single(GetField<System.Collections.IList>(host, "_scrollLeadingChapterPreviews"));
+        host.ScrollByPixel(250);
+        await Render();
+        var laterPng = await host.CaptureVisiblePageAsync(CancellationToken.None);
+        Assert.NotNull(laterPng);
+        using (var pixels = SKBitmap.Decode(laterPng))
+        {
+            int Py(double dip) => Math.Clamp((int)Math.Round(dip * pixels.Height / viewport), 0, pixels.Height - 1);
+            Assert.Equal(SKColors.Green, pixels.GetPixel(pixels.Width / 2, Py(80)));
+            Assert.Equal(SKColors.Orange, pixels.GetPixel(pixels.Width / 2, Py(450)));
+            Assert.Equal(SKColors.Purple, pixels.GetPixel(pixels.Width / 2, Py(800)));
+        }
+        return true;
+    }, CancellationToken.None);
+
     private sealed class ScrollFixture : IAsyncDisposable
     {
         public required string Root { get; init; }
@@ -418,7 +454,8 @@ public sealed partial class ReaderPageTransitionTests
                 if (webtoon)
                 {
                     using var bitmap = new SKBitmap(390, paragraphs[index]);
-                    bitmap.Erase(index == 0 ? SKColors.Red : index == 1 ? SKColors.Blue : SKColors.Green);
+                    SKColor[] palette = [SKColors.Red, SKColors.Blue, SKColors.Green, SKColors.Orange, SKColors.Purple];
+                    bitmap.Erase(palette[index % palette.Length]);
                     using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
                     await File.WriteAllBytesAsync(Path.Combine(root, $"{index}.png"), data.ToArray());
                     await File.WriteAllTextAsync(chapters[index], $"<html><body><div><img src='{index}.png'/></div></body></html>");
@@ -452,8 +489,17 @@ public sealed partial class ReaderPageTransitionTests
             IEnumerable<string>? navigationFragments = null)
         {
             SetField(Reader, "_chapterIndex", chapter);
-            Host.SetScrollNextChapterPath(chapter + 1 < Chapters.Length ? Chapters[chapter + 1] : null);
-            Host.SetScrollPreviousChapterPath(chapter > 0 ? Chapters[chapter - 1] : null);
+            var nextPaths = Enumerable.Range(chapter + 1, 4)
+                .Where(i => i < Chapters.Length)
+                .Select(i => Chapters[i])
+                .ToArray();
+            var previousPaths = Enumerable.Range(1, 2)
+                .Select(offset => chapter - offset)
+                .Where(i => i >= 0)
+                .Select(i => Chapters[i])
+                .ToArray();
+            Host.SetScrollNextChapterPaths(nextPaths);
+            Host.SetScrollPreviousChapterPaths(previousPaths);
             if (Host.PaginatedChapterPreloadEnabled)
             {
                 Host.SetNavigationFragments(navigationFragments ?? []);

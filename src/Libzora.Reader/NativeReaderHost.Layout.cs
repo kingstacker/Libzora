@@ -33,9 +33,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             retained = retained.Concat(nextLayout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
         }
+        foreach (var trailing in _scrollTrailingChapterPreviews)
+        {
+            retained = retained.Concat(trailing.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
+        }
         if (_scrollPreviousChapterPreview is { } previousChapter)
         {
             retained = retained.Concat(previousChapter.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
+        }
+        foreach (var leading in _scrollLeadingChapterPreviews)
+        {
+            retained = retained.Concat(leading.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
         }
         retained = retained.Concat(_paginatedChapters.SelectMany(entry => entry.Layout.Pages)
             .SelectMany(page => page.Runs).Select(run => run.FontPath));
@@ -76,7 +84,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? GetPaginatedIdentity(content.ChapterPath, settings, width, height, _showVerticalDebugBoxes,
                 options.NavigationFragments) : null;
         var companionPath = _spreadCompanionChapterPath;
-        var scrollNextPath = _scrollNextChapterPath;
+        var scrollNextPaths = _scrollNextChapterPaths.Length > 0
+            ? _scrollNextChapterPaths
+            : string.IsNullOrWhiteSpace(_scrollNextChapterPath) ? Array.Empty<string>() : [_scrollNextChapterPath];
+        var reusablePreviews = SnapshotContinuousPreviews();
         var isSpread = IsSpread;
         _relayoutCts?.Cancel();
         using var request = new CancellationTokenSource();
@@ -111,14 +122,15 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     layout,
                     workerEngine,
                     token);
-                var scrollNextLayout = ComposeScrollNextChapter(
-                    scrollNextPath,
+                var scrollNext = ComposeScrollNextChapters(
+                    scrollNextPaths,
                     options,
                     settings,
                     workerEngine,
-                    token);
+                    token,
+                    reusablePreviews);
                 var paginatedWeight = paginatedIdentity is null ? 0 : EstimatePaginatedWeight(content, layout);
-                return (layout, companionLayout, scrollNextLayout, paginatedWeight);
+                return (layout, companionLayout, scrollNext, paginatedWeight);
             }, token);
             if (_disposed || token.IsCancellationRequested || !ReferenceEquals(content, _content)) return;
             if (_layout is { Pages.Count: > 0 }
@@ -132,13 +144,22 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _options = options;
                 _layout = result.layout;
                 _spreadCompanionLayout = result.companionLayout;
-                _scrollNextChapterPreview = result.scrollNextLayout;
-                _scrollNextChapterLayout = result.scrollNextLayout?.Layout;
-                _scrollNextChapterLayoutPath = result.scrollNextLayout?.Path;
+                _scrollNextChapterPreview = result.scrollNext.First;
+                _scrollNextChapterLayout = result.scrollNext.First?.Layout;
+                _scrollNextChapterLayoutPath = result.scrollNext.First?.Path;
+                _scrollTrailingChapterPreviews = result.scrollNext.Trailing;
                 _installedLayoutSettings = settings;
                 if (_scrollPreviousChapterPreview is { } previousChapter
                     && !previousChapter.Matches(previousChapter.Path, settings, width, height))
+                {
                     _scrollPreviousChapterPreview = null;
+                    _scrollLeadingChapterPreviews = [];
+                }
+                else
+                {
+                    _scrollLeadingChapterPreviews.RemoveAll(entry => !entry.Matches(entry.Path, settings, width, height));
+                }
+                ++_continuousRunwayVersion;
                 previous?.Dispose();
                 RememberInstalledPaginatedChapter(paginatedIdentity, result.paginatedWeight);
                 RetainInstalledLayoutFonts();

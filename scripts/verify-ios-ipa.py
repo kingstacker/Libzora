@@ -202,6 +202,12 @@ def verify_app_bundle(
         errors.append(f"Main app MinimumOSVersion error: {error}")
         app_min_os = (15, 0, 0)
 
+    # Kindle SMTP uses the upstream Lite packages. Do not silently reintroduce
+    # the unused managed encryption assembly or its iOS AOT payload.
+    for component in sorted(app_dir.rglob("*")):
+        if component.is_file() and component.name.casefold().startswith("bouncycastle.cryptography."):
+            errors.append(f"Unexpected Bouncy Castle runtime payload: {component.relative_to(app_dir)}")
+
     # 1. Privacy manifest in main app.
     privacy_path = app_dir / "PrivacyInfo.xcprivacy"
     if not privacy_path.is_file():

@@ -57,7 +57,7 @@ enum NativeReflectionImages {
               let comma = url.prefix(128).firstIndex(of: ",") else { return nil }
         let header = url[..<comma].lowercased()
         guard header.hasPrefix("data:image/"), header.hasSuffix(";base64"),
-              let data = Data(base64Encoded: String(url[url.index(after: comma)...])),
+              let data = Data(base64Encoded: String(url[url.index(after: comma)...]), options: .ignoreUnknownCharacters),
               data.count <= maxBytes else { return nil }
         var key = Data(SHA256.hash(data: data))
         key.append(contentsOf: withUnsafeBytes(of: pixels) { Array($0) })
@@ -68,49 +68,6 @@ enum NativeReflectionImages {
         let image = UIImage(cgImage: thumbnail)
         cache.setObject(image, forKey: key as NSData, cost: thumbnail.bytesPerRow * thumbnail.height)
         return image
-    }
-}
-
-/// Serialize card decoding off the main actor when scrolling a large notebook.
-private actor ReflectionThumbnailLoader {
-    static let shared = ReflectionThumbnailLoader()
-
-    func load(_ markdown: String) -> [UIImage?] {
-        guard !Task.isCancelled else { return [] }
-        let urls = NativeReflectionDocumentCodec.previewURLs(in: markdown)
-        return urls.map { url in
-            guard !Task.isCancelled else { return nil }
-            return NativeReflectionImages.image(from: url, pixels: 240)
-        }
-    }
-}
-
-struct NativeReflectionImageStrip: View {
-    let markdown: String
-    @State private var previews: [UIImage?] = []
-
-    var body: some View {
-        HStack(spacing: 7) {
-            ForEach(previews.indices, id: \.self) { index in
-                Group {
-                    if let image = previews[index] {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "photo").foregroundStyle(NativeTheme.muted)
-                    }
-                }
-                .frame(width: 62, height: 62)
-                .background(NativeTheme.sunk)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .accessibilityLabel(L("图片"))
-                .accessibilityIdentifier("reflection.thumbnail.\(index)")
-            }
-        }
-        .task(id: markdown) {
-            previews = []
-            let loaded = await ReflectionThumbnailLoader.shared.load(markdown)
-            if !Task.isCancelled { previews = loaded }
-        }
     }
 }
 

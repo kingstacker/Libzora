@@ -252,18 +252,16 @@ struct NativeBookDetailPage: View {
                             .font(NativeTheme.font(13.5))
                             .foregroundStyle(NativeTheme.muted)
                     } else if let reflection, reflection.hasContent {
-                        if !reflection.previewMarkdown.isEmpty {
-                            NativeMarkdownView(reflection.previewMarkdown, fontSize: 13.5, muted: true)
-                                .frame(maxHeight: 150, alignment: .topLeading)
-                                .clipped()
-                        }
-                        if reflection.content.contains("![") && reflection.content.contains("](data:image/") {
-                            NativeReflectionImageStrip(markdown: reflection.content)
-                        } else if reflection.previewMarkdown.isEmpty {
-                            Text(L("（包含图片内容，轻点查看或编辑）"))
-                                .font(NativeTheme.font(13.5))
-                                .foregroundStyle(NativeTheme.secondary)
-                        }
+                        NativeMarkdownView(
+                            reflection.content,
+                            fontSize: 14,
+                            muted: false,
+                            imageMaxHeight: 160,
+                            selectable: false,
+                            blockSpacing: 8
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
+                        .clipped()
                         if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
                             Text(L("更新时间：{0}", updated))
                                 .font(NativeTheme.font(11.5, relativeTo: .caption))

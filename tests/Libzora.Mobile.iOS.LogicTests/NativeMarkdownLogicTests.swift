@@ -156,6 +156,17 @@ struct NativeMarkdownLogicTests {
         } else {
             fatalError("Expected image block at index 1")
         }
+
+        let inlineBlocks = NativeMarkdownParser.parse("前文![内联](data:image/jpeg;base64,xyz =200x100)后文")
+        check(inlineBlocks.count == 3, "Expected inline data image to split into paragraph, image, paragraph; got \(inlineBlocks.count)")
+        if case let .paragraph(first) = inlineBlocks[0].kind,
+           case let .image(alt, url) = inlineBlocks[1].kind,
+           case let .paragraph(last) = inlineBlocks[2].kind {
+            check(first == "前文" && alt == "内联" && url == "data:image/jpeg;base64,xyz" && last == "后文",
+                  "Inline data image preserves surrounding text order and strips size hint")
+        } else {
+            fatalError("Expected paragraph, image, paragraph for inline data image")
+        }
     }
 
     static func main() {

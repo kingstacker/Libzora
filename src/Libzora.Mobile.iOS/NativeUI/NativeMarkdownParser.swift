@@ -131,9 +131,39 @@ struct NativeMarkdownParser {
                 index += 1
                 continue
             }
-            blocks.append(make(.paragraph(parseParagraph())))
+            appendParagraphBlocks(parseParagraph(), to: &blocks)
         }
         return blocks
+    }
+
+    private mutating func appendParagraphBlocks(_ text: String, to blocks: inout [NativeMarkdownBlock]) {
+        guard text.contains("![") && text.contains("](data:image/") else {
+            blocks.append(make(.paragraph(text)))
+            return
+        }
+        let chars = Array(text)
+        var buffer = ""
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "!",
+               let parsed = NativeMarkdownInlineParser.parseImageBracketLink(chars, start: i, end: chars.count),
+               parsed.url.lowercased().hasPrefix("data:image/") {
+                let before = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !before.isEmpty {
+                    blocks.append(make(.paragraph(before)))
+                }
+                buffer = ""
+                blocks.append(make(.image(alt: parsed.alt, url: parsed.url)))
+                i = parsed.nextIndex
+                continue
+            }
+            buffer.append(chars[i])
+            i += 1
+        }
+        let tail = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            blocks.append(make(.paragraph(tail)))
+        }
     }
 
     private mutating func make(_ kind: NativeMarkdownBlock.Kind) -> NativeMarkdownBlock {

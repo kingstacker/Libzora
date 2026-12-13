@@ -47,7 +47,8 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
-                var segments = BuildSegments(
+                var preparedSegments = selection is null ? GetPreparedChapterSegments(document, loopSettings) : null;
+                var segments = preparedSegments ?? BuildSegments(
                     document,
                     loopSettings,
                     preserveLongSentences: LiveSpeechPlayer is not null,
@@ -58,7 +59,10 @@ public sealed partial class TtsService : IDisposable
                 var startIndex = 0;
                 if (firstDocument)
                 {
-                    (segments, startIndex) = AlignStartingSegment(segments, document.Text, document.StartOffset);
+                    if (preparedSegments is null)
+                        (segments, startIndex) = AlignStartingSegment(segments, document.Text, document.StartOffset);
+                    else
+                        startIndex = FindStartingSegment(segments, document.StartOffset);
                 }
                 firstDocument = false;
                 SetCurrentChapter(document, segments, startIndex, generation);
@@ -101,7 +105,9 @@ public sealed partial class TtsService : IDisposable
                         segments.Count,
                         generation);
                     TtsResult? result = null;
-                    var livePlayer = LiveSpeechPlayer;
+                    // Prepared audio starts at the containing segment rather than
+                    // re-synthesizing a suffix when resuming mid-segment.
+                    var livePlayer = preparedSegments is null ? LiveSpeechPlayer : null;
                     if (livePlayer is null)
                     {
                         using var generationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -111,11 +117,12 @@ public sealed partial class TtsService : IDisposable
                             if (_requestedSegmentIndex >= 0) generationCancellation.Cancel();
                             else _playbackCancellation = generationCancellation;
                         }
-                        var audioTask = _queue!.GetOrCreateForPlaybackAsync(
-                            item,
-                            generationCancellation.Token);
-                        FillAudioBuffer(segments, index, document, activeSettings,
-                            activeSettings.PrefetchCount, cancellationToken);
+                        var audioTask = preparedSegments is null
+                            ? _queue!.GetOrCreateForPlaybackAsync(item, generationCancellation.Token)
+                            : _queue!.ReadPreparedAudioAsync(item, generationCancellation.Token);
+                        if (preparedSegments is null)
+                            FillAudioBuffer(segments, index, document, activeSettings,
+                                activeSettings.PrefetchCount, cancellationToken);
 
                         // Start the next-chapter request after the current item
                         // and its local look-ahead have entered the queue. This
@@ -133,6 +140,7 @@ public sealed partial class TtsService : IDisposable
                             || index + AudioBufferDepth(activeSettings.PrefetchCount) >= segments.Count;
                         if (!nextChapterPrefetchStarted
                             && selection is null
+                            && preparedSegments is null
                             && activeSettings.PrefetchCount > 0
                             && nextChapterPrefetchDue
                             && _prefetchDocumentAccessor is not null)
@@ -148,7 +156,7 @@ public sealed partial class TtsService : IDisposable
                         try
                         {
                             result = await audioTask.ConfigureAwait(false);
-                            if (startupBufferNeeded && result.IsSuccess
+                            if (preparedSegments is null && startupBufferNeeded && result.IsSuccess
                                 && _engine?.Id == FishAudioTtsEngine.ProviderId)
                             {
                                 await WaitForStartupBufferAsync(segments, index, document,

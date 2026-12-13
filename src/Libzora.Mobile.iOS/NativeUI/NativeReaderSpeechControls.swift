@@ -15,6 +15,7 @@ struct NativeReaderSpeechControls: View {
     let setSpeed: (Double) -> Void
     let setSleepTimer: (Int, Bool) -> Void
     let settings: () -> Void
+    let offline: (() -> Void)?
     let pause: () -> Void
     let stop: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -144,6 +145,19 @@ struct NativeReaderSpeechControls: View {
             ))
             .accessibilityLabel(L("睡眠定时"))
             .accessibilityIdentifier("reader.speech.sleep")
+            if let offline {
+                Button {
+                    interaction += 1
+                    offline()
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 15, weight: .regular))
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(L("离线听书"))
+                .accessibilityIdentifier("reader.speech.cache.open")
+            }
             Button {
                 interaction += 1
                 settings()

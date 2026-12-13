@@ -257,6 +257,7 @@ Large services are split by responsibility so one change opens one file:
   `NativeReaderOpenPolicy.swift` — revision-safe latest-intent queue and active-open deduplication;
   `NativeBridge.Footnotes.swift` — session-scoped footnote event routing and isolated late-footer-refresh regression hooks.
 - iOS governs connectivity on genuine requests. `IOSMobileHost` honors older offline choices by pausing automatic work until an explicit sign-in or saving enabled automatic sync; legal onboarding and feature disclosures remain separate. Profile, local reading and backup key controls do not depend on network status.
+- `NativeReaderSpeechCache.swift` — iOS chapter selection, current engine/model/voice, exact-cache availability and cancellable chapter job status. The reader owns cache generation and privacy authorization; the sheet polls only while visible.
 - `NativeReaderEntryPresentation.swift`, `NativeReaderPresentationPolicy.swift` — first-drawn-frame and viewport acknowledgement gating, stable loading cover and cancellation.
 - `NativeReaderFooterTapTarget.swift` — transparent native footer input without merging chapter/position accessibility labels or opening a book illustration.
 - `NativeReaderOpenDiagnostics.swift` — opt-in Debug request/first-frame/error-frame/3D-flight timing without book identifiers or content (`--libzora-test-reader-open-metrics`); `tests/Libzora.Mobile.iOS.UITests/analyze-reader-open-timings.py` pairs stages with externally numbered real-book attempts.

@@ -386,6 +386,12 @@ final class NativeStore: ObservableObject {
         }
 #if DEBUG
         let testArguments = ProcessInfo.processInfo.arguments
+        if let fixture = try NativeSpeechCachePreview.reply(command, args) {
+            guard let value = fixture as? Value else {
+                throw NativeFailure(message: "Unexpected offline cache preview reply type")
+            }
+            return value
+        }
         if command == "reflection.get", args["editor"] as? Bool == true,
            testArguments.contains("--libzora-test-editor-load-failure"), !reflectionLoadFailureInjected {
             reflectionLoadFailureInjected = true

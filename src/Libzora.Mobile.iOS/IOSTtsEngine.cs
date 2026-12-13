@@ -19,11 +19,13 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AVSpeechSynthesizer _speech = new();
     private readonly string _directory;
+    private readonly bool _requireExactVoice;
     private bool _disposed;
 
-    public IOSTtsEngine(string directory)
+    public IOSTtsEngine(string directory, bool requireExactVoice = false)
     {
         _directory = directory;
+        _requireExactVoice = requireExactVoice;
         Directory.CreateDirectory(directory);
     }
 
@@ -111,9 +113,14 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
         var path = Path.Combine(_directory, id + ".wav");
         try
         {
+            var explicitVoice = _requireExactVoice && options.Voice != TtsOptions.DefaultVoice;
+            var voice = explicitVoice ? AVSpeechSynthesisVoice.FromIdentifier(options.Voice)
+                : SelectVoice(options.Voice, text, options.Language);
+            if (explicitVoice && voice is null)
+                return TtsResult.Failure("所选系统语音未下载，请在系统设置中下载后重试。");
             var utterance = new AVSpeechUtterance(text)
             {
-                Voice = SelectVoice(options.Voice, text, options.Language),
+                Voice = voice,
                 Rate = MapRate(options.RatePercent),
                 PitchMultiplier = Math.Clamp(1f + options.PitchHz / 100f, 0.5f, 2f),
                 Volume = Math.Clamp((options.VolumePercent + 100) / 100f, 0f, 1f),

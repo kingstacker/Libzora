@@ -3,12 +3,13 @@ import UIKit
 import CoreText
 
 private enum ReaderPanel: String, Identifiable {
-    case toc, typography, speech, assistant, translation, info
+    case toc, typography, speech, speechCache, assistant, translation, info
     var id: String { rawValue }
     var title: String {
         switch self {
         case .toc: return L("目录"); case .typography: return L("阅读设置")
         case .speech: return L("朗读设置"); case .assistant: return L("AI 助手")
+        case .speechCache: return L("离线听书")
         case .translation: return L("翻译"); case .info: return L("注释")
         }
     }
@@ -101,6 +102,7 @@ struct NativeReaderPage: View {
     private let chromeSideInset: CGFloat = 8
     private let footerHeight: CGFloat = 24
     private var reader: ReaderSnapshot { session.state }
+    private var supportsSpeechCache: Bool { reader.ready && !reader.isPdf && !reader.isManga }
     private var speechActive: Bool { reader.speechState != 0 && reader.speechState != 4 }
     private var footerFont: Font {
         reader.isPdf
@@ -1009,8 +1011,7 @@ struct NativeReaderPage: View {
             }.font(.system(size: 17, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(.horizontal, -10).padding(.top, 2)
             HStack(spacing: 0) {
                 tool(L("目录"), "list.bullet", identifier: "reader.目录", compactKey: "contents") { panel = .toc }
-                tool(reader.speechState == 0 || reader.speechState == 4 ? L("听书") : L("停止"), "headphones",
-                     identifier: reader.speechState == 0 || reader.speechState == 4 ? "reader.听书" : "reader.停止") { run(speechActive ? "speechStop" : "speech") }
+                speechTool
                 tool("AI", "sparkles", identifier: "reader.AI") { openAssistant(with: "") }
                 tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版", compactKey: reader.isPdf ? nil : "type") { panel = .typography }
                     .popover(isPresented: typographyPopover, arrowEdge: .bottom) {
@@ -1032,6 +1033,24 @@ struct NativeReaderPage: View {
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
             .frame(maxWidth: .infinity)
     }
+    @ViewBuilder private var speechTool: some View {
+        let button = tool(speechActive ? L("停止") : L("听书"), "headphones",
+                          identifier: speechActive ? "reader.停止" : "reader.听书") {
+            run(speechActive ? "speechStop" : "speech")
+        }
+        if supportsSpeechCache {
+            button.contextMenu {
+                Button { panel = .speechCache } label: {
+                    Label(L("离线听书"), systemImage: "arrow.down.circle")
+                }
+                .accessibilityIdentifier("reader.speech.cache.menu")
+            }
+            .accessibilityAction(named: Text(L("离线听书"))) { panel = .speechCache }
+        } else {
+            button
+        }
+    }
+
     private func selectionBar(_ text: String, width: CGFloat) -> some View {
         let blocked = reader.selectionBounds?.blocksMarkup == true
         let reason = blocked ? L("跨页 PDF 选区暂不支持划线和笔记。") : ""
@@ -1170,6 +1189,7 @@ struct NativeReaderPage: View {
                                       close: { self.panel = nil })
         case .typography: NativeTypography(store: store, isPdf: reader.isPdf)
         case .speech: NativeSpeechSettings(store: store, close: { self.panel = nil })
+        case .speechCache: NativeReaderSpeechCache(store: store)
         case .assistant: NativeAssistant(
             store: store,
             chat: session.aiChat(for: book.id),
@@ -1336,7 +1356,7 @@ struct NativeReaderPage: View {
                         suspended: panel != nil || showingSearchResults || (assistantOpen && !docksAssistantSidebar), expanded: $speechExpanded,
                         setSpeed: { next in run("speechSpeed", ["speed": next]) },
                         setSleepTimer: { mins, afterChapter in run("speechSleep", ["minutes": mins, "afterChapter": afterChapter]) },
-                        settings: { panel = .speech }, pause: { run("speechPause") }, stop: { run("speechStop") })
+                        settings: { panel = .speech }, offline: supportsSpeechCache ? { panel = .speechCache } : nil, pause: { run("speechPause") }, stop: { run("speechStop") })
                 }
                 if reader.chromeVisible && reader.ready {
                     bottomBar

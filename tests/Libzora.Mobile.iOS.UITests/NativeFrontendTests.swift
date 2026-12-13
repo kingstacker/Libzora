@@ -173,6 +173,9 @@ final class NativeFrontendTests: XCTestCase {
         // Tests start on the shelf rather than reopening the last reading
         // session left by an earlier run.
         app.launchArguments = ["--libzora-disable-restore", "--libzora-enable-registration"]
+        if name.contains("testReaderOfflineCacheChapterSelectionAndCancellation") {
+            app.launchArguments += ["--libzora-test-speech-cache"]
+        }
         if name.contains("testOfflineBackupKey") {
             app.launchArguments += ["-libzora.network.choice.v1", "offline"]
         }
@@ -338,6 +341,52 @@ final class NativeFrontendTests: XCTestCase {
                                   assertCentered: true, sourceIsColumn: false)
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.1)).tap()
         XCTAssertTrue(waitUntil { !self.app.buttons["书籍详情"].exists && book.isHittable })
+    }
+
+    func testReaderOfflineCacheChapterSelectionAndCancellation() throws {
+        try openBook(containing: "Native UI EPUB")
+        let listen = app.buttons["reader.听书"]
+        XCTAssertTrue(listen.waitForExistence(timeout: 5))
+        listen.press(forDuration: 0.9)
+        let identifier = app.buttons["reader.speech.cache.menu"]
+        let menuAction = identifier.exists ? identifier : app.buttons["离线听书"]
+        XCTAssertTrue(menuAction.waitForExistence(timeout: 5))
+        menuAction.tap()
+
+        let page = app.navigationBars["离线听书"]
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        let config = app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch
+        XCTAssertTrue(config.waitForExistence(timeout: 8))
+        XCTAssertTrue(config.label.contains("S2 Pro"))
+        XCTAssertTrue(config.label.contains("Fixture Voice"))
+        XCTAssertFalse(app.alerts["听书隐私授权"].exists, "Reading status alone must not prompt.")
+
+        let start = app.buttons["reader.speech.cache.start"]
+        let alreadyCached = app.buttons["reader.speech.cache.chapter.0"]
+        let first = app.buttons["reader.speech.cache.chapter.1"]
+        let second = app.buttons["reader.speech.cache.chapter.2"]
+        let third = app.buttons["reader.speech.cache.chapter.3"]
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertTrue((alreadyCached.value as? String ?? "").contains("已可离线播放"))
+        XCTAssertFalse(alreadyCached.isEnabled)
+        first.tap()
+        second.tap()
+        XCTAssertFalse(third.isEnabled)
+        XCTAssertTrue(start.label.contains("发送并缓存"))
+        XCTAssertTrue(start.label.contains("2"))
+        start.tap()
+        let cancel = app.buttons["reader.speech.cache.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        attachScreenshot("离线听书-章节缓存进度")
+        cancel.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertFalse((first.value as? String ?? "").contains("已可离线播放"))
+        second.tap()
+        start.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { (first.value as? String ?? "").contains("已可离线播放") })
+        XCTAssertFalse(first.isEnabled)
+        XCTAssertFalse((second.value as? String ?? "").contains("已可离线播放"))
+        attachScreenshot("离线听书-选中章节已缓存")
     }
 
     func testSpeechControlsAutoDockAndRemainUsable() throws {

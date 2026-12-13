@@ -504,6 +504,11 @@ public sealed class TtsPlaybackQueue : IDisposable
             cancellationToken);
     }
 
+    /// <summary>Playback of a prepared chapter must never request synthesis for an evicted file.</summary>
+    public async Task<TtsResult> ReadPreparedAudioAsync(TtsQueueItem item, CancellationToken cancellationToken)
+        => await ReadCachedAsync(item, recordMetricHit: true, cancellationToken).ConfigureAwait(false)
+            ?? TtsResult.Failure("部分缓存音频不可用。");
+
     private async Task<TtsResult?> ReadCachedAsync(TtsQueueItem item, bool recordMetricHit, CancellationToken token)
     {
         var path = await _cache.FindAsync(item.BookKey, item.ChapterKey,

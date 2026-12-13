@@ -267,12 +267,18 @@ struct NativeReflectionTextView: UIViewRepresentable {
                     } else {
                         activeQuoteBlock = line.lineRange
                     }
-                    storage.addAttribute(.paragraphStyle, value: style.quoteParagraphStyle, range: line.lineRange)
+                    let isSource = contentRange.length > 0
+                        && NativeMarkdownParser.materialQuoteSource((text as NSString).substring(with: contentRange)) != nil
+                    let quoteStyle = isSource ? style.quoteSourceParagraphStyle : style.quoteParagraphStyle
+                    let quoteFont = isSource ? style.quoteSourceFont : style.bodyFont
+                    storage.addAttribute(.paragraphStyle, value: quoteStyle, range: line.lineRange)
                     if contentRange.length > 0 {
-                        storage.addAttribute(.foregroundColor, value: LiveMarkdownStyle.secondaryColor, range: contentRange)
+                        storage.addAttributes([.font: quoteFont, .foregroundColor: LiveMarkdownStyle.secondaryColor], range: contentRange)
                     }
                     styleSyntax(prefixRange, active: lineActive, storage: storage, style: style)
-                    applyInlineSpans(in: text, range: contentRange, baseFont: style.bodyFont, baseColor: LiveMarkdownStyle.secondaryColor, selection: savedSelection, storage: storage, style: style)
+                    if !isSource {
+                        applyInlineSpans(in: text, range: contentRange, baseFont: quoteFont, baseColor: LiveMarkdownStyle.secondaryColor, selection: savedSelection, storage: storage, style: style)
+                    }
 
                 case let .unorderedList(prefixRange, contentRange):
                     flushQuote(&activeQuoteBlock, into: &quoteBlocks)
@@ -613,6 +619,8 @@ private struct LiveMarkdownStyle {
     let codeFont: UIFont
     let baseParagraphStyle: NSParagraphStyle
     let quoteParagraphStyle: NSParagraphStyle
+    let quoteSourceParagraphStyle: NSParagraphStyle
+    let quoteSourceFont: UIFont
     let listParagraphStyle: NSParagraphStyle
     let ruleParagraphStyle: NSParagraphStyle
 
@@ -620,6 +628,8 @@ private struct LiveMarkdownStyle {
         self.useSystemFont = useSystemFont
         let metrics = UIFontMetrics(forTextStyle: .body)
         self.bodyFont = metrics.scaledFont(for: NativeTheme.uiKitFont(15.5, useSystem: useSystemFont))
+        self.quoteSourceFont = UIFontMetrics(forTextStyle: .caption1)
+            .scaledFont(for: NativeTheme.uiKitFont(12.5, useSystem: useSystemFont))
         self.syntaxFont = metrics.scaledFont(for: NativeTheme.uiKitFont(14, useSystem: useSystemFont))
         self.codeFont = metrics.scaledFont(for: UIFont.monospacedSystemFont(ofSize: 13.5, weight: .regular))
 
@@ -629,11 +639,22 @@ private struct LiveMarkdownStyle {
         self.baseParagraphStyle = base
 
         let quote = NSMutableParagraphStyle()
-        quote.lineSpacing = 4.5
+        quote.lineSpacing = 5
         quote.paragraphSpacing = 4
-        quote.firstLineHeadIndent = 14
-        quote.headIndent = 14
+        quote.firstLineHeadIndent = 13
+        quote.headIndent = 13
+        quote.tailIndent = -4
+        quote.alignment = .justified
+        quote.lineBreakStrategy = []
         self.quoteParagraphStyle = quote
+
+        let source = NSMutableParagraphStyle()
+        source.firstLineHeadIndent = quote.firstLineHeadIndent
+        source.headIndent = quote.headIndent
+        source.tailIndent = quote.tailIndent
+        source.alignment = .right
+        source.paragraphSpacing = 8
+        self.quoteSourceParagraphStyle = source
 
         let list = NSMutableParagraphStyle()
         list.lineSpacing = 4.5

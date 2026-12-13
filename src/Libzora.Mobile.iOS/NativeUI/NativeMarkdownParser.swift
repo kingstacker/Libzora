@@ -76,14 +76,18 @@ struct NativeMathRun: Equatable {
 
 struct NativeMarkdownParser {
     private var lines: [String]
+    private let preserveParagraphIndentation: Bool
     private var index = 0
     private var nextId = 0
 
-    static func parse(_ source: String) -> [NativeMarkdownBlock] {
+    static func parse(_ source: String, preserveParagraphIndentation: Bool = false) -> [NativeMarkdownBlock] {
         let normalized = source
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        var parser = NativeMarkdownParser(lines: normalized.components(separatedBy: "\n"))
+        var parser = NativeMarkdownParser(
+            lines: normalized.components(separatedBy: "\n"),
+            preserveParagraphIndentation: preserveParagraphIndentation
+        )
         return parser.parseBlocks()
     }
 
@@ -239,7 +243,7 @@ struct NativeMarkdownParser {
             inner.append(content)
             index += 1
         }
-        return NativeMarkdownParser.parse(inner.joined(separator: "\n"))
+        return nestedBlocks(inner.joined(separator: "\n"))
     }
 
     private mutating func parseList() -> [NativeMarkdownListItem] {
@@ -295,7 +299,7 @@ struct NativeMarkdownParser {
                     if !extraLines.isEmpty {
                         let last = items[items.count - 1]
                         let mergedBlocks: [NativeMarkdownBlock]
-                        let nested = NativeMarkdownParser.parse(extraLines.joined(separator: "\n"))
+                        let nested = nestedBlocks(extraLines.joined(separator: "\n"))
                         if case let .paragraph(existing) = last.blocks.last?.kind,
                            nested.count == 1,
                            case let .paragraph(addition) = nested[0].kind,
@@ -329,7 +333,7 @@ struct NativeMarkdownParser {
                     text = String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 }
             }
-            let itemBlocks = text.isEmpty ? [] : NativeMarkdownParser.parse(text)
+            let itemBlocks = text.isEmpty ? [] : nestedBlocks(text)
             items.append(NativeMarkdownListItem(
                 level: level,
                 marker: item.ordered ? "\(item.number)." : "•",
@@ -365,10 +369,21 @@ struct NativeMarkdownParser {
             if !parts.isEmpty, Self.startsBlock(raw) { break }
             if !parts.isEmpty, trimmed.contains("|"), index + 1 < lines.count,
                Self.isTableSeparator(lines[index + 1]) { break }
-            parts.append(trimmed)
+            if preserveParagraphIndentation {
+                // Markdown structure is still recognized above. Only display prose
+                // keeps leading whitespace, such as a captured CJK two-em indent.
+                let end = raw.lastIndex { !$0.isWhitespace }.map { raw.index(after: $0) } ?? raw.startIndex
+                parts.append(String(raw[..<end]))
+            } else {
+                parts.append(trimmed)
+            }
             index += 1
         }
         return parts.joined(separator: "\n")
+    }
+
+    private func nestedBlocks(_ source: String) -> [NativeMarkdownBlock] {
+        Self.parse(source, preserveParagraphIndentation: preserveParagraphIndentation)
     }
 
     private mutating func parseTable() -> NativeMarkdownTable {
@@ -1217,4 +1232,36 @@ enum NativeMarkdownMathFormatter {
         "quad": "  ", "qquad": "    ",
         "mathbbR": "ℝ", "mathbbN": "ℕ", "mathbbZ": "ℤ", "mathbbQ": "ℚ", "mathbbC": "ℂ"
     ]
+}
+
+// Presentation-only helpers used by Reading Materials, never by the saved or
+// exported reflection document.
+extension NativeMarkdownParser {
+    static func materialQuoteSource(_ block: NativeMarkdownBlock?) -> String? {
+        guard let block, case let .paragraph(text) = block.kind else { return nil }
+        return materialQuoteSource(text)
+    }
+
+    static func materialQuoteSource(_ text: String) -> String? {
+        guard !text.contains("\n"), text.hasPrefix("--《"), text.hasSuffix("》"),
+              text.count > 4 else { return nil }
+        return String(text.dropFirst(2))
+    }
+}
+
+extension NativeMarkdownInlineParser {
+    static func plainProse(_ source: String) -> String? {
+        var plain = ""
+        for token in parse(source) {
+            switch token {
+            case .lineBreak:
+                plain.append("\n")
+            case let .text(text, style, link) where style.isEmpty && link == nil:
+                plain.append(text)
+            default:
+                return nil
+            }
+        }
+        return plain
+    }
 }

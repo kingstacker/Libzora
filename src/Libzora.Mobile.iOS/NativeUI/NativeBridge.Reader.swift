@@ -349,6 +349,7 @@ extension NativeStore {
         let footerVisible = !preferences.mangaMode && preferences.readerProgressDisplay != 4
         let bodyInset = min(64, max(16, preferences.readerBodyPadding))
         let isContinuousScroll = !isPdfOrManga && preferences.readerFlowMode == 0 && !preferences.readerVerticalWriting
+        let isWebtoon = !isPdfOnly && preferences.mangaMode && preferences.mangaDirection == 2
         let bottomInset = NativeAdaptiveLayout.readerSurfaceBottomInset(
             isContinuousScroll: isContinuousScroll,
             isPdf: isPdfOnly,
@@ -359,7 +360,7 @@ extension NativeStore {
         )
         let isRegularWidth = window.traitCollection.horizontalSizeClass == .regular
         let topInset = NativeAdaptiveLayout.readerSurfaceTopInset(
-            isContinuousScroll: isContinuousScroll,
+            isContinuousScroll: isContinuousScroll || isWebtoon,
             isPdfOrManga: isPdfOrManga,
             isRegularWidth: isRegularWidth,
             safeTopInset: safe.top,

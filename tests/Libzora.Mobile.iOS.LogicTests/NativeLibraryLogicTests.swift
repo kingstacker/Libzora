@@ -141,6 +141,10 @@ struct NativeLibraryLogicTests {
                 safeTopInset: 62, bodyInset: 24) == 0,
               "Continuous scroll reads edge-to-edge under the top safe area")
         check(NativeAdaptiveLayout.readerSurfaceTopInset(
+                isContinuousScroll: true, isPdfOrManga: true, isRegularWidth: false,
+                safeTopInset: 62, bodyInset: 24) == 0,
+              "Webtoon manga scrolls edge-to-edge under the top safe area while paged manga keeps safe top")
+        check(NativeAdaptiveLayout.readerSurfaceTopInset(
                 isContinuousScroll: false, isPdfOrManga: false, isRegularWidth: true,
                 safeTopInset: 0, bodyInset: 24) == 0
               && NativeAdaptiveLayout.readerSurfaceTopInset(
@@ -191,6 +195,11 @@ struct NativeLibraryLogicTests {
                 isContinuousScroll: false, isPdf: true, isManga: false,
                 footerVisible: false, safeBottomInset: 0, bodyInset: 24) == 0,
               "PDF reserves footer height when shown and tightens bottom safe area when hidden")
+        check(NativeAdaptiveLayout.readerStatusBarBackdropHeight(statusBarVisible: true, safeTopInset: 62) == 82
+              && NativeAdaptiveLayout.readerStatusBarBackdropHeight(statusBarVisible: true, safeTopInset: 24) == 44
+              && NativeAdaptiveLayout.readerStatusBarBackdropHeight(statusBarVisible: true, safeTopInset: 0) == 0
+              && NativeAdaptiveLayout.readerStatusBarBackdropHeight(statusBarVisible: false, safeTopInset: 62) == 0,
+              "Status-bar blur backdrop appears only when the status bar is visible over a non-zero top safe area")
     }
 
     private static func testReadingFormats() {

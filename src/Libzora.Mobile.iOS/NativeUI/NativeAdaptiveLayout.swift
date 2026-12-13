@@ -186,6 +186,15 @@ enum NativeAdaptiveLayout {
         return min(safeBottom, 12)
     }
 
+    /// Height of the frosted top backdrop shown behind the system status bar
+    /// whenever reader chrome reveals time/battery over edge-to-edge content.
+    static func readerStatusBarBackdropHeight(statusBarVisible: Bool, safeTopInset: CGFloat) -> CGFloat {
+        guard statusBarVisible else { return 0 }
+        let safeTop = safeTopInset.isFinite ? max(0, safeTopInset) : 0
+        guard safeTop > 0 else { return 0 }
+        return safeTop + 20
+    }
+
     private static func finiteWidth(_ width: CGFloat) -> CGFloat {
         width.isFinite ? max(0, width) : 0
     }

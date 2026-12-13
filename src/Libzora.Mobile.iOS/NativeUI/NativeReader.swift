@@ -118,6 +118,9 @@ struct NativeReaderPage: View {
             && store.preferences.readerFlowMode == 0
             && !store.preferences.readerVerticalWriting
     }
+    private var isWebtoonMode: Bool {
+        reader.isManga && store.preferences.mangaDirection == 2
+    }
     private var readerBottomInset: CGFloat {
         guard footerVisible else { return 0 }
         if reader.isPdf || isContinuousScrollMode { return footerHeight }
@@ -261,12 +264,17 @@ struct NativeReaderPage: View {
             let compactSafeTop = isLandscape
                 ? 0
                 : max(safeInsets.top, cachedTopInsetByOrientation[false] ?? store.readerInitialTopSafeInset)
+            let effectiveTopSafe = horizontalSizeClass == .regular ? safeInsets.top : compactSafeTop
             let surfaceTopInset = NativeAdaptiveLayout.readerSurfaceTopInset(
-                isContinuousScroll: isContinuousScrollMode,
+                isContinuousScroll: isContinuousScrollMode || isWebtoonMode,
                 isPdfOrManga: reader.isPdf || reader.isManga,
                 isRegularWidth: horizontalSizeClass == .regular,
-                safeTopInset: horizontalSizeClass == .regular ? safeInsets.top : compactSafeTop,
+                safeTopInset: effectiveTopSafe,
                 bodyInset: CGFloat(bodyInset)
+            )
+            let statusBarBackdropHeight = NativeAdaptiveLayout.readerStatusBarBackdropHeight(
+                statusBarVisible: openTransition == nil && reader.chromeVisible,
+                safeTopInset: effectiveTopSafe
             )
             let surfaceBottomInset = NativeAdaptiveLayout.readerSurfaceBottomInset(
                 isContinuousScroll: isContinuousScrollMode,
@@ -344,6 +352,8 @@ struct NativeReaderPage: View {
                             .accessibilityIdentifier("reader.search.dismiss")
                     }
                     if entryInteractive {
+                        statusBarBackdrop(height: statusBarBackdropHeight, width: fullSize.width)
+                            .zIndex(9)
                         topChromeOverlay(
                             safeInsets: safeInsets,
                             readingViewportWidth: readingViewportWidth,
@@ -1219,6 +1229,35 @@ struct NativeReaderPage: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+    }
+
+    @ViewBuilder
+    private func statusBarBackdrop(height: CGFloat, width: CGFloat) -> some View {
+        Group {
+            if height > 0 {
+                ZStack {
+                    Rectangle().fill(.regularMaterial)
+                    paper.opacity(0.45)
+                }
+                .frame(width: width, height: height)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: 0.65),
+                            .init(color: .black.opacity(0.6), location: 0.82),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: height > 0)
     }
 
     @ViewBuilder

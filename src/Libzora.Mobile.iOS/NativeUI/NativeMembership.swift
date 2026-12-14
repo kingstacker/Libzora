@@ -69,19 +69,9 @@ struct NativeMembershipSections: View {
                                     refresh: { perform { await refresh() } }, signOut: onSignOut)
             }
             Section {
-                VStack(spacing: 8) {
-                    ForEach(NativeMembershipPlan.allCases) { plan in
-                        Button {
-                            selectedPlan = plan
-                            showingPlan = true
-                        } label: {
-                            NativeMembershipPlanCard(plan: plan, current: currentPlan == plan)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(plan.title)
-                        .accessibilityValue(currentPlan == plan ? L("当前方案") : "")
-                        .accessibilityIdentifier("membership.plan.\(plan.rawValue)")
-                    }
+                NativeMembershipCards(currentPlan: currentPlan) { plan in
+                    selectedPlan = plan
+                    showingPlan = true
                 }
                 // One hidden push link keeps Form from taking over the card taps
                 // and drawing a second disclosure chevron on every card.
@@ -95,6 +85,9 @@ struct NativeMembershipSections: View {
                 .listRowSeparator(.hidden)
             } header: {
                 Text(L("会员方案"))
+                    .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
+                    .foregroundStyle(NativeTheme.ink)
+                    .accessibilityAddTraits(.isHeader)
             }
             Section(devicesSectionHeader) {
                 if let details {
@@ -319,88 +312,6 @@ struct NativeMembershipSections: View {
             let _: MessageResult = try await store.request("settings.membership.kick", ["deviceId": device.deviceId])
             try await store.reloadAccount()
             if store.account?.isLoggedIn == true { await refresh() }
-        }
-    }
-}
-
-private struct NativeMembershipPlanCard: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var textSize
-    let plan: NativeMembershipPlan
-    let current: Bool
-
-    private var ink: Color { plan == .lifetime ? .white : NativeTheme.ink }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                title
-                if current && textSize.isAccessibilitySize { badge }
-            }
-            Spacer(minLength: 0)
-            if current && !textSize.isAccessibilitySize { badge }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.78))
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(minHeight: 55)
-        .background {
-            switch plan {
-            case .free:
-                shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
-            case .trial:
-                shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    .overlay { shape.strokeBorder(NativeTheme.planTrial.opacity(0.11), lineWidth: 1) }
-            case .lifetime:
-                shape.fill(LinearGradient(
-                    colors: scheme == .dark
-                        ? [Color(red: 0.31, green: 0.27, blue: 0.44), Color(red: 0.36, green: 0.32, blue: 0.48)]
-                        : [Color(red: 0.36, green: 0.35, blue: 0.48), Color(red: 0.39, green: 0.39, blue: 0.52)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-                .overlay(alignment: .trailing) {
-                    NativeMembershipBookPages()
-                        .stroke(.white.opacity(0.14), lineWidth: 1)
-                        .frame(width: 104)
-                        .padding(.trailing, 18)
-                        .accessibilityHidden(true)
-                }
-                .clipShape(shape)
-            }
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var title: some View {
-        Text(plan.title)
-            .font(NativeTheme.font(18, relativeTo: .headline))
-            .foregroundStyle(ink)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var badge: some View {
-        NativePlanBadge(text: L("当前方案"), accent: plan == .lifetime ? .white : NativeTheme.success)
-    }
-}
-
-/// Small decorative page edges echo the desktop plan and leave the label legible.
-private struct NativeMembershipBookPages: Shape {
-    func path(in rect: CGRect) -> Path {
-        let fold = CGPoint(x: rect.width * 0.38, y: rect.height * 1.06)
-        return Path { path in
-            for index in 0..<6 {
-                let layer = CGFloat(index)
-                path.move(to: CGPoint(x: 0, y: rect.height * (0.70 + layer * 0.055)))
-                path.addQuadCurve(to: fold,
-                                  control: CGPoint(x: rect.width * 0.25, y: rect.height * (0.70 + layer * 0.04)))
-                path.addQuadCurve(to: CGPoint(x: rect.width, y: rect.height * (0.05 + layer * 0.13)),
-                                  control: CGPoint(x: rect.width * (0.64 + layer * 0.035),
-                                                   y: rect.height * (0.11 + layer * 0.10)))
-            }
         }
     }
 }

@@ -14,6 +14,33 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         }
     }
 
+    enum Presentation {
+        case readingPass, compact
+    }
+
+    var presentation: Presentation {
+        switch self {
+        case .lifetime: return .readingPass
+        case .free, .trial: return .compact
+        }
+    }
+
+    var cardTitle: String {
+        switch self {
+        case .free: return L("免费")
+        case .trial: return L("7 天试用")
+        case .lifetime: return title
+        }
+    }
+
+    var cardSubtitle: String {
+        switch self {
+        case .free: return duration
+        case .trial: return L("体验会员权益")
+        case .lifetime: return L("一次买断")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .free: return "book"

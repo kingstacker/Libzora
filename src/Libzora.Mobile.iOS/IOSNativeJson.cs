@@ -198,6 +198,10 @@ internal static class IOSReaderPrivacy
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy
 {
+    // A local backup key does not imply a previous storage choice.
+    internal static bool MayPreviewICloud(S3SyncSettings profile) =>
+        profile == new S3SyncSettings { EncryptionKey = profile.EncryptionKey, AccountRegion = profile.AccountRegion };
+
     internal static bool MayRunSavedSync(S3SyncSettings saved, string? selectedProviderId) =>
         saved.Enabled && !string.IsNullOrEmpty(selectedProviderId)
             && string.Equals(saved.EffectiveProviderId, selectedProviderId, StringComparison.Ordinal);

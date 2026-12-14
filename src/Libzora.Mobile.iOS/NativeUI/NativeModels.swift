@@ -227,7 +227,7 @@ extension SyncForm {
     /// Never bridge dormant provider secrets when operating another connection.
     func connectionArguments() throws -> [String: Any] {
         guard let all = try requestObject(self) as? [String: Any] else { throw CocoaError(.coderInvalidValue) }
-        let keys = Set(["provider", "providerId", "enabled", "automaticSyncEnabled", "downloadBookFilesOnSync", "prefix"]
+        let keys = Set(["provider", "providerId", "enabled", "automaticSyncEnabled", "downloadBookFilesOnSync"]
             + (providerKind?.connectionFields ?? []))
         return all.filter { keys.contains($0.key) }
     }

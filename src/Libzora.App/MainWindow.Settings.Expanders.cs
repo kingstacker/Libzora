@@ -100,7 +100,14 @@ public partial class MainWindow
         EnsureSyncProviderItems();
         S3SyncEnabledCheck.IsCheckedChanged += (_, _) => HandleS3SyncToggleChanged(S3SyncEnabledCheck);
         S3AutomaticSyncCheck.IsCheckedChanged += (_, _) => HandleS3SyncToggleChanged(S3AutomaticSyncCheck);
-        ToggleSwitch[] switches = [S3DownloadBookFilesCheck, S3PathStyleCheck, S3SkipTlsVerifyCheck];
+        S3DownloadBookFilesCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (_suppressS3SettingsDraftTracking) return;
+            S3SettingsFieldChanged();
+            if (SelectedSyncProvider == SyncProvider.ICloud)
+                _ = PersistICloudToggleAsync(S3DownloadBookFilesCheck);
+        };
+        ToggleSwitch[] switches = [S3PathStyleCheck, S3SkipTlsVerifyCheck];
         foreach (var control in switches) control.IsCheckedChanged += (_, _) => S3SettingsFieldChanged();
         TextBox[] fields = [S3EndpointBox, S3AccessKeyBox, S3SecretKeyBox, S3BucketBox, S3RegionBox, S3PrefixBox,
             S3EncryptionKeyBox, S3EncryptionKeyConfirmBox,
@@ -114,6 +121,19 @@ public partial class MainWindow
         foreach (var control in numbers) control.ValueChanged += (_, _) => S3SettingsFieldChanged();
         SyncProviderBox.SelectionChanged += (_, _) =>
         {
+            if (!_suppressS3SettingsDraftTracking
+                && (SelectedSyncProvider == SyncProvider.ICloud || ICloudConnectionPanel.IsVisible))
+            {
+                // Previewing another provider must never enable it.
+                _suppressS3SettingsDraftTracking = true;
+                try
+                {
+                    var saved = _s3SyncStoredSettings.Settings;
+                    S3SyncEnabledCheck.IsChecked = saved.Provider == SelectedSyncProvider && saved.Enabled
+                        && !string.IsNullOrWhiteSpace(saved.EncryptionKey);
+                }
+                finally { _suppressS3SettingsDraftTracking = false; }
+            }
             UpdateSyncProviderControls();
             S3SettingsFieldChanged();
         };
@@ -134,6 +154,10 @@ public partial class MainWindow
         SetProviderVisibility(WebDavConnectionPanel, webDav);
         SetProviderVisibility(ICloudConnectionPanel, iCloud && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud));
         SetProviderVisibility(S3RegionRow, s3);
+        SetProviderVisibility(S3PrefixRow, !iCloud);
+        SetProviderVisibility(S3TimeoutRow, !iCloud);
+        SetProviderVisibility(S3SyncIntervalRow, !iCloud);
+        SetProviderVisibility(S3CustomSettingsHelpText, !iCloud);
         SetProviderVisibility(S3PathStyleCheck, s3);
         SetProviderVisibility(S3SkipTlsVerifyCheck, !iCloud);
         SetProviderVisibility(S3ConcurrencyRow, !iCloud);
@@ -180,6 +204,7 @@ public partial class MainWindow
         }
 
         S3SettingsFieldChanged();
+        if (SelectedSyncProvider == SyncProvider.ICloud) _ = PersistICloudToggleAsync(toggle);
     }
 
     private bool HasReadySyncEncryptionKey(out bool missingKey, out bool unconfirmedKey)
@@ -225,7 +250,10 @@ public partial class MainWindow
         // Removing a previously saved key still differs from the saved record.
         if (string.IsNullOrWhiteSpace(saved.EncryptionKey))
             saved = saved with { Enabled = false, AutomaticSyncEnabled = false };
-        _s3SettingsDirty = ReadS3SyncSettingsFromControls() != saved;
+        var draft = ReadS3SyncSettingsFromControls();
+        _s3SettingsDirty = draft.Provider == SyncProvider.ICloud && saved.Provider != SyncProvider.ICloud && !draft.Enabled
+            ? draft.EncryptionKey != saved.EncryptionKey
+            : draft != saved;
         UpdateS3SettingsActions();
     }
 
@@ -244,11 +272,18 @@ public partial class MainWindow
             : saved.IsConfigured ? T("配置已保存 · 立即同步使用当前保存的配置")
             : T("尚未配置 · 填写连接信息后保存");
         S3DraftStatusText.Text = ReadS3SyncSettingsFromControls().ProviderName + " · " + draftStatus;
+        var iCloud = SelectedSyncProvider == SyncProvider.ICloud;
+        S3TestConnectionButton.IsVisible = !iCloud;
+        S3SaveSettingsButton.IsVisible = !iCloud || S3EncryptionKeyBox.Text != saved.EncryptionKey;
+        S3DiscardSettingsButton.IsVisible = !iCloud || _s3SettingsDirty;
+        S3SyncNowButton.IsVisible = !iCloud || (saved.Provider == SyncProvider.ICloud && saved.Enabled);
+        S3DraftStatusText.IsVisible = !iCloud || _s3SettingsSaving || S3SaveSettingsButton.IsVisible;
         S3SyncNowButton.Classes.Set("quiet", true);
         S3SaveSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && (_s3SettingsDirty || requiresProviderConfirmation);
         S3DiscardSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && _s3SettingsDirty;
         S3SyncEnabledCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving;
         S3AutomaticSyncCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving;
+        S3DownloadBookFilesCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving;
         S3TestConnectionButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && _s3TestConnectionCancellation is null;
         S3SyncNowButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && !_s3SettingsDirty
             && saved.IsConfigured && saved.HasChosenCustomProvider

@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -31,7 +32,7 @@ public partial class MainWindow
         {
             if (version == _iCloudReadinessVersion && !cancellation.IsCancellationRequested)
                 _iCloudReadiness = new(SyncProviderReadinessState.Unavailable,
-                    UiText.Get("当前应用无法访问 iCloud 云盘，请检查 iCloud 设置和应用权限。"));
+                    exception is DeviceFeatureRequiredException ? UiText.Localize(exception.Message) : UiText.Get("iCloud 暂不可用"));
         }
         finally
         {
@@ -45,20 +46,75 @@ public partial class MainWindow
     {
         if (SelectedSyncProvider != SyncProvider.ICloud || ICloudReadinessTitleText is null) return;
         SetLocalizedStatusText(ICloudReadinessTitleText, () => _iCloudReadiness.Title);
-        SetLocalizedStatusText(ICloudReadinessDetailText, () => UiText.Localize(_iCloudReadiness.Message
-            ?? "iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。"));
+        SetLocalizedStatusText(ICloudReadinessDetailText,
+            () => _iCloudReadiness.Message is { } message ? UiText.Localize(message) : string.Empty);
+        ICloudReadinessDetailText.IsVisible = !string.IsNullOrWhiteSpace(_iCloudReadiness.Message);
         var interactive = !_s3SyncBusy && !_s3SettingsSaving;
+        var enabled = S3SyncEnabledCheck.IsChecked == true;
+        ICloudRecheckButton.IsVisible = !_iCloudReadiness.CanSync && _iCloudReadiness.State != SyncProviderReadinessState.Checking;
         ICloudRecheckButton.IsEnabled = interactive;
-        S3SyncEnabledCheck.IsEnabled = interactive
-            && (S3SyncEnabledCheck.IsChecked == true || _iCloudReadiness.CanSaveEnabled);
-        S3AutomaticSyncCheck.IsEnabled = interactive
-            && (S3AutomaticSyncCheck.IsChecked == true || _iCloudReadiness.CanSaveEnabled);
-        S3TestConnectionButton.IsEnabled &= _iCloudReadiness.CanSync;
-        S3SyncNowButton.IsEnabled &= _iCloudReadiness.CanSync;
-        S3SaveSettingsButton.IsEnabled = interactive
-            && (_s3SettingsDirty || _iCloudReadiness.State == SyncProviderReadinessState.AccountChanged
-                || (_s3SyncStoredSettings.Settings.IsConfigured && !_s3SyncStoredSettings.Settings.HasChosenCustomProvider))
-            && (S3SyncEnabledCheck.IsChecked != true || _iCloudReadiness.CanSaveEnabled);
+        S3SyncEnabledCheck.IsEnabled = interactive && (enabled || _iCloudReadiness.CanSync);
+        S3AutomaticSyncCheck.IsEnabled = S3DownloadBookFilesCheck.IsEnabled = interactive && enabled && _iCloudReadiness.CanSync;
+        S3TestConnectionButton.IsEnabled = false;
+        S3SyncNowButton.IsEnabled &= enabled && _iCloudReadiness.CanSync;
+        // Key edits still need a confirmation; ordinary iCloud switches save themselves.
+        S3SaveSettingsButton.IsEnabled = interactive && S3SaveSettingsButton.IsVisible
+            && (!enabled || _iCloudReadiness.CanSync);
+    }
+
+    private S3SyncSettings ReadICloudSettingsFromControls()
+    {
+        var saved = _s3SyncStoredSettings.Settings;
+        var enabled = S3SyncEnabledCheck.IsChecked == true;
+        return S3SyncSettings.Normalize(saved with
+        {
+            Provider = SyncProvider.ICloud,
+            AccountRegion = _modules.DataRegion,
+            Enabled = enabled,
+            AutomaticSyncEnabled = S3AutomaticSyncCheck.IsChecked == true,
+            DownloadBookFilesOnSync = S3DownloadBookFilesCheck.IsChecked == true,
+            EncryptionKey = S3EncryptionKeyBox.Text ?? string.Empty,
+            Prefix = !enabled && saved.Provider == SyncProvider.ICloud ? saved.Prefix : "libzora"
+        });
+    }
+
+    private async Task PersistICloudToggleAsync(ToggleSwitch toggle)
+    {
+        var saved = _s3SyncStoredSettings.Settings;
+        var enabling = toggle == S3SyncEnabledCheck && toggle.IsChecked == true;
+        var version = _s3SettingsEditVersion;
+        try
+        {
+            if (toggle != S3SyncEnabledCheck && (!saved.Enabled || saved.Provider != SyncProvider.ICloud)) return;
+            if (S3SyncEnabledCheck.IsChecked == true && !_iCloudReadiness.CanSync) return;
+            if (!await SaveS3SyncSettingsFromControlsAsync()) return;
+            if (enabling && SelectedSyncProvider == SyncProvider.ICloud && !_s3SettingsDirty
+                && _s3SyncStoredSettings.Settings is { Provider: SyncProvider.ICloud, Enabled: true })
+                await RunS3SyncAsync(silent: false);
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            SetLocalizedStatusText(S3SyncStatusText, () => UiText.Localize(exception.Message));
+        }
+        finally
+        {
+            // A failed verification or cancelled confirmation must not leave a
+            // switch showing a value which never reached the settings store.
+            if (version == _s3SettingsEditVersion && SelectedSyncProvider == SyncProvider.ICloud)
+            {
+                var current = _s3SyncStoredSettings.Settings;
+                _suppressS3SettingsDraftTracking = true;
+                try
+                {
+                    if (toggle == S3SyncEnabledCheck) toggle.IsChecked = current.Provider == SyncProvider.ICloud && current.Enabled;
+                    else if (toggle == S3AutomaticSyncCheck) toggle.IsChecked = current.AutomaticSyncEnabled;
+                    else toggle.IsChecked = current.DownloadBookFilesOnSync;
+                }
+                finally { _suppressS3SettingsDraftTracking = false; }
+                UpdateS3SettingsDraftState();
+            }
+        }
     }
 
     private async void ICloudRecheckButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>

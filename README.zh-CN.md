@@ -47,7 +47,7 @@ Libzora 是一款基于 Avalonia 的跨平台电子书与 Kindle 管理器。它
 
 在“设置 → 数据与同步 → 云端同步”中选择 **S3** 或 **WebDAV**，填写自己的连接信息后点击“保存设置”。书籍和快照直接在客户端与自备存储间传输。两种方式的地址和凭据分别保留；立即同步、启动/退出时同步和定时同步均使用当前保存的方式。
 
-在 iPhone、iPad 或 Mac 上选择 **iCloud** 即可使用 iCloud 云盘，无需填写服务器地址或密码。请在各设备开启 iCloud 云盘，并使用同一 Apple 账户、相同区域、目录前缀和加密密钥。其他设备可能需要稍等片刻才能收到更新。
+在 iPhone、iPad 或 Mac 登录 Libzora 并设置同步加密密钥，然后选择 **iCloud** 并打开同步。各设备使用同一 Apple 账户、同一 Libzora 账号及区域、同一个密钥，无需填写目录前缀。详见 [iCloud 同步](docs/icloud-sync.md)。
 
 WebDAV 服务地址应指向已存在的目录，例如 `https://dav.example.com/dav/`。需要认证时填写用户名和密码（部分服务使用应用密码）。程序会自动创建同步子目录，默认名为 `libzora`，可在高级选项中修改；测试连接会验证读写能力并清理测试文件。支持标准 WebDAV 的 PROPFIND、MKCOL、GET、PUT、MOVE、DELETE 操作；文件上传完毕后通过 MOVE 发布，避免中断上传覆盖已有快照。
 

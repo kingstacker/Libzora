@@ -145,7 +145,10 @@ internal sealed partial class IOSNativeFrontend
         var showProfile = access is not null;
         var catalog = service.AvailableProviders;
         var match = catalog.FirstOrDefault(option => string.Equals(option.Id, profile.EffectiveProviderId, StringComparison.OrdinalIgnoreCase));
-        var choice = match ?? catalog.FirstOrDefault();
+        var preferred = IOSNativeRequestPolicy.MayPreviewICloud(profile)
+            ? catalog.FirstOrDefault(option => option.Provider == SyncProvider.ICloud) : null;
+        var choice = preferred ?? match ?? catalog.FirstOrDefault();
+        if (showProfile && preferred is not null) summary = "";
         var provider = choice?.Provider ?? SyncProvider.S3;
         var customId = choice is { Provider: SyncProvider.Custom } custom ? custom.Id : string.Empty;
         var draft = (showProfile ? profile : new S3SyncSettings()) with
@@ -172,6 +175,7 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
     {
+        if (stored.Settings.Provider == SyncProvider.ICloud && !stored.Settings.Enabled) return "";
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
         var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
         return status.LastSyncAt is { } last
@@ -195,8 +199,8 @@ internal sealed partial class IOSNativeFrontend
         var common = current with
         {
             Provider = draft.Provider, Enabled = draft.Enabled, AutomaticSyncEnabled = draft.AutomaticSyncEnabled,
-            DownloadBookFilesOnSync = draft.DownloadBookFilesOnSync, Prefix = draft.Prefix,
-            SkipTlsVerify = draft.Provider != SyncProvider.ICloud && draft.SkipTlsVerify
+            DownloadBookFilesOnSync = draft.DownloadBookFilesOnSync, Prefix = draft.Provider == SyncProvider.ICloud ? "libzora" : draft.Prefix,
+            SkipTlsVerify = draft.Provider == SyncProvider.ICloud ? current.SkipTlsVerify : draft.SkipTlsVerify
         };
         // Ignore forged, irrelevant credential fields as well as hiding them
         // in Swift; each provider only edits its own persisted fields.

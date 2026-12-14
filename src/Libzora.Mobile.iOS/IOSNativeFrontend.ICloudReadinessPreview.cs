@@ -82,7 +82,8 @@ internal sealed partial class IOSNativeFrontend
             }
             var payload = args.GetProperty("settings");
             var provider = (SyncProvider)payload.GetProperty("provider").GetInt32();
-            if (payload.TryGetProperty("encryptionKey", out _)
+            if ((provider == SyncProvider.ICloud && payload.TryGetProperty("prefix", out _))
+                || payload.TryGetProperty("encryptionKey", out _)
                 || (provider != SyncProvider.S3 && payload.TryGetProperty("secretKey", out _))
                 || (provider != SyncProvider.WebDav && payload.TryGetProperty("webDavPassword", out _)))
                 throw new InvalidOperationException("Unexpected credential in cloud sync payload.");
@@ -101,8 +102,7 @@ internal sealed partial class IOSNativeFrontend
             {
                 0 => new SyncProviderReadiness(SyncProviderReadinessState.SignedOut,
                     UiText.Get("请在系统设置中登录 Apple 账户并开启 iCloud 云盘。")),
-                1 => new SyncProviderReadiness(SyncProviderReadinessState.Ready,
-                    UiText.Get("iCloud 同步使用系统 Apple 账户，无需登录 Libzora 账号。")),
+                1 => new SyncProviderReadiness(SyncProviderReadinessState.Ready),
                 _ => new SyncProviderReadiness(SyncProviderReadinessState.Unavailable,
                     UiText.Get("当前应用无法访问 iCloud 云盘，请检查 iCloud 设置和应用权限。"))
             };

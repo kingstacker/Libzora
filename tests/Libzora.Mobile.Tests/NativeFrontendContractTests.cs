@@ -170,6 +170,17 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void ICloudPreviewOnlyDefaultsAnUntouchedLocalProfile()
+    {
+        var fresh = new S3SyncSettings { EncryptionKey = "test-key", AccountRegion = AccountRegion.International };
+        Assert.True(IOSNativeRequestPolicy.MayPreviewICloud(fresh));
+        Assert.False(IOSNativeRequestPolicy.MayPreviewICloud(fresh with { ProviderChosenByUser = true }));
+        Assert.False(IOSNativeRequestPolicy.MayPreviewICloud(fresh with { Prefix = "custom" }));
+        Assert.False(IOSNativeRequestPolicy.MayPreviewICloud(fresh with { Bucket = "draft" }));
+        Assert.False(IOSNativeRequestPolicy.MayPreviewICloud(fresh with { Provider = SyncProvider.WebDav }));
+    }
+
+    [Fact]
     public void ManualSyncOnlyRunsTheEnabledSavedProvider()
     {
         var persisted = new S3SyncSettings { Provider = SyncProvider.ICloud, Enabled = false };

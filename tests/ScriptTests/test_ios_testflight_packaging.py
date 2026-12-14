@@ -40,7 +40,7 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
                 "beta-reports-active": True,
                 "com.apple.developer.icloud-container-identifiers": ["iCloud.com.kingstacker.libzora"],
                 "com.apple.developer.ubiquity-container-identifiers": ["iCloud.com.kingstacker.libzora"],
-                "com.apple.developer.icloud-services": ["CloudDocuments"],
+                "com.apple.developer.icloud-services": ["CloudDocuments", "CloudKit"],
                 "com.apple.security.application-groups": ["group.com.kingstacker.libzora"],
             },
         }

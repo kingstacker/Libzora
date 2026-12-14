@@ -586,24 +586,29 @@ final class NativeCloudSyncAccessTests: XCTestCase {
 
         choose("iCloud")
         XCTAssertTrue(app.descendants(matching: .any)["sync.icloud.info"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.textFields["sync.prefix"].exists)
+        XCTAssertFalse(app.textFields["sync.prefix"].exists)
         XCTAssertFalse(app.textFields["sync.webdav.endpoint"].exists)
         XCTAssertFalse(app.textFields["sync.s3.bucket"].exists)
         XCTAssertFalse(app.buttons["sync.connectionFile"].exists)
-        // Same actual connection test as S3/WebDAV. A signed-out system
-        // account makes the test unavailable until readiness succeeds.
-        let test = app.buttons["sync.test"]
-        for _ in 0..<3 where !test.isHittable { app.swipeUp() }
-        XCTAssertTrue(test.exists)
-        XCTAssertFalse(test.isEnabled)
+        XCTAssertFalse(app.buttons["sync.test"].exists)
+        XCTAssertFalse(app.buttons["sync.save"].exists)
+        let enable = app.switches["sync.enable"]
+        XCTAssertFalse(enable.isEnabled)
         let retry = app.buttons["sync.icloud.recheck"]
-        for _ in 0..<3 where !retry.isHittable { app.swipeDown() }
         XCTAssertTrue(retry.waitForExistence(timeout: 8))
         retry.tap()
-        for _ in 0..<3 where !test.isHittable { app.swipeUp() }
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == YES"), object: test)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == YES"), object: enable)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         XCTAssertFalse(retry.exists)
+        enable.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["sync.run"].waitForExistence(timeout: 10))
+        let complete = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "同步完成，当前已是最新。"),
+                                                object: app.staticTexts["sync.status"])
+        XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 10), .completed)
+        enable.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: enable)
+        XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 10), .completed)
+        XCTAssertFalse(app.buttons["sync.run"].exists)
         for _ in 0..<3 where !menu.isHittable { app.swipeDown() }
 
         // Both future options have the same provider kind but distinct IDs.

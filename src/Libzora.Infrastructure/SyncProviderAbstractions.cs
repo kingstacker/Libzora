@@ -115,6 +115,21 @@ public interface ISyncProviderAccountBinding
     S3SyncSettings BindAccount(S3SyncSettings settings, bool allowAccountChange = false);
 }
 
+/// <summary>The provider requires the logged-in, entitled Libzora account on every platform.</summary>
+public interface ISyncProviderVerifiedMembership { }
+
+/// <summary>Explicit activation can require an asynchronous provider identity probe.</summary>
+public interface ISyncProviderAsyncActivation
+{
+    Task<S3SyncSettings> BindOnEnableAsync(S3SyncSettings settings, CancellationToken cancellationToken);
+}
+
+/// <summary>Purely local guard for replacing a provider's transport without auto-enrolling old profiles.</summary>
+public interface ISyncProviderLocalActivation
+{
+    bool IsLocallyActivated(S3SyncSettings settings);
+}
+
 /// <summary>
 /// Optional provider-owned validation and normalization. Future cloud drives and
 /// official servers implement this instead of adding switches to <see cref="S3SyncSettings"/>.

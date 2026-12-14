@@ -17,6 +17,7 @@ public sealed partial class SettingsTests
         var initial = new S3SyncSettings
         {
             Provider = SyncProvider.S3, ProviderChosenByUser = true, EncryptionKey = "test-icloud-key",
+            Prefix = "old-s3-root", Enabled = true, AutomaticSyncEnabled = false,
             AccessKey = "retained-s3-access", SecretKey = "retained-s3-secret", Bucket = "retained-s3-bucket",
             WebDavEndpoint = "https://example.invalid/dav", WebDavUsername = "retained-user", WebDavPassword = "retained-dav-password"
         };
@@ -32,20 +33,28 @@ public sealed partial class SettingsTests
                      "S3SkipTlsVerifyCheck", "S3ConcurrencyRow", "SettingsS3ProfileExpander" })
             Assert.False(scope.Get<Control>(name).IsVisible, name);
         Assert.True(scope.Get<Control>("ICloudConnectionPanel").IsVisible);
-        Assert.Contains(language == "en-US" ? "iCloud Drive" : "iCloud 云盘",
-            ToolTip.GetTip(providers)?.ToString());
+        Assert.Contains("iCloud", ToolTip.GetTip(providers)?.ToString());
         Assert.Equal(language == "en-US" ? "This sync method is not supported on the current platform." : "当前平台不支持此同步方式。",
             UiText.Get("当前平台不支持此同步方式。"));
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
         await Render();
         Assert.True(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
-        Assert.True(scope.Get<TextBox>("S3PrefixBox").IsEffectivelyVisible);
-        scope.Get<ToggleSwitch>("S3AutomaticSyncCheck").IsChecked = false;
-        scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked = true;
-        Assert.True(await scope.Call<Task<bool>>("SaveS3SyncSettingsFromControlsAsync", true, CancellationToken.None));
+        Assert.False(scope.Get<TextBox>("S3PrefixBox").IsEffectivelyVisible);
+        Assert.False(scope.Get<Button>("S3TestConnectionButton").IsVisible);
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsVisible);
+        var enable = scope.Get<ToggleSwitch>("S3SyncEnabledCheck");
+        Assert.False(enable.IsChecked);
+        Assert.Equal(SyncProvider.S3, (await scope.Sync.LoadSettingsAsync()).Settings.Provider);
+        await Until(() => enable.IsEnabled);
+        enable.IsChecked = true;
+        await Until(() => scope.Get<Button>("S3SyncNowButton").IsEnabled);
+        // The fixture's network switch is off. The first attempt must respect
+        // it without an explicit Save or a call to the real cloud.
+        await Until(() => scope.Get<TextBlock>("S3SyncStatusText").Text == UiText.Get("请先开启“允许网络功能”。"));
         var saved = (await scope.Sync.LoadSettingsAsync()).Settings;
         Assert.Equal(SyncProvider.ICloud, saved.Provider);
         Assert.True(saved.Enabled);
+        Assert.Equal("libzora", saved.Prefix);
         Assert.Equal("ui-icloud-account-fingerprint", saved.ICloudAccountIdentity);
         Assert.Equal(initial.SecretKey, saved.SecretKey);
         Assert.Equal(initial.WebDavPassword, saved.WebDavPassword);
@@ -53,12 +62,36 @@ public sealed partial class SettingsTests
         await Until(() => scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.True(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.Equal(SyncProvider.ICloud, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").Provider);
+        var download = scope.Get<ToggleSwitch>("S3DownloadBookFilesCheck");
+        download.IsChecked = true;
+        await Until(() => download.IsEnabled);
+        Assert.True((await scope.Sync.LoadSettingsAsync()).Settings.DownloadBookFilesOnSync);
+        enable.IsChecked = false;
+        await Until(() => !scope.Get<Button>("S3SyncNowButton").IsVisible);
+        Assert.False((await scope.Sync.LoadSettingsAsync()).Settings.Enabled);
         providers.SelectedIndex = 1;
+        Assert.True(scope.Get<Control>("S3PrefixRow").IsVisible);
+        Assert.True(scope.Get<Button>("S3TestConnectionButton").IsVisible);
+        Assert.True(scope.Get<Button>("S3SaveSettingsButton").IsVisible);
         Assert.False(scope.Get<Control>("ICloudConnectionPanel").IsVisible);
         Assert.True(scope.Get<Control>("S3ConnectionPanel").IsVisible);
         Assert.Equal(initial.SecretKey, scope.Get<TextBox>("S3SecretKeyBox").Text);
         scope.Call("S3DiscardSettingsButton_Click", null, new RoutedEventArgs());
         Assert.Equal(0, providers.SelectedIndex);
+    });
+
+    [Fact]
+    public Task FreshAppleProfilePreviewsICloudWithoutSavingOrEnablingIt() => Run(async () =>
+    {
+        var initial = new S3SyncSettings { EncryptionKey = "test-local-key" };
+        await using var scope = await TestWindow.Create(syncProviders: AppleProviders(), initialSyncSettings: initial);
+        var providers = scope.Get<ComboBox>("SyncProviderBox");
+        Assert.Equal(SyncProvider.ICloud, ((ComboBoxItem)providers.SelectedItem!).Tag);
+        Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
+        Assert.False(scope.Field<bool>("_s3SettingsDirty"));
+        Assert.Equal(initial, (await scope.Sync.LoadSettingsAsync()).Settings);
+        providers.SelectedIndex = 1;
+        Assert.True(scope.Get<ToggleSwitch>("S3DownloadBookFilesCheck").IsEnabled);
     });
 
     [Fact]

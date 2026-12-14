@@ -25,7 +25,7 @@ class MacOSICloudSigningTests(unittest.TestCase):
                 "com.apple.developer.team-identifier": "ABCDEFGHIJ",
                 "com.apple.developer.icloud-container-identifiers": [SIGNING.CONTAINER],
                 "com.apple.developer.ubiquity-container-identifiers": [SIGNING.CONTAINER],
-                "com.apple.developer.icloud-services": ["CloudDocuments"],
+                "com.apple.developer.icloud-services": ["CloudDocuments", "CloudKit"],
                 "com.apple.developer.icloud-container-environment": "Production",
             },
         }
@@ -69,7 +69,7 @@ class MacOSICloudSigningTests(unittest.TestCase):
             profile = copy.deepcopy(self.profile)
             profile["Entitlements"]["com.apple.developer.icloud-services"] = services
             _, app = SIGNING.prepare(self.base, profile)
-            self.assertEqual(["CloudDocuments"], app["com.apple.developer.icloud-services"])
+            self.assertEqual(["CloudDocuments", "CloudKit"], app["com.apple.developer.icloud-services"])
 
     def test_legacy_widget_group_requires_matching_mac_distribution_profile(self):
         profile = copy.deepcopy(self.profile)

@@ -11,8 +11,8 @@ public sealed partial class S3SyncService
         var normalized = S3SyncSettings.Normalize(settings);
         if (!_providers.TryGet(normalized, out var factory))
             return new(SyncProviderReadinessState.Unsupported, UiText.Get("当前平台不支持此同步方式。"));
-        using var session = _features is DeviceMembershipService { RequireSyncBuyout: true } membership
-            ? await membership.TrackSyncAsync(normalized.Provider, cancellationToken) : null;
+        using var session = RequiresVerifiedMembership(normalized)
+            ? await VerifiedMembership().TrackSyncAsync(normalized.Provider, cancellationToken) : null;
         if (session is not null)
         {
             session.Bind(normalized, allowUnbound: true);

@@ -49,8 +49,8 @@ enum NativeSyncProviderKind: Int {
 
     var connectionFields: [String] {
         switch self {
-        case .s3: return ["endpoint", "bucket", "region", "accessKey", "secretKey", "pathStyle", "skipTlsVerify"]
-        case .webDAV: return ["webDavEndpoint", "webDavUsername", "webDavPassword", "skipTlsVerify"]
+        case .s3: return ["prefix", "endpoint", "bucket", "region", "accessKey", "secretKey", "pathStyle", "skipTlsVerify"]
+        case .webDAV: return ["prefix", "webDavEndpoint", "webDavUsername", "webDavPassword", "skipTlsVerify"]
         case .iCloud: return []
         }
     }

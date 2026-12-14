@@ -125,8 +125,8 @@ def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
         if not isinstance(allowed.get(key), list) or CONTAINER not in allowed[key]:
             raise ValueError(f"The iCloud profile must authorize {CONTAINER} in {key}.")
     services = allowed.get(CLOUD_KEYS[2])
-    if services != "*" and (not isinstance(services, list) or not {"CloudDocuments", "*"}.intersection(services)):
-        raise ValueError("The iCloud profile must authorize the CloudDocuments service.")
+    if services != "*" and (not isinstance(services, list) or ("*" not in services and not {"CloudDocuments", "CloudKit"}.issubset(services))):
+        raise ValueError("The iCloud profile must authorize both the CloudDocuments and CloudKit services.")
 
     app = dict(base)
     # Restricted authorization is profile-owned, not claimed by diagnostic builds.
@@ -139,9 +139,9 @@ def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
     # client. This is deliberately absent from profile-less diagnostic builds.
     environment = allowed.get("com.apple.developer.icloud-container-environment")
     if environment is not None:
-        if environment != "Production":
-            raise ValueError("The Developer ID iCloud profile must use the Production environment.")
-        app["com.apple.developer.icloud-container-environment"] = environment
+        if environment != "Production" and not (isinstance(environment, list) and "Production" in environment):
+            raise ValueError("The Developer ID iCloud profile must authorize the Production environment.")
+        app["com.apple.developer.icloud-container-environment"] = "Production"
     return runtime, app
 
 

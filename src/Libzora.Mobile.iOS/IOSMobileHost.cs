@@ -72,7 +72,7 @@ internal static class IOSMobileHost
     {
         var providers = SyncProviderRegistry.CreateDefault();
 #if LIBZORA_ICLOUD
-        providers.Register(new ICloudSyncProviderFactory(new AppleICloudSyncFileSystem()));
+        providers.Register(new AppleCloudKitSyncProviderFactory());
 #endif
         return providers;
     }

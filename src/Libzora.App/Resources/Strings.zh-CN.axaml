@@ -1945,7 +1945,7 @@
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">云端同步对象已加密，请配置相同的加密密钥。</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">备份任务正在进行，请完成后再执行 云端同步。</x:String>
     <x:String x:Key="Sync.ProviderLabel">同步方式</x:String>
-    <x:String x:Key="Sync.ICloudHelp">在系统设置中开启 iCloud 云盘。iPhone、iPad 和 Mac 使用同一 Apple 账户、相同区域和目录前缀即可同步，无需填写服务器或密码。</x:String>
+    <x:String x:Key="Sync.ICloudHelp">请在各设备上使用相同的 Apple 账户、Libzora 账号、区域和同步密钥。开启后会立即同步。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">数据占用你的 iCloud 存储空间，其他设备可能需要稍等片刻才能收到更新。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud 云盘</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">正在检查 iCloud…</x:String>
@@ -3906,4 +3906,10 @@
     <x:String x:Key="Ui.Auto.1B65984877EC3E06">删除申请正在处理。</x:String>
     <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">暂时无法确认删除结果，请稍后在本机查询。</x:String>
     <x:String x:Key="Ui.Auto.3514F4FF62C96205">请输入“{0}”确认。</x:String>
+    <x:String x:Key="Ui.Auto.848732D5EB7639BC">请在系统设置中登录 Apple 账户并开启 iCloud。</x:String>
+    <x:String x:Key="Ui.Auto.56E7D3842DF76311">系统 iCloud 账户已更改，请切换回原 Apple 账户。</x:String>
+    <x:String x:Key="Ui.Auto.1AB1F28FD1B77D35">iCloud 暂不可用，请检查账户和网络后重试。</x:String>
+    <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">请重新开启 iCloud 同步。</x:String>
+    <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">iCloud 存储空间不足。</x:String>
+    <x:String x:Key="Ui.Auto.FC7307A26A920124">当前 iCloud 同步空间使用原密钥，不能直接更换。</x:String>
 </ResourceDictionary>

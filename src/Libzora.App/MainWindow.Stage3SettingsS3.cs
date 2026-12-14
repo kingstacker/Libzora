@@ -80,8 +80,14 @@ public partial class MainWindow
         try
         {
             EnsureSyncProviderItems();
+            // A fresh Apple profile can start with the switch alone. Never
+            // substitute a saved or partly configured private connection.
+            var previewICloud = settingsOverride is null
+                && settings == new S3SyncSettings { EncryptionKey = settings.EncryptionKey, AccountRegion = settings.AccountRegion }
+                && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud);
+            var selected = previewICloud ? SyncProvider.ICloud : settings.Provider;
             SyncProviderBox.SelectedItem = SyncProviderBox.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is SyncProvider provider && provider == settings.Provider);
+                .FirstOrDefault(item => item.Tag is SyncProvider provider && provider == selected);
             var hasSavedKey = !string.IsNullOrWhiteSpace(settings.EncryptionKey);
             S3SyncEnabledCheck.IsChecked = settings.Enabled && hasSavedKey;
             S3AutomaticSyncCheck.IsChecked = settings.AutomaticSyncEnabled && hasSavedKey;
@@ -112,7 +118,9 @@ public partial class MainWindow
         UpdateS3SettingsDraftState();
     }
 
-    private S3SyncSettings ReadS3SyncSettingsFromControls() => S3SyncSettings.Normalize(new S3SyncSettings
+    private S3SyncSettings ReadS3SyncSettingsFromControls() => SelectedSyncProvider == SyncProvider.ICloud
+        ? ReadICloudSettingsFromControls()
+        : S3SyncSettings.Normalize(new S3SyncSettings
     {
         Provider = SelectedSyncProvider,
         ICloudAccountIdentity = _s3SyncStoredSettings.Settings.ICloudAccountIdentity,
@@ -194,8 +202,19 @@ public partial class MainWindow
         {
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
             settings = await BindSyncRegionAsync(settings, linkedCancellation.Token);
+            if (settings.Provider == SyncProvider.ICloud && settings.Enabled)
+            {
+                var readiness = await _s3SyncService.CheckProviderReadinessAsync(settings, linkedCancellation.Token);
+                if (!readiness.CanSync)
+                {
+                    _iCloudReadiness = readiness;
+                    SetLocalizedStatusText(S3SyncStatusText, () => UiText.Localize(readiness.Message ?? readiness.Title));
+                    return false;
+                }
+            }
             await _s3SyncService.SaveSettingsAsync(_s3SyncStoredSettings.DeviceId, settings, linkedCancellation.Token);
-            var draftUnchanged = _s3SettingsEditVersion == editVersion && ReadS3SyncSettingsFromControls() == settings;
+            var draftUnchanged = _s3SettingsEditVersion == editVersion
+                && (ReadS3SyncSettingsFromControls() with { ProviderChosenByUser = true }) == settings;
             settings = (await _s3SyncService.LoadSettingsAsync(linkedCancellation.Token)).Settings;
             if (settings != _s3SyncStoredSettings.Settings)
             {

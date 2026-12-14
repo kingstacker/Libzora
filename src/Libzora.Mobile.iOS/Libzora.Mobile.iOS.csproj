@@ -186,7 +186,7 @@
   <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
     <NativeReference Include="$(ICloudNativeOutput)/libLibzoraICloud.a"
                      Kind="Static" ForceLoad="true" SmartLink="false"
-                     Frameworks="Foundation" />
+                     Frameworks="Foundation CloudKit" />
     <NativeReference Include="$(PdfiumFrameworkPath)"
                      Kind="Framework" ForceLoad="false" SmartLink="false" />
   </ItemGroup>
@@ -202,7 +202,7 @@
 
   <Target Name="BuildICloudFoundationHelper" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
-          Inputs="$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
+          Inputs="$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
           Outputs="$(ICloudNativeOutput)/libLibzoraICloud.a">
     <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot;" />
   </Target>

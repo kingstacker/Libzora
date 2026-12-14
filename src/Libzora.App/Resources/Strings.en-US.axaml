@@ -1946,7 +1946,7 @@ Book excerpts:
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">The sync object is encrypted. Enter the same encryption key used on your other devices.</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">A backup task is in progress. Wait for it to finish before syncing with S3.</x:String>
     <x:String x:Key="Sync.ProviderLabel">Sync method</x:String>
-    <x:String x:Key="Sync.ICloudHelp">Enable iCloud Drive in system settings. Use the same Apple Account, data region, and path prefix on iPhone, iPad, and Mac. No server address or password is needed.</x:String>
+    <x:String x:Key="Sync.ICloudHelp">Use the same Apple Account, Libzora account, region, and sync key on each device. Turning on sync starts the first sync immediately.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">Data uses your iCloud storage. Updates may take a little while to reach your other devices.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">Checking iCloud…</x:String>
@@ -3917,4 +3917,10 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.1B65984877EC3E06">Deletion is being processed.</x:String>
     <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Deletion status is uncertain. Check again on this device later.</x:String>
     <x:String x:Key="Ui.Auto.3514F4FF62C96205">Type “{0}” to confirm.</x:String>
+    <x:String x:Key="Ui.Auto.848732D5EB7639BC">Sign in to your Apple Account and enable iCloud in System Settings.</x:String>
+    <x:String x:Key="Ui.Auto.56E7D3842DF76311">Your iCloud account changed. Switch back to the original Apple Account.</x:String>
+    <x:String x:Key="Ui.Auto.1AB1F28FD1B77D35">iCloud is unavailable. Check your account and network, then try again.</x:String>
+    <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">Turn iCloud sync on again.</x:String>
+    <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">There is not enough iCloud storage.</x:String>
+    <x:String x:Key="Ui.Auto.FC7307A26A920124">This iCloud sync space uses the original encryption key. You can’t change it here.</x:String>
 </ResourceDictionary>

@@ -152,8 +152,8 @@ def _verify_signature_and_entitlements(
             if not isinstance(containers, list) or ICLOUD_CONTAINER not in containers:
                 errors.append(f"{label}: {key} must include {ICLOUD_CONTAINER}.")
         services = entitlements.get("com.apple.developer.icloud-services")
-        if not isinstance(services, list) or "CloudDocuments" not in services:
-            errors.append(f"{label}: iCloud services must include CloudDocuments.")
+        if not isinstance(services, list) or not {"CloudDocuments", "CloudKit"}.issubset(services):
+            errors.append(f"{label}: iCloud services must include CloudDocuments and CloudKit.")
     if require_apple_signin:
         signin = entitlements.get("com.apple.developer.applesignin")
         if not isinstance(signin, list) or "Default" not in signin:

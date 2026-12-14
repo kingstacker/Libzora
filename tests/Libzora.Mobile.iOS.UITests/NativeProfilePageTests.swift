@@ -112,10 +112,10 @@ final class NativeProfilePageTests: XCTestCase {
     }
 
     /// Check authorization and persisted companion selection through the real picker.
-    func testAllSixCompanionsGateSelectionAndKeepPreviousChoice() {
+    func testAllEightCompanionsGateSelectionAndKeepPreviousChoice() {
         app.terminate()
-        let ids = ["tree", "cat", "dog", "cloud", "fox", "dumpling"]
-        let names = ["小树苗", "小猫", "小狗", "小云朵", "小狐狸", "小团子"]
+        let ids = ["tree", "plum", "orchid", "bamboo", "chrysanthemum", "cat", "dog", "fox"]
+        let names = ["小树苗", "梅", "兰", "竹", "菊", "小猫", "小狗", "小狐狸"]
         let paid = "--native-member-entitlement-fixture=lifetime"
         app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline"]
         app.launch()
@@ -142,7 +142,7 @@ final class NativeProfilePageTests: XCTestCase {
             XCTAssertEqual(option.label, title)
             XCTAssertEqual(option.isEnabled, id == "tree")
         }
-        capture("阅读伙伴-免费小树与五款锁定")
+        capture("阅读伙伴-免费小树与七款锁定")
 
         app.terminate()
         app.launchArguments.append(paid)
@@ -155,9 +155,9 @@ final class NativeProfilePageTests: XCTestCase {
             option.tap()
             XCTAssertTrue(option.isSelected)
         }
-        capture("阅读伙伴-会员选择小团子")
+        capture("阅读伙伴-会员选择小狐狸")
         app.swipeDown()
-        capture("阅读伙伴-小团子成长预览")
+        capture("阅读伙伴-小狐狸成长预览")
 
         app.terminate()
         app.launchArguments.removeAll { $0 == paid }
@@ -170,9 +170,9 @@ final class NativeProfilePageTests: XCTestCase {
         app.launchArguments.append(paid)
         app.launch()
         openPicker()
-        let dumpling = app.buttons["profile.companion.option.dumpling"]
-        reveal(dumpling)
-        XCTAssertTrue(dumpling.isSelected)
+        let fox = app.buttons["profile.companion.option.fox"]
+        reveal(fox)
+        XCTAssertTrue(fox.isSelected)
         for _ in 0..<4 where !tree.isHittable { app.swipeDown() }
         tree.tap()
     }
@@ -196,7 +196,7 @@ final class NativeProfilePageTests: XCTestCase {
             XCTAssertTrue(bar.waitForExistence(timeout: 10))
             let tree = app.buttons["profile.companion.option.tree"]
             XCTAssertEqual(tree.label, "小树苗")
-            for pet in ["cat", "dog"] {
+            for pet in ["plum", "orchid"] {
                 let option = app.buttons["profile.companion.option.\(pet)"]
                 XCTAssertTrue(option.isHittable)
                 XCTAssertEqual(tree.frame.height, option.frame.height, accuracy: 1)

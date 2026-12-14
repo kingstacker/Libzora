@@ -87,7 +87,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                     benefit(L("同步跨端书籍与阅读进度"), id: "booksAndProgress")
                     benefit(L("同步跨端书签与批注"), id: "bookmarksAndAnnotations")
                     benefit(L("自定义朗读语音"), id: "customSpeech")
-                    benefit(L("更多阅读伙伴：小猫、小狗、小云朵、小狐狸、小团子"), id: "memberCompanions")
+                    benefit(L("更多阅读伙伴：梅、兰、竹、菊、小猫、小狗、小狐狸"), id: "memberCompanions")
                     benefit(L("炫彩模式"), id: "colorful")
                 } header: {
                     Text(L("方案权益"))

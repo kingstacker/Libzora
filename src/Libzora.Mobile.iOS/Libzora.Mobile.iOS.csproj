@@ -143,6 +143,7 @@
     <PartialAppManifest Include="NativeUI/SceneManifest.plist" />
     <SwiftFrontendSource Include="NativeUI/*.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetCompanion.swift" />
+    <SwiftFrontendSource Include="../Libzora.Widgets/Shared/CompanionBotanicalArtwork.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetModels.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetTheme.swift" />
     <SwiftFrontendSource Include="../Libzora.Widgets/Shared/WidgetReadingTree*.swift"

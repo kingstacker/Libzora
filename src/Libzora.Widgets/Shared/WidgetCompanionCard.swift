@@ -44,11 +44,11 @@ struct KkCompanionCard: View {
     }
 
     private var stage: String {
-        character == .tree ? profile.localizedStageTitle(language) : profile.stage.petTitle(language)
+        profile.companionTitle(character, language)
     }
 
     private var hint: String {
-        character == .tree ? profile.localizedNextHint(language) : profile.petHint(language)
+        profile.companionHint(character, language)
     }
 
     private var today: String {

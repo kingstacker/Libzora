@@ -1,108 +1,169 @@
 #if os(iOS)
 import SwiftUI
-import UIKit
+import ImageIO
 
-/// Transparent artwork shared verbatim by the iOS settings and WidgetKit.
-/// WidgetKit decodes only one 512px portrait and up to two 256px decorations.
+/// Both the live picker and WidgetKit draw the same scene. The original tree
+/// is rendered separately; only its three additional US holidays pass here.
 struct CompanionPortrait {
     let character: ReadingCompanion
     let reading: Bool
-    var fullColor = true
-    var milestone: ReadingCompanion.Milestone = .graduate
-    var atmosphere: KkTreeAtmosphere = .standard
-    var showAccents = true
+    let fullColor: Bool
+    let stage: KkTreeStage
+    let atmosphere: KkTreeAtmosphere
+    let scheme: ColorScheme
 
-    private static let images: NSCache<NSString, UIImage> = {
-        let result = NSCache<NSString, UIImage>()
-        result.countLimit = 12
-        result.totalCostLimit = 7 * 512 * 512 * 4
+    private static let images: NSCache<NSString, CGImage> = {
+        let result = NSCache<NSString, CGImage>()
+        result.countLimit = 3
+        result.totalCostLimit = 3 * 512 * 512 * 4
         return result
     }()
 
-    private static func image(_ name: String) -> UIImage? {
+    private static func image(_ name: String) -> CGImage? {
         let key = name as NSString
         if let image = images.object(forKey: key) { return image }
         guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "ReadingCompanions"),
-              let image = UIImage(contentsOfFile: url.path) else { return nil }
-        let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
-        images.setObject(image, forKey: key, cost: cost)
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }
 
-    private func render(_ name: String, at frame: CGRect, in context: GraphicsContext) -> Bool {
-        guard let image = Self.image(name)?.cgImage else { return false }
-        context.drawLayer { layer in
-            if !fullColor { layer.addFilter(.saturation(0)) }
-            layer.draw(Image(decorative: image, scale: 1), in: frame)
+    func draw(in context: GraphicsContext, frame: CGRect) {
+        guard frame.width > 12, frame.height > 12 else { return }
+        let area = CompanionMascotLayout.fit(frame)
+        var scene = context
+        scene.translateBy(x: area.minX, y: area.minY)
+        scene.scaleBy(x: area.width, y: area.height)
+        let festivals = atmosphere.enabled ? atmosphere.festivals : []
+        if character == .tree {
+            for event in festivals where event.isCompanionOnly {
+                drawCharm(event, in: CGRect(x: 0.70, y: 0.71, width: 0.19, height: 0.19), context: scene)
+            }
+            return
         }
-        return true
+
+        if festivals.contains(.midAutumn) {
+            let moon = Path(ellipseIn: CGRect(x: 0.32, y: 0.11, width: 0.57, height: 0.57))
+            scene.fill(moon, with: .color(color(0xEDCD7C, opacity: scheme == .dark ? 0.62 : 0.42)))
+            scene.stroke(moon, with: .color(color(0xD3AE58, opacity: 0.55)), lineWidth: 0.009)
+        }
+        if festivals.isEmpty { drawAtmosphere(in: scene) }
+
+        let wear = atmosphere.enabled ? atmosphere.solarTerm?.companionWear : nil
+        let ground = CompanionMascotLayout.seasonalGroundFrame(stage: stage.petMilestone, role: character)
+        if character.isAnimal {
+            drawAnimal(in: scene, wear: festivals.isEmpty ? wear : nil, scarf: festivals.contains(.christmas))
+        } else {
+            CompanionBotanicalArtwork.draw(kind: character.rawValue, level: stage.rawValue,
+                                             in: context, frame: area, fullColor: fullColor, scheme: scheme)
+        }
+
+        if festivals.isEmpty, let wear {
+            if !character.isAnimal && wear.shape == .wheat {
+                drawGrain(wear, ground: ground, in: scene)
+            } else if !character.isAnimal && wear.shape == .flake {
+                drawFrost(wear, in: scene)
+            } else {
+                drawSeasonalGround(wear, frame: ground, context: scene)
+            }
+        }
+        // Place overlapping lunar and Gregorian celebrations on opposite
+        // banks of the same ground line. Never replace the growth stage.
+        for (index, event) in festivals.enumerated() where event != .midAutumn {
+            let side: CGFloat = character.isAnimal ? 0.23 : 0.22
+            let right = index.isMultiple(of: 2) != (character == .cat)
+            let x = right ? ground.midX : 1 - ground.midX
+            let y = character.isAnimal ? CompanionMascotLayout.pawLine : 0.91
+            var bounds = CGRect(x: x - side / 2, y: y - side * 0.80, width: side, height: side)
+            if event == .springFestival && character == .plum && stage.rawValue >= 4 {
+                // Follow the right-hand flowering twig through the last three stages.
+                let scale: CGFloat = [0.83, 0.93, 1][stage.rawValue - 4]
+                bounds = CGRect(x: 0.5 + 0.135 * scale, y: 0.91 - 0.265 * scale,
+                                width: 0.22 * scale, height: 0.26 * scale)
+            } else if event == .qixi {
+                // Twin stars immediately above the flower spike or an ear.
+                let y: CGFloat = character.isAnimal ? 0.18 : [0.63, 0.56, 0.35, 0.29, 0.22, 0.18, 0.15][stage.rawValue]
+                bounds = CGRect(x: 0.72, y: y - 0.08, width: 0.16, height: 0.16)
+            }
+            drawCharm(event, in: bounds, context: scene)
+        }
     }
 
-    func draw(in context: GraphicsContext, frame: CGRect) {
-        guard frame.width > 0, frame.height > 0 else { return }
-        let area = CompanionMascotLayout.fit(frame)
-        var ctx = context
-        ctx.translateBy(x: area.minX, y: area.minY)
-        ctx.scaleBy(x: area.width, y: area.height)
-        let scene = ctx
-        let bodyFrame = CompanionMascotLayout.imageFrame(stage: milestone)
-        if showAccents { drawAtmosphere(in: ctx) }
+    private func drawAnimal(in scene: GraphicsContext, wear: CompanionSeasonalWear?, scarf: Bool) {
+        guard let pose = CompanionMascotLayout.animalAnchors(character) else { return }
+        let frame = CompanionMascotLayout.imageFrame(stage: stage.petMilestone)
+        var ctx = scene
+        ctx.translateBy(x: frame.minX, y: frame.minY)
+        ctx.scaleBy(x: frame.width, y: frame.height)
+        let y = CompanionMascotLayout.pawLine
+        let earth = Path(ellipseIn: CGRect(x: 0.08, y: y - 0.020, width: 0.84, height: 0.036))
+        ctx.fill(earth, with: .color(color(0x978872, opacity: 0.18)))
+        var line = Path()
+        line.move(to: CGPoint(x: 0.07, y: y))
+        line.addQuadCurve(to: CGPoint(x: 0.93, y: y), control: CGPoint(x: 0.5, y: y - 0.013))
+        ctx.stroke(line, with: .color(color(0x867E64, opacity: 0.65)), lineWidth: 0.005)
 
-        // Draw on an object-local canvas: its adornments follow its pose and
-        // ground anchor as it grows, rather than floating around the card.
-        ctx.translateBy(x: bodyFrame.minX, y: bodyFrame.minY)
-        ctx.scaleBy(x: bodyFrame.width, y: bodyFrame.height)
-        let attitude: Double = showAccents && milestone == .nest ? -4 : showAccents && milestone == .peek ? 3 : 0
-        ctx.translateBy(x: 0.5, y: 0.90)
-        ctx.rotate(by: .degrees(attitude))
-        ctx.translateBy(x: -0.5, y: -0.90)
-        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        guard render(character.assetName, at: unit, in: ctx) else {
+        // A slight tilt at first sight, and then a straighter, taller stance.
+        let tilt: Double = stage == .seed ? -2 : stage == .sprout ? 1.5 : 0
+        ctx.translateBy(x: 0.5, y: y)
+        ctx.rotate(by: .degrees(tilt))
+        ctx.translateBy(x: -0.5, y: -y)
+        guard let image = Self.image(character.rawValue) else {
             fallback(in: ctx)
             return
         }
-        guard showAccents else { return }
-
-        if atmosphere.enabled, let term = atmosphere.solarTerm {
-            drawSeasonalGround(term.companionWear,
-                               frame: CompanionMascotLayout.seasonalGroundFrame(stage: milestone, role: character),
-                               context: scene)
+        ctx.drawLayer { layer in
+            if !fullColor { layer.addFilter(.saturation(0)) }
+            if scheme == .dark && character == .cat { layer.addFilter(.brightness(0.12)) }
+            layer.draw(Image(decorative: image, scale: 1), in: CGRect(x: 0, y: 0, width: 1, height: 1))
         }
-        drawGrowthProp(in: ctx)
-        let festive = atmosphere.enabled ? atmosphere.festivals.compactMap(Self.festiveAttachment) : []
-        if let first = festive.first, first.isHat {
-            // Don't stack a graduation cap on a Santa hat. The 180-hour
-            // posture/scale remains; a second celebration can add one pin.
-            attach(first, in: ctx)
-            if let second = festive.dropFirst().first(where: { !$0.isHat }) {
-                attach(second, sideOnly: true, in: ctx)
-            }
-        } else if milestone == .graduate {
-            attach(.graduate, in: ctx)
-            if let first = festive.first {
-                attach(first, sideOnly: true, in: ctx)
-            } else if atmosphere.enabled, let term = atmosphere.solarTerm {
-                attachSeasonal(term.companionWear, sideOnly: true, in: ctx)
-            }
-        } else if let first = festive.first {
-            attach(first, in: ctx)
-            if let second = festive.dropFirst().first(where: { $0 != first && !$0.isHat }) {
-                attach(second, sideOnly: true, in: ctx)
-            }
-        } else if atmosphere.enabled, let term = atmosphere.solarTerm {
-            attachSeasonal(term.companionWear, sideOnly: false, in: ctx)
+        if scarf || wear?.shape == .knit {
+            let tint = scarf ? 0xAD5945 : wear?.tint ?? 0x9B6F62
+            let neck = pose.neck
+            let right = CGPoint(x: neck.x + pose.span * 0.46, y: neck.y - 0.018)
+            var wrap = Path()
+            wrap.move(to: CGPoint(x: neck.x - pose.span * 0.46, y: right.y))
+            wrap.addQuadCurve(to: right, control: CGPoint(x: neck.x, y: neck.y + 0.067))
+            wrap.move(to: CGPoint(x: neck.x + 0.05, y: neck.y + 0.019))
+            wrap.addQuadCurve(to: CGPoint(x: neck.x + 0.097, y: neck.y + 0.14),
+                              control: CGPoint(x: neck.x + 0.10, y: neck.y + 0.06))
+            ctx.stroke(wrap, with: .color(color(tint)), style: StrokeStyle(lineWidth: 0.049, lineCap: .round))
+        } else if let wear {
+            attachSeasonal(wear, at: pose.ear, in: ctx)
         }
     }
 
-    private func attach(_ part: CompanionAttachment, sideOnly: Bool = false, in context: GraphicsContext) {
-        let pose = CompanionMascotLayout.attachment(part, for: character, sideOnly: sideOnly)
-        var ctx = context
-        ctx.translateBy(x: pose.anchor.x, y: pose.anchor.y)
-        ctx.rotate(by: .degrees(pose.degrees))
-        if part.isVectorCharm {
-            drawCharm(part, in: pose.unrotatedFrame, context: ctx)
-        } else {
-            _ = render(part.assetName, at: pose.unrotatedFrame, in: ctx)
+    private func drawGrain(_ wear: CompanionSeasonalWear, ground: CGRect, in ctx: GraphicsContext) {
+        for (x, direction) in [(ground.midX, CGFloat(1)), (1 - ground.midX, CGFloat(-1))] {
+            for stalk in 0..<2 {
+                var stem = ctx
+                stem.translateBy(x: x + CGFloat(stalk) * 0.054 * direction, y: 0.91)
+                stem.rotate(by: .degrees((stalk == 0 ? 11 : 23) * Double(direction)))
+                let h: CGFloat = stalk == 0 ? 0.175 : 0.125
+                var line = Path()
+                line.move(to: .zero)
+                line.addLine(to: CGPoint(x: 0, y: -h))
+                stem.stroke(line, with: .color(color(wear.tint)), lineWidth: 0.005)
+                for i in 0..<(wear.detail + 3) {
+                    let sign: CGFloat = i.isMultiple(of: 2) ? 1 : -1
+                    var kernel = stem
+                    kernel.translateBy(x: 0, y: -h + CGFloat(i) * 0.012)
+                    kernel.rotate(by: .degrees(38 * Double(sign)))
+                    kernel.fill(Path(ellipseIn: CGRect(x: -0.008, y: -0.036, width: 0.016, height: 0.038)),
+                                with: .color(color(wear.tint)))
+                }
+            }
+        }
+    }
+
+    private func drawFrost(_ wear: CompanionSeasonalWear, in ctx: GraphicsContext) {
+        for i in 0..<(wear.detail * 4) {
+            let x = 0.19 + CGFloat((i * 19) % 43) / 70
+            let y = 0.90 - CGFloat((i * 7) % 11) * 0.009
+            let r: CGFloat = i.isMultiple(of: 3) ? 0.009 : 0.005
+            ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2 * r, height: r)),
+                     with: .color(color(wear.tint, opacity: 0.68)))
         }
     }
 
@@ -115,68 +176,13 @@ struct CompanionPortrait {
     private func fallback(in ctx: GraphicsContext) {
         // Only for incomplete development bundles, never used with packaged art.
         let names: [ReadingCompanion: String] = [
-            .tree: "tree.fill", .cat: "cat.fill", .dog: "dog.fill", .cloud: "cloud.fill",
-            .fox: "pawprint.fill", .dumpling: "circle.fill"
+            .cat: "cat.fill", .dog: "dog.fill", .fox: "pawprint.fill"
         ]
         let text = Text(Image(systemName: names[character] ?? "tree.fill"))
             .font(.system(size: 64)).foregroundColor(color(0x9DAF82))
         var scaled = ctx
         scaled.scaleBy(x: 0.011, y: 0.011)
         scaled.draw(scaled.resolve(text), at: CGPoint(x: 45, y: 47), anchor: .center)
-    }
-
-    /// The photos already contain a book. Small additions touch the lower
-    /// edge of that scene; leave their expression and book illustration intact.
-    private func drawGrowthProp(in ctx: GraphicsContext) {
-        let x: CGFloat = character == .tree || character == .fox ? 0.77 : 0.71
-        let bookY: CGFloat = character == .cloud ? 0.69 : 0.81
-        let muted = color(0xA96574, opacity: 0.83)
-        let gold = color(0xE7A851, opacity: 0.85)
-        switch milestone {
-        case .nest:
-            break
-        case .peek:
-            bookmark(x, bookY, muted, in: ctx)
-        case .sprout:
-            let leaf = Path(ellipseIn: CGRect(x: x - 0.013, y: bookY, width: 0.045, height: 0.021))
-            ctx.fill(leaf, with: .linearGradient(Gradient(colors: [color(0xBED099), color(0x7A995B)]),
-                                                startPoint: CGPoint(x: x, y: bookY),
-                                                endPoint: CGPoint(x: x + 0.025, y: bookY + 0.020)))
-        case .bow:
-            let bow = Path { p in
-                p.addEllipse(in: CGRect(x: x - 0.024, y: bookY - 0.014, width: 0.035, height: 0.030))
-                p.addEllipse(in: CGRect(x: x + 0.002, y: bookY - 0.014, width: 0.035, height: 0.030))
-            }
-            ctx.fill(bow, with: .color(muted))
-            ctx.fill(Path(ellipseIn: CGRect(x: x, y: bookY - 0.007, width: 0.014, height: 0.014)), with: .color(gold))
-        case .star:
-            star(center: CGPoint(x: x + 0.01, y: bookY), radius: 0.026, color: gold, in: ctx)
-        case .spectacles:
-            // Tiny spare reading glasses rest next to the book, not on a face.
-            let plane = bookY + 0.058
-            let rim = Path { p in
-                p.addEllipse(in: CGRect(x: x - 0.005, y: plane, width: 0.027, height: 0.021))
-                p.addEllipse(in: CGRect(x: x + 0.030, y: plane, width: 0.027, height: 0.021))
-                p.move(to: CGPoint(x: x + 0.022, y: plane + 0.010))
-                p.addLine(to: CGPoint(x: x + 0.030, y: plane + 0.010))
-            }
-            ctx.stroke(rim, with: .color(color(0x946750, opacity: 0.88)), lineWidth: 0.006)
-        case .graduate:
-            // Headwear is composited in the same local pose above.
-            break
-        }
-    }
-
-    private func bookmark(_ x: CGFloat, _ y: CGFloat, _ pigment: Color, in ctx: GraphicsContext) {
-        let p = Path { p in
-            p.move(to: CGPoint(x: x, y: y))
-            p.addLine(to: CGPoint(x: x + 0.023, y: y))
-            p.addLine(to: CGPoint(x: x + 0.023, y: y + 0.055))
-            p.addLine(to: CGPoint(x: x + 0.011, y: y + 0.044))
-            p.addLine(to: CGPoint(x: x, y: y + 0.055))
-            p.closeSubpath()
-        }
-        ctx.fill(p, with: .color(pigment))
     }
 
     private func star(center: CGPoint, radius: CGFloat, color: Color, in ctx: GraphicsContext) {
@@ -271,14 +277,12 @@ struct CompanionPortrait {
         }
     }
 
-    private func attachSeasonal(_ wear: CompanionSeasonalWear, sideOnly: Bool, in context: GraphicsContext) {
-        let pose = CompanionMascotLayout.attachment(.blossom, for: character, sideOnly: sideOnly)
+    private func attachSeasonal(_ wear: CompanionSeasonalWear, at ear: CGPoint, in context: GraphicsContext) {
         var ctx = context
-        ctx.translateBy(x: pose.anchor.x, y: pose.anchor.y)
-        ctx.rotate(by: .degrees(pose.degrees))
-        let frame = pose.unrotatedFrame
-        ctx.translateBy(x: frame.minX, y: frame.minY)
-        ctx.scaleBy(x: frame.width / 100, y: frame.height / 100)
+        ctx.translateBy(x: ear.x, y: ear.y)
+        ctx.rotate(by: .degrees(-12))
+        ctx.scaleBy(x: 0.00148, y: 0.00148)
+        ctx.translateBy(x: -50, y: -50)
         let tint = color(wear.tint)
         let highlight = color(0xFFF0DA)
         let edge = color(0x59485D, opacity: 0.26)
@@ -303,37 +307,7 @@ struct CompanionPortrait {
             CGPoint(x: 50 + cos(angle) * radius, y: 50 + sin(angle) * radius)
         }
         switch wear.shape {
-        case .knit:
-            let ribbon = Path { p in
-                p.move(to: CGPoint(x: 49, y: 48))
-                p.addQuadCurve(to: CGPoint(x: 16, y: 26), control: CGPoint(x: 27, y: 16))
-                p.addQuadCurve(to: CGPoint(x: 17, y: 61), control: CGPoint(x: 11, y: 43))
-                p.addLine(to: CGPoint(x: 38, y: 57))
-                p.addLine(to: CGPoint(x: 26, y: 80))
-                p.addLine(to: CGPoint(x: 43, y: 83))
-                p.addLine(to: CGPoint(x: 51, y: 63))
-                p.addLine(to: CGPoint(x: 63, y: 80))
-                p.addLine(to: CGPoint(x: 77, y: 75))
-                p.addLine(to: CGPoint(x: 64, y: 57))
-                p.addQuadCurve(to: CGPoint(x: 85, y: 61), control: CGPoint(x: 83, y: 65))
-                p.addQuadCurve(to: CGPoint(x: 84, y: 26), control: CGPoint(x: 90, y: 40))
-                p.addQuadCurve(to: CGPoint(x: 49, y: 48), control: CGPoint(x: 75, y: 18))
-                p.closeSubpath()
-            }
-            puff(ribbon, tint, from: CGPoint(x: 26, y: 25), to: CGPoint(x: 67, y: 79))
-            let stitchedEdge = Path { p in
-                p.move(to: CGPoint(x: 29, y: 66)); p.addLine(to: CGPoint(x: 25, y: 76))
-                p.move(to: CGPoint(x: 64, y: 64)); p.addLine(to: CGPoint(x: 70, y: 72))
-            }
-            ctx.stroke(stitchedEdge, with: .color(highlight.opacity(0.9)),
-                       style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [1.6, 2.8]))
-            for i in 0..<wear.detail {
-                let y = CGFloat(34 + i * 7)
-                stroke(CGPoint(x: 19, y: y), CGPoint(x: 32, y: y + 4), highlight.opacity(0.82), 2.5)
-                stroke(CGPoint(x: 68, y: y + 4), CGPoint(x: 81, y: y), highlight.opacity(0.82), 2.5)
-            }
-            oval(41, 43, 20, 22, tint)
-            oval(45, 46, 11, 5, highlight.opacity(0.65))
+        case .knit: break // Sized to the neck, never the ear.
         case .flake, .sun:
             let isSnow = wear.shape == .flake
             for i in 0..<wear.detail {
@@ -410,8 +384,8 @@ struct CompanionPortrait {
         }
     }
 
-    /// Compact enamel-style pins drawn in the same pose and bounds as the plush accessories.
-    private func drawCharm(_ part: CompanionAttachment, in bounds: CGRect, context: GraphicsContext) {
+    /// Small vector decorations in the subject's coordinate system.
+    private func drawCharm(_ part: KkTreeFestival, in bounds: CGRect, context: GraphicsContext) {
         var ctx = context
         ctx.translateBy(x: bounds.minX, y: bounds.minY)
         ctx.scaleBy(x: bounds.width / 100, y: bounds.height / 100)
@@ -429,8 +403,108 @@ struct CompanionPortrait {
                 p.closeSubpath()
             }
         }
+        func line(_ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat, _ hue: Int, _ width: CGFloat = 3) {
+            var p = Path()
+            p.move(to: CGPoint(x: x, y: y))
+            p.addLine(to: CGPoint(x: u, y: v))
+            ctx.stroke(p, with: .color(color(hue)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+        }
+        func loop(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ hue: Int) {
+            ctx.stroke(Path(ellipseIn: CGRect(x: x, y: y, width: w, height: h)),
+                       with: .color(color(hue)), lineWidth: 4)
+        }
+        let red = 0xB34B39
+        let gold = 0xCE9642
         switch part {
-        case .independenceBow:
+        case .none, .midAutumn: break // The moon is behind the subject.
+        case .springFestival:
+            line(50, 0, 50, 57, red)
+            for (x, y) in [(23.0, 32.0), (49.0, 32.0), (36.0, 20.0), (36.0, 44.0)] {
+                loop(x, y, 26, 18, red)
+            }
+            oval(41, 32, 18, 18, red, 0x94372E)
+            for i in -2...2 { line(49, 58, 49 + CGFloat(i) * 5, 82, red) }
+            oval(43, 56, 12, 9, 0xFBD886, gold)
+        case .lanternFestival, .nationalDay:
+            line(50, 10, 50, 82, gold, 6)
+            oval(16, 21, 68, 50, 0xEC7B58, red)
+            loop(34, 22, 32, 49, gold)
+            if part == .nationalDay { star(center: CGPoint(x: 50, y: 46), radius: 14, color: color(0xFFE494), in: ctx) }
+        case .newYear:
+            for i in 0..<10 {
+                let angle = Double(i) * .pi / 5
+                let dx = cos(angle), dy = sin(angle)
+                line(50 + 13 * dx, 45 + 13 * dy, 50 + 36 * dx, 45 + 36 * dy, i.isMultiple(of: 2) ? red : gold, 5)
+            }
+            oval(42, 37, 16, 16, 0xFFE9AF, gold)
+        case .dragonBoat:
+            let rice = Path { p in
+                p.move(to: CGPoint(x: 11, y: 72))
+                p.addQuadCurve(to: CGPoint(x: 49, y: 13), control: CGPoint(x: 21, y: 46))
+                p.addQuadCurve(to: CGPoint(x: 92, y: 72), control: CGPoint(x: 78, y: 41))
+                p.addQuadCurve(to: CGPoint(x: 11, y: 72), control: CGPoint(x: 50, y: 86))
+            }
+            fill(rice, 0x98AC5E, 0x44582E)
+            line(19, 66, 62, 34, 0x597237)
+            line(47, 49, 77, 72, 0xA4B06E)
+            line(27, 45, 76, 47, 0xE8B375, 5)
+            loop(29, 35, 20, 13, red)
+            loop(50, 34, 20, 13, red)
+            line(49, 48, 42, 68, red, 4)
+        case .qixi:
+            for (x, y, radius) in [(31.0, 64.0, 15.0), (70.0, 36.0, 24.0)] {
+                let points = (0..<8).map { i -> CGPoint in
+                    let angle = Double(i) * .pi / 4
+                    let r = i.isMultiple(of: 2) ? radius : radius * 0.3
+                    return CGPoint(x: x + 0.75 * r * cos(angle), y: y + r * sin(angle))
+                }
+                fill(polygon(points), 0xF6CA69, gold)
+            }
+        case .doubleNinth:
+            for (x, y, scale) in [(13.0, 76.0, 1.0), (63.0, 79.0, 0.64)] {
+                let leaf = [(0, 0), (6, -15), (0, -21), (18, -23), (17, -34), (31, -27),
+                            (44, -31), (40, -17), (48, -14), (33, -9), (31, -2), (22, -6)]
+                fill(polygon(leaf.map { CGPoint(x: x + Double($0.0) * scale, y: y + Double($0.1) * scale) }),
+                     0xEDB566, 0xB57740)
+                line(x, y, x + 48 * scale, y - 32 * scale, 0x9F663B, 2)
+            }
+        case .christmas:
+            line(10, 80, 90, 25, 0x635946, 4)
+            for i in 0..<5 {
+                let x = 20.0 + Double(i) * 14, y = 74.0 - Double(i) * 10
+                line(x, y, x - 6, y - 16, 0x456F58, 5)
+                line(x, y, x + 15, y + 7, 0x597760, 5)
+            }
+            oval(42, 48, 11, 11, 0xDB8072, red)
+            oval(51, 41, 10, 10, 0xE9785B, red)
+        case .halloween:
+            line(50, 34, 56, 12, 0x685536, 7)
+            oval(12, 28, 76, 53, 0xED9A47, 0xBD662E)
+            oval(31, 27, 38, 55, 0xF6B85C, 0xD87931)
+            for x in [36.0, 64.0] {
+                fill(polygon([CGPoint(x: x, y: 41), CGPoint(x: x - 6, y: 52), CGPoint(x: x + 6, y: 52)]),
+                     0xFFF0B6, 0xFFE289)
+            }
+            var smile = Path()
+            smile.move(to: CGPoint(x: 34, y: 60))
+            smile.addQuadCurve(to: CGPoint(x: 66, y: 60), control: CGPoint(x: 50, y: 78))
+            ctx.stroke(smile, with: .color(color(0xFFE8A0)), lineWidth: 4)
+        case .arborDay, .qingming:
+            line(51, 80, 51, 38, 0x718665, 4)
+            for sign in [-1.0, 1.0] {
+                let origin = CGPoint(x: 51, y: sign < 0 ? 44 : 63)
+                let tip = CGPoint(x: 51 + 32 * sign, y: part == .qingming ? 72 : origin.y - 23)
+                var leaf = Path()
+                leaf.move(to: origin)
+                leaf.addQuadCurve(to: tip, control: CGPoint(x: 51 + 25 * sign, y: origin.y - 26))
+                leaf.addQuadCurve(to: origin, control: CGPoint(x: 51 + 20 * sign, y: origin.y + 8))
+                fill(leaf, 0xABBC70, 0x62875B)
+            }
+        case .valentinesDay:
+            oval(18, 27, 36, 36, 0xED9A96, 0xB65D68)
+            oval(45, 27, 36, 36, 0xED9A96, 0xB65D68)
+            fill(polygon([CGPoint(x: 22, y: 56), CGPoint(x: 77, y: 56), CGPoint(x: 50, y: 81)]), 0xD57D80, 0xB65D68)
+        case .independenceDay:
             for left in [true, false] {
                 let x: CGFloat = left ? 14 : 53
                 let ribbon = Path(roundedRect: CGRect(x: x, y: 29, width: 33, height: 41),
@@ -446,30 +520,29 @@ struct CompanionPortrait {
                 }
             }
             oval(39, 40, 22, 22, 0xFAE1AE, 0xCF9B51)
-        case .harvest:
+        case .thanksgiving:
             fill(polygon([CGPoint(x: 64, y: 31), CGPoint(x: 74, y: 17), CGPoint(x: 81, y: 34),
                           CGPoint(x: 89, y: 36), CGPoint(x: 79, y: 52), CGPoint(x: 62, y: 47)]), 0xE9A451, 0xBB5542)
             fill(Path(roundedRect: CGRect(x: 44, y: 22, width: 8, height: 18), cornerRadius: 4), 0x8F9B52, 0x5D743C)
             oval(14, 38, 43, 40, 0xFFB65F, 0xD46637)
             oval(38, 37, 39, 41, 0xF6A24B, 0xC55B34)
             oval(30, 34, 34, 47, 0xFFC371, 0xDC763D)
-        case .easterEggs:
+        case .easter:
             oval(13, 22, 39, 54, 0xD0C3F9, 0x9475B9)
             oval(47, 30, 39, 54, 0xC5E9AD, 0x6DA662)
             for (x, y) in [(23.0, 48.0), (57.0, 56.0)] {
                 oval(x, y, 7, 7, 0xFFF6E2, 0xFFE2C0)
                 oval(x + 12, y - 4, 7, 7, 0xFFF6E2, 0xFFE2C0)
             }
-        case .remembrance:
+        case .memorialDay:
             for (x, y) in [(18.0, 32.0), (32.0, 19.0), (49.0, 23.0), (52.0, 42.0), (28.0, 47.0)] {
                 oval(x, y, 32, 31, 0xEF8E83, 0xB74254)
             }
             oval(43, 39, 16, 16, 0x64444D, 0x372E3B)
-        case .worker:
+        case .usLaborDay, .laborDay:
             fill(Path(roundedRect: CGRect(x: 37, y: 19, width: 27, height: 23), cornerRadius: 7), 0xE2B774, 0xAD694F)
             fill(Path(roundedRect: CGRect(x: 16, y: 32, width: 69, height: 43), cornerRadius: 11), 0xF6BA77, 0xB8794D)
             fill(Path(roundedRect: CGRect(x: 43, y: 47, width: 15, height: 12), cornerRadius: 3), 0xFFF1CC, 0xD8B675)
-        default: break
         }
     }
 
@@ -500,20 +573,5 @@ struct CompanionPortrait {
         }
     }
 
-    private static func festiveAttachment(_ festival: KkTreeFestival) -> CompanionAttachment? {
-        switch festival {
-        case .christmas: return .santa
-        case .halloween: return .pumpkin
-        case .newYear, .springFestival, .lanternFestival, .nationalDay, .dragonBoat: return .knot
-        case .midAutumn, .doubleNinth: return .moon
-        case .independenceDay: return .independenceBow
-        case .thanksgiving: return .harvest
-        case .easter: return .easterEggs
-        case .memorialDay: return .remembrance
-        case .usLaborDay: return .worker
-        case .valentinesDay, .qingming, .qixi, .arborDay, .laborDay: return .blossom
-        case .none: return nil
-        }
-    }
 }
 #endif

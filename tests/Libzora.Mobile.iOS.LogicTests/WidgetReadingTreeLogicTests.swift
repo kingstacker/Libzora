@@ -41,8 +41,10 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
         check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
 
-        check(ReadingCompanion.allCases.map(\.assetName) == ["tree", "cat", "dog", "cloud", "fox", "dumpling"],
-              "Six stable asset and persistence names")
+        check(ReadingCompanion.allCases.map(\.rawValue) ==
+              ["tree", "plum", "orchid", "bamboo", "chrysanthemum", "cat", "dog", "fox"],
+              "Eight stable picker and persistence names")
+        check(ReadingCompanion.allCases.filter(\.isAnimal) == [.cat, .dog, .fox], "Only animals use raster images")
         for role in ReadingCompanion.allCases {
             check(role.effective(member: true) == role, "Trial and Lifetime unlock the selected companion")
             check(role.effective(member: false) == .tree, "Free always shows the seedling")
@@ -51,26 +53,13 @@ struct WidgetReadingTreeLogicTests {
             }
         }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        let visibleCropByAttachment: [CompanionAttachment: CGRect] = [
-            .graduate: CGRect(x: 16, y: 89, width: 223, height: 160),
-            .santa: CGRect(x: 12, y: 68, width: 230, height: 162),
-            .knot: CGRect(x: 36, y: 20, width: 183, height: 216),
-            .moon: CGRect(x: 30, y: 28, width: 196, height: 199),
-            .blossom: CGRect(x: 18, y: 36, width: 219, height: 183),
-            .pumpkin: CGRect(x: 28, y: 32, width: 199, height: 192)
-        ]
         for role in ReadingCompanion.allCases {
-            for part in CompanionAttachment.allCases {
-                let primary = CompanionMascotLayout.attachment(part, for: role)
-                let secondary = CompanionMascotLayout.attachment(part, for: role, sideOnly: true)
-                let crop = part.isVectorCharm ? CGRect(x: 0.13, y: 0.17, width: 0.76, height: 0.67)
-                    : visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
-                // The actual canvas gives the character square a 3% gutter on
-                // each edge. One tilted pompom can cross the square, not the card.
-                let visibleCanvas = unit.insetBy(dx: -0.02, dy: -0.02)
-                check(visibleCanvas.contains(primary.occupiedBounds(alpha: crop)), "Keep fitted headwear inside the padded canvas")
-                check(unit.contains(secondary.occupiedBounds(alpha: crop)), "Keep the secondary pin within the character square")
-                check(secondary.side < primary.side, "Competing holidays use a smaller secondary trim")
+            let anchors = CompanionMascotLayout.animalAnchors(role)
+            check((anchors != nil) == role.isAnimal, "Only the animals wear ear clips and scarves")
+            if let anchors {
+                check(anchors.ear.y + 0.06 < 0.29, "Ear clips stay clear of eyes")
+                check(anchors.neck.y >= 0.40 && anchors.neck.y < 0.52, "Scarf follows the chin")
+                check(unit.contains(anchors.neck) && unit.contains(anchors.ear), "Wear stays inside the portrait")
             }
         }
         check(CompanionMascotLayout.fit(CGRect(x: 0, y: 0, width: 188, height: 140)) ==
@@ -86,8 +75,16 @@ struct WidgetReadingTreeLogicTests {
             previousSize = stage.petMilestone.scale
             let portrait = CompanionMascotLayout.imageFrame(stage: stage.petMilestone)
             check(unit.contains(portrait), "Every iOS growth stage fits the portrait canvas")
-            check(abs(portrait.minY + portrait.height * 0.93 - 0.93) < 0.0001, "Growth keeps the common ground line")
+            check(abs(portrait.minY + portrait.height * CompanionMascotLayout.pawLine - CompanionMascotLayout.pawLine) < 0.0001, "Growth keeps the common ground line")
             for language in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                for role in ReadingCompanion.allCases {
+                    check(!profile.companionTitle(role, language).isEmpty, "Localized milestone")
+                    let hint = profile.companionHint(role, language)
+                    check(!hint.isEmpty, "Localized companion hint")
+                    if let next = profile.nextStage, role != .tree, !role.isAnimal {
+                        check(hint.contains(next.plantTitle(role, language)), "Plant-specific next target")
+                    }
+                }
                 check(!stage.petTitle(language).isEmpty, "Localized pet stage")
                 if let next = profile.nextStage {
                     check(profile.petHint(language).contains(next.petTitle(language)), "Pet-specific next target")
@@ -103,7 +100,7 @@ struct WidgetReadingTreeLogicTests {
             for stage in ReadingCompanion.Milestone.allCases {
                 let props = CompanionMascotLayout.seasonalGroundFrame(stage: stage, role: role)
                 check(unit.contains(props) && props.minY >= 0.69, "Ground props never cover faces or spill out of the canvas")
-                check(props.midX >= 0.72 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
+                check(props.midX >= 0.70 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
             }
         }
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
@@ -143,7 +140,15 @@ struct WidgetReadingTreeLogicTests {
         check(ReadingCompanion.load(from: root) == .tree, "Switch back to tree")
         check((try? Data(contentsOf: snapshot)) == marker, "Never replace reading progress")
         let file = root.appendingPathComponent("companion.txt")
-        for role in [ReadingCompanion.cloud, .fox, .dumpling] {
+        for retired in ["cloud", "dumpling"] {
+            try Data(retired.utf8).write(to: file)
+            try Data("1800000120".utf8).write(to: perk)
+            check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Retired role defaults even for a member")
+            check((try? Data(contentsOf: file)) == Data(retired.utf8), "Loading an old ID is non-destructive")
+            check((try? Data(contentsOf: snapshot)) == marker, "An upgrade never resets reading progress")
+            try manager.removeItem(at: perk)
+        }
+        for role in ReadingCompanion.allCases where role.isMemberRole {
             try role.select(in: root) { reloads += 1 }
             check(ReadingCompanion.load(from: root) == role, "New choice round trips")
             check(ReadingCompanion.allowed(from: root, at: now) == .tree, "No proof defaults new roles to tree")
@@ -160,7 +165,7 @@ struct WidgetReadingTreeLogicTests {
             try ReadingCompanion.dog.select(in: snapshot) { reloads += 1 }
             check(false, "Expected unwritable directory to fail")
         } catch {
-            check(reloads == 6, "Failed writes don't reload")
+            check(reloads == 3 + ReadingCompanion.allCases.filter(\.isMemberRole).count, "Failed writes don't reload")
         }
     }
 

@@ -247,6 +247,16 @@ enum CompanionMascotLayout {
         return CGRect(x: 0.50 - size / 2 + shift, y: 0.93 * (1 - size), width: size, height: size)
     }
 
+    /// Small props sit next to the portrait's ground line, outside the face area.
+    static func seasonalGroundFrame(stage: ReadingCompanion.Milestone, role: ReadingCompanion) -> CGRect {
+        let portrait = imageFrame(stage: stage)
+        let side = max(0.19, portrait.width * 0.26)
+        let clearance: CGFloat = role == .cloud ? 0.43 : 0.39
+        let foot = portrait.minY + portrait.height * 0.95
+        let center = min(0.98 - side / 2, portrait.midX + portrait.width * clearance)
+        return CGRect(x: center - side / 2, y: foot - side * 0.82, width: side, height: side)
+    }
+
     struct Placement {
         let anchor: CGPoint
         let artAnchor: CGPoint

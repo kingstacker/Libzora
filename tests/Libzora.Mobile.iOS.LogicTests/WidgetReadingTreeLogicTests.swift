@@ -99,6 +99,13 @@ struct WidgetReadingTreeLogicTests {
         check(Set(KkTreeSolarTerm.allCases.map(\.companionWear)).count == 24,
               "All twenty-four iOS companion terms have distinct wearable recipes")
         check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
+        for role in ReadingCompanion.allCases {
+            for stage in ReadingCompanion.Milestone.allCases {
+                let props = CompanionMascotLayout.seasonalGroundFrame(stage: stage, role: role)
+                check(unit.contains(props) && props.minY >= 0.69, "Ground props never cover faces or spill out of the canvas")
+                check(props.midX >= 0.72 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
+            }
+        }
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
         for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             let scene = KkTreeFestivalScene.forFestival(festival)!

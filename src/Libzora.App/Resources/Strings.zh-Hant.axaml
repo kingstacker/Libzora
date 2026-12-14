@@ -1945,7 +1945,7 @@
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">雲端同步對象已加密，請配置相同的加密密鑰。</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">備份任務正在進行，請完成後再執行 雲端同步。</x:String>
     <x:String x:Key="Sync.ProviderLabel">同步方式</x:String>
-    <x:String x:Key="Sync.ICloudHelp">在系統設定中開啓 iCloud 雲碟。iPhone、iPad 和 Mac 使用同一 Apple 帳戶、相同區域和目錄前綴即可同步，無需填寫伺服器或密碼。</x:String>
+    <x:String x:Key="Sync.ICloudHelp">請在各裝置上使用相同的 Apple 帳戶、Libzora 帳號、區域和同步密鑰。開啟後會立即同步。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">資料佔用你的 iCloud 存儲空間，其他設備可能需要稍等片刻才能收到更新。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud 雲碟</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">正在檢查 iCloud…</x:String>

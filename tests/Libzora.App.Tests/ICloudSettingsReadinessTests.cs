@@ -25,21 +25,28 @@ public sealed partial class SettingsTests
         Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.False(scope.Get<Button>("S3TestConnectionButton").IsEnabled);
         Assert.True(scope.Get<Button>("ICloudRecheckButton").IsEnabled);
-        Assert.Equal(initialState == SyncProviderReadinessState.AccountChanged, scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsVisible);
+        Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
         Assert.Equal(new SyncProviderReadiness(initialState).Title, scope.Get<TextBlock>("ICloudReadinessTitleText").Text);
         Capture(scope.Window, "desktop-icloud-unavailable");
         var store = new S3SyncSettingsStore(scope.Paths, new AccountTestProtector());
         var original = await File.ReadAllBytesAsync(store.SettingsPath);
-        scope.Get<TextBox>("S3PrefixBox").Text = "unsaved-draft";
+        Assert.False(scope.Get<Control>("S3PrefixRow").IsVisible);
         factory.State = SyncProviderReadinessState.Ready;
         scope.Get<Button>("ICloudRecheckButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => scope.Get<TextBlock>("ICloudReadinessTitleText").Text == new SyncProviderReadiness(SyncProviderReadinessState.Ready).Title);
-        Assert.Equal("unsaved-draft", scope.Get<TextBox>("S3PrefixBox").Text);
+        Assert.Equal("libzora", scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").Prefix);
         Assert.Equal("fictional-sync-key", scope.Get<TextBox>("S3EncryptionKeyBox").Text);
         Assert.Equal(original, await File.ReadAllBytesAsync(store.SettingsPath));
-        Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled); // Unsaved draft still needs an explicit save.
-        Assert.True(scope.Get<Button>("S3TestConnectionButton").IsEnabled);
-        Assert.True(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
+        Assert.False(scope.Get<Button>("S3TestConnectionButton").IsVisible);
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsVisible);
+        Assert.True(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
+        // A change between displaying the page and persisting must roll back, not rebind.
+        factory.State = SyncProviderReadinessState.AccountChanged;
+        scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked = true;
+        await Until(() => scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked == false);
+        Assert.Equal(original, await File.ReadAllBytesAsync(store.SettingsPath));
         Capture(scope.Window, "desktop-icloud-ready");
         factory.State = SyncProviderReadinessState.SignedOut;
         await (Task)scope.Call("RefreshICloudReadinessAsync")!;

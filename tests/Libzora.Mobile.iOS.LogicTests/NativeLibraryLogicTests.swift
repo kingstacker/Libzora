@@ -319,7 +319,7 @@ struct NativeLibraryLogicTests {
         let webDAVFields = Set(NativeSyncProviderKind.webDAV.connectionFields)
         check(s3Fields.contains("accessKey") && s3Fields.contains("secretKey"), "S3 exposes its own credentials")
         check(webDAVFields.contains("webDavUsername") && webDAVFields.contains("webDavPassword"), "WebDAV exposes its own credentials")
-        check(s3Fields.intersection(webDAVFields) == ["skipTlsVerify"], "Providers must not bridge each other's credentials")
+        check(s3Fields.intersection(webDAVFields) == ["skipTlsVerify", "prefix"], "Providers must not bridge each other's credentials")
         check(NativeSyncProviderKind.iCloud.connectionFields.isEmpty, "iCloud must not send server or credential fields")
         check(!NativeSyncProviderKind.iCloud.allowsConnectionFile, "iCloud has no connection file actions")
         check(NativeSyncProviderKind(rawValue: 4) == nil, "A newly advertised provider is preview-only until supported")

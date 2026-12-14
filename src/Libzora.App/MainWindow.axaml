@@ -3378,7 +3378,7 @@
                                                             <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
                                                         </Grid>
                                                         <TextBlock x:Name="S3EncryptionKeyHelpText" Text="{DynamicResource Sync.EncryptionKeyHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        <Grid ColumnDefinitions="150,150" ColumnSpacing="10">
+                                                        <Grid x:Name="S3TimeoutRow" ColumnDefinitions="150,150" ColumnSpacing="10">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <NumericUpDown x:Name="S3TimeoutBox" Grid.Column="1" Minimum="10" Maximum="600" Increment="10" Value="60" AutomationProperties.Name="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="14" />
                                                         </Grid>
@@ -3390,7 +3390,7 @@
                                                             <TextBlock Text="Region" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <TextBox x:Name="S3RegionBox" Grid.Column="1" Text="us-east-1" AutomationProperties.Name="Region" FontSize="14" />
                                                         </Grid>
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                        <Grid x:Name="S3PrefixRow" ColumnDefinitions="150,*" ColumnSpacing="10">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.047FD23D813F5592}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <TextBox x:Name="S3PrefixBox" Grid.Column="1" Text="libzora" AutomationProperties.Name="{DynamicResource Ui.Auto.047FD23D813F5592}" FontSize="14" />
                                                         </Grid>

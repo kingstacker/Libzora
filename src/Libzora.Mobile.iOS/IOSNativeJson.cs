@@ -215,6 +215,14 @@ internal static class IOSNativeRequestPolicy
             _ => false
         };
 
+    internal static bool MayPullSavedSync(S3SyncSettings saved, AccountStatus account) =>
+        saved is { Enabled: true, IsConfigured: true }
+        && !string.IsNullOrEmpty(saved.EffectiveProviderId)
+        && !account.RequiresDataRestart
+        && account.User is { Id: var id } && id != Guid.Empty && id == saved.AccountUserId
+        && string.Equals(saved.AccountServerUrl, account.ServerUrl, StringComparison.Ordinal)
+        && saved.AccountRegion == account.Region;
+
     internal static bool RequiresNetwork(string command, JsonElement args, bool onlineVoice) => command switch
     {
         // The narrow backup bridge reads only local flags and may disable
@@ -222,6 +230,7 @@ internal static class IOSNativeRequestPolicy
         "settings.sync.local" or "settings.sync.local.get" or "settings.sync.get" => false,
         "settings.account.avatar.get" or "settings.account.avatar.save" => false,
         "reader.open" or "book.export" => false,
+        "library.sync" => true,
         "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" => onlineVoice,
         "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&
             args.TryGetProperty("provider", out var provider) && provider.GetString() == FishAudioTtsEngine.ProviderId,

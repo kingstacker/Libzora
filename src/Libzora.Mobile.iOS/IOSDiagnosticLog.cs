@@ -39,7 +39,7 @@ internal sealed class IOSDiagnosticLog(string cacheDirectory, int build, int sys
             "reader.turn" => Stage.Page,
             "reader.chapter" => Stage.Chapter,
             "settings.sync.test" => Stage.SyncCheck,
-            "settings.sync.run" => Stage.Sync,
+            "settings.sync.run" or "library.sync" => Stage.Sync,
             "settings.account.login" or "settings.account.apple.login" => Stage.SignIn,
             "settings.account.register" or "settings.account.register.confirm" => Stage.Registration,
             "reader.speech" or "reader.selectionSpeech" => Stage.Speech,

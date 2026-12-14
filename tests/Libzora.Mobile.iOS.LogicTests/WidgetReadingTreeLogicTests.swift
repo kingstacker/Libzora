@@ -63,7 +63,8 @@ struct WidgetReadingTreeLogicTests {
             for part in CompanionAttachment.allCases {
                 let primary = CompanionMascotLayout.attachment(part, for: role)
                 let secondary = CompanionMascotLayout.attachment(part, for: role, sideOnly: true)
-                let crop = visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
+                let crop = part.isVectorCharm ? CGRect(x: 0.13, y: 0.17, width: 0.76, height: 0.67)
+                    : visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
                 // The actual canvas gives the character square a 3% gutter on
                 // each edge. One tilted pompom can cross the square, not the card.
                 let visibleCanvas = unit.insetBy(dx: -0.02, dy: -0.02)
@@ -95,9 +96,11 @@ struct WidgetReadingTreeLogicTests {
                 }
             }
         }
+        check(Set(KkTreeSolarTerm.allCases.map { $0.companionMotif.symbol }).count == 24,
+              "All twenty-four iOS companion terms have unique glyphs")
         check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
-        for festival in KkTreeFestival.allCases where festival != .none {
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             let scene = KkTreeFestivalScene.forFestival(festival)!
             let bounds = scene.primaryBounds.applying(scene.petTransform)
             check(CGRect(x: 0, y: 0, width: 134, height: 129).contains(bounds), "Keep holiday motif inside portrait")
@@ -522,6 +525,18 @@ struct WidgetReadingTreeLogicTests {
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 1)) == .nationalDay, "Oct 1 resolves to National Day")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 18)) == .doubleNinth, "Lunar 9/9 resolves to Double Ninth Festival")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 31)) == .halloween, "Oct 31 resolves to Halloween")
+        for (year, month, day, festival) in [(2024, 3, 31, KkTreeFestival.easter),
+                                                 (2026, 4, 5, .easter), (2027, 3, 28, .easter),
+                                                 (2026, 5, 25, .memorialDay), (2021, 5, 31, .memorialDay),
+                                                 (2026, 9, 7, .usLaborDay), (2025, 9, 1, .usLaborDay)] {
+            let date = gDate(year, month, day)
+            check(KkTreeFestival.resolveAll(for: date).contains(festival), "US holiday follows its calendar rule")
+            check(!KkTreeFestival.resolveAll(for: date.addingTimeInterval(-86400)).contains(festival),
+                  "Previous day does not wear US holiday trim")
+            check(KkTreeFestivalScene.forFestival(festival) == nil, "Leave legacy desktop artwork unchanged")
+        }
+        let overlap = KkTreeFestival.resolveAll(for: gDate(2026, 4, 5))
+        check(overlap.contains(.easter) && overlap.contains(.qingming), "Keep Easter and Qingming when they coincide")
         check(KkTreeFestival.resolve(for: gDate(2026, 11, 26)) == .thanksgiving, "4th Thursday of Nov resolves to Thanksgiving")
         check(KkTreeAtmosphere.resolve(for: gDate(2026, 9, 25), enabled: true).showsFullMoon,
               "Mid-Autumn with seasonal decorations enabled shows full moon")
@@ -531,7 +546,7 @@ struct WidgetReadingTreeLogicTests {
         // Festival readability is based on distinct silhouettes and substantial
         // canonical artwork, not one more 2pt dot on an arbitrary branch tip.
         var festivalMotifs: Set<KkTreeFestivalMotif> = []
-        for festival in KkTreeFestival.allCases where festival != .none {
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             guard let scene = KkTreeFestivalScene.forFestival(festival) else {
                 fatalError("Missing festival composition: \(festival)")
             }

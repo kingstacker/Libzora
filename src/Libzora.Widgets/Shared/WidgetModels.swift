@@ -181,8 +181,47 @@ enum ReadingCompanion: String, CaseIterable {
 
 enum CompanionAttachment: String, CaseIterable {
     case santa, knot, moon, pumpkin, graduate, blossom
+    case independenceBow, harvest, easterEggs, remembrance, worker
+    var isVectorCharm: Bool {
+        switch self {
+        case .independenceBow, .harvest, .easterEggs, .remembrance, .worker: return true
+        default: return false
+        }
+    }
     var assetName: String { "accessory-" + rawValue }
     var isHat: Bool { self == .santa || self == .graduate }
+}
+
+extension KkTreeSolarTerm {
+    /// Different silhouettes at widget scale, independent of the current pet and growth stage.
+    var companionMotif: (symbol: String, tint: Int) {
+        switch self {
+        case .minorCold: return ("thermometer.low", 0x6584A1)
+        case .majorCold: return ("wind.snow", 0x6D8FB2)
+        case .startOfSpring: return ("leaf.fill", 0x719645)
+        case .rainWater: return ("cloud.drizzle.fill", 0x5798B1)
+        case .awakeningOfInsects: return ("ladybug.fill", 0xC36858)
+        case .springEquinox: return ("camera.macro", 0xB96888)
+        case .clearAndBright: return ("cloud.sun.fill", 0x65947B)
+        case .grainRain: return ("cloud.rain.fill", 0x608D87)
+        case .startOfSummer: return ("sun.max.fill", 0xC88E42)
+        case .grainFull: return ("leaf.circle.fill", 0x80934F)
+        case .grainInEar: return ("laurel.leading", 0xA38942)
+        case .summerSolstice: return ("sun.horizon.fill", 0xDA8747)
+        case .minorHeat: return ("sun.min.fill", 0xC59142)
+        case .majorHeat: return ("thermometer.sun.fill", 0xC87056)
+        case .startOfAutumn: return ("leaf.arrow.triangle.circlepath", 0x8B954E)
+        case .endOfHeat: return ("wind", 0xB69158)
+        case .whiteDew: return ("drop.fill", 0x59959F)
+        case .autumnEquinox: return ("leaf.circle", 0xB96846)
+        case .coldDew: return ("drop.degreesign", 0x5E8D9C)
+        case .frostDescent: return ("humidity", 0x6F889E)
+        case .startOfWinter: return ("mug.fill", 0x8D7C9F)
+        case .minorSnow: return ("cloud.snow.fill", 0x7797B1)
+        case .majorSnow: return ("snowflake", 0x587CA7)
+        case .winterSolstice: return ("moon.stars.fill", 0x7B78A4)
+        }
+    }
 }
 
 /// Positions are in the reference character's unit square. Relatively large

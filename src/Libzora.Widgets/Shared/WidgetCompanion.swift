@@ -44,6 +44,7 @@ struct CompanionPortrait {
         var ctx = context
         ctx.translateBy(x: area.minX, y: area.minY)
         ctx.scaleBy(x: area.width, y: area.height)
+        let portraitCanvas = ctx
         let bodyFrame = CompanionMascotLayout.imageFrame(stage: milestone)
         if showAccents { drawAtmosphere(in: ctx) }
 
@@ -63,6 +64,9 @@ struct CompanionPortrait {
         guard showAccents else { return }
 
         drawGrowthProp(in: ctx)
+        if atmosphere.enabled, let term = atmosphere.solarTerm {
+            drawTerm(term, in: portraitCanvas)
+        }
         let festive = atmosphere.enabled ? atmosphere.festivals.compactMap(Self.festiveAttachment) : []
         if let first = festive.first, first.isHat {
             // Don't stack a graduation cap on a Santa hat. The 180-hour
@@ -97,7 +101,11 @@ struct CompanionPortrait {
         var ctx = context
         ctx.translateBy(x: pose.anchor.x, y: pose.anchor.y)
         ctx.rotate(by: .degrees(pose.degrees))
-        _ = render(part.assetName, at: pose.unrotatedFrame, in: ctx)
+        if part.isVectorCharm {
+            drawCharm(part, in: pose.unrotatedFrame, context: ctx)
+        } else {
+            _ = render(part.assetName, at: pose.unrotatedFrame, in: ctx)
+        }
     }
 
     private func color(_ rgb: Int, opacity: Double = 1) -> Color {
@@ -186,6 +194,82 @@ struct CompanionPortrait {
         ctx.fill(p, with: .color(color))
     }
 
+    private func drawTerm(_ term: KkTreeSolarTerm, in ctx: GraphicsContext) {
+        let motif = term.companionMotif
+        let anchor = CGPoint(x: 0.83, y: 0.143)
+        let halo = Path(ellipseIn: CGRect(x: anchor.x - 0.066, y: anchor.y - 0.066, width: 0.132, height: 0.132))
+        ctx.fill(halo, with: .color(color(motif.tint, opacity: fullColor ? 0.12 : 0.09)))
+        var icon = ctx
+        icon.translateBy(x: anchor.x, y: anchor.y)
+        icon.scaleBy(x: 0.01, y: 0.01)
+        let glyph = Text(Image(systemName: motif.symbol))
+            .font(.system(size: 8.5, weight: .semibold)).foregroundColor(color(motif.tint, opacity: 0.90))
+        icon.draw(icon.resolve(glyph), at: .zero)
+    }
+
+    /// Compact enamel-style pins drawn in the same pose and bounds as the plush accessories.
+    private func drawCharm(_ part: CompanionAttachment, in bounds: CGRect, context: GraphicsContext) {
+        var ctx = context
+        ctx.translateBy(x: bounds.minX, y: bounds.minY)
+        ctx.scaleBy(x: bounds.width / 100, y: bounds.height / 100)
+        func fill(_ path: Path, _ light: Int, _ shade: Int) {
+            ctx.fill(path, with: .linearGradient(Gradient(colors: [color(light), color(shade)]),
+                    startPoint: CGPoint(x: 30, y: 17), endPoint: CGPoint(x: 67, y: 88)))
+        }
+        func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ light: Int, _ shade: Int) {
+            fill(Path(ellipseIn: CGRect(x: x, y: y, width: w, height: h)), light, shade)
+        }
+        func polygon(_ points: [CGPoint]) -> Path {
+            Path { p in
+                p.move(to: points[0])
+                for point in points.dropFirst() { p.addLine(to: point) }
+                p.closeSubpath()
+            }
+        }
+        switch part {
+        case .independenceBow:
+            for left in [true, false] {
+                let x: CGFloat = left ? 14 : 53
+                let ribbon = Path(roundedRect: CGRect(x: x, y: 29, width: 33, height: 41),
+                                  cornerRadius: 11)
+                fill(ribbon, left ? 0x5C82BD : 0xF5847B, left ? 0x2B488B : 0xB63243)
+                if left {
+                    star(center: CGPoint(x: 29, y: 45), radius: 9, color: color(0xFFF4D9), in: ctx)
+                } else {
+                    for y in [41.0, 54.0] {
+                        fill(Path(roundedRect: CGRect(x: 58, y: y, width: 23, height: 5), cornerRadius: 2.5),
+                             0xFFF5E5, 0xFFE3CA)
+                    }
+                }
+            }
+            oval(39, 40, 22, 22, 0xFAE1AE, 0xCF9B51)
+        case .harvest:
+            fill(polygon([CGPoint(x: 64, y: 31), CGPoint(x: 74, y: 17), CGPoint(x: 81, y: 34),
+                          CGPoint(x: 89, y: 36), CGPoint(x: 79, y: 52), CGPoint(x: 62, y: 47)]), 0xE9A451, 0xBB5542)
+            fill(Path(roundedRect: CGRect(x: 44, y: 22, width: 8, height: 18), cornerRadius: 4), 0x8F9B52, 0x5D743C)
+            oval(14, 38, 43, 40, 0xFFB65F, 0xD46637)
+            oval(38, 37, 39, 41, 0xF6A24B, 0xC55B34)
+            oval(30, 34, 34, 47, 0xFFC371, 0xDC763D)
+        case .easterEggs:
+            oval(13, 22, 39, 54, 0xD0C3F9, 0x9475B9)
+            oval(47, 30, 39, 54, 0xC5E9AD, 0x6DA662)
+            for (x, y) in [(23.0, 48.0), (57.0, 56.0)] {
+                oval(x, y, 7, 7, 0xFFF6E2, 0xFFE2C0)
+                oval(x + 12, y - 4, 7, 7, 0xFFF6E2, 0xFFE2C0)
+            }
+        case .remembrance:
+            for (x, y) in [(18.0, 32.0), (32.0, 19.0), (49.0, 23.0), (52.0, 42.0), (28.0, 47.0)] {
+                oval(x, y, 32, 31, 0xEF8E83, 0xB74254)
+            }
+            oval(43, 39, 16, 16, 0x64444D, 0x372E3B)
+        case .worker:
+            fill(Path(roundedRect: CGRect(x: 37, y: 19, width: 27, height: 23), cornerRadius: 7), 0xE2B774, 0xAD694F)
+            fill(Path(roundedRect: CGRect(x: 16, y: 32, width: 69, height: 43), cornerRadius: 11), 0xF6BA77, 0xB8794D)
+            fill(Path(roundedRect: CGRect(x: 43, y: 47, width: 15, height: 12), cornerRadius: 3), 0xFFF1CC, 0xD8B675)
+        default: break
+        }
+    }
+
     private func drawAtmosphere(in ctx: GraphicsContext) {
         guard atmosphere.enabled else { return }
         let tone: Int
@@ -217,8 +301,13 @@ struct CompanionPortrait {
         switch festival {
         case .christmas: return .santa
         case .halloween: return .pumpkin
-        case .newYear, .springFestival, .lanternFestival, .nationalDay, .dragonBoat, .independenceDay: return .knot
-        case .midAutumn, .doubleNinth, .thanksgiving: return .moon
+        case .newYear, .springFestival, .lanternFestival, .nationalDay, .dragonBoat: return .knot
+        case .midAutumn, .doubleNinth: return .moon
+        case .independenceDay: return .independenceBow
+        case .thanksgiving: return .harvest
+        case .easter: return .easterEggs
+        case .memorialDay: return .remembrance
+        case .usLaborDay: return .worker
         case .valentinesDay, .qingming, .qixi, .arborDay, .laborDay: return .blossom
         case .none: return nil
         }

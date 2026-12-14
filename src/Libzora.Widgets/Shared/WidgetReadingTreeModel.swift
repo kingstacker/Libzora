@@ -199,6 +199,7 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
     case christmas
     case arborDay
     case laborDay
+    case easter, memorialDay, usLaborDay
 
     static func resolve(
         for date: Date,
@@ -242,6 +243,14 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
         }
         // Festive display windows, not an official workday/leave calendar.
         if gMonth == 5 && (1...5).contains(gDay) { result.append(.laborDay) }
+        // Use actual US celebration dates, not observed federal days off.
+        let weekday = gregorian.component(.weekday, from: date)
+        if gMonth == 5 && gDay >= 25 && weekday == 2 { result.append(.memorialDay) }
+        if gMonth == 9 && gDay <= 7 && weekday == 2 { result.append(.usLaborDay) }
+        if (3...4).contains(gMonth) && weekday == 1,
+           let easter = westernEaster(in: gYear), easter.month == gMonth && easter.day == gDay {
+            result.append(.easter)
+        }
         if gMonth == 7 && gDay == 4 { result.append(.independenceDay) }
         if gMonth == 10 && (1...7).contains(gDay) { result.append(.nationalDay) }
         if gMonth == 10 && gDay == 31 { result.append(.halloween) }
@@ -251,6 +260,26 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
             result.append(.thanksgiving)
         }
         return result
+    }
+
+    var isCompanionOnly: Bool {
+        switch self {
+        case .easter, .memorialDay, .usLaborDay: return true
+        default: return false
+        }
+    }
+
+    /// Gregorian Western Easter (Meeus/Jones/Butcher computus). No fixed-year table.
+    private static func westernEaster(in year: Int) -> (month: Int, day: Int)? {
+        guard year >= 1583 else { return nil }
+        let cycle = year % 19
+        let century = year / 100
+        let yearOfCentury = year % 100
+        let moon = (19 * cycle + century - century / 4 - (century - (century + 8) / 25 + 1) / 3 + 15) % 30
+        let sunday = (32 + 2 * (century % 4) + 2 * (yearOfCentury / 4) - moon - yearOfCentury % 4) % 7
+        let correction = (cycle + 11 * moon + 22 * sunday) / 451
+        let index = moon + sunday - 7 * correction + 114
+        return (index / 31, index % 31 + 1)
     }
 }
 

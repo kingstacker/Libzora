@@ -14,12 +14,15 @@
 // CloudKit account digest (probe) or a JSON array of opaque object keys (list) leaves it.
 typedef NS_ENUM(int, LZCKStatus) {
     LZOK = 0, LZMissing = 1, LZSignedOut = 2, LZAccountChanged = 3,
-    LZTimeout = 4, LZQuota = 5, LZFailure = 6, LZThrottled = 7, LZNoZone = 8
+    LZTimeout = 4, LZQuota = 5, LZFailure = 6, LZThrottled = 7, LZNoZone = 8, LZConflict = 9
 };
 
 static NSString *const LZType = @"LibzoraObject";
 static NSString *const LZKey = @"objectKey";
 static NSString *const LZAsset = @"payload";
+static NSString *const LZScope = @"spaceKey";
+static NSString *const LZSnapshotKeys = @"snapshotKeys";
+static NSString *const LZIndexKey = @"@snapshot-index";
 
 static LZCKStatus LZErrorStatus(NSError *error, id item, CKRecordZoneID *zone)
 {
@@ -30,7 +33,7 @@ static LZCKStatus LZErrorStatus(NSError *error, id item, CKRecordZoneID *zone)
         // failure can safely mean "missing". Never flatten a batch to empty.
         NSDictionary *errors = error.userInfo[CKPartialErrorsByItemIDKey];
         if (![errors isKindOfClass:NSDictionary.class] || errors.count != 1) return LZFailure;
-        error = errors[item] ?: errors[zone];
+        error = (item ? errors[item] : nil) ?: (zone ? errors[zone] : nil);
         if (![error isKindOfClass:NSError.class] || ![error.domain isEqual:CKErrorDomain]) return LZFailure;
     }
     switch (error.code) {
@@ -38,6 +41,8 @@ static LZCKStatus LZErrorStatus(NSError *error, id item, CKRecordZoneID *zone)
         case CKErrorUnknownItem: return LZMissing;
         case CKErrorZoneNotFound: return LZNoZone;
         case CKErrorQuotaExceeded: return LZQuota;
+        case CKErrorServerRecordChanged:
+        case CKErrorConstraintViolation: return LZConflict;
         case CKErrorRequestRateLimited:
         case CKErrorZoneBusy: return LZThrottled;
         default: return LZFailure;
@@ -63,10 +68,30 @@ static NSString *LZDigest(NSString *key)
     return expected;
 }
 
-static BOOL LZMatches(NSString *key, NSString *name)
+static BOOL LZMatches(NSString *scope, NSString *key, NSString *name)
 {
-    NSString *digest = LZDigest(key);
+    if (!scope.length || !key.length || !name.length) return NO;
+    NSString *digest = LZDigest([NSString stringWithFormat:@"%@\n%@", scope, key]);
     return digest && [name isEqual:[@"obj-" stringByAppendingString:digest]];
+}
+
+static BOOL LZSnapshotKey(NSString *key, NSString *prefix)
+{
+    if (!prefix.length || ![key isKindOfClass:NSString.class] ||
+        ![key hasPrefix:prefix] || ![key hasSuffix:@"/snapshot.bin"]) return NO;
+    NSRange idRange = NSMakeRange(prefix.length, key.length - prefix.length);
+    NSString *tail = [key substringWithRange:idRange];
+    NSArray<NSString *> *parts = [tail componentsSeparatedByString:@"/"];
+    return parts.count == 2 && [parts[1] isEqual:@"snapshot.bin"] &&
+        parts[0].length == 32 && [parts[0] rangeOfCharacterFromSet:
+            [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location == NSNotFound;
+}
+
+static NSString *LZSnapshotPrefix(NSString *key)
+{
+    NSRange split = [key rangeOfString:@"/devices/"];
+    if (split.location == NSNotFound) return nil;
+    return [key substringToIndex:NSMaxRange(split)];
 }
 
 // Per-call account barrier and a single monotonic budget across every page,
@@ -159,83 +184,52 @@ static LZCKStatus LZProbe(CKContainer *container, LZCKCall *call)
     return status ?: result ?: [call authenticate];
 }
 
-// Distinguish an absent private zone from an unavailable or uninitialized
-// changes endpoint. An empty dictionary or a server rejection is not absence.
-static LZCKStatus LZZoneStatus(LZCKCall *call, CKRecordZoneID *zone)
+// The private default zone works for the same signed account where custom
+// zone operations fail. A direct, versioned index read avoids stale queries.
+static CKRecordID *LZIndexID(NSString *scope, CKRecordZoneID *zone)
 {
-    CKFetchRecordZonesOperation *op = [[CKFetchRecordZonesOperation alloc] initWithRecordZoneIDs:@[zone]];
+    return [[CKRecordID alloc] initWithRecordName:[@"idx-" stringByAppendingString:LZDigest(scope)] zoneID:zone];
+}
+
+static LZCKStatus LZReadIndex(LZCKCall *call, NSString *scope, NSString *prefix, CKRecordZoneID *zone,
+                             CKRecord **outRecord)
+{
+    CKRecordID *rid = LZIndexID(scope, zone);
+    CKFetchRecordsOperation *op = [[CKFetchRecordsOperation alloc] initWithRecordIDs:@[rid]];
+    op.desiredKeys = @[LZScope, LZKey, LZSnapshotKeys];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block LZCKStatus result = LZFailure;
-    op.fetchRecordZonesCompletionBlock = ^(NSDictionary<CKRecordZoneID *, CKRecordZone *> *zones, NSError *error) {
-        if (error && !zones.count) result = LZErrorStatus(error, zone, zone);
-        else if (!error && zones.count == 1 && [zones[zone].zoneID isEqual:zone]) result = LZOK;
+    __block CKRecord *found = nil;
+    op.fetchRecordsCompletionBlock = ^(NSDictionary<CKRecordID *, CKRecord *> *records, NSError *error) {
+        if (error) result = LZErrorStatus(error, rid, zone);
+        else {
+            CKRecord *record = records[rid];
+            id keys = record[LZSnapshotKeys];
+            if ([record.recordID isEqual:rid] && [record.recordType isEqual:LZType] &&
+                [scope isEqual:record[LZScope]] && [LZIndexKey isEqual:record[LZKey]] &&
+                [keys isKindOfClass:NSArray.class] && [keys count] <= 1024) {
+                BOOL valid = YES;
+                for (NSString *key in keys) if (!LZSnapshotKey(key, prefix)) { valid = NO; break; }
+                if (valid) { found = record; result = LZOK; }
+            }
+        }
         dispatch_semaphore_signal(done);
     };
     LZCKStatus status = [call run:op signal:done];
     if (status) return status;
-    return result == LZMissing ? LZFailure : result;
+    if (!result && outRecord) *outRecord = found;
+    return result;
 }
 
-
-static LZCKStatus LZList(LZCKCall *call, CKRecordZoneID *zone, char **value) API_AVAILABLE(macos(12.0), ios(15.0))
+static LZCKStatus LZList(LZCKCall *call, NSString *scope, NSString *prefix, CKRecordZoneID *zone, char **value)
 {
-    LZCKStatus initial = LZZoneStatus(call, zone);
-    if (initial) return initial;
-    NSMutableDictionary<NSString *, NSString *> *live = [NSMutableDictionary dictionary];
-    CKServerChangeToken *token = nil;
-    do {
-        // CloudKit serializes per-record, per-zone and final callbacks for each
-        // operation. Only consume a page once its final completion succeeds.
-        CKFetchRecordZoneChangesConfiguration *config = [CKFetchRecordZoneChangesConfiguration new];
-        config.previousServerChangeToken = token;
-        config.desiredKeys = @[LZKey];
-        config.resultsLimit = 256;
-        CKFetchRecordZoneChangesOperation *op = [[CKFetchRecordZoneChangesOperation alloc]
-            initWithRecordZoneIDs:@[zone] configurationsByRecordZoneID:@{zone:config}];
-        op.fetchAllChanges = NO;
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        __block BOOL invalid = NO, completed = NO, more = NO;
-        __block CKServerChangeToken *next = nil;
-        __block LZCKStatus zoneResult = LZFailure, operationResult = LZFailure;
-        op.recordWasChangedBlock = ^(CKRecordID *rid, CKRecord *record, NSError *error) {
-            if (error || ![rid.zoneID isEqual:zone] || ![record.recordID isEqual:rid] ||
-                ![record.recordType isEqual:LZType] || !LZMatches(record[LZKey], rid.recordName)) {
-                invalid = YES;
-                return;
-            }
-            live[rid.recordName] = record[LZKey];
-        };
-        op.recordWithIDWasDeletedBlock = ^(CKRecordID *rid, CKRecordType type) {
-            if (![rid.zoneID isEqual:zone] || ![type isEqual:LZType]) invalid = YES;
-            else [live removeObjectForKey:rid.recordName];
-        };
-        op.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *z, CKServerChangeToken *t,
-                                               NSData *client, BOOL pending, NSError *error) {
-            (void)client;
-            if (completed || ![z isEqual:zone]) invalid = YES;
-            completed = YES;
-            zoneResult = LZErrorStatus(error, zone, zone);
-            next = t;
-            more = pending;
-        };
-        op.fetchRecordZoneChangesCompletionBlock = ^(NSError *error) {
-            operationResult = LZErrorStatus(error, zone, zone);
-            dispatch_semaphore_signal(done);
-        };
-        LZCKStatus status = [call run:op signal:done];
-        if (status) return status;
-        if (invalid) return LZFailure;
-        // Once seen, a disappearing zone invalidates this entire snapshot.
-        if (operationResult == LZNoZone || zoneResult == LZNoZone ||
-            operationResult == LZMissing || zoneResult == LZMissing) return LZFailure;
-        if (operationResult || zoneResult || !completed) return operationResult ?: zoneResult ?: LZFailure;
-        if (!more) break;
-        if (!next || [next isEqual:token]) return LZFailure;
-        token = next;
-    } while (YES);
-    NSData *json = [NSJSONSerialization dataWithJSONObject:live.allValues options:0 error:NULL];
+    CKRecord *record = nil;
+    LZCKStatus status = LZReadIndex(call, scope, prefix, zone, &record);
+    if (status == LZMissing) return LZNoZone; // Exact missing index; not an empty query.
+    if (status) return status;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:record[LZSnapshotKeys] options:0 error:NULL];
     NSString *keys = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
-    LZCKStatus status = [call check];
+    status = [call check];
     if (status || !keys) return status ?: LZFailure;
     *value = strdup(keys.UTF8String);
     return *value ? LZOK : LZFailure;
@@ -277,7 +271,7 @@ static LZCKStatus LZCopyAsset(LZCKCall *call, CKAsset *asset, NSFileHandle *stag
     return status;
 }
 
-static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *key, NSString *path)
+static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSString *key, NSString *path)
 {
     NSString *stagingPath = nil;
     NSFileHandle *stage = nil;
@@ -290,7 +284,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *key, NSStri
     }
     @try {
         CKFetchRecordsOperation *op = [[CKFetchRecordsOperation alloc] initWithRecordIDs:@[rid]];
-        op.desiredKeys = path ? @[LZKey, LZAsset] : @[LZKey];
+        op.desiredKeys = path ? @[LZScope, LZKey, LZAsset] : @[LZScope, LZKey];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block LZCKStatus result = LZFailure;
         op.fetchRecordsCompletionBlock = ^(NSDictionary<CKRecordID *, CKRecord *> *records, NSError *error) {
@@ -298,7 +292,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *key, NSStri
                 CKRecord *record = records[rid];
                 if (error) result = LZErrorStatus(error, rid, rid.zoneID);
                 else if ([record.recordID isEqual:rid] && [record.recordType isEqual:LZType] &&
-                         [key isEqual:record[LZKey]]) {
+                         [scope isEqual:record[LZScope]] && [key isEqual:record[LZKey]]) {
                     result = path ? LZCopyAsset(call, record[LZAsset], stage) : LZOK;
                 }
             } @catch (__unused NSException *e) { result = LZFailure; }
@@ -306,7 +300,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *key, NSStri
         };
         LZCKStatus status = [call run:op signal:done];
         if (status) return status;
-        if (result) return result == LZNoZone ? LZMissing : result;
+        if (result) return result == LZNoZone ? LZFailure : result;
         if (!path) return LZOK;
         [stage closeFile];
         status = [call check];
@@ -320,49 +314,14 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *key, NSStri
     }
 }
 
-static LZCKStatus LZSaveZone(LZCKCall *call, CKRecordZoneID *zone)
+static LZCKStatus LZModify(LZCKCall *call, CKRecordID *rid, CKRecord *record, CKRecordSavePolicy policy)
 {
-    CKRecordZone *custom = [[CKRecordZone alloc] initWithZoneID:zone];
-    CKModifyRecordZonesOperation *op = [[CKModifyRecordZonesOperation alloc]
-        initWithRecordZonesToSave:@[custom] recordZoneIDsToDelete:nil];
-    __block LZCKStatus result = LZFailure;
-    __block BOOL conflict = NO;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    op.modifyRecordZonesCompletionBlock = ^(NSArray<CKRecordZone *> *saved, NSArray *deleted, NSError *error) {
-        (void)deleted;
-        if (error) {
-            result = LZErrorStatus(error, zone, zone);
-            NSError *specific = error;
-            if ([error.domain isEqual:CKErrorDomain] && error.code == CKErrorPartialFailure) {
-                NSDictionary *errors = error.userInfo[CKPartialErrorsByItemIDKey];
-                specific = [errors isKindOfClass:NSDictionary.class] && errors.count == 1 ? errors[zone] : nil;
-            }
-            conflict = [specific isKindOfClass:NSError.class] && [specific.domain isEqual:CKErrorDomain] &&
-                (specific.code == CKErrorServerRecordChanged || specific.code == CKErrorConstraintViolation);
-        } else if ([saved.firstObject.zoneID isEqual:zone]) result = LZOK;
-        dispatch_semaphore_signal(done);
-    };
-    LZCKStatus status = [call run:op signal:done];
-    if (status) return status;
-    // A concurrent first put can create the same zone. Confirm an actual
-    // conflict by re-reading only that zone. Never retry rejection/deletion.
-    return conflict ? LZZoneStatus(call, zone) : result;
-}
-
-static LZCKStatus LZModify(LZCKCall *call, CKRecordID *rid, NSString *key, NSString *path)
-{
-    CKRecord *record = nil;
-    if (path) {
-        struct stat st;
-        if (lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return LZFailure;
-        record = [[CKRecord alloc] initWithRecordType:LZType recordID:rid];
-        record[LZKey] = key;
-        record[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:path isDirectory:NO]];
-    }
     CKModifyRecordsOperation *op = [[CKModifyRecordsOperation alloc]
         initWithRecordsToSave:record ? @[record] : nil recordIDsToDelete:record ? nil : @[rid]];
-    op.savePolicy = CKRecordSaveAllKeys;
-    op.atomic = YES;
+    op.savePolicy = policy;
+    // The default zone does not support multi-record atomic operations; each
+    // request writes exactly one record and a change tag protects index edits.
+    op.atomic = NO;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block LZCKStatus result = LZFailure;
     op.modifyRecordsCompletionBlock = ^(NSArray<CKRecord *> *saved, NSArray<CKRecordID *> *removed, NSError *error) {
@@ -373,12 +332,54 @@ static LZCKStatus LZModify(LZCKCall *call, CKRecordID *rid, NSString *key, NSStr
     };
     LZCKStatus status = [call run:op signal:done];
     if (status) return status;
-    if (!path && (result == LZMissing || result == LZNoZone)) return LZOK;
+    if (!record && result == LZMissing) return LZOK;
     return result;
 }
 
-// Required for actions 2-5: deterministic "obj-" + SHA256(UTF8(key)).
-// 0 account, 1 list, 2 exists, 3 download, 4 upsert, 5 delete, 6 check exact zone.
+static LZCKStatus LZPublishSnapshotKey(LZCKCall *call, NSString *scope, NSString *key, NSString *prefix,
+                                       CKRecordZoneID *zone)
+{
+    CKRecordID *rid = LZIndexID(scope, zone);
+    for (int attempt = 0; attempt < 5; attempt++) {
+        CKRecord *index = nil;
+        LZCKStatus status = LZReadIndex(call, scope, prefix, zone, &index);
+        if (status == LZMissing) {
+            index = [[CKRecord alloc] initWithRecordType:LZType recordID:rid];
+            index[LZKey] = LZIndexKey;
+            index[LZScope] = scope;
+        } else if (status) return status;
+
+        NSArray<NSString *> *keys = index[LZSnapshotKeys] ?: @[];
+        if ([keys containsObject:key]) return LZOK;
+        if (keys.count >= 1024) return LZFailure;
+        index[LZSnapshotKeys] = [keys arrayByAddingObject:key];
+        status = LZModify(call, rid, index, CKRecordSaveIfServerRecordUnchanged);
+        if (status != LZConflict) return status;
+    }
+    return LZThrottled;
+}
+
+static LZCKStatus LZPut(LZCKCall *call, CKRecordID *rid, NSString *scope, NSString *key, NSString *path)
+{
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return LZFailure;
+    NSString *prefix = LZSnapshotPrefix(key);
+    BOOL isSnapshot = prefix && LZSnapshotKey(key, prefix);
+    if (prefix && !isSnapshot) return LZFailure;
+    CKRecord *record = [[CKRecord alloc] initWithRecordType:LZType recordID:rid];
+    record[LZScope] = scope;
+    record[LZKey] = key;
+    record[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:path isDirectory:NO]];
+    LZCKStatus status = LZModify(call, rid, record, CKRecordSaveAllKeys);
+    // Publish only after the complete authenticated snapshot is on CloudKit.
+    // If registration fails, fail the run; a retry uses the same record ID.
+    if (!status && isSnapshot) status = LZPublishSnapshotKey(call, scope, key, prefix, rid.zoneID);
+    return status;
+}
+
+// Required for actions 2-5: "obj-" + SHA256(scope + LF + key).
+// 0 account, 1 list device snapshots, 2 exists, 3 download, 4 upsert,
+// 5 delete a non-snapshot object, 6 check the exact snapshot index.
 __attribute__((visibility("default")))
 int lz_cloudkit_call(const char *container, const char *zone, int action, const char *recordName,
                      const char *key, const char *path, const char *expectedAccount,
@@ -407,28 +408,31 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
                     *value = strdup(call.expected.UTF8String);
                     return *value ? LZOK : LZFailure;
                 }
-                CKRecordZoneID *zoneID = [[CKRecordZoneID alloc]
-                    initWithZoneName:[NSString stringWithUTF8String:zone] ownerName:CKCurrentUserDefaultName];
-                if (action == 6) return LZZoneStatus(call, zoneID);
-                if (action == 1) return LZList(call, zoneID, value);
+                CKRecordZoneID *zoneID = CKRecordZone.defaultRecordZone.zoneID;
+                NSString *scope = [NSString stringWithUTF8String:zone];
                 NSString *logical = key ? [NSString stringWithUTF8String:key] : nil;
+                if (action == 6 || action == 1) {
+                    if (!logical.length || ![logical hasSuffix:@"/devices/"]) return LZFailure;
+                    if (action == 6) {
+                        LZCKStatus status = LZReadIndex(call, scope, logical, zoneID, NULL);
+                        return status == LZMissing ? LZNoZone : status;
+                    }
+                    return LZList(call, scope, logical, zoneID, value);
+                }
                 NSString *name = recordName ? [NSString stringWithUTF8String:recordName] : nil;
-                if (!LZMatches(logical, name)) return LZFailure;
+                if (!LZMatches(scope, logical, name)) return LZFailure;
                 CKRecordID *rid = [[CKRecordID alloc] initWithRecordName:name zoneID:zoneID];
                 NSString *local = nil;
                 if (action == 3 || action == 4) {
                     local = path ? [NSString stringWithUTF8String:path] : nil;
                     if (!local.isAbsolutePath) return LZFailure;
                 }
-                if (action == 2 || action == 3) return LZFetch(call, rid, logical, local);
-                if (action == 4) {
-                    LZCKStatus zoneStatus = LZZoneStatus(call, zoneID);
-                    if (zoneStatus == LZNoZone) zoneStatus = LZSaveZone(call, zoneID);
-                    if (zoneStatus) return zoneStatus == LZNoZone || zoneStatus == LZMissing
-                        ? LZFailure : zoneStatus;
-                }
-                LZCKStatus status = LZModify(call, rid, logical, local);
-                return status == LZNoZone || status == LZMissing ? LZFailure : status;
+                if (action == 2 || action == 3) return LZFetch(call, rid, scope, logical, local);
+                if (action == 4) return LZPut(call, rid, scope, logical, local);
+                // The engine disables retired snapshots and garbage collection.
+                // Do not allow a deletion to make an indexed snapshot dangling.
+                if (LZSnapshotPrefix(logical)) return LZFailure;
+                return LZModify(call, rid, nil, CKRecordSaveIfServerRecordUnchanged);
             } @finally {
                 [NSNotificationCenter.defaultCenter removeObserver:call];
             }

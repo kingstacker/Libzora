@@ -315,7 +315,7 @@ Large services are split by responsibility so one change opens one file:
 | Series stacking and volume promotion | `src/Libzora.Core/BookSeriesGrouping.cs`, `src/Libzora.App/SeriesShelfProjection.cs`, `MainWindow.LibrarySeries.cs` |
 | Book import pipeline | `MainWindow.LibraryImport.cs`, `src/Libzora.Application/` |
 | Kindle device transfer | `MainWindow.Stage3Device*.cs`, `src/Libzora.Infrastructure/` |
-| Apple CloudKit transport | `Libzora.Platform.Common/AppleCloudKitSync*.cs`, `AppleICloudSyncFileSystem.CloudKit.cs`, `Apple/LibzoraCloudKit.m`: private account/region zones, existing encrypted object protocol. |
+| Apple CloudKit transport | `Libzora.Platform.Common/AppleCloudKitSync*.cs`, `AppleICloudSyncFileSystem.CloudKit.cs`, `Apple/LibzoraCloudKit.m`: private default-zone account/region namespaces, existing encrypted object protocol. |
 | S3 / WebDAV / iCloud sync | `S3SyncService*.cs`, `MainWindow.Stage3SettingsS3*.cs`, `docs/icloud-sync.md` |
 | Backup and encryption | `MainWindow.Stage3Backup.cs`, `src/Libzora.Infrastructure/` |
 | SQLite schema or queries | `src/Libzora.Infrastructure/SqliteBookLibraryService*.cs` |

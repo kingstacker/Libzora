@@ -19,10 +19,15 @@ internal sealed class AppleCloudKitSyncObjectStore(
     public async Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken cancellationToken)
     {
         ValidateKey(prefix, isPrefix: true);
+        // No legacy object directory exists in this CloudKit layout. Do not
+        // pretend the device index is a complete listing of book/cover assets.
+        if (!prefix.StartsWith(_root + "devices/", StringComparison.Ordinal))
+            throw new SyncListingUnavailableException(AppleCloudKitSyncProviderFactory.Unavailable(),
+                new NotSupportedException("CloudKit only lists indexed device snapshots."));
         try
         {
-            var (status, value) = await CallAsync(1, null, null, cancellationToken).ConfigureAwait(false);
-            if (status == 8) return []; // Confirmed by CloudKit: private zone does not exist yet.
+            var (status, value) = await CallAsync(1, _root + "devices/", null, cancellationToken).ConfigureAwait(false);
+            if (status == 8) return []; // Confirmed by CloudKit: the exact scoped index does not exist yet.
             ThrowIfError(status);
             using var json = JsonDocument.Parse(value ?? "null");
             if (json.RootElement.ValueKind != JsonValueKind.Array)
@@ -121,7 +126,7 @@ internal sealed class AppleCloudKitSyncObjectStore(
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
-        var record = key is null ? null : "obj-" + AppleCloudKitSyncProviderFactory.Hash(key);
+        var record = key is null || action == 1 ? null : "obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + key);
         // Keep temp-file ownership until the bounded native call has returned.
         // Cancellation suppresses subsequent operations and consumes no stale
         // result; it cannot undo a write already committed by CloudKit.

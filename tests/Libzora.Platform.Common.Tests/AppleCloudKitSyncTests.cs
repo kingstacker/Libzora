@@ -8,7 +8,7 @@ namespace Libzora.Platform.Common.Tests;
 
 public sealed class AppleCloudKitSyncTests
 {
-    private const string DeviceKey = "regions/international/libzora/devices/fixture/snapshot.bin";
+    private const string DeviceKey = "regions/international/libzora/devices/ea30d902e6d94165a7c19bbfe6ea1f54/snapshot.bin";
     private static S3SyncSettings Profile => new()
     {
         Provider = SyncProvider.ICloud,
@@ -99,12 +99,16 @@ public sealed class AppleCloudKitSyncTests
             if (action == 0) return (0, apple);
             Assert.Equal(AppleCloudKitSyncProviderFactory.ZoneName(Profile), zone);
             Assert.Equal(apple, account);
-            if (action == 6) return (8, null);
-            if (action == 1) return records.Count == 0 ? (8, null)
-                : (0, JsonSerializer.Serialize(records.Values.Select(item => item.Key)));
+            if (action is 1 or 6)
+            {
+                Assert.Equal("regions/international/libzora/devices/", key);
+                Assert.Null(record);
+                if (action == 6 || records.Count == 0) return (8, null);
+                return (0, JsonSerializer.Serialize(records.Values.Select(item => item.Key)));
+            }
             Assert.NotNull(record);
-            Assert.Matches("^obj-[0-9a-f]{64}$", record);
             Assert.NotNull(key);
+            Assert.Equal("obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + key), record);
             switch (action)
             {
                 case 2: return records.ContainsKey(record) ? (0, null) : (1, null);
@@ -136,14 +140,19 @@ public sealed class AppleCloudKitSyncTests
             Assert.Equal(0xA1, result.ResponseStream.ReadByte());
             Assert.Equal(0x15, result.ResponseStream.ReadByte());
         }
-        await receiver.DeleteAsync(DeviceKey, default);
-        Assert.False(await sender.ExistsAsync(DeviceKey, default));
+        const string blob = "regions/international/libzora/objects/test/opaque";
+        input.Position = 0;
+        await sender.PutAsync(blob, input, "application/octet-stream", default);
+        await receiver.DeleteAsync(blob, default);
+        Assert.False(await sender.ExistsAsync(blob, default));
+        await Assert.ThrowsAsync<SyncListingUnavailableException>(() =>
+            receiver.ListKeysAsync("regions/international/libzora/objects/", default));
     }
 
     [Theory]
     [InlineData(6, null)]
     [InlineData(0, "{}")]
-    [InlineData(0, "[\"regions/china/libzora/devices/test/snapshot.bin\"]")]
+    [InlineData(0, "[\"regions/china/libzora/devices/ea30d902e6d94165a7c19bbfe6ea1f54/snapshot.bin\"]")]
     public async Task ListingFailureCannotAppearAsAnEmptySyncDirectory(int status, string? value)
     {
         var factory = new AppleCloudKitSyncProviderFactory((_, action, _, _, _, _, _) =>

@@ -82,9 +82,9 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
             !string.Equals(settings.ICloudAccountIdentity, identity, StringComparison.Ordinal))
             throw new InvalidOperationException(AccountChanged());
         // Account availability does not prove the private database is usable.
-        // Do not turn the saved switch on if Apple's exact read is rejected.
+        // Do not turn the saved switch on if Apple's exact index read is rejected.
         var (zoneStatus, _) = await Task.Run(
-            () => _call(ZoneName(settings), 6, null, null, null, value, 8), cancellationToken).ConfigureAwait(false);
+            () => _call(ZoneName(settings), 6, null, SnapshotPrefix(settings), null, value, 8), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (zoneStatus == 3) throw new InvalidOperationException(AccountChanged());
         if (zoneStatus == 2) throw new InvalidOperationException(SignedOut());
@@ -116,7 +116,7 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
     }
 
     public string BuildStorageIdentity(S3SyncSettings settings) => string.Join("|",
-        "cloudkit-v1", ICloudSyncContainer.Identifier, settings.ICloudAccountIdentity, ZoneName(settings),
+        "cloudkit-default-v1", ICloudSyncContainer.Identifier, settings.ICloudAccountIdentity, ZoneName(settings),
         Hash(settings.EncryptionKey));
 
     public bool IsSameRemoteDirectory(S3SyncSettings left, S3SyncSettings right) =>
@@ -124,11 +124,14 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
         left.ICloudAccountIdentity == right.ICloudAccountIdentity && ZoneName(left) == ZoneName(right);
 
     // A per-account private CK database already isolates Apple IDs. Inside it,
-    // a versioned digest isolates authenticated Libzora accounts and regions.
+    // a versioned record namespace isolates authenticated Libzora accounts and regions.
     // Do not incorporate the key (that would hide wrong-key errors in an empty
     // zone), the old user prefix, a device ID or a plaintext book hash.
     internal static string ZoneName(S3SyncSettings settings) => "lz-sync-v1-" + Hash(
-        $"libzora/cloudkit/zone/v1\n{AccountRegions.Slug(settings.AccountRegion)}\n{settings.AccountUserId:N}\n{settings.AccountServerUrl}");
+        $"libzora/cloudkit/default-namespace/v1\n{AccountRegions.Slug(settings.AccountRegion)}\n{settings.AccountUserId:N}\n{settings.AccountServerUrl}");
+
+    private static string SnapshotPrefix(S3SyncSettings settings) =>
+        $"regions/{AccountRegions.Slug(settings.AccountRegion)}/{AutomaticPrefix}/devices/";
 
     internal static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();

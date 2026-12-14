@@ -192,34 +192,47 @@ enum CompanionAttachment: String, CaseIterable {
     var isHat: Bool { self == .santa || self == .graduate }
 }
 
+struct CompanionSeasonalWear: Equatable, Hashable {
+    enum Shape: Hashable { case knit, flake, leaves, drops, beetle, flower, wheat, sun }
+    let shape: Shape
+    let tint: Int
+    let detail: Int
+    init(_ shape: Shape, _ tint: Int, _ detail: Int) {
+        self.shape = shape
+        self.tint = tint
+        self.detail = detail
+    }
+}
+
 extension KkTreeSolarTerm {
-    /// Different silhouettes at widget scale, independent of the current pet and growth stage.
-    var companionMotif: (symbol: String, tint: Int) {
+    /// Head or ear clips follow the portrait pose. Tints and stitch details
+    /// differentiate related terms without introducing floating UI symbols.
+    var companionWear: CompanionSeasonalWear {
         switch self {
-        case .minorCold: return ("thermometer.low", 0x6584A1)
-        case .majorCold: return ("wind.snow", 0x6D8FB2)
-        case .startOfSpring: return ("leaf.fill", 0x719645)
-        case .rainWater: return ("cloud.drizzle.fill", 0x5798B1)
-        case .awakeningOfInsects: return ("ladybug.fill", 0xC36858)
-        case .springEquinox: return ("camera.macro", 0xB96888)
-        case .clearAndBright: return ("cloud.sun.fill", 0x65947B)
-        case .grainRain: return ("cloud.rain.fill", 0x608D87)
-        case .startOfSummer: return ("sun.max.fill", 0xC88E42)
-        case .grainFull: return ("leaf.circle.fill", 0x80934F)
-        case .grainInEar: return ("laurel.leading", 0xA38942)
-        case .summerSolstice: return ("sun.horizon.fill", 0xDA8747)
-        case .minorHeat: return ("sun.min.fill", 0xC59142)
-        case .majorHeat: return ("thermometer.sun.fill", 0xC87056)
-        case .startOfAutumn: return ("leaf.arrow.triangle.circlepath", 0x8B954E)
-        case .endOfHeat: return ("wind", 0xB69158)
-        case .whiteDew: return ("drop.fill", 0x59959F)
-        case .autumnEquinox: return ("leaf.circle", 0xB96846)
-        case .coldDew: return ("drop.degreesign", 0x5E8D9C)
-        case .frostDescent: return ("humidity", 0x6F889E)
-        case .startOfWinter: return ("mug.fill", 0x8D7C9F)
-        case .minorSnow: return ("cloud.snow.fill", 0x7797B1)
-        case .majorSnow: return ("snowflake", 0x587CA7)
-        case .winterSolstice: return ("moon.stars.fill", 0x7B78A4)
+        case .minorCold: return .init(.knit, 0x8EB3D2, 1)
+        case .majorCold: return .init(.knit, 0x887BB0, 3)
+        case .startOfSpring: return .init(.leaves, 0x88A957, 2)
+        case .rainWater: return .init(.drops, 0x75AFC5, 2)
+        case .awakeningOfInsects: return .init(.beetle, 0xDA7865, 2)
+        case .springEquinox: return .init(.flower, 0xE58CA6, 5)
+        case .clearAndBright: return .init(.leaves, 0x92BA83, 3)
+        case .grainRain: return .init(.drops, 0x67AAA0, 3)
+        case .startOfSummer: return .init(.leaves, 0x65A87F, 4)
+        case .grainFull: return .init(.wheat, 0xA8B970, 2)
+        case .grainInEar: return .init(.wheat, 0xD4A84C, 4)
+        case .summerSolstice: return .init(.sun, 0xF1AA58, 8)
+        case .minorHeat: return .init(.sun, 0xF5C46E, 5)
+        case .majorHeat: return .init(.sun, 0xE78665, 10)
+        case .startOfAutumn: return .init(.leaves, 0xBC9A54, 2)
+        case .endOfHeat: return .init(.leaves, 0xCF9659, 3)
+        case .whiteDew: return .init(.drops, 0x91BCC4, 1)
+        case .autumnEquinox: return .init(.leaves, 0xC67453, 4)
+        case .coldDew: return .init(.drops, 0x799BBF, 1)
+        case .frostDescent: return .init(.flake, 0x93A9CB, 4)
+        case .startOfWinter: return .init(.knit, 0x77A5A4, 2)
+        case .minorSnow: return .init(.flake, 0xA1BCDA, 5)
+        case .majorSnow: return .init(.flake, 0x779CC9, 6)
+        case .winterSolstice: return .init(.knit, 0xC98388, 2)
         }
     }
 }

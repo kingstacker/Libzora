@@ -44,7 +44,6 @@ struct CompanionPortrait {
         var ctx = context
         ctx.translateBy(x: area.minX, y: area.minY)
         ctx.scaleBy(x: area.width, y: area.height)
-        let portraitCanvas = ctx
         let bodyFrame = CompanionMascotLayout.imageFrame(stage: milestone)
         if showAccents { drawAtmosphere(in: ctx) }
 
@@ -64,9 +63,6 @@ struct CompanionPortrait {
         guard showAccents else { return }
 
         drawGrowthProp(in: ctx)
-        if atmosphere.enabled, let term = atmosphere.solarTerm {
-            drawTerm(term, in: portraitCanvas)
-        }
         let festive = atmosphere.enabled ? atmosphere.festivals.compactMap(Self.festiveAttachment) : []
         if let first = festive.first, first.isHat {
             // Don't stack a graduation cap on a Santa hat. The 180-hour
@@ -79,20 +75,16 @@ struct CompanionPortrait {
             attach(.graduate, in: ctx)
             if let first = festive.first {
                 attach(first, sideOnly: true, in: ctx)
-            } else {
-                switch atmosphere.solarTerm {
-                case .startOfSpring, .awakeningOfInsects, .springEquinox, .clearAndBright:
-                    if atmosphere.enabled { attach(.blossom, sideOnly: true, in: ctx) }
-                default: break
-                }
+            } else if atmosphere.enabled, let term = atmosphere.solarTerm {
+                attachSeasonal(term.companionWear, sideOnly: true, in: ctx)
             }
         } else if let first = festive.first {
             attach(first, in: ctx)
             if let second = festive.dropFirst().first(where: { $0 != first && !$0.isHat }) {
                 attach(second, sideOnly: true, in: ctx)
             }
-        } else if atmosphere.enabled && atmosphere.solarTerm == .springEquinox {
-            attach(.blossom, sideOnly: true, in: ctx)
+        } else if atmosphere.enabled, let term = atmosphere.solarTerm {
+            attachSeasonal(term.companionWear, sideOnly: false, in: ctx)
         }
     }
 
@@ -194,17 +186,129 @@ struct CompanionPortrait {
         ctx.fill(p, with: .color(color))
     }
 
-    private func drawTerm(_ term: KkTreeSolarTerm, in ctx: GraphicsContext) {
-        let motif = term.companionMotif
-        let anchor = CGPoint(x: 0.83, y: 0.143)
-        let halo = Path(ellipseIn: CGRect(x: anchor.x - 0.066, y: anchor.y - 0.066, width: 0.132, height: 0.132))
-        ctx.fill(halo, with: .color(color(motif.tint, opacity: fullColor ? 0.12 : 0.09)))
-        var icon = ctx
-        icon.translateBy(x: anchor.x, y: anchor.y)
-        icon.scaleBy(x: 0.01, y: 0.01)
-        let glyph = Text(Image(systemName: motif.symbol))
-            .font(.system(size: 8.5, weight: .semibold)).foregroundColor(color(motif.tint, opacity: 0.90))
-        icon.draw(icon.resolve(glyph), at: .zero)
+    private func attachSeasonal(_ wear: CompanionSeasonalWear, sideOnly: Bool, in context: GraphicsContext) {
+        let pose = CompanionMascotLayout.attachment(.blossom, for: character, sideOnly: sideOnly)
+        var ctx = context
+        ctx.translateBy(x: pose.anchor.x, y: pose.anchor.y)
+        ctx.rotate(by: .degrees(pose.degrees))
+        let frame = pose.unrotatedFrame
+        ctx.translateBy(x: frame.minX, y: frame.minY)
+        ctx.scaleBy(x: frame.width / 100, y: frame.height / 100)
+        let tint = color(wear.tint)
+        let highlight = color(0xFFF0DA)
+        let edge = color(0x59485D, opacity: 0.26)
+        func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ pigment: Color) {
+            let p = Path(ellipseIn: CGRect(x: x, y: y, width: w, height: h))
+            ctx.fill(p, with: .color(pigment))
+        }
+        func stroke(_ a: CGPoint, _ b: CGPoint, _ pigment: Color, _ width: CGFloat) {
+            let path = Path { p in p.move(to: a); p.addLine(to: b) }
+            ctx.stroke(path, with: .color(pigment), style: StrokeStyle(lineWidth: width, lineCap: .round))
+        }
+        func point(_ angle: Double, _ radius: CGFloat) -> CGPoint {
+            CGPoint(x: 50 + cos(angle) * radius, y: 50 + sin(angle) * radius)
+        }
+        switch wear.shape {
+        case .knit:
+            let ribbon = Path { p in
+                p.move(to: CGPoint(x: 49, y: 48))
+                p.addQuadCurve(to: CGPoint(x: 16, y: 26), control: CGPoint(x: 27, y: 16))
+                p.addQuadCurve(to: CGPoint(x: 17, y: 61), control: CGPoint(x: 11, y: 43))
+                p.addLine(to: CGPoint(x: 38, y: 57))
+                p.addLine(to: CGPoint(x: 26, y: 80))
+                p.addLine(to: CGPoint(x: 43, y: 83))
+                p.addLine(to: CGPoint(x: 51, y: 63))
+                p.addLine(to: CGPoint(x: 63, y: 80))
+                p.addLine(to: CGPoint(x: 77, y: 75))
+                p.addLine(to: CGPoint(x: 64, y: 57))
+                p.addQuadCurve(to: CGPoint(x: 85, y: 61), control: CGPoint(x: 83, y: 65))
+                p.addQuadCurve(to: CGPoint(x: 84, y: 26), control: CGPoint(x: 90, y: 40))
+                p.addQuadCurve(to: CGPoint(x: 49, y: 48), control: CGPoint(x: 75, y: 18))
+                p.closeSubpath()
+            }
+            ctx.fill(ribbon, with: .linearGradient(Gradient(colors: [tint.opacity(0.82), tint]),
+                startPoint: CGPoint(x: 30, y: 22), endPoint: CGPoint(x: 67, y: 78)))
+            ctx.stroke(ribbon, with: .color(edge), lineWidth: 2)
+            for i in 0..<wear.detail {
+                let y = CGFloat(34 + i * 7)
+                stroke(CGPoint(x: 19, y: y), CGPoint(x: 32, y: y + 4), highlight.opacity(0.82), 2.5)
+                stroke(CGPoint(x: 68, y: y + 4), CGPoint(x: 81, y: y), highlight.opacity(0.82), 2.5)
+            }
+            oval(41, 43, 20, 22, tint)
+            oval(45, 46, 11, 5, highlight.opacity(0.65))
+        case .flake, .sun:
+            let isSnow = wear.shape == .flake
+            for i in 0..<wear.detail {
+                let angle = Double(i) * 2 * .pi / Double(wear.detail) - .pi / 2
+                let end = point(angle, isSnow ? 30 : 32)
+                stroke(point(angle, isSnow ? 8 : 21), end, tint, isSnow ? 6 : 5)
+                if isSnow {
+                    let joint = point(angle, 20)
+                    for delta in [-0.24, 0.24] {
+                        stroke(joint, point(angle + delta, 29), tint, 4)
+                    }
+                }
+            }
+            oval(isSnow ? 42 : 34, isSnow ? 42 : 34,
+                 isSnow ? 16 : 32, isSnow ? 16 : 32, tint)
+            oval(44, 40, 8, 5, highlight)
+        case .drops:
+            let anchors: [CGPoint] = wear.detail == 1 ? [CGPoint(x: 50, y: 48)]
+                : wear.detail == 2 ? [CGPoint(x: 40, y: 43), CGPoint(x: 65, y: 57)]
+                : [CGPoint(x: 29, y: 49), CGPoint(x: 53, y: 38), CGPoint(x: 72, y: 60)]
+            for c in anchors {
+                let rx: CGFloat = wear.detail == 1 ? 18 : 10
+                let drop = Path { p in
+                    p.move(to: CGPoint(x: c.x, y: c.y - rx * 1.45))
+                    p.addQuadCurve(to: CGPoint(x: c.x, y: c.y + rx),
+                                   control: CGPoint(x: c.x + 2.1 * rx, y: c.y + rx))
+                    p.addQuadCurve(to: CGPoint(x: c.x, y: c.y - rx * 1.45),
+                                   control: CGPoint(x: c.x - 2.1 * rx, y: c.y + rx))
+                    p.closeSubpath()
+                }
+                ctx.fill(drop, with: .color(tint))
+                ctx.stroke(drop, with: .color(edge), lineWidth: 2)
+                oval(c.x - 0.43 * rx, c.y - 0.03 * rx, 0.4 * rx, 0.34 * rx, highlight)
+            }
+        case .flower:
+            for i in 0..<wear.detail {
+                let p = point(Double(i) * 2 * .pi / Double(wear.detail) - .pi / 2, 16)
+                oval(p.x - 12, p.y - 12, 24, 24, tint)
+                oval(p.x - 8, p.y - 7, 8, 5, highlight.opacity(0.52))
+            }
+            oval(41, 41, 18, 18, color(0xDDA24F))
+            oval(44, 44, 6, 5, highlight)
+        case .beetle:
+            let shell = color(0x704455)
+            oval(38, 21, 24, 20, shell)
+            oval(26, 34, 48, 42, tint)
+            stroke(CGPoint(x: 50, y: 37), CGPoint(x: 50, y: 72), shell.opacity(0.55), 3)
+            for (x, y) in [(34.0, 47.0), (41.0, 59.0), (59.0, 47.0), (54.0, 60.0)] {
+                oval(x, y, 7, 7, shell)
+            }
+            oval(38, 38, 8, 4, highlight)
+        case .leaves, .wheat:
+            let isWheat = wear.shape == .wheat
+            let stem = color(isWheat ? 0xAB7848 : 0x737F52)
+            stroke(CGPoint(x: 35, y: 78), CGPoint(x: 66, y: 24), stem, 4)
+            for i in 0..<wear.detail {
+                let y: CGFloat = 64 - CGFloat(i) * (isWheat ? 9 : 10)
+                let x: CGFloat = 42 + CGFloat(i) * 5
+                let s: CGFloat = i.isMultiple(of: 2) ? -1 : 1
+                let tip = CGPoint(x: x + s * (isWheat ? 19 : 24), y: y - 15)
+                let pin = CGPoint(x: x, y: y)
+                let foil = Path { p in
+                    p.move(to: pin)
+                    p.addQuadCurve(to: tip, control: CGPoint(x: x + s * 3, y: y - 18))
+                    p.addQuadCurve(to: pin, control: CGPoint(x: x + s * 22, y: y + 2))
+                    p.closeSubpath()
+                }
+                ctx.fill(foil, with: .color(tint))
+                ctx.stroke(foil, with: .color(edge), lineWidth: 1.5)
+                stroke(pin, CGPoint(x: (pin.x + tip.x) / 2, y: (pin.y + tip.y) / 2), highlight.opacity(0.63), 2)
+            }
+            if isWheat { oval(60, 20, 12, 19, tint) }
+        }
     }
 
     /// Compact enamel-style pins drawn in the same pose and bounds as the plush accessories.

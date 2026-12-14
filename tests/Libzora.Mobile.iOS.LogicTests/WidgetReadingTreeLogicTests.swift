@@ -96,8 +96,8 @@ struct WidgetReadingTreeLogicTests {
                 }
             }
         }
-        check(Set(KkTreeSolarTerm.allCases.map { $0.companionMotif.symbol }).count == 24,
-              "All twenty-four iOS companion terms have unique glyphs")
+        check(Set(KkTreeSolarTerm.allCases.map(\.companionWear)).count == 24,
+              "All twenty-four iOS companion terms have distinct wearable recipes")
         check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
         for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {

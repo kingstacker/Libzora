@@ -699,6 +699,17 @@ final class NativeAccountSecurityTests: XCTestCase {
         XCTAssertTrue(wait { free.value as? String == "当前方案" })
         XCTAssertTrue(app.staticTexts["account.email.verified"].exists)
         XCTAssertFalse(app.staticTexts["membership.sync.features"].exists)
+        let lifetime = app.descendants(matching: .any)["membership.plan.lifetime"].firstMatch
+        let trial = app.descendants(matching: .any)["membership.plan.trial"].firstMatch
+        XCTAssertTrue(lifetime.exists)
+        XCTAssertTrue(trial.exists)
+        XCTAssertLessThan(lifetime.frame.midY, free.frame.midY)
+        XCTAssertLessThan(lifetime.frame.midY, trial.frame.midY)
+        XCTAssertGreaterThanOrEqual(lifetime.frame.width, free.frame.width - 1)
+        XCTAssertGreaterThanOrEqual(lifetime.frame.width, trial.frame.width - 1)
+        if abs(free.frame.midY - trial.frame.midY) < 24 {
+            XCTAssertLessThan(free.frame.midX, trial.frame.midX)
+        }
         print("LIBZORA_VISUAL_CHECKPOINT:会员-三卡")
 
         for plan in ["free", "trial", "lifetime"] {

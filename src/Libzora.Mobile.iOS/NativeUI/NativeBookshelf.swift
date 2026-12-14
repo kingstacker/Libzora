@@ -103,7 +103,7 @@ struct NativeLibraryPage: View {
                             }
                     }
                 }
-            }.refreshable { await refresh() }
+            }.refreshable { await refresh(userInitiated: true) }
                 .modifier(NativeLibraryScrollPhaseObserver(state: scrollState))
                 .accessibilityIdentifier(store.libraryLoaded ? "library.ready" : "library.loading")
                 .coordinateSpace(name: NativeLibraryScrollState.space)
@@ -502,11 +502,28 @@ struct NativeLibraryPage: View {
             }
         }
     }
-    private func refresh() async {
+    private func refresh(userInitiated: Bool = false) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        do { try await store.refreshLibrary(timeoutNanoseconds: 30_000_000_000) }
+        var syncFeedback: (text: String, success: Bool)?
+        if userInitiated && store.preferences.onboardingAccepted {
+            do {
+                let outcome: NativeShelfSyncOutcome = try await store.request("library.sync")
+                if let message = outcome.message {
+                    syncFeedback = (message + (outcome.warning.map { " " + $0 } ?? ""), outcome.success == true)
+                }
+            } catch {
+                if !Task.isCancelled { syncFeedback = (error.localizedDescription, false) }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        do {
+            try await store.refreshLibrary(timeoutNanoseconds: 30_000_000_000)
+            if let syncFeedback {
+                store.showToast(syncFeedback.text, success: syncFeedback.success)
+            }
+        }
         catch {
             if !Task.isCancelled {
                 store.releaseLaunchRestore()
@@ -516,6 +533,12 @@ struct NativeLibraryPage: View {
             }
         }
     }
+}
+
+private struct NativeShelfSyncOutcome: Decodable {
+    let message: String?
+    let warning: String?
+    let success: Bool?
 }
 
 private struct NativeLibraryFilterRequest: Equatable {

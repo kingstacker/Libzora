@@ -44,12 +44,10 @@ struct NativeCompanionSettings: View {
                         Text(title(effectiveSelection))
                             .font(NativeTheme.font(17, relativeTo: .headline).weight(.semibold))
                             .foregroundStyle(NativeTheme.ink)
-                        Text(effectiveSelection == .tree ? growth.localizedStageTitle(Self.language)
-                                                         : growth.stage.petTitle(Self.language))
+                        Text(growth.companionTitle(effectiveSelection, Self.language))
                             .font(NativeTheme.font(13, relativeTo: .subheadline))
                             .foregroundStyle(NativeTheme.secondary)
-                        Text(effectiveSelection == .tree ? growth.localizedNextHint(Self.language)
-                                                         : growth.petHint(Self.language))
+                        Text(growth.companionHint(effectiveSelection, Self.language))
                             .font(NativeTheme.font(12, relativeTo: .caption))
                             .foregroundStyle(NativeTheme.muted)
                     }
@@ -112,11 +110,14 @@ struct NativeCompanionSettings: View {
     }
 
     private func icon(_ role: ReadingCompanion) -> some View {
-        Canvas { context, size in
-            CompanionPortrait(character: role, reading: true, showAccents: false)
-                .draw(in: context, frame: CGRect(origin: .zero, size: size))
-        }
+        // Show the mature silhouette even when the current profile is a seed.
+        // The live preview above still follows actual reading time.
+        KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role)
     }
+
+    private static let pickerProfile = KkReadingTreeProfile(
+        totalSeconds: KkTreeStage.ancient.minimumSeconds, todaySeconds: 0,
+        streakDays: 0, booksFinished: 0, annotationCount: 0, atmosphere: .standard)
 
     private func choose(_ role: ReadingCompanion) {
         guard store.memberPerksUnlocked || !role.isMemberRole, role != effectiveSelection else { return }

@@ -573,6 +573,25 @@ extension KkTreeStage {
         }
     }
 
+    func plantTitle(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        let bamboo = role == .bamboo
+        switch self {
+        case .seed: return WidgetLocalization.pick(language, [.zhCN: "初生", .zhHant: "初生", .enUS: "First Growth"])
+        case .sprout: return WidgetLocalization.pick(language, [.zhCN: "萌芽", .zhHant: "萌芽", .enUS: "Sprouting"])
+        case .seedling: return WidgetLocalization.pick(language, [.zhCN: "抽枝", .zhHant: "抽枝", .enUS: "New Shoots"])
+        case .sapling: return WidgetLocalization.pick(language, [.zhCN: "舒展", .zhHant: "舒展", .enUS: "Unfurling"])
+        case .leafy: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "拔节", .zhHant: "拔節", .enUS: "Growing Tall"]
+            : [.zhCN: "初绽", .zhHant: "初綻", .enUS: "First Bloom"])
+        case .lush: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "成丛", .zhHant: "成叢", .enUS: "New Canes"]
+            : [.zhCN: "盛开", .zhHant: "盛開", .enUS: "In Bloom"])
+        case .ancient: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "竹影成林", .zhHant: "竹影成林", .enUS: "Bamboo Grove"]
+            : [.zhCN: "花开满庭", .zhHant: "花開滿庭", .enUS: "Full Bloom"])
+        }
+    }
+
     func petTitle(_ language: WidgetLanguage) -> String {
         switch self {
         case .seed: return WidgetLocalization.pick(language, [.zhCN: "初次见面", .zhHant: "初次見面", .enUS: "First Hello"])
@@ -587,6 +606,21 @@ extension KkTreeStage {
 }
 
 extension KkReadingTreeProfile {
+    func companionTitle(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        if role == .tree { return localizedStageTitle(language) }
+        return role.isAnimal ? stage.petTitle(language) : stage.plantTitle(role, language)
+    }
+
+    func companionHint(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        if role == .tree { return localizedNextHint(language) }
+        if role.isAnimal { return petHint(language) }
+        guard let next = nextStage, let remaining = remainingSecondsToNext else {
+            return WidgetLocalization.pick(language, [.zhCN: "岁岁相伴", .zhHant: "歲歲相伴", .enUS: "Growing together"])
+        }
+        return WidgetLocalization.nextStageHint(KkFormat.duration(remaining, language: language),
+                                                target: next.plantTitle(role, language), language)
+    }
+
     func petHint(_ language: WidgetLanguage) -> String {
         guard let next = nextStage, let remaining = remainingSecondsToNext else {
             return WidgetLocalization.pick(language, [.zhCN: "下一本，也陪你读", .zhHant: "下一本，也陪你讀",

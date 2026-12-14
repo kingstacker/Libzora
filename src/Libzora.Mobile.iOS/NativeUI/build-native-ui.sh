@@ -38,6 +38,6 @@ xcrun --sdk "$native_sdk" swiftc \
   -parse-as-library -emit-library -static -module-name LibzoraNativeUI \
   -module-cache-path "$native_output/module-cache" \
   "${native_flags[@]}" "$native_source_dir"/*.swift \
-  "$widget_shared/WidgetCompanion.swift" "$widget_shared/WidgetTheme.swift" \
+  "$widget_shared/CompanionBotanicalArtwork.swift" "$widget_shared/WidgetCompanion.swift" "$widget_shared/WidgetTheme.swift" \
   "$widget_shared/WidgetModels.swift" "${(@)tree_sources:#*/WidgetReadingTreeView.swift}" \
   -o "$native_output/libLibzoraNativeUI.a"

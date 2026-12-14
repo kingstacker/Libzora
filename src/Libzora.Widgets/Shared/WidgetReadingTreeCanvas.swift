@@ -22,7 +22,17 @@ struct KkReadingTreeCanvas: View {
     var body: some View {
         Canvas { context, size in
             guard size.width > 12, size.height > 12 else { return }
-            #if !os(iOS)
+            #if os(iOS)
+            if companion != .tree {
+                let side = min(size.width, size.height) * 0.96
+                let frame = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2,
+                                   width: side, height: side)
+                CompanionPortrait(character: companion, reading: profile.hasReadToday, fullColor: isFullColor,
+                                  stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme)
+                    .draw(in: context, frame: frame)
+                return
+            }
+            #endif
             let palette = TreePalette(scheme: scheme, isFullColor: isFullColor, atmosphere: profile.atmosphere)
             let viewport = KkTreeSkeleton.viewport(in: size)
             let rect = viewport.frame
@@ -31,18 +41,6 @@ struct KkReadingTreeCanvas: View {
             let groundY = rect.minY + rect.height * 0.87
             let centerX = rect.midX - rect.width * 0.018
             let sun = KkTreeSkeleton.sunPlacement(in: size)
-            #endif
-
-            #if os(iOS)
-            // All six iOS roles (including the free seedling) use one shared
-            // mascot composition. Desktop widgets keep the botanical canvas.
-            let side = min(size.width, size.height) * 0.94
-            let characterFrame = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2,
-                                        width: side, height: side)
-            CompanionPortrait(character: companion, reading: profile.hasReadToday, fullColor: isFullColor,
-                              milestone: profile.stage.petMilestone, atmosphere: profile.atmosphere)
-                .draw(in: context, frame: characterFrame)
-            #else
             drawGround(in: &context, rect: rect, groundY: groundY, palette: palette)
 
             switch profile.stage {
@@ -62,6 +60,14 @@ struct KkReadingTreeCanvas: View {
             if profile.atmosphere.enabled {
                 drawSeasonalParticles(in: &context, rect: rect, groundY: groundY, unit: unit, sun: sun, palette: palette)
                 drawFestivalScenes(in: &context, rect: rect, palette: palette)
+                #if os(iOS)
+                // Supplement the original tree only on its three missing holidays.
+                if profile.atmosphere.festivals.contains(where: { $0.isCompanionOnly }) {
+                    CompanionPortrait(character: .tree, reading: profile.hasReadToday, fullColor: isFullColor,
+                                      stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme)
+                        .draw(in: context, frame: rect)
+                }
+                #endif
             }
 
             // Draw sun (light), crescent moon (dark), or Mid-Autumn full moon unobstructed in upper-right sky.
@@ -70,7 +76,6 @@ struct KkReadingTreeCanvas: View {
                 || (term != .winterSolstice && (profile.hasReadToday || term == .summerSolstice)) {
                 drawCelestialBody(in: &context, sun: sun, isDark: scheme == .dark && term != .summerSolstice, palette: palette)
             }
-            #endif
         }
         .accessibilityHidden(true)
     }

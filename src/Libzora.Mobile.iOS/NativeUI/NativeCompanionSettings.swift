@@ -21,13 +21,44 @@ struct NativeCompanionSettings: View {
 
     @State private var selection: ReadingCompanion = .tree
     @State private var failed = false
+    @State private var snapshot: KkSnapshot?
+
+    private var profile: KkReadingTreeProfile {
+        if let snapshot { return KkReadingTreeProfile(snapshot: snapshot) }
+        return KkReadingTreeProfile(totalSeconds: 0, todaySeconds: 0, streakDays: 0, booksFinished: 0,
+                                   annotationCount: 0, atmosphere: .resolve(for: Date()))
+    }
 
     private var effectiveSelection: ReadingCompanion {
-        store.memberPerksUnlocked ? selection : .tree
+        selection.effective(member: store.memberPerksUnlocked)
     }
 
     var body: some View {
         NativeForm {
+            Section {
+                let growth = profile
+                HStack(spacing: 14) {
+                    KkReadingTreeCanvas(profile: growth, companion: effectiveSelection)
+                        .frame(width: 106, height: 106)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title(effectiveSelection))
+                            .font(NativeTheme.font(17, relativeTo: .headline).weight(.semibold))
+                            .foregroundStyle(NativeTheme.ink)
+                        Text(effectiveSelection == .tree ? growth.localizedStageTitle(Self.language)
+                                                         : growth.stage.petTitle(Self.language))
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                        Text(effectiveSelection == .tree ? growth.localizedNextHint(Self.language)
+                                                         : growth.petHint(Self.language))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("profile.companion.preview")
+            }
+
             Section {
                 ForEach(ReadingCompanion.allCases, id: \.self) { role in
                     Button { choose(role) } label: {
@@ -39,7 +70,7 @@ struct NativeCompanionSettings: View {
                                 .font(NativeTheme.font())
                                 .foregroundStyle(NativeTheme.ink)
                             Spacer(minLength: 8)
-                            if !store.memberPerksUnlocked && role != .tree {
+                            if !store.memberPerksUnlocked && role.isMemberRole {
                                 Image(systemName: "lock")
                                     .foregroundStyle(NativeTheme.secondary)
                                     .accessibilityHidden(true)
@@ -53,8 +84,8 @@ struct NativeCompanionSettings: View {
                     }
                     .accessibilityLabel(title(role))
                     .accessibilityAddTraits(effectiveSelection == role ? .isSelected : [])
-                    .accessibilityHint(role != .tree && !store.memberPerksUnlocked ? L("需要 7 天试用会员或永久会员。") : "")
-                    .disabled(role != .tree && !store.memberPerksUnlocked)
+                    .accessibilityHint(role.isMemberRole && !store.memberPerksUnlocked ? L("需要 7 天试用会员或永久会员。") : "")
+                    .disabled(role.isMemberRole && !store.memberPerksUnlocked)
                     .accessibilityIdentifier("profile.companion.option.\(role.rawValue)")
                 }
             } footer: {
@@ -63,7 +94,10 @@ struct NativeCompanionSettings: View {
                     .foregroundStyle(NativeTheme.muted)
             }
         }
-        .onAppear { selection = ReadingCompanion.load(from: Self.root) }
+        .onAppear {
+            selection = ReadingCompanion.load(from: Self.root)
+            snapshot = Self.root == nil ? nil : KkSnapshotStore.load()
+        }
         .alert(L("操作失败"), isPresented: $failed) {
             Button(L("好"), role: .cancel) {}
         }
@@ -77,29 +111,15 @@ struct NativeCompanionSettings: View {
         WidgetLocalization.companionPickerName(role, Self.language)
     }
 
-    @ViewBuilder private func icon(_ role: ReadingCompanion) -> some View {
-        if role == .tree {
-            // Match the WidgetKit gallery, not the user's private reading history.
-            // Scale the completed scene so minimum stroke widths shrink with it.
-            let profile = KkReadingTreeProfile(snapshot: .sample(language: Self.language), isPreview: true)
-            let canvas = KkTreeSkeleton.canonicalCanvasSize
-            GeometryReader { proxy in
-                KkReadingTreeCanvas(profile: profile)
-                    .frame(width: canvas.width, height: canvas.height)
-                    .scaleEffect(min(proxy.size.width / canvas.width, proxy.size.height / canvas.height))
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-            }
-            .clipped()
-        } else {
-            Canvas { context, size in
-                CompanionPortrait(character: role, reading: true)
-                    .draw(in: context, frame: CGRect(origin: .zero, size: size))
-            }
+    private func icon(_ role: ReadingCompanion) -> some View {
+        Canvas { context, size in
+            CompanionPortrait(character: role, reading: true, showAccents: false)
+                .draw(in: context, frame: CGRect(origin: .zero, size: size))
         }
     }
 
     private func choose(_ role: ReadingCompanion) {
-        guard store.memberPerksUnlocked || role == .tree, role != effectiveSelection else { return }
+        guard store.memberPerksUnlocked || !role.isMemberRole, role != effectiveSelection else { return }
         do {
             try role.select(in: Self.root) {
                 WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)

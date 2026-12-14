@@ -20,7 +20,7 @@ struct KkTreeFestivalScene: Equatable {
         let motif: KkTreeFestivalMotif
         let bounds: CGRect
         switch festival {
-        case .none: return nil
+        case .none, .easter, .memorialDay, .usLaborDay: return nil
         case .newYear:
             motif = .fireworks; bounds = CGRect(x: 17, y: 4, width: 64, height: 30)
         case .springFestival:

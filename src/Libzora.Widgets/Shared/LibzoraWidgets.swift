@@ -102,7 +102,7 @@ struct KkReadingTreeWidget: Widget {
                 #if os(iOS)
                 .dynamicTypeSize(.small ... .large)
                 .containerBackground(for: .widget) {
-                    KkCompanionBackdrop(season: KkTreeSeason.resolve(for: entry.date), character: entry.companion)
+                    KkCompanionBackdrop(season: KkTreeSeason.resolve(for: entry.date))
                 }
                 #else
                 .lzWidgetBackground()

@@ -453,6 +453,8 @@ internal sealed partial class IOSNativeFrontend
                 _ = RefreshMemberPerksAsync(force: false);
                 Publish(Data(("type", "memberPerks"), ("enabled", IOSMemberPerks.IsUnlocked)));
                 return IOSMemberPerks.IsUnlocked;
+            case "library.sync":
+                return await SyncFromShelfAsync(token);
             case "library.get":
                 return await GetLibraryAsync(token);
             case "library.filterOptions":

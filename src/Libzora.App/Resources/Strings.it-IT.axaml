@@ -3912,4 +3912,10 @@ Installare ora?</x:String>
     <x:String x:Key="Ui.Auto.1B65984877EC3E06">Eliminazione in corso.</x:String>
     <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">Esito incerto. Ricontrolla più tardi su questo dispositivo.</x:String>
     <x:String x:Key="Ui.Auto.3514F4FF62C96205">Digita «{0}» per confermare.</x:String>
+    <x:String x:Key="Ui.Auto.848732D5EB7639BC">Sign in to your Apple Account and enable iCloud in System Settings.</x:String>
+    <x:String x:Key="Ui.Auto.56E7D3842DF76311">Your iCloud account changed. Switch back to the original Apple Account.</x:String>
+    <x:String x:Key="Ui.Auto.1AB1F28FD1B77D35">iCloud is unavailable. Check your account and network, then try again.</x:String>
+    <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">Turn iCloud sync on again.</x:String>
+    <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">There is not enough iCloud storage.</x:String>
+    <x:String x:Key="Ui.Auto.FC7307A26A920124">This iCloud sync space uses the original encryption key. You can’t change it here.</x:String>
 </ResourceDictionary>

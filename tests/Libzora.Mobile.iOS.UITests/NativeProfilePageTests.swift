@@ -111,7 +111,73 @@ final class NativeProfilePageTests: XCTestCase {
         openProfile()
     }
 
-    /// Capture the actual gallery portrait beside both pets, without changing the chosen role.
+    /// Check authorization and persisted companion selection through the real picker.
+    func testAllSixCompanionsGateSelectionAndKeepPreviousChoice() {
+        app.terminate()
+        let ids = ["tree", "cat", "dog", "cloud", "fox", "dumpling"]
+        let names = ["小树苗", "小猫", "小狗", "小云朵", "小狐狸", "小团子"]
+        let paid = "--native-member-entitlement-fixture=lifetime"
+        app.launchArguments = ["--libzora-disable-restore", "-libzora.network.choice.v1", "offline"]
+        app.launch()
+        func reveal(_ element: XCUIElement) {
+            // Disabled rows are valid accessibility targets and can report
+            // not hittable, so use visible position for the free-state case.
+            for _ in 0..<5 {
+                if element.exists, element.frame.midY >= 105, element.frame.midY <= app.frame.maxY - 120 { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(element.waitForExistence(timeout: 8))
+        }
+        func openPicker() {
+            openProfile()
+            let button = app.buttons["profile.companion"]
+            reveal(button)
+            button.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["profile.companion.preview"].firstMatch.waitForExistence(timeout: 8))
+        }
+        openPicker()
+        for (id, title) in zip(ids, names) {
+            let option = app.buttons["profile.companion.option." + id]
+            reveal(option)
+            XCTAssertEqual(option.label, title)
+            XCTAssertEqual(option.isEnabled, id == "tree")
+        }
+        capture("阅读伙伴-免费小树与五款锁定")
+
+        app.terminate()
+        app.launchArguments.append(paid)
+        app.launch()
+        openPicker()
+        for (id, _) in zip(ids, names) {
+            let option = app.buttons["profile.companion.option." + id]
+            reveal(option)
+            XCTAssertTrue(option.isEnabled)
+            option.tap()
+            XCTAssertTrue(option.isSelected)
+        }
+        capture("阅读伙伴-会员选择小团子")
+        app.swipeDown()
+        capture("阅读伙伴-小团子成长预览")
+
+        app.terminate()
+        app.launchArguments.removeAll { $0 == paid }
+        app.launch()
+        openPicker()
+        let tree = app.buttons["profile.companion.option.tree"]
+        reveal(tree)
+        XCTAssertTrue(tree.isSelected)
+        app.terminate()
+        app.launchArguments.append(paid)
+        app.launch()
+        openPicker()
+        let dumpling = app.buttons["profile.companion.option.dumpling"]
+        reveal(dumpling)
+        XCTAssertTrue(dumpling.isSelected)
+        for _ in 0..<4 where !tree.isHittable { app.swipeDown() }
+        tree.tap()
+    }
+
+    /// Capture actual iOS picker portraits under both appearance themes.
     func testWidgetCompanionPortraitsAcrossThemes() throws {
         openProfile()
         let row = app.buttons["profile.companion"]
@@ -129,7 +195,7 @@ final class NativeProfilePageTests: XCTestCase {
             let bar = app.navigationBars["阅读伙伴"]
             XCTAssertTrue(bar.waitForExistence(timeout: 10))
             let tree = app.buttons["profile.companion.option.tree"]
-            XCTAssertEqual(tree.label, "小树")
+            XCTAssertEqual(tree.label, "小树苗")
             for pet in ["cat", "dog"] {
                 let option = app.buttons["profile.companion.option.\(pet)"]
                 XCTAssertTrue(option.isHittable)

@@ -29,6 +29,7 @@ public sealed class NativeFrontendContractTests
     [InlineData("book.export", "{}", true)]
     [InlineData("book.kindle", "{}", true)]
     [InlineData("library.get", "{}", false)]
+    [InlineData("library.sync", "{}", true)]
     [InlineData("preferences.save", "{}", false)]
     [InlineData("settings.legal.get", "{}", false)]
     public void NativeRequestsKeepLocalWelcomeAndShelfIndependentOfNetwork(string command, string json, bool gated)
@@ -148,6 +149,7 @@ public sealed class NativeFrontendContractTests
     [InlineData("settings.sync.import", "{}", false, true)]
     [InlineData("settings.sync.export", "{}", false, true)]
     [InlineData("settings.sync.run", "{}", false, true)]
+    [InlineData("library.sync", "{}", false, true)]
     [InlineData("settings.sync.readiness", "{}", false, true)]
     [InlineData("reader.open", "{}", false, false)]
     [InlineData("reader.translate", "{}", false, true)]

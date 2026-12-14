@@ -125,9 +125,12 @@ struct KkDay: Decodable, Identifiable {
 
 /// A device-local choice, separate from reading data and the widget snapshot.
 enum ReadingCompanion: String, CaseIterable {
-    case tree, dog, cat
+    case tree, cat, dog, cloud, fox, dumpling
 
     static let widgetKind = "LibzoraTree"
+    var isMemberRole: Bool { self != .tree }
+    var assetName: String { rawValue }
+    func effective(member: Bool) -> ReadingCompanion { member || !isMemberRole ? self : .tree }
     private static let file = "companion.txt"
 
     static func load(from root: URL?) -> ReadingCompanion {
@@ -145,8 +148,8 @@ enum ReadingCompanion: String, CaseIterable {
     }
 
     static func allowed(from root: URL?, at date: Date) -> ReadingCompanion {
-        guard let deadline = perksDeadline(from: root), deadline > date else { return .tree }
-        return load(from: root)
+        let member = perksDeadline(from: root).map { $0 > date } ?? false
+        return member ? load(from: root) : .tree
     }
 
     /// Don't invalidate timelines for repeated taps. A failed write must never
@@ -164,15 +167,158 @@ enum ReadingCompanion: String, CaseIterable {
 
         var scale: CGFloat {
             switch self {
-            case .nest: return 0.66
-            case .peek: return 0.72
-            case .sprout: return 0.80
-            case .bow: return 0.89
-            case .star: return 0.96
-            case .spectacles: return 0.99
+            case .nest: return 0.71
+            case .peek: return 0.76
+            case .sprout: return 0.82
+            case .bow: return 0.88
+            case .star: return 0.94
+            case .spectacles: return 0.98
             case .graduate: return 1
             }
         }
+    }
+}
+
+enum CompanionAttachment: String, CaseIterable {
+    case santa, knot, moon, pumpkin, graduate, blossom
+    case independenceBow, harvest, easterEggs, remembrance, worker
+    var isVectorCharm: Bool {
+        switch self {
+        case .independenceBow, .harvest, .easterEggs, .remembrance, .worker: return true
+        default: return false
+        }
+    }
+    var assetName: String { "accessory-" + rawValue }
+    var isHat: Bool { self == .santa || self == .graduate }
+}
+
+struct CompanionSeasonalWear: Equatable, Hashable {
+    enum Shape: Hashable { case knit, flake, leaves, drops, beetle, flower, wheat, sun }
+    let shape: Shape
+    let tint: Int
+    let detail: Int
+    init(_ shape: Shape, _ tint: Int, _ detail: Int) {
+        self.shape = shape
+        self.tint = tint
+        self.detail = detail
+    }
+}
+
+extension KkTreeSolarTerm {
+    /// Head or ear clips follow the portrait pose. Tints and stitch details
+    /// differentiate related terms without introducing floating UI symbols.
+    var companionWear: CompanionSeasonalWear {
+        switch self {
+        case .minorCold: return .init(.knit, 0x8EB3D2, 1)
+        case .majorCold: return .init(.knit, 0x887BB0, 3)
+        case .startOfSpring: return .init(.leaves, 0x88A957, 2)
+        case .rainWater: return .init(.drops, 0x75AFC5, 2)
+        case .awakeningOfInsects: return .init(.beetle, 0xDA7865, 2)
+        case .springEquinox: return .init(.flower, 0xE58CA6, 5)
+        case .clearAndBright: return .init(.leaves, 0x92BA83, 3)
+        case .grainRain: return .init(.drops, 0x67AAA0, 3)
+        case .startOfSummer: return .init(.leaves, 0x65A87F, 4)
+        case .grainFull: return .init(.wheat, 0xA8B970, 2)
+        case .grainInEar: return .init(.wheat, 0xD4A84C, 4)
+        case .summerSolstice: return .init(.sun, 0xF1AA58, 8)
+        case .minorHeat: return .init(.sun, 0xF5C46E, 5)
+        case .majorHeat: return .init(.sun, 0xE78665, 10)
+        case .startOfAutumn: return .init(.leaves, 0xBC9A54, 2)
+        case .endOfHeat: return .init(.leaves, 0xCF9659, 3)
+        case .whiteDew: return .init(.drops, 0x91BCC4, 1)
+        case .autumnEquinox: return .init(.leaves, 0xC67453, 4)
+        case .coldDew: return .init(.drops, 0x799BBF, 1)
+        case .frostDescent: return .init(.flake, 0x93A9CB, 4)
+        case .startOfWinter: return .init(.knit, 0x77A5A4, 2)
+        case .minorSnow: return .init(.flake, 0xA1BCDA, 5)
+        case .majorSnow: return .init(.flake, 0x779CC9, 6)
+        case .winterSolstice: return .init(.knit, 0xC98388, 2)
+        }
+    }
+}
+
+/// Positions are in the reference character's unit square. Relatively large
+/// hats sit above the face; the seedling and cloud wear side clips instead to
+/// protect their leaves and their existing purple cap.
+enum CompanionMascotLayout {
+    static func imageFrame(stage: ReadingCompanion.Milestone) -> CGRect {
+        let shift: CGFloat = stage == .nest ? -0.018 : stage == .peek ? 0.021 : 0
+        let size = stage.scale
+        return CGRect(x: 0.50 - size / 2 + shift, y: 0.93 * (1 - size), width: size, height: size)
+    }
+
+    /// Small props sit next to the portrait's ground line, outside the face area.
+    static func seasonalGroundFrame(stage: ReadingCompanion.Milestone, role: ReadingCompanion) -> CGRect {
+        let portrait = imageFrame(stage: stage)
+        let side = max(0.19, portrait.width * 0.26)
+        let clearance: CGFloat = role == .cloud ? 0.43 : 0.39
+        let foot = portrait.minY + portrait.height * 0.95
+        let center = min(0.98 - side / 2, portrait.midX + portrait.width * clearance)
+        return CGRect(x: center - side / 2, y: foot - side * 0.82, width: side, height: side)
+    }
+
+    struct Placement {
+        let anchor: CGPoint
+        let artAnchor: CGPoint
+        let side: CGFloat
+        let degrees: Double
+
+        var unrotatedFrame: CGRect {
+            CGRect(x: -artAnchor.x * side, y: -artAnchor.y * side, width: side, height: side)
+        }
+
+        func occupiedBounds(alpha: CGRect) -> CGRect {
+            let relative = CGRect(x: (alpha.minX - artAnchor.x) * side,
+                                  y: (alpha.minY - artAnchor.y) * side,
+                                  width: alpha.width * side, height: alpha.height * side)
+            return relative.applying(CGAffineTransform(rotationAngle: degrees * .pi / 180))
+                .offsetBy(dx: anchor.x, dy: anchor.y)
+        }
+    }
+
+    /// Hand-fitted directly on the six approved portraits, including the
+    /// seedling's stem and the left side of the cloud's existing purple cap.
+    static func attachment(_ part: CompanionAttachment, for role: ReadingCompanion,
+                           sideOnly: Bool = false) -> Placement {
+        let recipe: (CGFloat, CGFloat, CGFloat, Double)
+        if sideOnly {
+            switch role {
+            case .tree: recipe = (0.80, 0.746, 0.204, 8)
+            case .cat: recipe = (0.78, 0.787, 0.206, 8)
+            case .dog: recipe = (0.281, 0.575, 0.204, -7)
+            case .cloud: recipe = (0.82, 0.609, 0.20, 8)
+            case .fox: recipe = (0.481, 0.602, 0.199, -4)
+            case .dumpling: recipe = (0.813, 0.815, 0.198, 11)
+            }
+        } else if part.isHat {
+            switch role {
+            case .tree: recipe = (0.383, 0.446, 0.348, -17)
+            case .cat: recipe = (0.54, 0.286, 0.367, 7)
+            case .dog: recipe = (0.56, 0.256, 0.395, 9)
+            case .cloud: recipe = (0.405, 0.29, 0.317, -16)
+            case .fox: recipe = (0.528, 0.27, 0.35, 3)
+            case .dumpling: recipe = (0.50, 0.298, 0.435, -8)
+            }
+        } else {
+            switch role {
+            case .tree: recipe = (0.339, 0.462, 0.247, -15)
+            case .cat: recipe = (0.308, 0.345, 0.238, -11)
+            case .dog: recipe = (0.27, 0.39, 0.267, -14)
+            case .cloud: recipe = (0.496, 0.24, 0.236, 13)
+            case .fox: recipe = (0.359, 0.287, 0.236, -16)
+            case .dumpling: recipe = (0.30, 0.301, 0.23, -14)
+            }
+        }
+        let artAnchor: CGPoint = part.isHat && !sideOnly
+            ? CGPoint(x: 0.45, y: 0.88) : CGPoint(x: 0.5, y: 0.5)
+        let side = sideOnly ? min(recipe.2, 0.17) : recipe.2
+        return Placement(anchor: CGPoint(x: recipe.0, y: recipe.1),
+                         artAnchor: artAnchor, side: side, degrees: recipe.3)
+    }
+
+    static func fit(_ frame: CGRect) -> CGRect {
+        let side = min(frame.width, frame.height)
+        return CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
     }
 }
 
@@ -374,9 +520,9 @@ enum WidgetLocalization {
     static func companionPickerName(_ role: ReadingCompanion, _ lang: WidgetLanguage) -> String {
         if role == .tree {
             switch lang {
-            case .zhCN: return "小树"
-            case .zhHant: return "小樹"
-            case .enUS: return "Little Tree"
+            case .zhCN: return "小树苗"
+            case .zhHant: return "小樹苗"
+            case .enUS: return "Seedling"
             default: break
             }
         }
@@ -388,6 +534,9 @@ enum WidgetLocalization {
         case .tree: return treeTitle(lang)
         case .dog: return pick(lang, [.zhCN: "小狗", .zhHant: "小狗", .enUS: "Puppy"])
         case .cat: return pick(lang, [.zhCN: "小猫", .zhHant: "小貓", .enUS: "Kitten"])
+        case .cloud: return pick(lang, [.zhCN: "小云朵", .zhHant: "小雲朵", .enUS: "Little Cloud"])
+        case .fox: return pick(lang, [.zhCN: "小狐狸", .zhHant: "小狐狸", .enUS: "Little Fox"])
+        case .dumpling: return pick(lang, [.zhCN: "小团子", .zhHant: "小糰子", .enUS: "Little Dumpling"])
         }
     }
 

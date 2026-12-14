@@ -24,14 +24,14 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionName(.cat, app) == "小貓", "Picker follows the app override")
         check(WidgetLocalization.companionName(.cat, device) == "Kitten", "Widget follows device language")
         for (language, settings, tree, widget) in [
-            (WidgetLanguage.zhCN, "小组件", "小树", "阅读之树"),
-            (.zhHant, "小工具", "小樹", "閱讀之樹"),
-            (.enUS, "Widgets", "Little Tree", "Reading Tree")
+            (WidgetLanguage.zhCN, "小组件", "小树苗", "阅读之树"),
+            (.zhHant, "小工具", "小樹苗", "閱讀之樹"),
+            (.enUS, "Widgets", "Seedling", "Reading Tree")
         ] {
             check(WidgetLocalization.companionSettingsTitle(language) == settings, "Settings row")
             check(WidgetLocalization.companionPickerName(.tree, language) == tree, "Short tree picker label")
             check(WidgetLocalization.companionName(.tree, language) == widget, "Unchanged widget label")
-            for pet in [ReadingCompanion.dog, .cat] {
+            for pet in ReadingCompanion.allCases where pet.isMemberRole {
                 check(WidgetLocalization.companionPickerName(pet, language) == WidgetLocalization.companionName(pet, language),
                       "Pet names remain shared")
             }
@@ -41,6 +41,40 @@ struct WidgetReadingTreeLogicTests {
         check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
         check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
 
+        check(ReadingCompanion.allCases.map(\.assetName) == ["tree", "cat", "dog", "cloud", "fox", "dumpling"],
+              "Six stable asset and persistence names")
+        for role in ReadingCompanion.allCases {
+            check(role.effective(member: true) == role, "Trial and Lifetime unlock the selected companion")
+            check(role.effective(member: false) == .tree, "Free always shows the seedling")
+            for lang in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                check(!WidgetLocalization.companionPickerName(role, lang).isEmpty, "Every active language names every role")
+            }
+        }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let visibleCropByAttachment: [CompanionAttachment: CGRect] = [
+            .graduate: CGRect(x: 16, y: 89, width: 223, height: 160),
+            .santa: CGRect(x: 12, y: 68, width: 230, height: 162),
+            .knot: CGRect(x: 36, y: 20, width: 183, height: 216),
+            .moon: CGRect(x: 30, y: 28, width: 196, height: 199),
+            .blossom: CGRect(x: 18, y: 36, width: 219, height: 183),
+            .pumpkin: CGRect(x: 28, y: 32, width: 199, height: 192)
+        ]
+        for role in ReadingCompanion.allCases {
+            for part in CompanionAttachment.allCases {
+                let primary = CompanionMascotLayout.attachment(part, for: role)
+                let secondary = CompanionMascotLayout.attachment(part, for: role, sideOnly: true)
+                let crop = part.isVectorCharm ? CGRect(x: 0.13, y: 0.17, width: 0.76, height: 0.67)
+                    : visibleCropByAttachment[part]!.applying(CGAffineTransform(scaleX: 1 / 256, y: 1 / 256))
+                // The actual canvas gives the character square a 3% gutter on
+                // each edge. One tilted pompom can cross the square, not the card.
+                let visibleCanvas = unit.insetBy(dx: -0.02, dy: -0.02)
+                check(visibleCanvas.contains(primary.occupiedBounds(alpha: crop)), "Keep fitted headwear inside the padded canvas")
+                check(unit.contains(secondary.occupiedBounds(alpha: crop)), "Keep the secondary pin within the character square")
+                check(secondary.side < primary.side, "Competing holidays use a smaller secondary trim")
+            }
+        }
+        check(CompanionMascotLayout.fit(CGRect(x: 0, y: 0, width: 188, height: 140)) ==
+              CGRect(x: 24, y: 0, width: 140, height: 140), "Center mascot fitted to medium widget")
         var marks = Set<ReadingCompanion.Milestone>()
         var previousSize: CGFloat = 0
         for stage in KkTreeStage.allCases {
@@ -50,6 +84,9 @@ struct WidgetReadingTreeLogicTests {
             check(marks.insert(profile.stage.petMilestone).inserted, "Distinct portrait at each threshold")
             check(stage.petMilestone.scale > previousSize, "Pet grows monotonically")
             previousSize = stage.petMilestone.scale
+            let portrait = CompanionMascotLayout.imageFrame(stage: stage.petMilestone)
+            check(unit.contains(portrait), "Every iOS growth stage fits the portrait canvas")
+            check(abs(portrait.minY + portrait.height * 0.93 - 0.93) < 0.0001, "Growth keeps the common ground line")
             for language in [WidgetLanguage.zhCN, .zhHant, .enUS] {
                 check(!stage.petTitle(language).isEmpty, "Localized pet stage")
                 if let next = profile.nextStage {
@@ -59,9 +96,18 @@ struct WidgetReadingTreeLogicTests {
                 }
             }
         }
+        check(Set(KkTreeSolarTerm.allCases.map(\.companionWear)).count == 24,
+              "All twenty-four iOS companion terms have distinct wearable recipes")
         check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
+        for role in ReadingCompanion.allCases {
+            for stage in ReadingCompanion.Milestone.allCases {
+                let props = CompanionMascotLayout.seasonalGroundFrame(stage: stage, role: role)
+                check(unit.contains(props) && props.minY >= 0.69, "Ground props never cover faces or spill out of the canvas")
+                check(props.midX >= 0.72 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
+            }
+        }
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
-        for festival in KkTreeFestival.allCases where festival != .none {
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             let scene = KkTreeFestivalScene.forFestival(festival)!
             let bounds = scene.primaryBounds.applying(scene.petTransform)
             check(CGRect(x: 0, y: 0, width: 134, height: 129).contains(bounds), "Keep holiday motif inside portrait")
@@ -97,6 +143,15 @@ struct WidgetReadingTreeLogicTests {
         check(ReadingCompanion.load(from: root) == .tree, "Switch back to tree")
         check((try? Data(contentsOf: snapshot)) == marker, "Never replace reading progress")
         let file = root.appendingPathComponent("companion.txt")
+        for role in [ReadingCompanion.cloud, .fox, .dumpling] {
+            try role.select(in: root) { reloads += 1 }
+            check(ReadingCompanion.load(from: root) == role, "New choice round trips")
+            check(ReadingCompanion.allowed(from: root, at: now) == .tree, "No proof defaults new roles to tree")
+            try Data("1800000120".utf8).write(to: perk)
+            check(ReadingCompanion.allowed(from: root, at: now) == role, "Widget reads new role with proof")
+            check(ReadingCompanion.allowed(from: root, at: now.addingTimeInterval(120)) == .tree, "Expiry reverts without erasure")
+            try manager.removeItem(at: perk)
+        }
         try Data("unknown".utf8).write(to: file)
         check(ReadingCompanion.load(from: root) == .tree, "Unknown roles fall back to tree")
         try Data([0xff]).write(to: file)
@@ -105,7 +160,7 @@ struct WidgetReadingTreeLogicTests {
             try ReadingCompanion.dog.select(in: snapshot) { reloads += 1 }
             check(false, "Expected unwritable directory to fail")
         } catch {
-            check(reloads == 3, "Failed writes don't reload")
+            check(reloads == 6, "Failed writes don't reload")
         }
     }
 
@@ -477,6 +532,18 @@ struct WidgetReadingTreeLogicTests {
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 1)) == .nationalDay, "Oct 1 resolves to National Day")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 18)) == .doubleNinth, "Lunar 9/9 resolves to Double Ninth Festival")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 31)) == .halloween, "Oct 31 resolves to Halloween")
+        for (year, month, day, festival) in [(2024, 3, 31, KkTreeFestival.easter),
+                                                 (2026, 4, 5, .easter), (2027, 3, 28, .easter),
+                                                 (2026, 5, 25, .memorialDay), (2021, 5, 31, .memorialDay),
+                                                 (2026, 9, 7, .usLaborDay), (2025, 9, 1, .usLaborDay)] {
+            let date = gDate(year, month, day)
+            check(KkTreeFestival.resolveAll(for: date).contains(festival), "US holiday follows its calendar rule")
+            check(!KkTreeFestival.resolveAll(for: date.addingTimeInterval(-86400)).contains(festival),
+                  "Previous day does not wear US holiday trim")
+            check(KkTreeFestivalScene.forFestival(festival) == nil, "Leave legacy desktop artwork unchanged")
+        }
+        let overlap = KkTreeFestival.resolveAll(for: gDate(2026, 4, 5))
+        check(overlap.contains(.easter) && overlap.contains(.qingming), "Keep Easter and Qingming when they coincide")
         check(KkTreeFestival.resolve(for: gDate(2026, 11, 26)) == .thanksgiving, "4th Thursday of Nov resolves to Thanksgiving")
         check(KkTreeAtmosphere.resolve(for: gDate(2026, 9, 25), enabled: true).showsFullMoon,
               "Mid-Autumn with seasonal decorations enabled shows full moon")
@@ -486,7 +553,7 @@ struct WidgetReadingTreeLogicTests {
         // Festival readability is based on distinct silhouettes and substantial
         // canonical artwork, not one more 2pt dot on an arbitrary branch tip.
         var festivalMotifs: Set<KkTreeFestivalMotif> = []
-        for festival in KkTreeFestival.allCases where festival != .none {
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             guard let scene = KkTreeFestivalScene.forFestival(festival) else {
                 fatalError("Missing festival composition: \(festival)")
             }

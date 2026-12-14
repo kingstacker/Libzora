@@ -5,7 +5,6 @@ import WidgetKit
 /// WidgetKit can discard the entire wash when the Home Screen is tinted.
 struct KkCompanionBackdrop: View {
     let season: KkTreeSeason
-    let character: ReadingCompanion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetRenderingMode) private var mode
 
@@ -26,29 +25,7 @@ struct KkCompanionBackdrop: View {
                 LinearGradient(colors: [wash.opacity(dark ? 0.28 : 0.18), .clear,
                                         Color.orange.opacity(dark ? 0.03 : 0.06)],
                                startPoint: .topLeading, endPoint: .bottom)
-                // The tree already has a local ground and shadow. Keep the
-                // full-width hills only behind the two pet portraits.
-                if character != .tree {
-                    Canvas { context, size in
-                        let w = size.width
-                        let h = size.height
-                        for layer in 0...1 {
-                            let base = h * (layer == 0 ? 0.61 : 0.73)
-                            let offset = h * (layer == 0 ? -0.10 : 0.08)
-                            var ridge = Path()
-                            ridge.move(to: CGPoint(x: 0, y: base + offset))
-                            ridge.addCurve(to: CGPoint(x: w, y: base - offset),
-                                           control1: CGPoint(x: w * 0.27, y: base + offset * 0.9),
-                                           control2: CGPoint(x: w * 0.47, y: base - offset * 2.0))
-                            ridge.addLine(to: CGPoint(x: w, y: h))
-                            ridge.addLine(to: CGPoint(x: 0, y: h))
-                            ridge.closeSubpath()
-                            context.fill(ridge, with: .linearGradient(
-                                Gradient(colors: [wash.opacity(dark ? 0.13 : 0.10), wash.opacity(0)]),
-                                startPoint: CGPoint(x: 0, y: base), endPoint: CGPoint(x: 0, y: h * 0.95)))
-                        }
-                    }
-                }
+
             }
         }
     }
@@ -63,7 +40,7 @@ struct KkCompanionCard: View {
     @Environment(\.colorScheme) private var scheme
 
     private var name: String {
-        WidgetLocalization.companionName(character, language)
+        WidgetLocalization.companionPickerName(character, language)
     }
 
     private var stage: String {

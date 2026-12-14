@@ -4,8 +4,15 @@ import UIKit
 struct NativeSyncSettings: View {
     @ObservedObject var store: NativeStore
     @State private var form = SyncForm()
-    @State private var providers = [NativeSyncProviderOption(provider: 0, displayName: "S3"),
-                                    NativeSyncProviderOption(provider: 1, displayName: "WebDAV")]
+    @State private var providers: [NativeSyncProviderOption] = []
+    @State private var savedForm: SyncForm?
+    @State private var connectionDrafts: [String: ConnectionDraft] = [:]
+
+    private struct ConnectionDraft {
+        let prefix: String
+        let skipTlsVerify: Bool
+        let enabled: Bool
+    }
     @State private var formLoaded = false
     @State private var hasLocalKey = false
     @State private var showingBackup = false
@@ -31,13 +38,33 @@ struct NativeSyncSettings: View {
     var body: some View {
         NativeForm {
             Section {
-                Picker(L("同步方式"), selection: $form.provider) {
-                    ForEach(providers) { provider in Text(provider.displayName).tag(provider.provider) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("sync.provider")
+                Menu {
+                    Picker(L("同步方式"), selection: Binding(
+                        get: { form.selectedProviderID },
+                        set: { id in chooseProvider(id) }
+                    )) {
+                        ForEach(providers) { provider in
+                            Text(verbatim: provider.displayName).tag(provider.id)
+                        }
+                    }.pickerStyle(.inline).labelsHidden()
+                } label: {
+                    HStack(spacing: 8) {
+                        NativeSettingsRow(
+                            title: L("同步方式"),
+                            value: providers.first { $0.id == form.selectedProviderID }?.displayName ?? "",
+                            chevron: false, verticalPadding: 2, preservesFullValue: true
+                        )
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(NativeTheme.muted)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(providers.isEmpty)
+                .accessibilityLabel(L("同步方式"))
+                .accessibilityValue(providers.first { $0.id == form.selectedProviderID }?.displayName ?? "")
+                .accessibilityIdentifier("sync.provider")
             }
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
-            .listRowBackground(Color.clear)
-            .disabled(accountBlocked)
 
             if accountBlocked && !loading {
                 Section {
@@ -50,7 +77,18 @@ struct NativeSyncSettings: View {
                     }
                 }
             }
-            if !accountBlocked {
+            if !accountBlocked && form.providerKind == nil {
+                Section {
+                    Text(L("当前平台不支持此同步方式。"))
+                    Toggle(L("启用同步"), isOn: .constant(false)).disabled(true)
+                        .accessibilityIdentifier("sync.enable")
+                    if savedEnabled {
+                        Button(L("关闭同步")) { perform("disable") }.accessibilityIdentifier("sync.disable")
+                    }
+                }
+            }
+            if !accountBlocked && form.providerKind != nil {
+                providerSections
                 Section {
                     Toggle(L("启用同步"), isOn: Binding(
                         get: { !accountBlocked && form.enabled },
@@ -60,11 +98,17 @@ struct NativeSyncSettings: View {
                         }
                     )).tint(NativeTheme.systemSwitchTint)
                         .accessibilityIdentifier("sync.enable")
-                        .disabled(!form.enabled && (!hasLocalKey || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
+                        .disabled(!form.enabled && (!hasLocalKey || (form.providerKind == .iCloud && !iCloudReadiness.canSaveEnabled)))
                     Toggle(L("自动同步"), isOn: Binding(get: { !accountBlocked && form.automaticSyncEnabled },
                                                    set: { form.automaticSyncEnabled = $0 }))
                         .tint(NativeTheme.systemSwitchTint)
-                        .disabled(!hasLocalKey || (form.provider == 3 && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled))
+                        .disabled(!hasLocalKey || (form.providerKind == .iCloud && !form.automaticSyncEnabled && !iCloudReadiness.canSaveEnabled))
+                    Toggle(L("同步时下载书籍文件"), isOn: $form.downloadBookFilesOnSync)
+                        .tint(NativeTheme.systemSwitchTint)
+                        .accessibilityIdentifier("sync.downloadFiles")
+                    if savedEnabled && savedForm?.selectedProviderID != form.selectedProviderID {
+                        Button(L("关闭同步")) { perform("disable") }.accessibilityIdentifier("sync.disable")
+                    }
                     if !hasLocalKey {
                         Button { showingBackup = true } label: {
                             NativeSettingsRow(title: L("备份与恢复"), verticalPadding: 2)
@@ -78,15 +122,22 @@ struct NativeSyncSettings: View {
                             .accessibilityIdentifier("sync.keyRequired")
                     }
                 }
-                customStorageSections
                 Section {
-                    Button { run("test") } label: {
-                        HStack {
-                            Text(L("测试连接")).foregroundStyle(busy || loading || transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                            Spacer()
-                        }.frame(minHeight: 26).contentShape(Rectangle())
-                    }.disabled(transferBlocked).accessibilityIdentifier("sync.test")
-                    Button { run("save") } label: {
+                    Button(L("测试连接")) { perform("test") }
+                        .disabled(transferBlocked).accessibilityIdentifier("sync.test")
+                    if form.providerKind?.allowsConnectionFile == true {
+                        Menu {
+                            Button(L("导入连接参数")) { perform("import") }
+                            Button(L("导出连接参数")) { perform("export") }
+                        } label: {
+                            NativeSettingsRow(title: L("连接参数"), verticalPadding: 2)
+                        }.accessibilityIdentifier("sync.connectionFile")
+                    }
+                    if canRun {
+                        Button(L("立即同步")) { perform("run") }
+                            .disabled(transferBlocked).accessibilityIdentifier("sync.run")
+                    }
+                    Button { perform("save") } label: {
                         HStack {
                             Spacer()
                             Text(L("保存")).font(NativeTheme.font().weight(.semibold))
@@ -98,6 +149,7 @@ struct NativeSyncSettings: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if busy { ProgressView().controlSize(.small) }
+                        if !summary.isEmpty && savedForm?.selectedProviderID == form.selectedProviderID { footerCaption(summary) }
                         if !status.isEmpty {
                             Text(status)
                                 .font(NativeTheme.font(12, relativeTo: .caption))
@@ -139,7 +191,7 @@ struct NativeSyncSettings: View {
                 }
             }
             .onChange(of: store.syncStatus) { status = $0 }
-            .onChange(of: form.provider) { _ in refreshICloudReadiness() }
+            .onChange(of: form.selectedProviderID) { _ in refreshICloudReadiness() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 if !busy { reloadAccess() }
             }
@@ -149,55 +201,29 @@ struct NativeSyncSettings: View {
             }
     }
 
-    @ViewBuilder private var customStorageSections: some View {
-        providerSections
-        if form.provider != 3 {
-            Section {
-                Button { run("import") } label: {
-                    HStack { Text(L("导入连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
-                        .frame(minHeight: 26).contentShape(Rectangle())
-                }
-                Button { run("export") } label: {
-                    HStack { Text(L("导出连接参数")).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
-                        .frame(minHeight: 26).contentShape(Rectangle())
-                }
-            }
-        }
-        Section {
-            Button { run("run") } label: {
-                HStack {
-                    Spacer()
-                    Text(L("立即同步")).font(NativeTheme.font().weight(.semibold))
-                        .foregroundStyle(transferBlocked ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                    Spacer()
-                }.frame(minHeight: 26).contentShape(Rectangle())
-            }.disabled(transferBlocked).accessibilityIdentifier("sync.run")
-        } footer: {
-            if !accountBlocked && !summary.isEmpty { footerCaption(summary) }
-        }
-    }
-
     @ViewBuilder private var providerSections: some View {
         Section {
-            if form.provider == 1 {
-                field(L("服务地址"), text: $form.webDavEndpoint)
-                field(L("用户名"), text: $form.webDavUsername)
-                secret(L("密码"), text: $form.webDavPassword)
-            } else if form.provider == 0 {
-                field(L("Endpoint（AWS 可留空）"), text: $form.endpoint)
-                field("Bucket", text: $form.bucket)
-                field("Region", text: $form.region)
-                field("Access Key", text: $form.accessKey)
-                secret("Secret Key", text: $form.secretKey)
-            } else if form.provider == 3 {
+            if form.providerKind == .webDAV {
+                field(L("服务地址"), text: $form.webDavEndpoint, id: "sync.webdav.endpoint")
+                field(L("用户名"), text: $form.webDavUsername, id: "sync.webdav.username")
+                secret(L("密码"), text: $form.webDavPassword, id: "sync.webdav.password")
+            } else if form.providerKind == .s3 {
+                field(L("Endpoint（AWS 可留空）"), text: $form.endpoint, id: "sync.s3.endpoint")
+                field("Bucket", text: $form.bucket, id: "sync.s3.bucket")
+                field("Region", text: $form.region, id: "sync.s3.region")
+                field("Access Key", text: $form.accessKey, id: "sync.s3.accessKey")
+                secret("Secret Key", text: $form.secretKey, id: "sync.s3.secretKey")
+            } else if form.providerKind == .iCloud {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(iCloudReadiness.title, systemImage: iCloudReadiness.canSync ? "checkmark.icloud" : "icloud")
                         .font(NativeTheme.font()).accessibilityIdentifier("sync.icloud.info")
                     if let message = iCloudReadiness.message, !iCloudReadiness.canSync {
                         footerCaption(message)
                     }
-                    Button(L("重新检查")) { refreshICloudReadiness(recheck: true) }
-                        .font(NativeTheme.font(13)).accessibilityIdentifier("sync.icloud.recheck")
+                    if !iCloudReadiness.canSync && iCloudReadiness.state != 1 {
+                        Button(L("重新检查")) { refreshICloudReadiness(recheck: true) }
+                            .font(NativeTheme.font(13)).accessibilityIdentifier("sync.icloud.recheck")
+                    }
                 }
             }
             NativeInlineTextField(title: L("目录前缀"), text: $form.prefix, identifier: "sync.prefix")
@@ -205,18 +231,23 @@ struct NativeSyncSettings: View {
         } header: {
             Text(L("连接信息"))
         } footer: {
-            if form.provider == 3 {
+            if form.providerKind == .iCloud {
                 VStack(alignment: .leading, spacing: 4) {
                     footerCaption(L("在系统设置中开启 iCloud 云盘。iPhone、iPad 和 Mac 使用同一 Apple 账户、相同区域和目录前缀即可同步，无需填写服务器或密码。"))
                     footerCaption(L("数据占用你的 iCloud 存储空间，其他设备可能需要稍等片刻才能收到更新。"))
                 }
             }
         }
-        Section {
-            DisclosureGroup(L("高级选项"), isExpanded: $advanced) {
-                if form.provider == 0 { Toggle(L("使用 Path-style 地址（多数 S3 兼容服务需要）"), isOn: $form.pathStyle).tint(NativeTheme.systemSwitchTint) }
-                Toggle(L("同步时下载书籍文件"), isOn: $form.downloadBookFilesOnSync).tint(NativeTheme.systemSwitchTint)
-                if form.provider != 3 { Toggle(L("跳过 TLS 验证"), isOn: $form.skipTlsVerify).tint(NativeTheme.systemSwitchTint) }
+        if form.providerKind?.allowsConnectionFile == true {
+            Section {
+                DisclosureGroup(L("高级选项"), isExpanded: $advanced) {
+                    if form.providerKind == .s3 {
+                        Toggle(L("使用 Path-style 地址（多数 S3 兼容服务需要）"), isOn: $form.pathStyle)
+                            .tint(NativeTheme.systemSwitchTint).accessibilityIdentifier("sync.s3.pathStyle")
+                    }
+                    Toggle(L("跳过 TLS 验证"), isOn: $form.skipTlsVerify)
+                        .tint(NativeTheme.systemSwitchTint).accessibilityIdentifier("sync.tls")
+                }.accessibilityIdentifier("sync.advanced")
             }
         }
     }
@@ -226,11 +257,11 @@ struct NativeSyncSettings: View {
             .font(NativeTheme.font(12, relativeTo: .caption))
             .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
     }
-    private func field(_ title: String, text: Binding<String>) -> some View {
-        NativeInlineTextField(title: title, text: text).textInputAutocapitalization(.never).disableAutocorrection(true)
+    private func field(_ title: String, text: Binding<String>, id: String) -> some View {
+        NativeInlineTextField(title: title, text: text, identifier: id).textInputAutocapitalization(.never).disableAutocorrection(true)
     }
-    private func secret(_ title: String, text: Binding<String>) -> some View {
-        NativeInlineTextField(title: title, text: text, secure: true).textInputAutocapitalization(.never).disableAutocorrection(true)
+    private func secret(_ title: String, text: Binding<String>, id: String) -> some View {
+        NativeInlineTextField(title: title, text: text, secure: true, identifier: id).textInputAutocapitalization(.never).disableAutocorrection(true)
     }
     // A saved connection may always be switched off, even if the account is gone.
     // A running transfer must still verify its own device and provider grant.
@@ -240,28 +271,46 @@ struct NativeSyncSettings: View {
     }
 
     private var saveBlocked: Bool {
-        accountBlocked || (form.enabled && (!hasLocalKey || (form.provider == 3 && !iCloudReadiness.canSaveEnabled)))
+        accountBlocked || (form.enabled && (!hasLocalKey || (form.providerKind == .iCloud && !iCloudReadiness.canSaveEnabled)))
     }
 
     private var transferBlocked: Bool {
-        accountBlocked || !hasLocalKey || (form.provider == 3 && !iCloudReadiness.canSync)
+        accountBlocked || !hasLocalKey || (form.providerKind == .iCloud && !iCloudReadiness.canSync)
+    }
+
+    private var canRun: Bool {
+        NativeSyncProviderKind.canRun(savedEnabled: savedEnabled, draftEnabled: form.enabled, draftMatchesSaved: form == savedForm)
+    }
+
+    private func chooseProvider(_ id: String) {
+        guard form.selectedProviderID != id, let choice = providers.first(where: { $0.id == id }) else { return }
+        connectionDrafts[form.selectedProviderID] = ConnectionDraft(prefix: form.prefix, skipTlsVerify: form.skipTlsVerify, enabled: form.enabled)
+        form.provider = choice.provider
+        form.providerId = id
+        let selected = connectionDrafts[id]
+        form.prefix = selected?.prefix ?? "libzora"
+        form.skipTlsVerify = selected?.skipTlsVerify ?? false
+        // A different provider never inherits an enabled saved connection.
+        form.enabled = selected?.enabled ?? false
+        advanced = false
+        status = ""
     }
 
     private func refreshICloudReadiness(recheck: Bool = false) {
         readinessTask?.cancel()
         readinessRevision += 1
-        guard formLoaded, !accountBlocked, let scope = verifiedScope, form.provider == 3 else { return }
+        guard formLoaded, !accountBlocked, let scope = verifiedScope, form.providerKind == .iCloud else { return }
         let revision = readinessRevision
         let snapshot = form
         iCloudReadiness = NativeSyncReadiness()
         readinessTask = Task { @MainActor in
             do {
                 let checked: NativeSyncReadiness = try await store.request("settings.sync.readiness",
-                    scope.bridgeArguments.merging(["settings": try requestObject(snapshot), "recheck": recheck]) { _, next in next })
-                guard !Task.isCancelled, readinessRevision == revision, form.provider == 3 else { return }
+                    scope.bridgeArguments.merging(["settings": try snapshot.connectionArguments(), "recheck": recheck]) { _, next in next })
+                guard !Task.isCancelled, readinessRevision == revision, form.providerKind == .iCloud else { return }
                 iCloudReadiness = checked
             } catch {
-                guard !Task.isCancelled, readinessRevision == revision, form.provider == 3 else { return }
+                guard !Task.isCancelled, readinessRevision == revision, form.providerKind == .iCloud else { return }
                 iCloudReadiness = NativeSyncReadiness(state: 3, title: L("iCloud 暂不可用"),
                     message: L("当前应用无法访问 iCloud 云盘，请检查 iCloud 设置和应用权限。"))
             }
@@ -299,10 +348,12 @@ struct NativeSyncSettings: View {
             if savedEnabled && !value.enabled { form.enabled = false }
             savedEnabled = value.enabled
             if let available = value.providers { providers = available }
+            savedForm = value.settings
             let access = value.access?.active() == true ? value.access : nil
             let allowed = scope != nil && access != nil && store.account?.requiresDataRestart == false
             if !formLoaded || scope != draftScope || !allowed || !hasAuthorizedDraft {
                 form = value.settings
+                connectionDrafts.removeAll()
             }
             formLoaded = true
             hasAuthorizedDraft = allowed
@@ -322,7 +373,7 @@ struct NativeSyncSettings: View {
         actionTask = Task {
             defer { busy = false }
             do {
-                let args = scope.bridgeArguments.merging(["settings": try requestObject(form)]) { _, next in next }
+                let args = scope.bridgeArguments.merging(["settings": try form.connectionArguments()]) { _, next in next }
                 let access: NativeSyncAccess = try await store.request("settings.sync.access", args)
                 guard !Task.isCancelled, verifiedScope == scope, !accountBlocked else { return }
                 form.enabled = access.active()
@@ -334,13 +385,13 @@ struct NativeSyncSettings: View {
             }
         }
     }
-    private func run(_ operation: String) { perform(operation) }
-
     private func perform(_ operation: String) {
         guard !busy else { return }
         let localDisable = operation == "disable"
         guard localDisable || !accountBlocked else { return }
+        guard localDisable || form.providerKind != nil else { return }
         guard (operation != "run" && operation != "test") || !transferBlocked else { return }
+        guard operation != "run" || canRun else { return }
         guard operation != "save" || !saveBlocked else { return }
         let scope = verifiedScope
         let generation = sessionGeneration
@@ -359,10 +410,14 @@ struct NativeSyncSettings: View {
                     return
                 }
                 guard let scope, scope == store.account?.scope, !Task.isCancelled else { return }
-                let args = scope.bridgeArguments.merging(["settings": try requestObject(form)]) { _, next in next }
+                let body: [String: Any] = operation == "run"
+                    ? ["providerId": form.selectedProviderID]
+                    : ["settings": try form.connectionArguments()]
+                let args = scope.bridgeArguments.merging(body) { _, next in next }
                 if operation == "import" {
                     let imported: SyncForm = try await store.request("settings.sync.import", args)
                     guard !Task.isCancelled, scope == store.account?.scope, !accountBlocked else { return }
+                    if imported.selectedProviderID != form.selectedProviderID { chooseProvider(imported.selectedProviderID) }
                     form = imported
                     status = L("参数已导入，请检查后点击保存。同步加密密钥保持本机原值。")
                 } else if operation == "test" || operation == "run" {
@@ -370,7 +425,6 @@ struct NativeSyncSettings: View {
                     guard !Task.isCancelled, scope == store.account?.scope else { return }
                     status = result.message + (result.warning.map { " " + $0 } ?? "")
                     if operation == "run" {
-                        form.enabled = true
                         await load()
                         try await store.refreshLibrary()
                     }

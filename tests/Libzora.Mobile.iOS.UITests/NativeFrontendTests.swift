@@ -1150,12 +1150,11 @@ final class NativeFrontendTests: XCTestCase {
 
         func syncCurrentAccount() {
             tapAccountElement(app.buttons["profile.sync"])
-            let providers = app.segmentedControls["sync.provider"]
+            let providers = app.buttons["sync.provider"]
             XCTAssertTrue(providers.waitForExistence(timeout: 15))
-            XCTAssertFalse(providers.buttons["账号云同步"].exists)
             let message = app.staticTexts["sync.access"]
             XCTAssertTrue(message.waitForExistence(timeout: 15))
-            XCTAssertFalse(providers.isEnabled)
+            XCTAssertTrue(providers.isEnabled)
             XCTAssertFalse(app.buttons["sync.run"].exists)
             attachScreenshot("Free-自备同步需试用或买断")
             tapAccountElement(app.navigationBars["同步"].buttons.firstMatch)
@@ -1302,7 +1301,7 @@ final class NativeFrontendTests: XCTestCase {
         let state = app.staticTexts["backup.local.state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
         guard state.label == "未设置" else { throw XCTSkip("Preserving an existing key.") }
-        XCTAssertFalse(app.segmentedControls["sync.provider"].exists)
+        XCTAssertFalse(app.buttons["sync.provider"].exists)
         XCTAssertFalse(app.buttons["sync.run"].exists)
         let value = String(UUID().uuidString.prefix(8))
         let save = app.buttons["backup.local.save"]
@@ -1338,19 +1337,14 @@ final class NativeFrontendTests: XCTestCase {
         let message = app.staticTexts["sync.access"]
         XCTAssertTrue(message.waitForExistence(timeout: 15))
         XCTAssertTrue(message.label.contains("登录") || message.label.contains("区域"), message.label)
-        let providers = app.segmentedControls["sync.provider"]
+        let providers = app.buttons["sync.provider"]
         XCTAssertTrue(providers.waitForExistence(timeout: 10))
-        XCTAssertFalse(providers.buttons["账号云同步"].exists)
-        for name in ["S3", "WebDAV", "iCloud"] {
-            XCTAssertTrue(providers.buttons[name].exists)
-        }
-        // UISegmentedControl owns interaction; its selected child can still
-        // advertise Enabled in the accessibility tree when the control is disabled.
-        XCTAssertFalse(providers.isEnabled)
-        let selected = providers.buttons.allElementsBoundByIndex.filter { $0.isSelected }.map(\.label)
-        let target = providers.buttons["iCloud"].isSelected ? "WebDAV" : "iCloud"
-        providers.buttons[target].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertEqual(selected, providers.buttons.allElementsBoundByIndex.filter { $0.isSelected }.map(\.label))
+        XCTAssertTrue(providers.isEnabled)
+        providers.tap()
+        XCTAssertTrue(app.buttons["S3"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["WebDAV"].exists)
+        app.buttons["WebDAV"].tap()
+        XCTAssertEqual(providers.value as? String, "WebDAV")
         let enable = app.switches["sync.enable"]
         XCTAssertTrue(enable.exists)
         XCTAssertFalse(enable.isEnabled)

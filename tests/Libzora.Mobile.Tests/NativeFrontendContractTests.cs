@@ -170,6 +170,19 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void ManualSyncOnlyRunsTheEnabledSavedProvider()
+    {
+        var persisted = new S3SyncSettings { Provider = SyncProvider.ICloud, Enabled = false };
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(persisted, "icloud"));
+        var enabled = persisted with { Enabled = true };
+        Assert.True(IOSNativeRequestPolicy.MayRunSavedSync(enabled, "icloud"));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(enabled, "s3"));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(enabled, "webdav"));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(enabled, null));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(enabled, ""));
+    }
+
+    [Fact]
     public void SystemNetworkingDoesNotOverrideAnOldOfflineOptOutDuringStartup()
     {
         Assert.True(IOSNativeRequestPolicy.AllowAutomaticServices(null));

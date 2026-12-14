@@ -28,3 +28,30 @@ enum NativeSyncKeyConfirmation {
         !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && key == confirmation
     }
 }
+
+/// Presentation only; bridge and service independently authorize any transfer.
+enum NativeSyncProviderKind: Int {
+    case s3 = 0, webDAV = 1, iCloud = 3
+
+    var bridgeID: String {
+        switch self {
+        case .s3: return "s3"
+        case .webDAV: return "webdav"
+        case .iCloud: return "icloud"
+        }
+    }
+
+    var allowsConnectionFile: Bool { self != .iCloud }
+
+    static func canRun(savedEnabled: Bool, draftEnabled: Bool, draftMatchesSaved: Bool) -> Bool {
+        savedEnabled && draftEnabled && draftMatchesSaved
+    }
+
+    var connectionFields: [String] {
+        switch self {
+        case .s3: return ["endpoint", "bucket", "region", "accessKey", "secretKey", "pathStyle", "skipTlsVerify"]
+        case .webDAV: return ["webDavEndpoint", "webDavUsername", "webDavPassword", "skipTlsVerify"]
+        case .iCloud: return []
+        }
+    }
+}

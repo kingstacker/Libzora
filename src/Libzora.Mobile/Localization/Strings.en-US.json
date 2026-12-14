@@ -408,6 +408,8 @@
   "清除本机保存的同步密钥后，将无法再解密已有加密备份或云端同步数据。确定清除吗？": "Clearing the sync key saved on this device will prevent you from decrypting existing encrypted backups or synced data. Clear the key?",
   "同步密钥用于加密备份和自备存储中的同步数据。请确认两次输入一致，并已妥善保存。密钥遗忘后无法找回，已有加密数据也无法恢复。": "The sync key encrypts backups and data in your own storage. Make sure both entries match and keep the key somewhere safe. A forgotten key cannot be recovered, and your existing encrypted data cannot be restored without it.",
   "连接信息": "Connection",
+  "连接参数": "Connection Settings File",
+  "请先保存并启用当前同步方式。": "Save and enable this sync method first.",
   "Endpoint（AWS 可留空）": "Endpoint (optional for AWS)",
   "目录前缀": "Path Prefix",
   "同步时下载书籍文件": "Download Book Files During Sync",

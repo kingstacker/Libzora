@@ -201,8 +201,9 @@ struct DeviceFeatureStatus: Decodable {
     let canUseAccountCloudSync: Bool?
     let syncUntil: Int64?
 }
-struct SyncForm: Codable {
+struct SyncForm: Codable, Equatable {
     var provider = 0
+    var providerId: String?
     var providerChosenByUser = false
     var enabled = false
     var automaticSyncEnabled = true
@@ -219,10 +220,23 @@ struct SyncForm: Codable {
     var skipTlsVerify = false
     var prefix = "libzora"
 }
+extension SyncForm {
+    var selectedProviderID: String { providerId ?? NativeSyncProviderKind(rawValue: provider)?.bridgeID ?? String(provider) }
+    var providerKind: NativeSyncProviderKind? { NativeSyncProviderKind(rawValue: provider) }
+
+    /// Never bridge dormant provider secrets when operating another connection.
+    func connectionArguments() throws -> [String: Any] {
+        guard let all = try requestObject(self) as? [String: Any] else { throw CocoaError(.coderInvalidValue) }
+        let keys = Set(["provider", "providerId", "enabled", "automaticSyncEnabled", "downloadBookFilesOnSync", "prefix"]
+            + (providerKind?.connectionFields ?? []))
+        return all.filter { keys.contains($0.key) }
+    }
+}
 struct NativeSyncProviderOption: Decodable, Identifiable {
     let provider: Int
     let displayName: String
-    var id: Int { provider }
+    let providerId: String?
+    var id: String { providerId ?? NativeSyncProviderKind(rawValue: provider)?.bridgeID ?? String(provider) }
 }
 struct NativeSyncReadiness: Decodable {
     var state = 1

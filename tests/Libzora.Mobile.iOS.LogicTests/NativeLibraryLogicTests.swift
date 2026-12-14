@@ -315,6 +315,19 @@ struct NativeLibraryLogicTests {
         check(NativeSyncKeyConfirmation.matches(key: "new", confirmation: "new"),
               "Matching nonempty keys can be explicitly confirmed by the backup editor")
 
+        let s3Fields = Set(NativeSyncProviderKind.s3.connectionFields)
+        let webDAVFields = Set(NativeSyncProviderKind.webDAV.connectionFields)
+        check(s3Fields.contains("accessKey") && s3Fields.contains("secretKey"), "S3 exposes its own credentials")
+        check(webDAVFields.contains("webDavUsername") && webDAVFields.contains("webDavPassword"), "WebDAV exposes its own credentials")
+        check(s3Fields.intersection(webDAVFields) == ["skipTlsVerify"], "Providers must not bridge each other's credentials")
+        check(NativeSyncProviderKind.iCloud.connectionFields.isEmpty, "iCloud must not send server or credential fields")
+        check(!NativeSyncProviderKind.iCloud.allowsConnectionFile, "iCloud has no connection file actions")
+        check(NativeSyncProviderKind(rawValue: 4) == nil, "A newly advertised provider is preview-only until supported")
+        check(!NativeSyncProviderKind.canRun(savedEnabled: false, draftEnabled: true, draftMatchesSaved: true), "Manual sync cannot activate a saved profile")
+        check(!NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: true, draftMatchesSaved: false), "Manual sync cannot use unsaved edits")
+        check(!NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: false, draftMatchesSaved: true), "Manual sync is not shown when the user switches off")
+        check(NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: true, draftMatchesSaved: true), "Manual sync is shown only for the unchanged active provider")
+
         // Batch book selection policy.
         let toggled = NativeLibraryBatchPolicy.toggle("b1", in: [])
         check(toggled == ["b1"], "Toggling an unselected book adds it")

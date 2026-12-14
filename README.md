@@ -47,7 +47,7 @@ Sync books, reading progress, bookmarks, and annotations with your own S3 / WebD
 
 Choose **S3** or **WebDAV** in **Settings → Data & sync → Cloud sync**, enter your own connection details, and select **Save settings**. Books and snapshots transfer directly between the client and your storage. Both providers retain their own addresses and credentials. Manual, startup, exit, and scheduled sync use the saved selection.
 
-On iPhone, iPad, or Mac, choose **iCloud** to use iCloud Drive without entering a server address or password. Enable iCloud Drive on each device and use the same Apple Account, data region, path prefix, and encryption key. Updates may take a little while to reach your other devices.
+On iPhone, iPad, or Mac, sign in to Libzora and set your sync encryption key. Then choose **iCloud** and turn on sync. Use the same Apple Account, Libzora account and region, and encryption key on each device. No path prefix is needed. See [iCloud sync](docs/icloud-sync.md).
 
 For WebDAV, enter the URL of an existing directory, such as `https://dav.example.com/dav/`, and credentials if required. Some services require an app password. Libzora creates a sync subdirectory named `libzora` by default; change it in Advanced options. The connection test verifies read/write access and removes its test file. The server must support standard PROPFIND, MKCOL, GET, PUT, MOVE, and DELETE operations. Completed uploads are published with MOVE so interrupted transfers do not replace existing snapshots.
 

@@ -7,7 +7,7 @@ using Libzora.Infrastructure;
 namespace Libzora.Platform.Common;
 
 /// <summary>Apple Foundation-backed access to the entitled iCloud Drive container.</summary>
-public sealed class AppleICloudSyncFileSystem : IICloudSyncFileSystem
+public sealed partial class AppleICloudSyncFileSystem : IICloudSyncFileSystem
 {
     private static readonly NativeAccessor AccessorCallback = InvokeAccessor;
     private static readonly TimeSpan DownloadPollInterval = TimeSpan.FromMilliseconds(250);
@@ -282,7 +282,7 @@ public sealed class AppleICloudSyncFileSystem : IICloudSyncFileSystem
         }
     }
 
-    private static class Native
+    private static partial class Native
     {
         // iOS must see literal __Internal imports when linking its static
         // archive, otherwise dead-stripping removes unreferenced C entrypoints

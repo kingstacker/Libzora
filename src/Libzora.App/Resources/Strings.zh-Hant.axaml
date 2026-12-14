@@ -3912,4 +3912,10 @@
     <x:String x:Key="Ui.Auto.1B65984877EC3E06">刪除申請處理中。</x:String>
     <x:String x:Key="Ui.Auto.8554E0CD86BDDD53">暫時無法確認刪除結果，請稍後在本機查詢。</x:String>
     <x:String x:Key="Ui.Auto.3514F4FF62C96205">請輸入「{0}」確認。</x:String>
+    <x:String x:Key="Ui.Auto.848732D5EB7639BC">請在系統設定中登入 Apple 帳戶並啟用 iCloud。</x:String>
+    <x:String x:Key="Ui.Auto.56E7D3842DF76311">系統 iCloud 帳戶已變更，請切換回原來的 Apple 帳戶。</x:String>
+    <x:String x:Key="Ui.Auto.1AB1F28FD1B77D35">iCloud 暫時無法使用，請檢查帳戶和網路後再試一次。</x:String>
+    <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">請重新啟用 iCloud 同步。</x:String>
+    <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">iCloud 儲存空間不足。</x:String>
+    <x:String x:Key="Ui.Auto.FC7307A26A920124">目前的 iCloud 同步空間使用原有金鑰，無法直接更換。</x:String>
 </ResourceDictionary>

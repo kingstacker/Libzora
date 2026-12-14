@@ -162,12 +162,25 @@ public sealed partial class S3SyncService : ISyncService
             && SameBag(saved.ProviderSecrets, draft.ProviderSecrets);
     }
 
+    private bool RequiresVerifiedMembership(S3SyncSettings settings) =>
+        _features is DeviceMembershipService { RequireSyncBuyout: true }
+        || (_providers.TryGet(settings, out var factory) && factory is ISyncProviderVerifiedMembership);
+
+    private DeviceMembershipService VerifiedMembership()
+    {
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true } membership)
+            return membership;
+        if (_accounts is not { } accounts)
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+        return new DeviceMembershipService(accounts) { RequireSyncBuyout = true };
+    }
+
     // Bind the caller before queuing, then verify against the account service
     // inside the transfer gate. Legacy clients keep their existing preflight.
     private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
         CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false)
     {
-        if (_features is not DeviceMembershipService { RequireSyncBuyout: true } membership)
+        if (!RequiresVerifiedMembership(settings))
         {
             if (!saving) await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(settings.Provider), token);
             await _syncGate.WaitAsync(token);
@@ -190,7 +203,7 @@ public sealed partial class S3SyncService : ISyncService
             _syncGate.Release();
         }
 
-        var session = await membership.TrackSyncAsync(settings.Provider, token);
+        var session = await VerifiedMembership().TrackSyncAsync(settings.Provider, token);
         try
         {
             await _syncGate.WaitAsync(session.Token);

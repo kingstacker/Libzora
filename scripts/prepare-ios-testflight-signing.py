@@ -120,8 +120,8 @@ def validate_ios_testflight_profiles(
             if not isinstance(containers, list) or icloud_container not in containers:
                 raise ValueError(f"The main app profile must authorize {icloud_container} in {key}.")
         services = app_allowed.get("com.apple.developer.icloud-services")
-        if services != "*" and (not isinstance(services, list) or "CloudDocuments" not in services):
-            raise ValueError("The main app profile must authorize CloudDocuments in com.apple.developer.icloud-services.")
+        if services != "*" and (not isinstance(services, list) or not {"CloudDocuments", "CloudKit"}.issubset(services)):
+            raise ValueError("The main app profile must authorize CloudDocuments and CloudKit in com.apple.developer.icloud-services.")
 
     if require_widgets:
         groups = app_allowed.get("com.apple.security.application-groups")

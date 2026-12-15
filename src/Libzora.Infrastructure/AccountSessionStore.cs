@@ -53,9 +53,13 @@ internal sealed class RegionalAccountConnection(
 internal partial class AccountStorageJsonContext : JsonSerializerContext;
 
 /// <summary>Account sessions stay on this device and are never part of sync or backups.</summary>
-internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector protector)
+internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector protector, bool production = false,
+    Func<AccountRegion, Uri, bool>? permitsEndpoint = null, bool appleSandbox = false, bool fullBeta = false)
 {
-    public string SettingsPath => Path.Combine(paths.Data, "account-session.json");
+    public string SettingsPath => Path.Combine(paths.Data,
+        production ? AccountRegionPaths.ProductionSessionFile
+            : fullBeta ? AccountRegionPaths.FullBetaSessionFile
+            : appleSandbox ? AccountRegionPaths.AppleSandboxSessionFile : AccountRegionPaths.LegacySessionFile);
 
     private string Marker(AccountRegion region) => SettingsPath + "." + AccountRegions.Slug(region) + ".cleared";
 
@@ -67,7 +71,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
 
     public async Task<(AccountRegion ActiveRegion, Dictionary<AccountRegion, RegionalAccountConnection> Connections)> LoadAsync(CancellationToken token)
     {
-        var selectedRegion = AccountRegionPaths.ReadActiveRegion(paths);
+        var selectedRegion = AccountRegionPaths.ReadActiveRegion(paths, production, appleSandbox, fullBeta);
         if (!File.Exists(SettingsPath)) return (selectedRegion, []);
         PersistedAccountSettings? settings;
         try
@@ -86,7 +90,13 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
         {
             if (item is null || !Enum.IsDefined(item.Region)) continue;
             string server;
-            try { server = AccountValidation.ServerUri(item.ServerUrl).AbsoluteUri.TrimEnd('/'); }
+            try
+            {
+                var uri = AccountValidation.ServerUri(item.ServerUrl);
+                if (permitsEndpoint is not null && !permitsEndpoint(item.Region, uri))
+                    continue; // Never even unwrap a session from the wrong environment.
+                server = uri.AbsoluteUri.TrimEnd('/');
+            }
             catch (ArgumentException) { continue; }
             AccountSessionResponse? session = null;
             string? preservedCiphertext = null;

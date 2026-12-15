@@ -6,8 +6,8 @@ public static class MemberEntitlements
 {
     public const int DeviceLimit = 6;
     public const int TrialDays = 7;
-    public const string SyncRequirement = "多端同步需要有效的试用订阅或买断订阅（¥88 永久）。仅支持自备 S3 / WebDAV，存储与流量费用由用户承担；不提供官方云同步。";
-    public const string AccountCloudRequirement = "官方云同步已移除，请配置自备 S3 或 WebDAV。";
+    public const string SyncRequirement = "多端同步需要有效的试用订阅或买断订阅（¥88 永久）。自备 S3 / WebDAV 的存储与流量费用由用户承担。";
+    public const string AccountCloudRequirement = "此旧版同步方式已停用，请重新选择同步方式。";
 
     public static string TierName(string tier) => tier switch
     { "trial" or "pro" => "试用订阅", "lifetime" => "买断订阅", _ => "Free" };
@@ -26,6 +26,7 @@ public static class MemberEntitlements
         SyncProvider.WebDav => DeviceFeature.CustomWebDav,
         SyncProvider.ICloud => DeviceFeature.ICloud,
         SyncProvider.Custom => DeviceFeature.CustomProvider,
+        SyncProvider.OfficialCloud => DeviceFeature.OfficialR2Sync,
         _ => throw new ArgumentOutOfRangeException(nameof(provider), "不支持的同步方式。")
     };
 
@@ -65,7 +66,7 @@ public static class MemberEntitlements
 }
 
 /// <summary>Custom storage features. The legacy official-cloud value is never granted.</summary>
-public enum DeviceFeature { CustomS3, CustomWebDav, AccountCloudSync, ICloud, CustomProvider }
+public enum DeviceFeature { CustomS3, CustomWebDav, AccountCloudSync, ICloud, CustomProvider, OfficialR2Sync }
 
 public interface IDeviceFeatureAccess
 {
@@ -96,7 +97,8 @@ public sealed record AccountMembership(Guid AccountId, AccountRegion Region, str
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     DateTimeOffset? EntitlementExpiresAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AppleStoreKitLifetime = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ManualLifetime = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ManualLifetime = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TrialDays = null)
 {
     /// <summary>The activation API's expiry is authoritative; old responses retain their original limited period.</summary>
     [JsonIgnore]
@@ -121,7 +123,13 @@ public sealed class DeviceEnrollmentRequest
     public string Platform { get; init; } = "";
 }
 
-public sealed record StoreKitConfiguration(bool Enabled, string? ProductId, Guid? AppAccountToken);
+public sealed record StoreKitConfiguration(bool Enabled, string? ProductId, Guid? AppAccountToken)
+{
+    // The client overwrites this after validating the reply. Never treat a
+    // server-provided value as authority to change StoreKit environments.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClientEnvironment { get; init; }
+}
 public sealed record StoreKitTransactionRequest(string TransactionId);
 
 public sealed record MembershipProduct(string Id, string Name, string Kind, int PriceMinor, string Currency,

@@ -238,7 +238,6 @@ public partial class MainWindow
         {
             await _appSettingsStore.SaveAsync(_appSettings, cancellationToken);
             ReaderAppearanceSaveStatus.IsVisible = false;
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
         }
         catch (Exception exception)
         {

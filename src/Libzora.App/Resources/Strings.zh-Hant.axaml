@@ -1,4 +1,15 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.7579D761B08F2CBC">雲端檔案不完整，未產生備份。</x:String>
+    <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">雲端沒有可匯出的同步快照。</x:String>
+    <x:String x:Key="Ui.Auto.C211A1943CC799DF">公測雲端空間已唯讀，請及時匯出備份。</x:String>
+    <x:String x:Key="Ui.Auto.7A4D1EDD2E926804">公測已結束，本機書庫仍可使用。</x:String>
+    <x:String x:Key="Ui.Auto.063F2192807FBE17">公測帳號不支援購買。</x:String>
+    <x:String x:Key="Ui.Auto.775B321D3AB81E60">官方雲端同步僅在國際區提供。</x:String>
+    <x:String x:Key="Ui.Auto.229494DACD884889">官方雲端同步暫時無法使用，請稍後再試。</x:String>
+    <x:String x:Key="Ui.Auto.6B0FA1E996C9F7AD">目前的官方雲端同步空間使用原密鑰，不能直接更換。</x:String>
+    <x:String x:Key="Ui.Auto.40B686B145663364">This build supports only the official account service for its environment.</x:String>
+    <x:String x:Key="Ui.Auto.AE54B594A97EE321">此帳號未獲公測邀請。</x:String>
+    <x:String x:Key="Ui.Auto.E5D12FAF99168F0B">請先選擇同步方式並儲存同步密鑰。</x:String>
     <x:String x:Key="Ui.Auto.D6F488318D53D74A">《{0}》將移入回收站，書籍檔案可恢復。</x:String>
     <x:String x:Key="Ui.Auto.5DA66FAFDE948ABF">將永久刪除批註 {0} 條、筆記（含讀後思考）{1} 條、書籤 {2} 條、閱讀進度 {3} 條，共 {4} 條；閱讀時長、閱讀設定和其他關聯資料也會清除。這些資料刪除後無法恢復。</x:String>
     <x:String x:Key="Ui.Auto.9BAFDA33A8AE2ABD">僅刪除這本本機書籍，裝置上的書籍和記錄不受影響。</x:String>
@@ -3918,4 +3929,16 @@
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">請重新啟用 iCloud 同步。</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">iCloud 儲存空間不足。</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">目前的 iCloud 同步空間使用原有金鑰，無法直接更換。</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleOptIn">分享官方雲端效能資料</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleConsent">僅限本次使用。為改善服務，向 Libzora 隨已登入請求傳送操作類型、回應耗時區間和結果類別，不含書籍內容。關閉即清空待傳資料。</x:String>
+    <x:String x:Key="Ui.Account.OfficialCloudStorage">官方雲端儲存空間</x:String>
+    <x:String x:Key="Ui.Auto.7270A51A985EE8C3">總容量 {0} · 剩餘 {1}</x:String>
+    <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">未開通官方雲端會員</x:String>
+    <x:String x:Key="Ui.Auto.B2B1EAC106990937">官方雲端會員已失效</x:String>
+    <x:String x:Key="Ui.Auto.B8A18DAFCA445DC2">官方雲端服務尚未開放</x:String>
+    <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">暫時無法讀取官方雲端儲存空間</x:String>
+    <x:String x:Key="Ui.Auto.B202493830643CEC">正在讀取官方雲端儲存空間…</x:String>
+    <x:String x:Key="Ui.Auto.607FEE950054BF56">7 天免費試用，不會自動續費。此處僅計算官方雲端空間。</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">目前尚未開放領取試用。</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">試用天數已更新，請確認後重新領取。</x:String>
 </ResourceDictionary>

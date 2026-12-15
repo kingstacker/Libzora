@@ -86,7 +86,6 @@ public partial class MainWindow
         try
         {
             await save(_lifetimeCancellation.Token);
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
         {

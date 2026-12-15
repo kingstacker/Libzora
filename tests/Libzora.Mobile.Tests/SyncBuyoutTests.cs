@@ -55,6 +55,40 @@ public sealed class SyncBuyoutTests : IDisposable
         await _accounts.SignInAsync(AccountRegions.DefaultServerUrl(Region), _server.User.Username, MembershipHttpHandler.Password);
     }
 
+    [Theory]
+    [InlineData(AccountRegion.China, true, false, false)]
+    [InlineData(AccountRegion.International, false, false, false)]
+    [InlineData(AccountRegion.International, true, false, true)]
+    [InlineData(AccountRegion.International, true, true, true)]
+    public async Task NativeOfficialCloudIsExplicitAndRegionScoped(AccountRegion region, bool configured,
+        bool sandbox, bool registered)
+    {
+        await _accounts.SelectRegionAsync(region);
+        var host = _host with
+        {
+            UsesNativeRoot = true, RequireSyncBuyout = true,
+            OfficialCloudCacheRoot = configured ? Path.Combine(_root.Root, "cache") : null,
+            UseOfficialCloudSandbox = sandbox
+        };
+        using var modules = MobileComposition.Create(host);
+        var entries = modules.Sync.Service.AvailableProviders;
+        Assert.Equal(registered, entries.Any(p => p.Provider == SyncProvider.OfficialCloud && p.Id == "official-cloud"));
+        Assert.DoesNotContain(entries, p => p.Provider == SyncProvider.AccountServer || p.Id == "official-cloud-qa");
+        Assert.Contains(entries, p => p.Provider == SyncProvider.ICloud);
+        Assert.Contains(entries, p => p.Provider == SyncProvider.S3);
+        Assert.Contains(entries, p => p.Provider == SyncProvider.WebDav);
+        if (registered)
+        {
+            var account = await modules.Accounts.Service.GetStatusAsync();
+            Assert.Equal(sandbox ? OfficialCloudQaProviderFactory.SandboxEndpoint
+                : AccountServerEndpoints.InternationalDefaultServerUrl, account.ServerUrl);
+            Assert.False(account.IsLoggedIn);
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() =>
+                modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, default));
+        }
+        Assert.Empty(_server.RequestedActions);
+    }
+
     [Fact]
     public async Task PermanentRightsUnlockAllThreeProvidersButLegacyTimedPlansDoNot()
     {
@@ -356,6 +390,55 @@ public sealed class SyncBuyoutTests : IDisposable
             Assert.Null(await Open(false));
             Assert.Equal(before + 1, _store.Opens);
             return true;
+        }, default);
+
+    [Fact]
+    public Task NativeDuplicateRequestsCollapseAndReaderExitRequiresNewData() =>
+        _session.Session.Dispatch(async () =>
+        {
+            var services = _host with { UsesNativeRoot = true, NetworkAccess = new MobileNetworkAccess(true) };
+            using var modules = MobileComposition.Create(services);
+            var preferences = new MobilePreferencesStore(modules.Paths);
+            preferences.Load();
+            preferences.UpdateAndSave(value => value with { OnboardingAccepted = true });
+            var shell = new MobileShell(modules, services, preferences);
+            var sync = modules.Sync.Service;
+            var device = (await sync.LoadSettingsAsync()).DeviceId;
+            await sync.SaveSettingsAsync(device, _settings);
+            _store.Finish.TrySetResult();
+            shell.RequestReaderExitSync();
+            await DrainAsync();
+            Assert.Equal(0, _store.Opens);
+
+            shell.RequestAutoSync(TimeSpan.Zero);
+            shell.RequestAutoSync(TimeSpan.Zero);
+            shell.OnAppResumed();
+            await DrainAsync();
+            Assert.Equal(1, _store.Opens);
+            Assert.NotEqual(DateTimeOffset.MinValue, shell.Sync.LastRunAt);
+            shell.RequestReaderExitSync();
+            await DrainAsync();
+            Assert.Equal(1, _store.Opens);
+
+            await modules.Reader.Data.ResetReadingDataAsync();
+            shell.RequestReaderExitSync();
+            shell.RequestReaderExitSync();
+            await DrainAsync();
+            Assert.Equal(2, _store.Opens);
+            shell.RequestReaderExitSync();
+            await DrainAsync();
+            Assert.Equal(2, _store.Opens);
+
+            await shell.Sync.RunAsync(await sync.LoadSettingsAsync(), null, (_, _) => Task.FromResult(false), default);
+            Assert.Equal(3, _store.Opens);
+            return true;
+
+            static async Task DrainAsync()
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var lease = await MobileDataCoordinator.BeginRestoreAsync(timeout.Token);
+                Assert.NotNull(lease);
+            }
         }, default);
 
     [Theory]

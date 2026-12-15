@@ -31,7 +31,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.Equal(0, transport.Requests);
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                accounts.SignInAsync(state.ServerUrl, "test_reader", AccountHttpHandler.TestPassword));
+                accounts.SignInAsync(state.ServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword));
             Assert.Contains("网络", error.Message);
             Assert.Equal(1, transport.Requests);
             Assert.False(await monitor.CheckIfDueAsync());
@@ -153,7 +153,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             // Existing China session created out-of-band remains isolated from International sign-out.
             await accounts.SelectRegionAsync(AccountRegion.China);
             var chinaPending = await accounts.BeginRegistrationAsync(AccountRegions.DefaultServerUrl(AccountRegion.China),
-                "test_reader", AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
+                AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
             var chinese = (await accounts.ConfirmRegistrationAsync(chinaPending.RegistrationId, AccountHttpHandler.RegistrationCode)).User;
             Assert.NotEqual(chinese, foreign);
             await accounts.SelectRegionAsync(AccountRegion.International);
@@ -178,7 +178,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         }
         async Task Register()
         {
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
@@ -214,7 +214,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Click(Get<Button>("RegisterModeButton"));
             Assert.True(Get<StackPanel>("ConfirmPasswordPanel").IsVisible);
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = "fictional-mismatch";
@@ -229,7 +229,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
             Click(Get<Button>("RegistrationConfirmButton"));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
-            Assert.Equal("test_reader", Get<TextBlock>("UsernameText").Text);
+            Assert.Equal(AccountHttpHandler.TestUsername, Get<TextBlock>("UsernameText").Text);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);
             Assert.Equal("", Get<TextBox>("ConfirmPasswordBox").Text);
             Assert.False(Get<StackPanel>("SignInPanel").IsVisible);
@@ -271,7 +271,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
             Assert.False(Get<Button>("SubmitButton").IsEnabled);
             Assert.Contains("注册暂未上线", Get<Button>("SubmitButton").Content!.ToString());
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
@@ -339,7 +339,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
             Assert.Equal(UiText.Get("发送注册验证码"), Get<Button>("SubmitButton").Content);
 
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "intl@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
@@ -376,7 +376,7 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         {
             window.Show();
             await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
-            page.FindControl<TextBox>("UsernameBox")!.Text = "test_reader";
+            page.FindControl<TextBox>("UsernameBox")!.Text = AccountHttpHandler.TestUsername;
             page.FindControl<TextBox>("PasswordBox")!.Text = "fictional-wrong-password";
             Click(page.FindControl<Button>("SubmitButton")!);
             await Until(() => page.FindControl<TextBlock>("StatusText")!.Text == "用户名、邮箱或密码错误。");

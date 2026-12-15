@@ -11,7 +11,13 @@ case "$rid" in
   *) echo "Unsupported Linux RID: $rid" >&2; exit 2 ;;
 esac
 
+production_accounts=false
+if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then production_accounts=true; fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "$production_accounts" == "false" ]]; then
+  python3 -I "$repo_root/scripts/prepare-private-beta.py" check
+fi
 source "$repo_root/scripts/dotnet-sdk.sh"
 require_repo_dotnet_sdk "$repo_root"
 output_root="$(mkdir -p "$output_root" && cd "$output_root" && pwd)"
@@ -23,13 +29,13 @@ package_root="$work_root/deb"
 cd "$repo_root"
 dotnet publish "src/Libzora.Desktop.Linux/Libzora.Desktop.Linux.csproj" \
   -c Release -r "$rid" --self-contained true \
-  -p:Version="$version" -p:PublishSingleFile=false \
+  -p:Version="$version" -p:PublishSingleFile=false -p:LibzoraProductionAccounts="$production_accounts" \
   -o "$publish_root"
 
 mcp_publish_root="$work_root/mcp-publish"
 dotnet publish "src/Libzora.McpServer/Libzora.McpServer.csproj" \
   -c Release -f net10.0 -r "$rid" --self-contained true \
-  -p:Version="$version" -p:PublishSingleFile=false \
+  -p:Version="$version" -p:PublishSingleFile=false -p:LibzoraProductionAccounts="$production_accounts" \
   -o "$mcp_publish_root"
 python3 -I "$repo_root/scripts/merge-mcp-payload.py" "$publish_root" "$mcp_publish_root"
 if [[ ! -f "$publish_root/Libzora.McpServer" || ! -L "$publish_root/mcp/Libzora.McpServer" ]]; then

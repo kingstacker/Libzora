@@ -10,7 +10,8 @@ namespace Libzora.Infrastructure;
 internal sealed class GuardedSyncObjectStore(
     ISyncObjectStore inner,
     SyncProviderCapabilities capabilities,
-    Func<TimeSpan, CancellationToken, Task>? delay = null)
+    Func<TimeSpan, CancellationToken, Task>? delay = null,
+    bool retryThrottle = true)
     : ISyncObjectStore, ISyncServerClockSource
 {
     private const int MaxRateLimitAttempts = 3;
@@ -55,7 +56,7 @@ internal sealed class GuardedSyncObjectStore(
                 await inner.PutAsync(key, input, contentType, cancellationToken, knownSha256).ConfigureAwait(false);
                 return;
             }
-            catch (SyncRateLimitedException ex) when (attempt < MaxRateLimitAttempts && startPosition >= 0 && input.CanSeek)
+            catch (SyncRateLimitedException ex) when (retryThrottle && attempt < MaxRateLimitAttempts && startPosition >= 0 && input.CanSeek)
             {
                 await _delay(ResolveDelay(ex.RetryAfter, attempt), cancellationToken).ConfigureAwait(false);
                 input.Position = startPosition;
@@ -87,7 +88,7 @@ internal sealed class GuardedSyncObjectStore(
             {
                 return await operation(cancellationToken).ConfigureAwait(false);
             }
-            catch (SyncRateLimitedException ex) when (attempt < MaxRateLimitAttempts)
+            catch (SyncRateLimitedException ex) when (retryThrottle && attempt < MaxRateLimitAttempts)
             {
                 await _delay(ResolveDelay(ex.RetryAfter, attempt), cancellationToken).ConfigureAwait(false);
             }

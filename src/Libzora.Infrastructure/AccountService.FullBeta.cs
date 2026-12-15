@@ -1,0 +1,48 @@
+using System.Net;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+public sealed partial class AccountService
+{
+    private const string BetaHeader = "X-Libzora-Full-Beta";
+    private int _betaRouteVerified;
+
+    private static bool IsBetaResponse(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(BetaHeader, out var values) && values.SequenceEqual(["1"]);
+
+    // The old Apple-only and R2-only sandboxes share this host. Probe without
+    // credentials before the first real request; reject unmarked replies even
+    // after a successful probe. The marker selects a route, not authorization.
+    private async Task<HttpResponseMessage> SendControlAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (!FullBeta) return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (request.RequestUri is not { IsAbsoluteUri: true } uri || uri.UserInfo != ""
+            || uri.GetLeftPart(UriPartial.Authority) != AccountServerEndpoints.AppleStoreKitSandboxServerUrl
+            || !(uri.AbsolutePath.StartsWith("/api/accounts/", StringComparison.Ordinal)
+                || uri.AbsolutePath.StartsWith("/api/cloud-sync/", StringComparison.Ordinal))
+            || request.Headers.Contains("X-Libzora-Official-Cloud-QA"))
+            throw new HttpRequestException("Unexpected Beta account route.");
+
+        if (Volatile.Read(ref _betaRouteVerified) == 0)
+        {
+            using var probe = new HttpRequestMessage(HttpMethod.Get,
+                AccountServerEndpoints.AppleStoreKitSandboxServerUrl + "/api/accounts/full-beta");
+            probe.Headers.Add("X-Libzora-Region", "international");
+            probe.Headers.Add(BetaHeader, "1");
+            using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
+            if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
+                throw new HttpRequestException("Beta service unavailable.");
+            Volatile.Write(ref _betaRouteVerified, 1);
+        }
+
+        // The CAPTCHA retry copies headers from the first attempt.
+        request.Headers.Remove(BetaHeader);
+        request.Headers.Add(BetaHeader, "1");
+        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (IsBetaResponse(response)) return response;
+        Volatile.Write(ref _betaRouteVerified, 0);
+        response.Dispose();
+        throw new HttpRequestException("Unexpected Beta response.");
+    }
+}

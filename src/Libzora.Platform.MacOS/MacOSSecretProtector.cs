@@ -7,26 +7,34 @@ namespace Libzora.Platform.MacOS;
 
 public sealed class MacOSSecretProtector : AesGcmSecretProtector
 {
-    private const string ServiceName = "Libzora.SecretProtectionKey";
+    private readonly string _serviceName;
+
+    public MacOSSecretProtector() : this(null) { }
+
+    public MacOSSecretProtector(Guid? qaProfile)
+    {
+        _serviceName = qaProfile is { } id && id != Guid.Empty
+            ? $"Libzora.OfficialCloudQA.{id:N}.SecretProtectionKey" : "Libzora.SecretProtectionKey";
+    }
 
     protected override byte[] GetOrCreateKey()
     {
         if (!OperatingSystem.IsMacOS())
             throw new PlatformNotSupportedException("macOS secret protection can only run on macOS.");
         var account = Environment.UserName;
-        var lookup = RunSecurity(["find-generic-password", "-s", ServiceName, "-a", account, "-w"], allowFailure: true);
+        var lookup = RunSecurity(["find-generic-password", "-s", _serviceName, "-a", account, "-w"], allowFailure: true);
         if (lookup.ExitCode == 0 && !string.IsNullOrWhiteSpace(lookup.Output)) return ParseStoredKey(lookup.Output);
         if (lookup.ExitCode == 0 || !IsMissingSecret(lookup.Error))
             throw new SecretStoreUnavailableException(
                 $"Unable to read the existing Libzora key from Keychain; no new key was created. {lookup.Error}");
 
         var key = CreateKey();
-        var command = "add-generic-password -s " + QuoteInteractiveArgument(ServiceName)
+        var command = "add-generic-password -s " + QuoteInteractiveArgument(_serviceName)
             + " -a " + QuoteInteractiveArgument(account)
             + " -w " + QuoteInteractiveArgument(Convert.ToBase64String(key));
         var store = RunSecurity(["-i"], command + Environment.NewLine, allowFailure: true);
         var verified = RunSecurity(
-            ["find-generic-password", "-s", ServiceName, "-a", account, "-w"],
+            ["find-generic-password", "-s", _serviceName, "-a", account, "-w"],
             allowFailure: true);
         if (verified.ExitCode == 0 && !string.IsNullOrWhiteSpace(verified.Output))
             return ParseStoredKey(verified.Output);

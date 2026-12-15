@@ -7,13 +7,21 @@ public sealed class SyncModule
 {
     internal SyncModule(ApplicationModuleOptions options, AccountService accounts, AccountRegion dataRegion, IDeviceFeatureAccess features)
     {
+        var providers = options.SyncProviders ?? SyncProviderRegistry.CreateDefault();
+        if (dataRegion == AccountRegion.International)
+        {
+            if (options.OfficialCloudQaCacheRoot is { } legacyCache)
+                providers.Register(new OfficialCloudQaProviderFactory(accounts, legacyCache));
+            else if (options.OfficialCloudCacheRoot is { } cache)
+                providers.Register(new OfficialCloudProviderFactory(accounts, cache));
+        }
         Service = options.SyncService ?? new S3SyncService(
             options.Paths,
             options.SecretProtector,
             accounts,
             dataRegion,
             features,
-            options.SyncProviders ?? SyncProviderRegistry.CreateDefault());
+            providers);
     }
 
     public ISyncService Service { get; }

@@ -11,17 +11,23 @@ namespace Libzora.Desktop.MacOS;
 
 internal static class Program
 {
+    private static QaLaunch? _qa;
+
     [STAThread]
     public static void Main(string[] args)
     {
+        AccountServerEndpoints.VerifyDesktopChannel();
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("This Libzora head is for macOS.");
+
+        // Validate the QA profile before resolving or migrating any regular app data.
+        _qa = QaLaunch.Resolve();
 
         // Mirror the Windows head: any unhandled exception is written next to
         // the executable and in the data logs directory before the process
         // dies, so startup failures on a user's Mac are diagnosable.
         try
         {
-            var startupPaths = new AppPaths(AppRootConfiguration.ResolveRoot(
+            var startupPaths = _qa?.Paths ?? new AppPaths(AppRootConfiguration.ResolveRoot(
                 MacOSAppData.PrepareConfigurationDirectory(),
                 MacOSAppData.ResolveRoot()));
             SoftwareLog.Configure(startupPaths, ApplicationVersion.GetDisplayVersion(typeof(Program).Assembly));
@@ -42,7 +48,7 @@ internal static class Program
         // The DEBUG validation processes stay isolated so they can run next to
         // the user's copy, matching the Windows head.
 #if DEBUG
-        var isolateValidation = string.Equals(
+        var isolateValidation = _qa is not null || string.Equals(
                 Environment.GetEnvironmentVariable("LIBZORA_AI_PREVIEW"),
                 "1",
                 StringComparison.Ordinal)
@@ -59,7 +65,13 @@ internal static class Program
 #endif
         FileStream? instanceLock = null;
         MacOSInstanceActivationServer? activationServer = null;
-        if (!isolateValidation)
+        if (_qa is { } isolated)
+        {
+            // Distinct A/B QA profiles may run together; two instances sharing
+            // the same device ID must not concurrently publish its snapshot.
+            if (!MacOSSingleInstanceGuard.TryAcquire(out instanceLock, isolated.Configuration)) return;
+        }
+        else if (!isolateValidation)
         {
             if (!MacOSSingleInstanceGuard.TryAcquire(out instanceLock))
             {
@@ -111,6 +123,47 @@ internal static class Program
         // Start the replacement only after releasing the instance lock, so it
         // can become the primary instance instead of activating this one.
         AppRestartRequest.LaunchIfRequested();
+    }
+
+    private sealed record QaLaunch(Guid Id, AppPaths Paths, string Configuration, string Cache, bool Product)
+    {
+        internal static QaLaunch? Resolve()
+        {
+#if DEBUG
+            var legacy = Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_QA") == "1";
+            var product = Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_PRODUCT_SANDBOX") == "1";
+            if (!legacy && !product) return null;
+            if (!AccountServerEndpoints.IsDesktopFixture)
+                throw new InvalidOperationException("Legacy QA requires an explicit local fixture build.");
+            if (legacy && product) throw new InvalidOperationException("Select only one isolated official cloud mode.");
+            if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+            if (!Guid.TryParseExact(Environment.GetEnvironmentVariable("LIBZORA_OFFICIAL_CLOUD_QA_PROFILE"), "N", out var profile)
+                || profile == Guid.Empty)
+                throw new InvalidOperationException("A non-empty isolated QA profile UUID (N format) is required.");
+            var parent = Path.Combine(Path.GetTempPath(), product
+                ? "libzora-official-cloud-product-sandbox" : "libzora-official-cloud-qa");
+            var root = Path.Combine(parent, profile.ToString("N"));
+            var configuration = Path.Combine(root, "configuration");
+            var cache = Path.Combine(root, "cache");
+            foreach (var path in new[] { parent, root, configuration, cache })
+            {
+                Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0
+                    || (File.GetUnixFileMode(path) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                        | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+                    throw new InvalidOperationException("The official cloud QA profile must be private and must not be a link.");
+            }
+            // Never reuse a Mac Keychain service from the standalone QA mode.
+            var keychainId = product ? new Guid(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("official-cloud-product:" + profile.ToString("N"))).AsSpan(0, 16)) : profile;
+            return new(keychainId, new AppPaths(root), configuration, cache, product);
+#else
+            if (Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_QA") == "1"
+                || Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_PRODUCT_SANDBOX") == "1")
+                throw new InvalidOperationException("Official cloud QA requires its Debug executable.");
+            return null;
+#endif
+        }
     }
 
     private static string? ResolveExistingFileArgument(string argument)
@@ -167,6 +220,17 @@ internal static class Program
 
     private static AppServices BuildServices()
     {
+        if (_qa is { } qa)
+            return new AppServices(
+                SecretProtector: new MacOSSecretProtector(qa.Id),
+                CreateDeviceChangeNotifier: _ => null,
+                Paths: qa.Paths,
+                RootConfigurationDirectory: qa.Configuration,
+                TtsCacheDirectory: Path.Combine(qa.Cache, "tts"),
+                SyncProviders: SyncProviderRegistry.CreateDefault(),
+                OfficialCloudQaCacheRoot: qa.Product ? null : qa.Cache,
+                OfficialCloudCacheRoot: qa.Product ? qa.Cache : null,
+                UseOfficialCloudSandbox: qa.Product);
         var configurationDirectory = MacOSAppData.PrepareConfigurationDirectory();
         var paths = new AppPaths(AppRootConfiguration.ResolveRoot(configurationDirectory, MacOSAppData.ResolveRoot()));
         var metadata = new BookMetadataService();
@@ -197,10 +261,12 @@ internal static class Program
             TtsAudioPlayer: ttsPlayer,
             Paths: paths,
             RootConfigurationDirectory: configurationDirectory,
-            SyncProviders: SyncProviderRegistry.CreateDefault()
-                .Register(new AppleCloudKitSyncProviderFactory()),
+            SyncProviders: AccountServerEndpoints.IsDesktopFixture ? SyncProviderRegistry.CreateDefault()
+                : SyncProviderRegistry.CreateDefault().Register(new AppleCloudKitSyncProviderFactory()),
             McpProcessHost: new Libzora.Platform.Common.McpProcessHost(),
-            AppleSignInProvider: new MacOSAppleSignInProvider());
+            AppleSignInProvider: new MacOSAppleSignInProvider(),
+            OfficialCloudCacheRoot: Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "Libzora", "OfficialCloud"));
     }
 
     /// <summary>
@@ -247,7 +313,7 @@ internal static class Program
         }
         try
         {
-            var paths = new AppPaths(AppRootConfiguration.ResolveRoot(
+            var paths = _qa?.Paths ?? new AppPaths(AppRootConfiguration.ResolveRoot(
                 MacOSAppData.PrepareConfigurationDirectory(),
                 MacOSAppData.ResolveRoot()));
             targets.Add(Path.Combine(paths.Logs, "crash.log"));

@@ -115,7 +115,6 @@ public partial class MainWindow
         {
             MainReaderAiSettingsStatusText.Text = T("正在安全保存…");
             await _aiSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
             _readerAiSettings = settings;
             ApplyReaderAiSettingsToControls();
             MainReaderAiSettingsStatusText.Text = T("AI 设置已保存。");

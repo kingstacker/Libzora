@@ -1,3 +1,4 @@
+#include "LibzoraContainer.h"
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -82,7 +83,7 @@ LZ_EXPORT char *lz_icloud_documents(const char *identifier, char **error)
         id token = manager.ubiquityIdentityToken;
         if (!token) { LZError(error, @"No iCloud account is signed in."); return NULL; }
         NSString *containerID = identifier ? [NSString stringWithUTF8String:identifier] : nil;
-        if (![containerID isEqualToString:@"iCloud.com.kingstacker.libzora"]) {
+        if (![containerID isEqualToString:@LZ_ICLOUD_CONTAINER]) {
             LZError(error, @"The iCloud container identifier is invalid."); return NULL;
         }
         NSURL *container = [manager URLForUbiquityContainerIdentifier:containerID];

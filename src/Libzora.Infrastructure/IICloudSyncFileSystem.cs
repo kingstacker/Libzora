@@ -59,6 +59,8 @@ public enum ICloudSyncFileAccess
 
 public static class ICloudSyncContainer
 {
-    // Both Apple heads must be provisioned for this exact shared container.
-    public const string Identifier = "iCloud.com.kingstacker.libzora";
+    // TestFlight uses CloudKit Production. Its container, not the server
+    // environment, isolates Beta records from the released app.
+    public static string Identifier => Libzora.Core.AccountServerEndpoints.IsFullBetaBuild
+        ? "iCloud.example.invalid.beta" : "iCloud.com.kingstacker.libzora";
 }

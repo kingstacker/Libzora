@@ -6,6 +6,8 @@ struct NativeMembershipCards: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .headline) private var columnWidth: CGFloat = 138
     let currentPlan: NativeMembershipPlan?
+    var trialCloudBytes: Int64? = nil
+    var trialDays: Int? = nil
     let select: (NativeMembershipPlan) -> Void
 
     private var companionPlans: [NativeMembershipPlan] {
@@ -46,11 +48,16 @@ struct NativeMembershipCards: View {
     }
 
     private func card(_ plan: NativeMembershipPlan) -> some View {
-        Button { select(plan) } label: {
-            NativeMembershipPlanCard(plan: plan, current: currentPlan == plan)
+        let cloudCaption = plan == .trial ? trialCloudBytes.map {
+            L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes($0, locale: NativeLocalization.locale))
+        } : nil
+        let title = plan == .trial ? trialDays.map { L("{0} 天试用", $0) } ?? plan.cardTitle : plan.cardTitle
+        return Button { select(plan) } label: {
+            NativeMembershipPlanCard(plan: plan, title: title, current: currentPlan == plan, subtitle: cloudCaption ?? plan.cardSubtitle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(plan.title)
+        .accessibilityLabel(title)
+        .accessibilityHint(cloudCaption ?? "")
         .accessibilityValue(currentPlan == plan ? L("当前方案") : "")
         .accessibilityIdentifier("membership.plan.\(plan.rawValue)")
     }
@@ -64,7 +71,9 @@ private struct NativeMembershipPlanCard: View {
     @ScaledMetric(relativeTo: .title) private var passTextWidth: CGFloat = 171
     @ScaledMetric(relativeTo: .headline) private var compactHeight: CGFloat = 82
     let plan: NativeMembershipPlan
+    let title: String
     let current: Bool
+    let subtitle: String
 
     private var paper: Color {
         scheme == .dark ? Color(red: 0.114, green: 0.114, blue: 0.110)
@@ -181,7 +190,7 @@ private struct NativeMembershipPlanCard: View {
     }
 
     private var compactTitle: some View {
-        Text(plan.cardTitle)
+        Text(title)
             .font(NativeTheme.font(18, relativeTo: .headline, useSystem: uiFont == 1))
             .foregroundStyle(NativeTheme.ink)
             .fixedSize(horizontal: false, vertical: true)
@@ -199,7 +208,7 @@ private struct NativeMembershipPlanCard: View {
 
     private var cardFooter: some View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text(plan.cardSubtitle)
+            Text(subtitle)
                 .font(NativeTheme.font(12, relativeTo: .footnote, useSystem: uiFont == 1))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

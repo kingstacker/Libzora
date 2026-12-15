@@ -199,7 +199,6 @@ public partial class MainWindow
         try
         {
             await _appSettingsStore.SaveAsync(_appSettings, _lifetimeCancellation.Token);
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
             SetEmbeddingModelStatus(T("已选择 {0}。", package.DisplayName));
             await RefreshReaderEmbeddingModelStatusAsync(_lifetimeCancellation.Token);
         }

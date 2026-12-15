@@ -9,7 +9,8 @@ namespace Libzora.Platform.Common;
 public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISyncProviderValidator,
     ISyncProviderAccountBinding, ISyncProviderReadiness, ISyncProviderLocalActivation, ISyncProviderAsyncActivation, ISyncProviderVerifiedMembership
 {
-    private const string BindingVersion = "ck1:";
+    // A same-bundle upgrade must not silently activate the old container.
+    private static string BindingVersion => AccountServerEndpoints.IsFullBetaBuild ? "ck-beta1:" : "ck1:";
     internal const string AutomaticPrefix = "libzora";
     internal delegate (int Status, string? Value) CloudKitCall(
         string zone, int action, string? record, string? key, string? path, string? account, double timeout);

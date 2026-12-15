@@ -45,3 +45,65 @@ public sealed class AutomaticSyncCoordinatorTests
         Assert.Equal(1, runs);
     }
 }
+
+public sealed class PreferenceBatchTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 14, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void ConcurrentSettingsAreBatchedButCannotStarve()
+    {
+        var clock = new LocalSyncChanges();
+        for (var n = 0; n < 30; n++)
+        {
+            var at = Now.AddSeconds(10 * n);
+            clock.MarkChanged(LocalDataChangeKind.Settings, at);
+            Assert.Equal(TimeSpan.FromSeconds(Math.Min(60, 300 - 10 * n)), clock.Delay(at));
+        }
+        Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddMinutes(5)));
+        var captured = clock.BeginPass();
+        clock.AutomaticStarted(Now.AddMinutes(5));
+        clock.MarkChanged(LocalDataChangeKind.ReadingLayout, Now.AddSeconds(305));
+        clock.MarkSynced(captured);
+        Assert.True(clock.HasPendingChanges);
+        Assert.Equal(TimeSpan.FromSeconds(115), clock.Delay(Now.AddSeconds(305)));
+        clock.MarkChanged(LocalDataChangeKind.Settings, Now.AddSeconds(415));
+        Assert.Equal(TimeSpan.FromSeconds(60), clock.Delay(Now.AddSeconds(415)));
+        clock.MarkSynced(clock.BeginPass());
+        Assert.False(clock.HasPendingChanges);
+    }
+
+    [Fact]
+    public void ProgressCanCarryPreferencesButNeverBypassAServerThrottle()
+    {
+        var clock = new LocalSyncChanges();
+        clock.AutomaticStarted(Now);
+        clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now);
+        clock.MarkChanged(LocalDataChangeKind.Settings, Now.AddSeconds(3));
+        Assert.Equal(TimeSpan.FromSeconds(2), clock.Delay(Now.AddSeconds(3)));
+        clock.Throttle(Now, TimeSpan.FromMinutes(3));
+        clock.MarkChanged(LocalDataChangeKind.Bookmark, Now.AddSeconds(10));
+        Assert.False(clock.CanFlushAtExit(Now.AddSeconds(179)));
+        Assert.True(clock.CanFlushAtExit(Now.AddMinutes(3)));
+        Assert.Equal(TimeSpan.FromSeconds(170), clock.Delay(Now.AddSeconds(10)));
+        var captured = clock.BeginPass();
+        clock.SwitchTarget();
+        Assert.False(clock.CanFlushAtExit(Now));
+        clock.MarkChanged(LocalDataChangeKind.Settings, Now);
+        clock.MarkSynced(captured);
+        Assert.Equal(TimeSpan.FromSeconds(60), clock.Delay(Now));
+    }
+
+    [Fact]
+    public void TargetIncludesDeviceAccountRegionAndProviderRoot()
+    {
+        var settings = new S3SyncSettings { Provider = SyncProvider.WebDav, Prefix = "one", AccountUserId = Guid.NewGuid() };
+        var stored = new Libzora.Infrastructure.S3SyncStoredSettings("test", settings);
+        Assert.True(SyncScheduleTarget.Same(stored, stored with { Settings = settings with { IntervalMinutes = 6 } }));
+        Assert.False(SyncScheduleTarget.Same(stored, stored with { DeviceId = "other" }));
+        foreach (var other in new[] { settings with { AccountRegion = AccountRegion.International },
+            settings with { AccountUserId = Guid.NewGuid() }, settings with { Prefix = "two" },
+            settings with { WebDavUsername = "other" }, settings with { Provider = SyncProvider.ICloud } })
+            Assert.False(SyncScheduleTarget.Same(stored, stored with { Settings = other }));
+    }
+}

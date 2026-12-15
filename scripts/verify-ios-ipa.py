@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -14,6 +15,7 @@ import tempfile
 import zipfile
 
 EXPECTED_APP_BUNDLE_ID = "com.kingstacker.libzora"
+EXPORT_CODE_ENV = "LIBZORA_IOS_EXPORT_COMPLIANCE_CODE"
 EXPECTED_WIDGET_BUNDLE_ID = "com.kingstacker.libzora.widgets"
 REQUIRED_PRIVACY_CATEGORIES = (
     "NSPrivacyAccessedAPICategoryUserDefaults",
@@ -27,6 +29,7 @@ REQUIRED_FRAMEWORKS = (
     ("libHarfBuzzSharp.framework", "libHarfBuzzSharp"),
 )
 ICLOUD_CONTAINER = "iCloud.com.kingstacker.libzora"
+BETA_ICLOUD_CONTAINER = "iCloud.example.invalid.beta"
 VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 
@@ -109,6 +112,7 @@ def _verify_signature_and_entitlements(
     require_app_group: bool = False,
     require_icloud: bool = False,
     require_apple_signin: bool = False,
+    full_beta: bool = False,
 ) -> None:
     verify = subprocess.run(
         ["codesign", "--verify", "--strict", str(target)],
@@ -142,15 +146,16 @@ def _verify_signature_and_entitlements(
         errors.append(f"{label}: missing beta-reports-active=true entitlement required for TestFlight.")
     if require_app_group:
         groups = entitlements.get("com.apple.security.application-groups")
-        if not isinstance(groups, list) or not groups:
+        if not isinstance(groups, list) or "group.com.kingstacker.libzora" not in groups:
             errors.append(f"{label}: missing com.apple.security.application-groups entitlement.")
     if require_icloud:
         if entitlements.get("com.apple.developer.icloud-container-environment") != "Production":
             errors.append(f"{label}: iCloud container environment must be the string Production.")
         for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
             containers = entitlements.get(key)
-            if not isinstance(containers, list) or ICLOUD_CONTAINER not in containers:
-                errors.append(f"{label}: {key} must include {ICLOUD_CONTAINER}.")
+            expected = BETA_ICLOUD_CONTAINER if full_beta else ICLOUD_CONTAINER
+            if containers != [expected]:
+                errors.append(f"{label}: {key} must contain only {expected}.")
         services = entitlements.get("com.apple.developer.icloud-services")
         if not isinstance(services, list) or not {"CloudDocuments", "CloudKit"}.issubset(services):
             errors.append(f"{label}: iCloud services must include CloudDocuments and CloudKit.")
@@ -160,6 +165,13 @@ def _verify_signature_and_entitlements(
             errors.append(f"{label}: missing com.apple.developer.applesignin=['Default'] entitlement.")
 
 
+def configured_export_code() -> str:
+    code = os.environ.get(EXPORT_CODE_ENV, "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{5,127}", code):
+        raise ValueError("Configure a valid LIBZORA_IOS_EXPORT_COMPLIANCE_CODE on the signing host.")
+    return code
+
+
 def verify_app_bundle(
     app_dir: Path,
     *,
@@ -167,6 +179,7 @@ def verify_app_bundle(
     expect_widgets: bool = False,
     expect_icloud: bool = False,
     expect_apple_signin: bool = False,
+    full_beta: bool = False,
     expect_version: str | None = None,
     expect_build: str | None = None,
     check_macho: bool | None = None,
@@ -184,9 +197,27 @@ def verify_app_bundle(
     except Exception as error:
         return [f"Invalid main app Info.plist: {error}"]
 
+    if full_beta:
+        expect_widgets = expect_icloud = expect_apple_signin = True
+        if allow_unsigned or app_info.get("LibzoraAccountDeployment") != "full-beta" or app_info.get("CFBundleDisplayName") != "Libzora Beta":
+            errors.append("Expected signed full Beta app metadata.")
+        if list(app_info.get("NSUbiquitousContainers") or {}) != [BETA_ICLOUD_CONTAINER]:
+            errors.append("Expected only the dedicated Beta iCloud container.")
     bundle_id = app_info.get("CFBundleIdentifier")
     if bundle_id != EXPECTED_APP_BUNDLE_ID:
         errors.append(f"Main app CFBundleIdentifier is {bundle_id!r}, expected {EXPECTED_APP_BUNDLE_ID!r}.")
+
+    # Inspect the packaged main manifest, not the source or an embedded extension.
+    # plistlib distinguishes a Boolean from integer 1 only with an identity check.
+    if app_info.get("ITSAppUsesNonExemptEncryption") is not True:
+        errors.append("Main app ITSAppUsesNonExemptEncryption must be boolean true.")
+    try:
+        expected_export_code = configured_export_code()
+    except ValueError as error:
+        errors.append(str(error))
+    else:
+        if app_info.get("ITSEncryptionExportComplianceCode") != expected_export_code:
+            errors.append("Main app ITSEncryptionExportComplianceCode must match the approved string.")
 
     short_version = str(app_info.get("CFBundleShortVersionString", ""))
     build_version = str(app_info.get("CFBundleVersion", ""))
@@ -287,6 +318,8 @@ def verify_app_bundle(
         else:
             try:
                 widget_info = _load_plist(widget_info_path)
+                if full_beta and widget_info.get("LibzoraAccountDeployment") != "full-beta":
+                    errors.append("Missing Beta-only widget snapshot scope.")
                 if widget_info.get("CFBundleIdentifier") != EXPECTED_WIDGET_BUNDLE_ID:
                     errors.append(
                         f"Widget CFBundleIdentifier is {widget_info.get('CFBundleIdentifier')!r}, expected {EXPECTED_WIDGET_BUNDLE_ID!r}."
@@ -363,6 +396,8 @@ def verify_app_bundle(
             app_dir.name,
             errors,
             require_beta_reports=True,
+            require_app_group=expect_widgets,
+            full_beta=full_beta,
             require_icloud=expect_icloud,
             require_apple_signin=expect_apple_signin,
         )

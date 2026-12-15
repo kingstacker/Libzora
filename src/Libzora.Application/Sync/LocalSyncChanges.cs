@@ -1,17 +1,106 @@
+using Libzora.Core;
+
 namespace Libzora.ApplicationServices;
 
-/// <summary>Tracks local changes and retry backoff independently of UI timers.</summary>
+/// <summary>One window's change clock. All automatic entry points consult the same deadlines.</summary>
 public sealed class LocalSyncChanges
 {
     private long _version;
     private long _syncedVersion;
+    private long _lastDataVersion;
+    private DateTimeOffset _dataDue;
+    private DateTimeOffset _firstPreference;
+    private DateTimeOffset _lastPreference;
+    private DateTimeOffset _firstAfterCapture;
+    private long _capturedVersion = -1;
+    private DateTimeOffset _ordinaryNotBefore;
+    private DateTimeOffset _retryNotBefore;
+    private DateTimeOffset _serverNotBefore;
     private int _retryAttempt;
 
     public bool HasPendingChanges => _version != _syncedVersion;
     public long CaptureVersion() => _version;
-    public void MarkChanged() => _version++;
-    public void MarkSynced(long version) => _syncedVersion = Math.Max(_syncedVersion, version);
-    public void ResetRetry() => _retryAttempt = 0;
+    public long BeginPass()
+    {
+        _firstAfterCapture = default;
+        return _capturedVersion = _version;
+    }
+
+    public void MarkChanged() => MarkChanged(LocalDataChangeKind.Library, DateTimeOffset.UtcNow);
+
+    public void MarkChanged(LocalDataChangeKind kind, DateTimeOffset now)
+    {
+        if (kind is LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout)
+        {
+            if (!HasPendingChanges || _firstPreference == default) _firstPreference = now;
+            if (_capturedVersion >= 0 && _firstAfterCapture == default) _firstAfterCapture = now;
+            _lastPreference = now;
+            _version++;
+        }
+        else
+        {
+            _lastDataVersion = ++_version;
+            _dataDue = now.AddSeconds(5);
+        }
+    }
+
+    public void MarkSynced(long version)
+    {
+        if (version <= _syncedVersion) return;
+        _syncedVersion = Math.Min(_version, version);
+        if (!HasPendingChanges) _firstPreference = default;
+        else if (version == _capturedVersion) _firstPreference = _firstAfterCapture;
+        _capturedVersion = -1;
+        ResetRetry();
+    }
+
+    public void AutomaticStarted(DateTimeOffset now) => _ordinaryNotBefore = now.AddMinutes(2);
+
+    public void SwitchTarget()
+    {
+        // Retire the old queue without reusing its version numbers. The new target
+        // gets an explicit initial reconciliation, not the old target's deadline.
+        _syncedVersion = ++_version;
+        _capturedVersion = -1;
+        _ordinaryNotBefore = _serverNotBefore = _firstPreference = default;
+        ResetRetry();
+    }
+
+    public void Throttle(DateTimeOffset now, TimeSpan delay)
+    {
+        if (delay <= TimeSpan.Zero) return;
+        var until = delay >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
+        if (until > _serverNotBefore) _serverNotBefore = until;
+    }
+
+    public bool CanFlushAtExit(DateTimeOffset now) => HasPendingChanges && now >= _serverNotBefore;
+
+    public TimeSpan Delay(DateTimeOffset now)
+    {
+        // Real library/reader changes keep their existing fast lane and can
+        // carry preferences. A settings write never delays an earlier data pass.
+        var due = _ordinaryNotBefore;
+        if (_lastDataVersion > _syncedVersion) due = _dataDue;
+        else if (HasPendingChanges)
+        {
+            var quiet = _lastPreference.AddMinutes(1);
+            var cap = _firstPreference.AddMinutes(5);
+            var next = quiet < cap ? quiet : cap;
+            if (next > due) due = next;
+        }
+
+        if (_retryNotBefore > due) due = _retryNotBefore;
+        if (_serverNotBefore > due) due = _serverNotBefore;
+        return due > now ? due - now : TimeSpan.Zero;
+    }
+
+    public void ResetRetry()
+    {
+        _retryAttempt = 0;
+        _retryNotBefore = default;
+    }
+
+    public void RetryLater(DateTimeOffset now) => _retryNotBefore = now + NextRetryDelay();
 
     public TimeSpan NextRetryDelay()
     {

@@ -1,10 +1,15 @@
 # iOS TestFlight 打包与验证指南（非国区优先）
 
-本文说明在已开通 Apple Developer Program 会员后，如何在本机构建、校验并上传
-`Libzora.Mobile.iOS` 到 TestFlight 进行真机测试（暂不涉及中国大陆区上架与 App ICP 备案）。
+维护入口只对应两组业务资源。测试构建不能切到正式账号或正式云空间。脚本只在本机打包、验签，不安装、上传或提交审核。
 
-本文的 TestFlight 上传使用本机登录钥匙串中的 Apple Distribution 私钥。
-macOS 自动发布另行使用 GitHub Actions Secrets 保管签名和公证凭据。
+| 用途 | 账号与 R2 | CloudKit 容器和库 | 签名 |
+| --- | --- | --- | --- |
+| 开发直装 Debug | Beta | 维护者配置的专用 Beta 容器的 Development | Apple Development |
+| TestFlight Release（含将来的受邀公测） | Beta | 同一个 Beta 容器的 Production | Apple Distribution |
+| App Store 正式 Release | 生产 | `iCloud.com.kingstacker.libzora` 的 Production | Apple Distribution |
+
+**同容器不代表同一份 CloudKit 数据。** 开发直装和 TestFlight 默认使用两套 Apple 数据库，不能互相验收。两者使用相同的 Beta 业务服务、私有 R2 桶和 Apple 沙盒内购。正式包另行构建，不从 Beta 升格；同一个 Bundle ID 不支持并排安装。所有替换、上传和提审均需要另行确认。
+
 禁止将 `.p12`、`.p8`、`.key`、私钥 PEM、密码及其加密或 Base64 内容提交到仓库。
 禁止将真实凭据内容写入 Markdown、源码、Issue、PR、智能体消息、日志、截图或构建产物。
 每次提交和推送前按项目贡献规范审查完整差异与待推送提交。详见 [CONTRIBUTING.md](../CONTRIBUTING.md#security-review-before-committing-and-pushing)。
@@ -15,74 +20,55 @@ macOS 自动发布另行使用 GitHub Actions Secrets 保管签名和公证凭�
 
 | 类型 | 标识符 / 名称 | 所需能力 / 用途 |
 | --- | --- | --- |
-| Container | `iCloud.com.kingstacker.libzora` | iCloud Documents 共享容器 |
+| Container | 维护者配置的独立容器 | Beta 专用 CloudKit 私有库，另行核验 schema |
 | App Group | `group.com.kingstacker.libzora` | iOS 主应用与小组件共享快照 |
-| App ID（主应用） | `com.kingstacker.libzora` | 勾选 **iCloud Documents**（关联上述容器）与 **App Groups**（关联上述 Group）；如需开启 Apple 登录，同时勾选 **Sign in with Apple** |
+| App ID（主应用） | `com.kingstacker.libzora` | 勾选 **CloudKit 与 iCloud Documents**（关联上述容器）与 **App Groups**（关联上述 Group）；同时勾选 **Sign in with Apple** |
 | App ID（小组件） | `com.kingstacker.libzora.widgets` | 勾选 **App Groups**（关联 `group.com.kingstacker.libzora`） |
 | Certificate | `Apple Distribution` | 导出并导入本机登录钥匙串，供 `.ipa` 正式签名 |
 | Provisioning Profile（主应用） | **App Store Connect** 分发描述文件 | 绑定 `com.kingstacker.libzora`；包含 `beta-reports-active = true` |
 | Provisioning Profile（小组件） | **App Store Connect** 分发描述文件 | 绑定 `com.kingstacker.libzora.widgets`；包含 `beta-reports-active = true` |
-| App Store Connect | App 记录 | App 绑定 `com.kingstacker.libzora`；使用 Xcode 登录上传，或用 Team API Key（`.p8` + Key ID + Issuer ID，Developer 权限）通过脚本上传 |
+| App Store Connect | App 记录 | App 绑定 `com.kingstacker.libzora`；不自动上传 |
 
 > 注意：不要用 **Ad Hoc** 或 **Apple Development** 描述文件打 TestFlight 包，它们缺少 `beta-reports-active` 权限，上传会被 App Store Connect 拒绝。
 
 ## 2. 一键打包与打包前静态校验
 
-仓库脚本 `scripts/build-ios-testflight.sh` 会自动完成：
-1. 调用 `scripts/prepare-ios-testflight-signing.py` 校验主应用与小组件的 App Store 分发描述文件（过期时间、`beta-reports-active`、Team ID 一致性、iCloud 与 App Group 授权）。开启 iCloud 时，发行包签名指定 `Production` 环境。
-2. 清理 `ios-arm64` Release 缓存，重新 `restore` 并以静态 Registrar + LLVM 优化模式构建 `.ipa`（将 `libpdfium.dylib` 包装为 `Frameworks/libpdfium.framework`、将原生框架 `Info.plist` 规范化为 `iPhoneOS`、嵌入主应用及小组件的 `PrivacyInfo.xcprivacy`）。
-3. 调用 `scripts/verify-ios-ipa.py` 检查 `.ipa` 内部结构、版本号一致性和 TestFlight 签名权限，并运行 `scripts/verify-third-party.cs` 校验第三方许可资源。
-
-本地打包（仅生成并校验 `.ipa`，不上传）：
+以下两条命令只校验构建策略，不打包。版本号仅为示例：
 
 ```bash
-APPLE_IOS_PROVISIONING_PROFILE="/path/to/Libzora_AppStore.mobileprovision" \
-APPLE_IOS_WIDGET_PROVISIONING_PROFILE="/path/to/Libzora_Widgets_AppStore.mobileprovision" \
-  bash scripts/build-ios-testflight.sh 1.1.8 16 artifacts/ios-testflight
+python3 -I scripts/build-ios-full-beta.py --version 1.1.8 --build 29 --debug-device
+python3 -I scripts/build-ios-full-beta.py --version 1.1.8 --build 29
+python3 -I scripts/test-ios-beta-modes.py
 ```
 
-使用 Xcode 上传内部测试构建时，在上述命令中同时传入 `ArchiveOnBuild=true`。
-在 Xcode Organizer 打开生成的 Archive，选择 **Distribute App → TestFlight Internal Only**。
-构建处理完成并填写出口合规信息后，在 App Store Connect 的 TestFlight 页创建内部测试组，添加自己的 Apple 账户和构建版本。
-
-打包后直接上传 TestFlight：
+真实 Beta 账号服务、Worker、R2 桶与 CloudKit 容器不在仓库中。普通源码只含保留域示例，不能直接签名或发行 Beta。维护者在仓库外准备本机私密 JSON，包含键 `account_host`、`worker_host`、`legacy_worker_host`、`icloud_container`、`r2_bucket`、`legacy_r2_bucket`。主机只填 DNS 名称，不含协议、路径、端口或凭据；两个桶和两种 Worker 必须隔离。使用已核对、已提交的代码生成不含 Git 的一次性签名副本：
 
 ```bash
-APPLE_IOS_PROVISIONING_PROFILE="/path/to/Libzora_AppStore.mobileprovision" \
-APPLE_IOS_WIDGET_PROVISIONING_PROFILE="/path/to/Libzora_Widgets_AppStore.mobileprovision" \
-UPLOAD_TO_TESTFLIGHT=1 \
-APPLE_NOTARY_KEY_ID="<KEY_ID>" \
-APPLE_NOTARY_ISSUER="<ISSUER_ID>" \
-APPLE_NOTARY_KEY_PATH="/path/to/AuthKey_<KEY_ID>.p8" \
-  bash scripts/build-ios-testflight.sh 1.1.8 16 artifacts/ios-testflight
+stage_root="$(mktemp -d)"
+python3 -I scripts/prepare-private-beta.py prepare \
+  --config "$HOME/.config/libzora/private-beta.json" --out "$stage_root/source"
+cd "$stage_root/source"
 ```
 
-环境变量补充说明：
-- `APPLE_IOS_SIGNING_IDENTITY`：可选；未指定时自动选取钥匙串中首个 `Apple Distribution:` 证书。
-- `APPLE_IOS_PROVISIONING_PROFILE` / `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`：可传入 `.mobileprovision` 文件路径，也可直接传入 UUID（将从 `~/Library/Developer/Xcode/UserData/Provisioning Profiles` 查找）。
-- `ENABLE_ACCOUNT_UI`：Debug 与 Release 构建均默认为 `true`（国际区开放登录与注册，中国区提示“暂未上线”并拦截账号请求）；如需隐藏账号入口可显式设为 `false`。
-- `ENABLE_APPLE_SIGNIN`：默认为 `false`；启用账号系统并在 Apple Developer 后台给 `com.kingstacker.libzora` 勾选 Sign in with Apple（重新生成分发描述文件）后设为 `true`。
-- `IOS_TESTFLIGHT_USE_LLVM`：默认为 `true`。本地内部测试可设为 `false` 以缩短 Intel Mac 上的打包时间，Release 构建仍使用 AOT 编译。
+从该目录运行签名入口。该工具不会上传、安装、提交代码或写入原仓库。不要把这个构建副本、配置文件或产生的签名包再贴回公共 GitHub。正式 Release 必须从普通源码树构建。
 
-启用 Apple 登录打包示例命令（同时需部署 `Libzora_server` 并配置 HTTPS 域名与 `Server__Apple__Audiences__0=com.kingstacker.libzora`；若需在注销/解绑时吊销 Apple 令牌，还需在服务端配置 Sign in with Apple 的 Key ID、Team ID 与 `.p8` 私钥路径，并在 Apple Developer 后台配置 Email Communication 域名以支持隐藏邮件地址转发）：
+- **开发直装**：设置 `APPLE_IOS_DEVELOPMENT_SIGNING_IDENTITY`、`APPLE_IOS_DEVELOPMENT_PROVISIONING_PROFILE` 和 `APPLE_IOS_DEVELOPMENT_WIDGET_PROVISIONING_PROFILE`。主应用及组件必须授权同一设备。第一条命令追加 `--out /path/to/new-device-folder` 得到本地签名的 .app。不打 IPA。
+- **TestFlight 内测**：设置 `APPLE_IOS_SIGNING_IDENTITY`、`APPLE_IOS_PROVISIONING_PROFILE` 和 `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`，使用分发证书及 App Store 描述文件。第二条命令追加 `--audit-archive-only --out /path/to/new-audit-folder` 只生成验签归档。核实 Beta 容器 Production schema 后，改用 `--archive-internal-only --beta-schema-confirmed --out /path/to/new-export-folder`，仅导出带 Xcode 内测标记的 IPA。先实测 Beta 服务与私有库读写，再决定是否上传。
+- 上面两组描述文件均须已安装，可提供文件路径或 UUID。输出目录须在仓库外且尚不存在。旧 QA 仅保留为独立诊断夹具，不是新的发布渠道。
+- **受邀公测**：当前没有对外分发入口。公测权益由 Beta 服务端邀请及期限决定，不能把仅限内测的 IPA 用于外部测试。
+- **正式包**：仅在确认正式发布计划后，按 [发布流程](client-release.md) 使用历史脚本名加显式 `--app-store` 参数。它不是 TestFlight 的入口。
 
-```bash
-ENABLE_ACCOUNT_UI=true \
-ENABLE_APPLE_SIGNIN=true \
-APPLE_IOS_PROVISIONING_PROFILE="/path/to/Libzora_AppStore.mobileprovision" \
-APPLE_IOS_WIDGET_PROVISIONING_PROFILE="/path/to/Libzora_Widgets_AppStore.mobileprovision" \
-  bash scripts/build-ios-testflight.sh 1.1.8 16 artifacts/ios-testflight
-```
+## 3. 出口加密合规（Export Compliance）
 
-## 3. 首次上传的出口加密合规提示（Export Compliance）
+iOS 主应用在 `Info.plist` 中声明 `ITSAppUsesNonExemptEncryption` 为布尔值 `true`。在签名构建环境中安全设置 `LIBZORA_IOS_EXPORT_COMPLIANCE_CODE`，使用 Apple 批准且与当前加密用途一致的值。App Store 与内部 TestFlight 打包在缺值时停止；源代码、提交和文档都不要包含实际批准码。`scripts/verify-ios-ipa.py` 使用同一配置核对打包后的主应用 plist 类型和值，不读取小组件的声明。已有构建继续按 App Store Connect 的关联文稿管理。
 
-Libzora 的加密用途包括 HTTPS、AES-GCM 端到端同步和备份，以及导入 MDX 词典时对 Salsa20/8 和词典格式自带 XOR 混淆的解码。包内也包含 `BouncyCastle.Cryptography`。首次上传后，在 **App Store Connect → TestFlight → 对应构建版本的“缺少合规性声明”** 中按该构建实际包含的功能申报。需要提交材料时，以 [Apple 的出口加密文档要求](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) 为准。
+批准代码仅适用于原应用及相同的加密配置。若更换 App ID，或更改 HTTPS、同步与备份 AES-GCM、MDX 词典解码、PDFium 等涉及加密的实现，发布前应按[Apple 的出口加密文档要求](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)重新核对适用范围，必要时更新声明和打包校验值。
 
 ## 4. TestFlight 安装后的重点真机验证项
 
 1. **PDF / EPUB / 排版与朗读**：用真实书籍打开、缩放、划词批注与后台语音朗读（验证 `libpdfium.framework`、`libSkiaSharp.framework`、`libHarfBuzzSharp.framework` 与后台音频）。
 2. **桌面小组件**：添加“继续阅读”“阅读数据”“阅读之树”，确认跳转 `libzora://` 与“京华老宋”字体加载正常。
-3. **双端真实 iCloud 同步**：按 [iCloud 同步说明](icloud-sync.md#验证) 在 TestFlight 真机与已签名 macOS 端完成 5 项回归检查。
+3. **双端真实 iCloud 同步**：按 [iCloud 同步说明](icloud-sync.md#验证) 在 TestFlight 真机与同 Beta 容器、同 Apple 环境且已签名的 macOS 端完成 5 项回归检查。
 
 ## 5. 后续提交 App Store 正式审核前需再确认的事项
 

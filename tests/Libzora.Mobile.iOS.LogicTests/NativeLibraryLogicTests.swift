@@ -322,6 +322,14 @@ struct NativeLibraryLogicTests {
         check(s3Fields.intersection(webDAVFields) == ["skipTlsVerify", "prefix"], "Providers must not bridge each other's credentials")
         check(NativeSyncProviderKind.iCloud.connectionFields.isEmpty, "iCloud must not send server or credential fields")
         check(!NativeSyncProviderKind.iCloud.allowsConnectionFile, "iCloud has no connection file actions")
+        check(NativeSyncProviderKind(rawValue: 5)?.bridgeID == "official-cloud", "Dedicated first-party sync identifier")
+        check(NativeSyncProviderKind(rawValue: 2) == nil, "Retired account-server provider stays disabled")
+        check(NativeSyncProviderKind.officialCloud.connectionFields.isEmpty, "Official cloud never bridges provider credentials or prefix")
+        check(!NativeSyncProviderKind.officialCloud.allowsConnectionFile, "No official connection-file import/export")
+        check(NativeSyncProviderKind.officialCloud.usesManagedSwitch && NativeSyncProviderKind.iCloud.usesManagedSwitch,
+              "Official and iCloud enable directly via a verified save")
+        check(!NativeSyncProviderKind.s3.usesManagedSwitch && !NativeSyncProviderKind.webDAV.usesManagedSwitch,
+              "Personal stores keep explicit save")
         check(NativeSyncProviderKind(rawValue: 4) == nil, "A newly advertised provider is preview-only until supported")
         check(!NativeSyncProviderKind.canRun(savedEnabled: false, draftEnabled: true, draftMatchesSaved: true), "Manual sync cannot activate a saved profile")
         check(!NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: true, draftMatchesSaved: false), "Manual sync cannot use unsaved edits")

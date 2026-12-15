@@ -82,7 +82,7 @@ struct NativeCompanionSettings: View {
                     }
                     .accessibilityLabel(title(role))
                     .accessibilityAddTraits(effectiveSelection == role ? .isSelected : [])
-                    .accessibilityHint(role.isMemberRole && !store.memberPerksUnlocked ? L("需要 7 天试用会员或永久会员。") : "")
+                    .accessibilityHint(role.isMemberRole && !store.memberPerksUnlocked ? L("需要试用会员或永久会员。") : "")
                     .disabled(role.isMemberRole && !store.memberPerksUnlocked)
                     .accessibilityIdentifier("profile.companion.option.\(role.rawValue)")
                 }

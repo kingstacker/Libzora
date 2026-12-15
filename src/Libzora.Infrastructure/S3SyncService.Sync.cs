@@ -50,9 +50,7 @@ public sealed partial class S3SyncService : ISyncService
                 state.LastUploadedSnapshot,
                 state.SnapshotWatermark);
             local.TombstonesPrunedBefore = state.LastUploadedSnapshot?.TombstonesPrunedBefore;
-            PreserveSettingsTimestampsForUnchangedValues(
-                local.Settings,
-                state.LastUploadedSnapshot?.Settings);
+            StampLocalSettings(local.Settings!, state.LastUploadedSnapshot?.Settings, deviceId, state.PendingAppVersions);
             var recordedDeletionTimes = local.LocalDeletionTimes;
             var detectedDeletions = DetectDeletedEntitiesWithRecordedTimes(
                 state.LastUploadedSnapshot,
@@ -175,10 +173,8 @@ public sealed partial class S3SyncService : ISyncService
             }
 
             progress?.Report(UiText.Get("正在合并同步设置…"));
-            var settingsChanged = await ApplyRemoteSettingsAsync(
-                local.Settings,
-                remoteSnapshots,
-                cancellationToken);
+            var (settingsChanged, mergedSettings) = await ApplyRemoteSettingsAsync(
+                local.Settings!, remoteSnapshots, state, cancellationToken);
 
             // Capture again after the merge. This makes this device's snapshot
             // a complete converged view, so a third device can catch up from it
@@ -197,6 +193,9 @@ public sealed partial class S3SyncService : ISyncService
             var finalSnapshot = await CaptureConvergedSnapshotAsync(
                 deviceId, local.Tombstones, convergedBase, remoteAnnotationIds,
                 databaseResult.ConsolidatedDuplicates, cancellationToken);
+            // Preserve the exact winning versions; only edits made after the
+            // merge receive new stamps during this final capture.
+            StampLocalSettings(finalSnapshot.Settings!, mergedSettings, deviceId);
             finalSnapshot.TombstonesPrunedBefore = local.TombstonesPrunedBefore;
             var finalDeletions = finalSnapshot.LocalDeletionTimes
                 .Where(entry => finalSnapshot.TombstonesPrunedBefore is not { } watermark
@@ -252,6 +251,7 @@ public sealed partial class S3SyncService : ISyncService
             state.LastSyncAt = DateTimeOffset.UtcNow;
             state.LastUploadedSnapshot = finalSnapshot;
             state.PendingBlobNamingSalts = null;
+            state.PendingAppVersions = null;
             state.Tombstones = finalSnapshot.Tombstones;
             // Persist the local maps needed by the next incremental capture.
             // They are state-file only; S3SyncSnapshot keeps them [JsonIgnore]

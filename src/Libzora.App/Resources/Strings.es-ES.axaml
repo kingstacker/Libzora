@@ -1,4 +1,15 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.7579D761B08F2CBC">Faltan archivos en la nube. No se creó la copia de seguridad.</x:String>
+    <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">No hay instantáneas en la nube para exportar.</x:String>
+    <x:String x:Key="Ui.Auto.C211A1943CC799DF">El espacio de la beta es de solo lectura. Exporta una copia antes del plazo.</x:String>
+    <x:String x:Key="Ui.Auto.7A4D1EDD2E926804">La beta ha terminado. Tu biblioteca local sigue disponible.</x:String>
+    <x:String x:Key="Ui.Auto.063F2192807FBE17">Las cuentas de la beta pública no admiten compras.</x:String>
+    <x:String x:Key="Ui.Auto.775B321D3AB81E60">Libzora Cloud is available only in the international region.</x:String>
+    <x:String x:Key="Ui.Auto.229494DACD884889">Libzora Cloud is temporarily unavailable. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.6B0FA1E996C9F7AD">Your current cloud storage uses the original sync key. It cannot be replaced directly.</x:String>
+    <x:String x:Key="Ui.Auto.40B686B145663364">This build supports only the official account service for its environment.</x:String>
+    <x:String x:Key="Ui.Auto.AE54B594A97EE321">Esta cuenta no tiene invitación para la beta.</x:String>
+    <x:String x:Key="Ui.Auto.E5D12FAF99168F0B">Choose a sync method and save your sync key first.</x:String>
     <x:String x:Key="Ui.Auto.D6F488318D53D74A">«{0}» se moverá a la papelera. Los archivos del libro se podrán restaurar.</x:String>
     <x:String x:Key="Ui.Auto.5DA66FAFDE948ABF">Se eliminarán definitivamente {0} anotaciones, {1} notas (incluidas reflexiones sobre el libro), {2} marcadores y {3} posiciones de lectura: {4} registros en total. También se borrarán el tiempo de lectura, los ajustes de lectura y otros datos relacionados. Estos datos no se podrán restaurar.</x:String>
     <x:String x:Key="Ui.Auto.9BAFDA33A8AE2ABD">Solo se eliminará este libro local. Los libros y registros del dispositivo no se verán afectados.</x:String>
@@ -3918,4 +3929,16 @@ Si falla la instalación, vuelve a abrir Libzora e inténtalo de nuevo.
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">Turn iCloud sync on again.</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">There is not enough iCloud storage.</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">This iCloud sync space uses the original encryption key. You can’t change it here.</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleOptIn">Share Libzora Cloud performance data</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleConsent">This session only. To improve the service, signed-in requests to Libzora include the operation, response time range and result category, never book contents. Turning this off clears pending samples.</x:String>
+    <x:String x:Key="Ui.Account.OfficialCloudStorage">Libzora Cloud storage</x:String>
+    <x:String x:Key="Ui.Auto.7270A51A985EE8C3">Capacity {0} · {1} available</x:String>
+    <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">No Libzora Cloud membership</x:String>
+    <x:String x:Key="Ui.Auto.B2B1EAC106990937">Libzora Cloud membership is no longer active</x:String>
+    <x:String x:Key="Ui.Auto.B8A18DAFCA445DC2">Libzora Cloud is not available yet</x:String>
+    <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">Libzora Cloud storage is temporarily unavailable</x:String>
+    <x:String x:Key="Ui.Auto.B202493830643CEC">Checking Libzora Cloud storage…</x:String>
+    <x:String x:Key="Ui.Auto.607FEE950054BF56">7-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">El periodo de prueba aún no se puede activar.</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">La duración de la prueba ha cambiado. Revisa la nueva duración antes de volver a solicitarla.</x:String>
 </ResourceDictionary>

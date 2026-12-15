@@ -1,4 +1,15 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.7579D761B08F2CBC">클라우드 파일이 누락되어 백업을 만들지 못했습니다.</x:String>
+    <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">내보낼 클라우드 스냅샷이 없습니다.</x:String>
+    <x:String x:Key="Ui.Auto.C211A1943CC799DF">베타 클라우드가 읽기 전용입니다. 기한 내에 백업을 내보내세요.</x:String>
+    <x:String x:Key="Ui.Auto.7A4D1EDD2E926804">베타가 종료되었습니다. 기기의 서재는 계속 이용할 수 있습니다.</x:String>
+    <x:String x:Key="Ui.Auto.063F2192807FBE17">공개 베타 계정에서는 구매할 수 없습니다.</x:String>
+    <x:String x:Key="Ui.Auto.775B321D3AB81E60">Libzora Cloud is available only in the international region.</x:String>
+    <x:String x:Key="Ui.Auto.229494DACD884889">Libzora Cloud is temporarily unavailable. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.6B0FA1E996C9F7AD">Your current cloud storage uses the original sync key. It cannot be replaced directly.</x:String>
+    <x:String x:Key="Ui.Auto.40B686B145663364">This build supports only the official account service for its environment.</x:String>
+    <x:String x:Key="Ui.Auto.AE54B594A97EE321">이 계정은 베타에 초대되지 않았습니다.</x:String>
+    <x:String x:Key="Ui.Auto.E5D12FAF99168F0B">Choose a sync method and save your sync key first.</x:String>
     <x:String x:Key="Ui.Auto.D6F488318D53D74A">‘{0}’이(가) 휴지통으로 이동합니다. 책 파일은 복원할 수 있습니다.</x:String>
     <x:String x:Key="Ui.Auto.5DA66FAFDE948ABF">주석 {0}개, 메모(독후 감상 포함) {1}개, 북마크 {2}개, 읽기 위치 {3}개, 총 {4}개 기록을 영구 삭제합니다. 읽기 시간, 읽기 설정 및 기타 관련 데이터도 삭제됩니다. 이 데이터는 복원할 수 없습니다.</x:String>
     <x:String x:Key="Ui.Auto.9BAFDA33A8AE2ABD">이 로컬 책만 삭제합니다. 기기의 책과 기록에는 영향을 주지 않습니다.</x:String>
@@ -3918,4 +3929,16 @@
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">Turn iCloud sync on again.</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">There is not enough iCloud storage.</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">This iCloud sync space uses the original encryption key. You can’t change it here.</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleOptIn">Share Libzora Cloud performance data</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleConsent">This session only. To improve the service, signed-in requests to Libzora include the operation, response time range and result category, never book contents. Turning this off clears pending samples.</x:String>
+    <x:String x:Key="Ui.Account.OfficialCloudStorage">Libzora Cloud storage</x:String>
+    <x:String x:Key="Ui.Auto.7270A51A985EE8C3">Capacity {0} · {1} available</x:String>
+    <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">No Libzora Cloud membership</x:String>
+    <x:String x:Key="Ui.Auto.B2B1EAC106990937">Libzora Cloud membership is no longer active</x:String>
+    <x:String x:Key="Ui.Auto.B8A18DAFCA445DC2">Libzora Cloud is not available yet</x:String>
+    <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">Libzora Cloud storage is temporarily unavailable</x:String>
+    <x:String x:Key="Ui.Auto.B202493830643CEC">Checking Libzora Cloud storage…</x:String>
+    <x:String x:Key="Ui.Auto.607FEE950054BF56">7-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">아직 무료 체험을 신청할 수 없습니다.</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">체험 기간이 변경되었습니다. 새 기간을 확인한 후 다시 신청해 주세요.</x:String>
 </ResourceDictionary>

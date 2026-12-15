@@ -40,6 +40,8 @@ public sealed class AppleCloudKitSyncTests
             (await factory.CheckReadinessAsync(Profile, default)).State);
         var enabled = await factory.BindOnEnableAsync(Profile, default);
         Assert.True(factory.IsLocallyActivated(enabled));
+        var other = (AccountServerEndpoints.IsFullBetaBuild ? "ck1:" : "ck-beta1:") + identity;
+        Assert.False(factory.IsLocallyActivated(enabled with { ICloudAccountIdentity = other }));
         Assert.Equal("libzora", enabled.Prefix);
         Assert.NotEqual(factory.BuildStorageIdentity(Profile), factory.BuildStorageIdentity(enabled));
         Assert.Equal("old-custom-prefix", Profile.Prefix);

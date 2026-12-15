@@ -84,6 +84,9 @@ public sealed record MobileServices(
     /// The platform presents its own shelf and consent screen, not Avalonia's tab hierarchy.
     public Func<TtsSettings, TtsSettings>? ResolveNativeTtsSettings { get; init; }
     public bool UsesNativeRoot { get; init; }
+    // Supplied by the signed host build, never loaded from portable settings.
+    public string? OfficialCloudCacheRoot { get; init; }
+    public bool UseOfficialCloudSandbox { get; init; }
     public MobileNetworkAccess? NetworkAccess { get; init; }
     public CancellationToken NetworkPermit => UsesNativeRoot
         ? NetworkAccess?.Permit ?? new CancellationToken(true)

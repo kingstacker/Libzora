@@ -38,7 +38,10 @@ internal static class IOSWidgetPaths
                 WidgetSnapshotPublisher.AppGroupIdentifier);
             if (container?.Path is { Length: > 0 } root)
             {
-                resolved = Path.Combine(root, WidgetSnapshotPublisher.FolderName);
+                // The bundle and App Group stay the same across upgrades. Never
+                // expose a Beta snapshot or companion grant to the released widget.
+                resolved = Path.Combine(root, Libzora.Core.AccountServerEndpoints.IsFullBetaBuild
+                    ? "LibzoraWidgetsBeta" : WidgetSnapshotPublisher.FolderName);
             }
             else
             {

@@ -43,7 +43,7 @@ public sealed partial class SettingsTests
             await Until(() => Get<Button>("SubmitButton").IsEnabled);
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Click("RegistrationResendButton");
@@ -126,7 +126,7 @@ public sealed partial class SettingsTests
             MountAccountCenter(scope, page);
             await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
             page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = register ? 1 : 0;
-            page.FindControl<TextBox>("UsernameBox")!.Text = "test_reader";
+            page.FindControl<TextBox>("UsernameBox")!.Text = AccountHttpHandler.TestUsername;
             page.FindControl<TextBox>("RegistrationEmailBox")!.Text = "reader@example.invalid";
             page.FindControl<TextBox>("PasswordBox")!.Text = AccountHttpHandler.TestPassword;
             page.FindControl<TextBox>("ConfirmPasswordBox")!.Text = AccountHttpHandler.TestPassword;

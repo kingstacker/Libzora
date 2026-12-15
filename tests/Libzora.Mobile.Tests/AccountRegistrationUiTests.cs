@@ -20,7 +20,7 @@ public sealed partial class AccountAndReadingDataTests
         using (var first = new AccountService(paths, protector, http))
         {
             var status = await first.SelectRegionAsync(AccountRegion.International);
-            await first.BeginRegistrationAsync(status.ServerUrl, "test_reader", AccountHttpHandler.TestPassword,
+            await first.BeginRegistrationAsync(status.ServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword,
                 "reader@example.invalid", AccountHttpHandler.TestPassword);
         }
         using var accounts = new AccountService(paths, protector, http);
@@ -90,7 +90,7 @@ public sealed partial class AccountAndReadingDataTests
             Click(Get<Button>("RegistrationBackButton"));
             Assert.False(Get<StackPanel>("RegistrationCodePanel").IsVisible);
             Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
-            Assert.Equal("test_reader", Get<TextBox>("UsernameBox").Text);
+            Assert.Equal(AccountHttpHandler.TestUsername, Get<TextBox>("UsernameBox").Text);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);
             var calls = handler.RequestCount;
             Fill("changed@example.invalid"); Click(Get<Button>("SubmitButton"));
@@ -110,7 +110,7 @@ public sealed partial class AccountAndReadingDataTests
         return true;
         void Fill(string email)
         {
-            Get<TextBox>("UsernameBox").Text = "test_reader"; Get<TextBox>("RegistrationEmailBox").Text = email;
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername; Get<TextBox>("RegistrationEmailBox").Text = email;
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
         }

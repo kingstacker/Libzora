@@ -30,12 +30,14 @@ public sealed class SyncBuyoutSession : IDisposable
     }
 
     public CancellationToken Token => _stop.Token;
+    public OfficialCloudStorageStatus? VerifiedOfficialCloud { get; private set; }
     // As with MemberEntitlements, the mobile presentation boundary localizes these source messages.
-    public const string Requirement = "本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。";
+    public const string Requirement = "本地阅读和备份免费。试用期内与永久买断享有相同的多端同步功能。";
     public const string Unavailable = "此区域的账号同步功能尚未开放，本地阅读不受影响。";
     public const string WrongAccount = "请登录保存此连接的原 Libzora 账号。";
     public const string Unbound = "同步已暂停。请确认并保存设置，将此连接绑定至当前账号。";
     public const string SignIn = "请先登录当前区域的 Libzora 账号以验证同步权益。";
+    public const string OfficialCloudRequirement = "官方云同步需要有效的云订阅或云试用。";
 
     internal static async Task<SyncBuyoutSession> OpenAsync(AccountService accounts,
         DeviceMembershipService membership, DeviceFeature feature, CancellationToken token)
@@ -43,8 +45,10 @@ public sealed class SyncBuyoutSession : IDisposable
         var initial = await accounts.GetStatusAsync(cancellationToken: token);
         if (!AccountAvailability.IsAccountAvailable(initial.Region))
             throw new DeviceFeatureRequiredException(Unavailable);
-        if (initial.RequiresDataRestart || !initial.IsLoggedIn ||
-            !string.Equals(initial.ServerUrl, AccountServerEndpoints.Resolve(initial.Region, environmentOverride: null), StringComparison.Ordinal))
+        var trustedOrigin = feature == DeviceFeature.OfficialR2Sync || AccountServerEndpoints.IsFullBetaBuild
+            ? accounts.IsOfficialCloudProductAccount(initial)
+            : string.Equals(initial.ServerUrl, AccountServerEndpoints.Resolve(initial.Region, environmentOverride: null), StringComparison.Ordinal);
+        if (initial.RequiresDataRestart || !initial.IsLoggedIn || !trustedOrigin)
             throw new DeviceFeatureRequiredException(SignIn);
         var session = new SyncBuyoutSession(accounts, membership, initial, feature, token);
         try
@@ -86,15 +90,35 @@ public sealed class SyncBuyoutSession : IDisposable
     }
 
     // Transfer callers authorize after the queue, never from cached UI state.
-    public async Task<DateTimeOffset?> AuthorizeAsync()
+    internal AccountChangeScope? RetainedReadScope { get; private set; }
+    public Task<DateTimeOffset?> AuthorizeAsync() => AuthorizeCoreAsync(allowRetainedRead: false);
+    internal Task<DateTimeOffset?> AuthorizeDownloadAsync() => AuthorizeCoreAsync(allowRetainedRead: true);
+
+    private async Task<DateTimeOffset?> AuthorizeCoreAsync(bool allowRetainedRead)
     {
         var status = await _membership.RefreshAsync(Token);
-        if (!status.IsCurrentDeviceActive || !Allows(status.Membership))
+        if (!status.IsCurrentDeviceActive || !Allows(status.Membership, status))
             throw new DeviceFeatureRequiredException(Requirement);
         // Refresh also publishes the verified decision to all observers,
         // arming their expiry timers before this operation can reach storage.
         Token.ThrowIfCancellationRequested();
-        return status.Membership.EntitlementExpiresAt;
+        if (_feature != DeviceFeature.OfficialR2Sync) return status.Membership.EntitlementExpiresAt;
+        var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
+        var grant = await _accounts.GetOfficialCloudStorageAsync(scope, Token);
+        if (allowRetainedRead && grant.Retention is { } retained && retained.MayRead(_accounts.Clock.GetUtcNow()))
+        {
+            RetainedReadScope = scope;
+            var end = retained.RetentionExpiresAt;
+            LimitTo(_initial.ExpiresAt is { } deadline && deadline < end ? deadline : end);
+            Token.ThrowIfCancellationRequested();
+            return end;
+        }
+        if (!grant.SyncAvailable || grant.ExpiresAt is not { } expiry || expiry <= _accounts.Clock.GetUtcNow())
+            throw new DeviceFeatureRequiredException(OfficialCloudRequirement);
+        LimitTo(_initial.ExpiresAt is { } sessionExpiry && sessionExpiry < expiry ? sessionExpiry : expiry);
+        VerifiedOfficialCloud = grant;
+        Token.ThrowIfCancellationRequested();
+        return expiry;
     }
 
     private void LimitTo(DateTimeOffset? expiry)
@@ -123,14 +147,24 @@ public sealed class SyncBuyoutSession : IDisposable
         if (member.Tier == "lifetime") return member.EntitlementExpiresAt is null;
         return member is { Tier: "trial", TrialClaimed: true, AppleStoreKitLifetime: false, ManualLifetime: false,
                    TrialClaimedAt: { } start, TrialExpiresAt: { } end, EntitlementExpiresAt: { } deadline }
+            && member.TrialDays is null // Legacy seven-day contract only; newer replies require a verified device.
             && end - start == TimeSpan.FromDays(MemberEntitlements.TrialDays)
             && start <= now && now < deadline && deadline <= end;
     }
 
-    private bool Allows(AccountMembership member) =>
+    // Keep raw membership/StoreKit replies on the original seven-day or
+    // lifetime rule. Configurable trials must come from an authenticated device check.
+    public static bool IncludesVerifiedSync(DeviceFeatureStatus status, DateTimeOffset now, AccountStatus? scope = null) =>
+        status.IsCurrentDeviceActive && (IncludesSync(status.Membership, now)
+            || DeviceMembershipService.VerifiedInvitation(status, now, scope));
+
+    private bool Allows(AccountMembership member, DeviceFeatureStatus? verified) =>
         member.AccountId == _initial.User?.Id && member.Region == _initial.Region
-        && IncludesSync(member, _accounts.Clock.GetUtcNow())
-        && _feature is DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav or DeviceFeature.ICloud;
+        && (_feature == DeviceFeature.OfficialR2Sync
+            ? member.Region == AccountRegion.International // The separate cloud capability authorizes storage.
+            : (verified is null ? IncludesSync(member, _accounts.Clock.GetUtcNow())
+                : IncludesVerifiedSync(verified, _accounts.Clock.GetUtcNow(), _initial))
+              && _feature is DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav or DeviceFeature.ICloud);
 
     private void AccountChanged(object? sender, AccountStatus current)
     {
@@ -141,14 +175,20 @@ public sealed class SyncBuyoutSession : IDisposable
     {
         if (!Matches(scope)) return;
         if (!status.IsCurrentDeviceActive) { Stop(); return; }
-        EntitlementChecked(scope, status.Membership);
+        CheckDeadline(scope, status.Membership, status);
     }
 
     // An observed entitlement may stop a transfer, never start one or grant access.
-    private void EntitlementChecked(AccountStatus scope, AccountMembership member)
+    private void EntitlementChecked(AccountStatus scope, AccountMembership member) =>
+        CheckDeadline(scope, member, null);
+
+    private void CheckDeadline(AccountStatus scope, AccountMembership member, DeviceFeatureStatus? verified)
     {
         if (!Matches(scope)) return;
-        if (!Allows(member)) { Stop(); return; }
+        if (!Allows(member, verified)) { Stop(); return; }
+        // This endpoint describes the separate self-storage feature grant. Never
+        // extend the official storage deadline from it.
+        if (_feature == DeviceFeature.OfficialR2Sync) return;
         // Neither a session renewal nor another device check may move a
         // trial beyond its server deadline. An actual purchase removes it.
         LimitTo(member.EntitlementExpiresAt is { } trial && (scope.ExpiresAt is null || trial < scope.ExpiresAt)

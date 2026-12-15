@@ -138,6 +138,7 @@ struct AccountMembership: Decodable {
     let metadataDownloadResetsAt: String?
     let appleStoreKitLifetime: Bool?
     let manualLifetime: Bool?
+    let trialDays: Int?
     let trialAvailable: Bool?
     let trialClaimed: Bool?
     let trialClaimedAt: String?
@@ -166,12 +167,11 @@ struct AccountMembership: Decodable {
         }
         return "Free"
     }
-    // Account history can contain old timed plans; only show a used trial for a
-    // canonical seven-day claim rather than inferring it from FeatureExpiresAt.
-    var sevenDayTrialEnd: Date? {
+    // Never reconstruct an expiry from a mutable offer.
+    var claimedTrialEnd: Date? {
         guard trialClaimed == true,
               let start = Self.date(trialClaimedAt), let end = Self.date(trialExpiresAt),
-              abs(end.timeIntervalSince(start) - 7 * 86_400) < 0.01 else { return nil }
+              end > start else { return nil }
         return Self.date(featureExpiresAt).map { min($0, end) } ?? end
     }
     var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
@@ -222,7 +222,10 @@ struct SyncForm: Codable, Equatable {
 }
 extension SyncForm {
     var selectedProviderID: String { providerId ?? NativeSyncProviderKind(rawValue: provider)?.bridgeID ?? String(provider) }
-    var providerKind: NativeSyncProviderKind? { NativeSyncProviderKind(rawValue: provider) }
+    var providerKind: NativeSyncProviderKind? {
+        guard let kind = NativeSyncProviderKind(rawValue: provider), selectedProviderID == kind.bridgeID else { return nil }
+        return kind
+    }
 
     /// Never bridge dormant provider secrets when operating another connection.
     func connectionArguments() throws -> [String: Any] {
@@ -254,6 +257,7 @@ struct SyncFormSnapshot: Decodable {
     let settings: SyncForm
     let summary: String
     let providers: [NativeSyncProviderOption]?
+    let officialCandidate: Bool?
 }
 
 struct AiForm: Codable {

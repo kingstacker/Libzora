@@ -273,7 +273,6 @@ public partial class MainWindow
             _appSettings = settings;
             _mcpSettingsSavedVersion = version;
             _ = ApplyMcpRuntimeAsync(settings.McpServer);
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
             SetLocalizedStatusText(McpSettingsStatusText, () => T("MCP 设置已保存。"));
             return true;
         }

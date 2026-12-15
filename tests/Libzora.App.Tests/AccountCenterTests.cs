@@ -92,7 +92,7 @@ public sealed partial class SettingsTests
             AssertWithinAccountViewport(Get<TextBox>("ConfirmPasswordBox"), Get<ScrollViewer>("AccountScrollViewer"));
             AssertWithinAccountViewport(Get<Button>("SubmitButton"), Get<ScrollViewer>("AccountScrollViewer"));
             Capture(scope.Window, "account-registration-action");
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
@@ -104,7 +104,7 @@ public sealed partial class SettingsTests
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
             Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
-            Assert.Equal("test_reader", Get<TextBlock>("UsernameText").Text);
+            Assert.Equal(AccountHttpHandler.TestUsername, Get<TextBlock>("UsernameText").Text);
             Assert.Equal(Libzora.Core.AccountRegion.International, (await service.GetStatusAsync()).Region);
             Assert.Equal(Libzora.Core.UiText.Get("国际区"), Get<TextBlock>("AccountRegionText").Text);
             Assert.Equal("reader@example.invalid", (await service.GetStatusAsync()).User!.Email);
@@ -138,7 +138,7 @@ public sealed partial class SettingsTests
             MountAccountCenter(scope, dialog);
             await Until(() => Get<Button>("SubmitButton").IsEnabled);
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -173,7 +173,7 @@ public sealed partial class SettingsTests
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
-            Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+            Assert.Equal(AccountHttpHandler.TestUsername, (await service.GetStatusAsync()).User!.Username);
         }
         finally { UnmountAccountCenter(scope, dialog); }
     });
@@ -202,7 +202,7 @@ public sealed partial class SettingsTests
             Assert.Contains("注册暂未上线", Get<Button>("SubmitButton").Content!.ToString());
             await Render();
             Capture(scope.Window, "account-registration-unavailable");
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;

@@ -24,7 +24,7 @@ public sealed partial class SettingsTests
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
-        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, "test_reader", AccountHttpHandler.TestPassword);
+        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword);
         var requests = handler.RequestCount;
         var window = new FeedbackWindow(service);
         try
@@ -70,7 +70,7 @@ public sealed partial class SettingsTests
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
-        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, "test_reader", AccountHttpHandler.TestPassword);
+        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword);
         var requests = handler.RequestCount;
         var draft = new FeedbackDraft { RequestId = Guid.NewGuid(), Type = FeedbackTypes.Bug, Content = "Fictional retired feedback report.",
             AppVersion = "test", Platform = "macos", PlatformVersion = "test", DeviceModel = "fictional" };

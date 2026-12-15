@@ -56,7 +56,8 @@ public partial class MainWindow
             return false;
         }
 
-        var localChangeVersionAtStart = _localSyncChanges.CaptureVersion();
+        var scheduledFor = _s3SyncStoredSettings;
+        var localChangeVersionAtStart = _localSyncChanges.BeginPass();
         var succeeded = false;
         var refreshAfterFailure = false;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
@@ -74,7 +75,17 @@ public partial class MainWindow
         try
         {
             if (_s3SettingsSaveTask is { IsCompleted: false } saving && !await saving) return false;
-            _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(token);
+            var current = await _s3SyncService.LoadSettingsAsync(token);
+            if (silent && (current.Suspended || !SyncScheduleTarget.Same(scheduledFor, current)
+                || !current.Settings.Enabled || !current.Settings.AutomaticSyncEnabled
+                || !_appSettings.NetworkEnabled)) return false;
+            if (!SyncScheduleTarget.Same(_s3SyncStoredSettings, current))
+            {
+                _localSyncChanges.SwitchTarget();
+                _lastS3SyncAt = null;
+            }
+            _s3SyncStoredSettings = current;
+            if (silent) _localSyncChanges.AutomaticStarted(DateTimeOffset.UtcNow);
             if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.ICloud)
             {
                 var readiness = await _s3SyncService.CheckProviderReadinessAsync(_s3SyncStoredSettings.Settings, token);
@@ -217,6 +228,10 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
+            if (exception is SyncRateLimitedException { RetryAfter: { } delay })
+                _localSyncChanges.Throttle(DateTimeOffset.UtcNow, delay);
+            else if (exception is AccountApiException { RetryAfterSeconds: int seconds })
+                _localSyncChanges.Throttle(DateTimeOffset.UtcNow, TimeSpan.FromSeconds(seconds));
             SoftwareLog.ErrorWithoutMessage("sync.run", exception, ("silent", silent));
             var errorMessage = exception.Message;
             Func<string> errorFactory = () => UiText.Localize(errorMessage);
@@ -248,6 +263,9 @@ public partial class MainWindow
             _s3SyncCompletion?.TrySetResult(succeeded);
             _s3SyncCompletion = null;
             SetS3SyncControlsBusy(false);
+            // A write during any pass (manual, startup or timer) needs another
+            // deadline. Never acknowledge a newer version on partial success.
+            ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
         }
 
         return succeeded;

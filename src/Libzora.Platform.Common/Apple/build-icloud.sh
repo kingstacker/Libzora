@@ -23,6 +23,15 @@ if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-O0 -g)
 fi
 
+case "${4:-standard}" in
+  standard) ;;
+  full-beta)
+    [[ ( "$native_rid" == ios-arm64 || "$native_rid" == osx-* ) &&
+       ( "$native_configuration" == Release || "$native_configuration" == Debug ) ]] || exit 2
+    native_flags+=(-DLIBZORA_FULL_BETA=1) ;;
+  *) print -u2 "Unknown iCloud bridge policy."; exit 2 ;;
+esac
+
 for unit in LibzoraICloud LibzoraCloudKit; do
   xcrun --sdk "$native_sdk" clang \
     -isysroot "$native_sdk_path" -target "$native_target" \

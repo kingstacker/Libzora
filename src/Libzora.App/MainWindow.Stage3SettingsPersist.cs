@@ -109,7 +109,6 @@ public partial class MainWindow
             _appSettings = settings;
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
             Environment.SetEnvironmentVariable("LIBZORA_CALIBRE_CONVERT",
                 string.IsNullOrWhiteSpace(settings.CalibrePath) ? null : settings.CalibrePath,
                 EnvironmentVariableTarget.Process);

@@ -9,6 +9,11 @@
     <AssemblyName>Libzora.Mobile.iOS</AssemblyName>
     <ApplicationId>com.kingstacker.libzora</ApplicationId>
     <ApplicationTitle>Libzora</ApplicationTitle>
+    <ApplicationTitle Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">Libzora Apple Sandbox</ApplicationTitle>
+    <DefineConstants Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">$(DefineConstants);LIBZORA_APPLE_STOREKIT_SANDBOX</DefineConstants>
+    <OutputPath Condition="'$(LibzoraFullBeta)' == 'true' And '$(Configuration)' == 'Debug' And '$(LibzoraDebugOutput)' != ''">$(LibzoraDebugOutput)</OutputPath>
+    <ApplicationTitle Condition="'$(LibzoraFullBeta)' == 'true'">Libzora Beta</ApplicationTitle>
+    <DefineConstants Condition="'$(LibzoraFullBeta)' == 'true'">$(DefineConstants);LIBZORA_FULL_BETA</DefineConstants>
     <AppIcon>Libzora</AppIcon>
     <ApplicationVersion>16</ApplicationVersion>
     <ApplicationDisplayVersion>1.1.8</ApplicationDisplayVersion>
@@ -21,8 +26,14 @@
     <UseSwiftUIFrontend Condition="'$(UseSwiftUIFrontend)' == ''">true</UseSwiftUIFrontend>
     <Registrar Condition="'$(UseSwiftUIFrontend)' == 'true'">static</Registrar>
     <DefineConstants Condition="'$(UseSwiftUIFrontend)' == 'true'">$(DefineConstants);LIBZORA_SWIFT_UI</DefineConstants>
+    <!-- Off until the international service is ready. QA must use a separate Debug bundle. -->
+    <DefineConstants Condition="'$(LibzoraOfficialCloudSandbox)' == 'true' And '$(Configuration)' == 'Debug'">$(DefineConstants);LIBZORA_OFFICIAL_CLOUD_SANDBOX</DefineConstants>
+    <DefineConstants Condition="'$(LibzoraOfficialCloud)' == 'true'">$(DefineConstants);LIBZORA_OFFICIAL_CLOUD</DefineConstants>
     <NativeSwiftOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-ui</NativeSwiftOutput>
     <ICloudNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-icloud</ICloudNativeOutput>
+    <AppleBuildPolicy>standard</AppleBuildPolicy>
+    <AppleBuildPolicy Condition="'$(LibzoraFullBeta)' == 'true'">full-beta</AppleBuildPolicy>
+    <ICloudNativeOutput Condition="'$(LibzoraFullBeta)' == 'true'">$(ICloudNativeOutput)-full-beta</ICloudNativeOutput>
     <ICloudNativeSourceRoot>$(MSBuildProjectDirectory)/../Libzora.Platform.Common/Apple</ICloudNativeSourceRoot>
     <!-- WidgetKit extensions share an App Group with the phone app. Device
          builds need a provisioning profile that includes
@@ -45,6 +56,7 @@
          the app installs but widget discovery cannot open the extension. -->
     <WidgetProvisioningProfile Condition="'$(WidgetProvisioningProfile)' == ''"></WidgetProvisioningProfile>
     <WidgetSwiftOutput>$(NativeSwiftOutput)-widgets</WidgetSwiftOutput>
+    <WidgetSwiftOutput Condition="'$(LibzoraFullBeta)' == 'true'">$(NativeSwiftOutput)-widgets-full-beta-$(ApplicationDisplayVersion)-$(ApplicationVersion)</WidgetSwiftOutput>
     <WidgetGeneratedEntitlements Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(WidgetProvisioningProfile)' != ''">$(WidgetSwiftOutput)/LibzoraWidgets.device.entitlements</WidgetGeneratedEntitlements>
     <WidgetCodesignEntitlements>$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements</WidgetCodesignEntitlements>
     <WidgetCodesignEntitlements Condition="'$(WidgetGeneratedEntitlements)' != ''">$(WidgetGeneratedEntitlements)</WidgetCodesignEntitlements>
@@ -52,6 +64,7 @@
          back to Entitlements.plist when both features are disabled. Explicit
          caller-provided entitlements always take precedence. -->
     <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
+    <CodesignEntitlements Condition="'$(LibzoraFullBeta)' == 'true'">$(MSBuildProjectDirectory)/Entitlements.FullBeta.plist</CodesignEntitlements>
     <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' == 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.plist</CodesignEntitlements>
     <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableWidgets)' == 'true' And '$(EnableICloud)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.Widgets.plist</CodesignEntitlements>
     <CodesignEntitlements Condition="'$(EnableAppleSignIn)' != 'true' And '$(EnableICloud)' == 'true' And '$(EnableWidgets)' != 'true' And '$(RuntimeIdentifier)' != '' And '$(CodesignEntitlements)' == ''">$(MSBuildProjectDirectory)/Entitlements.ICloud.plist</CodesignEntitlements>
@@ -203,9 +216,9 @@
 
   <Target Name="BuildICloudFoundationHelper" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
-          Inputs="$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
+          Inputs="$(ICloudNativeSourceRoot)/LibzoraContainer.h;$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
           Outputs="$(ICloudNativeOutput)/libLibzoraICloud.a">
-    <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot;" />
+    <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot; &quot;$(AppleBuildPolicy)&quot;" />
   </Target>
 
   <Target Name="StampSwiftAccountUiMode" BeforeTargets="BuildSwiftFrontend"
@@ -228,7 +241,7 @@
           Condition="'$(EnableWidgets)' == 'true' And '$(RuntimeIdentifier)' != ''"
           Inputs="@(SwiftWidgetSource);@(WidgetFontResource);@(WidgetCompanionResource);$(WidgetBuildScript);$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/LibzoraWidgets.iOS.entitlements;$(MSBuildProjectDirectory)/../../src/Libzora.Widgets/PrivacyInfo.xcprivacy;$(WidgetProvisioningProfile)"
           Outputs="$(WidgetSwiftOutput)/LibzoraWidgets.appex/LibzoraWidgets;$(WidgetGeneratedEntitlements)">
-    <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(WidgetProvisioningProfile)&quot;" />
+    <Exec Command="/bin/zsh &quot;$(WidgetBuildScript)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(WidgetSwiftOutput)&quot; &quot;$(Configuration)&quot; &quot;$(WidgetBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(WidgetProvisioningProfile)&quot; &quot;$(AppleBuildPolicy)&quot;" />
   </Target>
 
   <Target Name="NormalizeDeviceFrameworkManifests"
@@ -260,7 +273,73 @@
   </Target>
   <Target Name="VerifySignedAppleCapability" AfterTargets="_CodesignAppBundle"
           Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(EnableAppleSignIn)' == 'true' And '$(DesignTimeBuild)' != 'true'">
-    <Exec Command="/usr/bin/codesign -d --entitlements - &quot;$(AppBundleDir)&quot; 2&gt;/dev/null | /usr/bin/python3 -I -c &quot;import plistlib,sys; sys.exit(0 if 'Default' in plistlib.loads(sys.stdin.buffer.read()).get('com.apple.developer.applesignin', []) else 1)&quot;" />
+    <Exec Command="/usr/bin/codesign -d --entitlements - --xml &quot;$(AppBundleDir)&quot; 2&gt;/dev/null | /usr/bin/python3 -I -c &quot;import plistlib,sys; sys.exit(0 if 'Default' in plistlib.loads(sys.stdin.buffer.read()).get('com.apple.developer.applesignin', []) else 1)&quot;" />
+  </Target>
+  <Target Name="ValidateOfficialCloudMode" BeforeTargets="CoreCompile" Condition="'$(LibzoraOfficialCloudSandbox)' == 'true'">
+    <Error Condition="'$(Configuration)' != 'Debug' Or '$(ApplicationId)' != 'com.kingstacker.libzora.sync25r2isolated' Or '$(LibzoraOfficialCloud)' == 'true'"
+           Text="Official cloud sandbox requires a dedicated isolated Debug app and cannot be combined with production." />
+  </Target>
+  <!-- Keep the approved App Store code out of source; only the build host injects it. -->
+  <PropertyGroup>
+    <CollectAppManifestsDependsOn>$(CollectAppManifestsDependsOn);AddIOSExportComplianceManifest</CollectAppManifestsDependsOn>
+  </PropertyGroup>
+  <Target Name="AddIOSExportComplianceManifest"
+          Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(ApplicationId)' == 'com.kingstacker.libzora' And '$(Configuration)' == 'Release' And ('$(LibzoraFullBeta)' == 'true' Or '$(LibzoraProductionAccounts)' == 'true')">
+    <Error Condition="'$(EnableCodeSigning)' != 'false' And '$(LIBZORA_IOS_EXPORT_COMPLIANCE_CODE)' == ''"
+           Text="For signed iOS distribution, configure LIBZORA_IOS_EXPORT_COMPLIANCE_CODE on the signing host." />
+    <Error Condition="'$(LIBZORA_IOS_EXPORT_COMPLIANCE_CODE)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(LIBZORA_IOS_EXPORT_COMPLIANCE_CODE)', '^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$'))"
+           Text="Invalid iOS export compliance configuration." />
+    <PropertyGroup Condition="'$(LIBZORA_IOS_EXPORT_COMPLIANCE_CODE)' != ''">
+      <_LibzoraExportComplianceManifest>$(IntermediateOutputPath)LibzoraExportCompliance.plist</_LibzoraExportComplianceManifest>
+    </PropertyGroup>
+    <MakeDir Condition="'$(_LibzoraExportComplianceManifest)' != ''" Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile Condition="'$(_LibzoraExportComplianceManifest)' != ''"
+        File="$(_LibzoraExportComplianceManifest)" Overwrite="true" WriteOnlyWhenDifferent="true"
+        Lines="&lt;plist version=&quot;1.0&quot;&gt;&lt;dict&gt;&lt;key&gt;ITSEncryptionExportComplianceCode&lt;/key&gt;&lt;string&gt;$(LIBZORA_IOS_EXPORT_COMPLIANCE_CODE)&lt;/string&gt;&lt;/dict&gt;&lt;/plist&gt;" />
+    <ItemGroup Condition="'$(_LibzoraExportComplianceManifest)' != ''">
+      <PartialAppManifest Include="$(_LibzoraExportComplianceManifest)" />
+      <FileWrites Include="$(_LibzoraExportComplianceManifest)" />
+    </ItemGroup>
+  </Target>
+  <!-- The SDK tracks the manifest's path but not edits to its content. -->
+  <ItemGroup>
+    <_CompileAppManifestInputFile Include="Info.plist" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LibzoraFullBeta)' == 'true'">
+    <PartialAppManifest Include="Info.FullBeta.plist" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LibzoraFullBeta)' != 'true'">
+    <PartialAppManifest Include="Info.ICloud.plist" />
+  </ItemGroup>
+  <!-- Use global switches so referenced projects and native helpers agree on the backend.
+       Unsigned tools, custom application IDs and isolated legacy fixtures are not releases. -->
+  <Target Name="ValidateIOSAccountChannel" BeforeTargets="PrepareForBuild;CoreCompile"
+          Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(ApplicationId)' == 'com.kingstacker.libzora' And '$(EnableCodeSigning)' != 'false'">
+    <Error Condition="'$(LibzoraFullBeta)' != 'true' And '$(LibzoraProductionAccounts)' != 'true' And '$(LibzoraAppleStoreKitSandbox)' != 'true'"
+           Text="Select an explicit iOS channel. Use scripts/build-ios-full-beta.py --debug-device for development." />
+    <Error Condition="'$(LibzoraProductionAccounts)' == 'true' And ('$(Configuration)' != 'Release' Or ('$(EnableICloud)' == 'true' And '$(ICloudContainerEnvironment)' != 'Production'))"
+           Text="Production iOS is App Store Release only, with Production iCloud." />
+  </Target>
+  <Target Name="ValidateFullBeta" BeforeTargets="PrepareForBuild;CoreCompile"
+          DependsOnTargets="ValidateLibzoraFullBetaBuild" Condition="'$(LibzoraFullBeta)' == 'true'">
+    <Error Condition="'$(ApplicationId)' != 'com.kingstacker.libzora' Or '$(RuntimeIdentifier)' != 'ios-arm64' Or '$(_SdkIsSimulator)' == 'true' Or '$(EnableAccountUi)' != 'true' Or '$(EnableIosSyncBuyout)' != 'true' Or '$(UseSwiftUIFrontend)' != 'true' Or '$(EnableAppleSignIn)' != 'true'"
+           Text="Full Beta requires the registered iOS app, native account, Apple sign-in and StoreKit." />
+    <Error Condition="'$(EnableWidgets)' != 'true' Or '$(WidgetBundleId)' != 'com.kingstacker.libzora.widgets' Or '$(EnableICloud)' != 'true' Or '$(CodesignEntitlements)' != '$(MSBuildProjectDirectory)/Entitlements.FullBeta.plist'"
+           Text="Full Beta requires WidgetKit and only the Beta container." />
+    <Error Condition="('$(Configuration)' == 'Release' And '$(ICloudContainerEnvironment)' != 'Production') Or ('$(Configuration)' == 'Debug' And ('$(ICloudContainerEnvironment)' != 'Development' Or '$(ArchiveOnBuild)' == 'true'))"
+           Text="TestFlight requires Production on the Beta container; direct Debug requires Development and cannot be archived." />
+    <Error Condition="'$(BuildIpa)' == 'true' Or ('$(EnableCodeSigning)' != 'false' And (!Exists('$(WidgetProvisioningProfile)') Or '$(CodesignProvision)' == '' Or ('$(Configuration)' == 'Release' And ('$(ArchiveOnBuild)' != 'true' Or !$(CodesignKey.StartsWith('Apple Distribution: ')))) Or ('$(Configuration)' == 'Debug' And !$(CodesignKey.StartsWith('Apple Development: ')))))"
+           Text="Use the Beta build entry point with matching app and widget signing profiles." />
+  </Target>
+  <ItemGroup Condition="'$(LibzoraProductionAccounts)' == 'true'">
+    <PartialAppManifest Include="Info.AccountProduction.plist" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">
+    <PartialAppManifest Include="Info.AccountAppleSandbox.plist" />
+  </ItemGroup>
+  <Target Name="ValidateAppleStoreKitSandbox" BeforeTargets="CoreCompile" Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">
+    <Error Condition="'$(ApplicationId)' != 'com.kingstacker.libzora' Or '$(EnableIosSyncBuyout)' != 'true' Or '$(EnableWidgets)' == 'true' Or '$(EnableICloud)' == 'true' Or '$(EnableAppleSignIn)' == 'true' Or '$(ArchiveOnBuild)' == 'true' Or '$(BuildIpa)' == 'true'"
+           Text="Apple StoreKit sandbox must use the registered bundle as a Debug app, with the purchase UI, without shared capabilities or an archive/IPA." />
   </Target>
   <Target Name="ValidateSyncBuyout" BeforeTargets="CoreCompile" Condition="'$(EnableIosSyncBuyout)' == 'true'">
     <Error Condition="'$(EnableAccountUi)' != 'true' Or '$(UseSwiftUIFrontend)' != 'true' Or !Exists('NativeUI/NativeStoreKit.swift')"

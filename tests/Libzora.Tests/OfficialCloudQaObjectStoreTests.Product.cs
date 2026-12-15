@@ -1,0 +1,276 @@
+using System.Net;
+using System.Text;
+using Libzora.Core;
+using Libzora.Infrastructure;
+using Libzora.TestFixtures;
+
+namespace Libzora.Tests;
+
+public sealed partial class OfficialCloudQaObjectStoreTests
+{
+    [Fact]
+    public Task CompiledFullBetaSyncsEncryptedBooksOnDemand() => AccountServerEndpoints.IsFullBetaBuild
+        ? ProductEntryPointSyncsCiphertextWithOnDemandDownloadAndKeepsPersonalStorage(sandbox: true) : Task.CompletedTask;
+
+    [Fact]
+    public Task CompiledProductionRetention() => AccountServerEndpoints.IsProductionBuild
+        ? ProductEntryPointSyncsCiphertextWithOnDemandDownloadAndKeepsPersonalStorage(sandbox: false) : Task.CompletedTask;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProductEntryPointSyncsCiphertextWithOnDemandDownloadAndKeepsPersonalStorage(bool sandbox)
+    {
+        const string text = "Synthetic product sync verification, not user data.";
+        var owner = Guid.NewGuid();
+        var remote = new DuplexQaFixture(sandbox);
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var httpA = ProductHttp(owner, remote);
+        using var httpB = ProductHttp(owner, remote);
+        var pathsA = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "product-a")), AccountRegion.International);
+        var pathsB = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "product-b")), AccountRegion.International);
+        var protector = new TestHelpers.PlaintextSecretProtector();
+        using var accountA = ProductAccount(pathsA, protector, httpA, sandbox);
+        using var accountB = ProductAccount(pathsB, protector, httpB, sandbox);
+        await accountA.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        await accountB.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+
+        var factoryA = Factory(accountA, remote, "one");
+        var factoryB = Factory(accountB, remote, "two");
+        var engineA = ProductEngine(pathsA, protector, accountA, factoryA);
+        var engineB = ProductEngine(pathsB, protector, accountB, factoryB);
+        var libA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+        var libB = new SqliteBookLibraryService(pathsB, new BookMetadataService());
+        var readerA = new ReaderDataService(pathsA);
+        var readerB = new ReaderDataService(pathsB);
+        await libA.InitializeAsync();
+        await libB.InitializeAsync();
+        await readerA.InitializeAsync();
+        await readerB.InitializeAsync();
+        var file = Path.Combine(_root, "synthetic-book.txt");
+        await File.WriteAllTextAsync(file, text);
+        await libA.ImportAsync([file]);
+        var book = Assert.Single(await libA.SearchAsync());
+        var source = Assert.Single(book.Files);
+        await readerA.SaveProgressAsync(new(book.Id, source.Id, "chapter1", null, 0, 19, 43, 0, DateTimeOffset.UtcNow));
+
+        const string deviceA = "a4103210b83945afa40679760554bc21";
+        const string deviceB = "a4103210b83945afa40679760554bc22";
+        var personal = new S3SyncSettings
+        {
+            AccountRegion = AccountRegion.International, EncryptionKey = "synthetic-backup-key", Prefix = "personal-books",
+            Endpoint = "https://reader.example.invalid", AccessKey = "fictional-identity", SecretKey = "fictional-secret",
+            WebDavPassword = "fictional-webdav", WebDavUsername = "fictional-reader", PathStyle = true, SkipTlsVerify = true
+        };
+        await new S3SyncSettingsStore(pathsA, protector).SaveAsync(deviceA, personal);
+        await new S3SyncSettingsStore(pathsB, protector).SaveAsync(deviceB, personal);
+        var request = personal with { Provider = SyncProvider.OfficialCloud, Prefix = "libzora", Enabled = true, ProviderChosenByUser = true };
+        await engineA.SaveConnectionUsingLocalKeyAsync(deviceA, request with { EncryptionKey = "ignored-ui-input" }, default);
+        await engineB.SaveConnectionUsingLocalKeyAsync(deviceB, request with { EncryptionKey = "ignored-ui-input" }, default);
+        var a = (await engineA.LoadSettingsAsync()).Settings;
+        var b = (await engineB.LoadSettingsAsync()).Settings;
+        Assert.True(a.Enabled);
+        Assert.Equal(owner, a.AccountUserId);
+        Assert.Equal(origin, a.AccountServerUrl);
+        Assert.Equal(personal.EncryptionKey, a.EncryptionKey);
+        Assert.Equal(personal.SecretKey, a.SecretKey);
+        Assert.Equal(personal.WebDavPassword, a.WebDavPassword);
+        Assert.Equal(personal.Prefix, a.PersonalStoragePrefix);
+        Assert.True(a.SkipTlsVerify);
+        Assert.Equal("", factoryA.Normalize(a).Endpoint);
+        Assert.Equal("", factoryA.Normalize(a).SecretKey);
+        Assert.Equal("", factoryA.Normalize(a).WebDavPassword);
+        Assert.False(factoryA.Normalize(a).SkipTlsVerify);
+
+        Assert.False((await engineA.SyncAsync(deviceA, a)).IsPartial);
+        if (AccountServerEndpoints.IsFullBetaBuild)
+        {
+            // A newly signed-in device has not merged or downloaded any of this user's books.
+            Assert.Empty(await libB.SearchAsync());
+            var session = await accountB.GetStatusAsync();
+            var scope = OfficialCloudQaObjectStore.ValidateAccount(session, b);
+            var archived = Path.Combine(_root, "isolated.libzora");
+            var restored = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "isolated")), AccountRegion.International);
+            await new S3SyncSettingsStore(restored, protector).SaveAsync(deviceB, personal);
+            var published = remote.Published.ToDictionary(x => x.Key, x => x.Value.Version);
+            remote.RestrictToReads = true;
+            await engineB.ExportBetaCloudAsync(scope, archived);
+            Assert.Empty(await libB.SearchAsync());
+            Assert.Equal(published, remote.Published.ToDictionary(x => x.Key, x => x.Value.Version));
+            await new SqliteBookLibraryService(restored, new BookMetadataService()).InitializeAsync();
+            await new ReaderDataService(restored).InitializeAsync();
+            await new AppBackupService(restored, protector).ImportAsync(archived);
+            var restoredLibrary = new SqliteBookLibraryService(restored, new BookMetadataService());
+            var restoredReader = new ReaderDataService(restored);
+            await restoredLibrary.InitializeAsync();
+            await restoredReader.InitializeAsync();
+            var recovered = Assert.Single(Assert.Single(await restoredLibrary.SearchAsync()).Files);
+            Assert.Equal(await File.ReadAllBytesAsync(libA.GetAbsoluteFilePath(source)),
+                await File.ReadAllBytesAsync(restoredLibrary.GetAbsoluteFilePath(recovered)));
+            Assert.Equal(43, (await restoredReader.GetProgressAsync(recovered.Id))!.ProgressPercent);
+            using var exportOnly = factoryB.MakeStore(b, scope);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => exportOnly.DeleteAsync(published.Keys.First(), default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => exportOnly.TestWriteAsync("libzora", default));
+            remote.RestrictToReads = false;
+        }
+        var received = await engineB.SyncAsync(deviceB, b);
+        Assert.False(received.IsPartial, received.Warning);
+        Assert.Equal(1, received.BooksAdded);
+        Assert.Equal(0, received.FilesDownloaded);
+        var destination = Assert.Single(Assert.Single(await libB.SearchAsync()).Files);
+        if (sandbox ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)
+        {
+            var session = await accountB.GetStatusAsync();
+            var scope = OfficialCloudQaObjectStore.ValidateAccount(session, b, origin, DateTimeOffset.UtcNow);
+            remote.RestrictToReads = true;
+            foreach (var days in new[] { 7, 30 })
+            {
+                remote.RetainedDays = days;
+                remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(1 - days);
+                foreach (var day in days == 7 ? new[] { 0, 5, 6 } : new[] { 0, 23, 29 })
+                {
+                    remote.ReminderDay = day;
+                    Assert.Equal(remote.ReminderId, (await accountB.GetOfficialCloudStorageAsync()).Retention!.NoticeId);
+                }
+                remote.ReminderDay = 2;
+                var grant = await accountB.GetOfficialCloudStorageAsync();
+                Assert.Null(grant.Retention!.NoticeId);
+                Assert.False(grant.SyncAvailable);
+                Assert.True(grant.Retention?.MayRead(DateTimeOffset.UtcNow));
+                Assert.False(grant.Retention!.MayRead(grant.Retention.RetentionExpiresAt));
+                await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => engineB.SyncAsync(deviceB, b));
+                var archived = Path.Combine(_root, $"retained-{days}.libzora");
+                await engineB.ExportReadOnlyCloudAsync(scope, archived);
+                Assert.True(File.Exists(archived));
+                remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(-days);
+                foreach (var status in new[] { "readonly", "deletion_pending", "deleted" })
+                {
+                    remote.RetentionState = status;
+                    Assert.False((await accountB.GetOfficialCloudStorageAsync()).Retention!.MayRead(DateTimeOffset.UtcNow));
+                    await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() =>
+                        engineB.EnsureBookFileDownloadedAsync(deviceB, b, destination));
+                }
+                remote.RetentionState = "readonly";
+                remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(1 - days);
+            }
+        }
+        var local = await engineB.EnsureBookFileDownloadedAsync(deviceB, b, destination);
+        Assert.True(File.Exists(local));
+        if (remote.RestrictToReads)
+        {
+            Assert.Equal(await File.ReadAllBytesAsync(libA.GetAbsoluteFilePath(source)), await File.ReadAllBytesAsync(local));
+            remote.RetainedDays = 8;
+            Assert.Equal(OfficialCloudStorageState.Unavailable, (await accountB.GetOfficialCloudStorageAsync()).State);
+            remote.RetainedDays = 0;
+            remote.RestrictToReads = false;
+            Assert.True((await accountB.GetOfficialCloudStorageAsync()).SyncAvailable);
+            Assert.False((await engineB.SyncAsync(deviceB, b)).IsPartial);
+        }
+        Assert.Equal(43, (await readerB.GetProgressAsync(destination.Id))!.ProgressPercent);
+        Assert.All(remote.Published, pair =>
+        {
+            Assert.StartsWith("regions/international/libzora/", pair.Key);
+            Assert.DoesNotContain(text, Encoding.UTF8.GetString(pair.Value.Payload));
+            Assert.True(pair.Value.Payload.AsSpan().StartsWith("LIBZORA-SYNC1"u8)
+                || pair.Value.Payload.AsSpan().StartsWith("LIBZORA-SYNC3"u8));
+        });
+    }
+
+    [Theory]
+    [InlineData(false, "cloud", false, false)]
+    [InlineData(true, null, true, false)]
+    [InlineData(true, "future_tier", true, false)]
+    [InlineData(true, "trial", true, true)]
+    public async Task ProductRequiresASeparateLiveCloudOfferAndEntitlement(bool offered, string? plan,
+        bool expectOffered, bool expectGrant)
+    {
+        var remote = new DuplexQaFixture { Offering = offered, Plan = plan };
+        var protector = new TestHelpers.PlaintextSecretProtector();
+        using var client = ProductHttp(Guid.NewGuid(), remote);
+        using var accounts = ProductAccount(new(_root), protector, client, sandbox: true);
+        await accounts.SignInAsync(OfficialCloudEndpoints.Control(true), "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var status = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(expectOffered, status.SyncOffered);
+        Assert.Equal(expectGrant, status.SyncAvailable);
+        using var tracking = await new DeviceMembershipService(accounts).TrackSyncAsync(SyncProvider.OfficialCloud, default);
+        if (expectGrant)
+            Assert.NotNull(await tracking.AuthorizeAsync());
+        else
+            await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => tracking.AuthorizeAsync());
+        Assert.Empty(remote.Published);
+    }
+
+    [Fact]
+    public void EnvironmentPinsCannotCrossAndHistoricalProviderRemainsRetired()
+    {
+        var qa = SignedUrl();
+        var prod = new Uri(qa.AbsoluteUri.Replace("/fixture-r2-legacy/",
+            $"/{OfficialCloudEndpoints.OfflineFixtureProductionBucket}/", StringComparison.Ordinal));
+        Assert.Equal(prod, OfficialCloudQaObjectStore.PinnedDownloadUri(prod, sandbox: false, offlineFixture: true));
+        Assert.Throws<InvalidDataException>(() => OfficialCloudQaObjectStore.PinnedDownloadUri(qa, sandbox: false, offlineFixture: true));
+        Assert.Throws<InvalidDataException>(() => OfficialCloudQaObjectStore.PinnedDownloadUri(prod, sandbox: true, offlineFixture: true));
+        Assert.False(OfficialCloudEndpoints.SupportsWorker(true, "worker", "uploads.legacy.example.invalid", 999, sandbox: false));
+        var legacy = S3SyncSettings.Normalize(new() { Provider = SyncProvider.AccountServer, Enabled = true });
+        Assert.False(legacy.Enabled);
+        Assert.NotEqual(SyncProvider.OfficialCloud, legacy.Provider);
+    }
+
+    [Fact]
+    public void ProductionReadPinUsesOnlyTheCanonicalBucketAuthorityAndObjectPath()
+    {
+        var qa = SignedUrl();
+        var bucket = OfficialCloudEndpoints.OfflineFixtureProductionBucket;
+        var pinned = qa.OriginalString.Replace("/fixture-r2-legacy/", $"/{bucket}/", StringComparison.Ordinal);
+        var good = new Uri(pinned);
+        Assert.Equal(good, OfficialCloudQaObjectStore.PinnedDownloadUri(good, sandbox: false, offlineFixture: true));
+        // A fixture can never serve as the production path, even if a caller supplies
+        // a different trusted hostname outside this offline test.
+        Assert.False(OfficialCloudEndpoints.AllowsReadPath(good.AbsolutePath, sandbox: false, offlineFixture: false));
+        string[] nonCanonical =
+        [
+            pinned.Replace("https://", "http://", StringComparison.Ordinal),
+            pinned.Replace(ReadHost, "name@" + ReadHost, StringComparison.Ordinal),
+            pinned.Replace(ReadHost, ReadHost + ":443", StringComparison.Ordinal),
+            pinned.Replace(ReadHost, ReadHost + ".example.invalid", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", "/other-bucket/", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", "/%66" + bucket[1..] + "/", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", $"/{bucket}%2f", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", $"/{bucket}//", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", $"/duplicate/../{bucket}/", StringComparison.Ordinal),
+            pinned.Replace($"/{bucket}/", $"/duplicate/%2E%2E/{bucket}/", StringComparison.Ordinal),
+            pinned.Replace("/official/", "/%6Ffficial/", StringComparison.Ordinal),
+            pinned.Replace("/international/", "/other/", StringComparison.Ordinal),
+            pinned.Replace("?", "/extra?", StringComparison.Ordinal),
+            pinned + "#fragment"
+        ];
+        foreach (var candidate in nonCanonical)
+            Assert.Throws<InvalidDataException>(() =>
+                OfficialCloudQaObjectStore.PinnedDownloadUri(new Uri(candidate), sandbox: false, offlineFixture: true));
+    }
+
+    private OfficialCloudProviderFactory Factory(AccountService accounts, DuplexQaFixture mock, string leaf) =>
+        new(accounts, Path.Combine(_root, "product-cache", leaf), () => new Handler(mock.ReadAsync), () => new Handler(mock.WorkerAsync));
+
+    private static S3SyncService ProductEngine(AppPaths paths, ISecretProtector protector, AccountService accounts, OfficialCloudProviderFactory factory) =>
+        new(paths, protector, accounts, AccountRegion.International, new DeviceMembershipService(accounts) { RequireSyncBuyout = true },
+            SyncProviderRegistry.CreateDefault().Register(factory));
+
+    private static AccountService ProductAccount(AppPaths paths, ISecretProtector protector, HttpClient client, bool sandbox) =>
+        new(paths, protector, client, dataRegion: AccountRegion.International,
+            defaultServerUrl: _ => OfficialCloudEndpoints.Control(sandbox), officialCloudProduct: true, officialCloudProductSandbox: sandbox);
+
+    private static HttpClient ProductHttp(Guid account, DuplexQaFixture remote) => CreateAccountClient(account, (request, token) =>
+    {
+        var segments = request.RequestUri!.Segments;
+        if (request.RequestUri.AbsolutePath.StartsWith("/api/accounts/", StringComparison.Ordinal)
+            && Guid.TryParse(segments[^1], out var device))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var member = new AccountMembership(account, AccountRegion.International, "free", false, null,
+                MemberEntitlements.DeviceLimit, 1, 0, 0, 0, 0, 0, 0, 0, 0, null);
+            return Task.FromResult(Reply(new DeviceFeatureStatus(member,
+                [new(device, "fixture", "fixture", "active", now, now)], device)));
+        }
+        return remote.VpsAsync(request, token);
+    });
+}

@@ -47,7 +47,7 @@ public sealed partial class S3SyncIntegrationTests
         future.Books.Single().ExtensionData = FutureField("book");
         future.Files.Single().ExtensionData = FutureField("file");
         future.Settings!.App.ExtensionData = FutureField("app");
-        future.Settings.App.DefaultReaderLayout = future.Settings.App.DefaultReaderLayout with
+        future.Settings.App.DefaultReaderLayout = future.Settings.App.DefaultReaderLayout! with
         { ExtensionData = FutureField("layout") };
         bucket.Objects[a.SnapshotKey] = MemoryBucket.Encode(future);
         await using var b = await Device.CreateAsync(bucket);
@@ -67,7 +67,7 @@ public sealed partial class S3SyncIntegrationTests
         Assert.Equal("Local edit", result.Books.Single().Title);
         Assert.Equal("file", result.Files.Single().ExtensionData!["FutureFeature"].GetString());
         Assert.Equal("app", result.Settings!.App.ExtensionData!["FutureFeature"].GetString());
-        Assert.Equal("layout", result.Settings.App.DefaultReaderLayout.ExtensionData!["FutureFeature"].GetString());
+        Assert.Equal("layout", result.Settings.App.DefaultReaderLayout!.ExtensionData!["FutureFeature"].GetString());
     }
 
     [Fact]

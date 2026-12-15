@@ -75,7 +75,7 @@ public sealed class DeviceMembershipTests
                         new BookFile { Sha256 = new string('a', 64), RelativePath = "books/fictional.epub" }); break;
                 }
             });
-            if (provider == SyncProvider.AccountServer) Assert.Contains("官方云同步已移除", error.Message);
+            if (provider == SyncProvider.AccountServer) Assert.Equal(MemberEntitlements.AccountCloudRequirement, error.Message);
             else Assert.IsType<DeviceFeatureRequiredException>(error);
             Assert.Equal(0, creations);
         }
@@ -591,7 +591,7 @@ public sealed class DeviceMembershipTests
             else await sync.EnsureBookFileDownloadedAsync(Guid.NewGuid().ToString("N"), settings,
                 new BookFile { Sha256 = new string('a', 64), RelativePath = "books/fictional.epub" });
         });
-        Assert.Contains("官方云同步已移除", error.Message);
+        Assert.Equal(MemberEntitlements.AccountCloudRequirement, error.Message);
         Assert.Equal(0, creations); Assert.Equal(0, scope.Handler.FeatureChecks);
     }
 

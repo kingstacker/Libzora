@@ -15,25 +15,6 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
-    private static bool AiSyncSettingsEqual(S3SyncAiSettings? left, S3SyncAiSettings? right) =>
-        left is null || right is null
-            ? left is null && right is null
-            : string.Equals(left.Provider, right.Provider, StringComparison.Ordinal)
-              && string.Equals(left.BaseUrl, right.BaseUrl, StringComparison.Ordinal)
-              && string.Equals(left.Model, right.Model, StringComparison.Ordinal);
-
-    private static bool EmailSyncSettingsEqual(
-        S3SyncKindleEmailSettings? left,
-        S3SyncKindleEmailSettings? right) =>
-        left is null || right is null
-            ? left is null && right is null
-            : string.Equals(left.KindleEmailAddress, right.KindleEmailAddress, StringComparison.OrdinalIgnoreCase)
-              && string.Equals(left.SenderEmailAddress, right.SenderEmailAddress, StringComparison.OrdinalIgnoreCase)
-              && string.Equals(left.SmtpHost, right.SmtpHost, StringComparison.OrdinalIgnoreCase)
-              && left.SmtpPort == right.SmtpPort
-              && string.Equals(left.SmtpUsername, right.SmtpUsername, StringComparison.Ordinal)
-              && left.EnableSsl == right.EnableSsl;
-
     private S3SyncSettings NormalizeTransferSettings(S3SyncSettings settings)
     {
         // Check before migration: an explicit removed provider must never use

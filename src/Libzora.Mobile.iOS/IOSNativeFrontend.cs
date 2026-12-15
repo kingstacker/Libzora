@@ -693,7 +693,7 @@ internal sealed partial class IOSNativeFrontend
         _readerSessionId = null;
         _readerCancellation?.Dispose();
         _readerCancellation = null;
-        _shell.RequestAutoSync(MobileShell.AutoSyncGap.AfterReading);
+        _shell.RequestReaderExitSync();
         _widgetSnapshots.Schedule();
         UpdateReaderCacheWarmupState();
     }

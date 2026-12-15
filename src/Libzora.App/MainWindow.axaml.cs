@@ -323,6 +323,7 @@ public partial class MainWindow : Window
             handledEventsToo: true);
         _library.DataChanged += LocalLibraryDataChanged;
         _readerData.DataChanged += LocalReaderDataChanged;
+        _appSettingsStore.SyncedPreferencesChanged += LocalSyncedPreferencesChanged;
         InitializeS3SyncIndicator();
         _readerAiThinkingAnimationTimer.Tick += (_, _) => TickReaderAiThinkingAnimation();
         if (modules.HasStartupSettings && !_appSettings.OnboardingCompleted)

@@ -31,6 +31,12 @@ internal sealed partial class IOSNativeFrontend
             return Data();
         }
 
+        if (AccountServerEndpoints.IsFullBetaBuild && command is ("settings.membership.storekit.configuration"
+            or "settings.membership.storekit.verify"))
+        {
+            var access = await _shell.Modules.Accounts.Service.GetBetaAccessAsync(ExpectedAccountScope(args), token);
+            if (access.BetaState != "internal") throw new InvalidOperationException(UiText.Get("公测账号不支持购买。"));
+        }
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;
@@ -250,22 +256,41 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")), ("retryAfterSeconds", verifyRetry));
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token, ExpectedAccountScope(args));
+            case "settings.privacy.cloudMetrics":
+            {
+                var scope = ExpectedAccountScope(args);
+                var accounts = modules.Accounts.Service;
+                if (args.TryGetProperty("enabled", out var toggle))
+                    await accounts.SetCloudMetricsAsync(scope, toggle.GetBoolean(), token);
+                return Data(("available", AccountService.SupportsCloudMetrics(scope)),
+                    ("enabled", accounts.CloudMetricsEnabled(scope)));
+            }
+            case "settings.membership.officialCloudStatus":
+                return await ReadOfficialCloudStorageAsync(args, token);
             case "settings.membership.get":
                 return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
 #if LIBZORA_IOS_SYNC_BUYOUT
+            case "settings.membership.storekit.cloud.configuration":
+                return await modules.Accounts.Service.GetCloudStoreKitConfigurationAsync(ExpectedAccountScope(args), token);
+            case "settings.membership.storekit.cloud.verify":
+                await modules.Accounts.Service.VerifyCloudStoreKitTransactionAsync(ExpectedAccountScope(args),
+                    Text(args, "productId"), Text(args, "transactionId"), Text(args, "storeKitEnvironment"), token);
+                return Data(("verified", true));
             case "settings.membership.storekit.configuration":
                 return await modules.Accounts.Service.GetStoreKitConfigurationAsync(ExpectedAccountScope(args), token);
             case "settings.membership.storekit.verify":
                 return await modules.Accounts.Service.VerifyStoreKitTransactionAsync(ExpectedAccountScope(args),
-                    Text(args, "productId"), Text(args, "transactionId"), token);
+                    Text(args, "productId"), Text(args, "transactionId"), token, OptionalText(args, "storeKitEnvironment"));
 #endif
             case "settings.membership.trialClaim":
                 var trialScope = ExpectedAccountScope(args);
                 if (trialScope.Region != AccountRegion.International
                     || !string.Equals(trialScope.ServerUrl,
-                        AccountServerEndpoints.Resolve(trialScope.Region, environmentOverride: null), StringComparison.Ordinal))
+                        IOSNativeRequestPolicy.InternationalAccountEndpoint, StringComparison.Ordinal))
                     throw new InvalidOperationException(UiText.Get("当前暂未开放试用领取。"));
-                await modules.Accounts.Membership.ClaimTrialAsync(token, trialScope);
+                // User-confirmed duration is a precondition, never a requested grant.
+                var displayedDays = args.GetProperty("trialDays").GetInt32();
+                await modules.Accounts.Membership.ClaimTrialAsync(token, trialScope, displayedDays);
                 return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
             case "settings.membership.kick":
                 await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);

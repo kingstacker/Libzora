@@ -35,11 +35,25 @@ internal sealed partial class IOSNativeFrontend
         // Preview uses a recent in-memory device observation for this exact
         // session. It never calls the membership API or contacts storage.
         if (command == "settings.sync.get")
-            return await ReadSyncPageAsync(service, token);
+            return await ReadSyncPageAsync(service, args, token);
 
         var expected = ExpectedAccountScope(args);
+        // Network-backed, scoped presentation only. The ordinary settings page
+        // stays local and never treats Pro or a cached quota as a transfer grant.
+        if (command == "settings.sync.official")
+            return await ReadOfficialCloudStorageAsync(args, token, forSync: true);
+
         var current = await service.LoadLocalConnectionProfileAsync(token);
         var settings = command == "settings.sync.run" ? current.Settings : ReadSyncSettings(args, current.Settings);
+        if (settings.Provider == SyncProvider.OfficialCloud)
+        {
+            var source = command == "settings.sync.run" ? args : args.GetProperty("settings");
+            if (!settings.Enabled || !IOSNativeRequestPolicy.IsOfficialCloudCommand(command, OptionalText(source, "providerId"))
+                || !HasOfficialCloudProvider(service)
+                || !IOSNativeRequestPolicy.MayCheckOfficialCloud(
+                    await modules.Accounts.Service.GetStatusAsync(cancellationToken: token), modules.DataRegion, DateTimeOffset.UtcNow))
+                throw new InvalidOperationException(UiText.Get("官方云空间暂未开放。"));
+        }
         using var syncScope = await modules.Accounts.Membership.TrackSyncAsync(settings.Provider, token);
         syncScope.RequireScope(expected);
         token = syncScope.Token;
@@ -101,7 +115,8 @@ internal sealed partial class IOSNativeFrontend
 
     private static string SyncAccessMessage(string source) => source switch
     {
-        SyncBuyoutSession.Requirement => UiText.Get("本地阅读和备份免费。7 天试用期内与永久买断享有相同的多端同步功能。"),
+        SyncBuyoutSession.OfficialCloudRequirement => UiText.Get("官方云同步需要有效的云订阅或云试用。"),
+        SyncBuyoutSession.Requirement => UiText.Get("本地阅读和备份免费。试用期内与永久买断享有相同的多端同步功能。"),
         SyncBuyoutSession.WrongAccount => UiText.Get("请登录保存此连接的原 Libzora 账号。"),
         SyncBuyoutSession.Unbound => UiText.Get("同步已暂停。请确认并保存设置，将此连接绑定至当前账号。"),
         SyncBuyoutSession.Unavailable => UiText.Get("此区域的账号同步功能尚未开放，本地阅读不受影响。"),
@@ -109,11 +124,17 @@ internal sealed partial class IOSNativeFrontend
         _ => UiText.Localize(source)
     };
 
-    private async Task<object> ReadSyncPageAsync(S3SyncService service, CancellationToken token)
+    private static bool HasOfficialCloudProvider(S3SyncService service) =>
+        service.AvailableProviders.Any(option => option.Provider == SyncProvider.OfficialCloud && option.Id == OfficialCloudProviderFactory.ProviderId);
+
+    private async Task<object> ReadSyncPageAsync(S3SyncService service, JsonElement args, CancellationToken token)
     {
         var account = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
         var now = DateTimeOffset.UtcNow;
-        var available = service.AvailableProviders.Select(provider =>
+        // Official is appended to the Swift picker only after an authenticated
+        // capability reply. Never advertise a retired/custom lookalike.
+        var available = service.AvailableProviders.Where(provider => provider.Provider != SyncProvider.OfficialCloud
+            && provider.Id != OfficialCloudProviderFactory.ProviderId).Select(provider =>
             Data(("provider", (int)provider.Provider), ("providerId", provider.Id), ("displayName", provider.DisplayName))).ToArray();
         object Preview(AccountStatus status, string message) =>
             Data(("settings", SyncFormData(new S3SyncSettings())), ("hasKey", false),
@@ -130,7 +151,7 @@ internal sealed partial class IOSNativeFrontend
             ? BoundedPerkDeadline(account, _perkStatus, _verifiedAt, now) : null;
         var summary = !AccountAvailability.IsAccountAvailable(account.Region) ? SyncAccessMessage(SyncBuyoutSession.Unavailable)
             : !account.IsLoggedIn ? SyncAccessMessage(SyncBuyoutSession.SignIn)
-            : verified is null ? UiText.Get("需要 7 天试用会员或永久会员。")
+            : verified is null ? UiText.Get("需要试用会员或永久会员。")
             : !owner ? SyncAccessMessage(SyncBuyoutSession.WrongAccount)
             : await Task.Run(() => SyncSummaryAsync(stored, token), token);
         // Reading the local profile and sync baseline can suspend. Never
@@ -139,24 +160,47 @@ internal sealed partial class IOSNativeFrontend
         if (!SameMemberScope(account, latest) || latest.RequiresDataRestart)
             return Preview(latest, SyncAccessMessage(SyncBuyoutSession.SignIn));
         var access = owner && AccountAvailability.IsAccountAvailable(latest.Region) && SameMemberScope(_perkScope, latest)
+            && latest.ServerUrl == (AccountServerEndpoints.IsFullBetaBuild
+                ? AccountServerEndpoints.AppleStoreKitSandboxServerUrl
+                : AccountServerEndpoints.Resolve(latest.Region, environmentOverride: null))
             ? BoundedPerkDeadline(latest, _perkStatus, _verifiedAt, DateTimeOffset.UtcNow) : null;
         if (verified is not null && owner && access is null)
-            summary = UiText.Get("需要 7 天试用会员或永久会员。");
+            summary = UiText.Get("需要试用会员或永久会员。");
+        var officialCandidate = owner && HasOfficialCloudProvider(service)
+            && IOSNativeRequestPolicy.MayCheckOfficialCloud(latest, _shell.Modules.DataRegion, DateTimeOffset.UtcNow);
+        var savedOfficial = officialCandidate && profile.Provider == SyncProvider.OfficialCloud;
         var showProfile = access is not null;
+        if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("personalEditor", out var editor))
+        {
+            var expected = ExpectedAccountScope(args);
+            if (!savedOfficial || !showProfile || expected.AccountId != latest.User?.Id || expected.Region != latest.Region
+                || expected.ServerUrl != latest.ServerUrl || expected.SessionGeneration != latest.SessionGeneration)
+                throw new InvalidOperationException(SyncAccessMessage(SyncBuyoutSession.WrongAccount));
+            return SyncFormData(IOSNativeRequestPolicy.PersonalEditor(profile, editor.GetString()));
+        }
         var catalog = service.AvailableProviders;
-        var match = catalog.FirstOrDefault(option => string.Equals(option.Id, profile.EffectiveProviderId, StringComparison.OrdinalIgnoreCase));
+        var match = catalog.FirstOrDefault(option => option.Provider == profile.Provider
+            && string.Equals(option.Id, profile.EffectiveProviderId, StringComparison.OrdinalIgnoreCase)
+            && (option.Provider != SyncProvider.OfficialCloud || officialCandidate));
         var preferred = IOSNativeRequestPolicy.MayPreviewICloud(profile)
             ? catalog.FirstOrDefault(option => option.Provider == SyncProvider.ICloud) : null;
-        var choice = preferred ?? match ?? catalog.FirstOrDefault();
+        var choice = preferred ?? match ?? catalog.FirstOrDefault(option => option.Provider != SyncProvider.OfficialCloud);
         if (showProfile && preferred is not null) summary = "";
         var provider = choice?.Provider ?? SyncProvider.S3;
         var customId = choice is { Provider: SyncProvider.Custom } custom ? custom.Id : string.Empty;
-        var draft = (showProfile ? profile : new S3SyncSettings()) with
+        // A subscriber need not own a separate personal-storage buyout. For
+        // official-only access expose switches, never other providers' secrets.
+        var draft = (showProfile && profile.Provider != SyncProvider.OfficialCloud ? profile : new S3SyncSettings()) with
         {
             Provider = provider, CustomProviderId = customId,
-            Enabled = showProfile && profile.Enabled && match is not null
+            ProviderChosenByUser = (showProfile || savedOfficial) && profile.ProviderChosenByUser,
+            Enabled = (showProfile || savedOfficial) && profile.Enabled && match is not null,
+            AutomaticSyncEnabled = !(showProfile || savedOfficial) || profile.AutomaticSyncEnabled,
+            DownloadBookFilesOnSync = (showProfile || savedOfficial) && profile.DownloadBookFilesOnSync
         };
-        return Data(("settings", SyncFormData(draft)), ("hasKey", showProfile && !string.IsNullOrWhiteSpace(profile.EncryptionKey)),
+        return Data(("settings", SyncFormData(draft)),
+            ("hasKey", (showProfile || officialCandidate) && !string.IsNullOrWhiteSpace(profile.EncryptionKey)),
+            ("officialCandidate", officialCandidate),
             ("enabled", profile.Enabled), ("summary", summary), ("providers", available),
             ("sessionGeneration", account.SessionGeneration),
             ("access", access is { } deadline ? Data(("syncUntil", deadline.ToUnixTimeMilliseconds())) : null));
@@ -192,10 +236,12 @@ internal sealed partial class IOSNativeFrontend
             throw new InvalidOperationException(MemberEntitlements.AccountCloudRequirement);
         // The catalog uses stable IDs and may grow; new providers stay
         // preview-only until they have a dedicated safe editor.
-        if (draft.Provider is not (SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud)
+        if (draft.Provider is not (SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud or SyncProvider.OfficialCloud)
             || !_shell.Modules.Sync.Service.AvailableProviders.Any(provider =>
                 provider.Provider == draft.Provider && string.Equals(provider.Id, draft.EffectiveProviderId, StringComparison.Ordinal)))
             throw new InvalidOperationException(UiText.Get("当前平台不支持此同步方式。"));
+        if (draft.Provider == SyncProvider.OfficialCloud)
+            return IOSNativeRequestPolicy.OfficialCloudDraft(current, draft);
         var common = current with
         {
             Provider = draft.Provider, Enabled = draft.Enabled, AutomaticSyncEnabled = draft.AutomaticSyncEnabled,

@@ -28,6 +28,8 @@ public static class MobileComposition
             MetadataService = services.MetadataService,
             FormatConverter = services.FormatConverter,
             SyncProviders = services.SyncProviders,
+            OfficialCloudCacheRoot = services.OfficialCloudCacheRoot,
+            UseOfficialCloudSandbox = services.UseOfficialCloudSandbox,
             RequireSyncBuyout = services.RequireSyncBuyout,
             StartupSettings = settings,
             TtsCacheDirectory = services.TtsCacheDirectory

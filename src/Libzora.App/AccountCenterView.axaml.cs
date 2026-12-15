@@ -59,6 +59,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         PresentAccountSubtitles();
         PresentMembershipState();
         accounts.DeviceInvalidated += OnDeviceInvalidated;
+        accounts.StatusChanged += OnOfficialCloudAccountChanged;
         UiText.LanguageChanged += OnLanguageChanged;
         AttachedToVisualTree += async (_, _) => await RefreshAsync();
         DetachedFromVisualTree += (_, _) => Deactivate();
@@ -68,8 +69,14 @@ public partial class AccountCenterView : UserControl, IDisposable
     {
         if (_lifetime.IsCancellationRequested || _accounts is null) return Task.CompletedTask;
         _accounts.CaptchaProvider = ShowAccountCaptchaAsync;
+        var reopening = !_officialCloudActive;
+        _officialCloudActive = true;
         if (Bounds.Width > 0) ApplyResponsiveLayout(Bounds.Width);
-        if (_busy) return _refreshTask is { IsCompleted: false } refreshing ? refreshing : Task.CompletedTask;
+        if (_busy)
+        {
+            if (reopening && _status is { } shown) RefreshOfficialCloudStorage(shown);
+            return _refreshTask is { IsCompleted: false } refreshing ? refreshing : Task.CompletedTask;
+        }
         return _refreshTask = LoadAsync();
     }
 
@@ -77,6 +84,8 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     internal void Deactivate()
     {
+        _officialCloudActive = false;
+        ClearOfficialCloudStorage();
         _mailCooldown.Clear();
         if (_accounts?.CaptchaProvider == ShowAccountCaptchaAsync) _accounts.CaptchaProvider = null;
         CloseAvatarPicker();
@@ -89,7 +98,11 @@ public partial class AccountCenterView : UserControl, IDisposable
     public void Dispose()
     {
         if (_lifetime.IsCancellationRequested) return;
-        if (_accounts is not null) _accounts.DeviceInvalidated -= OnDeviceInvalidated;
+        if (_accounts is not null)
+        {
+            _accounts.DeviceInvalidated -= OnDeviceInvalidated;
+            _accounts.StatusChanged -= OnOfficialCloudAccountChanged;
+        }
         UiText.LanguageChanged -= OnLanguageChanged;
         CancelMembershipLoad();
         _lifetime.Cancel();
@@ -125,6 +138,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async Task LoadAsync()
     {
         if (_accounts is null) return;
+        ClearOfficialCloudStorage();
         SetBusy(true);
         try
         {
@@ -173,6 +187,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             AccountScrollViewer.ScrollToHome();
         }
         _status = status;
+        RefreshOfficialCloudStorage(status);
         _loaded = true;
         if (status.IsLoggedIn) { _resetMode = false; _resetContext = null; ClearRegistration(); }
         if (status.User is null || status.User.EmailVerified) { _emailCodeSent = false; EmailCodeBox.Text = ""; }

@@ -9,7 +9,7 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .free: return L("免费版")
-        case .trial: return L("7 天试用会员")
+        case .trial: return L("试用会员")
         case .lifetime: return L("永久会员")
         }
     }
@@ -28,7 +28,7 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
     var cardTitle: String {
         switch self {
         case .free: return L("免费")
-        case .trial: return L("7 天试用")
+        case .trial: return L("免费试用")
         case .lifetime: return title
         }
     }
@@ -52,7 +52,7 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
     var duration: String {
         switch self {
         case .free: return L("永久免费")
-        case .trial: return L("7 天免费试用 · 每账号一次")
+        case .trial: return L("领取后开始计时，每账号一次")
         case .lifetime: return L("永久有效 · 一次购买，无需续费")
         }
     }
@@ -62,9 +62,11 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
     @Environment(\.locale) private var uiLocale
     let plan: NativeMembershipPlan
     let actions: Actions
+    let includesCloudTrial: Bool
 
-    init(plan: NativeMembershipPlan, @ViewBuilder actions: () -> Actions) {
+    init(plan: NativeMembershipPlan, includesCloudTrial: Bool = false, @ViewBuilder actions: () -> Actions) {
         self.plan = plan
+        self.includesCloudTrial = plan == .trial && includesCloudTrial
         self.actions = actions()
     }
 
@@ -119,13 +121,22 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                 } header: {
                     Text(L("方案权益"))
                 } footer: {
-                    Text(L("同步使用自己的 iCloud、S3 或 WebDAV。会员不包含存储空间或第三方语音服务费用。"))
+                    Text(includesCloudTrial
+                         ? L("也可使用自备 iCloud、S3 或 WebDAV 同步；自备存储及第三方语音服务费用不包含在试用中。")
+                         : L("同步使用自己的 iCloud、S3 或 WebDAV。会员不包含存储空间或第三方语音服务费用。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.secondary)
                 }
-                if plan == .trial {
+                if plan == .lifetime {
                     Section {
-                        Text(L("试用期内享有永久会员权益。到期后回到免费版，不删除书库、同步数据或设置。"))
+                        Text(L("联网验证后，本地会员功能最多可离线使用 30 天。到期联网刷新权益，无需重新购买。本地书库和免费阅读不受影响。"))
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                            .accessibilityIdentifier("membership.lifetime.offlinePolicy")
+                    }
+                } else if plan == .trial {
+                    Section {
+                        Text(L("试用期内享有永久会员功能。到期后恢复免费版，不会自动收费；本地书库、自备存储的数据和设置不受影响。"))
                             .font(NativeTheme.font(13, relativeTo: .subheadline))
                             .foregroundStyle(NativeTheme.secondary)
                     }

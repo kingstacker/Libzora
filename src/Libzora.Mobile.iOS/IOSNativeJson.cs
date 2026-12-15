@@ -135,6 +135,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(DeviceFeatureStatus))]
 [JsonSerializable(typeof(AccountDevice[]))]
 [JsonSerializable(typeof(StoreKitConfiguration))]
+[JsonSerializable(typeof(CloudStoreKitConfiguration))]
 [JsonSerializable(typeof(AccountMembership))]
 [JsonSerializable(typeof(S3SyncSettings))]
 [JsonSerializable(typeof(SyncProviderReadiness))]
@@ -198,12 +199,67 @@ internal static class IOSReaderPrivacy
 // exporting a file can fetch a missing book; listing local books never does.
 internal static class IOSNativeRequestPolicy
 {
+    internal static string InternationalAccountEndpoint =>
+#if DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX
+        OfficialCloudQaProviderFactory.SandboxEndpoint;
+#else
+        AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsAppleStoreKitSandboxBuild
+            ? AccountServerEndpoints.AppleStoreKitSandboxServerUrl
+            : AccountServerEndpoints.Resolve(AccountRegion.International, environmentOverride: null);
+#endif
+
+    internal static bool MayCheckOfficialCloud(AccountStatus account, AccountRegion dataRegion, DateTimeOffset now) =>
+        dataRegion == AccountRegion.International && account.Region == dataRegion && !account.RequiresDataRestart
+        && account.IsLoggedIn && account.User is { Id: var id } && id != Guid.Empty && account.ExpiresAt > now
+        && AccountAvailability.IsAccountAvailable(dataRegion)
+        && string.Equals(account.ServerUrl, InternationalAccountEndpoint, StringComparison.Ordinal);
+
+    // A hidden or newly advertised provider is not an authorization boundary.
+    // Only the native managed switch and Run may start official operations.
+    internal static bool IsOfficialCloudCommand(string command, string? providerId) =>
+        command is ("settings.sync.save" or "settings.sync.run") && providerId == OfficialCloudProviderFactory.ProviderId;
+
+    internal static S3SyncSettings OfficialCloudDraft(S3SyncSettings current, S3SyncSettings draft) =>
+        current with
+        {
+            Provider = SyncProvider.OfficialCloud, CustomProviderId = "",
+            Enabled = draft.Enabled, AutomaticSyncEnabled = draft.AutomaticSyncEnabled,
+            DownloadBookFilesOnSync = draft.DownloadBookFilesOnSync, Prefix = "libzora"
+        };
+
+    // Only hydrate a personal editor when explicitly selected by its owner.
+    // Neither the official form nor a different editor receives these values.
+    internal static S3SyncSettings PersonalEditor(S3SyncSettings saved, string? id)
+    {
+        var common = new S3SyncSettings
+        {
+            Prefix = string.IsNullOrEmpty(saved.PersonalStoragePrefix) ? "libzora" : saved.PersonalStoragePrefix,
+            SkipTlsVerify = saved.SkipTlsVerify,
+            AutomaticSyncEnabled = saved.AutomaticSyncEnabled, DownloadBookFilesOnSync = saved.DownloadBookFilesOnSync
+        };
+        return id switch
+        {
+            "s3" => common with
+            {
+                Provider = SyncProvider.S3, Endpoint = saved.Endpoint, Bucket = saved.Bucket, Region = saved.Region,
+                AccessKey = saved.AccessKey, SecretKey = saved.SecretKey, PathStyle = saved.PathStyle
+            },
+            "webdav" => common with
+            {
+                Provider = SyncProvider.WebDav, WebDavEndpoint = saved.WebDavEndpoint,
+                WebDavUsername = saved.WebDavUsername, WebDavPassword = saved.WebDavPassword
+            },
+            _ => throw new InvalidOperationException(UiText.Get("当前平台不支持此同步方式。"))
+        };
+    }
+
     // A local backup key does not imply a previous storage choice.
     internal static bool MayPreviewICloud(S3SyncSettings profile) =>
         profile == new S3SyncSettings { EncryptionKey = profile.EncryptionKey, AccountRegion = profile.AccountRegion };
 
     internal static bool MayRunSavedSync(S3SyncSettings saved, string? selectedProviderId) =>
         saved.Enabled && !string.IsNullOrEmpty(selectedProviderId)
+            && (selectedProviderId != OfficialCloudProviderFactory.ProviderId || saved.Provider == SyncProvider.OfficialCloud)
             && string.Equals(saved.EffectiveProviderId, selectedProviderId, StringComparison.Ordinal);
 
     // The retired first-run preference may suppress unattended work only.
@@ -238,7 +294,7 @@ internal static class IOSNativeRequestPolicy
         "settings.sync.local" or "settings.sync.local.get" or "settings.sync.get" => false,
         "settings.account.avatar.get" or "settings.account.avatar.save" => false,
         "reader.open" or "book.export" => false,
-        "library.sync" => true,
+        "library.sync" or "backup.betaExport" or "backup.cloudExport" => true,
         "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" => onlineVoice,
         "settings.speech.preview" => args.ValueKind == JsonValueKind.Object &&
             args.TryGetProperty("provider", out var provider) && provider.GetString() == FishAudioTtsEngine.ProviderId,
@@ -266,7 +322,7 @@ internal static class IOSNativeJson
     {
         var member = status.Membership;
         // This display hint is never accepted as authorization by the sync engine.
-        long? syncUntil = status.IsCurrentDeviceActive && SyncBuyoutSession.IncludesSync(member, now)
+        long? syncUntil = SyncBuyoutSession.IncludesVerifiedSync(status, now)
             ? member.EntitlementExpiresAt?.ToUnixTimeMilliseconds() ?? 0L : null;
         return Data(("membership", member), ("devices", status.Devices), ("currentDeviceId", status.CurrentDeviceId),
             ("isCurrentDeviceActive", status.IsCurrentDeviceActive), ("canUseFeatures", status.CanUseFeatures),

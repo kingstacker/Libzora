@@ -272,6 +272,7 @@ final class NativeStore: ObservableObject {
     /// proves there is nothing to restore, so the library never flashes first.
     @Published var restoringReader = false
     let syncPurchase = NativeSyncPurchase()
+    let cloudPurchase = NativeCloudPurchase()
     @Published var syncPurchaseEnabled = false {
         didSet { syncPurchase.bind(self) }
     }
@@ -282,6 +283,7 @@ final class NativeStore: ObservableObject {
             accountRevision += 1
             if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
             syncPurchase.bind(self)
+            cloudPurchase.bind(self)
             accountDidChange(from: oldValue)
         }
     }
@@ -477,6 +479,7 @@ final class NativeStore: ObservableObject {
         case "automaticServices":
             automaticServicesEnabled = event.enabled == true
             syncPurchase.bind(self)
+            cloudPurchase.bind(self)
             if canRefreshAutomatically { validateAppleCredential() }
         case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
         case "accountAvailability":
@@ -703,6 +706,7 @@ final class NativeStore: ObservableObject {
         onboardingConfirmed = accepted
         // Local snapshots and the confirmed preferences can arrive in either order.
         syncPurchase.bind(self)
+        cloudPurchase.bind(self)
         if accepted {
             validateAppleCredential()
             openPendingReaderIfNeeded()

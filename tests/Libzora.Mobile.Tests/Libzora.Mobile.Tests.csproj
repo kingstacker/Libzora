@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- The iOS bridge contract is plain .NET and can be checked without UIKit. -->
+    <Compile Include="../../src/Libzora.Mobile.iOS/IOSLocalEntitlement.cs" Link="IOSLocalEntitlement.cs" />
     <Compile Include="../../src/Libzora.Mobile.iOS/IOSDiagnosticLog.cs" Link="IOSDiagnosticLog.cs" />
     <Compile Include="../../src/Libzora.Mobile.iOS/IOSImportBatch.cs" Link="IOSImportBatch.cs" />
     <Compile Include="../../src/Libzora.Mobile.iOS/IOSNativeJson.cs" Link="IOSNativeJson.cs" />

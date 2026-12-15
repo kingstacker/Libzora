@@ -83,9 +83,14 @@ public partial class MobileShell
     /// Runs a silent sync when it is due. Deletions always wait for the user on
     /// the sync page, because a background pass must never approve them.
     /// </summary>
-    public async void RequestAutoSync(TimeSpan minimumGap)
+    public void RequestAutoSync(TimeSpan minimumGap) => RequestAutoSync(minimumGap, readerExit: false);
+
+    public void RequestReaderExitSync() => RequestAutoSync(AutoSyncGap.AfterReading, readerExit: true);
+
+    private async void RequestAutoSync(TimeSpan minimumGap, bool readerExit)
     {
         if (!CanRunAutomaticServices || _backupBlocked || DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
+        if (Sync.CaptureRequest(minimumGap, readerExit) is not { } request) return;
         var permit = _services.NetworkPermit;
         // Defer automatic background sync while reading in power-saving mode to
         // avoid waking Wi-Fi/cellular radios; sync resumes when leaving the reader.
@@ -98,7 +103,8 @@ public partial class MobileShell
             await EnsureReaderDataAsync();
             var stored = await _modules.Sync.Service.LoadSettingsAsync();
             if (stored.Settings is not { Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true }) return;
-            var result = await Sync.RunAsync(stored, null, (_, _) => Task.FromResult(false), permit, operation);
+            var (started, result) = await Sync.RunAutomaticAsync(stored, request, permit, operation);
+            if (!started) return;
             if (result is null) ShowToast("同步发现待确认的删除，请到 S3 同步页处理");
             else
             {

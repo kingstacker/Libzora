@@ -90,9 +90,14 @@ public sealed partial class S3SyncService
             var settings = source.Settings!;
             MergeOpaqueFields(target.Settings, settings, settings.UpdatedAt);
             MergeOpaqueFields(target.Settings?.App, settings.App, settings.AppUpdatedAt ?? settings.UpdatedAt);
-            MergeOpaqueFields(target.Settings?.Ai, settings.Ai, settings.AiUpdatedAt ?? settings.UpdatedAt);
-            MergeOpaqueFields(target.Settings?.KindleEmail, settings.KindleEmail,
-                settings.KindleEmailUpdatedAt ?? settings.UpdatedAt);
+            // Preserve future preference clocks alongside their opaque values.
+            // Known clocks were already selected by value during the merge.
+            if (target.Settings?.AppFieldVersions is { } targetStamps && settings.AppFieldVersions is { } incoming)
+                foreach (var (key, stamp) in incoming.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    if (stamp is { IsValid: true } && !PreferenceGroups.Any(group => group.Name == key)
+                        && (!targetStamps.TryGetValue(key, out var old) || stamp.WinsOver(old)))
+                        targetStamps[key] = stamp;
+            // Never promote legacy connection metadata back into the cloud.
         }
         // This reader republishes its own wire version, not a version whose
         // features it cannot implement. Unknown fields remain explicitly opaque.
@@ -266,6 +271,7 @@ public sealed partial class S3SyncService
         if (snapshot.Version > SnapshotVersion || HasOpaqueFields(snapshot)
             || HasOpaqueFields(snapshot.ReadingDataReset) || HasOpaqueFields(snapshot.Settings)
             || HasOpaqueFields(snapshot.Settings?.App) || HasOpaqueFields(snapshot.Settings?.App?.DefaultReaderLayout)
+            || snapshot.Settings?.AppFieldVersions?.Keys.Any(key => !PreferenceGroups.Any(group => group.Name == key)) == true
             || HasOpaqueFields(snapshot.Settings?.Ai) || HasOpaqueFields(snapshot.Settings?.KindleEmail)) return true;
         return SyncEntities.Any(entity => entity.Rows(snapshot).Any(row => HasOpaqueFields(row.Value)))
             || snapshot.Tombstones.Any(HasOpaqueFields);

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <true/>
     <key>CFBundleDisplayName</key>
     <string>Libzora</string>
     <key>CFBundleDevelopmentRegion</key>
@@ -27,18 +29,6 @@
     </array>
     <key>CFBundleIdentifier</key>
     <string>com.kingstacker.libzora</string>
-    <key>NSUbiquitousContainers</key>
-    <dict>
-        <key>iCloud.com.kingstacker.libzora</key>
-        <dict>
-            <key>NSUbiquitousContainerIsDocumentScopePublic</key>
-            <false/>
-            <key>NSUbiquitousContainerName</key>
-            <string>Libzora</string>
-            <key>NSUbiquitousContainerSupportedFolderLevels</key>
-            <string>Any</string>
-        </dict>
-    </dict>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -161,10 +151,6 @@
             </dict>
         </dict>
     </array>
-    <key>CFBundleShortVersionString</key>
-    <string>1.1.8</string>
-    <key>CFBundleVersion</key>
-    <string>16</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIDeviceFamily</key>

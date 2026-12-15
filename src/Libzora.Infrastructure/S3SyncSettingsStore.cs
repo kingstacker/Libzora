@@ -78,6 +78,7 @@ public sealed class S3SyncSettingsStore
                 TimeoutSeconds = persisted.TimeoutSeconds,
                 ConcurrentRequests = persisted.ConcurrentRequests,
                 Prefix = persisted.Prefix ?? "libzora",
+                PersonalStoragePrefix = persisted.PersonalStoragePrefix ?? "",
                 AccountRegion = persisted.AccountRegion,
                 AccountServerUrl = persisted.AccountServerUrl ?? string.Empty,
                 AccountUserId = persisted.AccountUserId,
@@ -89,7 +90,7 @@ public sealed class S3SyncSettingsStore
 
             // Older settings files predate the explicit-choice flag. Preserve
             // their custom connection; a removed official-cloud choice needs user review.
-            if (persisted.ProviderChosenByUser is null && persisted.Provider != SyncProvider.AccountServer
+            if (persisted.ProviderChosenByUser is null && persisted.Provider is not (SyncProvider.AccountServer or SyncProvider.OfficialCloud)
                 && (settings.Provider is SyncProvider.WebDav or SyncProvider.ICloud
                     || !string.IsNullOrWhiteSpace(settings.Endpoint)
                     || !string.IsNullOrWhiteSpace(settings.AccessKey)
@@ -162,6 +163,7 @@ public sealed class S3SyncSettingsStore
             TimeoutSeconds = normalized.TimeoutSeconds,
             ConcurrentRequests = normalized.ConcurrentRequests,
             Prefix = normalized.Prefix,
+            PersonalStoragePrefix = normalized.PersonalStoragePrefix.Length == 0 ? null : normalized.PersonalStoragePrefix,
             AccountRegion = normalized.AccountRegion,
             AccountServerUrl = normalized.AccountServerUrl,
             AccountUserId = normalized.AccountUserId,
@@ -235,6 +237,7 @@ public sealed class S3SyncSettingsStore
         public int TimeoutSeconds { get; set; } = 60;
         public int ConcurrentRequests { get; set; } = 4;
         public string? Prefix { get; set; }
+        public string? PersonalStoragePrefix { get; set; }
         public AccountRegion AccountRegion { get; set; }
         public string? AccountServerUrl { get; set; }
         public Guid AccountUserId { get; set; }

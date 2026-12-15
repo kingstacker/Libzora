@@ -1,3 +1,4 @@
+#include "LibzoraContainer.h"
 #import <CloudKit/CloudKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
@@ -387,7 +388,7 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
 {
     if (!value) return LZFailure;
     *value = NULL;
-    if (!container || strcmp(container, "iCloud.com.kingstacker.libzora") ||
+    if (!container || strcmp(container, LZ_ICLOUD_CONTAINER) ||
         action < 0 || action > 6 || !isfinite(timeout) || timeout <= 0) return LZFailure;
     @autoreleasepool { @try {
         if (@available(macOS 12.0, iOS 15.0, *)) {

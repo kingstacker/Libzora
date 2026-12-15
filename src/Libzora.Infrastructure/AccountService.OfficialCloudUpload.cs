@@ -1,0 +1,71 @@
+using System.Net.Http.Headers;
+using System.Text.Json.Serialization.Metadata;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+public sealed partial class AccountService
+{
+    internal async Task RequireOfficialCloudUploadScopeAsync(AccountChangeScope scope, Uri accountOrigin, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (!CanSendOfficialCloudUpload(scope, accountOrigin))
+                throw new SyncAuthExpiredException("Official cloud upload account changed or expired.");
+        }
+        finally { _gate.Release(); }
+    }
+
+    internal async Task<HttpResponseMessage> SendOfficialCloudUploadControlAsync(
+        AccountChangeScope scope, Uri accountOrigin, HttpMethod method, string route, HttpContent? content, CancellationToken token, string? ifMatch = null,
+        bool retentionExport = false)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(accountOrigin, "api/cloud-sync/" + route)) { Content = content };
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (!CanSendOfficialCloudUpload(scope, accountOrigin))
+                throw new SyncAuthExpiredException("Official cloud upload account changed or expired.");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session!.Token);
+            request.Headers.Add("X-Libzora-Region", "international");
+            if (retentionExport)
+            {
+                if (!(method == HttpMethod.Get || method == HttpMethod.Head) || content is not null
+                    || !(route.StartsWith("object?key=", StringComparison.Ordinal)
+                        || route.StartsWith("objects?prefix=", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Invalid read-only cloud operation.");
+                request.Headers.Add("X-Libzora-Retention-Export", "1");
+            }
+            if (ifMatch is not null) request.Headers.IfMatch.ParseAdd(ifMatch);
+        }
+        finally { _gate.Release(); }
+
+        // AccountService owns a non-redirecting HTTP handler. Never use this client for the Worker.
+        var response = await SendCloudControlAsync(scope, request, token, token);
+        try
+        {
+            await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);
+            return response;
+        }
+        catch { response.Dispose(); throw; }
+    }
+
+    private bool CanSendOfficialCloudUpload(AccountChangeScope scope, Uri accountOrigin) =>
+        !_appleStoreKitSandbox && (!FullBeta || _officialCloudProductSandbox)
+        && scope is { Region: AccountRegion.International, AccountId: var accountId, SessionGeneration: not null }
+        && accountId != Guid.Empty && _region == AccountRegion.International
+        && (_dataRegion is null || _dataRegion == AccountRegion.International)
+        && accountOrigin.Scheme == Uri.UriSchemeHttps && AccountValidation.ServerUri(_serverUrl) == accountOrigin
+        && AllowsAccountEndpoint(_region, accountOrigin)
+        && (IsOfficialCloudSandbox
+            ? accountOrigin.AbsoluteUri == OfficialCloudEndpoints.Control(sandbox: true) + "/"
+            : accountOrigin.AbsoluteUri == OfficialCloudEndpoints.Control(sandbox: false) + "/"
+              || !_officialCloudProduct && accountOrigin.AbsoluteUri == OfficialCloudEndpoints.Control(sandbox: true) + "/")
+        && _session?.ExpiresAt > _clock.GetUtcNow() && MatchesAccountScope(scope);
+
+    internal static Task<T> ReadOfficialCloudUploadControlAsync<T>(HttpResponseMessage reply, JsonTypeInfo<T> metadata, CancellationToken token) =>
+        ReadAsync(reply, metadata, token, maximumBytes: 16 * 1024);
+}

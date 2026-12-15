@@ -71,7 +71,7 @@ public sealed partial class AccountService
 
     private async Task<HttpResponseMessage> SendCaptchaAwareAsync(HttpRequestMessage request, CancellationToken token)
     {
-        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        var response = await SendControlAsync(request, token);
         if (request.RequestUri is not { } uri || CaptchaProvider is not { } provider
             || !response.Headers.TryGetValues("X-Libzora-Error", out var codes)
             || !codes.Any(code => code is "CAPTCHA_REQUIRED" or "CAPTCHA_INVALID"))
@@ -110,7 +110,7 @@ public sealed partial class AccountService
         }
         else retry.Headers.TryAddWithoutValidation("X-Libzora-Captcha", captcha);
         // Exactly one fresh challenge/retry; never loop or resubmit mail after a timeout.
-        return await _http.SendAsync(retry, HttpCompletionOption.ResponseHeadersRead, token);
+        return await SendControlAsync(retry, token);
     }
 
     private int? RetrySeconds(HttpResponseMessage response)

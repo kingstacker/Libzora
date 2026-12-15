@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+internal sealed partial class OfficialCloudWorkerUpload
+{
+    private async Task<HttpResponseMessage> ControlAsync(AccountChangeScope scope,
+        HttpMethod method, string route, HttpContent? content, CancellationToken token)
+    {
+        try { return await _accounts.SendOfficialCloudUploadControlAsync(scope, _accountOrigin, method, route, content, token); }
+        catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
+        { throw new TransientUploadException(); }
+    }
+
+    private static HttpContent EncodeControl<T>(T value, JsonTypeInfo<T> type)
+    {
+        // The VPS requires a known Content-Length for control POSTs. JsonContent
+        // otherwise may use chunked encoding with a non-buffering HTTP handler.
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, type);
+        if (bytes.Length > 4096) throw InvalidWire();
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        content.Headers.ContentLength = bytes.Length;
+        return content;
+    }
+
+    internal async Task<long> ReadCapabilityAsync(AccountChangeScope scope, CancellationToken token)
+    {
+        using var response = await ControlAsync(scope, HttpMethod.Get, "status", null, token);
+        RequireStatus(response);
+        if (response.StatusCode != HttpStatusCode.OK) throw InvalidWire();
+        var status = await AccountService.ReadOfficialCloudUploadControlAsync(response, CloudWorkerJson.Default.CloudWorkerCapability, token);
+        if (status.Version != 1 || status.UploadEnabled != true || status.UploadTransport != "worker"
+            || status.UploadHost != _workerRoute.Host || status.MaxObjectBytes is not (> 0 and <= MaxObjectBytes))
+            throw new InvalidOperationException("Official cloud Worker upload is not enabled for this app and server.");
+        if (status.QuotaBytes is not > 0 || status.ExpiresAt is not { } expires || expires <= _clock.GetUtcNow())
+            throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+        return status.MaxObjectBytes.Value;
+    }
+
+    private async Task<CloudWorkerStatus> StatusAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token)
+    {
+        using var response = await ControlAsync(scope, HttpMethod.Get, "uploads/status?uploadId=" + id.ToString("D"), null, token);
+        return await ReadStatusAsync(response, bytes, id, token);
+    }
+
+    private async Task<CloudWorkerStatus> ReadStatusAsync(HttpResponseMessage response, long bytes, Guid? expectedId, CancellationToken token)
+    {
+        RequireStatus(response);
+        if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created)) throw InvalidWire();
+        var status = await AccountService.ReadOfficialCloudUploadControlAsync(response, CloudWorkerJson.Default.CloudWorkerStatus, token);
+        var count = PartCount(bytes);
+        if (status.UploadId == Guid.Empty || expectedId is { } id && status.UploadId != id
+            || status.Transport != "worker" || status.PartBytes != PartBytes || status.PartCount != count || status.Bytes != bytes
+            || status.ExpiresAt is null || status.CompleteBy is null || status.CompletedParts is not { } received
+            || received.Length > count || received.Distinct().Count() != received.Length || received.Any(x => x < 1 || x > count)
+            || status.State is not ("pending" or "completing" or "ready" or "retired") || status.State == "ready" && received.Length != count)
+            throw InvalidWire();
+        if (status.State == "retired" || status.State != "ready" && status.CompleteBy <= _clock.GetUtcNow())
+            throw new IOException("Official cloud upload checkpoint expired.");
+        return status;
+    }
+
+    private async Task CompleteAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token)
+    {
+        try
+        {
+            using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/complete",
+                EncodeControl(new CloudWorkerId(id), CloudWorkerJson.Default.CloudWorkerId), token);
+            RequireStatus(response);
+            if (response.StatusCode != HttpStatusCode.NoContent || !IsStrongObjectETag(response.Headers.ETag?.ToString()))
+                throw InvalidWire();
+        }
+        catch (TransientUploadException) when (!token.IsCancellationRequested)
+        {
+            // The VPS may commit before acknowledging. Only its account-bound ready
+            // state is authoritative; never double-publish based on a Worker response.
+            if ((await StatusAsync(scope, id, bytes, token)).State != "ready") throw;
+        }
+    }
+
+    internal static void RequireStatus(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode) return;
+        var code = response.Headers.TryGetValues("X-Libzora-Error", out var values) ? values.FirstOrDefault() : null;
+        var retry = response.Headers.RetryAfter;
+        TimeSpan? delay = retry?.Delta ?? (retry?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+        if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+
+        // No automatic retry that would ignore a server-provided delay. A caller
+        // can schedule a later explicit resume; the checkpoint remains intact.
+        if (response.StatusCode == HttpStatusCode.TooManyRequests ||
+            delay is not null && (int)response.StatusCode >= 400 && response.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
+            throw new SyncRateLimitedException("Official cloud upload is temporarily limited.", delay);
+        if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+            || response.StatusCode == HttpStatusCode.Conflict && code is ("cloud_object_busy" or "cloud_upload_not_ready"))
+            throw new TransientUploadException();
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new SyncAuthExpiredException("Official cloud upload requires a current account.");
+        if (response.StatusCode == HttpStatusCode.InsufficientStorage || code is "cloud_storage_quota" or "cloud_entitlement_required")
+            throw new SyncQuotaExceededException("No available official cloud storage for this upload.");
+        // Do not use remote bodies, headers or ticket text in messages.
+        throw new IOException("Official cloud upload was rejected.");
+    }
+
+    internal static int PartCount(long bytes) => bytes is > 0 and <= MaxObjectBytes
+        ? (int)((bytes + PartBytes - 1) / PartBytes) : throw InvalidPayload();
+
+    internal static bool IsStrongObjectETag(string? value) => value is { Length: 34 } && value[0] == '"' && value[^1] == '"'
+        && Guid.TryParseExact(value.AsSpan(1, 32), "N", out _);
+
+    private static void ValidateArguments(Guid id, string key, bool createOnly, string? ifMatch)
+    {
+        if (id == Guid.Empty || key is not { Length: > 0 and <= 480 }
+            || key.Any(ch => ch is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '.' or '-' or '/'))
+            || key.Split('/').Any(part => part is "" or "." or "..")
+            || createOnly == (ifMatch is not null)
+            || ifMatch is not null && !IsStrongObjectETag(ifMatch))
+            throw new ArgumentException("Invalid official cloud upload request.");
+    }
+}
+
+// One append-only version-1 control protocol. Optional capability fields from
+// older account servers are rejected by the uploader, not by read-only quota.
+internal sealed record CloudWorkerCapability(int? Version, bool? UploadEnabled, string? UploadTransport, string? UploadHost,
+    long? MaxObjectBytes, long? QuotaBytes, DateTimeOffset? ExpiresAt);
+internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch);
+internal sealed record CloudWorkerPartRequest(Guid UploadId, int PartNumber);
+internal sealed record CloudWorkerId(Guid UploadId);
+internal sealed record CloudWorkerStatus(Guid UploadId, string? Transport, int PartBytes, int PartCount, string? State,
+    DateTimeOffset? ExpiresAt, DateTimeOffset? CompleteBy, int[]? CompletedParts, long Bytes);
+internal sealed record CloudWorkerGrant(string? Url, Dictionary<string, string>? Headers, int PartNumber, long Offset, int Bytes,
+    DateTimeOffset? ExpiresAt);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(CloudWorkerCapability))]
+[JsonSerializable(typeof(CloudWorkerInit))]
+[JsonSerializable(typeof(CloudWorkerPartRequest))]
+[JsonSerializable(typeof(CloudWorkerId))]
+[JsonSerializable(typeof(CloudWorkerStatus))]
+[JsonSerializable(typeof(CloudWorkerGrant))]
+[JsonSerializable(typeof(CloudWorkerResume))]
+internal sealed partial class CloudWorkerJson : JsonSerializerContext;

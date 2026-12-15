@@ -87,7 +87,8 @@ public partial class MainWindow
                 && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud);
             var selected = previewICloud ? SyncProvider.ICloud : settings.Provider;
             SyncProviderBox.SelectedItem = SyncProviderBox.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is SyncProvider provider && provider == selected);
+                .FirstOrDefault(item => item.Tag is SyncProviderDescriptor provider && provider.Provider == selected
+                    && (selected != SyncProvider.Custom || provider.Id == settings.EffectiveProviderId));
             var hasSavedKey = !string.IsNullOrWhiteSpace(settings.EncryptionKey);
             S3SyncEnabledCheck.IsChecked = settings.Enabled && hasSavedKey;
             S3AutomaticSyncCheck.IsChecked = settings.AutomaticSyncEnabled && hasSavedKey;
@@ -101,7 +102,8 @@ public partial class MainWindow
             WebDavPasswordBox.Text = settings.WebDavPassword;
             S3BucketBox.Text = settings.Bucket;
             S3RegionBox.Text = settings.Region;
-            S3PrefixBox.Text = settings.Prefix;
+            S3PrefixBox.Text = settings.Provider == SyncProvider.OfficialCloud && settings.PersonalStoragePrefix.Length != 0
+                ? settings.PersonalStoragePrefix : settings.Prefix;
             S3PathStyleCheck.IsChecked = settings.PathStyle;
             S3SkipTlsVerifyCheck.IsChecked = settings.SkipTlsVerify;
             S3EncryptionKeyBox.Text = settings.EncryptionKey;
@@ -120,6 +122,7 @@ public partial class MainWindow
 
     private S3SyncSettings ReadS3SyncSettingsFromControls() => SelectedSyncProvider == SyncProvider.ICloud
         ? ReadICloudSettingsFromControls()
+        : SelectedOfficialSync ? ReadOfficialSyncSettings()
         : S3SyncSettings.Normalize(new S3SyncSettings
     {
         Provider = SelectedSyncProvider,
@@ -149,6 +152,29 @@ public partial class MainWindow
         ConcurrentRequests = S3ConcurrencyBox.Value is { } concurrency ? (int)concurrency : 4
     });
 
+    private S3SyncSettings ReadOfficialSyncSettings()
+    {
+        var saved = _s3SyncStoredSettings.Settings;
+        var provider = SelectedSyncProvider;
+        var custom = provider == SyncProvider.Custom ? OfficialCloudQaProviderFactory.ProviderId : "";
+        var sameProvider = saved.Provider == provider && (provider != SyncProvider.Custom || saved.EffectiveProviderId == custom);
+        return S3SyncSettings.Normalize(new()
+        {
+            Provider = provider,
+            CustomProviderId = custom,
+            AccountRegion = _modules.DataRegion,
+            AccountServerUrl = sameProvider ? saved.AccountServerUrl : "",
+            AccountUserId = sameProvider ? saved.AccountUserId : Guid.Empty,
+            ProviderChosenByUser = sameProvider && saved.ProviderChosenByUser,
+            Enabled = S3SyncEnabledCheck.IsChecked == true,
+            AutomaticSyncEnabled = S3AutomaticSyncCheck.IsChecked == true,
+            DownloadBookFilesOnSync = S3DownloadBookFilesCheck.IsChecked == true,
+            IntervalMinutes = S3SyncIntervalBox.Value is { } interval ? (int)interval : 30,
+            ConcurrentRequests = 2,
+            EncryptionKey = S3EncryptionKeyBox.Text ?? ""
+        });
+    }
+
     private Task<bool> SaveS3SyncSettingsFromControlsAsync(bool showStatus = true, CancellationToken cancellationToken = default)
     {
         if (_s3SettingsSaveTask is { IsCompleted: false } pending) return pending;
@@ -162,6 +188,16 @@ public partial class MainWindow
         // Saving from this form is the user's explicit provider choice.
         var settings = ReadS3SyncSettingsFromControls() with { ProviderChosenByUser = true };
         var editVersion = _s3SettingsEditVersion;
+        if (settings.Provider == SyncProvider.OfficialCloud && settings.Enabled && !_appSettings.NetworkEnabled)
+        {
+            SetLocalizedStatusText(S3SyncStatusText, () => T("请先开启“允许网络功能”。"));
+            return false;
+        }
+        if (settings.Provider == SyncProvider.OfficialCloud && settings.Enabled && !CanUseSelectedOfficialCloud)
+        {
+            SetLocalizedStatusText(S3SyncStatusText, () => T(SyncBuyoutSession.OfficialCloudRequirement));
+            return false;
+        }
         var validation = settings.Enabled ? settings.Validate() : null;
         if (validation is not null)
         {
@@ -220,10 +256,19 @@ public partial class MainWindow
             {
                 _s3DeletionConfirmationPending = false;
                 _s3SyncCancelledByUser = false;
-                // A newly selected target needs an initial sync even if the
-                // previous provider was up to date a moment ago.
-                _lastS3SyncAt = null;
-                _localSyncChanges.MarkChanged();
+                var previous = _s3SyncStoredSettings.Settings;
+                var targetChanged = !SyncScheduleTarget.Same(_s3SyncStoredSettings,
+                    new S3SyncStoredSettings(_s3SyncStoredSettings.DeviceId, settings));
+                if (targetChanged)
+                {
+                    _localSyncChanges.SwitchTarget();
+                    _lastS3SyncAt = null;
+                }
+                // Changing timeout, concurrency or polling interval alone is local.
+                if (targetChanged || (!previous.Enabled && settings.Enabled)
+                    || (!previous.AutomaticSyncEnabled && settings.AutomaticSyncEnabled)
+                    || (!previous.DownloadBookFilesOnSync && settings.DownloadBookFilesOnSync))
+                    _localSyncChanges.MarkChanged();
             }
             _s3SyncStoredSettings = new S3SyncStoredSettings(_s3SyncStoredSettings.DeviceId, settings);
             RefreshS3SyncIndicatorFromSettings();

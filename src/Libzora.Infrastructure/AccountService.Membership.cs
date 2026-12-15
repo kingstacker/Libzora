@@ -1,0 +1,54 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Serialization.Metadata;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+public sealed partial class AccountService
+{
+    internal async Task<(AccountStatus Scope, T Value, DateTimeOffset? ServerDate)> MemberRequestAsync<T>(HttpMethod method, string action,
+        JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null,
+        AccountChangeScope? expectedScope = null, int? displayedTrialDays = null)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            RequireAccountScope(expectedScope);
+            if (_session is null) throw new DeviceFeatureRequiredException(signInMessage ?? "请先登录当前区域的会员账号后使用多端同步。");
+            var scope = Status();
+            using var request = Request(method, _serverUrl, action, _session.Token);
+            request.Content = content;
+            if (displayedTrialDays is { } days)
+            {
+                if (days is < 1 or > 30 || method != HttpMethod.Post || action != "trial"
+                    || scope.RequiresDataRestart || scope.ExpiresAt is null || scope.ExpiresAt <= _clock.GetUtcNow()
+                    || (FullBeta && (expectedScope is null || !IsOfficialCloudProductAccount(scope))))
+                    throw new InvalidOperationException(UiText.Get("当前暂未开放试用领取。"));
+                request.Headers.Add("X-Libzora-Trial-Days", days.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            using var response = await SendAsync(request, token);
+            if (displayedTrialDays is not null && response.StatusCode == HttpStatusCode.Conflict
+                && TryGetHeaderErrorCode(response) == "trial_days_changed")
+                throw new InvalidOperationException(UiText.Get("试用天数已更新，请确认后重新领取。"));
+            await EnsureMemberSuccessAsync(response, token);
+            return (scope, await ReadAsync(response, metadata, token, maximumBytes: 64 * 1024), response.Headers.Date);
+        }
+        finally { _gate.Release(); }
+    }
+
+    internal async Task MemberActionAsync(string action, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (_session is null) throw new InvalidOperationException("请先登录当前区域的账号。");
+            using var request = Request(HttpMethod.Post, _serverUrl, action, _session.Token);
+            using var response = await SendAsync(request, token);
+            await EnsureMemberSuccessAsync(response, token);
+        }
+        finally { _gate.Release(); }
+    }
+}

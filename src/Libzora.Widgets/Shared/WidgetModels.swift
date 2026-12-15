@@ -269,7 +269,8 @@ enum KkSnapshotStore {
     static var appGroup: String {
         resolveAppGroup(Bundle.main.object(forInfoDictionaryKey: "LibzoraWidgetAppGroup") as? String)
     }
-    static let folder = "LibzoraWidgets"
+    private static let isFullBeta = Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
+    static let folder = isFullBeta ? "LibzoraWidgetsBeta" : "LibzoraWidgets"
     static let snapshotFile = "snapshot.json"
 
     static func resolveAppGroup(_ configured: String?) -> String {
@@ -280,7 +281,7 @@ enum KkSnapshotStore {
     /// Widget extension processes cannot read the app's Documents directory.
     /// The App Group is the only shared location on both iOS and macOS.
     static var rootURL: URL? {
-        if let override = ProcessInfo.processInfo.environment["LIBZORA_WIDGET_DATA_ROOT"],
+        if !isFullBeta, let override = ProcessInfo.processInfo.environment["LIBZORA_WIDGET_DATA_ROOT"],
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }

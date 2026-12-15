@@ -13,6 +13,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
+if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+    & python -I (Join-Path $PSScriptRoot 'prepare-private-beta.py') check
+    if ($LASTEXITCODE -ne 0) { throw 'Prepare an isolated private Beta signing tree first.' }
+}
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $repositoryRoot "artifacts\release\$Version"
 }
@@ -92,6 +96,7 @@ $publishArguments = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     "-p:Version=$Version",
+    "-p:LibzoraProductionAccounts=$(if ($Version -match '^\d+\.\d+\.\d+$') { 'true' } else { 'false' })",
     '-o', $publishDirectory
 )
 
@@ -210,6 +215,7 @@ $mcpPublishArguments = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     "-p:Version=$Version",
+    "-p:LibzoraProductionAccounts=$(if ($Version -match '^\d+\.\d+\.\d+$') { 'true' } else { 'false' })",
     '-o', $mcpStagingDirectory
 )
 

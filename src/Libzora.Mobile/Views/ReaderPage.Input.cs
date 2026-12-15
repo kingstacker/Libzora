@@ -69,11 +69,14 @@ public partial class ReaderPage
                 now)
             { ContentPosition = (_readerHost as IReaderPositionHost)?.CaptureContentPosition() };
             if (progress is null) return false;
+            // iOS pauses, then detaches the same reader. Do not create a
+            // second progress/stat change just to advance its wall clock.
+            if (_lastSavedProgress is { } last && (progress with { UpdatedAt = last.UpdatedAt }) == last
+                && Interlocked.Read(ref _unsavedSeconds) == 0 && Interlocked.Read(ref _unsavedListeningSeconds) == 0)
+                return true;
             if (!preservingBody)
             {
                 await _modules.Reader.Data.SaveProgressAsync(progress, token);
-                if (_lastSavedProgress is null || _lastSavedProgress.UpdatedAt <= progress.UpdatedAt)
-                    _lastSavedProgress = progress;
             }
 
             // The dashboard, library grid and continue card read reading stats.
@@ -85,6 +88,9 @@ public partial class ReaderPage
             await _modules.Reader.Data.AddReadingTimeAsync(
                 _book.Id, _bookFile.Id, totalSeconds, progress.ProgressPercent, progress.ChapterIndex, chapters,
                 listeningSeconds, days, now, token);
+            // A stats failure must still retry even when elapsed time is zero.
+            if (!preservingBody && (_lastSavedProgress is null || _lastSavedProgress.UpdatedAt <= progress.UpdatedAt))
+                _lastSavedProgress = progress;
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

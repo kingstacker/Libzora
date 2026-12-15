@@ -15,26 +15,6 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
-    private static void PreserveSettingsTimestampsForUnchangedValues(
-        S3SyncSettingsSnapshot? current,
-        S3SyncSettingsSnapshot? previous)
-    {
-        if (current is null || previous is null) return;
-        if (AppSyncSettingsEqual(current.App, previous.App))
-            current.AppUpdatedAt = previous.AppUpdatedAt;
-        if (AiSyncSettingsEqual(current.Ai, previous.Ai))
-            current.AiUpdatedAt = previous.AiUpdatedAt;
-        if (EmailSyncSettingsEqual(current.KindleEmail, previous.KindleEmail))
-            current.KindleEmailUpdatedAt = previous.KindleEmailUpdatedAt;
-
-        current.UpdatedAt = new[]
-        {
-            current.AppUpdatedAt ?? DateTimeOffset.MinValue,
-            current.AiUpdatedAt ?? DateTimeOffset.MinValue,
-            current.KindleEmailUpdatedAt ?? DateTimeOffset.MinValue
-        }.Max();
-    }
-
     private static void LiftLocalDeletionVersionsOverObservedRemoteRows(
         S3SyncSnapshot local,
         IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
@@ -338,54 +318,4 @@ public sealed partial class S3SyncService : ISyncService
 
     private string GetPendingBaselineResetPath() =>
         Path.Combine(_paths.Data, AppBackupService.PendingSyncBaselineResetFileName);
-
-    private static bool AppSyncSettingsEqual(S3SyncAppSettings? left, S3SyncAppSettings? right)
-    {
-        if (left is null || right is null) return left is null && right is null;
-        var leftValues = JsonSerializer.Serialize(new
-        {
-            left.UiLanguage,
-            left.PreferredOpenFormat,
-            left.AutoBackupEnabled,
-            left.AutoGenerateEpubAndAzw3OnImport,
-            left.CollectionsMutuallyExclusive,
-            left.AutoBackupRetention,
-            left.AiEnabled,
-            left.AutoUpdateCheckEnabled,
-            left.DevelopmentUpdateCheckEnabled,
-            left.CompareKindleLibraryEnabled,
-            left.GridGalleryDisplay,
-            left.ShowSyncStatusIcon,
-            left.ShowLibraryPresenceIcon,
-            left.ShowUnearnedReadingMedals,
-            left.ReadingMaterialsCollapsedByDefault,
-            left.PinyinContextMenuEnabled,
-            left.PinyinLocalOnly,
-            left.PinyinEngineId,
-            left.DefaultReaderLayout
-        });
-        var rightValues = JsonSerializer.Serialize(new
-        {
-            right.UiLanguage,
-            right.PreferredOpenFormat,
-            right.AutoBackupEnabled,
-            right.AutoGenerateEpubAndAzw3OnImport,
-            right.CollectionsMutuallyExclusive,
-            right.AutoBackupRetention,
-            right.AiEnabled,
-            right.AutoUpdateCheckEnabled,
-            right.DevelopmentUpdateCheckEnabled,
-            right.CompareKindleLibraryEnabled,
-            right.GridGalleryDisplay,
-            right.ShowSyncStatusIcon,
-            right.ShowLibraryPresenceIcon,
-            right.ShowUnearnedReadingMedals,
-            right.ReadingMaterialsCollapsedByDefault,
-            right.PinyinContextMenuEnabled,
-            right.PinyinLocalOnly,
-            right.PinyinEngineId,
-            right.DefaultReaderLayout
-        });
-        return string.Equals(leftValues, rightValues, StringComparison.Ordinal);
-    }
 }

@@ -22,6 +22,13 @@ public sealed partial class AccountService : IDisposable
     private readonly AccountRegion? _dataRegion;
     private readonly Func<AccountRegion, string> _defaultServerUrl;
     private readonly bool _enforceRegionalAvailability;
+    private readonly bool _productionAccounts;
+    private readonly bool _appleStoreKitSandbox;
+    private readonly bool _officialCloudSandboxQa;
+    private readonly bool _officialCloudProduct;
+    private readonly bool _officialCloudProductSandbox;
+    private static bool FullBeta => AccountServerEndpoints.IsFullBetaBuild;
+    private bool IsOfficialCloudSandbox => FullBeta || _officialCloudSandboxQa || _officialCloudProductSandbox;
     private bool _loaded;
     private AccountRegion _region = AccountRegion.International;
     private Dictionary<AccountRegion, RegionalAccountConnection> _connections = [];
@@ -35,21 +42,47 @@ public sealed partial class AccountService : IDisposable
 
     public AccountService(AppPaths paths, ISecretProtector protector, HttpClient? http = null, TimeProvider? clock = null,
         AccountRegion? dataRegion = null, Func<AccountRegion, string>? defaultServerUrl = null,
-        bool enforceRegionalAvailability = true)
+        bool enforceRegionalAvailability = true, bool officialCloudSandboxQa = false,
+        bool officialCloudProduct = false, bool officialCloudProductSandbox = false,
+        bool requireProductionAccounts = false, bool requireAppleStoreKitSandbox = false)
     {
         ArgumentNullException.ThrowIfNull(paths);
         _paths = paths;
-        _store = new(paths, protector);
-        _deletionReceipts = new(paths, protector);
+        _productionAccounts = AccountServerEndpoints.IsProductionBuild || requireProductionAccounts;
+        _appleStoreKitSandbox = AccountServerEndpoints.IsAppleStoreKitSandboxBuild || requireAppleStoreKitSandbox;
+        if (FullBeta && (_productionAccounts || _appleStoreKitSandbox || officialCloudSandboxQa
+            || (officialCloudProduct && !officialCloudProductSandbox)))
+            throw new InvalidOperationException("Full Beta cannot be combined with another account or storage channel.");
+        if (_productionAccounts && (_appleStoreKitSandbox || officialCloudSandboxQa || officialCloudProductSandbox)
+            || _appleStoreKitSandbox && (officialCloudSandboxQa || officialCloudProduct || officialCloudProductSandbox))
+            throw new InvalidOperationException("Production, Apple sandbox and official cloud sandbox cannot be combined.");
+        // Re-use the same installed device identity and local library/key
+        // root. Only account operation sidecars are partitioned by channel.
+        var sidecars = FullBeta || _productionAccounts || _appleStoreKitSandbox
+            ? new AppPaths(Path.Combine(paths.Root, "account-local", FullBeta ? "full-beta" : _productionAccounts ? "production" : "apple-sandbox"))
+            : paths;
+        _deletionReceipts = new(sidecars, protector);
         _identity = new(paths, protector);
-        _registrationStore = new(paths, protector);
+        _registrationStore = new(sidecars, protector);
         _ownsHttp = http is null;
         // A redirect must never forward a password or a bearer token to another host.
-        _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = !FullBeta }) { Timeout = TimeSpan.FromSeconds(15) };
         _clock = clock ?? TimeProvider.System;
         _dataRegion = dataRegion;
         _defaultServerUrl = defaultServerUrl ?? AccountRegions.DefaultServerUrl;
         _enforceRegionalAvailability = enforceRegionalAvailability;
+        _officialCloudProduct = officialCloudProduct && dataRegion == AccountRegion.International
+            && !officialCloudSandboxQa;
+        _officialCloudProductSandbox = _officialCloudProduct && officialCloudProductSandbox;
+#if DEBUG
+        _officialCloudSandboxQa = officialCloudSandboxQa && OperatingSystem.IsMacOS()
+            && Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_QA") == "1"
+            && Guid.TryParseExact(Environment.GetEnvironmentVariable("LIBZORA_OFFICIAL_CLOUD_QA_PROFILE"), "N", out var isolated)
+            && isolated != Guid.Empty;
+#endif
+        _store = new(paths, protector, _productionAccounts,
+            _productionAccounts || _appleStoreKitSandbox || IsOfficialCloudSandbox || AccountServerEndpoints.IsDesktopFixture ? AllowsAccountEndpoint : null,
+            appleSandbox: _appleStoreKitSandbox, fullBeta: FullBeta);
     }
 
     internal TimeProvider Clock => _clock;
@@ -60,6 +93,9 @@ public sealed partial class AccountService : IDisposable
     public event EventHandler<AccountDeviceInvalidatedEventArgs>? DeviceInvalidated;
     /// <summary>Canonical local status, including successful changes and signed-out region/endpoint.</summary>
     public event EventHandler<AccountStatus>? StatusChanged;
+    // Under the account gate: discard the previous local-only grant. Only a
+    // structurally valid session reaching its own expiry may detach a buyout.
+    public event Action<AccountStatus?, string?>? LocalGrantEnding;
     // Also receives device checks made by the monitor, which has its own membership service.
     public event Action<AccountStatus, DeviceFeatureStatus>? MembershipChecked;
     internal void NotifyMembershipChecked(AccountStatus scope, DeviceFeatureStatus status) =>
@@ -68,7 +104,8 @@ public sealed partial class AccountService : IDisposable
 
     private void EnsureRegionAvailable(AccountRegion region)
     {
-        if (_enforceRegionalAvailability && !AccountAvailability.IsAccountAvailable(region))
+        if ((_enforceRegionalAvailability || _productionAccounts || _appleStoreKitSandbox || IsOfficialCloudSandbox)
+            && !AccountAvailability.IsAccountAvailable(region))
             throw new InvalidOperationException("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。");
     }
 
@@ -76,43 +113,10 @@ public sealed partial class AccountService : IDisposable
     private void RequireAuthenticationScope(string endpoint, AccountRegion? expectedRegion, long? generation)
     {
         EnsureRegionAvailable(_region);
+        CheckAccountEndpoint(_region, AccountValidation.ServerUri(endpoint));
         if ((expectedRegion != null || generation != null)
             && (expectedRegion != _region || generation != _sessionGeneration || endpoint != _serverUrl))
             throw new InvalidOperationException("请求已取消。");
-    }
-
-    internal async Task<(AccountStatus Scope, T Value)> MemberRequestAsync<T>(HttpMethod method, string action,
-        JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null,
-        AccountChangeScope? expectedScope = null)
-    {
-        await _gate.WaitAsync(token);
-        try
-        {
-            await LoadAsync(token);
-            RequireAccountScope(expectedScope);
-            if (_session is null) throw new DeviceFeatureRequiredException(signInMessage ?? "请先登录当前区域的会员账号后使用多端同步。");
-            var scope = Status();
-            using var request = Request(method, _serverUrl, action, _session.Token);
-            request.Content = content;
-            using var response = await SendAsync(request, token);
-            await EnsureMemberSuccessAsync(response, token);
-            return (scope, await ReadAsync(response, metadata, token, maximumBytes: 64 * 1024));
-        }
-        finally { _gate.Release(); }
-    }
-
-    internal async Task MemberActionAsync(string action, CancellationToken token)
-    {
-        await _gate.WaitAsync(token);
-        try
-        {
-            await LoadAsync(token);
-            if (_session is null) throw new InvalidOperationException("请先登录当前区域的账号。");
-            using var request = Request(HttpMethod.Post, _serverUrl, action, _session.Token);
-            using var response = await SendAsync(request, token);
-            await EnsureMemberSuccessAsync(response, token);
-        }
-        finally { _gate.Release(); }
     }
 
     private async Task EnsureMemberSuccessAsync(HttpResponseMessage response, CancellationToken token,
@@ -134,12 +138,12 @@ public sealed partial class AccountService : IDisposable
         throw new InvalidOperationException(message ?? "账号服务暂时不可用，请稍后重试。");
     }
 
-    private async Task InvalidateAsync(CancellationToken token)
+    private async Task InvalidateAsync(CancellationToken token, bool expiredNaturally = false)
     {
         var hadSession = _session is not null;
         try
         {
-            await SetAsync(_serverUrl, null, token);
+            await SetAsync(_serverUrl, null, token, expiredNaturally);
         }
         catch (InvalidOperationException)
         {
@@ -180,6 +184,10 @@ public sealed partial class AccountService : IDisposable
         "device_mismatch" => "本机设备身份已改变，请重新登录。",
         "session_revoked" or "session_expired" or "token_invalid" => "会话已失效，请重新登录。",
         "invalid_device" => "设备信息无效，请检查系统密钥库或更新客户端。",
+        "beta_invitation_required" => UiText.Get("此账号未获公测邀请。"),
+        "beta_expired" => UiText.Get("公测已结束，本地书库仍可使用。"),
+        "beta_read_only" => UiText.Get("公测云空间已只读，请及时导出备份。"),
+        "beta_purchase_disabled" => UiText.Get("公测账号不支持购买。"),
         "membership_required" => MemberEntitlements.SyncRequirement,
         "official_cloud_removed" or "plus_required" or "pro_required" or "traffic_quota_exceeded"
             or "new_user_traffic_exceeded" or "metadata_traffic_exceeded" or "storage_quota_exceeded"
@@ -249,9 +257,10 @@ public sealed partial class AccountService : IDisposable
         var saved = await _store.SaveAsync(region, updated, cancellationToken);
         if (_region != region)
         {
+            LocalGrantEnding?.Invoke(null, null);
             _pendingRegistration = null;
             _pendingPasswordReset = null;
-            _sessionGeneration++;
+            AdvanceAccountSession();
         }
         _localClearPending = false;
         _connections = saved; _region = region;
@@ -567,14 +576,17 @@ public sealed partial class AccountService : IDisposable
             var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
             _connections[_region] = connection;
             _serverUrl = connection.ServerUrl; _session = connection.Session;
-            _sessionGeneration++;
+            AdvanceAccountSession();
             _loaded = true;
         }
-        if (_session is { } session && (session.ExpiresAt <= _clock.GetUtcNow() || session.User is null
-            || session.Region != _region || session.Token is not { Length: 43 }
-            || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
-            || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username)))
-            await InvalidateAsync(token);
+        if (_session is { } session)
+        {
+            var malformed = session.User is null || session.Region != _region || session.Token is not { Length: 43 }
+                || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
+                || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username);
+            if (malformed || session.ExpiresAt <= _clock.GetUtcNow())
+                await InvalidateAsync(token, expiredNaturally: !malformed);
+        }
         if (_session is null)
         {
             var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
@@ -583,12 +595,30 @@ public sealed partial class AccountService : IDisposable
         }
     }
 
-    private string DefaultEndpoint(AccountRegion region) =>
-        AccountValidation.ServerUri(_defaultServerUrl(region)).AbsoluteUri.TrimEnd('/');
+    private string DefaultEndpoint(AccountRegion region) => _productionAccounts
+        ? AccountServerEndpoints.Resolve(region, environmentOverride: null)
+        : (IsOfficialCloudSandbox || _appleStoreKitSandbox) && region == AccountRegion.International
+            ? OfficialCloudEndpoints.Control(sandbox: true)
+            : AccountValidation.ServerUri(_defaultServerUrl(region)).AbsoluteUri.TrimEnd('/');
+
+    private bool AllowsAccountEndpoint(AccountRegion region, Uri endpoint) =>
+        AccountServerEndpoints.IsDesktopFixture && AccountServerEndpoints.IsProductionHost(endpoint)
+        ? false
+        : _productionAccounts
+        ? AccountServerEndpoints.IsProductionOrigin(region, endpoint)
+        : !IsOfficialCloudSandbox && !_appleStoreKitSandbox
+            || OfficialCloudQaProviderFactory.IsSandboxAccountEndpoint(region, endpoint);
+
+    private void CheckAccountEndpoint(AccountRegion region, Uri endpoint)
+    {
+        if (!AllowsAccountEndpoint(region, endpoint))
+            throw new InvalidOperationException(UiText.Get("当前构建仅支持本环境的官方账号服务。"));
+    }
 
     private RegionalAccountConnection ResolveConnection(AccountRegion region, RegionalAccountConnection? connection)
     {
-        if (connection is null) return new(DefaultEndpoint(region), null, true);
+        if (connection is null || !AllowsAccountEndpoint(region, AccountValidation.ServerUri(connection.ServerUrl)))
+            return new(DefaultEndpoint(region), null, true);
         var followsDefault = connection.UsesDefaultServerUrl
             ?? AccountServerEndpoints.IsLegacyDevelopmentDefault(region, connection.ServerUrl);
         // A stored token is always bound to its stored server, even if a release
@@ -597,7 +627,8 @@ public sealed partial class AccountService : IDisposable
         return new(connection.ServerUrl, connection.Session, followsDefault, connection.ProtectedSession);
     }
 
-    private async Task SetAsync(string server, AccountSessionResponse? session, CancellationToken token)
+    private async Task SetAsync(string server, AccountSessionResponse? session, CancellationToken token,
+        bool expiredNaturally = false)
     {
         var previous = _connections.GetValueOrDefault(_region);
         var followsDefault = previous is not null && string.Equals(previous.ServerUrl, server, StringComparison.Ordinal)
@@ -608,10 +639,14 @@ public sealed partial class AccountService : IDisposable
         // so disk/lock failures can never leave a revoked or signed-out token active in memory.
         if (session is null)
         {
+            if (expiredNaturally && _session is not null)
+                LocalGrantEnding?.Invoke(Status(), LocalPerksSessionBinding());
+            else
+                LocalGrantEnding?.Invoke(null, null);
             var cleared = new RegionalAccountConnection(server, null, followsDefault, protectedSession: null);
             var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = cleared };
             if (_session is not null || _serverUrl != server)
-                _sessionGeneration++;
+                AdvanceAccountSession();
             _connections = updated;
             _serverUrl = cleared.ServerUrl;
             _session = null;
@@ -648,8 +683,9 @@ public sealed partial class AccountService : IDisposable
         var next = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
         var saved = await _store.SaveAsync(_region, next, token);
         _localClearPending = false;
+        if (_session?.User.Id != session.User.Id || _serverUrl != server) LocalGrantEnding?.Invoke(null, null);
         if (_session?.Token != session.Token || _session?.User.Id != session.User.Id || _serverUrl != server)
-            _sessionGeneration++;
+            AdvanceAccountSession();
         _connections = saved;
         _serverUrl = connection.ServerUrl;
         _session = connection.Session;
@@ -667,8 +703,10 @@ public sealed partial class AccountService : IDisposable
         var endpoint = AccountValidation.ServerUri(server);
         if (_enforceRegionalAvailability && endpoint.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("请输入有效的账号服务地址。");
+        CheckAccountEndpoint(_region, endpoint);
         var request = new HttpRequestMessage(method, new Uri(endpoint, "api/accounts/" + action));
         if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        if (IsOfficialCloudSandbox && !FullBeta) request.Headers.Add("X-Libzora-Official-Cloud-QA", "1");
         request.Headers.Add("X-Libzora-Region", AccountRegions.Slug(_region));
         request.Headers.AcceptLanguage.Add(new StringWithQualityHeaderValue(UiText.CurrentLanguage));
         return request;
@@ -725,8 +763,15 @@ public sealed partial class AccountService : IDisposable
         { throw new InvalidOperationException("账号服务返回了无效的响应。"); }
     }
 
+    private void AdvanceAccountSession()
+    {
+        EndCloudMetricsSession();
+        _sessionGeneration++;
+    }
+
     public void Dispose()
     {
+        EndCloudMetricsSession();
         if (_ownsHttp) _http.Dispose();
     }
 }

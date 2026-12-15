@@ -1,0 +1,345 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Libzora.Core;
+using Libzora.Infrastructure;
+using Libzora.TestFixtures;
+
+namespace Libzora.Tests;
+
+public sealed class OfficialCloudWorkerUploadTests : IDisposable
+{
+    private const string Api = "api.libzora.org";
+    private const string Edge = "uploads.libzora.org";
+    private const string Passphrase = "synthetic-worker-upload-passphrase";
+    private const string SnapshotDevice = "c1f937b94fe04989848133e22cbc2c42b";
+    private const string SnapshotKey = "libzora/devices/" + SnapshotDevice + "/snapshot.bin";
+    private readonly string _path = TestHelpers.CreateTempDirectory();
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(32 * 1024 * 1024, 1)]
+    [InlineData(32 * 1024 * 1024 + 1, 2)]
+    [InlineData(1_000_000_000, 30)]
+    public void CiphertextUsesFixedPartThreshold(long bytes, int count) =>
+        Assert.Equal(count, OfficialCloudWorkerUpload.PartCount(bytes));
+
+    [Fact]
+    public async Task ExistingSyncSnapshotIsEncryptedBeforeUploadAndPublishedOnlyByControlPlane()
+    {
+        using var fake = new FakeCloud();
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var engine = Engine();
+        var snapshot = new S3SyncSnapshot { DeviceId = SnapshotDevice };
+        var id = await engine.StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), snapshot, null, default);
+        var spool = Checkpoint(id);
+        var original = await File.ReadAllBytesAsync(Path.Combine(spool, "ciphertext.bin"));
+        Assert.True(original.AsSpan().StartsWith("LIBZORA-SYNC1"u8));
+        var manifest = await File.ReadAllTextAsync(Path.Combine(spool, "resume.json"));
+        foreach (var forbidden in new[] { SnapshotKey, Passphrase, Api, Edge, _path, fake.Token }) Assert.DoesNotContain(forbidden, manifest);
+        Assert.Empty(fake.WorkerParts);
+
+        await transfer.CommitAsync(scope, id, SnapshotKey, createOnly: true, ifMatch: null, default);
+        Assert.Equal(1, fake.CompleteCalls);
+        Assert.Single(fake.WorkerParts);
+        Assert.Equal(SHA256.HashData(original), fake.PartDigests[1]);
+        Assert.False(File.Exists(Path.Combine(spool, "resume.json")));
+        Assert.False(File.Exists(Path.Combine(spool, "ciphertext.bin")));
+    }
+
+    [Fact]
+    public async Task AccountScopeAndServerCapabilityAreRequiredBeforeIssuingAnyUploadTicket()
+    {
+        using var fake = new FakeCloud { AdvertiseWorker = false };
+        using var accounts = NewAccounts(fake);
+        Assert.Throws<InvalidOperationException>(() => new OfficialCloudWorkerUpload(accounts, _path));
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var id = await Engine().StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), new() { DeviceId = SnapshotDevice }, null, default);
+        var unrelated = scope with { AccountId = Guid.NewGuid() };
+        await Assert.ThrowsAsync<SyncAuthExpiredException>(() => transfer.CommitAsync(unrelated, id, SnapshotKey, true, null, default));
+        Assert.Equal(0, fake.CapabilityCalls);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transfer.CommitAsync(scope, id, SnapshotKey, true, null, default));
+        Assert.Equal(0, fake.PartRequests);
+    }
+
+    [Theory]
+    [InlineData("wrong-route")]
+    [InlineData("redirect")]
+    [InlineData("injected-header")]
+    [InlineData("retouched-ciphertext")]
+    [InlineData("enabled-wrong-host")]
+    public async Task MalformedGrantOrMutatedCiphertextCannotBePublished(string mode)
+    {
+        using var fake = new FakeCloud { Fault = mode };
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var id = await Engine().StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), new() { DeviceId = SnapshotDevice }, null, default);
+        if (mode == "retouched-ciphertext")
+        {
+            var local = Path.Combine(Checkpoint(id), "ciphertext.bin");
+            var bytes = await File.ReadAllBytesAsync(local);
+            bytes[^1] ^= 1;
+            await File.WriteAllBytesAsync(local, bytes);
+        }
+        var failure = await Record.ExceptionAsync(() => transfer.CommitAsync(scope, id, SnapshotKey, true, null, default));
+        Assert.NotNull(failure);
+        Assert.DoesNotContain("synthetic-edge-ticket", failure.Message);
+        Assert.DoesNotContain(_path, failure.Message);
+        Assert.Equal(0, fake.CompleteCalls);
+        Assert.Equal(mode == "redirect" ? 1 : 0, fake.WorkerParts.Count);
+        Assert.True(File.Exists(Path.Combine(Checkpoint(id), "resume.json")));
+    }
+
+    [Fact]
+    public async Task ARealPaddedChunkedBookResumesOnlyUnconfirmedPartsAfterCancellationAcrossTransportInstances()
+    {
+        using var fake = new FakeCloud { PauseSecond = true };
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        var engine = Engine();
+        var settings = Settings();
+        var plaintext = new byte[OfficialCloudWorkerUpload.PartBytes + 19]; // Padme ensures >32 MiB ciphertext.
+        var plaintextDigest = Convert.ToHexString(SHA256.HashData(plaintext));
+        const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(S3SyncService).GetMethod("InitializeBlobNamingSession", hidden)!
+            .Invoke(engine, [settings, new S3SyncState(), Array.Empty<S3SyncSnapshot>(), true]);
+        var key = (string)typeof(S3SyncService).GetMethod("BlobKey", hidden)!.Invoke(engine, [settings, plaintextDigest])!;
+        Assert.DoesNotContain(plaintextDigest, key, StringComparison.OrdinalIgnoreCase);
+        using var input = new MemoryStream(plaintext, writable: false);
+        Guid id;
+        byte[] staged;
+        using (var first = Transfer(accounts, fake))
+        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            id = await engine.StageOfficialCloudBookAsync(first, scope, settings, plaintextDigest, input, cancel.Token);
+            staged = await File.ReadAllBytesAsync(Path.Combine(Checkpoint(id), "ciphertext.bin"), cancel.Token);
+            Assert.True(staged.AsSpan().StartsWith("LIBZORA-SYNC3"u8));
+            var uploading = first.CommitAsync(scope, id, key, true, null, cancel.Token);
+            await fake.FirstAck.Task.WaitAsync(cancel.Token);
+            await fake.SecondReached.Task.WaitAsync(cancel.Token);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await uploading);
+        }
+        Assert.Equal(0, fake.CompleteCalls);
+        Assert.True(fake.PeakWorkerCalls <= 2);
+        Assert.Contains(2, fake.WorkerParts);
+        Assert.Single(fake.PartDigests);
+
+        fake.PauseSecond = false;
+        using var second = Transfer(accounts, fake);
+        await second.CommitAsync(scope, id, key, true, null, default);
+        Assert.Equal([1, 2, 2], fake.WorkerParts.OrderBy(x => x).ToArray());
+        Assert.Equal(1, fake.InitCalls);
+        Assert.Equal(1, fake.CompleteCalls);
+        Assert.Equal(SHA256.HashData(staged.AsSpan(0, OfficialCloudWorkerUpload.PartBytes)), fake.PartDigests[1]);
+        Assert.Equal(SHA256.HashData(staged.AsSpan(OfficialCloudWorkerUpload.PartBytes)), fake.PartDigests[2]);
+
+        using var reconstructed = new MemoryStream(staged, false);
+        var restored = Path.Combine(_path, "restored-book.bin");
+        await (Task)typeof(S3SyncService).GetMethod("DecryptBlobToPathAsync", hidden)!
+            .Invoke(engine, [reconstructed, restored, Passphrase, CancellationToken.None])!;
+        Assert.Equal(plaintextDigest, Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(restored))));
+    }
+
+    [Fact]
+    public async Task WorkerRateLimitDoesNotRetryBeforeRetryAfterAndKeepsTheCiphertext()
+    {
+        using var fake = new FakeCloud { Fault = "throttle" };
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var id = await Engine().StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), new() { DeviceId = SnapshotDevice }, null, default);
+        var error = await Assert.ThrowsAsync<SyncRateLimitedException>(() => transfer.CommitAsync(scope, id, SnapshotKey, true, null, default));
+        Assert.Equal(TimeSpan.FromSeconds(42), error.RetryAfter);
+        Assert.Single(fake.WorkerParts);
+        Assert.Equal(0, fake.CompleteCalls);
+
+        fake.Fault = null;
+        await transfer.AbortAsync(scope, id, SnapshotKey, true, null, default);
+        Assert.Equal(1, fake.AbortCalls);
+        Assert.False(File.Exists(Path.Combine(Checkpoint(id), "ciphertext.bin")));
+    }
+
+    private string Checkpoint(Guid id) => Path.Combine(_path, "cache", "official-cloud-uploads-v1", id.ToString("N"));
+    private S3SyncService Engine() => new(new AppPaths(_path), new TestHelpers.PlaintextSecretProtector());
+    private static S3SyncSettings Settings() => new() { EncryptionKey = Passphrase };
+    private AccountService NewAccounts(FakeCloud fake) => new(new AppPaths(_path), new TestHelpers.PlaintextSecretProtector(), fake.AccountClient);
+    private OfficialCloudWorkerUpload Transfer(AccountService accounts, FakeCloud fake) =>
+        new(accounts, Path.Combine(_path, "cache"), explicitEnable: true, offlineWorker: fake.NewEdgeHandler());
+
+    private static async Task<AccountChangeScope> LoginAsync(AccountService accounts)
+    {
+        await accounts.SelectRegionAsync(AccountRegion.International);
+        var status = await accounts.SignInAsync("https://" + Api, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        return new(status.User!.Id, status.Region, status.ServerUrl, status.SessionGeneration);
+    }
+
+    public void Dispose() => TestHelpers.TryDelete(_path);
+
+    private sealed class FakeCloud : IDisposable
+    {
+        private readonly Guid _account = Guid.NewGuid();
+        private readonly Guid _upload = Guid.NewGuid();
+        private readonly Guid _etag = Guid.NewGuid();
+        public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        public HttpClient AccountClient { get; }
+        public bool AdvertiseWorker { get; init; } = true;
+        public string? Fault { get; set; }
+        public bool PauseSecond { get; set; }
+        public TaskCompletionSource FirstAck { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentDictionary<int, byte[]> PartDigests { get; } = new();
+        public ConcurrentQueue<int> WorkerParts { get; } = new();
+        private int _active, _peak;
+        public int PeakWorkerCalls => _peak;
+        public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests;
+        private long _bytes;
+        private bool _ready;
+
+        internal FakeCloud() => AccountClient = new(new Handler(ControlAsync));
+        internal HttpMessageHandler NewEdgeHandler() => new Handler(EdgeAsync);
+        public void Dispose() => AccountClient.Dispose();
+
+        private async Task<HttpResponseMessage> ControlAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal(Api, request.RequestUri!.Host);
+            Assert.False(request.Headers.Contains("X-Libzora-Upload-Ticket"));
+            if (request.RequestUri.AbsolutePath == "/api/accounts/login")
+                return Reply(new AccountSessionResponse
+                {
+                    User = new AccountUser(_account, "offline_fixture_reader"),
+                    Region = AccountRegion.International,
+                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                    Token = Token
+                });
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal(Token, request.Headers.Authorization?.Parameter);
+            if (request.Content is not null)
+            {
+                Assert.Equal("application/json", request.Content.Headers.ContentType!.MediaType);
+                Assert.Equal((await request.Content.ReadAsByteArrayAsync(token)).LongLength, request.Content.Headers.ContentLength);
+                Assert.InRange(request.Content.Headers.ContentLength!.Value, 1, 4096);
+                Assert.Empty(request.Content.Headers.ContentEncoding);
+                Assert.False(request.Headers.TransferEncodingChunked ?? false);
+            }
+            switch (request.RequestUri.AbsolutePath)
+            {
+                case "/api/cloud-sync/status":
+                    CapabilityCalls++;
+                    return Reply(new { version = 1, uploadEnabled = AdvertiseWorker, uploadTransport = "worker",
+                        uploadHost = Fault == "enabled-wrong-host" ? "uploads.legacy.example.invalid" : Edge,
+                        maxObjectBytes = 1_000_000_000, quotaBytes = 500_000_000, expiresAt = DateTimeOffset.UtcNow.AddHours(1) });
+                case "/api/cloud-sync/uploads/init":
+                    InitCalls++;
+                    using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                    {
+                        Assert.Equal(4, doc.RootElement.EnumerateObject().Count());
+                        Assert.True(doc.RootElement.GetProperty("createOnly").GetBoolean());
+                        Assert.True(doc.RootElement.GetProperty("operationId").TryGetGuid(out _));
+                        _bytes = doc.RootElement.GetProperty("bytes").GetInt64();
+                    }
+                    return Status();
+                case "/api/cloud-sync/uploads/status":
+                    Assert.Equal("?uploadId=" + _upload.ToString("D"), request.RequestUri.Query);
+                    return Status();
+                case "/api/cloud-sync/uploads/part":
+                    Interlocked.Increment(ref PartRequests);
+                    using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                    {
+                        Assert.Equal(_upload, doc.RootElement.GetProperty("uploadId").GetGuid());
+                        var part = doc.RootElement.GetProperty("partNumber").GetInt32();
+                        var offset = (part - 1L) * OfficialCloudWorkerUpload.PartBytes;
+                        var bytes = Math.Min(OfficialCloudWorkerUpload.PartBytes, _bytes - offset);
+                        var headers = new Dictionary<string, string> { ["X-Libzora-Upload-Ticket"] = $"synthetic-edge-ticket.{part}",
+                            ["Content-Length"] = bytes.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Content-Type"] = "application/octet-stream" };
+                        if (Fault == "injected-header") headers["Cookie"] = "mock-denied";
+                        return Reply(new { url = "https://" + Edge + (Fault == "wrong-route" ? "/v1/parts?track=1" : "/v1/parts"),
+                            headers, partNumber = part, offset, bytes, expiresAt = DateTimeOffset.UtcNow.AddSeconds(60) });
+                    }
+                case "/api/cloud-sync/uploads/complete":
+                    CompleteCalls++;
+                    Assert.Equal((int)Math.Ceiling(_bytes / (double)OfficialCloudWorkerUpload.PartBytes), PartDigests.Count);
+                    _ready = true;
+                    var response = new HttpResponseMessage(HttpStatusCode.NoContent);
+                    response.Headers.ETag = new($"\"{_etag:N}\"");
+                    return response;
+                case "/api/cloud-sync/uploads/abort":
+                    AbortCalls++;
+                    return new(HttpStatusCode.NoContent);
+                default:
+                    throw new InvalidOperationException("Unexpected synthetic VPS route.");
+            }
+        }
+
+        private HttpResponseMessage Status() => Reply(new { uploadId = _upload, transport = "worker", partBytes = OfficialCloudWorkerUpload.PartBytes,
+            partCount = (int)Math.Ceiling(_bytes / (double)OfficialCloudWorkerUpload.PartBytes), bytes = _bytes,
+            state = _ready ? "ready" : "pending", expiresAt = DateTimeOffset.UtcNow.AddHours(1), completeBy = DateTimeOffset.UtcNow.AddHours(2),
+            completedParts = PartDigests.Keys.OrderBy(x => x).ToArray() });
+
+        private async Task<HttpResponseMessage> EdgeAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var active = Interlocked.Increment(ref _active);
+            var previous = _peak;
+            while (active > previous)
+            {
+                var observed = Interlocked.CompareExchange(ref _peak, active, previous);
+                if (observed == previous) break;
+                previous = observed;
+            }
+            try
+            {
+                Assert.Equal($"https://{Edge}/v1/parts", request.RequestUri!.AbsoluteUri);
+                Assert.Equal(HttpMethod.Put, request.Method);
+                Assert.Null(request.Headers.Authorization);
+                Assert.False(request.Headers.Contains("Cookie"));
+                Assert.False(request.Headers.Contains("X-Libzora-Region"));
+                Assert.False(request.Headers.TransferEncodingChunked ?? false);
+                var ticket = Assert.Single(request.Headers.GetValues("X-Libzora-Upload-Ticket"));
+                var part = int.Parse(ticket.Split('.')[1], System.Globalization.CultureInfo.InvariantCulture);
+                WorkerParts.Enqueue(part);
+                if (Fault == "redirect")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                    redirect.Headers.Location = new("https://unexpected.example.invalid/");
+                    return redirect;
+                }
+                if (Fault == "throttle")
+                {
+                    var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                    limited.Headers.RetryAfter = new(TimeSpan.FromSeconds(42));
+                    return limited;
+                }
+                if (part == 2 && PauseSecond)
+                {
+                    SecondReached.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+                Assert.Equal("application/octet-stream", request.Content!.Headers.ContentType!.MediaType);
+                Assert.Empty(request.Content.Headers.ContentEncoding);
+                var expected = Math.Min(OfficialCloudWorkerUpload.PartBytes, _bytes - (part - 1L) * OfficialCloudWorkerUpload.PartBytes);
+                Assert.Equal(expected, request.Content.Headers.ContentLength);
+                using var bytes = await request.Content.ReadAsStreamAsync(token);
+                PartDigests[part] = await SHA256.HashDataAsync(bytes, token);
+                if (part == 1) FirstAck.TrySetResult();
+                return new(HttpStatusCode.NoContent);
+            }
+            finally { Interlocked.Decrement(ref _active); }
+        }
+
+        private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+    }
+
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
+    }
+}

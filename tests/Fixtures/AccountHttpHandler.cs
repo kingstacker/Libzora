@@ -8,6 +8,7 @@ namespace Libzora.TestFixtures;
 /// <summary>A deterministic account reply fixture for exercising UI controls.</summary>
 public sealed class AccountHttpHandler : HttpMessageHandler
 {
+    public const string TestUsername = "offline_fixture_reader";
     public const string TestPassword = "fictional-ui-password";
     private readonly Dictionary<AccountRegion, FixtureSession> _sessions = new()
     { [AccountRegion.China] = new(), [AccountRegion.International] = new() };
@@ -160,7 +161,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     {
         public AccountRegistrationPending? Pending { get; set; }
         public string? PendingEmail { get; set; }
-        public AccountUser User { get; set; } = new(Guid.NewGuid(), "offline_fixture_reader");
+        public AccountUser User { get; set; } = new(Guid.NewGuid(), TestUsername);
         public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         public bool Revoked { get; set; }
     }

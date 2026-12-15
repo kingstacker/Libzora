@@ -27,7 +27,7 @@ public sealed partial class SettingsTests
         using (var first = new AccountService(scope.Paths, new AccountTestProtector(), http))
         {
             var status = await first.SelectRegionAsync(AccountRegion.International);
-            await first.BeginRegistrationAsync(status.ServerUrl, "test_reader", AccountHttpHandler.TestPassword,
+            await first.BeginRegistrationAsync(status.ServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword,
                 "reader@example.invalid", AccountHttpHandler.TestPassword);
         }
         using var restarted = new AccountService(scope.Paths, new AccountTestProtector(), http);
@@ -125,7 +125,7 @@ public sealed partial class SettingsTests
             Assert.Equal("", Get<TextBox>("RegistrationCodeBox").Text);
             Assert.False(Get<TextBlock>("RegistrationCountdownText").IsVisible);
             Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
-            Assert.Equal("test_reader", Get<TextBox>("UsernameBox").Text);
+            Assert.Equal(AccountHttpHandler.TestUsername, Get<TextBox>("UsernameBox").Text);
             Assert.Equal(AccountHttpHandler.TestPassword, Get<TextBox>("PasswordBox").Text);
 
             // Clicking Submit during resend cooldown after inline edit reports cooldown without sending.
@@ -149,7 +149,7 @@ public sealed partial class SettingsTests
         finally { UnmountAccountCenter(scope, page); }
         void Fill(string email)
         {
-            Get<TextBox>("UsernameBox").Text = "test_reader"; Get<TextBox>("RegistrationEmailBox").Text = email;
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername; Get<TextBox>("RegistrationEmailBox").Text = email;
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
         }
@@ -171,7 +171,7 @@ public sealed partial class SettingsTests
             MountAccountCenter(scope, page);
             await Until(() => Get<Button>("SubmitButton").IsEnabled);
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
@@ -341,7 +341,7 @@ public sealed partial class SettingsTests
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
             await Render();
             Get<TextBox>("RegistrationEmailBox").Text = "intl@example.invalid";
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<TextBox>("ConfirmPasswordBox").Text = AccountHttpHandler.TestPassword;
             Click("RegistrationResendButton");
@@ -355,7 +355,7 @@ public sealed partial class SettingsTests
             Click("SubmitButton");
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
             Assert.Equal(AccountRegion.International, (await service.GetStatusAsync()).Region);
-            Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+            Assert.Equal(AccountHttpHandler.TestUsername, (await service.GetStatusAsync()).User!.Username);
             Assert.Equal("intl@example.invalid", (await service.GetStatusAsync()).User!.Email);
 
             // Sign out and sign back in on International via /api/accounts/login.
@@ -367,7 +367,7 @@ public sealed partial class SettingsTests
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Click("SubmitButton");
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible && Get<Button>("SignOutButton").IsEnabled);
-            Assert.Equal("test_reader", (await service.GetStatusAsync()).User!.Username);
+            Assert.Equal(AccountHttpHandler.TestUsername, (await service.GetStatusAsync()).User!.Username);
         }
         finally { UnmountAccountCenter(scope, page); }
     });
@@ -472,7 +472,7 @@ public sealed partial class SettingsTests
             Assert.Single(Get<StackPanel>("RegistrationCodePanel").GetVisualDescendants().OfType<TextBlock>(),
                 text => text.IsEffectivelyVisible && text.Text == Text("RegistrationCode"));
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
-            Get<TextBox>("UsernameBox").Text = "test_reader";
+            Get<TextBox>("UsernameBox").Text = AccountHttpHandler.TestUsername;
             password.Text = AccountHttpHandler.TestPassword;
             var confirm = Get<TextBox>("ConfirmPasswordBox");
             Assert.Equal(password.PasswordChar, confirm.PasswordChar);

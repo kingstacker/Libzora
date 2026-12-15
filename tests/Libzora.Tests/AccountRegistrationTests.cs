@@ -17,7 +17,7 @@ public sealed class AccountRegistrationTests : IDisposable
         _service = new(_paths, new Protector(), _http);
     }
     private Task<AccountRegistrationPending> Begin() => _service.BeginRegistrationAsync("https://accounts.example.test",
-        "test_reader", AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
+        AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
 
     [Fact]
     public async Task ReopenAndConfirmWithTheOriginalCode()
@@ -170,7 +170,7 @@ public sealed class AccountRegistrationTests : IDisposable
     {
         var endpoint = "https://first.example.test";
         using var service = new AccountService(_paths, new Protector(), _http, defaultServerUrl: _ => endpoint);
-        var pending = await service.BeginRegistrationAsync((await service.GetStatusAsync()).ServerUrl, "test_reader",
+        var pending = await service.BeginRegistrationAsync((await service.GetStatusAsync()).ServerUrl, AccountHttpHandler.TestUsername,
             AccountHttpHandler.TestPassword, "reader@example.invalid", AccountHttpHandler.TestPassword);
         endpoint = "https://second.example.test";
         Assert.Equal(endpoint, (await service.GetStatusAsync()).ServerUrl);
@@ -222,7 +222,7 @@ public sealed class AccountRegistrationTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => Begin());
         Assert.False((await _service.GetStatusAsync()).IsLoggedIn);
         var count = _handler.RequestCount;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.SignInAsync("https://accounts.example.test", "test_reader", AccountHttpHandler.TestPassword,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.SignInAsync("https://accounts.example.test", AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword,
             register: true, email: "reader@example.invalid", confirmPassword: AccountHttpHandler.TestPassword));
         Assert.Equal(count, _handler.RequestCount);
     }

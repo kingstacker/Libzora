@@ -31,6 +31,13 @@ internal static class DesktopApplicationBootstrap
             UpdateInstaller = services?.UpdateInstaller,
             SyncService = services?.SyncService,
             SyncProviders = services?.SyncProviders,
+            OfficialCloudQaCacheRoot = services?.OfficialCloudQaCacheRoot,
+            OfficialCloudCacheRoot = AccountServerEndpoints.IsFullBetaBuild
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Libzora", "Cache", "OfficialCloudBeta")
+                : AccountServerEndpoints.IsDesktopFixture && services?.UseOfficialCloudSandbox != true
+                    ? null : services?.OfficialCloudCacheRoot,
+            UseOfficialCloudSandbox = AccountServerEndpoints.IsFullBetaBuild || services?.UseOfficialCloudSandbox == true,
             TtsCacheDirectory = services?.TtsCacheDirectory,
             RetrievalLog = message => Debug.WriteLine($"[RAG] {message}")
         });

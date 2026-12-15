@@ -4,7 +4,32 @@ import UIKit
 struct NativeSyncSettings: View {
     @ObservedObject var store: NativeStore
     @State private var form = SyncForm()
-    @State private var providers: [NativeSyncProviderOption] = []
+    @State private var personalProviders: [NativeSyncProviderOption] = []
+    @State private var official: NativeOfficialCloudStorageObservation?
+    @State private var officialScope: NativeAccountScope?
+    @State private var officialLoading = false
+    @State private var officialFailed = false
+    @State private var officialAccess: NativeSyncAccess?
+    private var selectedOfficial: Bool { form.providerKind == .officialCloud }
+    private var managed: Bool { form.providerKind?.usesManagedSwitch == true }
+    private var currentScope: NativeAccountScope? { selectedOfficial ? officialScope : verifiedScope }
+
+    private var isInternational: Bool {
+        guard let account = store.account else { return false }
+        return !account.requiresDataRestart && account.region == NativeOfficialCloudStorage.internationalRegion
+            && store.isAccountAvailable(for: account.region) && account.scope != nil && account.scope == draftScope
+    }
+
+    private var selectedName: String {
+        if selectedOfficial && isInternational { return L("官方云同步") }
+        return providers.first { $0.id == form.selectedProviderID }?.displayName ?? ""
+    }
+
+    private var providers: [NativeSyncProviderOption] {
+        guard isInternational, official?.value.syncOffered == true else { return personalProviders }
+        return personalProviders + [NativeSyncProviderOption(provider: NativeSyncProviderKind.officialCloud.rawValue,
+            displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)]
+    }
     @State private var savedForm: SyncForm?
     @State private var connectionDrafts: [String: ConnectionDraft] = [:]
 
@@ -12,6 +37,7 @@ struct NativeSyncSettings: View {
         let prefix: String
         let skipTlsVerify: Bool
         let enabled: Bool
+        let downloadBookFiles: Bool
     }
     @State private var formLoaded = false
     @State private var hasLocalKey = false
@@ -41,7 +67,7 @@ struct NativeSyncSettings: View {
                 Menu {
                     Picker(L("同步方式"), selection: Binding(
                         get: { form.selectedProviderID },
-                        set: { id in chooseProvider(id) }
+                        set: { id in selectEditor(id) }
                     )) {
                         ForEach(providers) { provider in
                             Text(verbatim: provider.displayName).tag(provider.id)
@@ -51,7 +77,7 @@ struct NativeSyncSettings: View {
                     HStack(spacing: 8) {
                         NativeSettingsRow(
                             title: L("同步方式"),
-                            value: providers.first { $0.id == form.selectedProviderID }?.displayName ?? "",
+                            value: selectedName,
                             chevron: false, verticalPadding: 2, preservesFullValue: true
                         )
                         Image(systemName: "chevron.up.chevron.down")
@@ -62,14 +88,30 @@ struct NativeSyncSettings: View {
                 .buttonStyle(.plain)
                 .disabled(providers.isEmpty)
                 .accessibilityLabel(L("同步方式"))
-                .accessibilityValue(providers.first { $0.id == form.selectedProviderID }?.displayName ?? "")
+                .accessibilityValue(selectedName)
                 .accessibilityIdentifier("sync.provider")
             }
 
+            if isInternational && selectedOfficial {
+                NativeOfficialCloudStorageSection(observation: official, loading: officialLoading,
+                                                  failed: officialFailed, refresh: { reloadAccess(checkCloud: true) })
+            } else if isInternational && officialFailed {
+                Section {
+                    Button(L("重新检查官方云同步")) { reloadAccess(checkCloud: true) }
+                        .accessibilityIdentifier("sync.official.retry")
+                }
+            }
             if accountBlocked && !loading {
                 Section {
-                    Text(accessMessage.isEmpty ? L("需要 7 天试用会员或永久会员。") : accessMessage)
-                        .accessibilityIdentifier("sync.access")
+                    if !selectedOfficial || !isInternational {
+                        Text(accessMessage.isEmpty ? L("需要试用会员或永久会员。") : accessMessage)
+                            .accessibilityIdentifier("sync.access")
+                    } else if official?.value.syncOffered == false && official?.value.state == .available {
+                        Text(L("官方云同步暂不可用，请稍后重试。"))
+                    } else if official?.value.state == .available && !officialLoading {
+                        Button(L("重新验证同步权限")) { reloadAccess(checkCloud: true) }
+                            .accessibilityIdentifier("sync.official.verify")
+                    }
                     Toggle(L("启用同步"), isOn: .constant(false))
                         .disabled(true).accessibilityIdentifier("sync.enable")
                     if savedEnabled {
@@ -88,13 +130,13 @@ struct NativeSyncSettings: View {
                 }
             }
             if !accountBlocked && form.providerKind != nil {
-                providerSections
+                if !selectedOfficial { providerSections }
                 Section {
                     Toggle(L("启用同步"), isOn: Binding(
                         get: { !accountBlocked && form.enabled },
                         set: { next in
-                            if form.providerKind == .iCloud {
-                                if next { saveICloud(\.enabled, true) }
+                            if managed {
+                                if next { saveManaged(\.enabled, true) }
                                 else { perform("disable") }
                             } else if next { verifyEnable() }
                             else { form.enabled = false }
@@ -102,7 +144,7 @@ struct NativeSyncSettings: View {
                     )).tint(NativeTheme.systemSwitchTint)
                         .accessibilityIdentifier("sync.enable")
                         .disabled(!form.enabled && transferBlocked)
-                    if form.providerKind != .iCloud || form.enabled {
+                    if !managed || form.enabled {
                         Toggle(L("自动同步"), isOn: preference(\.automaticSyncEnabled))
                             .tint(NativeTheme.systemSwitchTint)
                             .disabled(!hasLocalKey || (form.providerKind == .iCloud && !iCloudReadiness.canSync))
@@ -140,7 +182,7 @@ struct NativeSyncSettings: View {
                         Button(L("立即同步")) { perform("run") }
                             .disabled(transferBlocked).accessibilityIdentifier("sync.run")
                     }
-                    if form.providerKind != .iCloud {
+                    if !managed {
                         Button { perform("save") } label: {
                             HStack {
                                 Spacer()
@@ -154,7 +196,8 @@ struct NativeSyncSettings: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if busy { ProgressView().controlSize(.small) }
-                        if !summary.isEmpty && savedForm?.selectedProviderID == form.selectedProviderID { footerCaption(summary) }
+                        if !summary.isEmpty && savedForm?.selectedProviderID == form.selectedProviderID
+                            && (!selectedOfficial || verifiedScope != nil) { footerCaption(summary) }
                         if !status.isEmpty {
                             Text(status)
                                 .font(NativeTheme.font(12, relativeTo: .caption))
@@ -183,9 +226,17 @@ struct NativeSyncSettings: View {
                 readinessTask?.cancel()
                 reloadAccessOrDefer()
             }
+            .task(id: officialAccess) {
+                guard let access = officialAccess, await access.reachedDeadline(),
+                      !Task.isCancelled, officialAccess == access else { return }
+                // Expire locally; never poll a server just for an open form.
+                officialScope = nil
+                officialAccess = nil
+            }
             .onAppear { if formLoaded { reloadAccess() } }
             .onChange(of: store.accountDevicesRevision) { _ in reloadAccess() }
             .onChange(of: store.syncAccessRevision) { _ in
+                officialScope = nil
                 verifiedScope = nil
                 reloadAccessOrDefer()
             }
@@ -202,7 +253,7 @@ struct NativeSyncSettings: View {
             }
             .onDisappear {
                 actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1
-                accessRevision += 1; verifiedScope = nil
+                accessRevision += 1; verifiedScope = nil; officialScope = nil; official = nil; officialAccess = nil
             }
     }
 
@@ -231,12 +282,12 @@ struct NativeSyncSettings: View {
                     }
                 }
             }
-            if form.providerKind != .iCloud {
+            if !managed {
                 NativeInlineTextField(title: L("目录前缀"), text: $form.prefix, identifier: "sync.prefix")
                     .textInputAutocapitalization(.never).disableAutocorrection(true)
             }
         } header: {
-            if form.providerKind != .iCloud { Text(L("连接信息")) }
+            if !managed { Text(L("连接信息")) }
         } footer: {
             if form.providerKind == .iCloud {
                 VStack(alignment: .leading, spacing: 4) {
@@ -273,8 +324,10 @@ struct NativeSyncSettings: View {
     // A saved connection may always be switched off, even if the account is gone.
     // A running transfer must still verify its own device and provider grant.
     private var accountBlocked: Bool {
-        guard let account = store.account, let verifiedScope, verifiedAccess?.active() == true else { return true }
-        return verifiedScope != account.scope || account.requiresDataRestart || !store.isAccountAvailable(for: account.region)
+        guard let account = store.account, let scope = currentScope, scope == account.scope,
+              !account.requiresDataRestart, store.isAccountAvailable(for: account.region) else { return true }
+        if selectedOfficial { return !isInternational || officialAccess?.active() != true }
+        return verifiedAccess?.active() != true
     }
 
     private var saveBlocked: Bool {
@@ -289,18 +342,50 @@ struct NativeSyncSettings: View {
         NativeSyncProviderKind.canRun(savedEnabled: savedEnabled, draftEnabled: form.enabled, draftMatchesSaved: form == savedForm)
     }
 
+    private func selectEditor(_ id: String) {
+        guard !busy, id != form.selectedProviderID else { return }
+        if savedForm?.providerKind == .officialCloud, let saved = savedForm,
+           id == saved.selectedProviderID {
+            chooseProvider(id)
+            form = saved
+            return
+        }
+        guard savedForm?.providerKind == .officialCloud, let scope = verifiedScope, scope == store.account?.scope,
+              verifiedAccess?.active() == true, id == "s3" || id == "webdav" else { chooseProvider(id); return }
+        // Dormant provider secrets are never included in the official page
+        // payload. Request only this editor's data, locally, after selection.
+        busy = true
+        actionTask = Task { @MainActor in
+            defer { busy = false }
+            do {
+                let args = scope.bridgeArguments.merging(["personalEditor": id]) { _, value in value }
+                let draft: SyncForm = try await store.request("settings.sync.get", args)
+                guard !Task.isCancelled, scope == verifiedScope, scope == store.account?.scope,
+                      draft.selectedProviderID == id, draft.providerKind?.allowsConnectionFile == true else { return }
+                chooseProvider(id)
+                form = draft
+            } catch {
+                if !Task.isCancelled, scope == store.account?.scope { status = error.localizedDescription }
+            }
+        }
+    }
+
     private func chooseProvider(_ id: String) {
         guard form.selectedProviderID != id, let choice = providers.first(where: { $0.id == id }) else { return }
-        connectionDrafts[form.selectedProviderID] = ConnectionDraft(prefix: form.prefix, skipTlsVerify: form.skipTlsVerify, enabled: form.enabled)
+        connectionDrafts[form.selectedProviderID] = ConnectionDraft(prefix: form.prefix, skipTlsVerify: form.skipTlsVerify,
+            enabled: form.enabled, downloadBookFiles: form.downloadBookFilesOnSync)
         form.provider = choice.provider
         form.providerId = id
         let selected = connectionDrafts[id]
         form.prefix = selected?.prefix ?? "libzora"
         form.skipTlsVerify = selected?.skipTlsVerify ?? false
+        if selectedOfficial || selected != nil {
+            form.downloadBookFilesOnSync = selected?.downloadBookFiles ?? false
+        }
         // A different provider never inherits an enabled saved connection.
-        if choice.provider == NativeSyncProviderKind.iCloud.rawValue {
+        if managed {
             iCloudReadiness = NativeSyncReadiness()
-            form.enabled = savedEnabled && savedForm?.providerKind == .iCloud && savedForm?.enabled == true
+            form.enabled = savedEnabled && savedForm?.selectedProviderID == id && savedForm?.enabled == true
         } else {
             form.enabled = selected?.enabled ?? false
         }
@@ -334,14 +419,19 @@ struct NativeSyncSettings: View {
         else { reloadAccess() }
     }
 
-    private func reloadAccess() {
+    private func reloadAccess(checkCloud: Bool = false) {
         guard !busy else { return }
         actionTask?.cancel()
-        actionTask = Task { await load() }
+        actionTask = Task { await load(checkCloud: checkCloud) }
     }
 
-    private func load() async {
+    private func load(checkCloud: Bool = false) async {
         accessRevision += 1
+        official = nil
+        officialScope = nil
+        officialAccess = nil
+        officialLoading = false
+        officialFailed = false
         let revision = accessRevision
         verifiedScope = nil
         verifiedAccess = nil
@@ -359,7 +449,7 @@ struct NativeSyncSettings: View {
             hasLocalKey = value.hasKey
             if savedEnabled && !value.enabled { form.enabled = false }
             savedEnabled = value.enabled
-            if let available = value.providers { providers = available }
+            personalProviders = value.providers ?? []
             savedForm = value.settings
             let access = value.access?.active() == true ? value.access : nil
             let allowed = scope != nil && access != nil && store.account?.requiresDataRestart == false
@@ -370,10 +460,35 @@ struct NativeSyncSettings: View {
             formLoaded = true
             hasAuthorizedDraft = allowed
             draftScope = scope
-            guard allowed, let scope else { accessMessage = value.summary; return }
-            verifiedAccess = access
-            verifiedScope = scope
-            refreshICloudReadiness()
+            if allowed {
+                verifiedAccess = access
+                verifiedScope = scope
+                refreshICloudReadiness()
+            } else { accessMessage = value.summary }
+            loading = false
+            guard let scope, isInternational, value.officialCandidate == true else { return }
+            guard checkCloud || store.canRefreshAutomatically else { officialFailed = true; return }
+            officialLoading = true
+            defer { if accessRevision == revision { officialLoading = false } }
+            do {
+                let snapshot: NativeOfficialCloudStorage = try await store.request("settings.sync.official", scope.bridgeArguments)
+                guard !Task.isCancelled, accessRevision == revision, scope == store.account?.scope, isInternational else { return }
+                let now = Date()
+                official = .init(value: snapshot, receivedAt: now)
+                officialFailed = snapshot.state == .unavailable
+                if let deadline = snapshot.syncDeadline(at: now, checkedAt: now) {
+                    officialAccess = NativeSyncAccess(syncUntil: deadline)
+                    officialScope = scope
+                    // A cloud-only account cannot use the default iCloud editor.
+                    // Preview its eligible option without enabling or saving it.
+                    if !allowed && !value.enabled && !value.settings.providerChosenByUser
+                        && form == value.settings && !busy {
+                        chooseProvider(NativeSyncProviderKind.officialCloud.bridgeID)
+                    }
+                }
+            } catch {
+                if !Task.isCancelled && accessRevision == revision { officialFailed = true }
+            }
         } catch {
             if !Task.isCancelled && accessRevision == revision { accessMessage = error.localizedDescription }
         }
@@ -381,19 +496,19 @@ struct NativeSyncSettings: View {
 
     private func preference(_ key: WritableKeyPath<SyncForm, Bool>) -> Binding<Bool> {
         Binding(get: { form[keyPath: key] }, set: { value in
-            if form.providerKind == .iCloud { saveICloud(key, value) }
+            if managed { saveManaged(key, value) }
             else { form[keyPath: key] = value }
         })
     }
 
-    private func saveICloud(_ key: WritableKeyPath<SyncForm, Bool>, _ value: Bool) {
-        guard form.providerKind == .iCloud, !transferBlocked, !busy else { return }
+    private func saveManaged(_ key: WritableKeyPath<SyncForm, Bool>, _ value: Bool) {
+        guard managed, !transferBlocked, !busy else { return }
         // Do not mark the switch as on until the bridge validates the account,
         // reuses the local key and returns a persisted, enabled profile.
         var draft = form
         draft[keyPath: key] = value
         guard draft.enabled else { return }
-        perform("save", iCloudDraft: draft)
+        perform("save", managedDraft: draft)
     }
 
     private func verifyEnable() {
@@ -414,7 +529,7 @@ struct NativeSyncSettings: View {
             }
         }
     }
-    private func perform(_ operation: String, iCloudDraft: SyncForm? = nil) {
+    private func perform(_ operation: String, managedDraft: SyncForm? = nil) {
         guard !busy else { return }
         let localDisable = operation == "disable"
         guard localDisable || !accountBlocked else { return }
@@ -422,9 +537,9 @@ struct NativeSyncSettings: View {
         guard (operation != "run" && operation != "test") || !transferBlocked else { return }
         guard operation != "run" || canRun else { return }
         guard operation != "save" || !saveBlocked else { return }
-        let scope = verifiedScope
+        let scope = currentScope
         let generation = sessionGeneration
-        let runAfterSave = iCloudDraft?.enabled == true && !form.enabled
+        let runAfterSave = managedDraft?.enabled == true && !form.enabled
         busy = true
         status = operation == "run" ? L("正在同步…") : operation == "test" ? L("正在测试连接…") : ""
         actionTask = Task {
@@ -442,7 +557,7 @@ struct NativeSyncSettings: View {
                 guard let scope, scope == store.account?.scope, !Task.isCancelled else { return }
                 let body: [String: Any] = operation == "run"
                     ? ["providerId": form.selectedProviderID]
-                    : ["settings": try (iCloudDraft ?? form).connectionArguments()]
+                    : ["settings": try (managedDraft ?? form).connectionArguments()]
                 let args = scope.bridgeArguments.merging(body) { _, next in next }
                 if operation == "import" {
                     let imported: SyncForm = try await store.request("settings.sync.import", args)
@@ -464,10 +579,10 @@ struct NativeSyncSettings: View {
                     if operation == "save" {
                         status = L("已保存")
                         hasAuthorizedDraft = false
-                        await load()
+                        await load(checkCloud: managedDraft?.providerKind == .officialCloud)
                         if runAfterSave {
-                            guard !Task.isCancelled, scope == verifiedScope, !accountBlocked,
-                                  form.providerKind == .iCloud, canRun else { return }
+                            guard !Task.isCancelled, scope == currentScope, !accountBlocked,
+                                  managed, managedDraft?.selectedProviderID == form.selectedProviderID, canRun else { return }
                             status = L("正在同步…")
                             let runArgs = scope.bridgeArguments.merging(["providerId": form.selectedProviderID]) { _, next in next }
                             let result: MessageResult = try await store.request("settings.sync.run", runArgs)
@@ -481,7 +596,7 @@ struct NativeSyncSettings: View {
             } catch {
                 guard !Task.isCancelled, localDisable || scope == store.account?.scope else { return }
                 status = error.localizedDescription
-                if iCloudDraft != nil { hasAuthorizedDraft = false }
+                if managedDraft != nil { hasAuthorizedDraft = false }
                 await load()
             }
         }
@@ -526,7 +641,7 @@ struct NativeOfflineBackupKey: View {
                             Button(L("取消"), role: .cancel) { }
                             Button(L("使用此密钥")) { update(snapshot.generation, key: key) }
                         } message: {
-                            Text(L("同步密钥用于加密备份和自备存储中的同步数据。请确认两次输入一致，并已妥善保存。密钥遗忘后无法找回，已有加密数据也无法恢复。"))
+                            Text(L("同步密钥用于加密备份和云同步数据。请确认两次输入一致，并已妥善保存。密钥遗忘后无法找回，已有加密数据也无法恢复。"))
                         }
                 }
             }

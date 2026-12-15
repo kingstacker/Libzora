@@ -337,6 +337,7 @@ public partial class MainWindow
         CancelWindowStateAnimation();
         _library.DataChanged -= LocalLibraryDataChanged;
         _readerData.DataChanged -= LocalReaderDataChanged;
+        _appSettingsStore.SyncedPreferencesChanged -= LocalSyncedPreferencesChanged;
         _databaseChangeWatcher?.Dispose();
         _databaseChangeWatcher = null;
         _crossProcessDataRefreshTimer?.Stop();

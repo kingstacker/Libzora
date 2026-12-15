@@ -1,13 +1,22 @@
 name: Release
 
 on:
-  push:
-    branches:
-      - master
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
+      deployment:
+        description: "Use production only after reviewing an explicit release plan"
+        required: true
+        type: choice
+        options: [sandbox, production]
+        default: sandbox
+      release_plan:
+        description: "Exact JSON from scripts/client-release.py"
+        required: true
+        type: string
+      plan_sha256:
+        description: "Full SHA-256 of the reviewed release plan"
+        required: true
+        type: string
       tag:
         description: "留空根据所选分支的开发版本发布稳定版，也可填写已有标签"
         required: false
@@ -22,6 +31,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.event_name == 'workflow_dispatch' && inputs.deployment == 'production'
     name: Resolve stable release version
     runs-on: ubuntu-24.04
     outputs:
@@ -90,6 +100,25 @@ jobs:
             core.setOutput('source_sha', source.sha);
             core.setOutput('publish', 'true');
             core.info(`Release tag: ${tag}; immutable build source: ${source.sha}`);
+      - name: Check out reviewed release plan policy
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.version.outputs.source_sha }}
+          persist-credentials: false
+      - name: Verify immutable desktop release plan
+        if: steps.version.outputs.publish == 'true'
+        env:
+          RELEASE_PLAN: ${{ inputs.release_plan }}
+          RELEASE_PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          RELEASE_SOURCE: ${{ steps.version.outputs.source_sha }}
+          RELEASE_VERSION_TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$RELEASE_PLAN" | python3 -I scripts/client-release.py verify-ci \
+            --digest "$RELEASE_PLAN_SHA256" --sha "$RELEASE_SOURCE" --tag "$RELEASE_VERSION_TAG" --channel desktop-stable
+
   windows:
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
@@ -382,6 +411,8 @@ jobs:
       contents: write
     name: Publish Windows, Linux, and macOS release
     needs: [prepare, windows, linux, macos]
+    if: inputs.deployment == 'production' && needs.prepare.outputs.publish == 'true'
+    environment: client-production
     runs-on: ubuntu-24.04
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -395,6 +426,29 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           fetch-depth: 0
+      - name: Require independently protected production environment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const {data} = await github.rest.repos.getEnvironment({
+              ...context.repo, environment_name: 'client-production'
+            });
+            const reviewed = data.protection_rules?.some(rule =>
+              rule.type === 'required_reviewers' && rule.prevent_self_review === true &&
+              Array.isArray(rule.reviewers) && rule.reviewers.length > 0);
+            if (!reviewed) throw new Error('Configure client-production required reviewers and prevent self-review before publishing');
+      - name: Verify immutable desktop release plan
+        env:
+          RELEASE_PLAN: ${{ inputs.release_plan }}
+          RELEASE_PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          RELEASE_SOURCE: ${{ needs.prepare.outputs.source_sha }}
+          RELEASE_VERSION_TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$RELEASE_PLAN" | python3 -I scripts/client-release.py verify-ci \
+            --digest "$RELEASE_PLAN_SHA256" --sha "$RELEASE_SOURCE" --tag "$RELEASE_VERSION_TAG" --channel desktop-stable
+
       - uses: actions/download-artifact@v8
         with:
           pattern: Libzora-*

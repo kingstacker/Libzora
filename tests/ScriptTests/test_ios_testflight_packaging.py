@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import copy
+import argparse
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import os
 from pathlib import Path
 import plistlib
+import re
 import tempfile
 import unittest
 
@@ -26,8 +30,15 @@ PLIST_FIXER = load_module("ios_framework_plists", "src/Libzora.Mobile.iOS/fix-io
 IPA_VERIFIER = load_module("ios_ipa_verifier", "scripts/verify-ios-ipa.py")
 
 
+BETA = load_module("ios_full_beta", "scripts/build-ios-full-beta.py")
+TEST_EXPORT_CODE = "fixture-approval-not-for-distribution"
+
+
 class IOSTestFlightPackagingTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, {"LIBZORA_IOS_EXPORT_COMPLIANCE_CODE": TEST_EXPORT_CODE})
+        env.start()
+        self.addCleanup(env.stop)
         future = datetime.now(timezone.utc) + timedelta(days=90)
         self.app_profile = {
             "UUID": "11111111-1111-1111-1111-111111111111",
@@ -56,6 +67,70 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
                 "com.apple.security.application-groups": ["group.com.kingstacker.libzora"],
             },
         }
+
+    def test_full_beta_needs_a_separate_container_and_cannot_upload(self):
+        self.app_profile["Entitlements"]["com.apple.developer.applesignin"] = ["Default"]
+        with self.assertRaisesRegex(ValueError, re.escape(BETA.CONTAINER)):
+            SIGNING.validate_ios_testflight_profiles(self.app_profile, self.widget_profile,
+                require_apple_signin=True, icloud_container=BETA.CONTAINER)
+        for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
+            self.app_profile["Entitlements"][key].append(BETA.CONTAINER)
+        profile = SIGNING.validate_ios_testflight_profiles(self.app_profile, self.widget_profile,
+            require_apple_signin=True, icloud_container=BETA.CONTAINER)
+        options = BETA.export_options(profile)
+        self.assertEqual("export", options["destination"])
+        self.assertIs(options["testFlightInternalTestingOnly"], True)
+        self.assertIs(options["manageAppVersionAndBuildNumber"], False)
+        self.assertEqual("Production", options["iCloudContainerEnvironment"])
+        root = ROOT / "src/Libzora.Mobile.iOS"
+        app = plistlib.loads((root / "Info.FullBeta.plist").read_bytes())
+        identifiers = plistlib.loads((root / "Entitlements.FullBeta.plist").read_bytes())
+        self.assertEqual([BETA.CONTAINER], list(app["NSUbiquitousContainers"]))
+        self.assertNotIn("TFInternalTestingOnly", app)  # Set by Xcode export, not an app claim.
+        self.assertEqual("full-beta", app["LibzoraAccountDeployment"])
+        for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
+            self.assertEqual([BETA.CONTAINER], identifiers[key])
+        self.assertNotIn("NSUbiquitousContainers", plistlib.loads((root / "Info.plist").read_bytes()))
+        self.assertEqual(["iCloud.com.kingstacker.libzora"],
+            list(plistlib.loads((root / "Info.ICloud.plist").read_bytes())["NSUbiquitousContainers"]))
+
+    def test_development_profiles_require_matching_devices_and_explicit_beta(self):
+        with self.assertRaisesRegex(ValueError, "registered device"):
+            BETA.development_profiles(self.app_profile, self.widget_profile)
+        for profile in (self.app_profile, self.widget_profile):
+            profile["ProvisionedDevices"] = ["device"]
+            profile["Entitlements"].pop("beta-reports-active")
+            profile["Entitlements"]["get-task-allow"] = True
+        ent = self.app_profile["Entitlements"]
+        ent["com.apple.developer.icloud-container-environment"] = ["Development", "Production"]
+        ent["com.apple.developer.icloud-services"] = "*"
+        ent["com.apple.developer.applesignin"] = ["Default"]
+        with self.assertRaisesRegex(ValueError, re.escape(BETA.CONTAINER)):
+            BETA.development_profiles(self.app_profile, self.widget_profile)
+        for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
+            ent[key].append(BETA.CONTAINER)
+        self.assertEqual(self.app_profile["UUID"], BETA.development_profiles(self.app_profile, self.widget_profile)["app_uuid"])
+        self.widget_profile["ProvisionedDevices"] = ["different-device"]
+        with self.assertRaisesRegex(ValueError, "registered device"):
+            BETA.development_profiles(self.app_profile, self.widget_profile)
+        self.widget_profile["ProvisionedDevices"] = ["device"]
+        ent["com.apple.developer.icloud-container-environment"] = ["Production"]
+        with self.assertRaisesRegex(ValueError, "Development"):
+            BETA.development_profiles(self.app_profile, self.widget_profile)
+
+    def test_device_and_testflight_use_the_same_full_beta_route_not_the_same_apple_environment(self):
+        for debug, configuration, environment in [(True, "Debug", "Development"), (False, "Release", "Production")]:
+            args = argparse.Namespace(version="1.0.1", build="42", out=None, debug_device=debug,
+                archive_internal_only=False, audit_archive_only=False, beta_schema_confirmed=False)
+            with patch.dict(BETA.os.environ, {}, clear=True), patch.object(BETA, "run") as run:
+                BETA.build_beta(args)
+                run.assert_called_once()
+                flags = run.call_args.args
+                for flag in ("LibzoraFullBeta=true", "LibzoraProductionAccounts=false", "EnableWidgets=true",
+                             "EnableICloud=true", "EnableIosSyncBuyout=true", "BuildIpa=false", "EnableCodeSigning=false",
+                             "Configuration=" + configuration, "ICloudContainerEnvironment=" + environment):
+                    self.assertIn("-p:" + flag, flags)
+                self.assertIn("-t:ValidateFullBeta", flags)
 
     def test_valid_app_store_profile_pair_passes(self):
         result = SIGNING.validate_ios_testflight_profiles(self.app_profile, self.widget_profile)
@@ -138,6 +213,8 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
             plistlib.dump(
                 {
                     "CFBundleIdentifier": "com.kingstacker.libzora",
+                    "ITSAppUsesNonExemptEncryption": True,
+                    "ITSEncryptionExportComplianceCode": TEST_EXPORT_CODE,
                     "CFBundleExecutable": "Libzora.Mobile.iOS",
                     "CFBundleShortVersionString": "1.1.8",
                     "CFBundleVersion": "16",
@@ -180,6 +257,34 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
             (ROOT / "src/Libzora.Widgets/PrivacyInfo.xcprivacy").read_bytes()
         )
         return app_dir
+
+    def test_export_declaration_is_approved_and_typed_in_the_main_app(self):
+        source = plistlib.loads((ROOT / "src/Libzora.Mobile.iOS/Info.plist").read_bytes())
+        flag = "ITSAppUsesNonExemptEncryption"
+        code = "ITSEncryptionExportComplianceCode"
+        self.assertIs(source[flag], True)
+        self.assertNotIn(code, source)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = self._create_valid_synthetic_app(Path(tmp))
+            path = app_dir / "Info.plist"
+            original = plistlib.loads(path.read_bytes())
+            with patch.dict(os.environ, {"LIBZORA_IOS_EXPORT_COMPLIANCE_CODE": ""}):
+                errors = IPA_VERIFIER.verify_app_bundle(app_dir, allow_unsigned=True, check_macho=False)
+                self.assertTrue(any("LIBZORA_IOS_EXPORT_COMPLIANCE_CODE" in err for err in errors))
+            for key, bad_values in ((flag, [None, False, 1, "true"]),
+                                    (code, [None, "", b"data", "00000000-0000-0000-0000-000000000000"])):
+                for value in bad_values:
+                    with self.subTest(key=key, value=value):
+                        info = original.copy()
+                        if value is None:
+                            del info[key]
+                        else:
+                            info[key] = value
+                        path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+                        errors = IPA_VERIFIER.verify_app_bundle(app_dir, allow_unsigned=True, check_macho=False)
+                        self.assertEqual(len(errors), 1, errors)
+                        self.assertIn(key, errors[0])
 
     def test_ipa_verifier_catches_bundle_regressions(self):
         with tempfile.TemporaryDirectory() as tmp:

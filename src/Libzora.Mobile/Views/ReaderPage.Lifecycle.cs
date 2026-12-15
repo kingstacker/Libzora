@@ -107,7 +107,7 @@ public partial class ReaderPage
         // A queued save can resume after the surface was detached. Its host
         // guard must not discard time already captured during teardown.
         await PersistPendingReadingTimeAsync();
-        if (saved) _shell.RequestAutoSync(MobileShell.AutoSyncGap.AfterReading);
+        if (saved) _shell.RequestReaderExitSync();
     }
 
     public Task PauseAsync()

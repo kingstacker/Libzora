@@ -63,4 +63,41 @@ public sealed partial class SettingsTests
         Assert.True(scope.Field<bool>("_crossProcessRefreshNeedsSync"));
         scope.Field<DispatcherTimer>("_crossProcessDataRefreshTimer").Stop();
     });
+
+    [Fact]
+    public Task OnlyRoamingPreferencesQueueAndMinuteTickCannotSkipBatching() => Run(async () =>
+    {
+        var sync = new PortableSyncService();
+        await using var scope = await TestWindow.Create(syncService: sync);
+        var changes = scope.Field<LocalSyncChanges>("_localSyncChanges");
+        var oldVersion = changes.CaptureVersion();
+        scope.Get<Avalonia.Controls.TextBox>("CalibrePathBox").Text = "local-only";
+        Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
+        Assert.Equal(oldVersion, changes.CaptureVersion());
+
+        var profile = new S3SyncSettings { Provider = SyncProvider.WebDav, ProviderChosenByUser = true,
+            WebDavEndpoint = "https://fixture.invalid", EncryptionKey = Guid.NewGuid().ToString("N"), Enabled = true };
+        sync.StoredSettings = new("test-device", profile);
+        scope.Set("_s3SyncStoredSettings", sync.StoredSettings);
+        scope.Call("PopulateS3SyncControls", (object?)null);
+        Assert.False(scope.Field<bool>("_s3SettingsDirty"));
+        scope.Get<Avalonia.Controls.ToggleSwitch>("NetworkEnabledCheck").IsChecked = true;
+        scope.Get<Avalonia.Controls.ToggleSwitch>("GridGalleryDisplayCheck").IsChecked = true;
+        Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
+        Assert.True(changes.HasPendingChanges);
+        Assert.InRange(scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer").Interval.TotalSeconds, 50, 60);
+        await scope.Call<Task>("RunAutomaticS3SyncIfDueAsync");
+        await scope.Call<Task>("RunPendingS3LocalChangeSyncAsync");
+        Assert.Equal(0, sync.SyncCount);
+
+        Assert.True(await scope.Call<Task<bool>>("RunS3SyncAsync", false, CancellationToken.None));
+        Assert.Equal(1, sync.SyncCount);
+        Assert.False(changes.HasPendingChanges);
+        await scope.Call<Task>("RunLifecycleS3SyncAsync", true, CancellationToken.None);
+        Assert.Equal(1, sync.SyncCount);
+        scope.Get<Avalonia.Controls.ToggleSwitch>("GridGalleryDisplayCheck").IsChecked = false;
+        scope.RequestQuit();
+        await Until(() => !scope.Window.IsVisible);
+        Assert.Equal(2, sync.SyncCount);
+    });
 }

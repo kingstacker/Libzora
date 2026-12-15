@@ -1,0 +1,221 @@
+import Foundation
+
+/// A display-only snapshot; the bridge and server enforce account ownership.
+struct NativeOfficialCloudStorage: Decodable, Equatable {
+    enum State: String, Decodable, Equatable {
+        case available, notEnrolled, expired, disabled, unavailable, notApplicable
+    }
+
+    enum Display: Equatable {
+        case capacity(total: Int64, remaining: Int64)
+        case notEnrolled, expired, disabled, unavailable, notApplicable, stale
+    }
+
+    enum TrialPresentation: Equatable {
+        case notOffered, unavailable
+        case offer(bytes: Int64)
+        case active(bytes: Int64, expiresAt: Date)
+
+        var capacity: Int64? {
+            switch self {
+            case .offer(let bytes), .active(let bytes, _): return bytes
+            case .notOffered, .unavailable: return nil
+            }
+        }
+    }
+
+    /// Version 1's additive trial capability identifies the fixed half-GB
+    /// offer. Active quota and usage are always read from the account reply.
+    static let trialOfferBytes: Int64 = 500_000_000
+    static let internationalRegion = 1
+
+    let state: State
+    let quotaBytes: Int64
+    let remainingBytes: Int64
+    let expiresAtMs: Int64?
+    let sessionExpiresAtMs: Int64?
+    let plan: String?
+    let trialEnabled: Bool?
+    // Present only on the sync page's scoped, device-checked status response.
+    let syncOffered: Bool?
+    let syncUntil: Int64?
+    let trialDays: Int?
+    let betaState: String?
+    let betaExpiresAtMs: Int64?
+    let betaExportUntilMs: Int64?
+    let cloudDataStatus: String?
+    let membershipExpiresAtMs: Int64?
+    let retentionExpiresAtMs: Int64?
+
+    enum Retention: Equatable {
+        case readOnly(Date), pending, deleted
+    }
+
+    // Server confirms deletion, never the device clock. A late view can
+    // disable an action but cannot acquire new access or delete anything.
+    func retention(at now: Date) -> Retention? {
+        guard let session = Self.date(sessionExpiresAtMs), now < session else { return nil }
+        switch cloudDataStatus {
+        case "deleted": return .deleted
+        case "deletion_pending": return .pending
+        case "readonly", "active":
+            guard let expiry = Self.date(membershipExpiresAtMs), let end = Self.date(retentionExpiresAtMs),
+                  expiry < end, now >= expiry else { return nil }
+            return now < end ? .readOnly(end) : .pending
+        default: return nil
+        }
+    }
+
+    enum BetaDisplay: Equatable {
+        case internalAccount, unclaimed, unavailable, active(Date, Date), readOnly(Date), expired
+    }
+
+    /// Only legacy production services have a documented default. A missing
+    /// Beta field or a stale offer must not silently select the legacy term.
+    static func displayedTrialDays(_ advertised: Int?, fullBeta: Bool, access: Self?, at now: Date) -> Int? {
+        if !fullBeta && advertised == nil { return 7 }
+        guard let advertised, (1...30).contains(advertised) else { return nil }
+        if fullBeta {
+            guard let access, access.trialDays == advertised else { return nil }
+            switch access.betaDisplay(at: now) {
+            case .internalAccount, .unclaimed: break
+            default: return nil
+            }
+        }
+        return advertised
+    }
+
+    func betaDisplay(at now: Date) -> BetaDisplay {
+        if betaState == "expired" { return .expired }
+        guard let session = Self.date(sessionExpiresAtMs), now < session else { return .unavailable }
+        if betaState == "internal" { return .internalAccount }
+        if betaState == "unclaimed", let trialDays, (1...30).contains(trialDays),
+           betaExpiresAtMs == nil, betaExportUntilMs == nil { return .unclaimed }
+        guard betaState == "active" || betaState == "read_only",
+              let expires = Self.date(betaExpiresAtMs), let end = Self.date(betaExportUntilMs),
+              expires < end else { return .unavailable }
+        if now >= end { return .expired }
+        return now >= expires || betaState == "read_only" ? .readOnly(end) : .active(expires, end)
+    }
+
+    init(state: State, quotaBytes: Int64, remainingBytes: Int64, expiresAtMs: Int64?, sessionExpiresAtMs: Int64?,
+         plan: String? = nil, trialEnabled: Bool? = nil, syncOffered: Bool? = nil, syncUntil: Int64? = nil) {
+        self.state = state
+        self.quotaBytes = quotaBytes
+        self.remainingBytes = remainingBytes
+        self.expiresAtMs = expiresAtMs
+        self.sessionExpiresAtMs = sessionExpiresAtMs
+        self.plan = plan
+        self.trialEnabled = trialEnabled
+        self.syncOffered = syncOffered
+        self.syncUntil = syncUntil
+        self.trialDays = nil
+        self.betaState = nil
+        self.betaExpiresAtMs = nil
+        self.betaExportUntilMs = nil
+        self.cloudDataStatus = nil
+        self.membershipExpiresAtMs = nil
+        self.retentionExpiresAtMs = nil
+    }
+
+    static let freshness: TimeInterval = 120
+
+    /// Official access is distinct from self-hosted membership. Never reuse a
+    /// zero/lifetime deadline or a quota-only reply as a cloud storage grant.
+    func syncDeadline(at now: Date, checkedAt: Date) -> Int64? {
+        guard syncOffered == true, let syncUntil, syncUntil > 0,
+              let sessionExpiresAtMs, let expiresAtMs,
+              case .capacity = display(at: now, checkedAt: checkedAt),
+              let plan, ["trial", "cloud", "cloud_plus"].contains(plan) else { return nil }
+        let end = min(syncUntil, sessionExpiresAtMs, expiresAtMs,
+                      Int64(checkedAt.addingTimeInterval(Self.freshness).timeIntervalSince1970 * 1000))
+        return Double(end) > now.timeIntervalSince1970 * 1000 ? end : nil
+    }
+
+    func transitions(after checkedAt: Date) -> [Date] {
+        let freshnessEnd = checkedAt.addingTimeInterval(Self.freshness)
+        return Set([freshnessEnd, Self.date(expiresAtMs), Self.date(sessionExpiresAtMs),
+                    Self.date(betaExpiresAtMs), Self.date(betaExportUntilMs),
+                    Self.date(membershipExpiresAtMs), Self.date(retentionExpiresAtMs)]
+            .compactMap { $0 }.filter { $0 > checkedAt }).sorted()
+    }
+
+    func display(at now: Date, checkedAt: Date) -> Display {
+        if state == .notApplicable { return .notApplicable }
+        if let sessionEnd = Self.date(sessionExpiresAtMs), sessionEnd <= now { return .notApplicable }
+        guard now >= checkedAt else { return .stale }
+        if state == .available, let end = Self.date(expiresAtMs), end <= now { return .expired }
+        guard now < checkedAt.addingTimeInterval(Self.freshness) else { return .stale }
+
+        switch state {
+        case .available:
+            guard quotaBytes > 0, (0...quotaBytes).contains(remainingBytes),
+                  Self.date(expiresAtMs) != nil, Self.date(sessionExpiresAtMs) != nil
+            else { return .unavailable }
+            return .capacity(total: quotaBytes, remaining: remainingBytes)
+        case .notEnrolled: return .notEnrolled
+        case .expired: return .expired
+        case .disabled: return .disabled
+        case .unavailable: return .unavailable
+        case .notApplicable: return .notApplicable
+        }
+    }
+
+    func trial(at now: Date, checkedAt: Date, eligible: Bool, activeMembership: Bool) -> TrialPresentation {
+        let fallback: TrialPresentation = eligible || activeMembership ? .unavailable : .notOffered
+        switch display(at: now, checkedAt: checkedAt) {
+        case .capacity(let total, _):
+            guard plan == "trial", let expiresAt = Self.date(expiresAtMs) else {
+                return .notOffered // A current paid tier wins; no additive trial quota.
+            }
+            return .active(bytes: total, expiresAt: expiresAt)
+        case .notEnrolled, .expired:
+            // A locally timed-out active snapshot cannot become a fresh offer.
+            guard state != .available, eligible, trialEnabled == true, let sessionEnd = Self.date(sessionExpiresAtMs),
+                  sessionEnd > now else { return fallback }
+            return .offer(bytes: Self.trialOfferBytes)
+        case .disabled, .unavailable, .stale, .notApplicable:
+            return fallback
+        }
+    }
+
+    static func formatExpiry(_ expiry: Date, locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: expiry)
+    }
+
+    /// The official capacity contract uses decimal GB, not GiB; use the
+    /// user's selected UI locale for separators and keep units unambiguous.
+    static func formatBytes(_ bytes: Int64, locale: Locale) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"]
+        var amount = Double(max(0, bytes))
+        var index = 0
+        while amount >= 1_000, index < units.count - 1 {
+            amount /= 1_000
+            index += 1
+        }
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = index == 0 ? 0 : 2
+        let number = formatter.string(from: NSNumber(value: amount)) ?? String(amount)
+        return number + "\u{00A0}" + units[index]
+    }
+
+    private static func date(_ milliseconds: Int64?) -> Date? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
+    }
+}
+
+
+struct NativeOfficialCloudStorageObservation {
+    let value: NativeOfficialCloudStorage
+    let receivedAt: Date
+
+    var redrawDates: [Date] { [receivedAt] + value.transitions(after: receivedAt) }
+}

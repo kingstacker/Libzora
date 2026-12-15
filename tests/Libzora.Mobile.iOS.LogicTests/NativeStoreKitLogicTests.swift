@@ -21,6 +21,24 @@ enum StoreKitLogicTests {
         for token in [nil, UUID()] {
             precondition(!offer.accepts(productId: "sync", token: token, nonConsumable: true, purchased: true))
         }
+        let productionScope = NativeAccountScope(region: 1, accountId: id.uuidString,
+                                                  serverUrl: "https://api.libzora.org", sessionGeneration: 2)
+        let sandboxScope = NativeAccountScope(region: 1, accountId: id.uuidString,
+                                               serverUrl: "https://accounts.beta.example.invalid", sessionGeneration: 2)
+        guard let production = config.offer(for: productionScope),
+              let sandbox = config.offer(for: sandboxScope) else { fatalError("missing scoped fixture") }
+        precondition(production.acceptsEnvironment("production"))
+        precondition(!production.acceptsEnvironment("sandbox"))
+        precondition(!production.acceptsEnvironment("xcode"))
+        precondition(sandbox.acceptsEnvironment("sandbox"))
+        precondition(!sandbox.acceptsEnvironment("production"))
+        precondition(!offer.acceptsEnvironment("production"))
+        precondition(!offer.acceptsEnvironment("xcode"))
+        let local = NativeStoreKitConfiguration(enabled: true, productId: "sync", appAccountToken: id, clientEnvironment: "xcode")
+        precondition(local.offer(for: original)?.acceptsEnvironment("xcode") == true)
+        precondition(local.offer(for: productionScope)?.acceptsEnvironment("xcode") == false)
+        precondition(local.offer(for: sandboxScope)?.acceptsEnvironment("xcode") == false)
+        precondition(local.offer(for: original)?.acceptsEnvironment("production") == false)
         func acknowledgement(_ tier: String, apple: Bool = false, revoked: Bool = false) -> NativeStoreKitOutcome {
             offer.acknowledgement(account: original.accountId, region: 1, tier: tier, appleLifetime: apple, revoked: revoked)
         }

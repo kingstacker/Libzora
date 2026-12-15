@@ -183,6 +183,9 @@ public sealed partial class S3SyncService
         if (serverOffset is { } offset) clock.ObserveServerOffset(offset);
         foreach (var snapshot in snapshots)
         {
+            if (snapshot.Settings?.AppFieldVersions is { } stamps)
+                foreach (var stamp in stamps.Values)
+                    if (stamp is { IsValid: true }) clock.ObserveVersion(stamp.Version);
             foreach (var entity in SyncEntities)
             foreach (var row in entity.Rows(snapshot))
             {

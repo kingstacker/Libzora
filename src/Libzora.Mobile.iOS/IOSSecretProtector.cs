@@ -109,7 +109,7 @@ public sealed class IOSSecretProtector : ISecretProtector
     private static SecRecord KeyRecord() => new(SecKind.GenericPassword)
     {
         Service = NSBundle.MainBundle.BundleIdentifier ?? "com.kingstacker.libzora",
-        Account = "sandbox-master-key-v1",
+        Account = AccountServerEndpoints.IsFullBetaBuild ? "storekit-qa-only-key-17" : "sandbox-master-key-v1",
         Synchronizable = false
     };
 

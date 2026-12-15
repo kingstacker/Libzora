@@ -63,8 +63,6 @@ public sealed partial class S3SyncService : ISyncService
     private readonly AccountService? _accounts;
     private readonly AccountRegion? _dataRegion;
     private readonly AppSettingsStore _appSettingsStore;
-    private readonly AiSettingsStore _aiSettingsStore;
-    private readonly KindleEmailSettingsStore _kindleEmailSettingsStore;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly ConcurrentDictionary<string, CachedFileHash> _fileHashCache =
         new(StringComparer.OrdinalIgnoreCase);
@@ -145,14 +143,14 @@ public sealed partial class S3SyncService : ISyncService
         _features = features ?? DeniedDeviceFeatureAccess.Instance;
         _settingsStore = new S3SyncSettingsStore(paths, protector);
         _appSettingsStore = new AppSettingsStore(paths);
-        _aiSettingsStore = new AiSettingsStore(paths, protector);
-        _kindleEmailSettingsStore = new KindleEmailSettingsStore(paths, protector);
     }
 
     // Both inputs are normalized. A reload allocates new dictionaries even
     // when the imported provider's options and protected values are unchanged.
     private static bool SameSavedProfile(S3SyncSettings saved, S3SyncSettings draft)
     {
+        if (saved.Provider == SyncProvider.OfficialCloud && draft.Provider == SyncProvider.OfficialCloud)
+            return OfficialCloudProviderFactory.TransferSettings(saved) == OfficialCloudProviderFactory.TransferSettings(draft);
         static bool SameBag(IReadOnlyDictionary<string, string>? a, IReadOnlyDictionary<string, string>? b) =>
             a is null ? b is null : b is not null && a.Count == b.Count
                 && a.All(pair => b.TryGetValue(pair.Key, out var value) && pair.Value == value);
@@ -178,7 +176,8 @@ public sealed partial class S3SyncService : ISyncService
     // Bind the caller before queuing, then verify against the account service
     // inside the transfer gate. Legacy clients keep their existing preflight.
     private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
-        CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false)
+        CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false,
+        bool downloadOnly = false)
     {
         if (!RequiresVerifiedMembership(settings))
         {
@@ -218,7 +217,8 @@ public sealed partial class S3SyncService : ISyncService
                     if (!saved.Settings.Enabled || !SameSavedProfile(saved.Settings, settings))
                         throw new DeviceFeatureRequiredException(SyncBuyoutSession.Unbound);
                 }
-                await session.AuthorizeAsync();
+                if (downloadOnly) await session.AuthorizeDownloadAsync();
+                else await session.AuthorizeAsync();
             }
             catch { _syncGate.Release(); throw; }
             return session;

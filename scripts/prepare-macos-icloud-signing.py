@@ -11,6 +11,7 @@ import plistlib
 import re
 
 CONTAINER = "iCloud.com.kingstacker.libzora"
+BETA_CONTAINER = "iCloud.example.invalid.beta"
 BUNDLE_ID = "io.github.kingstacker.libzora"
 DEFAULT_APP_GROUP = "group.com.kingstacker.libzora"
 TEAM_ID_SUFFIX_RE = re.compile(r"\(([A-Z0-9]{10})\)\s*$")
@@ -107,7 +108,8 @@ def validate_distribution_profile(profile: dict) -> dict:
     return allowed
 
 
-def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
+def prepare(base: dict, profile: dict | None, *, beta: bool = False) -> tuple[dict, dict]:
+    container = BETA_CONTAINER if beta else CONTAINER
     runtime = {key: value for key, value in base.items()
                if not key.startswith(("com.apple.developer.icloud-", "com.apple.developer.ubiquity-"))
                and key != "com.apple.developer.applesignin"}
@@ -122,13 +124,15 @@ def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
         raise ValueError(f"The iCloud profile must authorize the macOS App ID {BUNDLE_ID}.")
     team_id = allowed["com.apple.developer.team-identifier"]
     for key in CLOUD_KEYS[:2]:
-        if not isinstance(allowed.get(key), list) or CONTAINER not in allowed[key]:
-            raise ValueError(f"The iCloud profile must authorize {CONTAINER} in {key}.")
+        if not isinstance(allowed.get(key), list) or container not in allowed[key]:
+            raise ValueError(f"The iCloud profile must authorize {container} in {key}.")
     services = allowed.get(CLOUD_KEYS[2])
     if services != "*" and (not isinstance(services, list) or ("*" not in services and not {"CloudDocuments", "CloudKit"}.issubset(services))):
         raise ValueError("The iCloud profile must authorize both the CloudDocuments and CloudKit services.")
 
     app = dict(base)
+    for key in CLOUD_KEYS[:2]:
+        app[key] = [container]
     # Restricted authorization is profile-owned, not claimed by diagnostic builds.
     app.pop("com.apple.developer.applesignin", None)
     if allowed.get("com.apple.developer.applesignin") == ["Default"]:
@@ -148,6 +152,7 @@ def prepare(base: dict, profile: dict | None) -> tuple[dict, dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path)
+    parser.add_argument("--account-mode", choices=("production", "full-beta"))
     parser.add_argument("--profile", type=Path, help="Decoded plist from security cms -D")
     parser.add_argument("--runtime-output", type=Path)
     parser.add_argument("--app-output", type=Path)
@@ -180,7 +185,9 @@ def main() -> None:
                 raise ValueError("--base, --runtime-output, and --app-output must be passed together.")
             with args.base.open("rb") as stream:
                 base = plistlib.load(stream)
-            runtime, app = prepare(base, profile)
+            if not args.account_mode:
+                raise ValueError("Select an explicit --account-mode.")
+            runtime, app = prepare(base, profile, beta=args.account_mode == "full-beta")
             if profile is not None and allows_app_group(profile["Entitlements"], app_group):
                 app["com.apple.security.application-groups"] = [app_group]
             for path, value in ((args.runtime_output, runtime), (args.app_output, app)):

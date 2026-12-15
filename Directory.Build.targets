@@ -1,4 +1,47 @@
 <Project>
+  <!-- Put the channel decision on the executable, not in a copy of Core shared
+       by every desktop head, mobile, MCP and test host in a solution build. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Libzora.Desktop.Windows' Or '$(MSBuildProjectName)' == 'Libzora.Desktop.MacOS' Or '$(MSBuildProjectName)' == 'Libzora.Desktop.Linux'">
+    <LibzoraDesktopHead>true</LibzoraDesktopHead>
+    <LibzoraDesktopMode>full-beta</LibzoraDesktopMode>
+    <LibzoraDesktopMode Condition="'$(LibzoraProductionAccounts)' == 'true'">production</LibzoraDesktopMode>
+    <LibzoraDesktopMode Condition="'$(Configuration)' == 'Debug' And '$(LibzoraDesktopFixture)' == 'true'">local-fixture</LibzoraDesktopMode>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LibzoraDesktopHead)' == 'true'">
+    <AssemblyMetadata Include="Libzora.Desktop.Accounts" Value="$(LibzoraDesktopMode)" />
+  </ItemGroup>
+  <Target Name="ValidateLibzoraDesktopMode" BeforeTargets="CoreCompile" Condition="'$(LibzoraDesktopHead)' == 'true'">
+    <Error Condition="'$(LibzoraDesktopFixture)' == 'true' And '$(Configuration)' != 'Debug'"
+           Text="Local desktop fixtures are Debug only." />
+    <Error Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true' Or '$(LibzoraOfficialCloudSandbox)' == 'true'"
+           Text="Desktop builds cannot use legacy iOS flags." />
+  </Target>
+  <Target Name="RequirePrivateBetaBuildBindings" BeforeTargets="CoreCompile;Publish"
+          Condition="'$(DesignTimeBuild)' != 'true' And (('$(LibzoraDesktopHead)' == 'true' And '$(Configuration)' == 'Release' And '$(LibzoraDesktopMode)' == 'full-beta') Or ('$(MSBuildProjectName)' == 'Libzora.Mobile.iOS' And '$(LibzoraFullBeta)' == 'true' And '$(RuntimeIdentifier)' == 'ios-arm64' And ('$(Configuration)' == 'Release' Or '$(EnableCodeSigning)' != 'false')))">
+    <PropertyGroup>
+      <_LibzoraBindingPython>python3</_LibzoraBindingPython>
+      <_LibzoraBindingPython Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</_LibzoraBindingPython>
+    </PropertyGroup>
+    <Exec Command="$(_LibzoraBindingPython) -I &quot;$(MSBuildThisFileDirectory)scripts/prepare-private-beta.py&quot; check" />
+  </Target>
+  <Target Name="ValidateLibzoraFullBetaBuild" BeforeTargets="CoreCompile"
+          Condition="'$(LibzoraFullBeta)' == 'true'">
+    <Error Condition="('$(Configuration)' != 'Release' And '$(Configuration)' != 'Debug') Or '$(LibzoraProductionAccounts)' == 'true' Or '$(LibzoraOfficialCloudSandbox)' == 'true' Or '$(LibzoraOfficialCloud)' == 'true' Or '$(LibzoraAppleStoreKitSandbox)' == 'true' Or '$(LibzoraLicenseHead)' == 'true' Or '$(MSBuildProjectName)' == 'Libzora.Mobile.Android'"
+           Text="Full Beta is a standalone iOS Debug/TestFlight policy; no production or legacy QA flags may be combined with it." />
+  </Target>
+  <Target Name="ValidateLibzoraAppleStoreKitSandboxBuild" BeforeTargets="CoreCompile"
+          Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">
+    <Error Condition="'$(Configuration)' != 'Debug' Or '$(LibzoraProductionAccounts)' == 'true' Or '$(LibzoraOfficialCloudSandbox)' == 'true' Or '$(LibzoraOfficialCloud)' == 'true'"
+           Text="Apple StoreKit sandbox requires Debug and cannot be combined with either official cloud or production accounts." />
+  </Target>
+  <Target Name="ValidateLibzoraProductionAccountBuild" BeforeTargets="CoreCompile"
+          Condition="'$(LibzoraProductionAccounts)' == 'true'">
+    <Error Condition="Exists('$(MSBuildThisFileDirectory).libzora-private-beta.json')"
+           Text="Production must be built from the normal source tree, never a private Beta staging tree." />
+    <Error Condition="'$(Configuration)' != 'Release' Or '$(LibzoraOfficialCloudSandbox)' == 'true' Or '$(LibzoraAppleStoreKitSandbox)' == 'true'"
+           Text="A production account build must be Release and must not include the official cloud sandbox." />
+  </Target>
+
   <PropertyGroup>
     <LibzoraLicenseRoot>$(MSBuildThisFileDirectory)</LibzoraLicenseRoot>
     <LibzoraLicenseHead Condition="'$(MSBuildProjectName)' == 'Libzora.Desktop.Windows' Or '$(MSBuildProjectName)' == 'Libzora.Desktop.MacOS' Or '$(MSBuildProjectName)' == 'Libzora.Desktop.Linux' Or '$(MSBuildProjectName)' == 'Libzora.McpServer'">true</LibzoraLicenseHead>

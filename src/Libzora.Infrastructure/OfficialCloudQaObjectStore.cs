@@ -1,0 +1,262 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Libzora.Core;
+
+namespace Libzora.Infrastructure;
+
+internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
+{
+    private readonly Uri _controlOrigin;
+    private readonly bool _sandbox;
+    private readonly bool _product;
+    private readonly string _display;
+    private const string ObjectNamespace = "regions/international/libzora/";
+    private readonly AccountService _accounts;
+    private readonly S3SyncSettings _settings;
+    private readonly OfficialCloudQaBackoff _backoff;
+    private readonly OfficialCloudWorkerUpload _upload;
+    private readonly HttpClient _download;
+    private readonly bool _hasOfflineDownload;
+    private readonly ConcurrentDictionary<string, string> _observedVersions = new(StringComparer.Ordinal);
+    private AccountChangeScope? _scope;
+    private long _productDeadline;
+    private readonly AccountChangeScope? _exportOnly;
+
+    internal OfficialCloudQaObjectStore(AccountService accounts, S3SyncSettings settings, string cache,
+        OfficialCloudQaBackoff backoff, HttpMessageHandler? downloadHandler = null, HttpMessageHandler? workerHandler = null,
+        bool sandbox = true, bool product = false, AccountChangeScope? exportOnly = null)
+    {
+        if (exportOnly is not null && (!product || !(sandbox
+                ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)))
+            throw new InvalidOperationException("Export requires the official cloud service.");
+        _exportOnly = exportOnly;
+        _accounts = accounts;
+        if (!product && !sandbox || product && (!accounts.OfficialCloudProductConfigured
+                || accounts.OfficialCloudUsesSandbox != sandbox))
+            throw new InvalidOperationException("Invalid official cloud environment.");
+        _sandbox = sandbox;
+        _product = product;
+        _controlOrigin = new(OfficialCloudEndpoints.Control(sandbox) + "/");
+        _display = product ? "Official cloud" : "Official cloud QA";
+        _settings = settings;
+        _backoff = backoff;
+        _upload = new(accounts, cache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler);
+        _hasOfflineDownload = downloadHandler is not null;
+        _download = new HttpClient(downloadHandler ?? new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.None
+        }) { Timeout = TimeSpan.FromMinutes(6) };
+    }
+
+    internal static AccountChangeScope ValidateAccount(AccountStatus status, S3SyncSettings settings,
+        string? expectedServer = null, DateTimeOffset? now = null)
+    {
+        if (status.User is not { } user || user.Id == Guid.Empty || status.RequiresDataRestart
+            || status.Region != AccountRegion.International || settings.AccountRegion != AccountRegion.International
+            || status.ServerUrl != (expectedServer ?? OfficialCloudQaProviderFactory.SandboxEndpoint)
+            || status.ExpiresAt is not { } expiration || expiration <= (now ?? DateTimeOffset.UtcNow)
+            || settings.AccountUserId != Guid.Empty && (settings.AccountUserId != user.Id || settings.AccountServerUrl != status.ServerUrl))
+            throw new SyncAuthExpiredException("Sign in to the same international official cloud account.");
+        return new(user.Id, status.Region, status.ServerUrl, status.SessionGeneration);
+    }
+
+    private async Task<AccountChangeScope> ScopeAsync(CancellationToken token, bool mutation = false)
+    {
+        _backoff.ThrowIfLimited();
+        if (_exportOnly is not null && mutation)
+            throw new InvalidOperationException("Cloud export is read-only.");
+        if (mutation && (!_settings.Enabled || !_settings.ProviderChosenByUser || _settings.AccountUserId == Guid.Empty
+            || string.IsNullOrWhiteSpace(_settings.EncryptionKey)))
+            throw new InvalidOperationException("Enable the official cloud connection explicitly before writing.");
+        var now = _accounts.Clock.GetUtcNow();
+        var live = ValidateAccount(await _accounts.GetStatusAsync(cancellationToken: token), _settings,
+            _controlOrigin.AbsoluteUri.TrimEnd('/'), now);
+        var saved = Interlocked.CompareExchange(ref _scope, live, null);
+        if (saved is not null && saved != live) throw new SyncAuthExpiredException("Official cloud session changed during sync.");
+        if (_exportOnly is not null)
+        {
+            if (_exportOnly != live) throw new SyncAuthExpiredException("Export account changed.");
+            if (Volatile.Read(ref _productDeadline) == 0)
+            {
+                var end = await _accounts.RequireCloudReadWindowAsync(live, token);
+                Volatile.Write(ref _productDeadline, end.UtcTicks);
+            }
+            if (Volatile.Read(ref _productDeadline) <= _accounts.Clock.GetUtcNow().UtcTicks)
+                throw new SyncAuthExpiredException("Beta export expired.");
+            return live;
+        }
+        if (_product && Volatile.Read(ref _productDeadline) <= now.UtcTicks)
+        {
+            // Runtime defense for every new object-store session, not a UI grant.
+            var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
+            if (!storage.SyncAvailable || storage.ExpiresAt is not { } expires || expires <= _accounts.Clock.GetUtcNow())
+                throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+            Volatile.Write(ref _productDeadline, expires.UtcTicks);
+        }
+        return live;
+    }
+
+    private async Task<HttpResponseMessage> FetchAsync(AccountChangeScope scope, HttpMethod method, string route,
+        CancellationToken token) =>
+        await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, method, route, null, token,
+            retentionExport: _exportOnly is not null);
+
+    internal async Task VerifyReadyAsync(CancellationToken token)
+    {
+        if (_exportOnly is not null) throw new InvalidOperationException("Cloud export is read-only.");
+        try { _ = await _upload.ReadCapabilityAsync(await ScopeAsync(token), token); }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+    }
+
+    public Task TestWriteAsync(string prefix, CancellationToken token) => VerifyReadyAsync(token);
+
+    public async Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken token) =>
+        (await ListObjectsAsync(prefix, token)).Select(row => row.Key).ToArray();
+
+    public async Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken token)
+    {
+        ValidateKey(prefix, prefixMode: true);
+        var scope = await ScopeAsync(token);
+        try
+        {
+            var rows = new List<SyncObjectMetadata>();
+            string? cursor = null;
+            for (var page = 0; page < 200; page++)
+            {
+                using var reply = await FetchAsync(scope, HttpMethod.Get, "objects?prefix=" + Uri.EscapeDataString(prefix)
+                    + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)), token);
+                OfficialCloudWorkerUpload.RequireStatus(reply);
+                if (reply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
+                var payload = await ReadListingAsync(reply, token);
+                if (payload.Objects is not { Length: <= 500 } objects) throw InvalidWire();
+                foreach (var item in objects)
+                {
+                    if (item is not { Key: { } key, ModifiedAt: { } modified }
+                        || !key.StartsWith(prefix, StringComparison.Ordinal)
+                        || cursor is not null && string.CompareOrdinal(key, cursor) <= 0)
+                        throw InvalidWire();
+                    ValidateKey(key);
+                    var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
+                    ObserveVersion(key, metadata.ETag);
+                    rows.Add(new(key, modified));
+                    cursor = key;
+                }
+                if (payload.NextCursor is null) return rows;
+                if (payload.NextCursor != cursor || objects.Length != 500) throw InvalidWire();
+            }
+            throw InvalidWire();
+        }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+        catch (Exception error) when (error is JsonException or IOException or HttpRequestException or ArgumentException or InvalidDataException)
+        { throw new SyncListingUnavailableException($"{_display} listing is incomplete.", new IOException("Invalid or unavailable listing.")); }
+    }
+
+    public async Task<bool> ExistsAsync(string key, CancellationToken token)
+    {
+        try { return await HeadAsync(await ScopeAsync(token), key, token) is not null; }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+    }
+
+    private async Task<RemoteObject?> HeadAsync(AccountChangeScope scope, string key, CancellationToken token)
+    {
+        ValidateKey(key);
+        using var reply = await FetchAsync(scope, HttpMethod.Head, ObjectRoute(key), token);
+        if (reply.StatusCode == HttpStatusCode.NotFound) return null;
+        OfficialCloudWorkerUpload.RequireStatus(reply);
+        if (reply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
+        var info = Metadata(reply);
+        if (reply.Content.Headers.ContentLength != info.Bytes) throw InvalidWire();
+        ObserveVersion(key, info.ETag);
+        return info;
+    }
+
+    public async Task PutAsync(string key, Stream input, string contentType, CancellationToken token, string? knownSha256 = null)
+    {
+        ValidateKey(key);
+        if (knownSha256 is not null || !input.CanRead || !input.CanSeek || input.Position != 0)
+            throw new InvalidOperationException($"{_display} accepts only complete encrypted sync objects.");
+        var scope = await ScopeAsync(token, mutation: true);
+        var blob = IsImmutableBlob(key);
+        // No HEAD-based snapshot overwrite without its strong published ETag.
+        try
+        {
+            var remote = await HeadAsync(scope, key, token);
+            if (blob && remote is not null) return;
+            var operation = await _upload.FindCheckpointAsync(scope, key, remote is null, remote?.ETag, token);
+            // Blob keys name immutable content. A newer snapshot shares a
+            // device key even when its contents differ; never resume stale
+            // snapshot ciphertext or advance a new baseline on an old upload.
+            if (!blob && operation is { } old)
+            {
+                await _upload.AbortAsync(scope, old, key, remote is null, remote?.ETag, token);
+                operation = null;
+            }
+            if (operation is null)
+            {
+                operation = await _upload.StageAsync(scope, key, remote is null, remote?.ETag, async (path, ct) =>
+                {
+                    if (input.Length > OfficialCloudWorkerUpload.MaxObjectBytes) throw new SyncObjectTooLargeException(
+                        $"{_display} ciphertext exceeds the object limit.", input.Length, OfficialCloudWorkerUpload.MaxObjectBytes);
+                    await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
+                    await input.CopyToAsync(file, ct);
+                    await file.FlushAsync(ct);
+                }, token);
+            }
+            await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token);
+            _observedVersions.TryRemove(key, out _);
+        }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+    }
+
+    public async Task DeleteAsync(string key, CancellationToken token)
+    {
+        var scope = await ScopeAsync(token, mutation: true);
+        try
+        {
+            var known = await HeadAsync(scope, key, token);
+            if (known is null) return;
+            using var response = await _accounts.SendOfficialCloudUploadControlAsync(
+                scope, _controlOrigin, HttpMethod.Delete, ObjectRoute(key), null, token, ifMatch: known.ETag);
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
+            {
+                _observedVersions.TryRemove(key, out _);
+                return;
+            }
+            OfficialCloudWorkerUpload.RequireStatus(response);
+            throw InvalidWire();
+        }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+    }
+
+    public void Dispose() { _upload.Dispose(); _download.Dispose(); }
+
+    private void ObserveVersion(string key, string eTag)
+    {
+        // A delete/replace decision made using a previous listing cannot
+        // authorize replacing a newer version discovered during HEAD.
+        if (_observedVersions.GetOrAdd(key, eTag) != eTag)
+            throw new IOException("An official cloud object version changed. Refresh and retry sync.");
+    }
+
+    private static string ObjectRoute(string key) => "object?key=" + Uri.EscapeDataString(key);
+
+    private static void ValidateKey(string value, bool prefixMode = false)
+    {
+        if (value.Length > 480 || !value.StartsWith(ObjectNamespace, StringComparison.Ordinal)
+            || value.Any(ch => ch is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '.' or '-' or '/'))
+            || (prefixMode ? value.TrimEnd('/') : value).Split('/').Any(segment => segment is "" or "." or ".."))
+            throw new InvalidDataException("Official cloud key is outside the international encrypted namespace.");
+    }
+
+    private static bool IsImmutableBlob(string key)
+    {
+        var parts = key[ObjectNamespace.Length..].Split('/');
+        return parts is ["objects", "encrypted", { Length: 64 } ns, { Length: 64 } digest]
+            && ns.All(Uri.IsHexDigit) && digest.All(Uri.IsHexDigit);
+    }
+
+    private static InvalidDataException InvalidWire() => new("Invalid official cloud response.");
+}

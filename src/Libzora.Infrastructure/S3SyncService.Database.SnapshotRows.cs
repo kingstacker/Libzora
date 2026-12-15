@@ -202,56 +202,46 @@ public sealed partial class S3SyncService
     private async Task<S3SyncSettingsSnapshot> CaptureSettingsUnderLockAsync(CancellationToken cancellationToken)
     {
         var app = AppSettings.Normalize(await _appSettingsStore.LoadAsync(cancellationToken));
-        var ai = await _aiSettingsStore.LoadAsync(cancellationToken);
-        var kindleEmail = await _kindleEmailSettingsStore.LoadAsync(cancellationToken);
         var appUpdatedAt = GetSettingsUpdatedAt(_paths.Settings);
-        var aiUpdatedAt = GetSettingsUpdatedAt(Path.Combine(_paths.Data, "ai-settings.json"));
-        var emailUpdatedAt = GetSettingsUpdatedAt(Path.Combine(_paths.Data, "kindle-email-settings.json"));
         return new S3SyncSettingsSnapshot
         {
-            UpdatedAt = new[] { appUpdatedAt, aiUpdatedAt, emailUpdatedAt }.Max(),
+            UpdatedAt = appUpdatedAt,
             AppUpdatedAt = appUpdatedAt,
-            AiUpdatedAt = aiUpdatedAt,
-            KindleEmailUpdatedAt = emailUpdatedAt,
-            App = new S3SyncAppSettings
-            {
-                UiLanguage = app.UiLanguage,
-                PreferredOpenFormat = app.PreferredOpenFormat,
-                AutoBackupEnabled = app.AutoBackupEnabled,
-                AutoGenerateEpubAndAzw3OnImport = app.AutoGenerateEpubAndAzw3OnImport,
-                CollectionsMutuallyExclusive = app.CollectionsMutuallyExclusive,
-                AutoBackupRetention = app.AutoBackupRetention,
-                AiEnabled = app.AiEnabled,
-                AutoUpdateCheckEnabled = app.AutoUpdateCheckEnabled,
-                DevelopmentUpdateCheckEnabled = app.DevelopmentUpdateCheckEnabled,
-                CompareKindleLibraryEnabled = app.CompareKindleLibraryEnabled,
-                GridGalleryDisplay = app.GridGalleryDisplay,
-                ShowSyncStatusIcon = app.ShowSyncStatusIcon,
-                ShowLibraryPresenceIcon = app.ShowLibraryPresenceIcon,
-                ShowUnearnedReadingMedals = app.ShowUnearnedReadingMedals,
-                ReadingMaterialsCollapsedByDefault = app.ReadingMaterialsCollapsedByDefault,
-                PinyinContextMenuEnabled = app.PinyinContextMenuEnabled,
-                PinyinLocalOnly = app.PinyinLocalOnly,
-                PinyinEngineId = app.PinyinEngineId,
-                DefaultReaderLayout = app.DefaultReaderLayout
-            },
-            Ai = new S3SyncAiSettings
-            {
-                Provider = ai.Provider,
-                BaseUrl = ai.BaseUrl,
-                Model = ai.Model
-            },
-            KindleEmail = new S3SyncKindleEmailSettings
-            {
-                KindleEmailAddress = kindleEmail.KindleEmailAddress,
-                SenderEmailAddress = kindleEmail.SenderEmailAddress,
-                SmtpHost = kindleEmail.SmtpHost,
-                SmtpPort = kindleEmail.SmtpPort,
-                SmtpUsername = kindleEmail.SmtpUsername,
-                EnableSsl = kindleEmail.EnableSsl
-            }
+            // Legacy readers substitute UpdatedAt for a missing timestamp, and
+            // new() for absent targets. Use the explicit floor so neither can
+            // overwrite an existing local configuration on those clients.
+            AiUpdatedAt = DateTimeOffset.MinValue,
+            KindleEmailUpdatedAt = DateTimeOffset.MinValue,
+            App = ProjectAppSettings(app)
         };
     }
+
+    public static bool HaveSyncedAppSettingsChanged(AppSettings before, AppSettings after) =>
+        !AppSyncSettingsEqual(ProjectAppSettings(AppSettings.Normalize(before)),
+            ProjectAppSettings(AppSettings.Normalize(after)));
+
+    private static S3SyncAppSettings ProjectAppSettings(AppSettings app) => new()
+    {
+        UiLanguage = app.UiLanguage,
+        PreferredOpenFormat = app.PreferredOpenFormat,
+        AutoBackupEnabled = app.AutoBackupEnabled,
+        AutoGenerateEpubAndAzw3OnImport = app.AutoGenerateEpubAndAzw3OnImport,
+        CollectionsMutuallyExclusive = app.CollectionsMutuallyExclusive,
+        AutoBackupRetention = app.AutoBackupRetention,
+        AiEnabled = app.AiEnabled,
+        AutoUpdateCheckEnabled = app.AutoUpdateCheckEnabled,
+        DevelopmentUpdateCheckEnabled = app.DevelopmentUpdateCheckEnabled,
+        CompareKindleLibraryEnabled = app.CompareKindleLibraryEnabled,
+        GridGalleryDisplay = app.GridGalleryDisplay,
+        ShowSyncStatusIcon = app.ShowSyncStatusIcon,
+        ShowLibraryPresenceIcon = app.ShowLibraryPresenceIcon,
+        ShowUnearnedReadingMedals = app.ShowUnearnedReadingMedals,
+        ReadingMaterialsCollapsedByDefault = app.ReadingMaterialsCollapsedByDefault,
+        PinyinContextMenuEnabled = app.PinyinContextMenuEnabled,
+        PinyinLocalOnly = app.PinyinLocalOnly,
+        PinyinEngineId = app.PinyinEngineId,
+        DefaultReaderLayout = app.DefaultReaderLayout
+    };
 
     private static DateTimeOffset GetSettingsUpdatedAt(string path)
     {

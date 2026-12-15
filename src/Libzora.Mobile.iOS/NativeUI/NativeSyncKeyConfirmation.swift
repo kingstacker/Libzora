@@ -31,17 +31,19 @@ enum NativeSyncKeyConfirmation {
 
 /// Presentation only; bridge and service independently authorize any transfer.
 enum NativeSyncProviderKind: Int {
-    case s3 = 0, webDAV = 1, iCloud = 3
+    case s3 = 0, webDAV = 1, iCloud = 3, officialCloud = 5
 
     var bridgeID: String {
         switch self {
         case .s3: return "s3"
         case .webDAV: return "webdav"
         case .iCloud: return "icloud"
+        case .officialCloud: return "official-cloud"
         }
     }
 
-    var allowsConnectionFile: Bool { self != .iCloud }
+    var allowsConnectionFile: Bool { self == .s3 || self == .webDAV }
+    var usesManagedSwitch: Bool { self == .iCloud || self == .officialCloud }
 
     static func canRun(savedEnabled: Bool, draftEnabled: Bool, draftMatchesSaved: Bool) -> Bool {
         savedEnabled && draftEnabled && draftMatchesSaved
@@ -51,7 +53,7 @@ enum NativeSyncProviderKind: Int {
         switch self {
         case .s3: return ["prefix", "endpoint", "bucket", "region", "accessKey", "secretKey", "pathStyle", "skipTlsVerify"]
         case .webDAV: return ["prefix", "webDavEndpoint", "webDavUsername", "webDavPassword", "skipTlsVerify"]
-        case .iCloud: return []
+        case .iCloud, .officialCloud: return []
         }
     }
 }

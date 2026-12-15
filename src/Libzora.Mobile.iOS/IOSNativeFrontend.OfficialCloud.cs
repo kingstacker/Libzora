@@ -1,0 +1,93 @@
+#if LIBZORA_SWIFT_UI
+using System.Text.Json;
+using Foundation;
+using UIKit;
+using Libzora.Core;
+using static Libzora.iOSHead.IOSNativeJson;
+
+namespace Libzora.iOSHead;
+
+internal sealed partial class IOSNativeFrontend
+{
+    // The server issues reminder IDs for the current episode. No push,
+    // background timer, local deletion or second reminder scheduler here.
+    private void ShowCloudNotice(AccountChangeScope scope, OfficialCloudStorageStatus cloud)
+    {
+        if (cloud.Retention is not { NoticeId: { } id } window || !window.MayRead(DateTimeOffset.UtcNow)
+            || UIApplication.SharedApplication.ApplicationState != UIApplicationState.Active
+            || _perkScope is not { IsLoggedIn: true } current || PerkScope(current) != scope
+            || !IOSMemberPerks.CanVerify(current, DateTimeOffset.UtcNow)) return;
+        var defaults = NSUserDefaults.StandardUserDefaults;
+        var key = $"libzora.retention.{IOSLocalGrantStore.Channel}.{id:N}";
+        if (defaults.BoolForKey(key)) return;
+        var end = window.RetentionExpiresAt.ToLocalTime().ToString("g");
+        Publish(Data(("type", "toast"), ("message", UiText.Get("官方云已只读，请在 {0} 前下载书籍或导出备份。", end))));
+        defaults.SetBool(true, key);
+    }
+
+    private async Task<object> ReadOfficialCloudStorageAsync(JsonElement args, CancellationToken token, bool forSync = false)
+    {
+        var expected = ExpectedAccountScope(args);
+        var accounts = _shell.Modules.Accounts.Service;
+        static bool Matches(AccountStatus current, AccountChangeScope scope) =>
+            current.IsLoggedIn && !current.RequiresDataRestart && current.Region == AccountRegion.International
+            && AccountAvailability.IsAccountAvailable(current.Region)
+            && current.User?.Id == scope.AccountId && current.Region == scope.Region
+            && current.SessionGeneration == scope.SessionGeneration
+            && current.ExpiresAt > DateTimeOffset.UtcNow
+            && string.Equals(current.ServerUrl, scope.ServerUrl, StringComparison.Ordinal);
+
+        static object Unscoped() => Data(("state", "notApplicable"), ("quotaBytes", 0L), ("remainingBytes", 0L));
+        var initial = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!Matches(initial, expected)) return Unscoped();
+        if (forSync && (_shell.Modules.Sync.Service is not Libzora.Infrastructure.S3SyncService sync
+            || !HasOfficialCloudProvider(sync)
+            || !IOSNativeRequestPolicy.MayCheckOfficialCloud(initial, _shell.Modules.DataRegion, DateTimeOffset.UtcNow)))
+            return Unscoped();
+
+        var beta = AccountServerEndpoints.IsFullBetaBuild && !forSync
+            ? await accounts.GetBetaAccessAsync(expected, token) : null;
+        var storage = beta?.BetaState == "expired"
+            ? new OfficialCloudStorageStatus(OfficialCloudStorageState.Expired)
+            : await accounts.GetOfficialCloudStorageAsync(expected, token);
+        DateTimeOffset? syncUntil = null;
+        if (forSync && storage.SyncOffered && storage.SyncAvailable && storage.ExpiresAt is { } until)
+        {
+            using var scope = await _shell.Modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, token);
+            scope.RequireScope(expected);
+            var profile = await ((Libzora.Infrastructure.S3SyncService)_shell.Modules.Sync.Service)
+                .LoadLocalConnectionProfileAsync(scope.Token);
+            scope.RequireOwner(profile.Settings with { AccountRegion = _shell.Modules.DataRegion });
+            var device = await _shell.Modules.Accounts.Membership.RefreshAsync(scope.Token);
+            scope.Token.ThrowIfCancellationRequested();
+            if (device.IsCurrentDeviceActive && device.Membership.AccountId == expected.AccountId
+                && device.Membership.Region == expected.Region)
+                syncUntil = until;
+        }
+        var current = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!Matches(current, expected)) return Unscoped();
+        var state = storage.State switch
+        {
+            OfficialCloudStorageState.Available => "available",
+            OfficialCloudStorageState.NotEnrolled => "notEnrolled",
+            OfficialCloudStorageState.Expired => "expired",
+            OfficialCloudStorageState.Disabled => "disabled",
+            OfficialCloudStorageState.NotApplicable => "notApplicable",
+            _ => "unavailable"
+        };
+        var available = storage.State == OfficialCloudStorageState.Available;
+        return Data(("state", state), ("quotaBytes", available ? storage.QuotaBytes : 0L),
+            ("remainingBytes", available ? storage.RemainingBytes : 0L),
+            ("plan", available ? storage.Plan : null), ("trialEnabled", storage.TrialEnabled),
+            ("syncOffered", forSync && storage.SyncOffered),
+            ("syncUntil", syncUntil?.ToUnixTimeMilliseconds()),
+            ("expiresAtMs", available ? storage.ExpiresAt?.ToUnixTimeMilliseconds() : null),
+            ("betaState", beta?.BetaState), ("trialDays", beta?.TrialDays), ("betaExpiresAtMs", beta?.BetaExpiresAt?.ToUnixTimeMilliseconds()),
+            ("betaExportUntilMs", beta?.BetaExportUntil?.ToUnixTimeMilliseconds()),
+            ("cloudDataStatus", storage.Retention?.CloudDataStatus),
+            ("membershipExpiresAtMs", storage.Retention?.MembershipExpiresAt.ToUnixTimeMilliseconds()),
+            ("retentionExpiresAtMs", storage.Retention?.RetentionExpiresAt.ToUnixTimeMilliseconds()),
+            ("sessionExpiresAtMs", current.ExpiresAt?.ToUnixTimeMilliseconds()));
+    }
+}
+#endif

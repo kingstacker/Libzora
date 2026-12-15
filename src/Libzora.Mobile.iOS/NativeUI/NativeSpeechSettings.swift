@@ -61,7 +61,7 @@ struct NativeSpeechSettings: View {
                     Label(L("自定义朗读语音"), systemImage: "lock")
                         .foregroundStyle(NativeTheme.secondary)
                         .accessibilityIdentifier("speech.custom.locked")
-                    Text(L("需要 7 天试用会员或永久会员。"))
+                    Text(L("需要试用会员或永久会员。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.secondary)
                 }

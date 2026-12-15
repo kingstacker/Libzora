@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import plistlib
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +64,17 @@ class MacOSICloudSigningTests(unittest.TestCase):
         self.assertEqual("ABCDEFGHIJ." + SIGNING.BUNDLE_ID, app["com.apple.application-identifier"])
         self.assertEqual("Production", app["com.apple.developer.icloud-container-environment"])
         self.assertEqual([SIGNING.CONTAINER], app["com.apple.developer.ubiquity-container-identifiers"])
+
+    def test_beta_and_production_emit_exactly_one_container_for_dual_profiles(self):
+        beta = SIGNING.BETA_CONTAINER
+        with self.assertRaisesRegex(ValueError, re.escape(beta)):
+            SIGNING.prepare(self.base, self.profile, beta=True)
+        for key in SIGNING.CLOUD_KEYS[:2]:
+            self.profile["Entitlements"][key].append(beta)
+        for flag, expected in [(True, beta), (False, SIGNING.CONTAINER)]:
+            _, app = SIGNING.prepare(self.base, self.profile, beta=flag)
+            for key in SIGNING.CLOUD_KEYS[:2]:
+                self.assertEqual([expected], app[key])
 
     def test_apple_wildcard_cloud_services_authorize_cloud_documents(self):
         for services in ("*", ["*"]):

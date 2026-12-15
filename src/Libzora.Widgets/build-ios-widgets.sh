@@ -11,6 +11,12 @@ bundle_id="${4:-com.kingstacker.libzora.widgets}"
 short_version="${5:-1.1.3}"
 build_version="${6:-1}"
 provisioning_profile="${7:-}"
+policy="${8:-standard}"
+case "$policy" in
+  standard) ;;
+  full-beta) [[ "$native_rid" == ios-arm64 && ( "$native_configuration" == Release || "$native_configuration" == Debug ) ]] || exit 2 ;;
+  *) print -u2 "Unknown widget distribution policy."; exit 2 ;;
+esac
 source_dir="${0:A:h}/Shared"
 font_dir="${0:A:h}/../Libzora.App/Assets/Fonts"
 appex="$native_output/LibzoraWidgets.appex"
@@ -137,5 +143,8 @@ cat > "$appex/Info.plist" <<EOF
 EOF
 if [[ "$native_rid" == ios-arm64 ]]; then
   plutil -insert UIRequiredDeviceCapabilities -json '["arm64"]' "$appex/Info.plist"
+fi
+if [[ "$policy" == full-beta ]]; then
+  plutil -insert LibzoraAccountDeployment -string full-beta "$appex/Info.plist"
 fi
 plutil -lint "$appex/Info.plist" >/dev/null

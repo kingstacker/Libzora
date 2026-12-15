@@ -1,7 +1,5 @@
 #if LIBZORA_SWIFT_UI
 using System.Globalization;
-using System.Text;
-using Foundation;
 using Avalonia.Threading;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -12,16 +10,29 @@ namespace Libzora.iOSHead;
 /// <summary>Device-verified, session-bound access. Never grants sync or activates purchases.</summary>
 internal static class IOSMemberPerks
 {
-    private static long _expirationTicks;
-    internal static bool IsUnlocked => Volatile.Read(ref _expirationTicks) > DateTime.UtcNow.Ticks;
-    internal static void SetDeadline(DateTimeOffset? expiry) =>
-        Volatile.Write(ref _expirationTicks, expiry?.UtcTicks ?? 0);
+    private sealed record LocalAccess(DateTimeOffset End, IOSLocalEntitlement? Proof);
+    private static LocalAccess? _access;
+    internal static bool IsUnlocked
+    {
+        get
+        {
+            var active = Volatile.Read(ref _access);
+            var now = DateTimeOffset.UtcNow;
+            if (active is null) return false;
+            if (active.End > now && (active.Proof is null || active.Proof.ClockValid(now, IOSLocalGrantStore.Elapsed)))
+                return true;
+            Interlocked.CompareExchange(ref _access, null, active);
+            return false;
+        }
+    }
+    internal static void SetDeadline(DateTimeOffset? expiry, IOSLocalEntitlement? proof = null) =>
+        Volatile.Write(ref _access, expiry is { } end ? new LocalAccess(end, proof) : null);
 
     internal static DateTimeOffset? Deadline(AccountStatus scope, DeviceFeatureStatus? state, DateTimeOffset now)
     {
         if (!CanVerify(scope, now) || state is null || !state.IsCurrentDeviceActive
             || state.Membership.AccountId != scope.User?.Id || state.Membership.Region != scope.Region
-            || !SyncBuyoutSession.IncludesSync(state.Membership, now)) return null;
+            || !SyncBuyoutSession.IncludesVerifiedSync(state, now, scope)) return null;
         var sessionEnd = scope.ExpiresAt!.Value;
         return state.Membership.EntitlementExpiresAt is { } trial && trial < sessionEnd ? trial : sessionEnd;
     }
@@ -29,7 +40,7 @@ internal static class IOSMemberPerks
     internal static bool CanVerify(AccountStatus scope, DateTimeOffset now) =>
         scope.Region == AccountRegion.International && scope.IsLoggedIn && !scope.RequiresDataRestart
         && scope.ExpiresAt > now && string.Equals(scope.ServerUrl,
-            AccountServerEndpoints.Resolve(scope.Region, environmentOverride: null), StringComparison.Ordinal);
+            IOSNativeRequestPolicy.InternationalAccountEndpoint, StringComparison.Ordinal);
 }
 
 internal sealed partial class IOSNativeFrontend
@@ -37,52 +48,54 @@ internal sealed partial class IOSNativeFrontend
     private AccountStatus? _perkScope;
     private DeviceFeatureStatus? _perkStatus;
     private DateTimeOffset? _perkDeadline;
-    private bool _hasLoadedPerkCache;
-    private DateTimeOffset? _offlineDeadline;
-    private DateTimeOffset? _verifiedAt;
-    private const string OfflinePerksKey = "libzora.member.perks.protected.v1";
-
     private static AccountChangeScope PerkScope(AccountStatus current) =>
         new(current.User!.Id, current.Region, current.ServerUrl, current.SessionGeneration);
 
-    // Only a recent, device-verified membership can enable local-only perks
-    // during an offline cold launch, and only for the exact same login session.
-    // Neither the widget nor the service uses this proof for cloud sync.
-    private async Task<DateTimeOffset?> LoadOfflinePerksAsync(AccountStatus current)
+    private readonly object _grantGate = new();
+    private long _grantVersion;
+    private IOSLocalEntitlement? _localGrant;
+    private DateTimeOffset? _verifiedAt;
+
+    // This callback can run under the account lock. Never call the service
+    // here. Only a bound Pro proof may outlast a naturally expired session.
+    private void EndLocalGrant(AccountStatus? naturalExpiry, string? binding)
     {
-        try
+        lock (_grantGate)
         {
-            if (!IOSMemberPerks.CanVerify(current, DateTimeOffset.UtcNow)) return null;
-            var record = NSUserDefaults.StandardUserDefaults.DataForKey(OfflinePerksKey);
-            if (record is null) return null;
-            var fields = Encoding.UTF8.GetString(_shell.Services.SecretProtector.Unprotect(record.ToArray())).Split('|');
-            if (fields.Length != 2 || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)) return null;
-            var expected = await _shell.Modules.Accounts.Service.GetLocalPerksSessionBindingAsync(PerkScope(current));
-            if (expected is null || !string.Equals(fields[0], expected, StringComparison.Ordinal)) return null;
-            var deadline = new DateTimeOffset(ticks, TimeSpan.Zero);
-            var now = DateTimeOffset.UtcNow;
-            return deadline > now && deadline <= now.AddHours(24) && deadline <= current.ExpiresAt ? deadline : null;
+            _grantVersion++;
+            IOSMemberPerks.SetDeadline(null);
+            var retained = naturalExpiry is null ? null : IOSLocalGrantStore.Read()?.Detach(naturalExpiry, binding,
+                DateTimeOffset.UtcNow, IOSLocalGrantStore.Elapsed);
+            IOSLocalGrantStore.Replace(retained);
+            _localGrant = null;
         }
-        catch (Exception) { return null; }
     }
 
-    private void SaveOfflinePerks(string? binding, DateTimeOffset? deadline)
+    private async Task RestoreLocalGrantAsync(AccountStatus current)
     {
-        var defaults = NSUserDefaults.StandardUserDefaults;
-        if (binding is null || deadline is null)
+        var service = _shell.Modules.Accounts.Service;
+        IOSLocalEntitlement? proof;
+        long version;
+        lock (_grantGate)
         {
-            defaults.RemoveObject(OfflinePerksKey);
-            return;
+            version = _grantVersion;
+            proof = _localGrant ?? IOSLocalGrantStore.Read();
         }
-        try
+        if (proof is null) { SetMemberPerks(null); return; }
+        var device = await service.GetDeviceAsync();
+        var binding = current.IsLoggedIn ? await service.GetLocalPerksSessionBindingAsync(PerkScope(current)) : null;
+        var now = DateTimeOffset.UtcNow;
+        var elapsed = IOSLocalGrantStore.Elapsed;
+        var deadline = proof.Resolve(IOSLocalGrantStore.Channel, current, device.DeviceId, binding, now, elapsed);
+        lock (_grantGate)
         {
-            var bytes = Encoding.UTF8.GetBytes(binding + "|" + deadline.Value.UtcTicks.ToString(CultureInfo.InvariantCulture));
-            using var record = NSData.FromArray(_shell.Services.SecretProtector.Protect(bytes));
-            using var key = new NSString(OfflinePerksKey);
-            defaults.SetValueForKey(record, key);
+            if (version != _grantVersion || !SameMemberScope(_perkScope, current)) return;
+            _localGrant = deadline is null ? null : proof.Observe(now, elapsed);
+            if (_localGrant != proof) IOSLocalGrantStore.Replace(_localGrant);
+            SetMemberPerks(deadline);
         }
-        catch (Exception) { defaults.RemoveObject(OfflinePerksKey); }
     }
+
     private CancellationTokenSource? _perkTimer;
     private bool _perkRefreshInFlight;
     private DateTimeOffset _lastPerkRefresh;
@@ -107,24 +120,55 @@ internal sealed partial class IOSNativeFrontend
             return;
         }
         var service = _shell.Modules.Accounts.Service;
-        service.StatusChanged += (_, current) =>
+        service.LocalGrantEnding += EndLocalGrant;
+        service.OfficialCloudChecked += (scope, cloud) =>
         {
-            var previous = Volatile.Read(ref _perkScope);
-            if (previous is not null && (!SameMemberScope(previous, current)
-                || !IOSMemberPerks.CanVerify(current, DateTimeOffset.UtcNow)))
+            var observed = Volatile.Read(ref _grantVersion);
+            if (cloud.Retention?.NoticeId is not null)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (observed == Volatile.Read(ref _grantVersion)) ShowCloudNotice(scope, cloud);
+                });
+            if (cloud.Plan is "cloud" or "cloud_plus" && cloud.State == OfficialCloudStorageState.Available) return;
+            lock (_grantGate)
             {
+                if (_localGrant?.Kind != "cloud" || _perkScope is not { IsLoggedIn: true } active
+                    || PerkScope(active) != scope) return;
                 IOSMemberPerks.SetDeadline(null);
-                NSUserDefaults.StandardUserDefaults.RemoveObject(OfflinePerksKey);
+                IOSLocalGrantStore.Replace(null);
+                _localGrant = null;
             }
             Dispatcher.UIThread.Post(() => _ = RefreshMemberPerksAsync(force: false));
         };
+        service.StatusChanged += (_, current) =>
+        {
+            if (!SameMemberScope(Volatile.Read(ref _perkScope), current)) IOSMemberPerks.SetDeadline(null);
+            Dispatcher.UIThread.Post(() => _ = RefreshMemberPerksAsync(force: false));
+        };
         service.MembershipChecked += (scope, status) =>
-            Dispatcher.UIThread.Post(() => _ = AcceptMemberPerksAsync(scope, status));
+        {
+            long version;
+            lock (_grantGate)
+            {
+                version = ++_grantVersion;
+                if (SameMemberScope(_perkScope, scope) && (!status.IsCurrentDeviceActive
+                    || _localGrant?.Kind is "lifetime" or "trial"
+                        && (_localGrant.Kind != status.Membership.Tier
+                            || !SyncBuyoutSession.IncludesVerifiedSync(status, DateTimeOffset.UtcNow, scope)
+                            || _localGrant.Kind == "lifetime" && !status.Membership.AppleStoreKitLifetime
+                                && !status.Membership.ManualLifetime)))
+                {
+                    IOSMemberPerks.SetDeadline(null);
+                    _localGrant = null;
+                    IOSLocalGrantStore.Replace(null);
+                }
+            }
+            Dispatcher.UIThread.Post(() => _ = AcceptMemberPerksAsync(scope, status, version));
+        };
         service.StoreKitMembershipVerified += (scope, membership) =>
         {
-            if (SameMemberScope(Volatile.Read(ref _perkScope), scope)
-                && !SyncBuyoutSession.IncludesSync(membership, DateTimeOffset.UtcNow))
-                IOSMemberPerks.SetDeadline(null);
+            if (membership.Tier != "lifetime" || !SyncBuyoutSession.IncludesSync(membership, DateTimeOffset.UtcNow))
+                EndLocalGrant(null, null);
             Dispatcher.UIThread.Post(() => _ = HandleStoreKitPerksAsync(scope, membership));
         };
         WriteCompanionPermission(null);
@@ -146,25 +190,15 @@ internal sealed partial class IOSNativeFrontend
             {
                 _perkScope = current;
                 _perkStatus = null;
-                _offlineDeadline = null;
                 _verifiedAt = null;
                 _lastPerkRefresh = DateTimeOffset.MinValue;
             }
-            if (!_hasLoadedPerkCache)
-            {
-                _hasLoadedPerkCache = true;
-                var restored = await LoadOfflinePerksAsync(current);
-                if (SameMemberScope(_perkScope, current) && _perkStatus is null) _offlineDeadline = restored;
-            }
+            await RestoreLocalGrantAsync(current);
             if (!SameMemberScope(_perkScope, current)) return;
-            var now = DateTimeOffset.UtcNow;
-            var liveDeadline = BoundedPerkDeadline(current, _perkStatus, _verifiedAt, now);
-            var offline = IOSMemberPerks.CanVerify(current, now) && _offlineDeadline > now
-                && _offlineDeadline <= current.ExpiresAt ? _offlineDeadline : null;
-            SetMemberPerks(liveDeadline ?? offline);
             if (!_shell.Preferences.Current.OnboardingAccepted || _shell.Services.NetworkPermit.IsCancellationRequested
                 || !IOSMemberPerks.CanVerify(current, DateTimeOffset.UtcNow) || _perkRefreshInFlight
-                || (!force && DateTimeOffset.UtcNow - _lastPerkRefresh < TimeSpan.FromMinutes(1))) return;
+                || (!force && DateTimeOffset.UtcNow >= _lastPerkRefresh
+                    && DateTimeOffset.UtcNow - _lastPerkRefresh < TimeSpan.FromMinutes(1))) return;
             _perkRefreshInFlight = true;
             _lastPerkRefresh = DateTimeOffset.UtcNow;
             try { await _shell.Modules.Accounts.Membership.RefreshAsync(); }
@@ -173,36 +207,65 @@ internal sealed partial class IOSNativeFrontend
         catch (Exception) { /* Offline keeps this session's proof only until its verified deadline. */ }
     }
 
-    private async Task AcceptMemberPerksAsync(AccountStatus scope, DeviceFeatureStatus status)
+    private async Task AcceptMemberPerksAsync(AccountStatus scope, DeviceFeatureStatus status, long version)
     {
         try
         {
-            var current = await _shell.Modules.Accounts.Service.GetStatusAsync();
-            if (!SameMemberScope(scope, current)) return;
+            var service = _shell.Modules.Accounts.Service;
+            var current = await service.GetStatusAsync();
             var now = DateTimeOffset.UtcNow;
+            if (!SameMemberScope(scope, current) || !IOSMemberPerks.CanVerify(current, now)) return;
+            var binding = await service.GetLocalPerksSessionBindingAsync(PerkScope(current));
+            var device = await service.GetDeviceAsync();
+            if (binding is null || !SameMemberScope(_perkScope, current)) return;
+            var previous = BoundedPerkDeadline(current, _perkStatus, _verifiedAt, now);
             var deadline = BoundedPerkDeadline(current, status, now, now);
-            var binding = deadline is null ? null
-                : await _shell.Modules.Accounts.Service.GetLocalPerksSessionBindingAsync(PerkScope(current));
-            if (deadline is not null && (binding is null || !SameMemberScope(_perkScope, current))) return;
-            var previous = SameMemberScope(_perkScope, current)
-                ? BoundedPerkDeadline(current, _perkStatus, _verifiedAt, now) : null;
-            _perkScope = current;
-            _perkStatus = status;
-            _offlineDeadline = null;
-            _verifiedAt = now;
-            _lastPerkRefresh = now;
-            SetMemberPerks(deadline);
-            SaveOfflinePerks(binding, deadline);
+            var uptime = IOSLocalGrantStore.Elapsed;
+            var proof = IOSLocalEntitlement.FromVerifiedDevice(IOSLocalGrantStore.Channel, current,
+                status, device.DeviceId, binding, now, uptime, DeviceMembershipService.ServerDate(status));
+            if (proof is null && status.IsCurrentDeviceActive && IOSLocalEntitlement.HasVerifiedLifetime(status.Membership)
+                && SyncBuyoutSession.IncludesVerifiedSync(status, now, current))
+            {
+                // A good device reply without reliable server timing cannot reissue
+                // a Pro window. It need not shorten an existing, still-valid window.
+                lock (_grantGate)
+                {
+                    if (_localGrant?.Kind == "lifetime") proof = _localGrant;
+                }
+            }
+            if (proof is null && status.IsCurrentDeviceActive
+                && !_shell.Services.NetworkPermit.IsCancellationRequested && _shell.Preferences.Current.OnboardingAccepted)
+            {
+                var cloud = await service.GetOfficialCloudStorageAsync(PerkScope(current), _shell.Services.NetworkPermit);
+                if (cloud.State is OfficialCloudStorageState.Unavailable or OfficialCloudStorageState.Disabled
+                    && _localGrant?.Kind == "cloud")
+                    proof = _localGrant;
+                else if (cloud.Plan is "cloud" or "cloud_plus")
+                    proof = IOSLocalEntitlement.FromVerifiedDevice(IOSLocalGrantStore.Channel, current, status,
+                        device.DeviceId, binding, now, uptime, DeviceMembershipService.ServerDate(status), cloud);
+            }
+            lock (_grantGate)
+            {
+                if (version != _grantVersion || !SameMemberScope(_perkScope, current)) return;
+                _perkStatus = status;
+                _verifiedAt = now;
+                _lastPerkRefresh = now;
+                var until = proof?.Resolve(IOSLocalGrantStore.Channel, current, device.DeviceId,
+                    binding, DateTimeOffset.UtcNow, IOSLocalGrantStore.Elapsed);
+                _localGrant = until is null ? null : proof;
+                IOSLocalGrantStore.Replace(_localGrant);
+                SetMemberPerks(until);
+            }
             if ((previous is null) != (deadline is null))
                 Publish(Data(("type", "syncAccessChanged")));
         }
-        catch (Exception) { SetMemberPerks(null); }
+        catch (Exception) { /* A transient error cannot extend the existing local grant. */ }
     }
 
     private static DateTimeOffset? BoundedPerkDeadline(AccountStatus current, DeviceFeatureStatus? state,
         DateTimeOffset? checkedAt, DateTimeOffset now)
     {
-        if (checkedAt is not { } verified || verified.AddHours(24) <= now
+        if (checkedAt is not { } verified || verified > now || verified.AddHours(24) <= now
             || IOSMemberPerks.Deadline(current, state, now) is not { } deadline) return null;
         var cacheLimit = verified.AddHours(24);
         return deadline < cacheLimit ? deadline : cacheLimit;
@@ -215,9 +278,7 @@ internal sealed partial class IOSNativeFrontend
         if (!SyncBuyoutSession.IncludesSync(member, DateTimeOffset.UtcNow))
         {
             _perkStatus = null;
-            _offlineDeadline = null;
             Publish(Data(("type", "syncAccessChanged")));
-            SaveOfflinePerks(null, null);
             SetMemberPerks(null);
         }
         await RefreshMemberPerksAsync(force: true);
@@ -225,11 +286,15 @@ internal sealed partial class IOSNativeFrontend
 
     private void SetMemberPerks(DateTimeOffset? deadline)
     {
-        if (_perkDeadline == deadline && IOSMemberPerks.IsUnlocked == (deadline is not null)) return;
+        if (_perkDeadline == deadline && IOSMemberPerks.IsUnlocked == (deadline is not null))
+        {
+            IOSMemberPerks.SetDeadline(deadline, _localGrant);
+            return;
+        }
         var wasPaid = _perkDeadline is not null;
         var paid = deadline is not null;
         _perkDeadline = deadline;
-        IOSMemberPerks.SetDeadline(deadline);
+        IOSMemberPerks.SetDeadline(deadline, _localGrant);
         _perkTimer?.Cancel();
         _perkTimer = deadline is not null ? new CancellationTokenSource() : null;
         if (_perkTimer is { } timer) _ = ExpireMemberPerksAsync(deadline!.Value, timer);
@@ -258,7 +323,7 @@ internal sealed partial class IOSNativeFrontend
     {
         try
         {
-            while (!timer.IsCancellationRequested && deadline > DateTimeOffset.UtcNow)
+            while (!timer.IsCancellationRequested && deadline > DateTimeOffset.UtcNow && IOSMemberPerks.IsUnlocked)
                 await Task.Delay(TimeSpan.FromSeconds(Math.Clamp((deadline - DateTimeOffset.UtcNow).TotalSeconds, .01, 86400)), timer.Token);
             if (ReferenceEquals(_perkTimer, timer)) SetMemberPerks(null);
         }
@@ -276,6 +341,7 @@ internal sealed partial class IOSNativeFrontend
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                // The widget gets the very same deadline. Opening offline does not renew it.
                 File.WriteAllText(temporary, deadline.Value.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
                 File.Move(temporary, path, overwrite: true);
             }
@@ -291,7 +357,7 @@ internal sealed partial class IOSNativeFrontend
     private static void RequireMemberPerks()
     {
         if (!IOSMemberPerks.IsUnlocked)
-            throw new InvalidOperationException(UiText.Get("需要 7 天试用会员或永久会员。"));
+            throw new InvalidOperationException(UiText.Get("需要试用会员或永久会员。"));
     }
 }
 #endif

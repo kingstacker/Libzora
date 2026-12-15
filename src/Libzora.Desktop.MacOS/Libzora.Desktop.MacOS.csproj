@@ -9,7 +9,8 @@
     <RuntimeIdentifiers>osx-x64;osx-arm64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup>
-    <None Update="Info.plist" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Info.plist" Condition="'$(LibzoraProductionAccounts)' == 'true'" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <None Update="Info.Beta.plist" Condition="'$(LibzoraProductionAccounts)' != 'true'" TargetPath="Info.plist" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <ProjectReference Include="..\Libzora.App\Libzora.App.csproj" />
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
     <ProjectReference Include="..\Libzora.Platform.MacOS\Libzora.Platform.MacOS.csproj" />

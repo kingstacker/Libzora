@@ -29,6 +29,8 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     public int LastFeedbackImageCount { get; private set; }
     public string? LastFeedbackLog { get; private set; }
     public bool FailNextFeedback { get; set; }
+    public int OfficialCloudRequests { get; private set; }
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? OfficialCloudReply { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
@@ -80,6 +82,14 @@ public sealed class AccountHttpHandler : HttpMessageHandler
             };
         }
         var path = request.RequestUri.AbsolutePath;
+        if (path == "/api/cloud-sync/status")
+        {
+            OfficialCloudRequests++;
+            if (request.Headers.Authorization?.Parameter != session.Token || session.Revoked)
+                return new(HttpStatusCode.Unauthorized);
+            if (OfficialCloudReply is { } reply) return await reply(request, token);
+            return new(HttpStatusCode.NotFound);
+        }
         if (path is "/api/accounts/register/confirm" or "/api/accounts/register/resend")
         {
             LastRegistrationAction = path;
@@ -150,7 +160,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     {
         public AccountRegistrationPending? Pending { get; set; }
         public string? PendingEmail { get; set; }
-        public AccountUser User { get; set; } = new(Guid.NewGuid(), "test_reader");
+        public AccountUser User { get; set; } = new(Guid.NewGuid(), "offline_fixture_reader");
         public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         public bool Revoked { get; set; }
     }

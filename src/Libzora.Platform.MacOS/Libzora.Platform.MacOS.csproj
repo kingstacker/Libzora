@@ -5,6 +5,9 @@
     <ICloudNativeRuntimeIdentifier>$(RuntimeIdentifier)</ICloudNativeRuntimeIdentifier>
     <ICloudNativeRuntimeIdentifier Condition="'$(ICloudNativeRuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</ICloudNativeRuntimeIdentifier>
     <ICloudNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(ICloudNativeRuntimeIdentifier)/native-icloud</ICloudNativeOutput>
+    <AppleBuildPolicy>standard</AppleBuildPolicy>
+    <AppleBuildPolicy Condition="'$(LibzoraProductionAccounts)' != 'true'">full-beta</AppleBuildPolicy>
+    <ICloudNativeOutput Condition="'$(LibzoraProductionAccounts)' != 'true'">$(ICloudNativeOutput)-full-beta</ICloudNativeOutput>
     <ICloudNativeSourceRoot>$(MSBuildProjectDirectory)/../Libzora.Platform.Common/Apple</ICloudNativeSourceRoot>
     <AppleSignInNativeOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(ICloudNativeRuntimeIdentifier)/native-apple-signin</AppleSignInNativeOutput>
   </PropertyGroup>
@@ -33,8 +36,8 @@
   <Target Name="BuildICloudFoundationHelper"
           BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
           Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(DesignTimeBuild)' != 'true'"
-          Inputs="$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
+          Inputs="$(ICloudNativeSourceRoot)/LibzoraContainer.h;$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
           Outputs="$(ICloudNativeOutput)/libLibzoraICloud.dylib">
-    <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(ICloudNativeRuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot;" />
+    <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(ICloudNativeRuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot; &quot;$(AppleBuildPolicy)&quot;" />
   </Target>
 </Project>

@@ -71,6 +71,14 @@ public sealed partial class AppBackupService
         IProgress<AppBackupProgress>? progress = null)
     {
         var encryptionKey = await RequireEncryptionKeyAsync(cancellationToken);
+        return await ExportEncryptedAsync(destinationPath, encryptionKey, cancellationToken, progress);
+    }
+
+    // Isolated cloud exports reuse the in-memory user key without writing it to the scratch profile.
+    internal async Task<AppBackupExportResult> ExportEncryptedAsync(string destinationPath, string encryptionKey,
+        CancellationToken cancellationToken, IProgress<AppBackupProgress>? progress = null)
+    {
+        if (string.IsNullOrWhiteSpace(encryptionKey)) throw new SyncEncryptionKeyRequiredException();
         void Report(double fraction, string message) =>
             progress?.Report(new AppBackupProgress(fraction, message));
         Report(0, "正在读取书库…");

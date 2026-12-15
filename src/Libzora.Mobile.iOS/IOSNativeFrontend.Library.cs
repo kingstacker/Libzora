@@ -18,7 +18,9 @@ internal sealed partial class IOSNativeFrontend
         if (command.StartsWith("txt.", StringComparison.Ordinal)) return await DispatchTxtAsync(command, args, token);
         if (command.StartsWith("backup.", StringComparison.Ordinal))
         {
-            await BackupAsync(command == "backup.restore", token);
+            await BackupAsync(command == "backup.restore", token,
+                command is "backup.betaExport" or "backup.cloudExport" ? ExpectedAccountScope(args) : null,
+                betaOnly: command == "backup.betaExport");
             return Data();
         }
         using var operation = BeginOperation();
@@ -498,7 +500,8 @@ internal sealed partial class IOSNativeFrontend
             hasContent);
     }
 
-    private async Task BackupAsync(bool restore, CancellationToken token)
+    private async Task BackupAsync(bool restore, CancellationToken token, AccountChangeScope? exportScope = null,
+        bool betaOnly = false)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
@@ -521,7 +524,26 @@ internal sealed partial class IOSNativeFrontend
                 directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(directory);
                 var path = Path.Combine(directory, UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension));
-                await _shell.ExportBackupAsync(path, token);
+                if (exportScope is not null)
+                {
+                    if (_shell.Modules.Sync.Service is not S3SyncService cloud)
+                        throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
+                    path = Path.Combine(directory, $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora");
+                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token);
+                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token);
+                    // A large backup can cross a deadline or a sign-out while
+                    // the local archive is being encrypted. Recheck before sharing.
+                    var service = _shell.Modules.Accounts.Service;
+                    var storage = await service.GetOfficialCloudStorageAsync(exportScope, token);
+                    if (storage.Retention?.MayRead(DateTimeOffset.UtcNow) != true)
+                    {
+                        if (!betaOnly || storage.Retention is not (null or { CloudDataStatus: "active" })
+                            || storage.State is not (OfficialCloudStorageState.Available or OfficialCloudStorageState.Expired)
+                            || (await service.GetBetaAccessAsync(exportScope, token)).BetaState is not ("read_only" or "active"))
+                            throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
+                    }
+                }
+                else await _shell.ExportBackupAsync(path, token);
                 Publish(Data(("type", "dataBusy"), ("busy", false)));
                 if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
                     PublishSuccessToast(UiText.Get("备份已分享。"));

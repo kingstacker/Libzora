@@ -2,9 +2,39 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Packaging cannot send anything to App Store Connect. In particular the former
+# environment switch was not a review for the exact binary/destination.
+if [[ "${UPLOAD_TO_TESTFLIGHT:-0}" != "0" ]]; then
+  echo "Automatic TestFlight upload is disabled. Review the actual verified IPA and destination separately." >&2
+  exit 2
+fi
+# This historical filename is retained for maintenance only. Never select
+# production by accidentally using an old TestFlight recipe.
+if [[ "${1:-}" != "--app-store" ]]; then
+  echo "App Store production builds require --app-store. Use scripts/build-ios-full-beta.py for Beta." >&2
+  exit 2
+fi
+shift
+if [[ -f "$repo_root/.libzora-private-beta.json" ]]; then
+  echo "Production cannot be built from private Beta staging." >&2
+  exit 2
+fi
+for name in LIBZORA_ACCOUNT_SERVER_INTERNATIONAL LIBZORA_ACCOUNT_SERVER_CHINA \
+            LIBZORA_ENABLE_OFFICIAL_CLOUD_QA LIBZORA_ENABLE_OFFICIAL_CLOUD_PRODUCT_SANDBOX \
+            LIBZORA_OFFICIAL_CLOUD_QA_PROFILE LibzoraOfficialCloudSandbox LibzoraOfficialCloud \
+            LIBZORA_OFFICIAL_CLOUD_SANDBOX LIBZORA_APPLE_STOREKIT_SANDBOX LibzoraAppleStoreKitSandbox LibzoraFullBeta; do
+  if printenv "$name" >/dev/null; then
+    echo "Unset QA/server overrides before building a distributable client." >&2
+    exit 2
+  fi
+done
 csproj="$repo_root/src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj"
 source "$repo_root/scripts/dotnet-sdk.sh"
 require_repo_dotnet_sdk "$repo_root"
+if [[ ! "${LIBZORA_IOS_EXPORT_COMPLIANCE_CODE:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$ ]]; then
+  echo "Configure a valid LIBZORA_IOS_EXPORT_COMPLIANCE_CODE on the signing host." >&2
+  exit 2
+fi
 
 # Default version and build number come from Libzora.Mobile.iOS.csproj so an
 # explicit override stays optional.
@@ -31,7 +61,14 @@ PY
 
 version="${1:-$default_version}"
 build_number="${2:-$default_build}"
-output_dir="${3:-artifacts/ios-testflight}"
+output_dir="${3:-artifacts/ios-app-store}"
+official_cloud=false
+case "${4:-}" in
+  "") ;;
+  --official-cloud) official_cloud=true ;;
+  *) echo "Unknown packaging option." >&2; exit 2 ;;
+esac
+if [[ "$#" -gt 4 ]]; then echo "Unexpected packaging arguments." >&2; exit 2; fi
 
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Version must contain three numeric components (X.Y.Z): $version" >&2
@@ -47,7 +84,6 @@ enable_icloud="${ENABLE_ICLOUD:-true}"
 enable_apple_signin="${ENABLE_APPLE_SIGNIN:-false}"
 enable_account_ui="${ENABLE_ACCOUNT_UI:-true}"
 use_llvm="${IOS_TESTFLIGHT_USE_LLVM:-true}"
-upload_to_testflight="${UPLOAD_TO_TESTFLIGHT:-0}"
 
 signing_identity="${APPLE_IOS_SIGNING_IDENTITY:-}"
 if [[ -z "$signing_identity" ]]; then
@@ -134,6 +170,12 @@ publish_props=(
   -p:IpaPackagePath="$staging_ipa"
   -p:ApplicationDisplayVersion="$version"
   -p:ApplicationVersion="$build_number"
+  -p:ApplicationId=com.kingstacker.libzora
+  -p:LibzoraFullBeta=false
+  -p:LibzoraProductionAccounts=true
+  -p:LibzoraAppleStoreKitSandbox=false
+  -p:LibzoraOfficialCloudSandbox=false
+  -p:LibzoraOfficialCloud="$official_cloud"
   -p:CodesignKey="$signing_identity"
   -p:CodesignProvision="$app_uuid"
   -p:EnableWidgets="$enable_widgets"
@@ -170,6 +212,8 @@ if [[ "$enable_apple_signin" == "true" ]]; then
   verify_args+=(--expect-apple-signin)
 fi
 python3 -I "$repo_root/scripts/verify-ios-ipa.py" "${verify_args[@]}"
+python3 -I "$repo_root/scripts/client-release.py" scan-production "$staging_ipa" \
+  --platform ios --version "$version" --build "$build_number"
 
 dotnet run --file "$repo_root/scripts/verify-third-party.cs" -- \
   --repository "$repo_root" \
@@ -192,28 +236,7 @@ if compgen -G "$release_device_out/*.dSYM" >/dev/null; then
   )
 fi
 
-printf 'Built and verified TestFlight IPA: %s\n' "$final_ipa"
+printf 'Built and verified App Store production IPA: %s\n' "$final_ipa"
 
-if [[ "$upload_to_testflight" == "1" ]]; then
-  if [[ -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER:-}" || -z "${APPLE_NOTARY_KEY_PATH:-}" ]]; then
-    echo "UPLOAD_TO_TESTFLIGHT=1 requires APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER, and APPLE_NOTARY_KEY_PATH." >&2
-    exit 2
-  fi
-  if [[ ! -f "$APPLE_NOTARY_KEY_PATH" ]]; then
-    echo "Missing App Store Connect API key file: $APPLE_NOTARY_KEY_PATH" >&2
-    exit 2
-  fi
-  private_keys_dir="$work_root/private_keys"
-  mkdir -p "$private_keys_dir"
-  cp "$APPLE_NOTARY_KEY_PATH" "$private_keys_dir/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-  chmod 600 "$private_keys_dir/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-  API_PRIVATE_KEYS_DIR="$private_keys_dir" \
-    xcrun altool --upload-app \
-      -f "$final_ipa" \
-      -t ios \
-      --apiKey "$APPLE_NOTARY_KEY_ID" \
-      --apiIssuer "$APPLE_NOTARY_ISSUER"
-else
-  printf 'Next: upload with Transporter.app or run:\n'
-  printf '  API_PRIVATE_KEYS_DIR=/path/to/keys xcrun altool --upload-app -f "%s" -t ios --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>\n' "$final_ipa"
-fi
+printf 'No upload performed. Review this exact IPA, SHA-256, and intended App Store Connect action separately.\n'
+shasum -a 256 "$final_ipa"

@@ -801,45 +801,53 @@ public sealed partial class S3SyncIntegrationTests
     }
 
     [Fact]
-    public async Task IndependentSettingsChanges_AreMergedPerSettingsFile()
+    public async Task ConnectionsAndRecipientsStayLocalEvenWithLegacySnapshots()
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
         await using var b = await Device.CreateAsync(bucket);
         var protector = new TestHelpers.PlaintextSecretProtector();
-        await new AiSettingsStore(b.Paths, protector).SaveAsync(new AiConnectionSettings { Model = "remote-model" });
-        File.SetLastWriteTimeUtc(Path.Combine(b.Paths.Data, "ai-settings.json"), DateTime.UtcNow.AddMinutes(-5));
-        await b.SyncAsync();
+        var ai = new AiSettingsStore(a.Paths, protector);
+        var email = new KindleEmailSettingsStore(a.Paths, protector);
+        await ai.SaveAsync(new AiConnectionSettings { Model = "device-only" });
+        await email.SaveAsync(new KindleEmailSettings { KindleEmailAddress = "local@example.invalid" });
         await a.SaveAppSettingsAsync(30);
-
         await a.SyncAsync();
-        await b.SyncAsync();
 
-        Assert.Equal("remote-model", (await new AiSettingsStore(a.Paths, protector).LoadAsync()).Model);
+        var sent = bucket.Snapshot(a.SnapshotKey);
+        var settings = sent.Settings!;
+        Assert.Null(settings.Ai);
+        Assert.Null(settings.KindleEmail);
+        Assert.Equal(DateTimeOffset.MinValue, settings.AiUpdatedAt ?? settings.UpdatedAt);
+        Assert.Equal(DateTimeOffset.MinValue, settings.KindleEmailUpdatedAt ?? settings.UpdatedAt);
+        Assert.Equal(1, (await b.SyncAsync()).SettingsApplied);
         Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
+        Assert.False(File.Exists(Path.Combine(b.Paths.Data, "ai-settings.json")));
+        Assert.False(File.Exists(Path.Combine(b.Paths.Data, "kindle-email-settings.json")));
+
+        var legacy = bucket.Snapshot(b.SnapshotKey);
+        legacy.Settings!.AiUpdatedAt = legacy.Settings.KindleEmailUpdatedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+        legacy.Settings.Ai = new S3SyncAiSettings { Model = "other-model" };
+        legacy.Settings.KindleEmail = new S3SyncKindleEmailSettings { KindleEmailAddress = "other@example.invalid" };
+        bucket.Objects[b.SnapshotKey] = MemoryBucket.Encode(legacy);
         Assert.Equal(0, (await a.SyncAsync()).SettingsApplied);
+        Assert.Equal("device-only", (await ai.LoadAsync()).Model);
+        Assert.Equal("local@example.invalid", (await email.LoadAsync()).KindleEmailAddress);
+        Assert.Null(bucket.Snapshot(a.SnapshotKey).Settings!.KindleEmail);
     }
 
     [Fact]
-    public async Task SettingsApplyInterruptedAfterOneFile_ResumesTheRemainingFiles()
+    public async Task SyncDoesNotAccessLocalOnlyConnectionStores()
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
-        await a.SaveAppSettingsAsync(30);
-        var protector = new TestHelpers.PlaintextSecretProtector();
-        await new AiSettingsStore(a.Paths, protector).SaveAsync(new AiConnectionSettings { Model = "remote-model" });
-        await a.SyncAsync();
         await using var b = await Device.CreateAsync(bucket);
-        var blockedPath = Path.Combine(b.Paths.Data, "ai-settings.json");
-        Directory.CreateDirectory(blockedPath);
-
-        var failure = await Record.ExceptionAsync(() => b.SyncAsync());
-        Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
-        Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
-        Directory.Delete(blockedPath);
+        await a.SaveAppSettingsAsync(30);
+        await a.SyncAsync();
+        Directory.CreateDirectory(Path.Combine(b.Paths.Data, "ai-settings.json"));
+        Directory.CreateDirectory(Path.Combine(b.Paths.Data, "kindle-email-settings.json"));
         await b.SyncAsync();
-
-        Assert.Equal("remote-model", (await new AiSettingsStore(b.Paths, protector).LoadAsync()).Model);
+        Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
         Assert.Equal(0, (await b.SyncAsync()).SettingsApplied);
     }
 

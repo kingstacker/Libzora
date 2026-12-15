@@ -300,7 +300,6 @@ public partial class MainWindow
         {
             await _appSettingsStore.SaveAsync(_appSettings, CancellationToken.None);
             ReaderAppearanceSaveStatus.IsVisible = false;
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
         }
         catch (Exception exception)
         {
@@ -402,7 +401,6 @@ public partial class MainWindow
             DefaultReaderLayout = layout
         });
         await _appSettingsStore.SaveAsync(_appSettings, cancellationToken);
-        HandleLocalDataChanged(LocalDataChangeKind.Settings);
     }
 
     private void SyncReaderBookScopeControls()

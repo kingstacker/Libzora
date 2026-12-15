@@ -125,7 +125,7 @@ final class NativeSyncPurchase: ObservableObject {
                 guard current(offer.scope) else { return }
                 switch entry {
                 case .verified(let value), .unverified(let value, _):
-                    guard value.productID == offer.product else { continue }
+                    guard value.productID == offer.product, offer.acceptsEnvironment(Self.receiptEnvironment(value)) else { continue }
                 }
                 let outcome = await deliver(entry, offer: offer)
                 if current(offer.scope) { result = outcome }
@@ -136,7 +136,7 @@ final class NativeSyncPurchase: ObservableObject {
                 // Refunded non-consumables are no longer in currentEntitlements.
                 if let latest = await StoreKit.Transaction.latest(for: offer.product),
                    case .verified(let value) = latest, value.revocationDate != nil,
-                   value.appAccountToken == offer.token {
+                   value.appAccountToken == offer.token, offer.acceptsEnvironment(Self.receiptEnvironment(value)) {
                     let outcome = await deliver(latest, offer: offer)
                     if current(offer.scope) { result = outcome }
                     return
@@ -170,20 +170,29 @@ final class NativeSyncPurchase: ObservableObject {
     private func processUpdate(_ entry: VerificationResult<StoreKit.Transaction>, scope: NativeAccountScope) async {
         guard current(scope), case .verified(let transaction) = entry,
               transaction.appAccountToken == UUID(uuidString: scope.accountId),
-              let offer = try? await configuration(scope), transaction.productID == offer.product else { return }
+              let offer = try? await configuration(scope), transaction.productID == offer.product,
+              offer.acceptsEnvironment(Self.receiptEnvironment(transaction)) else { return }
         let outcome = await deliver(entry, offer: offer)
         if current(scope) { result = outcome }
+    }
+
+    private static func receiptEnvironment(_ transaction: StoreKit.Transaction) -> String {
+        if #available(iOS 16.0, *) { return transaction.environment.rawValue.lowercased() }
+        return transaction.environmentStringRepresentation.lowercased()
     }
 
     private func deliver(_ entry: VerificationResult<StoreKit.Transaction>,
                          offer: NativeStoreKitOffer) async -> NativeStoreKitOutcome {
         guard current(offer.scope), let store, case .verified(let transaction) = entry else { return .retry }
-        guard offer.accepts(productId: transaction.productID, token: transaction.appAccountToken,
+        let environment = Self.receiptEnvironment(transaction)
+        guard offer.acceptsEnvironment(environment),
+              offer.accepts(productId: transaction.productID, token: transaction.appAccountToken,
                             nonConsumable: transaction.productType == .nonConsumable,
                             purchased: transaction.ownershipType == .purchased) else { return .mismatch }
         var args = offer.scope.bridgeArguments
         args["productId"] = offer.product
         args["transactionId"] = String(transaction.id)
+        args["storeKitEnvironment"] = environment
         do {
             let member: AccountMembership = try await store.request(
                 "settings.membership.storekit.verify", args, timeoutNanoseconds: 45_000_000_000)

@@ -40,7 +40,7 @@ internal sealed partial class IOSNativeFrontend
             {
                 Provider = fakeICloud ? SyncProvider.ICloud : _previewSyncProvider, Prefix = "preview",
                 AutomaticSyncEnabled = paid, Enabled = _previewSyncEnabled
-            })), ("summary", paid ? "" : memberMode == "free" ? UiText.Get("需要 7 天试用会员或永久会员。")
+            })), ("summary", paid ? "" : memberMode == "free" ? UiText.Get("需要试用会员或永久会员。")
                     : SyncAccessMessage(SyncBuyoutSession.SignIn)),
                 ("hasKey", hasKey), ("enabled", _previewSyncEnabled), ("sessionGeneration", generation),
                 ("access", paid ? Data(("syncUntil", 0L)) : null), ("providers", new[]

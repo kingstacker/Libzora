@@ -22,6 +22,11 @@ public sealed record ApplicationModuleOptions
     /// stores; leaving it null keeps the built-in S3/WebDAV set.
     /// </summary>
     public SyncProviderRegistry? SyncProviders { get; init; }
+    // Installed first-party clients may compose a cache; presence is never an entitlement.
+    public string? OfficialCloudCacheRoot { get; init; }
+    // Explicitly designated isolated app build only. Do not derive from a preference or entered endpoint.
+    public bool UseOfficialCloudSandbox { get; init; }
+    public string? OfficialCloudQaCacheRoot { get; init; }
     public string? TtsCacheDirectory { get; init; }
     public Action<string>? RetrievalLog { get; init; }
 }

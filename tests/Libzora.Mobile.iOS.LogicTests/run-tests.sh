@@ -106,3 +106,17 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeStoreKitLogicTests.swift" \
   -o "$output/native-storekit-tests"
 "$output/native-storekit-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAccountSecurityPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeStoreKitPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeCloudStoreKitPolicy.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeCloudStoreKitLogicTests.swift" \
+  -o "$output/native-cloud-storekit-tests"
+"$output/native-cloud-storekit-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeOfficialCloudStorage.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeOfficialCloudStorageTests.swift" \
+  -o "$output/native-official-cloud-storage-tests"
+"$output/native-official-cloud-storage-tests"

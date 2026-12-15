@@ -1,6 +1,7 @@
 using Foundation;
 using Libzora.ApplicationServices;
 using Libzora.Infrastructure;
+using Libzora.Core;
 using Libzora.Mobile;
 using Libzora.Platform.Common;
 
@@ -9,7 +10,9 @@ namespace Libzora.iOSHead;
 /// <summary>Chooses the iOS implementations of the Core platform contracts.</summary>
 internal static class IOSMobileHost
 {
-    private const string LegacyNetworkKey = "libzora.network.choice.v1";
+    private static string LegacyNetworkKey => AccountServerEndpoints.IsFullBetaBuild
+        ? "libzora.qa17.network.choice.v1" : "libzora.network.choice.v1";
+    private static string DataFolder => AccountServerEndpoints.IsFullBetaBuild ? "LibzoraStoreKitQA17" : "Libzora";
     private static readonly TaskCompletionSource Onboarding = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal static Task WaitForOnboardingAsync() => Onboarding.Task;
     internal static void OnboardingAccepted() => Onboarding.TrySetResult();
@@ -29,12 +32,29 @@ internal static class IOSMobileHost
     {
         // Keep the library in the app's private, backed-up data container, and store
         // disposable synthesized TTS audio caches under Library/Caches per iOS policy.
+#if DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX
+        if (NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora.sync25r2isolated")
+            throw new InvalidOperationException("An isolated Debug app is required for official cloud QA.");
+#endif
+#if LIBZORA_FULL_BETA
+        if (!AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild
+            || NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora"
+            || NSBundle.MainBundle.ObjectForInfoDictionary("LibzoraAccountDeployment")?.ToString() != "full-beta"
+            || ICloudSyncContainer.Identifier != "iCloud.example.invalid.beta")
+            throw new InvalidOperationException("Full Beta distribution policy mismatch.");
+#else
+        if (AccountServerEndpoints.IsFullBetaBuild)
+            throw new InvalidOperationException("A Beta account assembly cannot be used in another application channel.");
+#endif
         var dataHome = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var root = InstallationDataCompatibility.ResolveRoot(
-            Path.Combine(dataHome, "Libzora"), Path.Combine(dataHome, "Kkindle"));
+        // Reuse the existing phone sandbox library + Keychain namespace without
+        // migrating its login, membership cache, sync profile or reading data.
+        var root = AccountServerEndpoints.IsFullBetaBuild ? Path.Combine(dataHome, DataFolder)
+            : InstallationDataCompatibility.ResolveRoot(
+                Path.Combine(dataHome, DataFolder), Path.Combine(dataHome, "Kkindle"));
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
-        var ttsCacheDirectory = Path.Combine(CacheDirectory, "Libzora", "tts");
+        var ttsCacheDirectory = Path.Combine(CacheDirectory, DataFolder, "tts");
 #if DEBUG
         IOSFishAudioSettings.ImportPreviewCredential();
 #endif
@@ -61,6 +81,12 @@ internal static class IOSMobileHost
         {
 #if LIBZORA_SWIFT_UI
             UsesNativeRoot = true,
+#if LIBZORA_FULL_BETA || LIBZORA_OFFICIAL_CLOUD || (DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX)
+            OfficialCloudCacheRoot = Path.Combine(CacheDirectory, DataFolder, "official-cloud"),
+#if LIBZORA_FULL_BETA || (DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX)
+            UseOfficialCloudSandbox = true,
+#endif
+#endif
             ResolveNativeTtsSettings = IOSFishAudioSettings.EffectiveSettings,
             NetworkAccess = new MobileNetworkAccess(IOSNativeRequestPolicy.AllowAutomaticServices(
                 NSUserDefaults.StandardUserDefaults.StringForKey(LegacyNetworkKey)))

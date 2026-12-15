@@ -530,13 +530,13 @@ public sealed partial class S3SyncService
         }
     }
 
-    private static void PublishStagedSyncBlob(string stagedPath, string targetPath)
+    private static void PublishStagedSyncBlob(string stagedPath, string targetPath, bool overwrite = true)
     {
         var directory = Path.GetDirectoryName(targetPath);
         if (string.IsNullOrWhiteSpace(directory))
             throw new InvalidDataException("同步文件目标目录无效。");
         Directory.CreateDirectory(directory);
-        File.Move(stagedPath, targetPath, overwrite: true);
+        File.Move(stagedPath, targetPath, overwrite);
     }
 
     private async Task<bool> BookFileMatchesAsync(

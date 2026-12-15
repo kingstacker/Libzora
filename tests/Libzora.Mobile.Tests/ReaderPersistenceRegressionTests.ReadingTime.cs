@@ -8,6 +8,19 @@ namespace Libzora.Mobile.Tests;
 public sealed partial class ReaderPersistenceRegressionTests
 {
     [Fact]
+    public Task RepeatedPauseWithoutPositionOrTimeChangeDoesNotDirtyTheReader() => session.Session.Dispatch(async () =>
+    {
+        using var state = await ReaderState.CreateAsync();
+        var changes = 0;
+        state.Modules.Reader.Data.DataChanged += (_, _) => changes++;
+        await state.Reader.PauseAsync();
+        Assert.True(changes > 0);
+        var before = changes;
+        await state.Reader.PauseAsync();
+        Assert.Equal(before, changes);
+    }, CancellationToken.None);
+
+    [Fact]
     public Task LoadingReaderResumeDoesNotStartReadingClock() => session.Session.Dispatch(async () =>
     {
         using var state = await ReaderState.CreateAsync();

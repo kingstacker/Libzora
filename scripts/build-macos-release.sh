@@ -30,7 +30,19 @@ payload_arch() {
 # cross-compile the arm64 libraries (and vice versa), so the package never
 # depends on the build host matching the target.
 
+production_accounts=false
+account_deployment=full-beta
+cloud_container=iCloud.example.invalid.beta
+if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  production_accounts=true
+  account_deployment=production
+  cloud_container=iCloud.com.kingstacker.libzora
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "$production_accounts" == "false" ]]; then
+  python3 -I "$repo_root/scripts/prepare-private-beta.py" check
+fi
 source "$repo_root/scripts/dotnet-sdk.sh"
 require_repo_dotnet_sdk "$repo_root"
 output_root="$(mkdir -p "$output_root" && cd "$output_root" && pwd)"
@@ -116,7 +128,7 @@ for payload_rid in "${payload_rids[@]}"; do
   publish_root="$work_root/publish/$payload_rid"
   dotnet publish "src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj" \
     -c Release -r "$payload_rid" --self-contained true \
-    -p:Version="$version" -p:PublishSingleFile=false \
+    -p:Version="$version" -p:PublishSingleFile=false -p:LibzoraProductionAccounts="$production_accounts" \
     -o "$publish_root"
   cp -a "$publish_root/." "$payload_dir/"
   cp "$widget_build/libLibzoraWidgetBridge.dylib" "$payload_dir/"
@@ -128,7 +140,7 @@ for payload_rid in "${payload_rids[@]}"; do
   mcp_publish_root="$work_root/mcp-publish/$payload_rid"
   dotnet publish "src/Libzora.McpServer/Libzora.McpServer.csproj" \
     -c Release -f net10.0 -r "$payload_rid" --self-contained true \
-    -p:Version="$version" -p:PublishSingleFile=false \
+    -p:Version="$version" -p:PublishSingleFile=false -p:LibzoraProductionAccounts="$production_accounts" \
     -o "$mcp_publish_root"
   python3 -I "$repo_root/scripts/merge-mcp-payload.py" "$payload_dir" "$mcp_publish_root"
   if [[ ! -f "$payload_dir/Libzora.McpServer" || ! -L "$payload_dir/mcp/Libzora.McpServer" ]]; then
@@ -283,9 +295,10 @@ cat > "$app_root/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>Libzora</string>
   <key>CFBundleExecutable</key><string>Libzora</string>
   <key>CFBundleIdentifier</key><string>io.github.kingstacker.libzora</string>
+  <key>LibzoraAccountDeployment</key><string>$account_deployment</string>
   <key>NSUbiquitousContainers</key>
   <dict>
-    <key>iCloud.com.kingstacker.libzora</key>
+    <key>$cloud_container</key>
     <dict>
       <key>NSUbiquitousContainerIsDocumentScopePublic</key><false/>
       <key>NSUbiquitousContainerName</key><string>Libzora</string>
@@ -381,7 +394,7 @@ else
   printf 'No iCloud provisioning profile: signing a runnable diagnostic build without iCloud authorization.\n'
 fi
 python3 -I "$repo_root/scripts/prepare-macos-icloud-signing.py" \
-  --base "$base_entitlements" ${profile_args[@]+"${profile_args[@]}"} \
+  --account-mode "$account_deployment" --base "$base_entitlements" ${profile_args[@]+"${profile_args[@]}"} \
   --runtime-output "$runtime_entitlements_file" --app-output "$entitlements_file" \
   --widget-base "$widget_base_entitlements" --widget-output "$widget_entitlements_file" \
   --widget-app-group "$widget_app_group"

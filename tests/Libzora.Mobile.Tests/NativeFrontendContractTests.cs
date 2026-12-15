@@ -10,11 +10,88 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeFrontendContractTests
 {
+    [Fact]
+    public void OfficialCloudRequiresCurrentSignedInInternationalSessionAndExactDeployment()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var account = new AccountStatus(IOSNativeRequestPolicy.InternationalAccountEndpoint,
+            new AccountUser(Guid.NewGuid(), "sample"), now.AddHours(1));
+        bool Allowed(AccountStatus status) => IOSNativeRequestPolicy.MayCheckOfficialCloud(
+            status, AccountRegion.International, now);
+        Assert.True(Allowed(account));
+        Assert.False(Allowed(account with { Region = AccountRegion.China }));
+        Assert.False(IOSNativeRequestPolicy.MayCheckOfficialCloud(account, AccountRegion.China, now));
+        Assert.False(Allowed(account with { RequiresDataRestart = true }));
+        Assert.False(Allowed(account with { ExpiresAt = now }));
+        Assert.False(Allowed(account with { User = null }));
+        Assert.False(Allowed(account with { ServerUrl = "https://example.invalid" }));
+    }
+
+    [Fact]
+    public void OfficialSavedProfileRevealsOnlyThePersonalEditorThatWasChosen()
+    {
+        var profile = new S3SyncSettings
+        {
+            Provider = SyncProvider.OfficialCloud, Enabled = true, EncryptionKey = "local",
+            SecretKey = "localS3", WebDavPassword = "localDAV", PersonalStoragePrefix = "original"
+        };
+        var s3 = IOSNativeRequestPolicy.PersonalEditor(profile, "s3");
+        Assert.Equal("original", s3.Prefix);
+        Assert.Equal("localS3", s3.SecretKey);
+        Assert.Empty(s3.WebDavPassword);
+        Assert.Empty(s3.EncryptionKey);
+        Assert.False(s3.Enabled);
+        var dav = IOSNativeRequestPolicy.PersonalEditor(profile, "webdav");
+        Assert.Equal("original", dav.Prefix);
+        Assert.Equal("localDAV", dav.WebDavPassword);
+        Assert.Empty(dav.SecretKey);
+        Assert.Empty(dav.EncryptionKey);
+        Assert.False(dav.Enabled);
+        Assert.Throws<InvalidOperationException>(() => IOSNativeRequestPolicy.PersonalEditor(profile, "official-cloud"));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(profile with
+            { Provider = SyncProvider.Custom, CustomProviderId = "official-cloud" }, "official-cloud"));
+    }
+
+    [Fact]
+    public void OfficialCloudOnlyAcceptsSwitchesAndCannotRedirectRunOrExposePersonalCredentials()
+    {
+        const string payload = """
+            {"provider":5,"providerId":"official-cloud","enabled":true,"automaticSyncEnabled":false,
+             "prefix":"fake","endpoint":"https://invalid.example","secretKey":"fake","webDavPassword":"fake",
+             "accountServerUrl":"https://wrong.example","skipTlsVerify":true,"encryptionKey":"wrong"}
+            """;
+        using var document = JsonDocument.Parse(payload);
+        var current = new S3SyncSettings { AccountRegion = AccountRegion.International, EncryptionKey = "local" };
+        var parsed = Read(document.RootElement, current, IOSNativeJsonContext.Default.S3SyncSettings);
+        var draft = IOSNativeRequestPolicy.OfficialCloudDraft(current, parsed);
+        Assert.Equal(SyncProvider.OfficialCloud, draft.Provider);
+        Assert.Equal("official-cloud", draft.EffectiveProviderId);
+        Assert.True(draft.Enabled);
+        Assert.False(draft.DownloadBookFilesOnSync);
+        Assert.False(draft.AutomaticSyncEnabled);
+        Assert.Equal("libzora", draft.Prefix);
+        Assert.Empty(draft.SecretKey);
+        Assert.Empty(draft.WebDavPassword);
+        Assert.Empty(draft.AccountServerUrl);
+        Assert.Empty(draft.Endpoint);
+        Assert.False(draft.SkipTlsVerify);
+        Assert.Equal("local", draft.EncryptionKey);
+        Assert.True(IOSNativeRequestPolicy.MayRunSavedSync(draft, "official-cloud"));
+        Assert.False(IOSNativeRequestPolicy.MayRunSavedSync(draft, "icloud"));
+        Assert.True(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.save", "official-cloud"));
+        Assert.True(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.run", "official-cloud"));
+        Assert.False(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.save", "official-cloud-qa"));
+        Assert.False(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.run", null));
+        Assert.False(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.import", "official-cloud"));
+        Assert.False(IOSNativeRequestPolicy.IsOfficialCloudCommand("settings.sync.export", "official-cloud"));
+    }
+
     [Theory]
     [InlineData("settings.account.get", "{}", false)]
     [InlineData("settings.account.get", "{\"validateSession\":false}", false)]
     [InlineData("settings.account.get", "{\"validateSession\":true}", true)]
     [InlineData("settings.account.login", "{}", true)]
+    [InlineData("settings.sync.official", "{}", true)]
     [InlineData("settings.membership.get", "{}", true)]
     [InlineData("settings.sync.run", "{}", true)]
     [InlineData("settings.sync.local", "{}", true)]
@@ -30,6 +107,8 @@ public sealed class NativeFrontendContractTests
     [InlineData("book.kindle", "{}", true)]
     [InlineData("library.get", "{}", false)]
     [InlineData("library.sync", "{}", true)]
+    [InlineData("backup.betaExport", "{}", true)]
+    [InlineData("backup.export", "{}", false)]
     [InlineData("preferences.save", "{}", false)]
     [InlineData("settings.legal.get", "{}", false)]
     public void NativeRequestsKeepLocalWelcomeAndShelfIndependentOfNetwork(string command, string json, bool gated)
@@ -149,7 +228,10 @@ public sealed class NativeFrontendContractTests
     [InlineData("settings.sync.import", "{}", false, true)]
     [InlineData("settings.sync.export", "{}", false, true)]
     [InlineData("settings.sync.run", "{}", false, true)]
+    [InlineData("settings.sync.official", "{}", false, true)]
     [InlineData("library.sync", "{}", false, true)]
+    [InlineData("backup.betaExport", "{}", false, true)]
+    [InlineData("backup.export", "{}", false, false)]
     [InlineData("settings.sync.readiness", "{}", false, true)]
     [InlineData("reader.open", "{}", false, false)]
     [InlineData("reader.translate", "{}", false, true)]
@@ -488,7 +570,7 @@ public sealed class NativeFrontendContractTests
             Data(("books", new object[] { Data(("id", bookId), ("progress", 25.0), ("collectionIds", new Guid[] { Guid.NewGuid() }), ("updatedAt", now)) }),
                 ("collections", new[] { Data(("id", Guid.NewGuid()), ("count", 1), ("automatic", false)) }), ("preferences", new MobilePreferences())),
             Data(("dashboard", dashboard), ("medals", ReadingMedalCatalog.Build(dashboard).ToArray()), ("streak", 1)),
-            new AccountStatus("http://127.0.0.1:5088", new AccountUser(bookId, "test_reader"), now.AddDays(30)),
+            new AccountStatus("http://127.0.0.1:5088", new AccountUser(bookId, "offline_fixture_reader"), now.AddDays(30)),
             Data(("period", 2), ("today", "2026-11-08"), ("buckets", new ReadingPeriodBucket[]
                 { new(new(2026, 11, 1), new(2026, 11, 30), 120) })),
             new BookCollection { Id = Guid.NewGuid(), Name = "测试收藏夹" },

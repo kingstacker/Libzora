@@ -1,4 +1,15 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.7579D761B08F2CBC">云端文件不完整，未生成备份。</x:String>
+    <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">云端没有可导出的同步快照。</x:String>
+    <x:String x:Key="Ui.Auto.C211A1943CC799DF">公测云空间已只读，请及时导出备份。</x:String>
+    <x:String x:Key="Ui.Auto.7A4D1EDD2E926804">公测已结束，本地书库仍可使用。</x:String>
+    <x:String x:Key="Ui.Auto.063F2192807FBE17">公测账号不支持购买。</x:String>
+    <x:String x:Key="Ui.Auto.775B321D3AB81E60">官方云同步仅在国际区提供。</x:String>
+    <x:String x:Key="Ui.Auto.229494DACD884889">官方云同步暂不可用，请稍后重试。</x:String>
+    <x:String x:Key="Ui.Auto.6B0FA1E996C9F7AD">当前官方云同步空间使用原密钥，不能直接更换。</x:String>
+    <x:String x:Key="Ui.Auto.40B686B145663364">当前构建仅支持本环境的官方账号服务。</x:String>
+    <x:String x:Key="Ui.Auto.AE54B594A97EE321">此账号未获公测邀请。</x:String>
+    <x:String x:Key="Ui.Auto.E5D12FAF99168F0B">请先选择同步方式并保存同步密钥。</x:String>
     <x:String x:Key="Ui.Auto.D6F488318D53D74A">《{0}》将移入回收站，书籍文件可恢复。</x:String>
     <x:String x:Key="Ui.Auto.5DA66FAFDE948ABF">将永久删除批注 {0} 条、笔记（含读后思考）{1} 条、书签 {2} 条、阅读进度 {3} 条，共 {4} 条；阅读时长、阅读设置和其他关联数据也会清除。这些数据删除后不可恢复。</x:String>
     <x:String x:Key="Ui.Auto.9BAFDA33A8AE2ABD">仅删除这本本地书籍，设备上的书籍和记录不受影响。</x:String>
@@ -3912,4 +3923,14 @@
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">请重新开启 iCloud 同步。</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">iCloud 存储空间不足。</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">当前 iCloud 同步空间使用原密钥，不能直接更换。</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleOptIn">分享官方云性能数据</x:String>
+    <x:String x:Key="Ui.Account.CloudSampleConsent">仅限本次使用。为改善服务，向 Libzora 随已登录请求发送操作类型、响应耗时区间和结果类别，不含书籍内容。关闭即清空待发数据。</x:String>
+    <x:String x:Key="Ui.Account.OfficialCloudStorage">官方云存储</x:String>
+    <x:String x:Key="Ui.Auto.7270A51A985EE8C3">总容量 {0} · 剩余 {1}</x:String>
+    <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">未开通官方云会员</x:String>
+    <x:String x:Key="Ui.Auto.B2B1EAC106990937">官方云会员已失效</x:String>
+    <x:String x:Key="Ui.Auto.B8A18DAFCA445DC2">官方云暂未开放</x:String>
+    <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">暂时无法读取官方云空间</x:String>
+    <x:String x:Key="Ui.Auto.B202493830643CEC">正在读取官方云空间…</x:String>
+    <x:String x:Key="Ui.Auto.607FEE950054BF56">7 天免费试用，不自动续费。此处仅统计官方云空间。</x:String>
 </ResourceDictionary>

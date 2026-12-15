@@ -16,9 +16,21 @@ public static class AccountRegionPaths
         _ => throw new ArgumentOutOfRangeException(nameof(region))
     };
 
-    public static AccountRegion ReadActiveRegion(AppPaths installation)
+    internal const string LegacySessionFile = "account-session.json";
+    internal const string ProductionSessionFile = "account-session-production.json";
+    internal const string FullBetaSessionFile = "account-session-full-beta.json";
+    internal const string AppleSandboxSessionFile = "account-session-apple-sandbox.json";
+
+    public static AccountRegion ReadActiveRegion(AppPaths installation) =>
+        ReadActiveRegion(installation, AccountServerEndpoints.IsProductionBuild, AccountServerEndpoints.IsAppleStoreKitSandboxBuild, AccountServerEndpoints.IsFullBetaBuild);
+
+    internal static AccountRegion ReadActiveRegion(AppPaths installation, bool production, bool appleSandbox = false, bool fullBeta = false)
     {
-        var path = Path.Combine(installation.Data, "account-session.json");
+        var path = Path.Combine(installation.Data, production ? ProductionSessionFile
+            : fullBeta ? FullBetaSessionFile : appleSandbox ? AppleSandboxSessionFile : LegacySessionFile);
+        // The previous file can contribute only the selected local library,
+        // never a credential. It stays byte-for-byte untouched.
+        if ((production || appleSandbox || fullBeta) && !File.Exists(path)) path = Path.Combine(installation.Data, LegacySessionFile);
         if (!File.Exists(path)) return ReadUnselectedRegion(installation);
         try
         {

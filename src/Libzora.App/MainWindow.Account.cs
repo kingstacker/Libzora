@@ -152,7 +152,14 @@ public partial class MainWindow
             _accountNavigationMembership = null;
         if (membership is not null && membership.AccountId == status.User?.Id && membership.Region == status.Region)
             _accountNavigationMembership = membership;
+        var previousOfficialScope = OfficialSyncScope(_syncAccountStatus);
         _syncAccountStatus = status;
+        if (previousOfficialScope != OfficialSyncScope(status))
+        {
+            ResetOfficialSyncOffer();
+            if (SettingsS3Expander.IsExpanded && SettingsS3Expander.IsEffectivelyVisible)
+                _ = RefreshOfficialSyncOfferAsync();
+        }
         RefreshAccountNavigationText();
         UpdateAccountSyncPresentation();
         UpdateS3SettingsDraftState();
@@ -174,10 +181,11 @@ public partial class MainWindow
     private void UpdateAccountSyncPresentation()
     {
         SyncProviderBox.SetValue(Avalonia.Controls.ToolTip.TipProperty,
-            _s3SyncService.AvailableProviders.Any(provider => provider.Provider == SyncProvider.ICloud)
+            SelectedOfficialSync ? ReadS3SyncSettingsFromControls().ProviderName
+                : _s3SyncService.AvailableProviders.Any(provider => provider.Provider == SyncProvider.ICloud)
                 ? "iCloud / S3 / WebDAV"
-                : UiText.Get("仅支持自备 S3 / WebDAV，不提供官方云同步。"));
-        if (!AccountAvailability.EnforceSyncEntitlements)
+                : "S3 / WebDAV");
+        if (!AccountAvailability.EnforceSyncEntitlements || SelectedOfficialSync)
         {
             SyncMembershipNoticeText.Text = "";
             SyncMembershipNoticeText.IsVisible = false;

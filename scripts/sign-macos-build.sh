@@ -136,6 +136,14 @@ prepare_signed_dmg() {
     return
   fi
 
+  local account_mode
+  account_mode="$(plutil -extract LibzoraAccountDeployment raw "$app_root/Contents/Info.plist")"
+  if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    [[ "$account_mode" == production ]] || { echo "Not a production artifact." >&2; exit 2; }
+  else
+    [[ "$account_mode" == full-beta ]] || { echo "Not a Beta artifact." >&2; exit 2; }
+    python3 -I "$repo_root/scripts/prepare-private-beta.py" check
+  fi
   local widget_app_group
   if [[ -d "$widget_root/Contents" ]]; then
     widget_plist="$widget_root/Contents/Info.plist"
@@ -173,7 +181,7 @@ prepare_signed_dmg() {
     cp "$widget_profile" "$(dirname "$widget_plist")/embedded.provisionprofile"
   fi
   python3 -I "$repo_root/scripts/prepare-macos-icloud-signing.py" \
-    --base "$repo_root/scripts/macos/Libzora.entitlements" ${profile_args[@]+"${profile_args[@]}"} \
+    --account-mode "$account_mode" --base "$repo_root/scripts/macos/Libzora.entitlements" ${profile_args[@]+"${profile_args[@]}"} \
     --runtime-output "$runtime_entitlements_file" --app-output "$entitlements_file" \
     --widget-base "$repo_root/src/Libzora.Widgets/LibzoraWidgets.macOS.entitlements" \
     --widget-output "$widget_entitlements_file" --widget-app-group "$widget_app_group"

@@ -531,6 +531,17 @@
             </Grid>
           </Border>
         </StackPanel>
+        <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
+          <StackPanel>
+            <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
+            <TextBlock Name="OfficialCloudCapacityText" Margin="8,0" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Name="OfficialCloudStateText" Margin="8,0" Classes="accountMuted" />
+            <StackPanel Name="CloudSamplePermission" Margin="8,8,8,0" IsVisible="False">
+              <CheckBox Name="CloudSampleOptIn" Click="OnCloudSampleClick" />
+              <TextBlock Classes="accountMuted" TextWrapping="Wrap" Name="CloudSampleConsent" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <Border Name="AccountSettingsCard" Classes="accountSection" Padding="0,14,0,4" IsVisible="False">
           <StackPanel Spacing="0">
             <TextBlock Text="{DynamicResource Ui.Account.ProfileSecurity}" Classes="accountGroupHeading" />

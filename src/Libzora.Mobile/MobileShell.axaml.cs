@@ -72,6 +72,11 @@ public partial class MobileShell : UserControl
             UiLanguage = new MobileUiLanguageService(preferences, preferredLanguages);
         Covers = new CoverCache(modules.Paths);
         Sync = new MobileSync(modules);
+        modules.Reader.Data.DataChanged += (_, change) =>
+        {
+            if (change.Kind is not (LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout))
+                Sync.MarkReaderChanged();
+        };
         InitializeComponent();
         SheetPanel.SizeChanged += (_, _) =>
         {

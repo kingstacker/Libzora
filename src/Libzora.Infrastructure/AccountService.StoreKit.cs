@@ -27,8 +27,11 @@ public sealed partial class AccountService
     // Revalidate the exact session and server-selected product under the same lock as the POST.
     // The server fetches and verifies Apple's transaction; never submit a local grant or price.
     public async Task<AccountMembership> VerifyStoreKitTransactionAsync(AccountChangeScope scope,
-        string productId, string transactionId, CancellationToken token = default)
+        string productId, string transactionId, CancellationToken token = default, string? storeKitEnvironment = null)
     {
+        if (_productionAccounts && storeKitEnvironment != "production"
+            || (_appleStoreKitSandbox || FullBeta) && storeKitEnvironment != "sandbox")
+            throw new InvalidOperationException("请求已取消。");
         if (!ulong.TryParse(transactionId, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
             || id == 0 || id.ToString(CultureInfo.InvariantCulture) != transactionId)
             throw new ArgumentException("请求已取消。");
@@ -60,7 +63,10 @@ public sealed partial class AccountService
     private void RequireStoreKitScope(AccountChangeScope scope)
     {
         if (scope?.SessionGeneration is null || scope.AccountId == Guid.Empty || !MatchesAccountScope(scope)
-            || !string.Equals(_serverUrl, AccountRegions.DefaultServerUrl(scope.Region), StringComparison.Ordinal)
+            // Dedicated R2 QA accounts/service never exchange Apple transactions.
+            // Old Apple sandbox tests are separate, explicit development builds.
+            || (IsOfficialCloudSandbox && !FullBeta) || !string.Equals(_serverUrl, DefaultEndpoint(scope.Region), StringComparison.Ordinal)
+            || !AllowsAccountEndpoint(scope.Region, AccountValidation.ServerUri(_serverUrl))
             || Status().RequiresDataRestart) throw new InvalidOperationException("请求已取消。");
     }
 
@@ -75,6 +81,21 @@ public sealed partial class AccountService
             || config.ProductId is not { Length: > 0 and <= 100 } sku
             || !sku.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
             return new(false, null, null);
-        return config;
+        return config with { ClientEnvironment = StoreKitClientEnvironment() };
+    }
+
+    private string? StoreKitClientEnvironment()
+    {
+        if (_productionAccounts || _serverUrl == OfficialCloudEndpoints.Control(sandbox: false))
+            return "production";
+        if (_serverUrl == OfficialCloudEndpoints.Control(sandbox: true))
+            return "sandbox"; // Both Full Beta and the legacy Apple-only sandbox.
+#if DEBUG
+        // Only an explicitly configured Debug verifier can receive an Xcode
+        // fixture. Neither first-party production nor R2 QA accepts it.
+        return "xcode";
+#else
+        return null;
+#endif
     }
 }

@@ -16,6 +16,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        AccountServerEndpoints.VerifyDesktopChannel();
         // Inno Setup invokes this hidden command before removing the install
         // directory. It handles relocated data and temporary update files that
         // the installer cannot describe with a fixed [UninstallDelete] path.
@@ -221,7 +222,9 @@ internal static class Program
             TtsEngine: ttsEngine,
             TtsAudioPlayer: ttsPlayer,
             McpProcessHost: new Libzora.Platform.Common.McpProcessHost(),
-            CreateSystemTrayTheme: () => new WindowsSystemTrayTheme());
+            CreateSystemTrayTheme: () => new WindowsSystemTrayTheme(),
+            OfficialCloudCacheRoot: Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Libzora", "Cache", "OfficialCloud"));
     }
 
     private static void ConfigureWebView2(IntPtr coreWebView2Pointer)

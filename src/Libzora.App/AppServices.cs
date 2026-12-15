@@ -31,4 +31,7 @@ public sealed record AppServices(
     SyncProviderRegistry? SyncProviders = null,
     IMcpProcessHost? McpProcessHost = null,
     Func<ISystemTrayTheme?>? CreateSystemTrayTheme = null,
-    IAppleSignInProvider? AppleSignInProvider = null);
+    IAppleSignInProvider? AppleSignInProvider = null,
+    string? OfficialCloudQaCacheRoot = null,
+    string? OfficialCloudCacheRoot = null,
+    bool UseOfficialCloudSandbox = false);

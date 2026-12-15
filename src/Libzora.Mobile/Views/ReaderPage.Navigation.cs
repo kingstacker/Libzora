@@ -42,6 +42,7 @@ public partial class ReaderPage
         }
 
         var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
+        if (_jump is null) _lastSavedProgress = savedProgress;
         var contentHash = string.IsNullOrWhiteSpace(_bookFile!.Sha256)
             ? await Hashing.Sha256Async(_epubPath, cancellationToken)
             : _bookFile.Sha256;
@@ -250,6 +251,7 @@ public partial class ReaderPage
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
 
         var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
+        if (_jump is null) _lastSavedProgress = savedProgress;
         var initialPage = Math.Max(1, (savedProgress?.ChapterIndex ?? 0) + 1);
 
         var host = new NativePdfReaderHost { Focusable = false };

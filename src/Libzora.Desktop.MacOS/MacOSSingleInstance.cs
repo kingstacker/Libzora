@@ -18,14 +18,16 @@ internal static class MacOSSingleInstanceGuard
 {
     private const string LockFileName = "libzora.instance.lock";
 
-    public static bool TryAcquire(out FileStream? lockFile)
+    public static bool TryAcquire(out FileStream? lockFile, string? isolatedConfiguration = null)
     {
         lockFile = null;
         try
         {
-            var directory = MacOSAppData.ResolveConfigurationDirectory();
+            var directory = isolatedConfiguration ?? MacOSAppData.ResolveConfigurationDirectory();
             Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, LockFileName);
+            if (isolatedConfiguration is not null && File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                return false;
             // FileShare.None maps to an exclusive flock on Unix, so the handle
             // is released automatically when the process exits.
             lockFile = new FileStream(

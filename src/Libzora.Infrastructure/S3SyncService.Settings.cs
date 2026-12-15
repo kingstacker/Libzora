@@ -28,7 +28,7 @@ public sealed partial class S3SyncService : ISyncService
         var rawStore = _storeFactoryOverride?.Invoke(settings)
             ?? (hasFactory ? factory.Create(settings) : _providers.Get(settings).Create(settings));
         var capabilities = hasFactory ? factory.Descriptor.Capabilities : new SyncProviderCapabilities();
-        ISyncObjectStore store = new GuardedSyncObjectStore(rawStore, capabilities);
+        ISyncObjectStore store = new GuardedSyncObjectStore(rawStore, capabilities, retryThrottle: rawStore is not OfficialCloudQaObjectStore);
         return _accounts is { } accounts && _dataRegion is { } region
             ? new RegionalSyncObjectStore(store, accounts, region)
             : store;
@@ -104,6 +104,9 @@ public sealed partial class S3SyncService : ISyncService
         // Keep the choice visible without rerouting it to leftover credentials.
         if (!_providers.TryGet(stored.Settings, out var factory))
             stored = stored with { Settings = stored.Settings with { Enabled = false } };
+        else if (stored.Settings.Enabled && factory is OfficialCloudQaProviderFactory qa
+            && !await qa.IsBindingCurrentAsync(stored.Settings, cancellationToken))
+            stored = stored with { Suspended = true, Settings = stored.Settings with { Enabled = false } };
         else if (stored.Settings.Enabled && factory is ISyncProviderAccountBinding binding)
         {
             // A signed-out/switched system account must not automatically
@@ -254,11 +257,16 @@ public sealed partial class S3SyncService : ISyncService
         {
             var state = await LoadStateAsync(NormalizeDeviceId(deviceId), BuildStorageIdentity(current.Settings), cancellationToken);
             if (state.LastUploadedSnapshot is not null)
-                throw new InvalidOperationException(_providers.Get(current.Settings) is ISyncProviderVerifiedMembership
-                    ? UiText.Get("当前 iCloud 同步空间使用原密钥，不能直接更换。")
-                    : UiText.Get("当前同步目录已使用原加密配置。更换密钥或启停加密时，请改用新的同步子目录，并在其他设备上配置相同的前缀和密钥。"));
+                throw new InvalidOperationException(current.Settings.Provider switch
+                {
+                    SyncProvider.ICloud => UiText.Get("当前 iCloud 同步空间使用原密钥，不能直接更换。"),
+                    SyncProvider.OfficialCloud => UiText.Get("当前官方云同步空间使用原密钥，不能直接更换。"),
+                    _ => UiText.Get("当前同步目录已使用原加密配置。更换密钥或启停加密时，请改用新的同步子目录，并在其他设备上配置相同的前缀和密钥。")
+                });
         }
-        await _settingsStore.SaveAsync(deviceId, normalized, cancellationToken);
+        var local = normalized.Provider == SyncProvider.OfficialCloud
+            ? OfficialCloudProviderFactory.RetainPersonalFields(normalized, current.Settings) : normalized;
+        await _settingsStore.SaveAsync(deviceId, local, cancellationToken);
     }
 
     /// <summary>
@@ -377,7 +385,7 @@ public sealed partial class S3SyncService : ISyncService
         ArgumentNullException.ThrowIfNull(file);
         var normalized = NormalizeTransferSettings(settings);
         ThrowIfInvalid(normalized);
-        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken, downloadOnly: true);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {
@@ -395,7 +403,8 @@ public sealed partial class S3SyncService : ISyncService
 
             var storageIdentity = BuildStorageIdentity(normalized);
             var state = await LoadStateAsync(deviceId, storageIdentity, cancellationToken);
-            using var client = CreateStore(normalized);
+            using var client = session?.RetainedReadScope is { } scope
+                ? CreateReadOnlyCloudStore(normalized, scope) : CreateStore(normalized);
             await InitializeBlobNamingForDownloadAsync(client, normalized, deviceId, storageIdentity, state, cancellationToken);
             progress?.Report(UiText.Get("正在下载《{0}》…", Path.GetFileName(file.RelativePath)));
             var needsDownload = true;
@@ -435,7 +444,8 @@ public sealed partial class S3SyncService : ISyncService
 
                 if (staged is not null)
                 {
-                    PublishStagedSyncBlob(staged.Path, targetPath);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    PublishStagedSyncBlob(staged.Path, targetPath, overwrite: session?.RetainedReadScope is null);
                     progress?.Report(UiText.Get("已下载 {0}", Path.GetFileName(targetPath)));
                 }
 

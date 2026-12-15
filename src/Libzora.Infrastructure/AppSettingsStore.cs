@@ -9,6 +9,10 @@ public sealed class AppSettingsStore
     private readonly AppPaths _paths;
     public AppSettingsStore(AppPaths paths) => _paths = paths;
 
+    // Only local SaveAsync writes can enqueue a preference transfer. Remote
+    // merges use SaveUnderLockAsync, so applying a snapshot cannot echo it.
+    public event EventHandler? SyncedPreferencesChanged;
+
     private AppSettings RestoreOnboarding(AppSettings? settings)
     {
         var normalized = AppSettings.Normalize(settings);
@@ -57,8 +61,20 @@ public sealed class AppSettingsStore
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         DataRootMigrationState.ThrowIfActive(_paths);
-        using var lease = await SettingsWriteLock.AcquireAsync(_paths, cancellationToken);
-        await SaveUnderLockAsync(settings, cancellationToken);
+        var notify = SyncedPreferencesChanged;
+        bool changed;
+        using (await SettingsWriteLock.AcquireAsync(_paths, cancellationToken))
+        {
+            changed = notify is not null && S3SyncService.HaveSyncedAppSettingsChanged(
+                await LoadAsync(cancellationToken), settings);
+            await SaveUnderLockAsync(settings, cancellationToken);
+        }
+        if (changed)
+        {
+            // A closing observer must not turn a successful disk write into a failed save.
+            try { notify?.Invoke(this, EventArgs.Empty); }
+            catch { }
+        }
     }
 
     internal async Task SaveUnderLockAsync(AppSettings settings, CancellationToken cancellationToken, DateTimeOffset? syncedAt = null)

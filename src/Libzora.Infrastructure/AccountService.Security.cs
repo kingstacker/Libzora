@@ -24,11 +24,17 @@ public sealed partial class AccountService
         {
             await LoadAsync(token);
             if (!MatchesAccountScope(scope) || _session is null) return null;
-            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes("libzora:local-member-perks:v1|" + _session.Token)));
+            return LocalPerksSessionBinding();
         }
         finally { _gate.Release(); }
     }
+
+    // Called under the account lock while this verified session is still in memory.
+    // It is a purpose-bound digest, never a credential or an authorization.
+    private string LocalPerksSessionBinding() =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(
+                $"libzora:local-member-perks:v2|{AccountRegions.Slug(_region)}|{_serverUrl}|{_session!.User.Id:N}|{_session.Token}")));
 
     /// <summary>Clear a revoked, passwordless Apple session locally, including while offline.
     /// The expected identity prevents a delayed platform callback from signing out another account.</summary>

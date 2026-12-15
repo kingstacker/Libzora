@@ -232,31 +232,57 @@ internal sealed class S3SyncSettingsSnapshot : S3SyncExtensibleData
     public DateTimeOffset? AiUpdatedAt { get; set; }
     public DateTimeOffset? KindleEmailUpdatedAt { get; set; }
     public S3SyncAppSettings App { get; set; } = new();
-    public S3SyncAiSettings Ai { get; set; } = new();
-    public S3SyncKindleEmailSettings KindleEmail { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3AppSettingStamp>? AppFieldVersions { get; set; }
+    // Known only for decoding legacy v6 data; never constructed for new captures.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncAiSettings? Ai { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncKindleEmailSettings? KindleEmail { get; set; }
 }
 
+// Missing fields in a pre-upgrade snapshot mean "no opinion", not a
+// request to replace newer preferences with CLR defaults. Captures are full.
 internal sealed class S3SyncAppSettings : S3SyncExtensibleData
 {
-    public string UiLanguage { get; set; } = string.Empty;
-    public string PreferredOpenFormat { get; set; } = "epub";
-    public bool AutoBackupEnabled { get; set; }
-    public bool AutoGenerateEpubAndAzw3OnImport { get; set; }
-    public bool CollectionsMutuallyExclusive { get; set; } = true;
-    public int AutoBackupRetention { get; set; } = 5;
-    public bool AiEnabled { get; set; } = true;
-    public bool AutoUpdateCheckEnabled { get; set; } = true;
-    public bool DevelopmentUpdateCheckEnabled { get; set; }
-    public bool CompareKindleLibraryEnabled { get; set; } = true;
-    public bool GridGalleryDisplay { get; set; }
-    public bool ShowSyncStatusIcon { get; set; } = true;
-    public bool ShowLibraryPresenceIcon { get; set; } = true;
-    public bool ShowUnearnedReadingMedals { get; set; }
-    public bool ReadingMaterialsCollapsedByDefault { get; set; } = true;
-    public bool PinyinContextMenuEnabled { get; set; }
-    public bool PinyinLocalOnly { get; set; }
-    public string PinyinEngineId { get; set; } = string.Empty;
-    public ReaderLayoutSettings DefaultReaderLayout { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UiLanguage { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreferredOpenFormat { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoBackupEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoGenerateEpubAndAzw3OnImport { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CollectionsMutuallyExclusive { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AutoBackupRetention { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AiEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoUpdateCheckEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DevelopmentUpdateCheckEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CompareKindleLibraryEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? GridGalleryDisplay { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowSyncStatusIcon { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowLibraryPresenceIcon { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowUnearnedReadingMedals { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReadingMaterialsCollapsedByDefault { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PinyinContextMenuEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PinyinLocalOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PinyinEngineId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderLayoutSettings? DefaultReaderLayout { get; set; }
 }
 
 internal sealed class S3SyncAiSettings : S3SyncExtensibleData
@@ -286,6 +312,9 @@ internal sealed class S3SyncState
     // uploads addressable before the first snapshot publishes their random salt.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string[]? PendingBlobNamingSalts { get; set; }
+    // Provenance of a merge applied to disk before snapshot publication.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3AppSettingStamp>? PendingAppVersions { get; set; }
     public List<S3SyncTombstone> Tombstones { get; set; } = [];
     // Local-only knowledge used by the lazy book-file download flow. These
     // fields are intentionally kept out of S3SyncSnapshot: the wire format

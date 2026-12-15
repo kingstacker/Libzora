@@ -3933,4 +3933,6 @@
     <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">暂时无法读取官方云空间</x:String>
     <x:String x:Key="Ui.Auto.B202493830643CEC">正在读取官方云空间…</x:String>
     <x:String x:Key="Ui.Auto.607FEE950054BF56">7 天免费试用，不自动续费。此处仅统计官方云空间。</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">当前暂未开放试用领取。</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">试用天数已更新，请确认后重新领取。</x:String>
 </ResourceDictionary>

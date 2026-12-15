@@ -3939,4 +3939,6 @@
     <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">Libzora Cloud storage is temporarily unavailable</x:String>
     <x:String x:Key="Ui.Auto.B202493830643CEC">Checking Libzora Cloud storage…</x:String>
     <x:String x:Key="Ui.Auto.607FEE950054BF56">7-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">아직 무료 체험을 신청할 수 없습니다.</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">체험 기간이 변경되었습니다. 새 기간을 확인한 후 다시 신청해 주세요.</x:String>
 </ResourceDictionary>

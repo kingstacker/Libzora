@@ -60,15 +60,15 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json?v=20261213-membership`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=20261215-plans8`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
-      if (language !== "en-US" && !copy.membershipPreviewTitle) {
+      if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading)) {
         // Deferred language catalogs retain their existing translations. New
-        // launch details fall back to English rather than older offers.
+        // launch details and guides fall back to English until localized.
         const english = await loadTranslations("en-US");
         for (const [key, value] of Object.entries(english)) {
-          if (key.startsWith("membershipPreview") && !copy[key]) copy[key] = value;
+          if ((key.startsWith("membershipPreview") || key.startsWith("featureGuide")) && !copy[key]) copy[key] = value;
         }
       }
       translationCache.set(language, copy);
@@ -83,10 +83,12 @@ async function loadTranslations(language) {
 
 function applyChangelogLanguage() {
   const preferredLanguage = currentLanguage.startsWith("zh") ? "zh" : "en";
+  const preferredCopy = currentLanguage === "zh-Hant" ? "zh-Hant" : preferredLanguage;
   document.querySelectorAll("[data-changelog-item]").forEach((item) => {
     const variants = Array.from(item.querySelectorAll("[data-changelog-lang]"));
     if (variants.length === 0) return;
-    const preferred = variants.find((variant) => variant.dataset.changelogLang === preferredLanguage);
+    const preferred = variants.find((variant) => variant.dataset.changelogLang === preferredCopy)
+      || variants.find((variant) => variant.dataset.changelogLang === preferredLanguage);
     const fallback = variants.find((variant) => variant.dataset.changelogLang === "zh") || variants[0];
     variants.forEach((variant) => {
       variant.hidden = variant !== (preferred || fallback);
@@ -113,8 +115,11 @@ function applyLocalizedImages() {
 }
 
 async function applyLanguage(language, { persist = true } = {}) {
-  currentLanguage = normalizeLanguage(language) || DEFAULT_LANGUAGE;
-  currentCopy = await loadTranslations(currentLanguage);
+  const requested = normalizeLanguage(language) || DEFAULT_LANGUAGE;
+  currentLanguage = requested;
+  const translations = await loadTranslations(requested);
+  if (currentLanguage !== requested) return;
+  currentCopy = translations;
   const copy = currentCopy;
 
   document.documentElement.lang = currentLanguage;
@@ -146,7 +151,13 @@ async function applyLanguage(language, { persist = true } = {}) {
     document.querySelector('meta[name="description"]')?.setAttribute("content", copy.metaDescription);
   }
 
+  document.querySelectorAll("[data-legal-link]").forEach(link => {
+    link.search = new URLSearchParams({ lang: currentLanguage });
+  });
   if (!persist) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("lang", currentLanguage);
+  window.history.replaceState(null, "", url);
   try {
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, currentLanguage);
   } catch {
@@ -162,7 +173,9 @@ function setStatus(key) {
 }
 
 function resyncHashTarget() {
-  const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+  let id;
+  try { id = decodeURIComponent(window.location.hash.slice(1)); }
+  catch { return; }
   if (!id) return;
 
   const target = document.getElementById(id);
@@ -202,6 +215,7 @@ function formatReleaseDate(value) {
 
 function setFallbackLinks() {
   releaseFailed = true;
+  // The checked-in highlights are still valid if both release endpoints fail.
   const versionElement = document.querySelector("#latest-version");
   if (versionElement) {
     versionElement.removeAttribute("data-i18n");
@@ -216,7 +230,7 @@ function setFallbackLinks() {
     element.removeAttribute("data-i18n");
     element.textContent = currentCopy.openReleasePage || "";
   });
-  document.querySelectorAll("[data-release-link]").forEach((link) => {
+  document.querySelectorAll(".release-download [data-release-link]").forEach((link) => {
     link.href = RELEASE_PAGE;
   });
   setStatus("releaseFallback");
@@ -225,7 +239,8 @@ function setFallbackLinks() {
 
 function detectPlatform() {
   const platform = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "").toLowerCase();
-  if (platform.includes("android")) return "android";
+  if (/android/i.test(navigator.userAgent) || platform.includes("android")) return "android";
+  if (platform.includes("mac") && navigator.maxTouchPoints > 1) return "ios";
   if (platform.includes("iphone") || platform.includes("ipad") || platform.includes("ios")) return "ios";
   if (platform.includes("win")) return "windows";
   if (platform.includes("mac")) return "macos";
@@ -265,13 +280,27 @@ function renderRelease(release) {
   latestRelease = release;
   const versionElement = document.querySelector("#latest-version");
   const publishedElement = document.querySelector("#release-published");
+  const highlightsDate = document.querySelector("#changelog-published");
+  const highlights = document.querySelector("[data-release-highlights]");
   const version = release.tag_name || release.name || "";
 
   if (versionElement) versionElement.textContent = version;
-  if (publishedElement) {
-    publishedElement.textContent = formatReleaseDate(release.published_at);
-    if (release.published_at) publishedElement.setAttribute("datetime", release.published_at);
-    else publishedElement.removeAttribute("datetime");
+  document.querySelectorAll("[data-version]").forEach(node => { node.textContent = version; });
+  // Development notes can be ahead of the latest public installer.
+  const notes = document.querySelector(".release-notes");
+  const summary = document.querySelector(".release-summary");
+  if (notes && summary) {
+    const label = notes.querySelector(".changelog-entry .label-num")?.textContent.trim();
+    const hasHighlights = highlights?.dataset.releaseHighlights === version;
+    if (highlights) highlights.hidden = !hasHighlights;
+    notes.hidden = hasHighlights || label !== version;
+    summary.hidden = !notes.hidden;
+  }
+  for (const time of [publishedElement, highlightsDate]) {
+    if (!time) continue;
+    time.textContent = formatReleaseDate(release.published_at);
+    if (release.published_at) time.setAttribute("datetime", release.published_at);
+    else time.removeAttribute("datetime");
   }
   document.querySelectorAll("[data-release-link]").forEach((link) => {
     link.href = release.html_url || RELEASE_PAGE;
@@ -454,6 +483,92 @@ function setupLanguagePicker() {
   window.addEventListener("scroll", () => close(), { passive: true });
 }
 
+// Keep the current page beneath the incoming page until it is decoded and opaque.
+function setupPreview() {
+  const pages = document.querySelector("#preview-pages");
+  const selector = document.querySelector(".preview-selector");
+  if (!pages || !selector) return;
+  const buttons = [...selector.querySelectorAll("button")];
+  const first = pages.querySelector("picture");
+  const templates = document.querySelector("#preview-sources")?.content;
+  const pictures = [first, ...Array.from(templates?.querySelectorAll("picture") || [])];
+  if (!first || pictures.length !== buttons.length) return;
+
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let shown = first;
+  let shownIndex = 0;
+  let pending = null;
+  let animation = null;
+  let backingPage = null;
+
+  function settleAnimation() {
+    animation?.classList.remove("is-entering");
+    backingPage?.remove();
+    animation = null;
+    backingPage = null;
+  }
+
+  reducedMotion.addEventListener("change", () => {
+    if (reducedMotion.matches) settleAnimation();
+  });
+  buttons.forEach((button, index) => {
+    button.addEventListener("click", async () => {
+      pending?.remove();
+      pending = null;
+      if (shownIndex === index) return;
+
+      const incoming = pictures[index].cloneNode(true);
+      const previewImage = incoming.querySelector("img");
+      const language = document.documentElement.lang;
+      const suffix = language.startsWith("zh") ? "Zh" : "En";
+      const source = incoming.querySelector("source");
+      if (source?.dataset[`srcset${suffix}`]) source.srcset = source.dataset[`srcset${suffix}`];
+      if (previewImage.dataset[`src${suffix}`]) previewImage.src = previewImage.dataset[`src${suffix}`];
+      previewImage.alt = currentCopy[previewImage.dataset.i18nAlt] || previewImage.alt;
+      previewImage.loading = "eager";
+      previewImage.removeAttribute("fetchpriority");
+      incoming.classList.add("is-loading");
+      incoming.setAttribute("aria-hidden", "true");
+      pending = incoming;
+      pages.append(incoming);
+
+      try {
+        await previewImage.decode();
+      } catch {
+        incoming.remove();
+        if (pending === incoming) pending = null;
+        return;
+      }
+      if (pending !== incoming) return;
+      pending = null;
+      if (document.documentElement.lang !== language) {
+        incoming.remove();
+        return;
+      }
+
+      settleAnimation();
+      const previous = shown;
+      shown = incoming;
+      shownIndex = index;
+      previous.setAttribute("aria-hidden", "true");
+      incoming.classList.remove("is-loading");
+      incoming.removeAttribute("aria-hidden");
+      buttons.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      if (reducedMotion.matches) {
+        previous.remove();
+        return;
+      }
+      backingPage = previous;
+      animation = incoming;
+      incoming.addEventListener("animationend", () => {
+        if (animation === incoming) settleAnimation();
+      }, { once: true });
+      incoming.classList.add("is-entering");
+    });
+  });
+  selector.hidden = false;
+}
+
 function setupNavigation() {
   const toggle = document.querySelector("#menu-toggle");
   const nav = document.querySelector("#main-nav");
@@ -464,6 +579,12 @@ function setupNavigation() {
     toggle.setAttribute("aria-expanded", String(isOpen));
   });
 
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !nav.classList.contains("is-open")) return;
+    nav.classList.remove("is-open");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.focus();
+  });
   nav.querySelectorAll("a").forEach((link) => {
     link.addEventListener("click", () => {
       nav.classList.remove("is-open");
@@ -559,6 +680,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await applyLanguage(getStoredLanguage(), { persist: false });
   markRecommendedPlatform();
   setupNavigation();
+  setupPreview();
   setupQQGroupCopy();
   setupMembershipRegions();
   setupPlatformDownloads();
@@ -567,7 +689,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelector("#language-select")?.addEventListener("change", async (event) => {
     await applyLanguage(event.target.value);
     markRecommendedPlatform();
-    if (latestRelease) renderRelease(latestRelease);
+    if (latestRelease) {
+      const status = document.querySelector("#release-status")?.dataset.i18n;
+      renderRelease(latestRelease);
+      if (status === "releaseCached") setStatus(status);
+    }
     else if (releaseFailed) setFallbackLinks();
     else resyncHashTarget();
   });

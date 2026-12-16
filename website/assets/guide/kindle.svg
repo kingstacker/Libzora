@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#626055" opacity=".31"/>
+    </pattern>
+  </defs>
+  <path d="M0 0H640V360H0z" fill="#f2f1ec"/>
+  <path d="M25 26H615V333H25z" fill="url(#grid)"/>
+  <path d="M90 267h460" stroke="#aba89a"/>
+  <rect x="96" y="106" width="216" height="133" rx="12" fill="#d7d4c9" stroke="#292822" stroke-width="2"/>
+  <rect x="108" y="119" width="191" height="105" rx="4" fill="#faf9f4" stroke="#857f70"/>
+  <path d="M145 151h28v39h-28zm36-6h28v45h-28zm36 10h28v35h-28z" fill="#ddd9cc" stroke="#746e5f"/>
+  <path d="M71 239h266l-12 14H83z" fill="#b3ad9d" stroke="#292822" stroke-width="1.8" stroke-linejoin="round"/>
+  <rect x="409" y="83" width="147" height="176" rx="16" fill="#302f28" stroke="#25251e" stroke-width="2"/>
+  <rect x="421" y="95" width="123" height="131" rx="5" fill="#f4f3e7"/>
+  <path d="M439 129h53m-53 14h82m-82 13h73m-73 13h82m-82 13h61m-61 13h74" stroke="#767061" stroke-width="2" stroke-linecap="round"/>
+  <path d="M471 242h24" stroke="#c3bead" stroke-width="2" stroke-linecap="round"/>
+  <path d="M325 153h70m-11-9 11 9-11 9m11 29h-70m11-9-11 9 11 9" fill="none" stroke="#302f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M193 274v15m297-15v15" stroke="#aba89a"/><path d="M191 289h301" stroke="#aba89a" stroke-dasharray="2 7"/>
+</svg>

@@ -39,11 +39,11 @@ def check(root: Path) -> int:
             continue
         catalog = catalogs[language]
         missing = set(base) - set(catalog)
-        deferred_membership = {
+        deferred_website_copy = {
             key for key in missing
-            if language not in ACTIVE_LANGUAGES and key.startswith("membershipPreview")
+            if language not in ACTIVE_LANGUAGES and key.startswith(("membershipPreview", "featureGuide"))
         }
-        missing = sorted(missing - deferred_membership)
+        missing = sorted(missing - deferred_website_copy)
         extra = sorted(set(catalog) - set(base))
         if missing:
             failures.append(f"[{language}] missing {len(missing)} keys: {missing[:8]}")
@@ -61,9 +61,9 @@ def check(root: Path) -> int:
                     and value == english.get(key)):
                 untranslated += 1
         if language != "en-US":
-            fallback = untranslated + len(deferred_membership)
+            fallback = untranslated + len(deferred_website_copy)
             reports.append(
-                f"{language}: {len(catalog) - untranslated}/{len(catalog) + len(deferred_membership)} translated, "
+                f"{language}: {len(catalog) - untranslated}/{len(catalog) + len(deferred_website_copy)} translated, "
                 f"{fallback} English fallback"
             )
 

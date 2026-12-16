@@ -175,10 +175,10 @@ test('source archives require a valid immutable release tag', () => {
   }
 });
 
-test('the hero and first feature use independent macOS captures for both site languages', () => {
-  const pictures = [...html.matchAll(/<picture>([\s\S]*?)<\/picture>/g)].slice(0, 2).map(match => match[1]);
-  assert.equal(pictures.length, 2);
-  for (const [index, name] of ['library', 'library-grid'].entries()) {
+test('the hero keeps four actual macOS captures distinct from the illustrated guide', () => {
+  const pictures = [...html.matchAll(/<picture>([\s\S]*?)<\/picture>/g)].map(match => match[1]);
+  assert.equal(pictures.length, 4);
+  for (const [index, name] of ['library', 'reader', 'kindle', 'ai'].entries()) {
     assert(pictures[index].includes(`assets/${name}.png?v=20261116-platform1`));
     assert(pictures[index].includes(`assets/${name}.webp?v=20261116-platform1`));
     assert(pictures[index].includes(`data-src-zh="assets/${name}.png?v=20261116-platform1"`));
@@ -215,26 +215,41 @@ test('the no-JavaScript build uses the same GitHub package URLs, never mirror UR
   assert(!result.stdout.includes('libzora.org/dl/'));
 });
 
-test('membership preview shows US prices by default and no checkout for China Mainland', () => {
+test('international plan cards show correct preview pricing and no checkout', () => {
   const membership = html.match(/<section class="section membership"[\s\S]*?<\/section>/)?.[0];
   assert(membership);
   assert.match(membership, /id="region-tab-international"[\s\S]*?aria-selected="true"/);
   assert.match(membership, /id="region-panel-china"[^>]+hidden/);
-  assert.match(membership, /US\$29\.99/);
-  assert.match(membership, /US\$34\.99/);
-  assert.match(membership, /¥88[^<]*¥128/);
-  assert.doesNotMatch(membership, /<a\b|<form\b/);
+  assert.deepEqual([...membership.matchAll(/data-membership-plan="([^"]+)"/g)].map(([, plan]) => plan),
+    ['free', 'trial', 'pro', 'cloud', 'cloud-plus']);
+  assert.doesNotMatch(membership, /34\.99|14 天|<a\b|<form\b/);
+  for (const [plan, price, offer] of [
+    ['pro', '39.99', '29.99'], ['cloud', '24.99', '19.99'], ['cloud-plus', '49.99', '39.99']
+  ]) {
+    const card = membership.split('data-membership-plan="' + plan + '"')[1].split('</article>')[0];
+    assert(card.includes('class="plan-price">US$' + price));
+    assert(card.includes('class="plan-offer"') && card.includes('US$' + offer));
+  }
+  assert.match(membership, /前 30 天/);
+  assert.doesNotMatch(membership, /membershipPreviewCloudTraffic/);
   const entitlement = suffix => {
-    const row = new RegExp(`<th scope="row" data-i18n="membershipPreview${suffix}">[^<]+</th>([\\s\\S]*?)</tr>`).exec(membership);
-    assert(row, suffix);
-    return [...row[1].matchAll(/<td class="(is-yes|is-no)">/g)].map(match => match[1]);
+    const header = '<th scope="row" data-i18n="membershipPreview' + suffix + '">';
+    assert(membership.includes(header), suffix);
+    return [...membership.split(header)[1].split('</tr>')[0].matchAll(/<td class="(is-yes|is-no)">/g)].map(match => match[1]);
   };
   for (const key of ['ReadAloud', 'Tree']) {
-    assert.deepEqual(entitlement(key), ['is-yes', 'is-yes', 'is-yes']);
+    assert.deepEqual(entitlement(key), ['is-yes', 'is-yes', 'is-yes', 'is-yes', 'is-yes']);
   }
-  for (const key of ['CustomTts', 'Companions', 'Colorful']) {
-    assert.deepEqual(entitlement(key), ['is-no', 'is-yes', 'is-yes']);
+  for (const key of ['Sync', 'CustomTts', 'Companions', 'Colorful']) {
+    assert.deepEqual(entitlement(key), ['is-no', 'is-yes', 'is-yes', 'is-yes', 'is-yes']);
   }
+  assert.equal((membership.match(/data-i18n="membershipPreviewCloudPro"/g) || []).length, 2);
+  assert.equal((membership.match(/membershipPreviewCloudContent"[^<]+<\/li>\s+<li data-i18n="membershipPreviewCloudPro"/g) || []).length, 2);
+  assert.equal((membership.match(/data-i18n="membershipPreviewProCloudDuration"/g) || []).length, 2);
+  assert.match(html, /data-i18n="membershipPreviewCloudFAQAnswer"/);
+  const quota = membership.split('data-i18n="membershipPreviewCloudQuota"')[1].split('</tr>')[0];
+  assert.match(quota, /500 MB.*5 GB.*20 GB/s);
+  assert.equal((quota.match(/class="is-no"/g) || []).length, 2);
 });
 
 test('deferred locales use current membership copy, not their obsolete offers', async () => {
@@ -251,4 +266,59 @@ test('deferred locales use current membership copy, not their obsolete offers', 
     assert.notEqual(simplifiedChinese[key], english[key], key);
   }
   assert.notEqual(japanese.regionInternational, english.regionInternational);
+});
+
+test('the feature guide has seven local illustrations and complete language fallbacks', async () => {
+  const names = [...html.matchAll(/src="assets\/guide\/(\w+)\.svg"/g)].map(match => match[1]);
+  assert.deepEqual(names, ['privacy', 'library', 'kindle', 'reader', 'ai', 'speech', 'companion']);
+  for (const name of names) {
+    const svg = readFileSync(new URL(`../website/assets/guide/${name}.svg`, import.meta.url), 'utf8');
+    assert.match(svg, /<svg.*viewBox="0 0 640 360"/s);
+    assert.doesNotMatch(svg, /<script|<foreignObject|href=/i);
+  }
+  const h = harness();
+  h.context.fetch = async url => ({
+    ok: true,
+    json: async () => JSON.parse(readFileSync(new URL(`../website/${url}`, import.meta.url), 'utf8')),
+  });
+  const english = await h.run('loadTranslations("en-US")');
+  const japanese = await h.run('loadTranslations("ja-JP")');
+  const chinese = await h.run('loadTranslations("zh-CN")');
+  const traditional = await h.run('loadTranslations("zh-Hant")');
+  for (const key of Object.keys(english).filter(key => key.startsWith('featureGuide'))) {
+    assert.equal(japanese[key], english[key], key);
+    assert.notEqual(chinese[key], english[key], key);
+    assert.notEqual(traditional[key], english[key], key);
+  }
+});
+
+
+test('website generation only embeds the changelog for the published stable snapshot', () => {
+  const script = fileURLToPath(new URL('./generate_website_changelog.py', import.meta.url));
+  const result = spawnSync('python3', ['-I', '-c', [
+    'import runpy,sys',
+    'module = runpy.run_path(sys.argv[1])',
+    'print(module["render_index"]()[0])',
+  ].join('\n'), script], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const notes = result.stdout.split('<!-- changelog-generated:start -->')[1]
+    ?.split('<!-- changelog-generated:end -->')[0];
+  assert(notes, 'Expected a generated changelog block');
+  const versions = [...notes.matchAll(/class="label-num">(v[^<]*)</g)].map(match => match[1]);
+  assert.deepEqual(versions, [snapshot.tag_name]);
+  assert.deepEqual(html.split('<!-- changelog-generated:start -->')[1]
+    ?.split('<!-- changelog-generated:end -->')[0], notes, 'The source preview must show the same snapshot');
+});
+
+test('Telegram and support email have exact direct destinations and three localized labels', () => {
+  for (const [ref, title] of [
+    ['https://t.me/LibzoraCommunity', '@LibzoraCommunity'],
+    ['mailto:support@libzora.org', 'support@libzora.org'],
+  ]) {
+    const link = html.split('<a class="contact-card" href="' + ref + '"')[1]?.split('</a>')[0];
+    assert(link, ref);
+    assert(link.includes(title));
+    for (const lang of ['zh-CN', 'zh-Hant', 'en']) assert(link.includes('lang="' + lang + '"'));
+    if (ref.startsWith('https:')) assert(link.includes('rel="noopener noreferrer"'));
+  }
 });

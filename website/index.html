@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#ffffff" />
     <meta
       name="description"
-      content="Libzora 是一款面向 Windows、Linux、macOS、Android 和 iOS 的个人电子书与 Kindle 设备管理器。"
+      content="Libzora 是一款开源桌面电子书阅读器，支持 Windows、macOS 和 Linux。整理本地书库，阅读和批注电子书，向 Kindle 传书。"
     />
     <link rel="canonical" href="https://libzora.org/" />
     <link rel="alternate" hreflang="zh-CN" href="https://libzora.org/?lang=zh-CN" />
@@ -49,7 +49,7 @@
     <link rel="icon" type="image/png" href="assets/libzora.png?v=20261113" />
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=20261113" />
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
-    <link rel="stylesheet" href="styles.css?v=20261129-i18n" />
+    <link rel="stylesheet" href="styles.css?v=20261216-community" />
     <title>Libzora — 个人电子书与 Kindle 工作台</title>
     <script type="application/ld+json">
       {
@@ -60,9 +60,9 @@
         "alternateName": "Libzora 个人电子书与 Kindle 管理器",
         "applicationCategory": "MultimediaApplication",
         "applicationSubCategory": "Ebook manager",
-        "operatingSystem": "Windows, Linux, macOS, Android, iOS",
-        "softwareVersion": "1.1.3",
-        "datePublished": "2026-10-29",
+        "operatingSystem": "Windows, macOS, Linux",
+        "softwareVersion": "1.1.7",
+        "datePublished": "2026-11-29",
         "url": "https://libzora.org/",
         "downloadUrl": "https://libzora.org/#downloads",
         "image": "https://libzora.org/assets/social-card.jpg",
@@ -70,7 +70,7 @@
         "codeRepository": "https://github.com/kingstacker/Libzora",
         "inLanguage": ["zh-CN", "zh-Hant", "en-US", "ja-JP", "de-DE", "fr-FR", "ko-KR", "es-ES", "it-IT", "pt-BR"],
         "screenshot": "https://libzora.org/assets/library.webp",
-        "description": "Libzora 是一款面向 Windows、Linux、macOS、Android 和 iOS 的开源电子书书库与 Kindle 设备管理器，支持 EPUB、PDF、MOBI、AZW3 的整理、阅读、批注与传书。",
+        "description": "Libzora 是一款面向 Windows、macOS 和 Linux 的开源电子书阅读器与 Kindle 设备管理器，支持 EPUB、PDF、MOBI、AZW3 的整理、阅读、批注与传书。",
         "featureList": [
           "本地优先的书库管理，支持 EPUB / PDF / MOBI / AZW3",
           "阅读器支持批注、脚注、词典与阅读进度",
@@ -96,10 +96,10 @@
           <span class="brand-name">Libzora</span>
         </a>
 
-        <nav class="main-nav" id="main-nav" aria-label="主导航">
+        <nav class="main-nav" id="main-nav" aria-label="Libzora">
           <a href="#product" data-i18n="navProduct">产品</a>
           <a href="#features" data-i18n="navFeatures">功能</a>
-          <a href="#membership" data-i18n="navMembership">会员</a>
+          <a href="#plans" data-i18n="navMembership">会员</a>
           <a href="#downloads" data-i18n="navDownload">下载</a>
           <a href="#changelog" data-i18n="navChangelog">更新日志</a>
           <a href="#about" data-i18n="navAbout">关于</a>
@@ -148,14 +148,13 @@
       <section class="hero" id="product">
         <div class="wrap">
           <div class="hero-copy">
-            <p class="label" data-i18n="heroKicker">WHERE READING FINDS FREEDOM.</p>
-            <h1 data-i18n="heroTitle">让阅读，自由生长。</h1>
-            <p class="lead" data-i18n="heroLead">
-              Libzora 是一款安静、跨平台的电子书书库与 Kindle 工作台。整理你的书，专注地读，然后把它们带到真正的阅读设备上。
-            </p>
-            <div class="hero-platforms" id="downloads" aria-label="按平台下载" data-i18n-label="heroPlatformsLabel">
+            <p class="label" data-i18n="heroKicker">开源电子书阅读器</p>
+            <h1 data-i18n="heroTitle">你的书，
+你的书房。</h1>
+            <p class="lead" data-i18n="heroLead">把散落在电脑里的电子书收进 Libzora。按作者找书，随手写批注，或把书传到 Kindle 上读。</p>
+            <div class="hero-platforms" role="group" id="downloads" aria-label="按平台下载" data-i18n-label="heroPlatformsLabel">
               <details class="platform-download" data-platform="windows" id="download-windows">
-                <summary class="hero-platform"><strong>Windows</strong><span class="hero-platform-note" data-i18n="heroPlatformWindowsNote">安装版 / 便携版</span><span class="hero-platform-arrow" aria-hidden="true">↓</span></summary>
+                <summary class="hero-platform"><span data-i18n="navDownload" class="download-verb">下载</span><strong>Windows</strong><span class="visually-hidden" data-i18n="heroPlatformWindowsNote">安装版 / 便携版</span><span class="hero-platform-arrow" aria-hidden="true"></span></summary>
                 <div class="download-menu"><p class="platform-note" data-i18n="windowsNote">Windows 11 / x64，自带运行时。</p>
               <div class="asset-list">
                 <a class="asset" data-download-key="windows-installer" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/Libzora-1.1.7-win-x64-setup.exe">
@@ -170,7 +169,7 @@
             </div>
               </details>
               <details class="platform-download" data-platform="macos" id="download-macos">
-                <summary class="hero-platform"><strong>macOS</strong><span class="hero-platform-note" data-i18n="heroPlatformMacNote">Apple Silicon / Intel</span><span class="hero-platform-arrow" aria-hidden="true">↓</span></summary>
+                <summary class="hero-platform"><span data-i18n="navDownload" class="download-verb">下载</span><strong>macOS</strong><span class="visually-hidden" data-i18n="heroPlatformMacNote">Apple Silicon / Intel</span><span class="hero-platform-arrow" aria-hidden="true"></span></summary>
                 <div class="download-menu"><p class="platform-note" data-i18n="macNote">macOS 12+，提供 Intel 与 Apple Silicon 包。</p>
               <div class="asset-list">
                 <a class="asset" data-download-key="mac-arm64" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/Libzora-1.1.7-osx-arm64.dmg">
@@ -185,7 +184,7 @@
             </div>
               </details>
               <details class="platform-download" data-platform="linux" id="download-linux">
-                <summary class="hero-platform"><strong>Linux</strong><span class="hero-platform-note" data-i18n="heroPlatformLinuxNote">.deb / tar.gz</span><span class="hero-platform-arrow" aria-hidden="true">↓</span></summary>
+                <summary class="hero-platform"><span data-i18n="navDownload" class="download-verb">下载</span><strong>Linux</strong><span class="visually-hidden" data-i18n="heroPlatformLinuxNote">.deb / tar.gz</span><span class="hero-platform-arrow" aria-hidden="true"></span></summary>
                 <div class="download-menu"><p class="platform-note" data-i18n="linuxNote">Debian / Ubuntu 选 .deb；其它发行版可选 tar.gz。amd64 即 Intel / AMD 的 x64，arm64 用于 ARM 设备。</p>
               <div class="asset-list">
                 <a class="asset" data-download-key="linux-deb-x64" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/libzora_1.1.7_amd64.deb">
@@ -207,22 +206,16 @@
               </div>
             </div>
               </details>
-              <span class="hero-platform is-coming" aria-disabled="true">
-                <strong>Android</strong>
-                <span class="hero-platform-note" data-i18n="comingSoon">即将推出</span>
-              </span>
-              <span class="hero-platform is-coming" aria-disabled="true">
-                <strong>iOS</strong>
-                <span class="hero-platform-note" data-i18n="comingSoon">即将推出</span>
-              </span>
+            </div>
+            <div class="hero-notes">
               <details class="platform-download release-download">
-                <summary class="hero-platform"><span data-i18n="releaseDetails">版本与源码</span><span class="hero-platform-arrow" aria-hidden="true">↓</span></summary>
+                <summary class="hero-platform"><span class="version-tag" data-version>v1.1.7</span><span data-i18n="releaseDetails">版本与源码</span><span class="hero-platform-arrow" aria-hidden="true"></span></summary>
                 <div class="download-menu"><div class="release-bar">
             <div>
               <p class="label" data-i18n="stableLabel">最新稳定版本</p>
               <div class="release-version">
                 <strong id="latest-version">v1.1.7</strong>
-                <time id="release-published" datetime="2026-11-16">2026 年 11 月 16 日</time>
+                <time id="release-published" datetime="2026-11-29">2026 年 11 月 29 日</time>
               </div>
             </div>
             <a class="link-arrow" data-release-link href="https://github.com/kingstacker/Libzora/releases/tag/v1.1.7" target="_blank" rel="noreferrer" data-i18n="releasePage">查看完整 Release ↗</a>
@@ -236,227 +229,182 @@
             <p class="release-status" id="release-status" role="status" aria-live="polite" data-i18n="releaseLoading">正在获取最新版本…</p>
           </div></div>
               </details>
+              <span data-i18n="mobileDownloadsNote">iOS 和 Android 暂未开放下载</span>
             </div>
-            <ul class="hero-facts inline-list">
-              <li>
-                <span class="fact-value">5</span>
-                <span data-i18n="heroFactPlatforms">平台</span>
-              </li>
-              <li>
-                <span class="fact-value">4+</span>
-                <span data-i18n="heroFactFormats">常用格式</span>
-              </li>
-              <li>
-                <span class="fact-value">GPL-3.0</span>
-                <span data-i18n="heroFactLicense">开源许可</span>
-              </li>
-            </ul>
           </div>
 
-          <figure class="hero-shot shot">
-            <picture>
-              <source
-                srcset="assets/library.webp?v=20261116-platform1"
-                data-srcset-zh="assets/library.webp?v=20261116-platform1"
-                data-srcset-en="assets/library-en.webp?v=20261116-platform1"
-                type="image/webp" />
-              <img
-                src="assets/library.png?v=20261116-platform1"
-                data-src-zh="assets/library.png?v=20261116-platform1"
-                data-src-en="assets/library-en.png?v=20261116-platform1"
-                alt="Libzora macOS 书库界面，展示六本公版书"
-                data-i18n-alt="libraryAlt"
-                width="1294"
-                height="800"
-                fetchpriority="high"
-                decoding="async"
-              />
-            </picture>
+          <figure class="hero-shot">
+            <div class="preview-pages" id="preview-pages" aria-live="polite">
+              <picture>
+                <source
+                  srcset="assets/library.webp?v=20261116-platform1"
+                  data-srcset-zh="assets/library.webp?v=20261116-platform1"
+                  data-srcset-en="assets/library-en.webp?v=20261116-platform1"
+                  type="image/webp" />
+                <img
+                  src="assets/library.png?v=20261116-platform1"
+                  data-src-zh="assets/library.png?v=20261116-platform1"
+                  data-src-en="assets/library-en.png?v=20261116-platform1"
+                  alt="Libzora macOS 书库界面，展示六本公版书"
+                  data-i18n-alt="libraryAlt"
+                  width="1294"
+                  height="800"
+                  fetchpriority="high"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+            <template id="preview-sources">
+              <picture>
+                <source
+                  srcset="assets/reader.webp?v=20261116-platform1"
+                  data-srcset-zh="assets/reader.webp?v=20261116-platform1"
+                  data-srcset-en="assets/reader-en.webp?v=20261116-platform1"
+                  type="image/webp" />
+                <img
+                  src="assets/reader.png?v=20261116-platform1"
+                  data-src-zh="assets/reader.png?v=20261116-platform1"
+                  data-src-en="assets/reader-en.png?v=20261116-platform1"
+                  alt="Libzora macOS 上的 Kreader 阅读器界面"
+                  data-i18n-alt="readerAlt"
+                  width="1294"
+                  height="800"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture>
+                <source
+                  srcset="assets/kindle.webp?v=20261116-platform1"
+                  data-srcset-zh="assets/kindle.webp?v=20261116-platform1"
+                  data-srcset-en="assets/kindle-en.webp?v=20261116-platform1"
+                  type="image/webp" />
+                <img
+                  src="assets/kindle.png?v=20261116-platform1"
+                  data-src-zh="assets/kindle.png?v=20261116-platform1"
+                  data-src-en="assets/kindle-en.png?v=20261116-platform1"
+                  alt="Libzora macOS 上的 Kindle 设备书库界面"
+                  data-i18n-alt="kindleAlt"
+                  width="1294"
+                  height="800"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture>
+                <source
+                  srcset="assets/ai.webp?v=20261116-platform1"
+                  data-srcset-zh="assets/ai.webp?v=20261116-platform1"
+                  data-srcset-en="assets/ai-en.webp?v=20261116-platform1"
+                  type="image/webp" />
+                <img
+                  src="assets/ai.png?v=20261116-platform1"
+                  data-src-zh="assets/ai.png?v=20261116-platform1"
+                  data-src-en="assets/ai-en.png?v=20261116-platform1"
+                  alt="Libzora macOS 上的 AI 阅读助手"
+                  data-i18n-alt="aiAlt"
+                  width="1294"
+                  height="800"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </template>
+            <figcaption class="preview-selector" hidden>
+              <button type="button" aria-controls="preview-pages" aria-pressed="true" data-i18n="libraryKicker">本地书库</button>
+              <button type="button" aria-controls="preview-pages" aria-pressed="false" data-i18n="readerKicker">阅读器</button>
+              <button type="button" aria-controls="preview-pages" aria-pressed="false" data-i18n="featureGuideKindle">Kindle 双向同步</button>
+              <button type="button" aria-controls="preview-pages" aria-pressed="false" data-i18n="featureGuideAI">AI 问答</button>
+            </figcaption>
           </figure>
         </div>
       </section>
 
-      <div class="strip" aria-label="产品关键词">
-        <div class="wrap label">
-          <span data-i18n="signalLocal">LOCAL-FIRST</span>
-          <span data-i18n="signalFormats">EPUB / PDF / MOBI / AZW3</span>
-          <span data-i18n="signalKindle">KINDLE READY</span>
-          <span data-i18n="signalAi">AI-ASSISTED READING</span>
-        </div>
-      </div>
-
-      <section class="section" id="features">
+      <section class="section feature-guide" id="features" aria-labelledby="guide-heading">
         <div class="wrap">
           <div class="section-head">
-            <p class="label" data-i18n="featuresKicker">THE WHOLE READING DESK</p>
-            <h2 data-i18n="featuresTitle">从一本书开始，直到它真正被读完。</h2>
-            <p class="lead" data-i18n="featuresLead">
-              书库、阅读器、设备和阅读记录在同一处工作。没有多余的云端流程，也不打断你的阅读节奏。
-            </p>
+            <p class="label" data-i18n="featuresKicker">功能导览</p>
+            <h2 id="guide-heading" data-i18n="featureGuideHeading">把专注留给阅读。</h2>
+            <p class="lead" data-i18n="featureGuideLead">从整理本地书架，到在电脑和 Kindle 上继续读。需要时，再接入你选择的服务。</p>
           </div>
 
-          <div class="features">
-            <article class="feature">
-              <figure class="feature-shot shot">
-                <picture>
-                  <source
-                    srcset="assets/library-grid.webp?v=20261116-platform1"
-                    data-srcset-zh="assets/library-grid.webp?v=20261116-platform1"
-                    data-srcset-en="assets/library-grid-en.webp?v=20261116-platform1"
-                    type="image/webp" />
-                  <img
-                    src="assets/library-grid.png?v=20261116-platform1"
-                    data-src-zh="assets/library-grid.png?v=20261116-platform1"
-                    data-src-en="assets/library-grid-en.png?v=20261116-platform1"
-                    alt="Libzora macOS 书库画廊视图，展示六本公版书"
-                    data-i18n-alt="libraryGridAlt"
-                    width="1294"
-                    height="800"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <div class="feature-copy">
-                <p class="label">
-                  <span class="label-num">01</span>
-                  <span data-i18n="libraryKicker">LOCAL LIBRARY</span>
-                </p>
-                <h3 data-i18n="libraryTitle">把混乱的文件，变成真正的书库。</h3>
-                <p class="body-copy" data-i18n="libraryBody">
-                  导入 EPUB、PDF、MOBI 和 AZW3，自动识别元数据与封面，按作者、标签、格式和阅读状态找到下一本书。
-                </p>
-                <ul class="meta-list inline-list">
-                  <li data-i18n="libraryTag1">拖放导入</li>
-                  <li data-i18n="libraryTag2">封面与元数据</li>
-                  <li data-i18n="libraryTag3">本地 SQLite</li>
-                </ul>
+          <article class="guide-featured">
+            <div class="guide-copy">
+              <p class="label"><span class="label-num" aria-hidden="true">01</span><span data-i18n="featureGuidePrivacy">隐私优先</span></p>
+              <h3 data-i18n="featureGuidePrivacyTitle">同步数据，端到端加密。</h3>
+              <p class="body-copy" data-i18n="featureGuidePrivacyBody">书籍和阅读记录默认保存在本机。开启同步并设置密钥后，同步内容会先在设备上加密，只有持有同一密钥的设备可以解密。密钥不会上传。iOS 的 AI 问答和在线听书不属于同步，相关数据另行征得同意后才会发往服务商。</p>
+              <p class="guide-access" data-i18n="featureGuidePrivacyAccess">同步密钥留在设备上</p>
+            </div>
+            <img class="guide-art" src="assets/guide/privacy.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+          </article>
+
+          <div class="guide-grid">
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/library.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">02</span><span data-i18n="featureGuideLibrary">书库管理</span></p>
+                <h3 data-i18n="featureGuideLibraryTitle">把文件变成书架。</h3>
+                <p class="body-copy" data-i18n="featureGuideLibraryBody">导入 EPUB、PDF、MOBI 或 AZW3。识别封面和书目信息，再按作者、标签或阅读状态找书。</p>
+                <p class="guide-access" data-i18n="featureGuideBasic">基础功能</p>
               </div>
             </article>
-
-            <article class="feature feature-reverse">
-              <figure class="feature-shot shot">
-                <picture>
-                  <source
-                    srcset="assets/reader.webp?v=20261116-platform1"
-                    data-srcset-zh="assets/reader.webp?v=20261116-platform1"
-                    data-srcset-en="assets/reader-en.webp?v=20261116-platform1"
-                    type="image/webp" />
-                  <img
-                    src="assets/reader.png?v=20261116-platform1"
-                    data-src-zh="assets/reader.png?v=20261116-platform1"
-                    data-src-en="assets/reader-en.png?v=20261116-platform1"
-                    alt="Libzora macOS 上的 Kreader 阅读器界面"
-                    data-i18n-alt="readerAlt"
-                    width="1294"
-                    height="800"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <div class="feature-copy">
-                <p class="label">
-                  <span class="label-num">02</span>
-                  <span data-i18n="readerKicker">KREADER</span>
-                </p>
-                <h3 data-i18n="readerTitle">让排版退后，让内容走到前面。</h3>
-                <p class="body-copy" data-i18n="readerBody">
-                  支持横排、竖排、滚动、分页和双栏阅读。书签、搜索、脚注、批注与阅读进度都围绕正文展开。
-                </p>
-                <ul class="meta-list inline-list">
-                  <li data-i18n="readerTag1">原生排版</li>
-                  <li data-i18n="readerTag2">竖排阅读</li>
-                  <li data-i18n="readerTag3">笔记与批注</li>
-                </ul>
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/kindle.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">03</span><span data-i18n="featureGuideKindle">Kindle 双向同步</span></p>
+                <h3 data-i18n="featureGuideKindleTitle">书和笔记，来回都能带。</h3>
+                <p class="body-copy" data-i18n="featureGuideKindleBody">桌面端通过 USB 双向复制兼容书籍。设备和格式支持时，可合并匹配书籍的书签、划线和笔记；PDF 仅传书。</p>
+                <p class="guide-access" data-i18n="featureGuideKindleAccess">桌面端 · USB</p>
               </div>
             </article>
-
-            <article class="feature">
-              <figure class="feature-shot shot">
-                <picture>
-                  <source
-                    srcset="assets/kindle.webp?v=20261116-platform1"
-                    data-srcset-zh="assets/kindle.webp?v=20261116-platform1"
-                    data-srcset-en="assets/kindle-en.webp?v=20261116-platform1"
-                    type="image/webp" />
-                  <img
-                    src="assets/kindle.png?v=20261116-platform1"
-                    data-src-zh="assets/kindle.png?v=20261116-platform1"
-                    data-src-en="assets/kindle-en.png?v=20261116-platform1"
-                    alt="Libzora macOS 上的 Kindle 设备书库界面"
-                    data-i18n-alt="kindleAlt"
-                    width="1294"
-                    height="800"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <div class="feature-copy">
-                <p class="label">
-                  <span class="label-num">03</span>
-                  <span data-i18n="kindleKicker">KINDLE WORKFLOW</span>
-                </p>
-                <h3 data-i18n="kindleTitle">从桌面书库，到手里的 Kindle。</h3>
-                <p class="body-copy" data-i18n="kindleBody">
-                  连接 Kindle 后查看书籍、容量、字体和词典，批量发送、导出和安全退出设备，把传书变成一个清晰的动作。
-                </p>
-                <ul class="meta-list inline-list">
-                  <li data-i18n="kindleTag1">USB / WPD / MTP</li>
-                  <li data-i18n="kindleTag2">字体与词典</li>
-                  <li data-i18n="kindleTag3">安全传输</li>
-                </ul>
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/reader.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">04</span><span data-i18n="featureGuideReader">阅读器</span></p>
+                <h3 data-i18n="featureGuideReaderTitle">按自己的节奏读。</h3>
+                <p class="body-copy" data-i18n="featureGuideReaderBody">随手翻页或连续滚动。按书籍格式选择横排、竖排或双栏，划线、批注和书签都留在阅读记录里。</p>
+                <p class="guide-access" data-i18n="featureGuideBasic">基础功能</p>
               </div>
             </article>
-
-            <article class="feature feature-reverse">
-              <figure class="feature-shot shot">
-                <picture>
-                  <source
-                    srcset="assets/ai.webp?v=20261116-platform1"
-                    data-srcset-zh="assets/ai.webp?v=20261116-platform1"
-                    data-srcset-en="assets/ai-en.webp?v=20261116-platform1"
-                    type="image/webp" />
-                  <img
-                    src="assets/ai.png?v=20261116-platform1"
-                    data-src-zh="assets/ai.png?v=20261116-platform1"
-                    data-src-en="assets/ai-en.png?v=20261116-platform1"
-                    alt="Libzora macOS 上的 AI 阅读助手"
-                    data-i18n-alt="aiAlt"
-                    width="1294"
-                    height="800"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <div class="feature-copy">
-                <p class="label">
-                  <span class="label-num">04</span>
-                  <span data-i18n="aiKicker">READING TOOLS</span>
-                </p>
-                <h3 data-i18n="aiTitle">读得更深，也记得更久。</h3>
-                <p class="body-copy" data-i18n="aiBody">
-                  用 AI 解释选文、总结章节或讨论全书；用批注、词典、阅读数据和导出记录，把阅读留下来。
-                </p>
-                <ul class="meta-list inline-list">
-                  <li data-i18n="aiTag1">AI 阅读助手</li>
-                  <li data-i18n="aiTag2">词典查询</li>
-                  <li data-i18n="aiTag3">阅读数据</li>
-                </ul>
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/ai.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">05</span><span data-i18n="featureGuideAI">AI 问答</span></p>
+                <h3 data-i18n="featureGuideAITitle">读不懂的段落，问一问。</h3>
+                <p class="body-copy" data-i18n="featureGuideAIBody">选中文字，请 AI 解释或梳理章节。提问时，问题、对话上下文和相关书籍片段会发送给你指定的 AI 供应商。</p>
+                <p class="guide-access" data-i18n="featureGuideAIAccess">需自备 AI 服务 · 供应商可能收费</p>
+              </div>
+            </article>
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/speech.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">06</span><span data-i18n="featureGuideSpeech">AI 听书</span></p>
+                <h3 data-i18n="featureGuideSpeechTitle">读累了，就听一会儿。</h3>
+                <p class="body-copy" data-i18n="featureGuideSpeechBody">iOS 系统语音免费，在本机合成，不上传正文。会员可选 Fish Audio 在线语音，需自备 API Key；朗读片段和语音设置会发送给 Fish Audio。</p>
+                <p class="guide-access" data-i18n="featureGuideSpeechAccess">iOS Beta · 系统语音免费 / 在线语音需会员</p>
+              </div>
+            </article>
+            <article class="guide-card">
+              <img class="guide-art" src="assets/guide/companion.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-copy">
+                <p class="label"><span class="label-num" aria-hidden="true">07</span><span data-i18n="featureGuideCompanion">阅读伙伴</span></p>
+                <h3 data-i18n="featureGuideCompanionTitle">读一点，陪它长一点。</h3>
+                <p class="body-copy" data-i18n="featureGuideCompanionBody">默认小树会随累计阅读时长成长，也可放到 iOS 主屏幕小组件。会员可换猫、狗、狐狸，或梅兰竹菊等植物。</p>
+                <p class="guide-access" data-i18n="featureGuideCompanionAccess">iOS Beta · 小树免费 / 更多形象需会员</p>
               </div>
             </article>
           </div>
+          <p class="guide-note" data-i18n="featureGuideArtNote">导览图为功能插画，首屏展示真实界面。iOS 功能目前处于 Beta 测试。</p>
         </div>
       </section>
 
-      <section class="section membership" id="membership">
+      <section class="section membership" id="plans" aria-labelledby="plans-heading">
+        <span id="membership" class="legacy-plan-anchor" aria-hidden="true"></span>
         <div class="wrap">
           <div class="section-head">
             <p class="label" data-i18n="membershipKicker">MEMBERSHIP</p>
-            <h2 data-i18n="membershipPreviewTitle">会员方案</h2>
-            <p class="lead" data-i18n="membershipPreviewLead">以下为会员方案预告。7 天试用与永久会员开放相同权益，试用仅限 7 天。购买与试用领取尚未开放。</p>
+            <h2 id="plans-heading" data-i18n="membershipPreviewTitle">选择适合你的方案</h2>
+            <p class="lead" data-i18n="membershipPreviewLead">国际区套餐预告。暂未开放购买或领取试用。</p>
           </div>
 
           <div class="region-tabs" role="tablist" aria-label="服务器区域" data-i18n-label="membershipRegionLabel">
@@ -488,11 +436,11 @@
           </div>
 
           <div class="region-panel" id="region-panel-international" role="tabpanel" aria-labelledby="region-tab-international" tabindex="0">
-            <p class="region-notice" data-i18n="membershipPreviewInternational">美国首发价与正式价如下，其他地区的实际价格以当地购买渠道为准。</p>
+            <p class="region-notice" data-i18n="membershipPreviewInternational">以下为美国区计划价格。其他地区以当地购买渠道公布的价格为准。</p>
+            <p class="plan-promo-window" data-i18n="membershipPreviewPromoWindow">计划在正式上线后的前 30 天开放首发优惠，具体日期待定。</p>
             <div class="plans">
-              <article class="plan">
-                <h3 class="plan-name" data-i18n="membershipPreviewFreeName">免费版</h3>
-                <p class="plan-tagline" data-i18n="planFreeTagline">让阅读自由开始</p>
+              <article class="plan" data-membership-plan="free">
+                <h3 class="plan-name" data-i18n="membershipPreviewFreeName">Free 免费版</h3>
                 <p class="plan-price">US$0</p>
                 <p class="plan-period" data-i18n="planFreePeriod">永久免费</p>
                 <ul class="plan-features">
@@ -502,156 +450,136 @@
                 </ul>
               </article>
 
-              <article class="plan">
-                <h3 class="plan-name" data-i18n="membershipPreviewTrialName">7 天试用会员</h3>
-                <p class="plan-tagline" data-i18n="planTrialTagline">先体验，再决定</p>
+              <article class="plan" data-membership-plan="trial">
+                <h3 class="plan-name" data-i18n="membershipPreviewTrialName">7 天试用</h3>
                 <p class="plan-price">US$0</p>
-                <p class="plan-period" data-i18n="planTrialPeriod">7 天免费试用 · 每账号一次</p>
+                <p class="plan-period" data-i18n="membershipPreviewTrialTagline">体验 Pro 功能，不自动续费</p>
                 <ul class="plan-features">
-                  <li data-i18n="planTrialFeature1">包含全部 Free 权益</li>
-                  <li data-i18n="membershipPreviewSync">使用自备存储进行多端同步</li>
-                  <li data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</li>
-                  <li data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</li>
-                  <li data-i18n="membershipPreviewColorful">iOS 炫彩模式</li>
+                  <li data-i18n="membershipPreviewProFeatures">Pro 功能</li>
+                  <li data-i18n="membershipPreviewTrialCloud">官云启用时，试用期内含 500 MB 官方云空间</li>
                 </ul>
-                <p class="plan-foot" data-i18n="membershipPreviewTrialFoot">与永久会员权益相同，限 7 天</p>
+                <p class="plan-foot" data-i18n="membershipPreviewTrialFoot">一次主动领取，到期不续费、不扣费</p>
               </article>
 
-              <article class="plan plan-featured">
-                <h3 class="plan-name" data-i18n="membershipPreviewLifetimeName">永久会员</h3>
-                <p class="plan-tagline" data-i18n="planLifetimeTagline">你的书库，由你掌控</p>
-                <p class="plan-price">US$29.99</p>
-                <p class="plan-period" data-i18n="membershipPreviewLifetimePeriod">美国首发价 · 正式价 US$34.99 · 一次购买，无需续费</p>
+              <article class="plan plan-featured" data-membership-plan="pro">
+                <h3 class="plan-name" data-i18n="membershipPreviewLifetimeName">Pro 永久买断</h3>
+                <p class="plan-price">US$39.99</p>
+                <p class="plan-period" data-i18n="membershipPreviewLifetimePeriod">计划正式价 · 一次买断</p>
+                <p class="plan-offer" data-i18n="membershipPreviewProOffer">计划首发价 US$29.99</p>
                 <ul class="plan-features">
-                  <li data-i18n="planLifetimeFeature1">包含全部 Free 权益</li>
-                  <li data-i18n="membershipPreviewSync">使用自备存储进行多端同步</li>
+                  <li data-i18n="membershipPreviewSync">同步到自己的 S3、WebDAV 或 iCloud</li>
                   <li data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</li>
-                  <li data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</li>
+                  <li data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴</li>
                   <li data-i18n="membershipPreviewColorful">iOS 炫彩模式</li>
                 </ul>
-                <p class="plan-foot" data-i18n="membershipPreviewLifetimeFoot">权益绑定 Libzora 账号</p>
+                <p class="plan-foot" data-i18n="membershipPreviewProNoCloud">不含官方云空间</p>
+              </article>
+            </div>
+            <div class="cloud-plans-head">
+              <h3 data-i18n="membershipPreviewCloudHeading">官方云同步</h3>
+              <p class="body-copy" data-i18n="membershipPreviewCloudLead">两档仅限国际区。订阅有效期内会自动解锁 Pro 功能；订阅到期或权益被撤销后，只关闭该订阅附带的 Pro。已有永久 Pro 或其他仍有效的权益不受影响。</p>
+            </div>
+            <div class="plans cloud-plans">
+              <article class="plan plan-cloud" data-membership-plan="cloud">
+                <h4 class="plan-name"><span>Cloud</span><span class="plan-quota">5 GB</span></h4>
+                <p class="plan-price">US$24.99</p>
+                <p class="plan-period" data-i18n="membershipPreviewCloudPeriod">计划年费</p>
+                <p class="plan-offer" data-i18n="membershipPreviewCloudOffer">计划首年 US$19.99</p>
+                <ul class="plan-features">
+                  <li data-i18n="membershipPreviewCloudContent">同步书籍、阅读进度、书签和批注</li>
+                  <li data-i18n="membershipPreviewCloudPro">订阅有效期内包含全部 Pro 功能</li>
+                </ul>
+              </article>
+              <article class="plan plan-cloud" data-membership-plan="cloud-plus">
+                <h4 class="plan-name"><span>Cloud Plus</span><span class="plan-quota">20 GB</span></h4>
+                <p class="plan-price">US$49.99</p>
+                <p class="plan-period" data-i18n="membershipPreviewCloudPeriod">计划年费</p>
+                <p class="plan-offer" data-i18n="membershipPreviewPlusOffer">计划首年 US$39.99</p>
+                <ul class="plan-features">
+                  <li data-i18n="membershipPreviewCloudContent">同步书籍、阅读进度、书签和批注</li>
+                  <li data-i18n="membershipPreviewCloudPro">订阅有效期内包含全部 Pro 功能</li>
+                </ul>
               </article>
             </div>
 
-            <!-- is-yes / is-no cells draw their mark in CSS; the hidden text is what screen readers read. -->
-            <table class="compare-table">
-              <caption class="visually-hidden" data-i18n="membershipPreviewCaption">国际区会员权益对比</caption>
-              <thead>
-                <tr>
-                  <th scope="col" data-i18n="compareFeature">功能</th>
-                  <th scope="col" data-i18n="membershipPreviewFreeName">免费版</th>
-                  <th scope="col" data-i18n="membershipPreviewTrialName">7 天试用会员</th>
-                  <th scope="col" data-i18n="membershipPreviewLifetimeName">永久会员</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row" data-i18n="comparePrice">价格</th>
-                  <td><span data-i18n="compareFreePrice">免费</span></td>
-                  <td><span data-i18n="compareTrialPrice">7 天免费试用</span></td>
-                  <td><span data-i18n="membershipPreviewCompareLifetimePrice">US$29.99 首发 · US$34.99 正式</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareLocal">完整本地书库管理与阅读</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewUsbBooks">USB Kindle 书籍双向同步（桌面端）</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewUsbNotes">USB Kindle 批注双向同步（桌面端）</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewPlugins">插件扩展（桌面端）</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareAi">自配 AI 接口</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewReadAloud">iOS 系统语音听书</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewTree">iOS 阅读伙伴：小树</th>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴（小猫、小狗）</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="membershipPreviewColorful">iOS 炫彩模式</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareProgress">自备存储跨端阅读进度同步</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareNotes">自备存储跨端书签、批注同步</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareBooks">自备存储跨端书籍文件同步</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareDevices">账号同时登录设备上限</th>
-                  <td><span data-i18n="compareDeviceCount">6 台</span></td>
-                  <td><span data-i18n="compareDeviceCount">6 台</span></td>
-                  <td><span data-i18n="compareDeviceCount">6 台</span></td>
-                </tr>
-                <tr>
-                  <th scope="row" data-i18n="compareS3">自备 S3 / WebDAV</th>
-                  <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span><span class="compare-sub" data-i18n="compareDuringTrial">试用期内</span></td>
-                  <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="compare-note" data-i18n="membershipPreviewStorage">使用自备 S3 / WebDAV；iOS 还支持使用自己的 iCloud。会员不包含存储空间或第三方语音服务费用。</p>
-            <p class="compare-note" data-i18n="membershipPreviewExpiry">7 天试用需主动领取，每账号一次。到期恢复免费权益，不删除本地书库或存储中的数据。</p>
+            <details class="comparison">
+              <summary data-i18n="membershipPreviewCaption">国际区会员权益对比</summary>
+              <p class="compare-mobile-hint" data-i18n="membershipPreviewCompareMobile">向左滑动查看所有套餐。</p>
+              <div class="compare-scroll" role="region" aria-labelledby="compare-plan-caption" tabindex="0">
+                <table class="compare-table">
+                  <caption id="compare-plan-caption" class="visually-hidden" data-i18n="membershipPreviewCaption">国际区会员权益对比</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-i18n="compareFeature">功能</th>
+                      <th scope="col" data-i18n="membershipPreviewFreeName">Free 免费版</th>
+                      <th scope="col" data-i18n="membershipPreviewTrialName">7 天试用</th>
+                      <th scope="col" data-i18n="membershipPreviewLifetimeName">Pro 永久买断</th>
+                      <th scope="col">Cloud</th>
+                      <th scope="col">Cloud Plus</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <tr>
+                    <th scope="row" data-i18n="comparePrice">价格</th>
+                    <td><span data-i18n="compareFreePrice">免费</span></td><td><span data-i18n="compareTrialPrice">7 天免费试用</span></td><td><span data-i18n="membershipPreviewCompareLifetimePrice">US$39.99 买断；首发 US$29.99</span></td><td><span data-i18n="membershipPreviewCloudPriceCompare">US$24.99/年；优惠首年 US$19.99</span></td><td><span data-i18n="membershipPreviewPlusPriceCompare">US$49.99/年；优惠首年 US$39.99</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="compareLocal">完整本地书库管理与阅读</th>
+                    <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewUsbBooks">USB Kindle 书籍双向同步（桌面端）</th>
+                    <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewUsbNotes">USB Kindle 批注双向同步（桌面端）</th>
+                    <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewReadAloud">iOS 系统语音听书</th>
+                    <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewTree">iOS 阅读伙伴：小树</th>
+                    <td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewProDuration">Pro 功能有效期</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td><span data-i18n="membershipPreviewProTrialDuration">7 天试用期内</span></td><td><span data-i18n="membershipPreviewProLifetimeDuration">永久</span></td><td><span data-i18n="membershipPreviewProCloudDuration">订阅有效期内</span></td><td><span data-i18n="membershipPreviewProCloudDuration">订阅有效期内</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewSync">同步到自己的 S3、WebDAV 或 iCloud</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewCustomTts">iOS 自定义听书（Fish Audio，需自备 API Key）</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewCompanions">iOS 更多阅读伙伴</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewColorful">iOS 炫彩模式</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td><td class="is-yes"><span class="visually-hidden" data-i18n="compareIncluded">包含</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row" data-i18n="membershipPreviewCloudQuota">官方云空间</th>
+                    <td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td><span data-i18n="membershipPreviewTrialQuota">官云启用后 500 MB</span></td><td class="is-no"><span class="visually-hidden" data-i18n="compareExcluded">不包含</span></td><td>5 GB</td><td>20 GB</td>
+                  </tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+            <p class="compare-note" data-i18n="membershipPreviewStorage">Pro 的多端同步使用自备 S3、WebDAV，或受支持 Apple 设备自己的 iCloud；不含官方云空间。Fish Audio 使用自备 API Key，第三方费用另计。</p>
+            <p class="compare-note" data-i18n="membershipPreviewExpiry">试用需主动领取，每个符合条件的账号一次。官云试用空间随试用一起到期。</p>
             <p class="compare-note" data-i18n="compareCompatibilityNote">USB Kindle 双向批注同步的兼容范围因设备型号和书籍格式而异。</p>
           </div>
 
           <div class="region-panel" id="region-panel-china" role="tabpanel" aria-labelledby="region-tab-china" tabindex="0" hidden>
             <div class="region-soon">
               <h3 class="region-soon-title" data-i18n="membershipPreviewChinaTitle">中国大陆会员暂不上线</h3>
-              <p class="region-soon-body" data-i18n="membershipPreviewChinaPrice">永久会员拟定首发价 ¥88，正式价 ¥128。当前不开放购买或试用。</p>
+              <p class="region-soon-body" data-i18n="membershipPreviewChinaPrice">暂不开放购买、试用或官方云同步。</p>
             </div>
           </div>
         </div>
@@ -661,7 +589,7 @@
         <div class="wrap changelog-grid">
           <div class="section-head">
             <p class="label" data-i18n="changelogKicker">CHANGELOG</p>
-            <h2 data-i18n="changelogTitle">每一次更新，都让阅读更顺手。</h2>
+            <h2 data-i18n="changelogTitle">版本更新</h2>
             <a
               class="link-arrow changelog-full"
               data-changelog-link
@@ -675,100 +603,130 @@
           </div>
 
           <div class="changelog-list">
+            <div class="release-summary">
+              <p class="label" data-i18n="stableLabel">最新稳定版本</p>
+              <div class="stable-release-heading">
+                <h3 data-version>v1.1.7</h3>
+                <time id="changelog-published" datetime="2026-11-29T13:37:50Z">2026 年 11 月 29 日</time>
+              </div>
+              <!-- Editorial summary verified against github.com/kingstacker/Libzora/releases/tag/v1.1.7. -->
+              <ul class="changelog-points stable-highlights" data-release-highlights="v1.1.7">
+                <li data-changelog-item>
+                  <span class="changelog-type" data-i18n="changelogAdded">新增</span>
+                  <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">桌面端、iOS 和官网统一支持 10 种界面语言，隐私政策和用户协议也会随界面语言切换。</span>
+                  <span class="changelog-copy" data-changelog-lang="zh-Hant" lang="zh-Hant" hidden>桌面版、iOS 和官網統一支援 10 種介面語言，隱私權政策和使用條款也會跟著切換。</span>
+                  <span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Desktop, iOS and the website now use the same 10 interface languages. The privacy policy and terms follow your language choice.</span>
+                </li>
+                <li data-changelog-item>
+                  <span class="changelog-type" data-i18n="changelogImproved">优化</span>
+                  <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">改进阅读器选词、词典查询和移动端滚动体验，也完善了 AI 助手、听书和 Kindle 同步。</span>
+                  <span class="changelog-copy" data-changelog-lang="zh-Hant" lang="zh-Hant" hidden>改善閱讀器選字、字典查詢和行動版捲動體驗，也改進了 AI 助手、朗讀和 Kindle 同步。</span>
+                  <span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Improved text selection, dictionary lookup and mobile scrolling, along with the AI assistant, read-aloud and Kindle sync.</span>
+                </li>
+                <li data-changelog-item>
+                  <span class="changelog-type" data-i18n="changelogImproved">优化</span>
+                  <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">桌面书库改进丛书叠放封面；macOS 优化默认 Metal 渲染和单文件 DMG 安装。</span>
+                  <span class="changelog-copy" data-changelog-lang="zh-Hant" lang="zh-Hant" hidden>桌面書庫改善叢書堆疊封面；macOS 改進預設 Metal 渲染和單一 DMG 檔案安裝流程。</span>
+                  <span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>The desktop library improves stacked series covers. On macOS, the release refines default Metal rendering and single-file DMG installation.</span>
+                </li>
+                <li data-changelog-item>
+                  <span class="changelog-type" data-i18n="changelogFixed">修复</span>
+                  <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">修复 Windows 上 Libzora 已运行时，再次打开文件偶尔超时的问题。</span>
+                  <span class="changelog-copy" data-changelog-lang="zh-Hant" lang="zh-Hant" hidden>修正 Windows 上 Libzora 已在執行時，再開啟檔案偶爾逾時的問題。</span>
+                  <span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fixed a Windows timeout when opening a file while Libzora is already running.</span>
+                </li>
+              </ul>
+              <a class="link-arrow" data-release-link href="https://github.com/kingstacker/Libzora/releases/tag/v1.1.7" target="_blank" rel="noreferrer" data-i18n="releasePage">查看完整 Release ↗</a>
+            </div>
+            <div class="release-notes" hidden>
 <!-- changelog-generated:start -->
 <article class="changelog-entry is-latest">
   <div class="changelog-entry-head">
     <p class="label">
-      <span class="label-num">v1.1.8</span><time datetime="2026-12-06" data-changelog-date="2026-12-06">2026 年 12 月 6 日</time>
+      <span class="label-num">v1.1.7</span><time datetime="2026-11-29" data-changelog-date="2026-11-29">2026 年 11 月 29 日</time>
     </p>
     <span class="changelog-badge" data-i18n="changelogLatest">最新</span>
   </div>
   <ul class="changelog-points">
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogAdded">新增</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">朗读支持 Fish Audio 云端引擎：桌面与 iOS 都可在系统语音和 Fish Audio 之间切换，使用自带的 API Key（保存在本机安全存储），提供预置声音和自定义音色，并在设置里说明朗读文本会发送到云端合成。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fish Audio cloud read-aloud on desktop and iOS, selectable next to system voices with your own API key stored on-device, preset and custom voices, and a clear note that read-aloud text is sent to the cloud for synthesis.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">桌面端、iOS 与官网统一支持 10 种界面语言：简体中文、繁体中文、英语、日语、德语、法语、韩语、西班牙语、意大利语和葡萄牙语。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Simplified Chinese, Traditional Chinese, English, Japanese, German, French, Korean, Spanish, Italian, and Brazilian Portuguese are now available across desktop, iOS, and the website.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogAdded">新增</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">听书启动改为先缓冲后续语句再连续朗读，并加入多语言标点停顿和客户端音频缓存，明显减少句间等待。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Read-aloud startup now buffers the next sentences before playing and keeps a continuous lookahead, with multilingual punctuation pauses and a client-side audio cache that noticeably shortens gaps between sentences.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">桌面端新增完整多语言资源，设置页与首次引导都可以切换界面语言；隐私政策与用户协议按当前语言展示。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>The desktop app ships complete language catalogs and can switch language from Settings and the first-run onboarding; the privacy policy and terms of service follow the active language.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogAdded">新增</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">账号中心新增 12 种树木系列头像，统一桌面端账号页布局。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Twelve new tree avatar styles in the account center, with a unified account layout on desktop.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">官网文案按语言拆分为独立文件，新增 10 语言切换；首页、隐私政策与用户协议均提供对应语言版本。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Website copy now lives in one file per language, with a ten-language selector; the homepage, privacy policy, and terms of service all have translated versions.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogAdded">新增</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">全新的展开双页书 L 形应用图标，覆盖 macOS、iOS、Android 与网站；菜单栏使用实心图标，欢迎页右上角图标带底板样式。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>New open-book L app icon across macOS, iOS, Android, and the website, plus a solid menu-bar tray icon and a framed onboarding icon.</span>
-    </li>
-    <li data-changelog-item>
-      <span class="changelog-type" data-i18n="changelogAdded">新增</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">Kindle Scribe 支持恢复：MTP 会话失败后可自动重试并重新连上设备。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Kindle Scribe recovery: failed MTP sessions now retry and reconnect automatically.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">iOS 补齐代码块、TTS 音色等级、S3 Path Style 等遗漏文案，并完善繁体中文与欧洲语言翻译。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>iOS fills in previously missing Markdown code-block, TTS voice-tier, and S3 path-style copy, with additional Traditional Chinese and European translations.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogImproved">优化</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">iOS 阅读器统一液态玻璃材质：顶部搜索栏、朗读控制条、底部工具栏、选区操作条和划线色板使用同一套参数。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Unified Liquid Glass surfaces in the iOS reader: search bar, read-aloud controls, bottom toolbar, selection actions, and highlight palette now share one configuration.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">新增 iOS、桌面端和官网三套本地化校验脚本，并接入 CI，检查缺失键、占位符和未翻译中文。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Added localization checkers for iOS, desktop, and the website, wired into CI to catch missing keys, formatting placeholders, and untranslated Chinese.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogImproved">优化</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">书库丛书卡支持整卡长按放大（封面、书名、作者与「N 册」徽标一起缩放），徽标出现与收起有动画并遵循减弱动态效果设置。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Whole series cards scale together when long-pressed (cover, title, author, and the "N volumes" badge), with animated badge appearance that honors Reduce Motion.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">阅读器、词典查询、划词选择、长按菜单、移动端滚动与转场、AI 助手、TTS、Kindle 同步和阅读资料等一批体验优化。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Polished the reader, dictionary lookup, selection, long-press menus, mobile scrolling and transitions, the AI assistant, TTS, Kindle sync, and reading materials.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogImproved">优化</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">脚注浮窗按内容完整显示，桌面端文字两端对齐；长注释不再被裁切。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Footnote popups size to their content, justify text on desktop, and no longer clip long notes.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">桌面端改进系列书籍叠放封面、macOS Metal 默认渲染与单文件安装 DMG 流程。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Desktop improvements for series-stack covers, Metal rendering by default on macOS, and the single-file installer DMG.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogImproved">优化</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">阅读页听书菜单精简：保留引擎、声音、试听、语速、音量、自动下一章与定时关闭，移除上一句/下一句和试听内容说明。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Streamlined read-aloud menu: engine, voices, preview, speed, volume, auto-advance, and sleep timer stay; previous/next sentence and the preview sample text are gone.</span>
-    </li>
-    <li data-changelog-item>
-      <span class="changelog-type" data-i18n="changelogImproved">优化</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">阅读资料支持折叠分组，最近在读动画与行点击直接进入阅读。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Reading materials support collapsible groups, recent-reading animation, and row taps that open the book directly.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">官网下载入口与更新日志保持中英双语，并按语言加载对应截图。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>The website keeps download and changelog content in both languages and loads language-specific screenshots.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogFixed">修复</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">删除书籍后重新导入同一本书，阅读数据不再出现两条记录，改为按文件指纹合并阅读与听书时长。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Deleting a book and importing the same file again no longer creates a duplicate reading record; history merges by file fingerprint.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">修复 Windows 第二次启动向已运行实例传递文件时，命名管道读取超时导致的异常。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fixed a Windows named-pipe read timeout when a second launch hands files to the already-running instance.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogFixed">修复</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">iOS 删除划线或批注后正文高亮、阅读资料列表与统计立即更新，不再被旧快照覆盖。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Deleting highlights or notes on iOS updates the text layer, reading materials, and stats immediately instead of being overwritten by stale snapshots.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">修复 <code>net8.0</code> 目标因漫画探测器引用仅支持 <code>net10.0</code> 的 <code>Libzora.Layout</code> 而编译失败的问题。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fixed the <code>net8.0</code> build failure caused by the manga detector referencing the <code>net10.0</code>-only <code>Libzora.Layout</code>.</span>
     </li>
     <li data-changelog-item>
       <span class="changelog-type" data-i18n="changelogFixed">修复</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">修复 macOS 上 Kindle MTP 首次打开失败后持续无法连接的问题，并在 Debug 构建缺少运行库时给出明确提示。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fixed Kindle MTP sessions getting stuck after a failed open on macOS, and made debug builds report missing MTP libraries clearly.</span>
-    </li>
-    <li data-changelog-item>
-      <span class="changelog-type" data-i18n="changelogFixed">修复</span>
-      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">修复部分设备安装后显示系统占位图标的问题。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Fixed some installs showing the system placeholder icon.</span>
+      <span class="changelog-copy" data-changelog-lang="zh" lang="zh-CN">提高 WebDAV 大文件同步集成测试的超时，避免高负载 CI 环境下的误报失败。</span><span class="changelog-copy" data-changelog-lang="en" lang="en" hidden>Raised the WebDAV large-file integration-test timeout to avoid false failures on loaded CI runners.</span>
     </li>
   </ul>
 </article>
 <!-- changelog-generated:end -->
 </div>
+          </div>
         </div>
       </section>
 
-      <section class="section">
+      <section class="section" id="faq">
         <div class="wrap faq-grid">
           <div class="section-head">
             <p class="label" data-i18n="faqKicker">BEFORE YOU START</p>
-            <h2 data-i18n="faqTitle">下载前，先知道这几件事。</h2>
+            <h2 data-i18n="faqTitle">常见问题</h2>
           </div>
           <div class="faq-list">
             <details>
               <summary data-i18n="faq1Question">Libzora 支持哪些文件格式？</summary>
-              <p data-i18n="faq1Answer">可以导入和阅读 EPUB、PDF、MOBI 与 AZW3。格式转换依赖用户自行安装的 Calibre。</p>
+              <p data-i18n="faq1Answer">可导入 EPUB、PDF、MOBI 和 AZW3。AZW3 支持直接阅读无 DRM 的文件；转换格式需另行安装 Calibre。</p>
             </details>
             <details>
-              <summary data-i18n="faq2Question">我的书和 API Key 会上传吗？</summary>
-              <p data-i18n="faq2Answer">书籍、封面、阅读记录默认保存在本机。账号服务只做身份和功能权益管理，不接收用户书籍；试用订阅与买断订阅的跨端同步直连你自备的 S3 / WebDAV。AI 请求只发送相关片段到你配置的服务，API Key 使用系统安全存储。</p>
+              <summary data-i18n="faq2Question">我的书和阅读记录存在哪里？</summary>
+              <p data-i18n="faq2Answer">书籍和阅读记录默认保存在本机。开启同步后，数据会发往你选择的存储服务。使用 AI 助手提问时，问题、对话上下文和相关书籍片段会发送给你指定的 AI 服务商。</p>
             </details>
             <details>
               <summary data-i18n="faq3Question">macOS 下载后如何打开？</summary>
-              <p data-i18n="faq3Answer">请按照仓库中的 macOS 安装说明操作。发布包是否经过公证，以对应版本的发布说明为准。</p>
+              <p data-i18n="faq3Answer">Apple 芯片的 Mac 选 ARM64，Intel 芯片选 x64。打开下载的 DMG，把 Libzora 拖进「应用程序」。签名和公证状态以该版本说明为准。</p>
+            </details>
+            <details>
+              <summary data-i18n="membershipPreviewCloudFAQQuestion">关闭云订阅自动续费后，还能用 Pro 吗？</summary>
+              <p data-i18n="membershipPreviewCloudFAQAnswer">可以。正式上线后，Cloud 和 Cloud Plus 会在订阅有效期内自动解锁 Pro 功能。仅关闭自动续费，不会提前结束当前周期。订阅实际到期或权益被撤销时，才停止该订阅附带的 Pro；已有永久 Pro 或其他仍有效的权益不受影响。</p>
             </details>
             <details>
               <summary data-i18n="faq4Question">在哪里反馈问题或查看更新？</summary>
-              <p data-i18n="faq4Answer">可以在 GitHub 仓库提交 Issue，或者查看 Releases 和更新日志。</p>
+              <p data-i18n="faq4Answer">遇到问题可以写信给我们，或在 GitHub 提交 Issue。更新内容见版本日志。</p>
+              <p class="faq-contact"><a href="mailto:support@libzora.org">support@libzora.org</a> · <a href="https://github.com/kingstacker/Libzora/issues" rel="noreferrer" target="_blank">GitHub Issues ↗</a></p>
             </details>
           </div>
         </div>
@@ -778,13 +736,11 @@
         <div class="wrap">
           <div class="section-head">
             <p class="label label-brand" data-i18n="aboutKicker">About Libzora</p>
-            <h2 data-i18n="aboutTitle">面向个人阅读的开源桌面工作台。</h2>
-            <p class="lead" data-i18n="aboutBody">
-              Libzora 是一款面向 Windows、Linux、macOS、Android 和 iOS 的开源电子书书库与 Kindle 管理工具。它将书库整理、阅读、批注和设备传输放在同一个本地优先的工作流中。
-            </p>
+            <h2 data-i18n="aboutTitle">一起做一款更好的阅读器。</h2>
+            <p class="lead" data-i18n="aboutBody">Libzora 按 GPL-3.0 协议开放源码。欢迎在 GitHub 查看代码、提出建议，或告诉我们哪本书的排版还不够好。</p>
           </div>
           <ul class="about-points">
-            <li data-i18n="aboutPoint1">Windows / Linux / macOS / Android / iOS</li>
+            <li data-i18n="aboutPoint1">Windows / macOS / Linux</li>
             <li data-i18n="aboutPoint2">EPUB / PDF / MOBI / AZW3</li>
             <li data-i18n="aboutPoint3">GPL-3.0 开源许可</li>
           </ul>
@@ -799,16 +755,32 @@
               <span aria-hidden="true">↗</span>
             </a>
             <button
-              class="qq-group"
+              class="contact-card"
               id="qq-group-copy"
               type="button"
               data-i18n-label="qqGroupButtonLabel"
             >
-              <span class="qq-group-copy">
-                <span class="qq-group-label" data-i18n="qqGroupLabel">QQ 用户群</span>
-                <strong class="qq-group-number">1109898894</strong>
+              <span class="contact-card-copy">
+                <span class="contact-card-label" data-i18n="qqGroupLabel">QQ 用户群</span>
+                <strong class="contact-card-value">1109898894</strong>
               </span>
             </button>
+            <a class="contact-card" href="https://t.me/LibzoraCommunity" target="_blank" rel="noopener noreferrer">
+              <span class="contact-card-copy">
+                <span class="contact-card-label support-label">
+                  <span lang="zh-CN">Telegram 用户群</span><span lang="zh-Hant">Telegram 使用者群</span><span lang="en">Telegram Group</span>
+                </span>
+                <strong class="contact-card-value">@LibzoraCommunity</strong>
+              </span>
+            </a>
+            <a class="contact-card" href="mailto:support@libzora.org">
+              <span class="contact-card-copy">
+                <span class="contact-card-label support-label">
+                  <span lang="zh-CN">支持邮箱</span><span lang="zh-Hant">支援信箱</span><span lang="en">Email support</span>
+                </span>
+                <strong class="contact-card-value">support@libzora.org</strong>
+              </span>
+            </a>
             <div
               class="copy-toast"
               id="qq-group-copy-status"
@@ -826,14 +798,13 @@
         <div class="footer-inner">
           <div class="footer-brand">
             <strong>Libzora</strong>
-            <p data-i18n="footerTagline">让书回到它该在的地方。</p>
-            <p>support@libzora.org</p>
+            <p data-i18n="footerTagline">你的书，你的书房。</p>
           </div>
           <div class="footer-links">
             <a href="https://github.com/kingstacker/Libzora" target="_blank" rel="noreferrer" data-i18n="footerGitHub">GitHub</a>
             <a href="#changelog" data-i18n="footerChangelog">更新日志</a>
-            <a href="privacy.html" data-i18n="footerPrivacy">隐私政策</a>
-            <a href="terms.html" data-i18n="footerTerms">用户协议</a>
+            <a href="privacy.html" data-legal-link data-i18n="footerPrivacy">隐私政策</a>
+            <a href="terms.html" data-legal-link data-i18n="footerTerms">用户协议</a>
             <a href="https://github.com/kingstacker/Libzora/blob/master/LICENSE" target="_blank" rel="noreferrer" data-i18n="footerLicense">GPL-3.0 License</a>
           </div>
         </div>
@@ -841,6 +812,6 @@
       </div>
     </footer>
 
-    <script src="app.js?v=20261213-membership" defer></script>
+    <script src="app.js?v=20261215-plans8" defer></script>
   </body>
 </html>

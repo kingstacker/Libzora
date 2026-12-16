@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ CHANGELOG_EN_SOURCE = ROOT / "CHANGELOG.en.md"
 DEFAULT_OUTPUT = ROOT / "artifacts" / "website"
 START_MARKER = "<!-- changelog-generated:start -->"
 END_MARKER = "<!-- changelog-generated:end -->"
-RELEASE_COUNT = 1
+STABLE_TAG = re.compile(r"v?(?P<version>\d+\.\d+\.\d+)\Z")
 
 RELEASE_HEADING = re.compile(
     r"^##\s+\[?(?P<version>v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?"
@@ -115,7 +116,7 @@ def parse_changelog(markdown: str) -> list[Release]:
 
     if not releases:
         raise ValueError(f"No versioned release headings found in {CHANGELOG_SOURCE}")
-    return releases[:RELEASE_COUNT]
+    return releases
 
 
 def render_inline_markdown(value: str) -> str:
@@ -255,10 +256,19 @@ def render_index() -> tuple[str, int]:
 
     start, remainder = source_index.split(START_MARKER, maxsplit=1)
     _, end = remainder.split(END_MARKER, maxsplit=1)
-    releases = parse_changelog(CHANGELOG_SOURCE.read_text(encoding="utf-8"))
+    # The development changelog can be ahead of GitHub's latest public release.
+    # Never place unreleased notes in the generated HTML, even in a hidden block.
+    snapshot = json.loads((WEBSITE_SOURCE / "_release.json").read_text(encoding="utf-8"))
+    tag = snapshot.get("tag_name", "")
+    stable_tag = STABLE_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    public_version = stable_tag.group("version") if stable_tag else None
+    releases = [
+        release for release in parse_changelog(CHANGELOG_SOURCE.read_text(encoding="utf-8"))
+        if release.version == public_version
+    ][:1]
     english_releases = (
         parse_changelog(CHANGELOG_EN_SOURCE.read_text(encoding="utf-8"))
-        if CHANGELOG_EN_SOURCE.exists()
+        if releases and CHANGELOG_EN_SOURCE.exists()
         else []
     )
     generated = render_changelog(releases, english_releases)

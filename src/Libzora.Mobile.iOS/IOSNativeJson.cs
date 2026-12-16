@@ -94,6 +94,7 @@ internal sealed record NativeStorageBreakdown(
     PropertyNameCaseInsensitive = true, GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(Dictionary<string, object?>))]
 [JsonSerializable(typeof(Dictionary<string, object?>[]))]
+[JsonSerializable(typeof(Dictionary<string, long>))] // Official cloud capacity facts in boxed native bridge responses
 [JsonSerializable(typeof(object[]))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(string[]))]

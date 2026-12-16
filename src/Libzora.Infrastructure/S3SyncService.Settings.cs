@@ -403,9 +403,11 @@ public sealed partial class S3SyncService : ISyncService
 
             var storageIdentity = BuildStorageIdentity(normalized);
             var state = await LoadStateAsync(deviceId, storageIdentity, cancellationToken);
-            using var client = session?.RetainedReadScope is { } scope
+            var retainedScope = session?.RetainedReadScope;
+            using var client = retainedScope is { } scope
                 ? CreateReadOnlyCloudStore(normalized, scope) : CreateStore(normalized);
-            await InitializeBlobNamingForDownloadAsync(client, normalized, deviceId, storageIdentity, state, cancellationToken);
+            if (retainedScope is null)
+                await InitializeBlobNamingForDownloadAsync(client, normalized, deviceId, storageIdentity, state, cancellationToken);
             progress?.Report(UiText.Get("正在下载《{0}》…", Path.GetFileName(file.RelativePath)));
             var needsDownload = true;
             if (File.Exists(targetPath))
@@ -422,6 +424,8 @@ public sealed partial class S3SyncService : ISyncService
                     needsDownload = true;
                 }
             }
+            if (needsDownload && retainedScope is not null)
+                await InitializeRetainedBookNamesAsync(client, normalized, state, cancellationToken);
             var staged = needsDownload
                 ? await DownloadBlobToStagingAsync(
                     client,

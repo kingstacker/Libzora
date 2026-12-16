@@ -52,9 +52,10 @@ internal sealed partial class IOSNativeFrontend
                 _previewDeletionPending = true;
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
                 return Data(("message", AccountRemovalText.For(7).Review), ("status", "review"));
-            case "settings.account.deletion.status" when _previewDeletionPending:
+            case "settings.account.deletion.status" when PreviewDeletionEnabled:
+                if (!_previewDeletionPending) return Data(("message", ""), ("status", "unknown"));
                 _previewDeletionPending = false;
-                return Data(("message", AccountRemovalText.For(7).Deleted), ("status", "accepted"));
+                return Data(("message", AccountRemovalText.For(7).Deleted), ("status", "deleted"));
             case "settings.account.profile":
                 if (_securityPreviewUser?.HasPassword != true || Text(args, "currentPassword") != SecurityPreviewPassword)
                     throw new InvalidOperationException(UiText.Get("当前密码不正确。"));

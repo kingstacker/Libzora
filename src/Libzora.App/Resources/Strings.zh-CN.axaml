@@ -3923,8 +3923,6 @@
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">请重新开启 iCloud 同步。</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">iCloud 存储空间不足。</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">当前 iCloud 同步空间使用原密钥，不能直接更换。</x:String>
-    <x:String x:Key="Ui.Account.CloudSampleOptIn">分享官方云性能数据</x:String>
-    <x:String x:Key="Ui.Account.CloudSampleConsent">仅限本次使用。为改善服务，向 Libzora 随已登录请求发送操作类型、响应耗时区间和结果类别，不含书籍内容。关闭即清空待发数据。</x:String>
     <x:String x:Key="Ui.Account.OfficialCloudStorage">官方云存储</x:String>
     <x:String x:Key="Ui.Auto.7270A51A985EE8C3">总容量 {0} · 剩余 {1}</x:String>
     <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">未开通官方云会员</x:String>
@@ -3935,4 +3933,8 @@
     <x:String x:Key="Ui.Auto.607FEE950054BF56">7 天免费试用，不自动续费。此处仅统计官方云空间。</x:String>
     <x:String x:Key="Ui.Auto.32F4F8EE00428C04">当前暂未开放试用领取。</x:String>
     <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">试用天数已更新，请确认后重新领取。</x:String>
+    <x:String x:Key="Ui.Auto.D9469994A1844D0B">导出保留期已变化，请刷新后重试。</x:String>
+    <x:String x:Key="Ui.Auto.27016F23B28AE005">当前后台未开放保留期完整导出，请稍后重试。</x:String>
+    <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">缺少单本下载所需的云端索引。未使用导出次数。</x:String>
+    <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">账号服务返回了无效的会员或设备状态。</x:String>
 </ResourceDictionary>

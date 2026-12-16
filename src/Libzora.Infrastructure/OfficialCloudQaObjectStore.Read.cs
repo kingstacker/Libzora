@@ -34,7 +34,7 @@ internal sealed partial class OfficialCloudQaObjectStore
             if (rangeStart > 0) request.Headers.Range = new RangeHeaderValue(rangeStart, null);
 
             // No auth, cookie or regional header. This client never follows a second redirect.
-            var response = await _accounts.SendCloudDataAsync(scope, _download, request, lease.Token);
+            var response = await _download.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, lease.Token);
             lease.Response = response;
             OfficialCloudWorkerUpload.RequireStatus(response);
             var partial = response.StatusCode == HttpStatusCode.PartialContent;

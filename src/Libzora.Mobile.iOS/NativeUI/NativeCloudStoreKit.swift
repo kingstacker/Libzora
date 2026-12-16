@@ -9,20 +9,32 @@ final class NativeCloudPurchase: ObservableObject {
     @Published private(set) var products: [Product] = []
     @Published private(set) var busy = false
     @Published private(set) var result: NativeStoreKitOutcome?
+    @Published private(set) var restoreResult: NativeStoreKitOutcome?
+    @Published private var restoreScope: NativeAccountScope?
+    @Published private(set) var upgrade = NativeCloudUpgradePresentation.State()
+
+    /// Keeps only an already-started restore's presentation. Not a checkout
+    /// credential; stale/mismatched accounts still cannot invoke StoreKit.
+    func restorePresentation(for expected: NativeAccountScope) -> Bool {
+        NativeCloudRestorePresentation.belongs(to: expected, operation: restoreScope,
+                                               binding: scope, session: store?.account?.scope)
+    }
     private weak var store: NativeStore?
     private var scope: NativeAccountScope?
     private var listener: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
-    private var foreground: NSObjectProtocol?
+    private var upgradeProbe: Task<Void, Never>?
+    private var pendingUpgradeProbeUpdate = false
     private var loadingID = UUID()
     private var inFlight: Set<UInt64> = []
+    private var seenRevocations: Set<UInt64> = []
 
     private var deployment: String? { Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String }
 
     deinit {
         listener?.cancel()
         recovery?.cancel()
-        if let foreground { NotificationCenter.default.removeObserver(foreground) }
+        upgradeProbe?.cancel()
     }
 
     func bind(_ store: NativeStore) {
@@ -32,15 +44,20 @@ final class NativeCloudPurchase: ObservableObject {
             : nil
         guard next != scope else { return }
         scope = next
+        seenRevocations.removeAll()
         listener?.cancel()
         recovery?.cancel()
         recovery = nil
-        if let foreground { NotificationCenter.default.removeObserver(foreground) }
-        foreground = nil
+        upgradeProbe?.cancel()
+        upgradeProbe = nil
+        pendingUpgradeProbeUpdate = false
+        upgrade = .init()
         loadingID = UUID()
         offer = nil
         products = []
         result = nil
+        restoreResult = nil
+        restoreScope = nil
         busy = false
         guard let next else { return }
         listener = Task { [weak self] in
@@ -49,11 +66,8 @@ final class NativeCloudPurchase: ObservableObject {
                 await self?.process(update, scope: next)
             }
         }
-        foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-                    object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.retryUnfinished(next) }
-        }
         retryUnfinished(next)
+        inspectVerifiedUpgrade(next)
     }
 
     private func current(_ expected: NativeAccountScope) -> Bool {
@@ -109,20 +123,38 @@ final class NativeCloudPurchase: ObservableObject {
     func perform(productId: String?, expected: NativeAccountScope) async {
         guard !busy, let offer, expected == offer.scope, current(expected) else { return }
         // A restore can ask Apple to authenticate; only the explicit Restore button calls it.
-        if productId != nil, result == .pending { return }
+        if productId != nil, result == .pending || upgrade.evidence.map({ .now < $0.deadline }) == true {
+            return
+        }
         busy = true
         loadingID = UUID()
         result = nil
+        restoreScope = productId == nil ? expected : nil
+        restoreResult = nil
+        func publish(_ outcome: NativeStoreKitOutcome) {
+            guard current(expected) else { return }
+            if productId == nil { restoreResult = outcome }
+            else { result = outcome }
+        }
         defer { if scope == expected { busy = false } }
         do {
             guard try await configuration(expected) == offer else {
-                if current(expected) { self.offer = nil; products = []; result = .unavailable }
+                if current(expected) { self.offer = nil; products = []; publish(.unavailable) }
                 return
             }
             let sandbox = await Self.verifySandboxInstall()
             guard current(expected) else { return }
-            guard sandbox else { self.offer = nil; products = []; result = .unavailable; return }
-            if productId == nil { try await AppStore.sync() }
+            guard sandbox else { self.offer = nil; products = []; publish(.unavailable); return }
+            if productId == nil {
+                try await AppStore.sync()
+                // The person may spend longer than the role proof or temporary
+                // Beta purchase window on Apple's sheet. Never reuse a stale
+                // offer to post a receipt, and never invoke Apple a second time.
+                guard try await configuration(expected) == offer else {
+                    if current(expected) { self.offer = nil; products = []; publish(.unavailable) }
+                    return
+                }
+            }
             var scopedEntries: [VerificationResult<StoreKit.Transaction>] = []
             for await entry in StoreKit.Transaction.currentEntitlements {
                 guard current(expected) else { return }
@@ -149,8 +181,8 @@ final class NativeCloudPurchase: ObservableObject {
                     outcomes.append(await deliver(entry, offer: offer))
                 }
                 guard current(expected) else { return }
-                result = outcomes.contains(.unavailable) ? .unavailable : outcomes.contains(.retry) ? .retry
-                    : outcomes.contains(.active) ? .active : outcomes.contains(.mismatch) ? .mismatch : .noneFound
+                publish(outcomes.contains(.unavailable) ? .unavailable : outcomes.contains(.retry) ? .retry
+                    : outcomes.contains(.active) ? .active : outcomes.contains(.mismatch) ? .mismatch : .noneFound)
                 return
             }
             // Do not issue a new purchase for previous/pending subscriptions or transfer someone
@@ -175,9 +207,16 @@ final class NativeCloudPurchase: ObservableObject {
             }
             if current(expected) { result = outcome }
         } catch StoreKitError.userCancelled {
-            if current(expected) { result = .cancelled }
+            publish(.cancelled)
         } catch {
-            if current(expected) { result = .retry }
+            publish(.retry)
+        }
+    }
+
+    func resumeDelivery() {
+        if let scope {
+            retryUnfinished(scope)
+            inspectVerifiedUpgrade(scope)
         }
     }
 
@@ -193,12 +232,85 @@ final class NativeCloudPurchase: ObservableObject {
     }
 
     private func process(_ entry: VerificationResult<StoreKit.Transaction>, scope expected: NativeAccountScope) async {
-        guard !busy, current(expected), case .verified(let transaction) = entry,
+        guard current(expected), case .verified(let transaction) = entry,
               transaction.appAccountToken == UUID(uuidString: expected.accountId),
-              Self.candidate(entry) != nil, let config = try? await configuration(expected),
-              !busy, current(expected) else { return }
+              Self.candidate(entry) != nil else { return }
+        let proof = Self.presentationReceipt(transaction)
+        if proof.matches(expected), proof.product == NativeCloudStoreKitProduct.plus.productId {
+            if proof.revoked || proof.upgraded || proof.expiresAt.map({ $0 <= .now }) == true {
+                downgradeUpgradePresentation(proof.id, purchasedAt: proof.purchasedAt)
+            } else {
+                inspectVerifiedUpgrade(expected, onStoreKitUpdate: true)
+            }
+        } else if proof.matches(expected), proof.upgraded {
+            inspectVerifiedUpgrade(expected, onStoreKitUpdate: true)
+        }
+        guard !busy else { return }
+        // Apple has verified that the matching-account transaction was revoked.
+        // Discard stale UI immediately; only the server may establish replacement rights.
+        if transaction.revocationDate != nil, transaction.productType == .autoRenewable,
+           transaction.ownershipType == .purchased, seenRevocations.insert(transaction.id).inserted {
+            store?.updateMembershipPresentation(expected)
+        }
+        guard let config = try? await configuration(expected), !busy, current(expected) else { return }
         let outcome = await deliver(entry, offer: config)
         if !busy, current(expected), outcome == .active { result = outcome }
+    }
+
+    func observeOfficialUpgradeResolution(_ readAt: Date, expected: NativeAccountScope) {
+        guard current(expected) else { return }
+        var next = upgrade
+        next.confirmed(targetAt: readAt)
+        if next != upgrade { upgrade = next }
+    }
+
+    private func downgradeUpgradePresentation(_ transactionId: UInt64, purchasedAt: Date) {
+        var next = upgrade
+        next.reject(transactionId, purchasedAt: purchasedAt, now: .now)
+        if next != upgrade { upgrade = next }
+    }
+
+    private static func presentationReceipt(_ transaction: StoreKit.Transaction) -> NativeCloudUpgradePresentation.Receipt {
+        .init(id: transaction.id, originalId: transaction.originalID, product: transaction.productID,
+              group: transaction.subscriptionGroupID, accountToken: transaction.appAccountToken,
+              environment: receiptEnvironment(transaction), bundle: transaction.appBundleID,
+              autoRenewable: transaction.productType == .autoRenewable, purchased: transaction.ownershipType == .purchased,
+              upgraded: transaction.isUpgraded, revoked: transaction.revocationDate != nil,
+              purchasedAt: transaction.purchaseDate, expiresAt: transaction.expirationDate)
+    }
+
+    private func inspectVerifiedUpgrade(_ expected: NativeAccountScope, onStoreKitUpdate: Bool = false) {
+        guard current(expected) else { return }
+        guard upgradeProbe == nil else {
+            if onStoreKitUpdate { pendingUpgradeProbeUpdate = true }
+            return
+        }
+        // Existing bind, genuine foreground resume, or StoreKit group update only.
+        // Never call AppStore.sync, ask to sign in, or poll membership from this probe.
+        upgradeProbe = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.current(expected) {
+                    self.upgradeProbe = nil
+                    let reevaluate = self.pendingUpgradeProbeUpdate
+                    self.pendingUpgradeProbeUpdate = false
+                    if reevaluate { self.inspectVerifiedUpgrade(expected) }
+                }
+            }
+            guard let previous = await StoreKit.Transaction.latest(for: NativeCloudStoreKitProduct.basic.productId),
+                  self.current(expected), case .verified(let old) = previous else { return }
+            for await entry in StoreKit.Transaction.currentEntitlements {
+                guard self.current(expected) else { return }
+                guard case .verified(let target) = entry,
+                      let proof = NativeCloudUpgradePresentation.Evidence.fromVerifiedReceipts(
+                        old: Self.presentationReceipt(old), target: Self.presentationReceipt(target),
+                        scope: expected, deployment: self.deployment, now: .now) else { continue }
+                var next = self.upgrade
+                next.observe(proof, expected: expected, now: .now)
+                if next != self.upgrade { self.upgrade = next }
+                break
+            }
+        }
     }
 
     private static func receiptEnvironment(_ transaction: StoreKit.Transaction) -> String {
@@ -229,15 +341,25 @@ final class NativeCloudPurchase: ObservableObject {
         do {
             let reply: NativeCloudStoreKitAcknowledgement = try await store.request(
                 "settings.membership.storekit.cloud.verify", args, timeoutNanoseconds: 45_000_000_000)
-            guard current(offer.scope), reply.outcome == .active else { return .retry }
+            guard current(offer.scope), reply.outcome(for: String(transaction.id)) == .active else { return .retry }
             await transaction.finish()
-            if current(offer.scope) { store.accountDevicesRevision += 1 }
+            if current(offer.scope) {
+                // A verified delivery ACK is not an effective-plan ACK. Keep
+                // the current display on Plus delivery while refreshing once.
+                store.updateMembershipPresentation(offer.scope,
+                    discardCurrent: transaction.productID != NativeCloudStoreKitProduct.plus.productId
+                        && !transaction.isUpgraded && upgrade.evidence == nil)
+            }
             return .active
         } catch {
             // Leave unfinished: neither a local verified receipt nor transport failure grants access.
             guard current(offer.scope) else { return .retry }
             switch (error as? NativeFailure)?.code {
-            case "transaction_account_mismatch": return .mismatch
+            case "transaction_account_mismatch":
+                if transaction.productID == NativeCloudStoreKitProduct.plus.productId {
+                    downgradeUpgradePresentation(transaction.id, purchasedAt: transaction.purchaseDate)
+                }
+                return .mismatch
             case "cloud_storekit_disabled":
                 self.offer = nil
                 products = []
@@ -248,52 +370,74 @@ final class NativeCloudPurchase: ObservableObject {
     }
 }
 
+
 struct NativeCloudStoreKitSection: View {
+    @Environment(\.locale) private var uiLocale
     @ObservedObject var purchase: NativeCloudPurchase
     let scope: NativeAccountScope
-    let activePlan: String?
+    let product: NativeCloudStoreKitProduct
+    let activePlan: NativeCloudStoreKitProduct?
+    let checkoutAuthorized: Bool
+    let upgradePending: Bool
 
     var body: some View {
         Section {
-            if purchase.offer?.scope == scope, !purchase.products.isEmpty {
-                if activePlan == "cloud" || activePlan == "cloud_plus" {
+            if upgradePending {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("升级确认中")).accessibilityIdentifier("membership.cloud.upgradePending")
+                    Text(L("确认前继续使用当前套餐，无需再次购买。"))
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                if activePlan != nil {
                     Text(L("请在 Apple 账号的订阅设置中管理现有订阅。"))
                         .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ForEach(purchase.products, id: \.id) { product in
-                        Button(L("{0} · {1}/年", product.id == NativeCloudStoreKitProduct.basic.productId
-                                 ? "Cloud 5 GB" : "Cloud Plus 20 GB", product.displayPrice)) {
-                            Task { await purchase.perform(productId: product.id, expected: scope) }
+                }
+                if checkoutAuthorized, purchase.offer?.scope == scope,
+                   let found = purchase.products.first(where: { $0.id == product.productId }) {
+                    if activePlan == nil {
+                        Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
+                            Task { await purchase.perform(productId: found.id, expected: scope) }
                         }
                         .disabled(purchase.busy || purchase.result == .pending)
-                        .accessibilityIdentifier("membership.cloud.subscribe." + product.id)
+                        .accessibilityIdentifier("membership.cloud.subscribe." + found.id)
+                    }
+                    Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
+                        .disabled(purchase.busy)
+                        .accessibilityIdentifier("membership.cloud.restore")
+                } else if activePlan == nil, !purchase.busy {
+                    Text(L("官方云订阅尚未开放。")).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("membership.cloud.unavailable")
+                    if checkoutAuthorized {
+                        Button(L("刷新权益")) { Task { await purchase.load(scope) } }.disabled(purchase.busy)
                     }
                 }
-                Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
-                    .disabled(purchase.busy)
-                    .accessibilityIdentifier("membership.cloud.restore")
-            } else {
-                Text(L("官方云订阅尚未开放。")).font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("membership.cloud.unavailable")
-                Button(L("刷新权益")) { Task { await purchase.load(scope) } }.disabled(purchase.busy)
             }
             if purchase.busy { ProgressView() }
-            if let message {
+            if !upgradePending, let message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("membership.cloud.purchaseStatus")
             }
         } header: {
             Text(L("官方云订阅"))
         } footer: {
-            if purchase.offer?.scope == scope {
+            if checkoutAuthorized, purchase.offer?.scope == scope {
                 Text(L("当前使用 Apple 沙盒测试，不实际收费。订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。"))
             }
         }
-        .task(id: scope) { await purchase.load(scope) }
+        .task(id: checkoutAuthorized ? scope : nil) {
+            if checkoutAuthorized { await purchase.load(scope) }
+        }
     }
 
     private var message: String? {
-        switch purchase.result {
+        let hasRestore = purchase.restorePresentation(for: scope)
+        let result = hasRestore ? purchase.restoreResult : purchase.result
+        if NativeCloudUpgradePresentation.supersedesUnconfirmedMessage(activePlan: activePlan, receipt: result) {
+            return nil
+        }
+        if hasRestore, result == .unavailable { return L("暂时无法确认购买。请稍后恢复购买，无需再次付款。") }
+        switch result {
         case .active: return L("已核验订阅记录，云空间以当前权益为准。")
         case .pending: return L("等待 Apple 批准，无需重复购买。")
         case .retry: return L("暂时无法确认购买。请稍后恢复购买，无需再次付款。")

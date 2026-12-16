@@ -85,6 +85,10 @@ internal sealed partial class IOSNativeFrontend
             Publish(Data(("type", "language"), ("language", UiText.CurrentLanguage)));
             _reader?.NativeRefreshUiText();
         };
+        // UIKit also becomes active when Control Center or a system sheet closes.
+        // Keep reader rendering events intact but run resume work only after
+        // real background. Attachment and native service startup do initial checks.
+        var checkAccountsOnActivation = UIApplication.SharedApplication.ApplicationState == UIApplicationState.Background;
         _observers.Add(UIApplication.Notifications.ObserveDidBecomeActive((_, _) =>
         {
             _diagnostics.Prune();
@@ -93,8 +97,12 @@ internal sealed partial class IOSNativeFrontend
             shell.UiLanguage?.Refresh();
             ResumeReaderSurfaceRendering(_reader);
             _reader?.Resume();
-            _ = shell.CheckDevicesIfDueAsync();
-            _ = RefreshMemberPerksAsync(force: false);
+            if (checkAccountsOnActivation)
+            {
+                checkAccountsOnActivation = false;
+                _ = shell.CheckDevicesIfDueAsync();
+                _ = RefreshMemberPerksAsync(force: false);
+            }
         }));
         _observers.Add(UIApplication.Notifications.ObserveWillResignActive((_, _) =>
         {
@@ -111,6 +119,7 @@ internal sealed partial class IOSNativeFrontend
         }));
         _observers.Add(UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
         {
+            checkAccountsOnActivation = true;
             PauseReaderSurfaceRendering(_reader);
         }));
 

@@ -1,4 +1,3 @@
-using Avalonia.Controls;
 using Avalonia.Threading;
 using Libzora.Core;
 
@@ -74,21 +73,6 @@ public partial class AccountCenterView
         }
     }
 
-    private async void OnCloudSampleClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        if (_officialCloudScope is not { } scope || _accounts is null) return;
-        CloudSampleOptIn.IsEnabled = false;
-        try
-        {
-            await _accounts.SetCloudMetricsAsync(scope, CloudSampleOptIn.IsChecked == true, CancellationToken.None);
-        }
-        finally
-        {
-            CloudSampleOptIn.IsEnabled = true;
-            if (_officialCloudScope == scope) CloudSampleOptIn.IsChecked = _accounts.CloudMetricsEnabled(scope);
-        }
-    }
-
     private void PresentOfficialCloudStorage()
     {
         _officialCloudExpiry?.Stop();
@@ -100,14 +84,6 @@ public partial class AccountCenterView
         var visible = _officialCloudActive && _officialCloudScope is not null && _status?.ExpiresAt > now
             && state != OfficialCloudStorageState.NotApplicable;
         OfficialCloudStorageCard.IsVisible = visible;
-        CloudSamplePermission.IsVisible = visible && _officialCloudScope is { } active
-            && Libzora.Infrastructure.AccountService.SupportsCloudMetrics(active);
-        // Never show a blank consent control if this locale's catalog predates the feature.
-        CloudSampleOptIn.Content = Avalonia.Application.Current?.FindResource("Ui.Account.CloudSampleOptIn")?.ToString()
-            ?? "Share Libzora Cloud performance data";
-        CloudSampleConsent.Text = Avalonia.Application.Current?.FindResource("Ui.Account.CloudSampleConsent")?.ToString()
-            ?? "This session only. To improve the service, signed-in requests to Libzora include the operation, response time range and result category, never book contents. Turning this off clears pending samples.";
-        CloudSampleOptIn.IsChecked = _officialCloudScope is { } scope && _accounts?.CloudMetricsEnabled(scope) == true;
         var showCapacity = visible && state == OfficialCloudStorageState.Available;
         var showTrial = showCapacity && _officialCloudStorage?.Plan == "trial";
         OfficialCloudCapacityText.IsVisible = showCapacity;

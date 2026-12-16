@@ -7,16 +7,17 @@ struct NativeOfficialCloudStorageSection: View {
     let loading: Bool
     let failed: Bool
     let refresh: () -> Void
+    var accountPresentation = false
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         Section(L("官方云空间")) {
             if let observation {
-                TimelineView(.explicit(observation.redrawDates)) { _ in
+                TimelineView(.explicit(accountPresentation ? observation.accountRedrawDates : observation.redrawDates)) { _ in
                     let now = Date()
-                    status(observation.value.display(at: now, checkedAt: observation.receivedAt),
+                    status(observation.value.display(at: now, checkedAt: observation.receivedAt, accountPresentation: accountPresentation),
                            trial: observation.value.trial(at: now, checkedAt: observation.receivedAt,
-                                                          eligible: false, activeMembership: false))
+                                                          eligible: false, activeMembership: false, accountPresentation: accountPresentation))
                 }
             } else if loading {
                 ProgressView(L("正在读取官方云空间…"))

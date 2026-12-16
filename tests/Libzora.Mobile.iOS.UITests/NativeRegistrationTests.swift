@@ -753,11 +753,25 @@ final class NativeAccountSecurityTests: XCTestCase {
         reveal(confirm)
         XCTAssertTrue(confirm.isEnabled)
         confirm.tap()
+        let secondConfirm = app.buttons["account.deletion.finalConfirm"]
+        XCTAssertTrue(secondConfirm.waitForExistence(timeout: 10))
+        secondConfirm.tap()
+        let message = app.staticTexts["account.deletion.progress.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 15), "Accepted request should open its progress directly")
+        XCTAssertEqual(message.label, "删除申请已提交，等待人工审核。")
+        app.buttons["account.deletion.progress.done"].tap()
+
         let receipt = app.buttons["account.deletion.status"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["account.deletion.open"].exists)
         receipt.tap()
-        XCTAssertTrue(wait { !receipt.exists })
+        XCTAssertTrue(wait { message.exists && message.label == "账号已删除。" })
+        XCTAssertFalse(app.buttons["account.deletion.progress.refresh"].exists)
+        app.buttons["account.deletion.progress.done"].tap()
+
+        XCTAssertTrue(receipt.waitForExistence(timeout: 10), "Login-page entry remains after terminal receipt is consumed")
+        receipt.tap()
+        XCTAssertTrue(wait { message.exists && message.label.contains("这台设备没有可查询的注销申请") })
     }
 
     func testSecuritySheetsRejectSwipeDismissDuringSubmittedMutations() {

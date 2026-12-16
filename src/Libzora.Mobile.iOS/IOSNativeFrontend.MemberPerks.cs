@@ -198,7 +198,7 @@ internal sealed partial class IOSNativeFrontend
             if (!_shell.Preferences.Current.OnboardingAccepted || _shell.Services.NetworkPermit.IsCancellationRequested
                 || !IOSMemberPerks.CanVerify(current, DateTimeOffset.UtcNow) || _perkRefreshInFlight
                 || (!force && DateTimeOffset.UtcNow >= _lastPerkRefresh
-                    && DateTimeOffset.UtcNow - _lastPerkRefresh < TimeSpan.FromMinutes(1))) return;
+                    && DateTimeOffset.UtcNow - _lastPerkRefresh < TimeSpan.FromMinutes(5))) return;
             _perkRefreshInFlight = true;
             _lastPerkRefresh = DateTimeOffset.UtcNow;
             try { await _shell.Modules.Accounts.Membership.RefreshAsync(); }

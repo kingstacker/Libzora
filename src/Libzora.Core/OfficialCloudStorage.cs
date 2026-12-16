@@ -7,7 +7,9 @@ public enum OfficialCloudStorageState { NotApplicable, Unavailable, Disabled, No
 public sealed record OfficialCloudStorageStatus(
     OfficialCloudStorageState State, long QuotaBytes = 0, long UsedBytes = 0,
     long PendingBytes = 0, DateTimeOffset? ExpiresAt = null, string? Plan = null, bool TrialEnabled = false, bool SyncOffered = false,
-    OfficialCloudRetention? Retention = null)
+    OfficialCloudRetention? Retention = null, string? SubscriptionSource = null,
+    long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
+    DateTimeOffset? PendingUpgradeExpiresAt = null)
 {
     public bool SyncAvailable => (Retention is null or { CloudDataStatus: "active" }) && SyncOffered && State == OfficialCloudStorageState.Available
         && Plan is "trial" or "cloud" or "cloud_plus" && ExpiresAt is not null;

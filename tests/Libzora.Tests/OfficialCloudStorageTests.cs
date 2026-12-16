@@ -39,6 +39,93 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "cloud", "app_store", "app_store")]
+    [InlineData(true, "cloud_plus", "app_store_sandbox", "app_store_sandbox")]
+    [InlineData(true, "cloud", "app_store", null)]
+    [InlineData(false, "cloud_plus", "app_store_sandbox", null)]
+    [InlineData(true, "trial", "app_store_sandbox", null)]
+    [InlineData(false, "cloud", "admin_grant", null)]
+    [InlineData(false, "cloud", null, null)]
+    [InlineData(false, "cloud", "malformed_number", null)]
+    public async Task SubscriptionSourceRequiresAnExplicitProviderInTheSameTrustedEnvironment(
+        bool sandbox, string plan, string? source, string? expected)
+    {
+        var quota = plan == "trial" ? 500_000_000L : plan == "cloud_plus" ? 20_000_000_000L : 5_000_000_000L;
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { version = 1, plan, quotaBytes = quota,
+                    usedBytes = 4_000_000L, pendingBytes = 1_000_000L, expiresAt = Future, hasHistory = true,
+                    subscriptionSource = source == "malformed_number" ? (object)7 : source })
+            })
+        };
+        using var client = new HttpClient(handler);
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin, officialCloudProduct: true, officialCloudProductSandbox: sandbox);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Available, result.State);
+        Assert.Equal(expected, result.SubscriptionSource);
+        Assert.Equal(4_000_000L, result.UsedBytes);
+        Assert.Equal(quota - 5_000_000L, result.RemainingBytes);
+    }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("old_server")]
+    [InlineData("wrong_target")]
+    [InlineData("malformed_target")]
+    [InlineData("malformed_deadline")]
+    [InlineData("expired_hint")]
+    [InlineData("overlong_hint")]
+    [InlineData("plus_already_effective")]
+    [InlineData("manual_grant")]
+    [InlineData("production")]
+    public async Task PendingUpgradeNeverChangesBasePlanQuotaOrAccess(string scenario)
+    {
+        var sandbox = scenario != "production";
+        var presentedPlan = scenario == "plus_already_effective" ? "cloud_plus" : "cloud";
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(6);
+        var paidSource = scenario == "manual_grant" ? "admin_grant" : sandbox ? "app_store_sandbox" : "app_store";
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    version = 1, plan = presentedPlan, quotaBytes = 500_000_000L,
+                    usedBytes = 4_000_000L, pendingBytes = 1_000_000L, expiresAt = Future, hasHistory = true,
+                    subscriptionSource = paidSource,
+                    pendingUpgradePlan = scenario switch
+                    {
+                        "old_server" => null, "wrong_target" => "cloud", "malformed_target" => (object)9, _ => "cloud_plus"
+                    },
+                    pendingUpgradeExpiresAt = scenario switch
+                    {
+                        "old_server" => null, "malformed_deadline" => (object)"yesterday",
+                        "expired_hint" => DateTimeOffset.UtcNow.AddMinutes(-1),
+                        "overlong_hint" => DateTimeOffset.UtcNow.AddMinutes(21), _ => deadline
+                    }
+                })
+            })
+        };
+        using var client = new HttpClient(handler);
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: sandbox);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(scenario == "valid" ? deadline : (DateTimeOffset?)null, result.PendingUpgradeExpiresAt);
+        Assert.Equal(presentedPlan, result.Plan);
+        Assert.Equal(Future, result.ExpiresAt);
+        Assert.Equal(495_000_000L, result.RemainingBytes);
+        Assert.False(result.SyncAvailable);
+    }
+
+    [Theory]
     [InlineData("trial", 500_000_000, true, true, OfficialCloudStorageState.Available, "trial")]
     [InlineData("trial", 500_000_000, false, true, OfficialCloudStorageState.Available, "trial")]
     [InlineData("cloud_plus", 20_000_000_000, true, true, OfficialCloudStorageState.Available, "cloud_plus")]

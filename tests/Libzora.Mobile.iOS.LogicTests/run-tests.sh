@@ -109,6 +109,14 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAccountSecurityPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeMembershipReadPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeOfficialCloudStorage.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeMembershipReadPolicyTests.swift" \
+  -o "$output/native-membership-read-tests"
+"$output/native-membership-read-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAccountSecurityPolicy.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeStoreKitPolicy.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeCloudStoreKitPolicy.swift" \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeCloudStoreKitLogicTests.swift" \
@@ -116,6 +124,8 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
 "$output/native-cloud-storekit-tests"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeAccountSecurityPolicy.swift" \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeMembershipReadPolicy.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeOfficialCloudStorage.swift" \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeOfficialCloudStorageTests.swift" \
   -o "$output/native-official-cloud-storage-tests"

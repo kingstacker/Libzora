@@ -32,6 +32,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     public bool FailNextFeedback { get; set; }
     public int OfficialCloudRequests { get; private set; }
     public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? OfficialCloudReply { get; set; }
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? RetentionExportReply { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
@@ -83,6 +84,12 @@ public sealed class AccountHttpHandler : HttpMessageHandler
             };
         }
         var path = request.RequestUri.AbsolutePath;
+        if (RetentionExportReply is { } retained && path is ("/api/cloud-sync/retention/export" or "/api/cloud-sync/objects"))
+        {
+            if (request.Headers.Authorization?.Parameter != session.Token || session.Revoked)
+                return new(HttpStatusCode.Unauthorized);
+            return await retained(request, token);
+        }
         if (path == "/api/cloud-sync/status")
         {
             OfficialCloudRequests++;

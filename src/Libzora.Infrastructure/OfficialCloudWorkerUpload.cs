@@ -156,7 +156,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         request.Headers.Add("X-Libzora-Upload-Ticket", ticket);
         try
         {
-            using var response = await _accounts.SendCloudDataAsync(scope, _worker, request, token);
+            using var response = await _worker.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             RequireStatus(response);
             if (response.StatusCode != HttpStatusCode.NoContent) throw InvalidWire();
         }

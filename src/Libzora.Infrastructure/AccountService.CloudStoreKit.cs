@@ -8,7 +8,8 @@ using Libzora.Core;
 namespace Libzora.Infrastructure;
 
 public sealed record CloudStoreKitProduct(string ProductId, string Plan, long QuotaBytes);
-public sealed record CloudStoreKitConfiguration(bool Enabled, CloudStoreKitProduct[] Products, Guid? AppAccountToken);
+public sealed record CloudStoreKitConfiguration(bool Enabled, CloudStoreKitProduct[] Products, Guid? AppAccountToken,
+    string? TransactionEnvironment = null);
 public sealed record CloudStoreKitEntitlement(string? Plan, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? HasHistory);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
@@ -20,9 +21,9 @@ public sealed partial class AccountService
 {
     private static readonly CloudStoreKitConfiguration CloudStoreKitDisabled = new(false, [], null);
     private static readonly CloudStoreKitProduct CloudStoreKitBasic = new(
-        "com.kingstacker.libzora.cloud.annual", "cloud", 5_000_000_000);
+        "com.kingstacker.libzora.cloud.annual", "cloud", FullBetaCloudQuotaBytes);
     private static readonly CloudStoreKitProduct CloudStoreKitPlus = new(
-        "com.kingstacker.libzora.cloud.plus.annual", "cloud_plus", 20_000_000_000);
+        "com.kingstacker.libzora.cloud.plus.annual", "cloud_plus", FullBetaCloudQuotaBytes);
 
     public async Task<CloudStoreKitConfiguration> GetCloudStoreKitConfigurationAsync(AccountChangeScope scope,
         CancellationToken token = default)
@@ -104,21 +105,19 @@ public sealed partial class AccountService
         var result = await ReadAsync(response, CloudStoreKitJsonContext.Default.CloudStoreKitConfiguration,
             token, maximumBytes: 4096);
         RequireCloudStoreKitScope(scope);
-        if (response.StatusCode != HttpStatusCode.OK || !result.Enabled || result.AppAccountToken != scope.AccountId
+        if (response.StatusCode != HttpStatusCode.OK || !result.Enabled || result.TransactionEnvironment != "sandbox" || result.AppAccountToken != scope.AccountId
             || result.Products is not { Length: 2 } products || !products.Contains(CloudStoreKitBasic)
             || !products.Contains(CloudStoreKitPlus))
             return CloudStoreKitDisabled;
         // Canonical order: a recheck compares offers regardless of JSON order.
-        return new(true, [CloudStoreKitBasic, CloudStoreKitPlus], scope.AccountId);
+        return new(true, [CloudStoreKitBasic, CloudStoreKitPlus], scope.AccountId, "sandbox");
     }
 
     private static bool ValidCloudStoreKitEntitlement(CloudStoreKitEntitlement state) =>
         state.HasHistory is not null && (state.Plan, state.QuotaBytes, state.ExpiresAt) switch
         {
             (null, 0L, null) => true,
-            ("trial", 500_000_000L, not null) => state.HasHistory == true,
-            ("cloud", 5_000_000_000L, not null) => state.HasHistory == true,
-            ("cloud_plus", 20_000_000_000L, not null) => state.HasHistory == true,
+            ("trial" or "cloud" or "cloud_plus", FullBetaCloudQuotaBytes, not null) => state.HasHistory == true,
             _ => false
         };
 }

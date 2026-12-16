@@ -13,9 +13,9 @@ public sealed partial class OfficialCloudQaObjectStoreTests
 
     private static CloudStoreKitConfiguration AppleCloudConfiguration(Guid token) => new(true,
     [
-        new(AppleCloudPlus, "cloud_plus", 20_000_000_000),
-        new(AppleCloudBasic, "cloud", 5_000_000_000)
-    ], token);
+        new(AppleCloudPlus, "cloud_plus", 500_000_000),
+        new(AppleCloudBasic, "cloud", 500_000_000)
+    ], token, "sandbox");
 
     [Theory]
     [InlineData("internal", "enabled", true)]
@@ -24,6 +24,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     [InlineData("internal", "wrong_account", false)]
     [InlineData("internal", "duplicate_sku", false)]
     [InlineData("internal", "wrong_quota", false)]
+    [InlineData("internal", "wrong_environment", false)]
+    [InlineData("internal", "missing_environment", false)]
     [InlineData("unclaimed", "enabled", false)]
     [InlineData("active", "enabled", false)]
     [InlineData("read_only", "enabled", false)]
@@ -53,6 +55,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 "disabled" => Reply(new CloudStoreKitConfiguration(false, [], null)),
                 "wrong_account" => Reply(config with { AppAccountToken = Guid.NewGuid() }),
                 "duplicate_sku" => Reply(config with { Products = [config.Products[0], config.Products[0]] }),
+                "wrong_environment" => Reply(config with { TransactionEnvironment = "production" }),
+                "missing_environment" => Reply(config with { TransactionEnvironment = null }),
                 "wrong_quota" => Reply(config with { Products = [config.Products[0], config.Products[1] with { QuotaBytes = 1L }] }),
                 _ => Reply(config)
             });
@@ -117,8 +121,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                     }
                     return ack switch
                     {
-                        "cloud" => Reply(new CloudStoreKitEntitlement("cloud", 5_000_000_000, end, true)),
-                        "cloud_plus" => Reply(new CloudStoreKitEntitlement("cloud_plus", 20_000_000_000, end, true)),
+                        "cloud" => Reply(new CloudStoreKitEntitlement("cloud", 500_000_000, end, true)),
+                        "cloud_plus" => Reply(new CloudStoreKitEntitlement("cloud_plus", 500_000_000, end, true)),
                         "trial" => Reply(new CloudStoreKitEntitlement("trial", 500_000_000, end, true)),
                         "inactive" => Reply(new CloudStoreKitEntitlement(null, 0, null, true)),
                         "bad_reply" => Reply(new CloudStoreKitEntitlement("cloud_plus", 5_000_000_000, end, false)),

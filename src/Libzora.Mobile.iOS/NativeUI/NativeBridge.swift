@@ -273,6 +273,7 @@ final class NativeStore: ObservableObject {
     @Published var restoringReader = false
     let syncPurchase = NativeSyncPurchase()
     let cloudPurchase = NativeCloudPurchase()
+    let membershipReads = NativeAccountMembershipReads()
     @Published var syncPurchaseEnabled = false {
         didSet { syncPurchase.bind(self) }
     }
@@ -303,6 +304,10 @@ final class NativeStore: ObservableObject {
     }
     var accountRevision = 0
     @Published var accountDevicesRevision = 0
+    func updateMembershipPresentation(_ scope: NativeAccountScope, discardCurrent: Bool = true) {
+        guard account?.scope == scope, account?.requiresDataRestart == false else { return }
+        membershipReads.refresh(scope, discardCurrent: discardCurrent)
+    }
     @Published var syncAccessRevision = 0
     @Published var memberPerksUnlocked = false
     var accountRefreshTask: Task<Void, Never>?
@@ -360,6 +365,9 @@ final class NativeStore: ObservableObject {
     private var launchStarted = false
     private var libraryChangedDuringLaunch = false
     private var appleRevokedCancellable: AnyCancellable?
+    private var membershipResumeCancellable: AnyCancellable?
+    var membershipForeground = NativeMembershipForeground(
+        uiKitIsBackground: UIApplication.shared.applicationState == .background)
 
     init(handler: @escaping ManagedRequest, readerController: UIViewController) {
         self.handler = handler
@@ -370,6 +378,7 @@ final class NativeStore: ObservableObject {
         pendingReaderRestore = savedReader
         restoringReader = savedReader != nil
         appleRevokedCancellable = observeAppleCredentials()
+        membershipResumeCancellable = observeMembershipResumption()
         refreshAccountForCredentialCheck()
         Task { [weak self] in
             guard let self else { return }

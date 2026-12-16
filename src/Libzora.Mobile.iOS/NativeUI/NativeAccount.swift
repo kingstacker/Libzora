@@ -1,5 +1,6 @@
 import AuthenticationServices
 import SwiftUI
+import UIKit
 
 struct NativeRemovalResult: Decodable {
     let message: String
@@ -18,6 +19,16 @@ struct NativeRemovalOptions: Decodable {
 
 struct NativeAccountPage: View {
     @ObservedObject var store: NativeStore
+    // NativeShell is embedded in UIHostingController, like the reader's speech
+    // dock. SwiftUI scenePhase is not a reliable app-foreground signal here.
+    @State private var membershipForeground = NativeMembershipForeground(
+        uiKitIsBackground: UIApplication.shared.applicationState == .background)
+    @ObservedObject private var membershipReads: NativeAccountMembershipReads
+
+    init(store: NativeStore) {
+        self.store = store
+        self.membershipReads = store.membershipReads
+    }
     @State private var serverUrl = ""
     @State private var verificationResendAt = Date.distantPast
     @State private var registrationNow = Date()
@@ -29,10 +40,16 @@ struct NativeAccountPage: View {
     @State private var showingEditProfile = false
     @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
-    @State private var deleting = false
+    @State private var didLoadAccountOnThisEntry = false
+    @State private var didReadRemovalOptions = false
+    @State private var removalOptionsGeneration: Int64?
     @State private var removal: NativeRemovalOptions?
     @State private var removalScope: NativeAccountScope?
     @State private var receiptCheckBusy = false
+    @State private var showingDeletionProgress = false
+    @State private var pendingDeletionResult: NativeRemovalResult?
+    @State private var deletionProgressMessage = ""
+    @State private var deletionProgressCanRefresh = true
     @State private var loading = true
     @State private var busy = false
     @State private var status = ""
@@ -78,24 +95,38 @@ struct NativeAccountPage: View {
                 status = message
             }
         }
-        .sheet(isPresented: $showingCloseAccount) {
+        .sheet(isPresented: $showingCloseAccount, onDismiss: deletionConfirmationDismissed) {
             if let removal, let scope = removalScope {
-                NativeCloseAccountSheet(store: store, isPresented: $showingCloseAccount,
-                                        options: removal, deleting: deleting, scope: scope) { message in
-                    serverUrl = store.account?.serverUrl ?? serverUrl
-                    status = message
-                    store.showToast(message)
+                NativeAccountErasureSheet(store: store, isPresented: $showingCloseAccount,
+                                          options: removal, scope: scope) { result in
+                    pendingDeletionResult = result
                 }
             }
         }
-        .task { await load() }
-        .task(id: store.account?.sessionGeneration) { await loadRemovalOptions() }
-        .onChange(of: showingCloseAccount) { visible in
-            if !visible { Task { await loadRemovalOptions() } }
+        .task {
+            guard !didLoadAccountOnThisEntry else { return }
+            await load()
+            if !Task.isCancelled { didLoadAccountOnThisEntry = true }
         }
+        .task(id: store.account?.sessionGeneration) {
+            let generation = store.account?.sessionGeneration
+            guard !didReadRemovalOptions || removalOptionsGeneration != generation else { return }
+            await loadRemovalOptions()
+            if !Task.isCancelled {
+                removalOptionsGeneration = generation
+                didReadRemovalOptions = true
+            }
+        }
+        .sheet(isPresented: $showingDeletionProgress) { deletionProgressSheet }
         .safeAreaInset(edge: .bottom) {
-            if removal?.hasReceipt == true, let account = store.account, let options = removal {
-                Button(options.text.checkStatus) { checkReceipt(account) }
+            if let account = store.account,
+               NativeDeletionProgressPolicy.showsEntry(isLoggedIn: account.isLoggedIn, hasReceipt: removal?.hasReceipt == true) {
+                Button(L("查询注销进度")) {
+                    deletionProgressMessage = ""
+                    deletionProgressCanRefresh = true
+                    showingDeletionProgress = true
+                    checkReceipt(account)
+                }
                     .font(NativeTheme.font(13))
                     .disabled(receiptCheckBusy || busy || loading)
                     .padding(.vertical, 10).frame(maxWidth: .infinity)
@@ -107,15 +138,38 @@ struct NativeAccountPage: View {
         .onChange(of: store.account?.scope) { _ in
             emailCodeSent = false; emailCode = ""; verificationResendAt = .distantPast; linkPassword = ""
         }
+        .onAppear {
+            let state = UIApplication.shared.applicationState
+            if state != .inactive { membershipForeground.observe(.snapshot(background: state == .background)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            membershipForeground.observe(.didBecomeActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            membershipForeground.observe(.didEnterBackground)
+        }
         .onDisappear { actionTask?.cancel(); linkPassword = "" }
     }
 
+    private var fullBeta: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
+    }
+
+    private var membershipScope: NativeAccountScope? {
+        guard let account = store.account, !account.requiresDataRestart, store.isAccountAvailable(for: account.region) else { return nil }
+        return account.scope
+    }
+
     private var signedInForm: some View {
-        NativeForm {
+        let key = membershipReads.request(scope: membershipScope,
+                                          foreground: membershipForeground.isForeground, automatic: store.canRefreshAutomatically)
+        let catalogAvailable = !fullBeta || membershipReads.allowsPaidCatalog(for: key)
+        return NativeForm {
             if let account = store.account, account.isLoggedIn {
                 restartNotice
-                NativeMembershipSections(store: store, onSignOut: { signOut() },
-                                         signingOut: busy, accountStatus: status)
+                NativeMembershipSections(store: store, membershipReads: membershipReads, cloudPurchase: store.cloudPurchase,
+                    membershipReadKey: key, paidCatalogAvailable: catalogAvailable,
+                    onSignOut: { signOut() }, signingOut: busy, accountStatus: status)
                 emailVerificationSection
                 accountSecuritySection
                 if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
@@ -124,6 +178,13 @@ struct NativeAccountPage: View {
         }
         .textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
         .id("account.signed-in")
+        // Attach to the stable List, not to each conditional section in a Group.
+        .task(id: key) { await membershipReads.readAccount(key, store: store) }
+        .task(id: membershipReads.nextRead(for: key)) {
+            if let deadline = membershipReads.nextRead(for: key) {
+                await membershipReads.readWhenDue(key, at: deadline, store: store)
+            }
+        }
     }
 
     /// A region switch reloads the region's account automatically, so the
@@ -411,7 +472,52 @@ struct NativeAccountPage: View {
         removalScope = account.scope
     }
 
+    private func deletionConfirmationDismissed() {
+        if let result = pendingDeletionResult {
+            pendingDeletionResult = nil
+            serverUrl = store.account?.serverUrl ?? serverUrl
+            deletionProgressMessage = result.message
+            deletionProgressCanRefresh = NativeDeletionProgressPolicy.canRefresh(hasLocalResult: true, status: result.status)
+            showingDeletionProgress = true
+        }
+        Task { await loadRemovalOptions() }
+    }
+
+    private var deletionProgressSheet: some View {
+        NavigationView {
+            NativeForm {
+                Section {
+                    if receiptCheckBusy {
+                        ProgressView().accessibilityIdentifier("account.deletion.progress.loading")
+                    } else {
+                        Text(deletionProgressMessage)
+                            .font(NativeTheme.font())
+                            .accessibilityIdentifier("account.deletion.progress.message")
+                    }
+                    if deletionProgressCanRefresh {
+                        Button(L("刷新")) {
+                            if let account = store.account { checkReceipt(account) }
+                        }
+                        .disabled(receiptCheckBusy)
+                        .accessibilityIdentifier("account.deletion.progress.refresh")
+                    }
+                }
+            }
+            .navigationTitle(L("注销进度"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("完成")) { showingDeletionProgress = false }
+                        .accessibilityIdentifier("account.deletion.progress.done")
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .accessibilityIdentifier("account.deletion.progress")
+    }
+
     private func checkReceipt(_ account: AccountStatus) {
+        guard !receiptCheckBusy else { return }
         receiptCheckBusy = true
         Task {
             defer { receiptCheckBusy = false }
@@ -421,31 +527,42 @@ struct NativeAccountPage: View {
                     "expectedSessionGeneration": account.sessionGeneration ?? 0
                 ])
                 if let scope = account.scope, result.status == "accepted" { NativeAppleCredentialStore.forget(scope) }
-                guard account.region == store.account?.region else { return }
-                status = result.message
-                store.showToast(result.message)
+                guard sameReceiptScope(account) else { return }
+                deletionProgressMessage = result.message.isEmpty
+                    ? L("这台设备没有可查询的注销申请。请使用提交申请的设备查询。")
+                    : result.message
+                deletionProgressCanRefresh = NativeDeletionProgressPolicy.canRefresh(hasLocalResult: !result.message.isEmpty, status: result.status)
                 await loadRemovalOptions()
-            } catch { store.showToast(error.localizedDescription) }
+            } catch {
+                guard sameReceiptScope(account) else { return }
+                deletionProgressMessage = L("暂时无法查询，请联网后重试。")
+                deletionProgressCanRefresh = true
+            }
         }
+    }
+
+    private func sameReceiptScope(_ requested: AccountStatus) -> Bool {
+        guard let current = store.account else { return false }
+        return NativeDeletionProgressPolicy.acceptsCallback(
+            sameEndpoint: requested.region == current.region && requested.serverUrl == current.serverUrl,
+            currentIsLoggedIn: current.isLoggedIn,
+            requested: requested.scope,
+            current: current.scope)
     }
 
     @ViewBuilder private var closeAccountSection: some View {
         if let removal, let scope = removalScope, scope == store.account?.scope {
             Section {
-                Button(removal.text.disableTitle, role: .destructive) {
-                    deleting = false
+                Button(L("注销账号"), role: .destructive) {
+                    guard removal.reviewDays > 0, scope == store.account?.scope else { return }
                     showingCloseAccount = true
                 }
-                .accessibilityIdentifier("account.close.open")
-            } footer: { accountFooterText(removal.text.disableWarning) }
-            if removal.reviewDays > 0 {
-                Section {
-                    Button(removal.text.deleteTitle, role: .destructive) {
-                        deleting = true
-                        showingCloseAccount = true
-                    }
-                    .accessibilityIdentifier("account.deletion.open")
-                } footer: { accountFooterText(removal.text.deleteWarning) }
+                .disabled(removal.reviewDays <= 0)
+                .accessibilityIdentifier("account.deletion.open")
+            } footer: {
+                accountFooterText(removal.reviewDays > 0
+                    ? L("注销申请一经接受，所有设备将立即失去账号访问。")
+                    : L("目前无法发起注销，请联网刷新后重试。"))
             }
         }
     }

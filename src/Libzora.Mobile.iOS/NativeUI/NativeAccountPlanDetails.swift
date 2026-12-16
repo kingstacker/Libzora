@@ -2,17 +2,35 @@ import SwiftUI
 
 /// Catalog entries describe the plan; they never grant or infer account entitlements.
 enum NativeMembershipPlan: String, CaseIterable, Identifiable {
-    case free, trial, lifetime
+    case free, trial, lifetime, cloud
+    case cloudPlus = "cloud_plus"
 
-    var id: String { rawValue }
+    static let basePlans: [Self] = [.lifetime, .free, .trial]
 
-    var title: String {
+    // These are public product descriptions. The server response, never this
+    // catalog, determines the actual quota and what can be purchased.
+    var catalogCloudBytes: Int64? {
         switch self {
-        case .free: return L("免费版")
-        case .trial: return L("试用会员")
-        case .lifetime: return L("永久会员")
+        case .cloud: return 5_000_000_000
+        case .cloudPlus: return 20_000_000_000
+        default: return nil
         }
     }
+
+    var cloudProduct: NativeCloudStoreKitProduct? { .forPlan(rawValue) }
+
+    func title(locale: Locale) -> String {
+        switch self {
+        case .free: return L("免费版")
+        case .trial: return L("免费试用")
+        case .lifetime: return L("永久会员")
+        case .cloud, .cloudPlus:
+            guard let cloudProduct, let bytes = catalogCloudBytes else { return "" }
+            return "\(cloudProduct.name) \(NativeOfficialCloudStorage.formatBytes(bytes, locale: locale))"
+        }
+    }
+
+    var id: String { rawValue }
 
     enum Presentation {
         case readingPass, compact
@@ -21,15 +39,15 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
     var presentation: Presentation {
         switch self {
         case .lifetime: return .readingPass
-        case .free, .trial: return .compact
+        case .free, .trial, .cloud, .cloudPlus: return .compact
         }
     }
 
-    var cardTitle: String {
+    func cardTitle(locale: Locale) -> String {
         switch self {
         case .free: return L("免费")
-        case .trial: return L("免费试用")
-        case .lifetime: return title
+        case .trial: return L("{0} 天试用", 7)
+        case .lifetime, .cloud, .cloudPlus: return title(locale: locale)
         }
     }
 
@@ -38,6 +56,7 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         case .free: return duration
         case .trial: return L("体验会员权益")
         case .lifetime: return L("一次买断")
+        case .cloud, .cloudPlus: return L("官方云同步 · 含 Pro")
         }
     }
 
@@ -46,6 +65,8 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         case .free: return "book"
         case .trial: return "clock"
         case .lifetime: return "book.closed"
+        case .cloud: return "cloud"
+        case .cloudPlus: return "cloud.fill"
         }
     }
 
@@ -54,7 +75,14 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         case .free: return L("永久免费")
         case .trial: return L("领取后开始计时，每账号一次")
         case .lifetime: return L("永久有效 · 一次购买，无需续费")
+        case .cloud, .cloudPlus: return L("按年订阅")
         }
+    }
+}
+
+extension NativeCloudStoreKitProduct {
+    func displayName(locale: Locale) -> String {
+        "\(name) \(NativeOfficialCloudStorage.formatBytes(quotaBytes, locale: locale))"
     }
 }
 
@@ -81,7 +109,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                         .font(.system(size: 23, weight: .medium))
                         .foregroundStyle(accent)
                         .accessibilityHidden(true)
-                    Text(plan.title)
+                    Text(plan.title(locale: uiLocale))
                         .font(NativeTheme.font(25, relativeTo: .title2).weight(.semibold))
                         .foregroundStyle(NativeTheme.ink)
                         .accessibilityAddTraits(.isHeader)
@@ -94,7 +122,19 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                 .padding(.vertical, 9)
             }
 
-            if plan == .free {
+            if let catalogCloudBytes = plan.catalogCloudBytes {
+                Section(L("方案权益")) {
+                    benefit(L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes(catalogCloudBytes, locale: uiLocale)), id: "officialCloudStorage")
+                    benefit(L("使用 Libzora 官方云进行多端同步"), id: "officialCloudSync")
+                    benefit(L("订阅有效期内包含 Pro 功能"), id: "cloudIncludesPro")
+                }
+                Section {
+                    Text(L("订阅到期后，结束该订阅提供的官方云同步和 Pro 权益。已单独买断的 Pro 不受影响。"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("membership.cloud.proPolicy")
+                }
+            } else if plan == .free {
                 Section(L("方案权益")) {
                     benefit(L("完整本地阅读与书库管理"), id: "localReading")
                     benefit(L("本地备份"), id: "localBackup")
@@ -168,5 +208,19 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
 extension NativeMembershipPlanDetail where Actions == EmptyView {
     init(plan: NativeMembershipPlan) {
         self.init(plan: plan) { EmptyView() }
+    }
+}
+
+
+/// Attach only to the full detail screen. Reusing or scrolling a Form row
+/// never schedules a separate StoreKit/provider lookup.
+struct NativeDetailCatalogEntry<Key: Equatable>: ViewModifier {
+    let key: Key?
+    let load: (Key) async -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: key) {
+            if let key { await load(key) }
+        }
     }
 }

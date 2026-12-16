@@ -3,62 +3,77 @@ import SwiftUI
 /// The account summary only describes the catalog. Eligibility, actions and
 /// localized StoreKit prices still live on the existing plan detail pages.
 struct NativeMembershipCards: View {
+    @Environment(\.locale) private var uiLocale
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .headline) private var columnWidth: CGFloat = 138
     let currentPlan: NativeMembershipPlan?
-    var trialCloudBytes: Int64? = nil
-    var trialDays: Int? = nil
+    let cloudPlans: [NativeMembershipPlan]
+    let activeCloudProduct: NativeCloudStoreKitProduct?
+    var ownsLifetime = false
+    var trialPreviouslyUsed = false
+    var cloudUpgradePending = false
     let select: (NativeMembershipPlan) -> Void
 
-    private var companionPlans: [NativeMembershipPlan] {
-        NativeMembershipPlan.allCases.filter { $0.presentation == .compact }
-    }
+    private var plans: [NativeMembershipPlan] { NativeMembershipPlan.basePlans + cloudPlans }
+    private var companionPlans: [NativeMembershipPlan] { plans.filter { $0.presentation == .compact } }
 
     var body: some View {
         VStack(spacing: 12) {
-            ForEach(NativeMembershipPlan.allCases.filter { $0.presentation == .readingPass }) { plan in
+            ForEach(plans.filter { $0.presentation == .readingPass }) { plan in
                 card(plan)
             }
-            ForEach(Array(stride(from: 0, to: companionPlans.count, by: 2)), id: \.self) { start in
-                companionRow(Array(companionPlans.dropFirst(start).prefix(2)))
-            }
+            companionGrid
         }
+        // Retain clear pixels outside the first and last card inside the row.
+        .padding(.vertical, 6)
+        .padding(.horizontal, 2)
     }
 
     @ViewBuilder
-    private func companionRow(_ plans: [NativeMembershipPlan]) -> some View {
+    private var companionGrid: some View {
+        // Pick one column count for the whole group. Never stack only the row
+        // with the longer localized title or the newly appearing status.
         if #available(iOS 16.0, *), !textSize.isAccessibilitySize {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(plans) { plan in
-                        card(plan).frame(minWidth: columnWidth, idealWidth: columnWidth, maxWidth: .infinity)
+                VStack(spacing: 10) {
+                    ForEach(Array(stride(from: 0, to: companionPlans.count, by: 2)), id: \.self) { start in
+                        HStack(spacing: 10) {
+                            ForEach(Array(companionPlans.dropFirst(start).prefix(2))) { plan in
+                                card(plan).frame(minWidth: columnWidth, idealWidth: columnWidth, maxWidth: .infinity)
+                            }
+                            if companionPlans.count - start == 1 {
+                                Color.clear.frame(minWidth: columnWidth, idealWidth: columnWidth, maxWidth: .infinity)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     }
                 }
-                stacked(plans)
+                stackedCompanions
             }
         } else {
-            stacked(plans)
+            stackedCompanions
         }
     }
 
-    private func stacked(_ plans: [NativeMembershipPlan]) -> some View {
+    private var stackedCompanions: some View {
         VStack(spacing: 10) {
-            ForEach(plans) { plan in card(plan) }
+            ForEach(companionPlans) { plan in card(plan) }
         }
     }
 
     private func card(_ plan: NativeMembershipPlan) -> some View {
-        let cloudCaption = plan == .trial ? trialCloudBytes.map {
-            L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes($0, locale: NativeLocalization.locale))
-        } : nil
-        let title = plan == .trial ? trialDays.map { L("{0} 天试用", $0) } ?? plan.cardTitle : plan.cardTitle
+        let title = plan.cardTitle(locale: uiLocale)
+        let current = activeCloudProduct.map { plan.cloudProduct == $0 } ?? (currentPlan == plan)
+        let badge = current ? L("当前方案") :
+            plan == .lifetime && ownsLifetime ? L("已购") :
+            plan == .trial && trialPreviouslyUsed ? L("已试用") :
+            plan == .cloudPlus && cloudUpgradePending ? L("升级确认中") : nil
         return Button { select(plan) } label: {
-            NativeMembershipPlanCard(plan: plan, title: title, current: currentPlan == plan, subtitle: cloudCaption ?? plan.cardSubtitle)
+            NativeMembershipPlanCard(plan: plan, title: title, current: current, subtitle: plan.cardSubtitle, badge: badge)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .accessibilityHint(cloudCaption ?? "")
-        .accessibilityValue(currentPlan == plan ? L("当前方案") : "")
+        .accessibilityValue(badge ?? "")
         .accessibilityIdentifier("membership.plan.\(plan.rawValue)")
     }
 }
@@ -67,13 +82,16 @@ private struct NativeMembershipPlanCard: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.locale) private var uiLocale
     @Environment(\.nativeUiFont) private var uiFont
+    @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .title) private var passTextWidth: CGFloat = 171
     @ScaledMetric(relativeTo: .headline) private var compactHeight: CGFloat = 82
     let plan: NativeMembershipPlan
     let title: String
     let current: Bool
     let subtitle: String
+    let badge: String?
 
     private var paper: Color {
         scheme == .dark ? Color(red: 0.114, green: 0.114, blue: 0.110)
@@ -94,9 +112,21 @@ private struct NativeMembershipPlanCard: View {
         .contentShape(Rectangle())
     }
 
+    private func cardPaper<Content: View>(_ content: Content, cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let pixel = 1 / max(1, displayScale)
+        return content
+            .background { shape.fill(paper) }
+            .overlay {
+                // One continuous inset stroke, with a full pixel clear of the Form mask.
+                shape.inset(by: pixel).strokeBorder(current ? NativeTheme.ink : outline,
+                    lineWidth: current ? 1.6 : max(pixel, 0.8))
+                    .allowsHitTesting(false)
+            }
+    }
+
     private var readingPass: some View {
-        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
-        return VStack(alignment: .leading, spacing: 10) {
+        cardPaper(VStack(alignment: .leading, spacing: 10) {
             Text("LIBZORA · READING PASS")
                 .font(.system(.caption2, design: .monospaced))
                 .tracking(1.25)
@@ -125,55 +155,72 @@ private struct NativeMembershipPlanCard: View {
             Rectangle().fill(outline)
                 .frame(height: 1)
                 .accessibilityHidden(true)
-            cardFooter
+            cardFooter(subtitle)
         }
         .padding(.horizontal, 19)
         .padding(.vertical, 17)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            shape.fill(paper)
-                .overlay { shape.strokeBorder(NativeTheme.ink, lineWidth: 1.25) }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(outline, lineWidth: 0.65)
-                        .padding(5)
-                }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading), cornerRadius: 21)
     }
 
     private var passTitle: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(plan.title)
+            Text(title)
                 .font(NativeTheme.font(31, relativeTo: .title, useSystem: uiFont == 1).weight(.semibold))
                 .foregroundStyle(NativeTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            if current { currentBadge }
+            if let badge { currentBadge(badge) }
         }
     }
 
     private var compact: some View {
-        let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+        cardPaper(
+            compactSizing
+                .hidden().accessibilityHidden(true).allowsHitTesting(false)
+                .overlay {
+                    VStack(alignment: .leading, spacing: 0) {
+                        compactHeading
+                        Spacer(minLength: 5)
+                        cardFooter(subtitle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: compactHeight, alignment: .leading),
+            cornerRadius: 17)
+    }
+
+    /// All four cards reserve the same measured title, status and footer
+    /// heights at the same column width. This reference is strictly visual:
+    /// neither VoiceOver nor hit testing sees any of its placeholder text.
+    /// Include every state so a refresh or long badge never resizes the grid.
+    private var compactSizing: some View {
+        let candidates = NativeMembershipPlan.allCases.filter { $0.presentation == .compact }
+        let statuses = [L("当前方案"), L("已试用"), L("升级确认中")]
         return VStack(alignment: .leading, spacing: 5) {
-            compactHeading
-            cardFooter
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack(alignment: .topLeading) {
+                    ForEach(candidates) { compactTitle($0.cardTitle(locale: uiLocale)) }
+                }
+                ZStack(alignment: .topLeading) {
+                    ForEach(statuses.indices, id: \.self) { currentBadge(statuses[$0]) }
+                }
+            }
+            ZStack(alignment: .topLeading) {
+                ForEach(candidates) { cardFooter($0.cardSubtitle) }
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: compactHeight, alignment: .leading)
-        .background {
-            shape.fill(paper)
-                .overlay { shape.strokeBorder(outline, lineWidth: 0.8) }
-        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder
     private var compactHeading: some View {
-        if current, #available(iOS 16.0, *), !textSize.isAccessibilitySize {
+        if let badge, #available(iOS 16.0, *), !textSize.isAccessibilitySize {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
-                    compactTitle.fixedSize()
+                    compactTitle(title).fixedSize()
                     Spacer(minLength: 0)
-                    currentBadge.fixedSize()
+                    currentBadge(badge).fixedSize()
                 }
                 stackedHeading
             }
@@ -184,20 +231,20 @@ private struct NativeMembershipPlanCard: View {
 
     private var stackedHeading: some View {
         VStack(alignment: .leading, spacing: 4) {
-            compactTitle
-            if current { currentBadge }
+            compactTitle(title)
+            if let badge { currentBadge(badge) }
         }
     }
 
-    private var compactTitle: some View {
-        Text(title)
+    private func compactTitle(_ value: String) -> some View {
+        Text(value)
             .font(NativeTheme.font(18, relativeTo: .headline, useSystem: uiFont == 1))
             .foregroundStyle(NativeTheme.ink)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var currentBadge: some View {
-        Text(L("当前方案"))
+    private func currentBadge(_ value: String) -> some View {
+        Text(value)
             .font(NativeTheme.font(11, relativeTo: .caption2, useSystem: uiFont == 1))
             .foregroundStyle(NativeTheme.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -206,9 +253,9 @@ private struct NativeMembershipPlanCard: View {
             .background(NativeTheme.ink.opacity(scheme == .dark ? 0.11 : 0.065), in: Capsule())
     }
 
-    private var cardFooter: some View {
+    private func cardFooter(_ value: String) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text(subtitle)
+            Text(value)
                 .font(NativeTheme.font(12, relativeTo: .footnote, useSystem: uiFont == 1))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

@@ -3929,8 +3929,6 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.BCD7B410DB014DB1">Turn iCloud sync on again.</x:String>
     <x:String x:Key="Ui.Auto.8CE4EE95F2D2F618">There is not enough iCloud storage.</x:String>
     <x:String x:Key="Ui.Auto.FC7307A26A920124">This iCloud sync space uses the original encryption key. You can’t change it here.</x:String>
-    <x:String x:Key="Ui.Account.CloudSampleOptIn">Share Libzora Cloud performance data</x:String>
-    <x:String x:Key="Ui.Account.CloudSampleConsent">This session only. To improve the service, signed-in requests to Libzora include the operation, response time range and result category, never book contents. Turning this off clears pending samples.</x:String>
     <x:String x:Key="Ui.Account.OfficialCloudStorage">Libzora Cloud storage</x:String>
     <x:String x:Key="Ui.Auto.7270A51A985EE8C3">Capacity {0} · {1} available</x:String>
     <x:String x:Key="Ui.Auto.3F6499CBC0094FC3">No Libzora Cloud membership</x:String>
@@ -3941,4 +3939,8 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.607FEE950054BF56">7-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
     <x:String x:Key="Ui.Auto.32F4F8EE00428C04">L’activation de l’essai n’est pas encore disponible.</x:String>
     <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">La durée de l’essai a changé. Vérifiez la nouvelle durée avant de demander à nouveau l’essai.</x:String>
+    <x:String x:Key="Ui.Auto.D9469994A1844D0B">The cloud export window has changed. Refresh and try again.</x:String>
+    <x:String x:Key="Ui.Auto.27016F23B28AE005">Full export is not available during the current retention period. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">The cloud index required to download this book is missing. No export was used.</x:String>
+    <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">The account service returned an invalid membership or device status.</x:String>
 </ResourceDictionary>

@@ -241,6 +241,10 @@ public sealed partial class S3SyncService : ISyncService
             else
             {
                 progress?.Report(UiText.Get("正在保存同步快照…"));
+                if (normalized.Provider == SyncProvider.OfficialCloud &&
+                    finalSnapshot.BlobNamingSalts is { Length: > 0 } recoverySalts &&
+                    (!ownSnapshotPresent || !recoverySalts.SequenceEqual(state.LastUploadedSnapshot?.BlobNamingSalts ?? [])))
+                    await PublishRecoveryAsync(client, normalized, recoverySalts, cancellationToken);
                 await UploadSnapshotAsync(client, normalized, finalSnapshot, cancellationToken);
                 state.LastSnapshotContentHash = contentHash;
                 state.LastSnapshotUploadAt = DateTimeOffset.UtcNow;

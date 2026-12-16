@@ -20,7 +20,9 @@ internal sealed partial class IOSNativeFrontend
         {
             await BackupAsync(command == "backup.restore", token,
                 command is "backup.betaExport" or "backup.cloudExport" ? ExpectedAccountScope(args) : null,
-                betaOnly: command == "backup.betaExport");
+                betaOnly: command == "backup.betaExport",
+                startNewRetainedExport: args.TryGetProperty("startNewRetainedExport", out var newExport)
+                    && newExport.ValueKind == JsonValueKind.True);
             return Data();
         }
         using var operation = BeginOperation();
@@ -501,7 +503,7 @@ internal sealed partial class IOSNativeFrontend
     }
 
     private async Task BackupAsync(bool restore, CancellationToken token, AccountChangeScope? exportScope = null,
-        bool betaOnly = false)
+        bool betaOnly = false, bool startNewRetainedExport = false)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
@@ -529,19 +531,13 @@ internal sealed partial class IOSNativeFrontend
                     if (_shell.Modules.Sync.Service is not S3SyncService cloud)
                         throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
                     path = Path.Combine(directory, $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora");
-                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token);
-                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token);
-                    // A large backup can cross a deadline or a sign-out while
-                    // the local archive is being encrypted. Recheck before sharing.
                     var service = _shell.Modules.Accounts.Service;
-                    var storage = await service.GetOfficialCloudStorageAsync(exportScope, token);
-                    if (storage.Retention?.MayRead(DateTimeOffset.UtcNow) != true)
-                    {
-                        if (!betaOnly || storage.Retention is not (null or { CloudDataStatus: "active" })
-                            || storage.State is not (OfficialCloudStorageState.Available or OfficialCloudStorageState.Expired)
-                            || (await service.GetBetaAccessAsync(exportScope, token)).BetaState is not ("read_only" or "active"))
-                            throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
-                    }
+                    var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
+                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, startNewRetainedExport);
+                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, startNewRetainedExport);
+                    // Recheck the exact account and active-vs-retention window before sharing.
+                    if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
+                        throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
                 }
                 else await _shell.ExportBackupAsync(path, token);
                 Publish(Data(("type", "dataBusy"), ("busy", false)));

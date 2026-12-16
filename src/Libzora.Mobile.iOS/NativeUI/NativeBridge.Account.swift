@@ -85,12 +85,27 @@ extension NativeStore {
         Publishers.Merge(
             NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)
                 .map { _ in true },
-            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
                 .map { _ in false }
         )
-        .merge(with: NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification).map { _ in false })
         .receive(on: DispatchQueue.main)
         .sink { [weak self] revoked in self?.refreshAccountForCredentialCheck(revocationNotification: revoked) }
+    }
+
+    func observeMembershipResumption() -> AnyCancellable {
+        Publishers.Merge(
+            NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+                .map { _ in NativeMembershipForeground.UIKitEvent.didEnterBackground },
+            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+                .map { _ in NativeMembershipForeground.UIKitEvent.didBecomeActive }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] event in
+            guard let self, self.membershipForeground.observe(event) else { return }
+            self.refreshAccountForCredentialCheck()
+            self.syncPurchase.resumeDelivery()
+            self.cloudPurchase.resumeDelivery()
+        }
     }
 
     func refreshAccountForCredentialCheck(revocationNotification: Bool = false) {
@@ -115,6 +130,7 @@ extension NativeStore {
     }
 
     func accountDidChange(from previous: AccountStatus?) {
+        if previous?.scope != account?.scope { membershipReads.clearSession() }
         if pendingAppleWrite?.scope != account?.scope { pendingAppleWrite = nil }
         if previous?.scope != nil, previous?.scope != account?.scope {
             pendingAppleRevocation = false // Never carry an old notification into a newly authorized session.

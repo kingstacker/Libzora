@@ -765,13 +765,11 @@ public sealed partial class AccountService : IDisposable
 
     private void AdvanceAccountSession()
     {
-        EndCloudMetricsSession();
         _sessionGeneration++;
     }
 
     public void Dispose()
     {
-        EndCloudMetricsSession();
         if (_ownsHttp) _http.Dispose();
     }
 }

@@ -32,10 +32,17 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     let state: State
     let quotaBytes: Int64
     let remainingBytes: Int64
+    let usedBytes: Int64?
+    let pendingBytes: Int64?
+    /// Only explicit evidence for the effective quota, never derived from plan, size or retention.
+    let subscriptionSource: String?
+    let pendingUpgradeExpiresAtMs: Int64?
     let expiresAtMs: Int64?
     let sessionExpiresAtMs: Int64?
     let plan: String?
     let trialEnabled: Bool?
+    let trialOfferQuotaBytes: Int64?
+    let paidPlanQuotas: [String: Int64]?
     // Present only on the sync page's scoped, device-checked status response.
     let syncOffered: Bool?
     let syncUntil: Int64?
@@ -99,14 +106,22 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     }
 
     init(state: State, quotaBytes: Int64, remainingBytes: Int64, expiresAtMs: Int64?, sessionExpiresAtMs: Int64?,
-         plan: String? = nil, trialEnabled: Bool? = nil, syncOffered: Bool? = nil, syncUntil: Int64? = nil) {
+         plan: String? = nil, trialEnabled: Bool? = nil, syncOffered: Bool? = nil, syncUntil: Int64? = nil,
+         usedBytes: Int64? = nil, pendingBytes: Int64? = nil, subscriptionSource: String? = nil,
+         trialOfferQuotaBytes: Int64? = nil, paidPlanQuotas: [String: Int64]? = nil, pendingUpgradeExpiresAtMs: Int64? = nil) {
         self.state = state
         self.quotaBytes = quotaBytes
         self.remainingBytes = remainingBytes
+        self.usedBytes = usedBytes
+        self.pendingBytes = pendingBytes
+        self.subscriptionSource = subscriptionSource
         self.expiresAtMs = expiresAtMs
         self.sessionExpiresAtMs = sessionExpiresAtMs
         self.plan = plan
         self.trialEnabled = trialEnabled
+        self.trialOfferQuotaBytes = trialOfferQuotaBytes
+        self.paidPlanQuotas = paidPlanQuotas
+        self.pendingUpgradeExpiresAtMs = pendingUpgradeExpiresAtMs
         self.syncOffered = syncOffered
         self.syncUntil = syncUntil
         self.trialDays = nil
@@ -132,20 +147,33 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         return Double(end) > now.timeIntervalSince1970 * 1000 ? end : nil
     }
 
-    func transitions(after checkedAt: Date) -> [Date] {
-        let freshnessEnd = checkedAt.addingTimeInterval(Self.freshness)
+    var actualAccountEnd: Date? { state == .available ? Self.date(expiresAtMs) : nil }
+
+    func transitions(after checkedAt: Date, accountPresentation: Bool = false) -> [Date] {
+        let freshnessEnd = checkedAt.addingTimeInterval(
+            accountPresentation ? NativeAccountPresentationCache.displayAge : Self.freshness)
         return Set([freshnessEnd, Self.date(expiresAtMs), Self.date(sessionExpiresAtMs),
                     Self.date(betaExpiresAtMs), Self.date(betaExportUntilMs),
                     Self.date(membershipExpiresAtMs), Self.date(retentionExpiresAtMs)]
             .compactMap { $0 }.filter { $0 > checkedAt }).sorted()
     }
 
-    func display(at now: Date, checkedAt: Date) -> Display {
+    func planQuotas(at now: Date, checkedAt: Date) -> [String: Int64] {
+        guard state == .available || state == .notEnrolled || state == .expired,
+              let end = Self.date(sessionExpiresAtMs), now < end, now >= checkedAt,
+              now < checkedAt.addingTimeInterval(Self.freshness), let paidPlanQuotas, paidPlanQuotas.count == 2,
+              let basic = paidPlanQuotas["cloud"], let plus = paidPlanQuotas["cloud_plus"],
+              basic > 0, plus > 0 else { return [:] }
+        return ["cloud": basic, "cloud_plus": plus]
+    }
+
+    func display(at now: Date, checkedAt: Date, accountPresentation: Bool = false) -> Display {
         if state == .notApplicable { return .notApplicable }
         if let sessionEnd = Self.date(sessionExpiresAtMs), sessionEnd <= now { return .notApplicable }
         guard now >= checkedAt else { return .stale }
         if state == .available, let end = Self.date(expiresAtMs), end <= now { return .expired }
-        guard now < checkedAt.addingTimeInterval(Self.freshness) else { return .stale }
+        let maximumAge = accountPresentation ? NativeAccountPresentationCache.displayAge : Self.freshness
+        guard now < checkedAt.addingTimeInterval(maximumAge) else { return .stale }
 
         switch state {
         case .available:
@@ -161,9 +189,70 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         }
     }
 
-    func trial(at now: Date, checkedAt: Date, eligible: Bool, activeMembership: Bool) -> TrialPresentation {
+    enum PaidPlan: String {
+        case cloud, cloudPlus = "cloud_plus"
+        var name: String { self == .cloud ? "Cloud" : "Cloud Plus" }
+    }
+
+    /// Account presentation, not an activation or an inference from display quota.
+    /// Older servers may not attach retention metadata to active subscriptions;
+    /// the source itself is withheld by the server for inactive/read-only grants.
+    func paidPlan(at now: Date, checkedAt: Date, fullBeta: Bool, accountPresentation: Bool = false) -> PaidPlan? {
+        guard subscriptionSource == (fullBeta ? "app_store_sandbox" : "app_store"),
+              let plan, let paid = PaidPlan(rawValue: plan),
+              cloudDataStatus == nil || cloudDataStatus == "active",
+              membershipExpiresAtMs == nil || membershipExpiresAtMs == expiresAtMs,
+              case .capacity = display(at: now, checkedAt: checkedAt, accountPresentation: accountPresentation) else { return nil }
+        return paid
+    }
+
+    func pendingUpgradeDeadline(at now: Date, checkedAt: Date, fullBeta: Bool) -> Date? {
+        guard fullBeta, paidPlan(at: now, checkedAt: checkedAt, fullBeta: true, accountPresentation: true) == .cloud,
+              let deadline = Self.date(pendingUpgradeExpiresAtMs), now < deadline,
+              deadline <= checkedAt.addingTimeInterval(20 * 60) else { return nil }
+        return deadline
+    }
+
+    /// Do not label a signed-in account Free during a missing or failed read.
+    func knowsSubscriptionState(at now: Date, checkedAt: Date, accountPresentation: Bool = false) -> Bool {
+        let maxAge = accountPresentation ? NativeAccountPresentationCache.displayAge : Self.freshness
+        guard let session = Self.date(sessionExpiresAtMs), now < session,
+              now >= checkedAt, now < checkedAt.addingTimeInterval(maxAge) else { return false }
+        // A formerly active period ending locally proves only that the old
+        // period ended, not that the provider did not renew it.
+        if accountPresentation, let end = actualAccountEnd, now >= end { return false }
+        switch display(at: now, checkedAt: checkedAt, accountPresentation: accountPresentation) {
+        case .capacity, .notEnrolled, .expired: return true
+        default: return false
+        }
+    }
+
+    struct PaidUsage: Equatable {
+        let usedBytes: Int64
+        let remainingBytes: Int64
+        let quotaBytes: Int64
+        let pendingBytes: Int64
+
+        var usedFraction: Double { min(1, Double(usedBytes) / Double(quotaBytes)) }
+        var reservedFraction: Double {
+            min(1 - usedFraction, Double(pendingBytes) / Double(quotaBytes))
+        }
+    }
+
+    // Use an actual observed usage count. Remaining already accounts for
+    // outstanding reservations, so subtracting it from quota is not "used."
+    func paidUsage(at now: Date, checkedAt: Date, fullBeta: Bool, accountPresentation: Bool = false) -> PaidUsage? {
+        guard paidPlan(at: now, checkedAt: checkedAt, fullBeta: fullBeta, accountPresentation: accountPresentation) != nil,
+              cloudDataStatus == "active", let membershipExpiresAtMs, membershipExpiresAtMs == expiresAtMs,
+              case .capacity(let total, let remaining) = display(at: now, checkedAt: checkedAt, accountPresentation: accountPresentation),
+              let usedBytes, usedBytes >= 0, let pendingBytes, pendingBytes >= 0,
+              remaining == max(0, max(0, total - usedBytes) - pendingBytes) else { return nil }
+        return .init(usedBytes: usedBytes, remainingBytes: remaining, quotaBytes: total, pendingBytes: pendingBytes)
+    }
+
+    func trial(at now: Date, checkedAt: Date, eligible: Bool, activeMembership: Bool, accountPresentation: Bool = false) -> TrialPresentation {
         let fallback: TrialPresentation = eligible || activeMembership ? .unavailable : .notOffered
-        switch display(at: now, checkedAt: checkedAt) {
+        switch display(at: now, checkedAt: checkedAt, accountPresentation: accountPresentation) {
         case .capacity(let total, _):
             guard plan == "trial", let expiresAt = Self.date(expiresAtMs) else {
                 return .notOffered // A current paid tier wins; no additive trial quota.
@@ -173,7 +262,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
             // A locally timed-out active snapshot cannot become a fresh offer.
             guard state != .available, eligible, trialEnabled == true, let sessionEnd = Self.date(sessionExpiresAtMs),
                   sessionEnd > now else { return fallback }
-            return .offer(bytes: Self.trialOfferBytes)
+            let bytes = trialOfferQuotaBytes.flatMap { $0 > 0 ? $0 : nil } ?? Self.trialOfferBytes
+            return .offer(bytes: bytes)
         case .disabled, .unavailable, .stale, .notApplicable:
             return fallback
         }
@@ -218,4 +308,5 @@ struct NativeOfficialCloudStorageObservation {
     let receivedAt: Date
 
     var redrawDates: [Date] { [receivedAt] + value.transitions(after: receivedAt) }
+    var accountRedrawDates: [Date] { [receivedAt] + value.transitions(after: receivedAt, accountPresentation: true) }
 }

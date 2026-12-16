@@ -20,8 +20,10 @@ public sealed partial class AccountService
 
     internal async Task<HttpResponseMessage> SendOfficialCloudUploadControlAsync(
         AccountChangeScope scope, Uri accountOrigin, HttpMethod method, string route, HttpContent? content, CancellationToken token, string? ifMatch = null,
-        bool retentionExport = false)
+        bool retentionExport = false, Guid? retainedExportId = null)
     {
+        if (retainedExportId is not null && (!retentionExport || retainedExportId == Guid.Empty))
+            throw new InvalidOperationException("Invalid export authorization.");
         using var request = new HttpRequestMessage(method, new Uri(accountOrigin, "api/cloud-sync/" + route)) { Content = content };
         await _gate.WaitAsync(token);
         try
@@ -38,13 +40,14 @@ public sealed partial class AccountService
                         || route.StartsWith("objects?prefix=", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Invalid read-only cloud operation.");
                 request.Headers.Add("X-Libzora-Retention-Export", "1");
+                if (retainedExportId is { } id) request.Headers.Add("X-Libzora-Retention-Export-Id", id.ToString("D"));
             }
             if (ifMatch is not null) request.Headers.IfMatch.ParseAdd(ifMatch);
         }
         finally { _gate.Release(); }
 
         // AccountService owns a non-redirecting HTTP handler. Never use this client for the Worker.
-        var response = await SendCloudControlAsync(scope, request, token, token);
+        var response = await SendControlAsync(request, token);
         try
         {
             await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);

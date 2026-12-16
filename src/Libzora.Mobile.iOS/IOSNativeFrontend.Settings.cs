@@ -203,7 +203,7 @@ internal sealed partial class IOSNativeFrontend
                     (AccountRegion)args.GetProperty("region").GetInt32(), Text(args, "serverUrl"),
                     args.GetProperty("expectedSessionGeneration").GetInt64(), token);
                 return Data(("message", string.Join("\n", list.Select(AccountRemovalText.For(0).Describe))),
-                    ("status", list.Any(x => x != "unknown") ? "accepted" : "unknown"));
+                    ("status", list is ["deleted"] ? "deleted" : list.Any(x => x != "unknown") ? "accepted" : "unknown"));
             }
             case "settings.account.deletion.submit":
             {
@@ -256,26 +256,38 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("message", UiText.Get("验证码已发送至注册邮箱，有效期以邮件为准。")), ("retryAfterSeconds", verifyRetry));
             case "settings.account.email.verify":
                 return await modules.Accounts.Service.ConfirmEmailVerificationAsync(Text(args, "code"), token, ExpectedAccountScope(args));
-            case "settings.privacy.cloudMetrics":
+            case "settings.privacy.appleRefundConsumption":
             {
                 var scope = ExpectedAccountScope(args);
                 var accounts = modules.Accounts.Service;
-                if (args.TryGetProperty("enabled", out var toggle))
-                    await accounts.SetCloudMetricsAsync(scope, toggle.GetBoolean(), token);
-                return Data(("available", AccountService.SupportsCloudMetrics(scope)),
-                    ("enabled", accounts.CloudMetricsEnabled(scope)));
+                var result = args.TryGetProperty("consented", out var decision)
+                    ? await accounts.SetAppleRefundConsentAsync(scope, decision.GetBoolean(),
+                        args.GetProperty("policyVersion").GetInt32(), token)
+                    : await accounts.ReadAppleRefundConsentAsync(scope, token);
+                return Data(("available", result.Available), ("consented", result.Consented),
+                    ("policyVersion", result.PolicyVersion));
             }
+            case "settings.membership.betaAccess":
+                return await ReadBetaMembershipAccessAsync(args, token);
             case "settings.membership.officialCloudStatus":
                 return await ReadOfficialCloudStorageAsync(args, token);
+            case "settings.membership.summary":
+                return await modules.Accounts.Membership.ReadSummaryAsync(ExpectedAccountScope(args), token);
             case "settings.membership.get":
-                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
+                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token,
+                    args.TryGetProperty("expectedAccountId", out _) ? ExpectedAccountScope(args) : null), DateTimeOffset.UtcNow);
 #if LIBZORA_IOS_SYNC_BUYOUT
             case "settings.membership.storekit.cloud.configuration":
                 return await modules.Accounts.Service.GetCloudStoreKitConfigurationAsync(ExpectedAccountScope(args), token);
             case "settings.membership.storekit.cloud.verify":
+            {
+                var transactionId = Text(args, "transactionId");
                 await modules.Accounts.Service.VerifyCloudStoreKitTransactionAsync(ExpectedAccountScope(args),
-                    Text(args, "productId"), Text(args, "transactionId"), Text(args, "storeKitEnvironment"), token);
-                return Data(("verified", true));
+                    Text(args, "productId"), transactionId, Text(args, "storeKitEnvironment"), token);
+                // The HTTP endpoint verifies the exact scoped request before
+                // projecting entitlement. This echo binds the native callback.
+                return Data(("verified", true), ("transactionId", transactionId));
+            }
             case "settings.membership.storekit.configuration":
                 return await modules.Accounts.Service.GetStoreKitConfigurationAsync(ExpectedAccountScope(args), token);
             case "settings.membership.storekit.verify":
@@ -291,7 +303,7 @@ internal sealed partial class IOSNativeFrontend
                 // User-confirmed duration is a precondition, never a requested grant.
                 var displayedDays = args.GetProperty("trialDays").GetInt32();
                 await modules.Accounts.Membership.ClaimTrialAsync(token, trialScope, displayedDays);
-                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token), DateTimeOffset.UtcNow);
+                return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token, trialScope), DateTimeOffset.UtcNow);
             case "settings.membership.kick":
                 await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);
                 return Data(("message", UiText.Get("设备已退出登录。")));

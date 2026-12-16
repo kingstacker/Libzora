@@ -25,21 +25,38 @@ internal sealed partial class IOSNativeFrontend
         defaults.SetBool(true, key);
     }
 
+    private static bool MatchesInternationalMembershipScope(AccountStatus current, AccountChangeScope scope) =>
+        current.IsLoggedIn && !current.RequiresDataRestart && current.Region == AccountRegion.International
+        && AccountAvailability.IsAccountAvailable(current.Region)
+        && current.User?.Id == scope.AccountId && current.Region == scope.Region
+        && current.SessionGeneration == scope.SessionGeneration
+        && current.ExpiresAt > DateTimeOffset.UtcNow
+        && string.Equals(current.ServerUrl, scope.ServerUrl, StringComparison.Ordinal);
+
+    // A paid offer is a presentation of the authenticated Beta role, not an R2 capacity grant.
+    private async Task<object> ReadBetaMembershipAccessAsync(JsonElement args, CancellationToken token)
+    {
+        static object Unscoped() => Data(("internalAccount", false));
+        if (!AccountServerEndpoints.IsFullBetaBuild) return Unscoped();
+        var expected = ExpectedAccountScope(args);
+        var accounts = _shell.Modules.Accounts.Service;
+        var initial = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!MatchesInternationalMembershipScope(initial, expected)) return Unscoped();
+
+        var beta = await accounts.GetBetaAccessAsync(expected, token);
+        var current = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();
+        return Data(("internalAccount", beta.BetaState == "internal"),
+            ("sessionExpiresAtMs", current.ExpiresAt?.ToUnixTimeMilliseconds()));
+    }
+
     private async Task<object> ReadOfficialCloudStorageAsync(JsonElement args, CancellationToken token, bool forSync = false)
     {
         var expected = ExpectedAccountScope(args);
         var accounts = _shell.Modules.Accounts.Service;
-        static bool Matches(AccountStatus current, AccountChangeScope scope) =>
-            current.IsLoggedIn && !current.RequiresDataRestart && current.Region == AccountRegion.International
-            && AccountAvailability.IsAccountAvailable(current.Region)
-            && current.User?.Id == scope.AccountId && current.Region == scope.Region
-            && current.SessionGeneration == scope.SessionGeneration
-            && current.ExpiresAt > DateTimeOffset.UtcNow
-            && string.Equals(current.ServerUrl, scope.ServerUrl, StringComparison.Ordinal);
-
         static object Unscoped() => Data(("state", "notApplicable"), ("quotaBytes", 0L), ("remainingBytes", 0L));
         var initial = await accounts.GetStatusAsync(cancellationToken: token);
-        if (!Matches(initial, expected)) return Unscoped();
+        if (!MatchesInternationalMembershipScope(initial, expected)) return Unscoped();
         if (forSync && (_shell.Modules.Sync.Service is not Libzora.Infrastructure.S3SyncService sync
             || !HasOfficialCloudProvider(sync)
             || !IOSNativeRequestPolicy.MayCheckOfficialCloud(initial, _shell.Modules.DataRegion, DateTimeOffset.UtcNow)))
@@ -65,7 +82,7 @@ internal sealed partial class IOSNativeFrontend
                 syncUntil = until;
         }
         var current = await accounts.GetStatusAsync(cancellationToken: token);
-        if (!Matches(current, expected)) return Unscoped();
+        if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();
         var state = storage.State switch
         {
             OfficialCloudStorageState.Available => "available",
@@ -78,6 +95,14 @@ internal sealed partial class IOSNativeFrontend
         var available = storage.State == OfficialCloudStorageState.Available;
         return Data(("state", state), ("quotaBytes", available ? storage.QuotaBytes : 0L),
             ("remainingBytes", available ? storage.RemainingBytes : 0L),
+            ("usedBytes", available ? storage.UsedBytes : (long?)null),
+            ("pendingBytes", available ? storage.PendingBytes : (long?)null),
+            ("subscriptionSource", available ? storage.SubscriptionSource : null),
+            ("pendingUpgradeExpiresAtMs", !forSync && available && beta?.BetaState == "internal"
+                && storage.Retention is (null or { CloudDataStatus: "active" })
+                ? storage.PendingUpgradeExpiresAt?.ToUnixTimeMilliseconds() : null),
+            ("trialOfferQuotaBytes", storage.TrialOfferQuotaBytes),
+            ("paidPlanQuotas", storage.PaidPlanQuotas),
             ("plan", available ? storage.Plan : null), ("trialEnabled", storage.TrialEnabled),
             ("syncOffered", forSync && storage.SyncOffered),
             ("syncUntil", syncUntil?.ToUnixTimeMilliseconds()),

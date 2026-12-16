@@ -12,16 +12,31 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
     public static DateTimeOffset? ServerDate(DeviceFeatureStatus status) =>
         Times.TryGetValue(status, out var check) ? check.Value : null;
 
-    public async Task<DeviceFeatureStatus> RefreshAsync(CancellationToken token = default)
+    public async Task<DeviceFeatureStatus> RefreshAsync(CancellationToken token = default, AccountChangeScope? expectedScope = null)
     {
         var device = await accounts.GetDeviceAsync(token);
         var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "devices/" + device.DeviceId,
-            AccountJsonContext.Default.DeviceFeatureStatus, null, token);
+            AccountJsonContext.Default.DeviceFeatureStatus, null, token, expectedScope: expectedScope);
         Validate(reply.Value, reply.Scope, device.DeviceId);
         await CheckInvitationAsync(reply.Scope, reply.Value, token);
         if (reply.ServerDate is { } date) Times.Add(reply.Value, new(date));
         accounts.NotifyMembershipChecked(reply.Scope, reply.Value);
         return reply.Value;
+    }
+
+    // Display-only: server authenticated and bound to this precise login.
+    // Not a device entitlement and never used to authorize an operation.
+    public async Task<AccountMembership> ReadSummaryAsync(AccountChangeScope scope, CancellationToken token = default)
+    {
+        var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "membership",
+            AccountJsonContext.Default.AccountMembership, null, token, expectedScope: scope);
+        var member = reply.Value;
+        if (member.AccountId != scope.AccountId || member.Region != scope.Region
+            || member.Tier is not ("free" or "trial" or "lifetime" or "pro")
+            || member.TrialDays is < 1 or > 30
+            || member.TrialAvailable && (member.TrialClaimed || member.ProExpiresAt is not null))
+            throw new InvalidOperationException(UiText.Get("账号服务返回了无效的会员或设备状态。"));
+        return member;
     }
 
     public async Task EnsureFeatureAsync(DeviceFeature feature, CancellationToken cancellationToken = default)

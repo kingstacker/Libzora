@@ -1385,5 +1385,15 @@
   "暂时无法确认删除结果，请稍后在本机查询。": "Resultado incerto. Consulte novamente neste dispositivo mais tarde.",
   "请输入“{0}”确认。": "Digite “{0}” para confirmar.",
   "请求已取消。": "Solicitação cancelada.",
-  "停用后所有设备将退出登录，本地书库不受影响。": "Todos os dispositivos serão desconectados. Sua biblioteca local será mantida."
+  "停用后所有设备将退出登录，本地书库不受影响。": "Todos os dispositivos serão desconectados. Sua biblioteca local será mantida.",
+  "领取免费试用": "Ativar teste grátis",
+  "本次实际试用期限：{0} 天": "Período real de teste: {0} dias",
+  "已购": "Comprado",
+  "已试用": "Teste utilizado",
+  "试用期至 {0}": "O teste termina em {0}",
+  "免费试用已开通。": "Seu teste grátis está ativo.",
+  "查询注销进度": "Consultar a exclusão da conta",
+  "注销进度": "Status da exclusão da conta",
+  "这台设备没有可查询的注销申请。请使用提交申请的设备查询。": "Não há solicitações de exclusão neste dispositivo. Use o dispositivo em que você enviou a solicitação.",
+  "暂时无法查询，请联网后重试。": "Status indisponível. Conecte-se à internet e tente novamente."
 }

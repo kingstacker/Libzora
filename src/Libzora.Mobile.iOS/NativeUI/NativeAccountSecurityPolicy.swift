@@ -53,6 +53,25 @@ struct NativeAccountScope: Equatable {
     }
 }
 
+/// A local, short-lived, one-shot confirmation. Server re-authentication remains mandatory.
+struct NativeAccountErasureConfirmation {
+    private var pending: (scope: NativeAccountScope, began: Date)?
+
+    mutating func review(scope: NativeAccountScope, now: Date) {
+        pending = (scope, now)
+    }
+
+    mutating func take(scope: NativeAccountScope?, now: Date) -> Bool {
+        let attempt = pending
+        pending = nil
+        guard let attempt, let scope, attempt.scope == scope, now >= attempt.began,
+              now < attempt.began.addingTimeInterval(60) else { return false }
+        return true
+    }
+
+    mutating func cancel() { pending = nil }
+}
+
 /// Only the current view owns this state. Never retain a password or an OTP here.
 struct NativePasswordResetFlow {
     struct Scope: Hashable {
@@ -104,5 +123,25 @@ struct NativePasswordResetFlow {
 
     mutating func expireCode() {
         pending = nil
+    }
+}
+
+enum NativeDeletionProgressPolicy {
+    static func showsEntry(isLoggedIn: Bool, hasReceipt: Bool) -> Bool {
+        !isLoggedIn || hasReceipt
+    }
+
+    static func canRefresh(hasLocalResult: Bool, status: String?) -> Bool {
+        hasLocalResult && status != "deleted"
+    }
+
+    /// An accepted receipt can sign out its original account. It can never
+    /// populate UI for a different endpoint, region or newly signed-in scope.
+    static func acceptsCallback(sameEndpoint: Bool, currentIsLoggedIn: Bool,
+                                requested: NativeAccountScope?, current: NativeAccountScope?) -> Bool {
+        guard sameEndpoint else { return false }
+        if !currentIsLoggedIn { return true }
+        guard let requested, let current else { return false }
+        return requested == current
     }
 }

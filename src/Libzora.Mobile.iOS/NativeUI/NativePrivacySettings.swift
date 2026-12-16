@@ -6,14 +6,9 @@ struct NativePrivacySettings: View {
     @AppStorage("libzora.privacy.assistant.v2") private var assistantConsent = false
     @AppStorage("libzora.privacy.speech.v2") private var speechConsent = false
     @State private var busy = false
+    @StateObject private var appleRefund = NativeAppleRefundPrivacyState()
 
-    private struct CloudPermission: Decodable {
-        let available: Bool
-        let enabled: Bool
-    }
-    @State private var cloudPermission: CloudPermission?
-    @State private var displayedScope: NativeAccountScope?
-    private var cloudScope: NativeAccountScope? {
+    private var refundScope: NativeAccountScope? {
         guard let account = store.account, !account.requiresDataRestart,
               account.region == NativeOfficialCloudStorage.internationalRegion,
               store.isAccountAvailable(for: account.region) else { return nil }
@@ -42,40 +37,18 @@ struct NativePrivacySettings: View {
                     .font(NativeTheme.font(12, relativeTo: .caption))
                     .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
-            if let scope = cloudScope, scope == displayedScope,
-               let permission = cloudPermission, permission.available {
-                Section {
-                    Toggle(L("分享官方云性能数据"), isOn: Binding(get: { permission.enabled }, set: { value in
-                        busy = true
-                        store.perform {
-                            defer { busy = false }
-                            try await updateCloud(scope, enabled: value)
-                        }
-                    })).accessibilityIdentifier("privacy.officialCloudMetrics")
-                } footer: {
-                    Text(L("仅限本次使用。为改善服务，向 Libzora 随已登录请求发送操作类型、响应耗时区间和结果类别，不含书籍内容。关闭即清空待发数据。"))
-                }
+            if let scope = refundScope {
+                NativeAppleRefundPrivacy(store: store, model: appleRefund, scope: scope)
+                    .id(AppleRefundPrivacyScopeIdentity(scope))
             }
         }
-        .task(id: cloudScope) {
-            cloudPermission = nil
-            displayedScope = nil
-            guard let scope = cloudScope else { return }
-            try? await updateCloud(scope, enabled: nil)
+        .task(id: refundScope) {
+            await appleRefund.refresh(refundScope, in: store)
         }
         .disabled(busy)
         .navigationTitle(L("隐私授权"))
         .navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
         .nativeBackButton()
-    }
-
-    @MainActor private func updateCloud(_ scope: NativeAccountScope, enabled: Bool?) async throws {
-        var args = scope.bridgeArguments
-        if let enabled { args["enabled"] = enabled }
-        let result: CloudPermission = try await store.request("settings.privacy.cloudMetrics", args)
-        guard scope == cloudScope, !Task.isCancelled else { return }
-        displayedScope = scope
-        cloudPermission = result
     }
 
     private func permission(_ title: String, granted: Bool) -> some View {

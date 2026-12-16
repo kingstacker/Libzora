@@ -6,15 +6,15 @@ public sealed partial class S3SyncService
 {
     // Never use SyncAsync for export: it can upload, prune or merge into the user's library.
     public async Task<AppBackupExportResult> ExportBetaCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default)
+        CancellationToken token = default, bool startNewRetainedExport = false)
     {
         if (!AccountServerEndpoints.IsFullBetaBuild || _accounts is not { OfficialCloudUsesSandbox: true })
             throw new InvalidOperationException("Cloud export unavailable.");
-        return await ExportReadOnlyCloudAsync(scope, destination, token);
+        return await ExportReadOnlyCloudAsync(scope, destination, token, startNewRetainedExport);
     }
 
     public async Task<AppBackupExportResult> ExportReadOnlyCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default)
+        CancellationToken token = default, bool startNewRetainedExport = false)
     {
         if (_accounts is not { OfficialCloudProductConfigured: true } accounts
             || !(accounts.OfficialCloudUsesSandbox ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)
@@ -34,30 +34,49 @@ public sealed partial class S3SyncService
                 AccountRegion = scope.Region, AccountUserId = scope.AccountId, AccountServerUrl = scope.ServerUrl,
                 EncryptionKey = stored.EncryptionKey, DownloadBookFilesOnSync = true
             });
+            var window = await accounts.ReadCloudExportWindowAsync(scope, token);
+            if (startNewRetainedExport && !window.RetentionOnly)
+                throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
+            var lease = window.RetentionOnly
+                ? await accounts.BeginRetainedCloudExportAsync(scope, window, startNewRetainedExport, token)
+                : null;
             var scratch = Directory.CreateTempSubdirectory("libzora-cloud-export-");
+            // Keep the user's existing destination intact until a valid encrypted archive
+            // exists and the same account/read window is reconfirmed.
+            var preparedArchive = destination + $".{Guid.NewGuid():N}.prepared";
             try
             {
                 var paths = AccountRegionPaths.ForRegion(new(scratch.FullName), scope.Region);
                 var protector = new NoStoredSecrets();
-                using var store = CreateReadOnlyCloudStore(settings, scope);
+                using var store = CreateReadOnlyCloudStore(settings, scope, lease);
                 var engine = new S3SyncService(paths, protector, _providers);
                 await engine.ReadBackupSnapshotsAsync(store, settings, token);
-                await accounts.RequireCloudReadWindowAsync(scope, token);
-                return await new AppBackupService(paths, protector).ExportEncryptedAsync(destination, settings.EncryptionKey, token);
+                if (await accounts.ReadCloudExportWindowAsync(scope, token) != window)
+                    throw new SyncAuthExpiredException("Cloud export window changed.");
+                var result = await new AppBackupService(paths, protector)
+                    .ExportEncryptedAsync(preparedArchive, settings.EncryptionKey, token);
+                if (await accounts.ReadCloudExportWindowAsync(scope, token) != window ||
+                    lease is { } grant && grant.AccessUntil <= accounts.Clock.GetUtcNow())
+                    throw new SyncAuthExpiredException("Cloud export window changed.");
+                token.ThrowIfCancellationRequested();
+                File.Move(preparedArchive, destination, overwrite: true);
+                return result;
             }
             finally
             {
-                scratch.Delete(recursive: true);
+                try { File.Delete(preparedArchive); }
+                finally { scratch.Delete(recursive: true); }
             }
         }
         finally { _syncGate.Release(); }
     }
 
-    private ISyncObjectStore CreateReadOnlyCloudStore(S3SyncSettings settings, AccountChangeScope scope)
+    private ISyncObjectStore CreateReadOnlyCloudStore(S3SyncSettings settings, AccountChangeScope scope,
+        RetainedCloudExportLease? lease = null)
     {
         if (_accounts is null || _providers.Get(settings) is not OfficialCloudProviderFactory provider)
             throw new InvalidOperationException("Cloud export unavailable.");
-        return new RegionalSyncObjectStore(new GuardedSyncObjectStore(provider.MakeStore(settings, scope),
+        return new RegionalSyncObjectStore(new GuardedSyncObjectStore(provider.MakeStore(settings, scope, lease),
             provider.Descriptor.Capabilities, retryThrottle: false), _accounts, scope.Region);
     }
 

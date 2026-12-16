@@ -111,9 +111,10 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
 
     public ISyncObjectStore Create(S3SyncSettings settings) => MakeStore(BindAccount(settings));
 
-    internal OfficialCloudQaObjectStore MakeStore(S3SyncSettings settings, AccountChangeScope? exportOnly = null) =>
+    internal OfficialCloudQaObjectStore MakeStore(S3SyncSettings settings, AccountChangeScope? exportOnly = null,
+        RetainedCloudExportLease? exportLease = null) =>
         new(_accounts, settings, _cache, _backoff, _offlineDownload?.Invoke(), _offlineWorker?.Invoke(),
-            sandbox: _sandbox, product: true, exportOnly: exportOnly);
+            sandbox: _sandbox, product: true, exportOnly: exportOnly, exportLease: exportLease);
 
     public string BuildStorageIdentity(S3SyncSettings settings) =>
         ProviderId + "|" + _server + "|" + settings.AccountUserId.ToString("N") + "|" + Prefix;

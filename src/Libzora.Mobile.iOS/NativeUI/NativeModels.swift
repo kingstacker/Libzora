@@ -147,9 +147,10 @@ struct AccountMembership: Decodable {
     var featureExpiresAtDate: Date? { Self.date(featureExpiresAt ?? proExpiresAt ?? trialExpiresAt) }
     var tierName: String { planName }
     /// Historical paid periods retain their expiry, never a permanent buyout.
-    var plan: String {
+    var plan: String { plan(at: .now) }
+    func plan(at now: Date) -> String {
         if tier == "lifetime" { return "lifetime" }
-        if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > Date() { return "trial" }
+        if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > now { return "trial" }
         return "free"
     }
     var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("永久买断") : "Free" }

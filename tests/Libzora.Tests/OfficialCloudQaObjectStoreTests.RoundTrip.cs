@@ -26,8 +26,6 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         using var accountsB = new AccountService(pathsB, protector, httpB, dataRegion: AccountRegion.International);
         var accountA = await LoginAsync(accountsA);
         var accountB = await LoginAsync(accountsB);
-        Assert.True(await accountsA.SetCloudMetricsAsync(OfficialCloudQaObjectStore.ValidateAccount(accountA, Enabled(accountA)), true, default));
-        Assert.True(await accountsB.SetCloudMetricsAsync(OfficialCloudQaObjectStore.ValidateAccount(accountB, Enabled(accountB)), true, default));
         var registryA = SyncProviderRegistry.CreateDefault().Register(new FixtureFactory(accountsA, remote, Path.Combine(_root, "cache-a")));
         var registryB = SyncProviderRegistry.CreateDefault().Register(new FixtureFactory(accountsB, remote, Path.Combine(_root, "cache-b")));
         var engineA = new S3SyncService(pathsA, protector, accountsA, AccountRegion.International, AllowAllDeviceFeatureAccess.Instance, registryA);
@@ -81,10 +79,6 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Contains(body, chapters.ToString());
         }
         await accountsB.GetOfficialCloudStorageAsync();
-        Assert.Contains(remote.Metrics, m => m.StartsWith("v1;worker_put;success;"));
-        Assert.Contains(remote.Metrics, m => m.StartsWith("v1;r2_get;success;"));
-        Assert.Contains(remote.Metrics, m => m.StartsWith("v1;list;success;"));
-        Assert.All(remote.Metrics, m => Assert.Matches("^v1;(status|list|head|get|init|part|complete|abort|delete|worker_put|r2_get);(success|denied|limited|server|network|timeout|other);(10|25|50|100|250|500|1000|2500|5000|10000|over)$", m));
         Assert.Equal(61, (await readerB.GetProgressAsync(fileB.Id))!.ProgressPercent);
         Assert.Equal(uniqueBlobs, remote.Published.Keys.Where(key => key.Contains("/objects/encrypted/", StringComparison.Ordinal)).Order().ToArray());
     }
@@ -106,6 +100,10 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     private sealed class DuplexQaFixture(bool sandbox = true)
     {
         public bool RestrictToReads { get; set; }
+        public int Admissions { get; private set; }
+        public int SnapshotReads { get; private set; }
+        private Guid ExportId { get; } = Guid.NewGuid();
+        private DateTimeOffset BetaDeadline { get; } = DateTimeOffset.UtcNow.AddHours(2);
         public int RetainedDays { get; set; }
         public int ReminderDay { get; set; }
         public Guid ReminderId { get; } = Guid.NewGuid();
@@ -113,7 +111,6 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         public string RetentionState { get; set; } = "readonly";
         public bool Offering { get; set; } = true;
         public string? Plan { get; set; } = "trial";
-        public ConcurrentBag<string> Metrics { get; } = new();
         public ConcurrentDictionary<string, Stored> Published { get; } = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<Guid, Pending> _pending = new();
 
@@ -132,7 +129,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Equal(new Uri(OfficialCloudEndpoints.Control(sandbox)).Host, request.RequestUri!.Host);
             Assert.Equal(AccountServerEndpoints.IsFullBetaBuild, request.Headers.Contains("X-Libzora-Full-Beta"));
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
-            if (Sample(request) is { } sample) Metrics.Add(sample);
+            Assert.Null(Sample(request));
             var path = request.RequestUri.AbsolutePath;
             var query = request.RequestUri.Query;
             Assert.Equal(RestrictToReads && path is "/api/cloud-sync/objects" or "/api/cloud-sync/object",
@@ -144,13 +141,31 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                     retentionExpiresAt = RetentionStart.AddDays(RetainedDays), cloudDataStatus = RetentionState,
                     retentionNotice = new { id = ReminderId, day = ReminderDay, dueAt = RetentionStart.AddDays(ReminderDay) },
                     deletedAt = RetentionState == "deleted" ? DateTimeOffset.UtcNow : (DateTimeOffset?)null });
+            if (path == "/api/cloud-sync/retention/export")
+            {
+                Assert.True(RestrictToReads);
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.False(request.Headers.Contains("X-Libzora-Retention-Export-Id"));
+                var dto = (await request.Content!.ReadFromJsonAsync(
+                    RetainedCloudExportJsonContext.Default.RetainedCloudExportRequest, token))!;
+                Admissions++;
+                return Reply(new { exportId = ExportId, requestId = dto.RequestId,
+                    accessUntil = RetainedDays == 0 ? BetaDeadline : RetentionStart.AddDays(RetainedDays) });
+            }
             if (RestrictToReads && path != "/api/cloud-sync/status")
             {
                 Assert.True(request.Method == HttpMethod.Get || request.Method == HttpMethod.Head);
                 if (path == "/api/accounts/beta-access")
                     return Reply(new { betaState = "read_only", betaExpiresAt = DateTimeOffset.UtcNow.AddHours(-1),
-                        betaExportUntil = DateTimeOffset.UtcNow.AddHours(2) });
+                        betaExportUntil = BetaDeadline });
                 Assert.True(path is "/api/cloud-sync/object" or "/api/cloud-sync/objects", path);
+                if (Uri.UnescapeDataString(query).Contains("/devices/", StringComparison.Ordinal))
+                {
+                    SnapshotReads++;
+                    Assert.Equal(ExportId.ToString("D"), Assert.Single(request.Headers.GetValues("X-Libzora-Retention-Export-Id")));
+                }
+                if (Uri.UnescapeDataString(query).Contains("/recovery/", StringComparison.Ordinal))
+                    Assert.False(request.Headers.Contains("X-Libzora-Retention-Export-Id"));
             }
             if (path.EndsWith("/status", StringComparison.Ordinal) && !path.EndsWith("/uploads/status", StringComparison.Ordinal))
                 return Reply(new { version = 1, uploadEnabled = Offering, uploadTransport = "worker", uploadHost = OfficialCloudEndpoints.Worker(sandbox),
@@ -240,6 +255,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Equal("https://" + OfficialCloudEndpoints.Worker(sandbox) + "/v1/parts", request.RequestUri!.AbsoluteUri);
             Assert.Null(request.Headers.Authorization);
             Assert.False(request.Headers.Contains("X-Libzora-Retention-Export"));
+            Assert.False(request.Headers.Contains("X-Libzora-Retention-Export-Id"));
             Assert.Null(Sample(request));
             Assert.False(request.Headers.Contains("X-Libzora-Full-Beta"));
             Assert.False(request.Headers.Contains("X-Libzora-Official-Cloud-QA"));
@@ -256,6 +272,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             var url = OfficialCloudQaObjectStore.PinnedDownloadUri(request.RequestUri, sandbox, offlineFixture: true);
             Assert.Null(request.Headers.Authorization);
             Assert.False(request.Headers.Contains("X-Libzora-Retention-Export"));
+            Assert.False(request.Headers.Contains("X-Libzora-Retention-Export-Id"));
             Assert.Null(Sample(request));
             Assert.False(request.Headers.Contains("X-Libzora-Full-Beta"));
             Assert.False(request.Headers.Contains("X-Libzora-Official-Cloud-QA"));

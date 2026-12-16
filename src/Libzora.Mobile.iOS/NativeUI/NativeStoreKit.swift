@@ -13,13 +13,14 @@ final class NativeSyncPurchase: ObservableObject {
     private var scope: NativeAccountScope?
     private var listener: Task<Void, Never>?
     private var retry: Task<Void, Never>?
-    private var foreground: NSObjectProtocol?
     private var loadingID = UUID()
+    private var loading: Task<Void, Never>?
+    private var catalog = NativeMembershipCatalogFreshness<NativeAccountScope>()
 
     deinit {
         listener?.cancel()
         retry?.cancel()
-        if let foreground { NotificationCenter.default.removeObserver(foreground) }
+        loading?.cancel()
     }
 
     func bind(_ store: NativeStore) {
@@ -31,9 +32,10 @@ final class NativeSyncPurchase: ObservableObject {
         scope = next
         listener?.cancel()
         retry?.cancel()
-        if let foreground { NotificationCenter.default.removeObserver(foreground) }
-        foreground = nil
         loadingID = UUID()
+        loading?.cancel()
+        loading = nil
+        catalog.reset()
         offer = nil
         product = nil
         result = nil
@@ -45,11 +47,11 @@ final class NativeSyncPurchase: ObservableObject {
                 await self?.processUpdate(update, scope: next)
             }
         }
-        foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-                                                            object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.retryDelivery(next) }
-        }
         retryDelivery(next)
+    }
+
+    func resumeDelivery() {
+        if let scope { retryDelivery(scope) }
     }
 
     private func retryDelivery(_ expected: NativeAccountScope) {
@@ -76,46 +78,65 @@ final class NativeSyncPurchase: ObservableObject {
         return config.offer(for: expected)
     }
 
-    func load() async {
-        guard let scope, current(scope), !busy else { return }
+    func load(expected: NativeAccountScope? = nil, force: Bool = false) async {
+        guard let scope, expected == nil || expected == scope, current(scope), !busy else { return }
+        // Owned here rather than by a List row. A detail disappear or lazy
+        // cell reuse no longer cancels/restarts the same provider request.
+        if let existing = loading { await existing.value; return }
+        guard catalog.shouldLoad(scope, at: .now, force: force) else { return }
         let id = UUID()
         loadingID = id
-        product = nil
-        offer = nil
-        if result != .pending { result = nil }
+        let read = Task<Void, Never> { [weak self] in
+            await self?.readCatalog(scope, id: id)
+        }
+        loading = read
+        await read.value
+        if loadingID == id { loading = nil }
+    }
+
+    private func readCatalog(_ expected: NativeAccountScope, id: UUID) async {
+        defer { if id == loadingID, current(expected) { catalog.record(expected, at: .now) } }
         do {
-            let candidate = try await configuration(scope)
-            guard id == loadingID, current(scope), let candidate else { return }
+            let candidate = try await configuration(expected)
+            guard id == loadingID, current(expected), !busy else { return }
+            guard let candidate else {
+                offer = nil; product = nil
+                if result != .pending { result = nil }
+                return
+            }
+            let matches = try await Product.products(for: [candidate.product])
+            guard id == loadingID, current(expected), !busy else { return }
             offer = candidate
-            let products = try await Product.products(for: [candidate.product])
-            guard id == loadingID, current(scope) else { return }
-            product = products.first { $0.id == candidate.product && $0.type == .nonConsumable }
-            if product == nil { result = .unavailable }
+            product = matches.first { $0.id == candidate.product && $0.type == .nonConsumable }
+            if result == nil || result == .unavailable { result = product == nil ? .unavailable : nil }
         } catch {
-            if id == loadingID && current(scope) { result = .unavailable }
+            if id == loadingID, current(expected), result == nil { result = .unavailable }
         }
     }
 
     func perform(restore: Bool, expected: NativeAccountScope) async {
         guard !busy, let offer, expected == offer.scope, current(expected), let store else { return }
         busy = true
+        loadingID = UUID()
+        loading?.cancel()
+        loading = nil
         result = nil
         defer { if scope == offer.scope { busy = false } }
         do {
             guard try await configuration(offer.scope) == offer else {
-                if current(offer.scope) { self.offer = nil; product = nil; result = .unavailable }
+                if current(offer.scope) { self.offer = nil; product = nil; catalog.reset(); result = .unavailable }
                 return
             }
             if restore {
                 // This can present Apple authentication. Only the Restore Purchases button calls it.
                 try await AppStore.sync()
             } else {
-                let status: DeviceFeatureStatus = try await store.request("settings.membership.get", timeoutNanoseconds: 15_000_000_000)
+                let status: DeviceFeatureStatus = try await store.request("settings.membership.get", offer.scope.bridgeArguments, timeoutNanoseconds: 15_000_000_000)
                 guard current(offer.scope), status.membership.region == offer.scope.region,
                       UUID(uuidString: status.membership.accountId) == offer.token, status.isCurrentDeviceActive else { return }
                 if status.membership.tier == "lifetime" {
+                    store.updateMembershipPresentation(offer.scope)
                     result = .active
-                    store.accountDevicesRevision += 1
                     return
                 }
             }
@@ -143,7 +164,6 @@ final class NativeSyncPurchase: ObservableObject {
                 }
                 guard current(offer.scope) else { return }
                 result = .noneFound
-                store.accountDevicesRevision += 1
                 return
             }
             guard let product, product.id == offer.product, product.type == .nonConsumable else {
@@ -200,11 +220,12 @@ final class NativeSyncPurchase: ObservableObject {
             let outcome = offer.acknowledgement(account: member.accountId, region: member.region, tier: member.tier,
                                                 appleLifetime: member.appleStoreKitLifetime == true,
                                                 revoked: transaction.revocationDate != nil)
-            // Also inform the device access layer on refunds, even with no account view on screen.
-            let _: DeviceFeatureStatus? = try? await store.request("settings.membership.get", timeoutNanoseconds: 15_000_000_000)
-            guard current(offer.scope) else { return .retry }
-            store.accountDevicesRevision += 1
+            // AccountService has already notified the local entitlement
+            // monitor with the server proof; do not reload the device list.
             guard outcome != .retry else { return .retry }
+            if outcome == .active || outcome == .revoked {
+                store.updateMembershipPresentation(offer.scope)
+            }
             await transaction.finish()
             return outcome
         } catch {
@@ -213,6 +234,7 @@ final class NativeSyncPurchase: ObservableObject {
         }
     }
 }
+
 
 struct NativeStoreKitSection: View {
     @ObservedObject var purchase: NativeSyncPurchase
@@ -243,7 +265,7 @@ struct NativeStoreKitSection: View {
             }
             Button(L("刷新权益")) {
                 refresh()
-                Task { await purchase.load() }
+                Task { await purchase.load(expected: scope, force: true) }
             }
             .disabled(purchase.busy)
             .accessibilityIdentifier("membership.rights.refresh")
@@ -253,7 +275,6 @@ struct NativeStoreKitSection: View {
                      + "\n" + L("购买绑定当前 Libzora 账号（{0} · {1}）。换机请登录原账号，并使用购买时的 Apple 账户恢复。", region, username))
             }
         }
-        .task(id: scope) { await purchase.load() }
     }
 
     private var message: String? {

@@ -7,9 +7,32 @@ struct NativeProfilePage: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var summary: ProfileSummary?
     @State private var showingAiSettings = false
-    @State private var membership: AccountMembership?
+    @State private var membershipForeground = NativeMembershipForeground(
+        uiKitIsBackground: UIApplication.shared.applicationState == .background)
+    @ObservedObject private var membershipReads: NativeAccountMembershipReads
+
+    init(store: NativeStore) {
+        self.store = store
+        self.membershipReads = store.membershipReads
+    }
 
     private var account: AccountStatus? { store.account }
+    private var membership: AccountMembership? { membershipReads.summaryObservation(for: membershipKey) }
+    private var membershipKey: NativeMembershipReadKey {
+        let scope = account.flatMap { value in
+            !value.requiresDataRestart && store.isAccountAvailable(for: value.region) ? value.scope : nil
+        }
+        return membershipReads.request(scope: scope,
+                                       foreground: membershipForeground.isForeground,
+                                       automatic: store.canRefreshAutomatically)
+    }
+    private var cloudMembership: NativeOfficialCloudStorageObservation? {
+        membershipReads.officialObservation(for: membershipKey)
+    }
+    private var fullBeta: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
+    }
+
     private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
     private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
     private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
@@ -35,9 +58,24 @@ struct NativeProfilePage: View {
         .background { profileBackground }
         .navigationBarHidden(true)
         .overlay(alignment: .top) { NativeStatusBarGlass() }
-        .task(id: "\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision):\(store.canRefreshAutomatically)") {
-            membership = nil
-            if showAccountEntry && store.canRefreshAutomatically { await loadMembership() }
+        .onAppear {
+            let state = UIApplication.shared.applicationState
+            if state != .inactive { membershipForeground.observe(.snapshot(background: state == .background)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            membershipForeground.observe(.didBecomeActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            membershipForeground.observe(.didEnterBackground)
+        }
+        .task(id: membershipKey) {
+            if showAccountEntry { await membershipReads.readAccount(membershipKey, store: store) }
+        }
+        .task(id: membershipReads.nextRead(for: membershipKey)) {
+            let key = membershipKey
+            if showAccountEntry, let deadline = membershipReads.nextRead(for: key) {
+                await membershipReads.readWhenDue(key, at: deadline, store: store)
+            }
         }
         .task(id: store.accountAvatarScope) {
             if let scope = store.accountAvatarScope { try? await store.loadAccountAvatar(for: scope) }
@@ -174,15 +212,19 @@ struct NativeProfilePage: View {
                                 Text(name).font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
                                     .foregroundStyle(NativeTheme.ink)
                                     .lineLimit(1).minimumScaleFactor(0.8)
-                                if signedIn, let membership, membership.plan != "free" {
+                                if signedIn, activeProfileCloudPlan(at: .now) == nil,
+                                   let membership, membership.plan != "free" {
                                     NativePlanBadge(text: membership.planName,
                                                     accent: NativeTheme.planAccent(membership.plan))
                                 }
                             }
-                            if let subtitle = accountSubtitle {
-                                Text(subtitle)
-                                    .font(NativeTheme.font(12, relativeTo: .caption))
-                                    .foregroundStyle(detailColor).lineLimit(2)
+                            TimelineView(.explicit(profileRedrawDates)) { clock in
+                                if let subtitle = accountSubtitle(at: max(.now, clock.date)) {
+                                    Text(subtitle)
+                                        .font(NativeTheme.font(12, relativeTo: .caption))
+                                        .foregroundStyle(detailColor).lineLimit(2)
+                                        .accessibilityIdentifier("profile.account.type")
+                                }
                             }
                         }
                         Spacer(minLength: 8)
@@ -342,22 +384,37 @@ struct NativeProfilePage: View {
         }.frame(width: 52, height: 52).accessibilityHidden(true)
     }
 
-    private var accountSubtitle: String? {
-        guard let account, account.supportsAccountUI, account.isLoggedIn else { return nil }
+    private var profileRedrawDates: [Date] {
+        Set((cloudMembership?.accountRedrawDates ?? [Date()]) + [membership?.featureExpiresAtDate].compactMap { $0 }).sorted()
+    }
+
+    private func activeProfileCloudPlan(at now: Date) -> NativeOfficialCloudStorage.PaidPlan? {
+        cloudMembership.flatMap { $0.value.paidPlan(at: now, checkedAt: $0.receivedAt, fullBeta: fullBeta, accountPresentation: true) }
+    }
+
+    private func accountSubtitle(at now: Date) -> String? {
+        guard let account, account.supportsAccountUI, account.isLoggedIn,
+              !account.requiresDataRestart else { return nil }
         let region = account.regionName
+        if let plan = activeProfileCloudPlan(at: now) {
+            return region + " · " + plan.name
+        }
         guard let membership else { return region }
-        switch membership.plan {
+        if membership.plan(at: now) == "free" {
+            if membershipKey.identity?.scope.region == NativeOfficialCloudStorage.internationalRegion {
+                guard let cloud = cloudMembership,
+                      cloud.value.knowsSubscriptionState(at: now, checkedAt: cloud.receivedAt, accountPresentation: true)
+                else { return region }
+            }
+        }
+        switch membership.plan(at: now) {
         case "trial": return region + L(" · 试用订阅 · ") + membership.planExpiryText
         case "lifetime": return region + " · " + L("永久买断")
         default: return membership.isTrialExpired ? region + L(" · 试用订阅已到期") : region + L(" · 免费账户")
         }
     }
 
-    private func loadMembership() async {
-        guard let scope = store.account?.scope else { membership = nil; return }
-        let value: DeviceFeatureStatus? = try? await store.request("settings.membership.get")
-        if !Task.isCancelled, scope == store.account?.scope { membership = value?.membership }
-    }
+
 }
 
 private struct NativeProfileCardRowButtonStyle: ButtonStyle {

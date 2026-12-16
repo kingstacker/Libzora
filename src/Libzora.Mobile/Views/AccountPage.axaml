@@ -137,12 +137,12 @@
               </Grid>
               <TextBlock Name="MembershipSummary" TextWrapping="Wrap" />
               <TextBlock Name="MembershipStatus" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
-              <TextBlock Classes="muted" FontSize="12" Text="Free 保留完整本地阅读。7 天试用订阅与买断订阅解锁相同的自备 S3 / WebDAV 多端同步功能；买断永久有效。所有方案均不提供官方云存储或官方云同步。试用到期不删除本地书库或自备存储数据，每个账号最多登录 6 台设备。" TextWrapping="Wrap" />
+              <TextBlock Classes="muted" FontSize="12" Text="Free 保留完整本地阅读。试用与买断解锁相同的自备 S3 / WebDAV 多端同步功能；买断永久有效。所有方案均不提供官方云存储或官方云同步。试用到期不删除本地书库或自备存储数据，每个账号最多登录 6 台设备。" TextWrapping="Wrap" />
               <Border Name="TrialCard" IsVisible="False" Background="{DynamicResource SurfaceBrush}" CornerRadius="14" Padding="12">
                 <StackPanel Spacing="7">
-                  <TextBlock Classes="label" FontSize="16" Text="7 天试用订阅" />
+                  <TextBlock Classes="label" FontSize="16" Text="7 天试用" />
                   <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="每账号仅可主动领取一次。试用与买断同步功能相同；试用到期只停用同步，不删除本地或自备存储数据。" />
-                  <ToggleSwitch Name="TrialClaimSwitch" OnContent="试用已领取" OffContent="领取 7 天免费试用" IsCheckedChanged="OnTrialClaimChanged" />
+                  <ToggleSwitch Name="TrialClaimSwitch" OnContent="试用已领取" OffContent="领取免费试用" IsCheckedChanged="OnTrialClaimChanged" />
                   <TextBlock Name="TrialStatusText" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
                 </StackPanel>
               </Border>

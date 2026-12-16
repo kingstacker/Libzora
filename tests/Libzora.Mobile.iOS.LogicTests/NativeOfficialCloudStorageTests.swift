@@ -101,6 +101,7 @@ import Foundation
         precondition(ample.display(at: time(120), checkedAt: checked) == .stale)
 
         typealias Model = NativeOfficialCloudStorage
+        func assertPaidPlan(_ value: Bool) { precondition(value) }
         for (state, outcome): (Model.State, Model.Display) in [
             (.notEnrolled, .notEnrolled), (.expired, .expired), (.disabled, .disabled),
             (.unavailable, .unavailable), (.notApplicable, .notApplicable)
@@ -163,6 +164,102 @@ import Foundation
                              sessionExpiresAtMs: wire(200), trialEnabled: true)
         precondition(disabled.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false) == .unavailable)
         precondition(Model.formatBytes(Model.trialOfferBytes, locale: en) == "500\u{00A0}MB")
+        let paidFixture: [String: Any] = [
+            "state":"available", "plan":"cloud", "quotaBytes":5_000_000_000 as Int64,
+            "usedBytes":1_000_000_000 as Int64, "pendingBytes":500_000_000 as Int64,
+            "remainingBytes":3_500_000_000 as Int64, "subscriptionSource":"app_store",
+            "expiresAtMs":wire(400), "membershipExpiresAtMs":wire(400), "retentionExpiresAtMs":wire(40 * 86400),
+            "sessionExpiresAtMs":wire(300), "cloudDataStatus":"active"
+        ]
+        func usage(_ overrides: [String: Any] = [:], at moment: Date? = nil, beta: Bool = false) throws -> Model.PaidUsage? {
+            let data = try JSONSerialization.data(withJSONObject: paidFixture.merging(overrides, uniquingKeysWith: { _, new in new }))
+            return try JSONDecoder().decode(Model.self, from: data).paidUsage(at: moment ?? checked, checkedAt: checked, fullBeta: beta)
+        }
+        func plan(_ overrides: [String: Any] = [:], at moment: Date? = nil, beta: Bool = true) throws -> Model.PaidPlan? {
+            let data = try JSONSerialization.data(withJSONObject: paidFixture.merging(overrides, uniquingKeysWith: { _, new in new }))
+            return try JSONDecoder().decode(Model.self, from: data).paidPlan(at: moment ?? checked, checkedAt: checked, fullBeta: beta)
+        }
+        let betaBasic: [String: Any] = ["subscriptionSource": "app_store_sandbox", "quotaBytes": 500_000_000,
+                                         "remainingBytes": 500_000_000, "usedBytes": 0, "pendingBytes": 0]
+        assertPaidPlan(try plan(betaBasic) == .cloud)
+        assertPaidPlan(try usage(betaBasic, beta: true)?.quotaBytes == 500_000_000)
+        let betaPlus = betaBasic.merging(["plan": "cloud_plus"], uniquingKeysWith: { _, new in new })
+        assertPaidPlan(try plan(betaPlus) == .cloudPlus)
+        assertPaidPlan(try usage(betaPlus, beta: true)?.quotaBytes == 500_000_000)
+        assertPaidPlan(try plan(betaBasic, beta: false) == nil)
+        assertPaidPlan(try plan(beta: false) == .cloud)
+        assertPaidPlan(try plan(["subscriptionSource": NSNull()]) == nil)
+        assertPaidPlan(try plan(["subscriptionSource": "admin"]) == nil)
+        assertPaidPlan(try plan(["subscriptionSource": "app_store_sandbox", "plan": "trial"]) == nil)
+        assertPaidPlan(try plan(betaBasic.merging(["cloudDataStatus": "readonly"], uniquingKeysWith: { _, new in new })) == nil)
+        assertPaidPlan(try plan(betaBasic, at: time(120)) == nil)
+        assertPaidPlan(try plan(betaBasic.merging(["expiresAtMs": wire(1), "membershipExpiresAtMs": wire(1)], uniquingKeysWith: { _, new in new }), at: time(1)) == nil)
+        func pendingStatus(_ fields: [String: Any] = [:], at moment: Date? = nil, beta: Bool = true) throws -> Date? {
+            let data = try JSONSerialization.data(withJSONObject: paidFixture.merging(betaBasic, uniquingKeysWith: { _, new in new })
+                .merging(fields, uniquingKeysWith: { _, new in new }))
+            return try JSONDecoder().decode(Model.self, from: data)
+                .pendingUpgradeDeadline(at: moment ?? checked, checkedAt: checked, fullBeta: beta)
+        }
+        assertPaidPlan(try pendingStatus() == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40)]) == time(40))
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40)], at: time(40)) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40)], beta: false) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40), "plan": "cloud_plus"]) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40), "subscriptionSource": "admin"]) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(40), "cloudDataStatus": "readonly"]) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(1201)]) == nil)
+        assertPaidPlan(try pendingStatus(["pendingUpgradeExpiresAtMs": wire(80), "sessionExpiresAtMs": wire(2)], at: time(2)) == nil)
+        print("Old snapshots and optional server upgrade hint: 9 assertions passed")
+        precondition(legacy.knowsSubscriptionState(at: checked, checkedAt: checked))
+        precondition(!disabled.knowsSubscriptionState(at: checked, checkedAt: checked))
+        precondition(!legacy.knowsSubscriptionState(at: time(100), checkedAt: checked))
+
+        var paidUsageChecks = 0
+        func check(_ condition: Bool) { precondition(condition); paidUsageChecks += 1 }
+        let ordinary = try usage()
+        check(ordinary?.usedBytes == 1_000_000_000 && ordinary?.remainingBytes == 3_500_000_000)
+        check(ordinary?.usedFraction == 0.2 && ordinary?.reservedFraction == 0.1)
+        let empty = try usage(["usedBytes":0, "pendingBytes":0, "remainingBytes":5_000_000_000 as Int64])
+        check(empty?.usedFraction == 0 && empty?.reservedFraction == 0 && empty?.remainingBytes == 5_000_000_000)
+        let over = try usage(["usedBytes":Int64.max, "pendingBytes":Int64.max, "remainingBytes":0])
+        check(over?.usedFraction == 1 && over?.reservedFraction == 0 && over?.remainingBytes == 0 && over?.usedBytes == Int64.max)
+        let reserved = try usage(["pendingBytes":Int64.max, "remainingBytes":0])
+        check(reserved?.usedFraction == 0.2 && reserved?.reservedFraction == 0.8 && reserved?.remainingBytes == 0)
+        let plus = try usage(["plan":"cloud_plus", "quotaBytes":20_000_000_000 as Int64, "remainingBytes":18_500_000_000 as Int64])
+        check(plus?.quotaBytes == 20_000_000_000 && plus?.remainingBytes == 18_500_000_000)
+        check(try usage(["subscriptionSource":"app_store_sandbox"], beta: true) != nil)
+        check(try usage(["subscriptionSource":"app_store_sandbox"]) == nil)
+        check(try usage(beta: true) == nil)
+        check(try usage(at: time(-1)) == nil)
+        check(try usage(at: time(119)) != nil)
+        check(try usage(at: time(120)) == nil)
+        check(try usage(["expiresAtMs":wire(5), "membershipExpiresAtMs":wire(5)], at: time(5)) == nil)
+        check(try usage(["sessionExpiresAtMs":wire(5)], at: time(5)) == nil)
+        for invalid: [String: Any] in [
+            ["subscriptionSource":NSNull()], ["subscriptionSource":"admin"], ["subscriptionSource":"icloud"],
+            ["subscriptionSource":"verified_analytics"], ["usedBytes":NSNull()], ["pendingBytes":NSNull()],
+            ["cloudDataStatus":"readonly"], ["cloudDataStatus":"deleted"], ["cloudDataStatus":NSNull()],
+            ["plan":"trial", "quotaBytes":500_000_000, "remainingBytes":0],
+            ["plan":"free"], ["plan":"lifetime"], ["quotaBytes":0, "remainingBytes":0],
+            ["usedBytes":-1], ["pendingBytes":-1], ["remainingBytes":4_000_000_000 as Int64],
+            ["membershipExpiresAtMs":wire(399)], ["state":"unavailable"], ["state":"disabled"]
+        ] {
+            check(try usage(invalid) == nil)
+        }
+        print("Verified official-cloud paid usage card fixtures passed: \(paidUsageChecks)")
+        let accountDTO = try JSONDecoder().decode(Model.self, from: JSONSerialization.data(withJSONObject:
+            paidFixture.merging(["subscriptionSource": "app_store_sandbox", "quotaBytes": 500_000_000,
+                "remainingBytes": 500_000_000, "usedBytes": 0, "pendingBytes": 0,
+                "expiresAtMs": wire(310), "membershipExpiresAtMs": wire(310), "sessionExpiresAtMs": wire(500),
+                "syncOffered": true, "syncUntil": wire(450)], uniquingKeysWith: { _, new in new })))
+        precondition(accountDTO.paidPlan(at: time(299), checkedAt: checked, fullBeta: true, accountPresentation: true) == .cloud)
+        precondition(accountDTO.paidUsage(at: time(300), checkedAt: checked, fullBeta: true, accountPresentation: true)?.quotaBytes == 500_000_000)
+        precondition(accountDTO.paidPlan(at: time(310), checkedAt: checked, fullBeta: true, accountPresentation: true) == nil)
+        precondition(!accountDTO.knowsSubscriptionState(at: time(310), checkedAt: checked, accountPresentation: true))
+        precondition(accountDTO.syncDeadline(at: time(119), checkedAt: checked) == wire(120))
+        precondition(accountDTO.syncDeadline(at: time(120), checkedAt: checked) == nil)
+        precondition(accountDTO.paidPlan(at: time(121), checkedAt: checked, fullBeta: true) == nil)
+        print("5-minute account presentation plus short no-flash grace cannot extend Cloud entitlement or sync authorization.")
         print("Official cloud space and sync authorization assertions passed (quota, trial capability, offer and active state, expiry, freshness and units)")
     }
 }

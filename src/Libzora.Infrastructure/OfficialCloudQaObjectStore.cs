@@ -24,15 +24,20 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private AccountChangeScope? _scope;
     private long _productDeadline;
     private readonly AccountChangeScope? _exportOnly;
+    private readonly RetainedCloudExportLease? _exportLease;
 
     internal OfficialCloudQaObjectStore(AccountService accounts, S3SyncSettings settings, string cache,
         OfficialCloudQaBackoff backoff, HttpMessageHandler? downloadHandler = null, HttpMessageHandler? workerHandler = null,
-        bool sandbox = true, bool product = false, AccountChangeScope? exportOnly = null)
+        bool sandbox = true, bool product = false, AccountChangeScope? exportOnly = null,
+        RetainedCloudExportLease? exportLease = null)
     {
+        if (exportLease is not null && exportOnly is null)
+            throw new InvalidOperationException("Cloud export authorization is read-only.");
         if (exportOnly is not null && (!product || !(sandbox
                 ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)))
             throw new InvalidOperationException("Export requires the official cloud service.");
         _exportOnly = exportOnly;
+        _exportLease = exportLease;
         _accounts = accounts;
         if (!product && !sandbox || product && (!accounts.OfficialCloudProductConfigured
                 || accounts.OfficialCloudUsesSandbox != sandbox))
@@ -81,7 +86,11 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             if (_exportOnly != live) throw new SyncAuthExpiredException("Export account changed.");
             if (Volatile.Read(ref _productDeadline) == 0)
             {
-                var end = await _accounts.RequireCloudReadWindowAsync(live, token);
+                var window = await _accounts.ReadCloudExportWindowAsync(live, token);
+                if (_exportLease is not null && !window.RetentionOnly)
+                    throw new SyncAuthExpiredException("Cloud export window changed.");
+                var end = _exportLease is { } lease && lease.AccessUntil < window.EndsAt
+                    ? lease.AccessUntil : window.EndsAt;
                 Volatile.Write(ref _productDeadline, end.UtcTicks);
             }
             if (Volatile.Read(ref _productDeadline) <= _accounts.Clock.GetUtcNow().UtcTicks)
@@ -102,7 +111,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private async Task<HttpResponseMessage> FetchAsync(AccountChangeScope scope, HttpMethod method, string route,
         CancellationToken token) =>
         await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, method, route, null, token,
-            retentionExport: _exportOnly is not null);
+            retentionExport: _exportOnly is not null, retainedExportId: _exportLease?.ExportId);
 
     internal async Task VerifyReadyAsync(CancellationToken token)
     {

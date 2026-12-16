@@ -711,7 +711,7 @@ public partial class AccountPage : UserControl, IShellPage
     {
         var tier = MemberEntitlements.EffectiveTier(member, DateTimeOffset.UtcNow);
         var active = tier == "trial" && member.TrialClaimed && member.TrialExpiresAt is { } until && until > DateTimeOffset.UtcNow;
-        TrialCard.IsVisible = tier != "lifetime" && (member.TrialAvailable || active);
+        TrialCard.IsVisible = tier != "lifetime" && (member.TrialAvailable || member.TrialClaimed);
         _presentingTrial = true;
         try
         {
@@ -719,10 +719,12 @@ public partial class AccountPage : UserControl, IShellPage
             TrialClaimSwitch.IsEnabled = tier == "free" && member.TrialAvailable && !member.TrialClaimed;
         }
         finally { _presentingTrial = false; }
-        TrialStatusText.IsVisible = active;
+        var actualTerm = member.TrialDays is >= 1 and <= 30 ? member.TrialDays : null;
+        TrialStatusText.IsVisible = member.TrialClaimed || member.TrialAvailable && actualTerm != null;
         TrialStatusText.Text = active
-            ? $"试用期至 {member.TrialExpiresAt!.Value.LocalDateTime:yyyy/MM/dd}，到期只停用同步，不删除本地或自备存储数据；可购买永久买断继续使用。"
-            : "";
+            ? UiText.Get("试用期至 {0}", member.TrialExpiresAt!.Value.LocalDateTime.ToString("yyyy/MM/dd"))
+            : member.TrialClaimed ? UiText.Get("已试用")
+            : actualTerm is { } days ? UiText.Get("本次实际试用期限：{0} 天", days) : "";
     }
 
     private async void OnTrialClaimChanged(object? sender, RoutedEventArgs e)
@@ -734,10 +736,15 @@ public partial class AccountPage : UserControl, IShellPage
         SetMembershipStatus("正在领取免费试用…");
         try
         {
-            var member = await _membership.ClaimTrialAsync(_lifetime.Token);
+            if (_status?.User is not { } user || _memberStatus?.Membership is not { } observed
+                || observed.AccountId != user.Id || observed.Region != _status.Region || observed.TrialClaimed)
+                return;
+            int? actualDays = observed.TrialDays is >= 1 and <= 30 ? observed.TrialDays : null;
+            var scope = new AccountChangeScope(user.Id, _status.Region, _status.ServerUrl, _status.SessionGeneration);
+            var member = await _membership.ClaimTrialAsync(_lifetime.Token, scope, actualDays);
             if (_status?.User?.Id != member.AccountId || _status.Region != member.Region) return;
             await LoadMembershipAsync(sectionOnly: false);
-            SetMembershipStatus("7 天试用已开通，可使用自备 S3 / WebDAV 同步书籍、阅读进度、书签和批注。");
+            SetMembershipStatus("免费试用已开通。");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

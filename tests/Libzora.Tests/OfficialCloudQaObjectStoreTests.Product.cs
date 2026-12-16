@@ -140,7 +140,9 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 Assert.False(grant.Retention!.MayRead(grant.Retention.RetentionExpiresAt));
                 await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => engineB.SyncAsync(deviceB, b));
                 var archived = Path.Combine(_root, $"retained-{days}.libzora");
+                var previous = remote.Admissions;
                 await engineB.ExportReadOnlyCloudAsync(scope, archived);
+                Assert.Equal(previous + 1, remote.Admissions);
                 Assert.True(File.Exists(archived));
                 remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(-days);
                 foreach (var status in new[] { "readonly", "deletion_pending", "deleted" })
@@ -154,7 +156,25 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(1 - days);
             }
         }
-        var local = await engineB.EnsureBookFileDownloadedAsync(deviceB, b, destination);
+        var admissions = remote.Admissions;
+        var reads = remote.SnapshotReads;
+        // Different local device identity: preserve only a known book row, not
+        // a sync state/baseline. No snapshot or export lease is permitted here.
+        const string cold = "a4103210b83945afa40679760554bc23";
+        if (remote.RestrictToReads)
+        {
+            var envelope = Assert.Single(remote.Published, x => x.Key.Contains("/recovery/v1/", StringComparison.Ordinal));
+            var damaged = envelope.Value.Payload.ToArray();
+            damaged[^1] ^= 1;
+            remote.Published[envelope.Key] = envelope.Value with { Payload = damaged };
+            await Assert.ThrowsAsync<InvalidDataException>(() => engineB.EnsureBookFileDownloadedAsync(cold, b, destination));
+            Assert.True(remote.Published.TryRemove(envelope.Key, out _));
+            await Assert.ThrowsAsync<InvalidDataException>(() => engineB.EnsureBookFileDownloadedAsync(cold, b, destination));
+            remote.Published[envelope.Key] = envelope.Value;
+        }
+        var local = await engineB.EnsureBookFileDownloadedAsync(remote.RestrictToReads ? cold : deviceB, b, destination);
+        Assert.Equal(admissions, remote.Admissions);
+        Assert.Equal(reads, remote.SnapshotReads);
         Assert.True(File.Exists(local));
         if (remote.RestrictToReads)
         {

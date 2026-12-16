@@ -92,7 +92,7 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
-    public Task AccountCloudDiagnosticsRequireExplicitOptInAndStopWhenDisabled() => Run(async () =>
+    public Task CloudStorageCardHasNoPerformanceOptionOrOutgoingSamples() => Run(async () =>
     {
         await using var window = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true });
         var reports = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -108,29 +108,18 @@ public sealed partial class SettingsTests
         using var accounts = new AccountService(window.Paths, new AccountTestProtector(), client,
             defaultServerUrl: _ => AccountServerEndpoints.InternationalDefaultServerUrl);
         await accounts.SelectRegionAsync(AccountRegion.International);
-        var status = await accounts.SignInAsync(AccountServerEndpoints.InternationalDefaultServerUrl, "offline_fixture_reader", AccountHttpHandler.TestPassword);
-        var scope = new AccountChangeScope(status.User!.Id, status.Region, status.ServerUrl, status.SessionGeneration);
+        await accounts.SignInAsync(AccountServerEndpoints.InternationalDefaultServerUrl, "offline_fixture_reader", AccountHttpHandler.TestPassword);
         var page = new AccountCenterView(accounts);
         try
         {
             MountAccountCenter(window, page);
-            var optIn = page.FindControl<CheckBox>("CloudSampleOptIn")!;
-            await Until(() => page.FindControl<StackPanel>("CloudSamplePermission")!.IsVisible && handler.OfficialCloudRequests > 0);
-            Assert.False(optIn.IsChecked);
-            Assert.False(string.IsNullOrWhiteSpace(optIn.Content?.ToString()));
-            Assert.False(string.IsNullOrWhiteSpace(page.FindControl<TextBlock>("CloudSampleConsent")!.Text));
+            await Until(() => page.FindControl<Border>("OfficialCloudStorageCard")!.IsVisible && handler.OfficialCloudRequests > 0);
+            Assert.Null(page.FindControl<StackPanel>("CloudSamplePermission"));
+            Assert.Null(page.FindControl<CheckBox>("CloudSampleOptIn"));
+            Assert.Null(page.FindControl<TextBlock>("CloudSampleConsent"));
+            await accounts.GetOfficialCloudStorageAsync();
+            await accounts.GetOfficialCloudStorageAsync();
             Assert.Empty(reports);
-            optIn.IsChecked = true;
-            optIn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => accounts.CloudMetricsEnabled(scope));
-            await accounts.GetOfficialCloudStorageAsync();
-            await accounts.GetOfficialCloudStorageAsync();
-            Assert.StartsWith("v1;status;server;", Assert.Single(reports));
-            optIn.IsChecked = false;
-            optIn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => !accounts.CloudMetricsEnabled(scope));
-            await accounts.GetOfficialCloudStorageAsync();
-            Assert.Single(reports);
         }
         finally { UnmountAccountCenter(window, page); }
     });

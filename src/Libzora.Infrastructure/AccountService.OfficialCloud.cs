@@ -11,6 +11,7 @@ public sealed partial class AccountService
     // A scoped server-observed downgrade can revoke a local cache immediately.
     // Called under the session lock; observers must not re-enter AccountService.
     public event Action<AccountChangeScope, OfficialCloudStorageStatus>? OfficialCloudChecked;
+    private const long FullBetaCloudQuotaBytes = 500_000_000;
     private static readonly OfficialCloudStorageStatus CloudNotApplicable = new(OfficialCloudStorageState.NotApplicable);
     private static readonly OfficialCloudStorageStatus CloudUnavailable = new(OfficialCloudStorageState.Unavailable);
     internal bool OfficialCloudProductConfigured => _officialCloudProduct;
@@ -60,7 +61,7 @@ public sealed partial class AccountService
             // Do not hold the account lock over I/O or send through the CAPTCHA retry flow.
             // The read does not mutate membership/session even if an old endpoint is misconfigured.
             using (request)
-            using (var response = await SendCloudControlAsync(scope, request, ct, token))
+            using (var response = await SendControlAsync(request, ct))
             {
                 OfficialCloudStorageStatus result;
                 if (response.StatusCode == HttpStatusCode.ServiceUnavailable && TryGetHeaderErrorCode(response) == "cloud_disabled")
@@ -118,7 +119,7 @@ public sealed partial class AccountService
         {
             if (reply.QuotaBytes != 0 || legacy.State != OfficialCloudStorageState.Expired || reply.UploadEnabled == true
                 || (reply.CloudDataStatus == "deleted") != (reply.DeletedAt is not null)) return CloudUnavailable;
-            legacy = new(OfficialCloudStorageState.Expired);
+            legacy = legacy with { SyncOffered = false };
         }
         Guid? reminder = null;
         if (reply.CloudDataStatus == "readonly" && reply.RetentionNotice is { } notice && notice.Id != Guid.Empty
@@ -129,17 +130,29 @@ public sealed partial class AccountService
             reply.DeletedAt, reminder) };
     }
 
-    internal async Task<DateTimeOffset> RequireCloudReadWindowAsync(AccountChangeScope scope, CancellationToken token)
+    internal async Task<DateTimeOffset> RequireCloudReadWindowAsync(AccountChangeScope scope, CancellationToken token) =>
+        (await ReadCloudExportWindowAsync(scope, token)).EndsAt;
+
+    /// Current authenticated read window used to reconfirm native sharing.
+    public async Task<(DateTimeOffset EndsAt, bool RetentionOnly)> GetCurrentOfficialCloudExportWindowAsync(
+        AccountChangeScope scope, CancellationToken token)
+    {
+        var window = await ReadCloudExportWindowAsync(scope, token);
+        return (window.EndsAt, window.RetentionOnly);
+    }
+
+    internal async Task<CloudExportWindow> ReadCloudExportWindowAsync(AccountChangeScope scope, CancellationToken token)
     {
         var status = await GetOfficialCloudStorageAsync(scope, token);
         var now = _clock.GetUtcNow();
-        if (status.Retention is { } window && window.MayRead(now)) return window.RetentionExpiresAt;
+        if (status.Retention is { } window && window.MayRead(now)) return new(window.RetentionExpiresAt, RetentionOnly: true);
         // Only the existing invited Beta export supports active accounts and pre-policy servers.
         if (FullBeta && OfficialCloudUsesSandbox && status.State is OfficialCloudStorageState.Available or OfficialCloudStorageState.Expired
             && status.Retention is null or { CloudDataStatus: "active" })
         {
             var beta = await GetBetaAccessAsync(scope, token);
-            if (beta.MayExport(_clock.GetUtcNow())) return beta.BetaExportUntil!.Value;
+            if (beta.MayExport(_clock.GetUtcNow())) return new(beta.BetaExportUntil!.Value,
+                RetentionOnly: beta.BetaState == "read_only");
         }
         throw new SyncAuthExpiredException("Cloud export unavailable.");
     }
@@ -148,21 +161,54 @@ public sealed partial class AccountService
         bool allowProduct, bool sandbox)
     {
         var trialEnabled = reply.TrialEnabled == true;
+        var trialOffer = allowProduct && trialEnabled && reply.TrialOfferQuotaBytes is > 0 &&
+            (!sandbox || reply.TrialOfferQuotaBytes <= FullBetaCloudQuotaBytes) ? reply.TrialOfferQuotaBytes : null;
+        var configuredQuotas = allowProduct && reply.PaidPlanQuotas is { Count: 2 } limits &&
+            limits.TryGetValue("cloud", out var basic) && limits.TryGetValue("cloud_plus", out var plus) &&
+            basic > 0 && plus > 0 && (!sandbox || basic <= FullBetaCloudQuotaBytes && plus <= FullBetaCloudQuotaBytes)
+                ? new Dictionary<string, long> { ["cloud"] = basic, ["cloud_plus"] = plus } : null;
         var offered = allowProduct && OfficialCloudEndpoints.SupportsWorker(reply.UploadEnabled, reply.UploadTransport,
             reply.UploadHost, reply.MaxObjectBytes, sandbox);
         if (reply.QuotaBytes == 0)
         {
             if (reply.Plan is not null || reply.ExpiresAt is not null) return CloudUnavailable;
             return new(reply.HasHistory == true ? OfficialCloudStorageState.Expired : OfficialCloudStorageState.NotEnrolled,
-                TrialEnabled: trialEnabled, SyncOffered: offered);
+                TrialEnabled: trialEnabled, SyncOffered: offered,
+                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas);
         }
 
         if (string.IsNullOrWhiteSpace(reply.Plan) || reply.ExpiresAt is not { } expiry) return CloudUnavailable;
-        if (expiry <= now) return new(OfficialCloudStorageState.Expired, TrialEnabled: trialEnabled, SyncOffered: offered);
+        if (expiry <= now) return new(OfficialCloudStorageState.Expired, TrialEnabled: trialEnabled, SyncOffered: offered,
+                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas);
         // Unknown future tiers may still report quota, but do not label them with network-supplied copy.
         var plan = reply.Plan is "trial" or "cloud" or "cloud_plus" ? reply.Plan : null;
+        // The quota may have been granted manually and cannot prove a subscription.
+        // Only explicit evidence from the canonical environment may certify the
+        // effective entitlement, and it does not grant local sync privileges.
+        string? subscriptionSource = null;
+        if (allowProduct && reply.HasHistory == true && plan is ("cloud" or "cloud_plus")
+            && reply.SubscriptionSource is { ValueKind: JsonValueKind.String } source)
+        {
+            subscriptionSource = source.GetString() switch
+            {
+                "app_store_sandbox" when sandbox => "app_store_sandbox",
+                "app_store" when !sandbox => "app_store",
+                _ => null
+            };
+        }
+        // Additive, optional and display-only. A malformed future field must
+        // not deny the already-confirmed current plan or appear in Production.
+        DateTimeOffset? pendingUpgradeUntil = null;
+        if (subscriptionSource == "app_store_sandbox" && plan == "cloud"
+            && reply.PendingUpgradePlan is { ValueKind: JsonValueKind.String } target && target.GetString() == "cloud_plus"
+            && reply.PendingUpgradeExpiresAt is { ValueKind: JsonValueKind.String } term
+            && term.TryGetDateTimeOffset(out var deadline) && deadline.Offset == TimeSpan.Zero
+            && deadline > now && deadline <= now.AddMinutes(20))
+            pendingUpgradeUntil = deadline;
         return new(OfficialCloudStorageState.Available, reply.QuotaBytes!.Value,
-            reply.UsedBytes!.Value, reply.PendingBytes!.Value, expiry, plan, trialEnabled, offered);
+            reply.UsedBytes!.Value, reply.PendingBytes!.Value, expiry, plan, trialEnabled, offered,
+            SubscriptionSource: subscriptionSource, TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
+            PendingUpgradeExpiresAt: pendingUpgradeUntil);
     }
 }
 
@@ -173,7 +219,9 @@ internal sealed record OfficialCloudStorageReply(
     string? UploadHost = null, long? MaxObjectBytes = null, string? MembershipType = null,
     DateTimeOffset? MembershipExpiresAt = null, int? RetentionDays = null, DateTimeOffset? RetentionExpiresAt = null,
     string? CloudDataStatus = null, DateTimeOffset? DeletionScheduledAt = null, DateTimeOffset? DeletedAt = null,
-    OfficialCloudNoticeReply? RetentionNotice = null);
+    OfficialCloudNoticeReply? RetentionNotice = null, JsonElement? SubscriptionSource = null,
+    long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
+    JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 

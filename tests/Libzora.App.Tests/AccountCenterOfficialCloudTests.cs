@@ -13,6 +13,7 @@ public sealed partial class SettingsTests
 {
     [Theory]
     [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "500 MB", "375 MB")]
+    [InlineData("trial", 500_000_000, 499_500_000, 0, "500 MB", "500 KB")]
     [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "5 GB", "3.5 GB")]
     [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "20 GB", "13.5 GB")]
     public Task AccountLoginShowsOfficialCloudQuotaAndRefreshRemovesUnavailableValues(

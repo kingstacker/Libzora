@@ -522,8 +522,7 @@ public sealed class KindleWebQueueItem(KindleWebFile file) : ObservableObject
     private bool _canRemove = true;
     public string FullPath => file.FullPath;
     public string Name => file.Name;
-    public string SizeText => file.Length < 1024 ? $"{file.Length} B"
-        : file.Length < 1024 * 1024 ? $"{file.Length / 1024d:0.#} KB" : $"{file.Length / (1024d * 1024d):0.#} MB";
+    public string SizeText => ByteSizeFormat.Format(file.Length, fractionFormat: "0.#");
     public bool CanRemove { get => _canRemove; set => SetProperty(ref _canRemove, value); }
     public string State
     {

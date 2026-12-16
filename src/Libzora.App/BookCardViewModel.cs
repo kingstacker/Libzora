@@ -480,7 +480,7 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
         var title = UiText.Localize(Book.Title);
         var authors = UiText.Localize(Book.Authors);
         var fileCountLabel = files.Count == 0 ? string.Empty : UiText.Get("{0} 个文件", files.Count);
-        var totalSizeLabel = files.Count == 0 ? UiText.Get("暂无文件") : FormatSize(files.Sum(file => file.Size));
+        var totalSizeLabel = files.Count == 0 ? UiText.Get("暂无文件") : ByteSizeFormat.Format(files.Sum(file => file.Size), fractionFormat: "0.#");
         var formatLabel = files.Count <= 1
             ? Book.FormatSummary
             : UiText.Get("{0} · {1}", Book.FormatSummary, fileCountLabel);
@@ -667,13 +667,5 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
         {
             return null;
         }
-    }
-
-    private static string FormatSize(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024) return $"{bytes / 1024d / 1024 / 1024:0.0} GB";
-        if (bytes >= 1024L * 1024) return $"{bytes / 1024d / 1024:0.0} MB";
-        if (bytes >= 1024L) return $"{bytes / 1024d:0} KB";
-        return $"{bytes} B";
     }
 }

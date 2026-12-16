@@ -135,8 +135,6 @@ internal sealed partial class IOSNativeFrontend
 
     private static string FormatFontSize(long bytes) => bytes <= 0
         ? UiText.Get("未知大小")
-        : bytes >= 1024 * 1024
-            ? $"{bytes / 1048576.0:0.#} MB"
-            : $"{Math.Max(1, bytes / 1024)} KB";
+        : ByteSizeFormat.Format(bytes, fractionFormat: "0.#");
 }
 #endif

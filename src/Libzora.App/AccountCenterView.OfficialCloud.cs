@@ -88,7 +88,7 @@ public partial class AccountCenterView
         var showTrial = showCapacity && _officialCloudStorage?.Plan == "trial";
         OfficialCloudCapacityText.IsVisible = showCapacity;
         OfficialCloudCapacityText.Text = showCapacity && _officialCloudStorage is { } storage
-            ? UiText.Get("总容量 {0} · 剩余 {1}", FormatCloudBytes(storage.QuotaBytes), FormatCloudBytes(storage.RemainingBytes)) : "";
+            ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(storage.QuotaBytes), ByteSizeFormat.Format(storage.RemainingBytes)) : "";
         OfficialCloudStateText.IsVisible = visible && (!showCapacity || showTrial);
         OfficialCloudStateText.Text = showTrial ? UiText.Get("7 天免费试用，不自动续费。此处仅统计官方云空间。")
             : !visible || showCapacity ? "" : UiText.Get(state switch
@@ -110,17 +110,5 @@ public partial class AccountCenterView
             _officialCloudExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp((next - now).TotalMilliseconds, 50, 60_000));
             _officialCloudExpiry.Start();
         }
-    }
-
-    private static string FormatCloudBytes(long bytes)
-    {
-        var culture = UiText.CurrentCulture;
-        return bytes switch
-        {
-            >= 1_000_000_000 => (bytes / 1_000_000_000m).ToString("0.##", culture) + " GB",
-            >= 1_000_000 => (bytes / 1_000_000m).ToString("0.##", culture) + " MB",
-            >= 1_000 => (bytes / 1_000m).ToString("0.##", culture) + " kB",
-            _ => bytes.ToString(culture) + " B"
-        };
     }
 }

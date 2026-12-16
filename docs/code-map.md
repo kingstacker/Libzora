@@ -129,7 +129,7 @@ pattern: `MainWindow.<Area><Aspect>.cs`.
 | `MainWindow.Stage3SettingsResources.cs` | Local font/dictionary management; About opens the built-in legal viewer. |
 | `MainWindow.Stage3SettingsPersist.cs` | Settings read/save and data-root migration. |
 | `MainWindow.Stage3Backup.cs` | Encrypted backup export/import. See `AppBackupService.Files.cs` for book-file validation and `BackupCompletenessTests.cs` for on-demand and offline restore regressions. |
-| `MainWindow.Settings.Storage.cs`, `StorageUsageService.cs` (Infrastructure) | Active-region storage breakdown and guarded reader-cache/log cleanup. |
+| `MainWindow.Settings.Storage.cs`, `StorageUsageService.cs` (Infrastructure), `ByteSizeFormat.cs` (Core) | Active-region storage breakdown, guarded reader-cache/log cleanup, and shared decimal base-1000 byte formatting. |
 | `Stage3*ViewModels.cs`, `KindleBookCardViewModel.cs` | Device-side view models. |
 
 ### Library and window shell

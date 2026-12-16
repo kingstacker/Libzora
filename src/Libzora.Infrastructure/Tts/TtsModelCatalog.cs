@@ -1,3 +1,5 @@
+using Libzora.Core;
+
 namespace Libzora.Infrastructure;
 
 /// <summary>
@@ -119,12 +121,7 @@ public static class TtsModelCatalog
         return true;
     }
 
-    public static string FormatBytes(long bytes)
-    {
-        if (bytes <= 0) return "0 MB";
-        const double megabyte = 1024d * 1024d;
-        return bytes >= 1024L * 1024 * 1024
-            ? $"{bytes / (megabyte * 1024):0.0} GB"
-            : $"{bytes / megabyte:0} MB";
-    }
+    public static string FormatBytes(long bytes) => bytes <= 0
+        ? "0 MB"
+        : ByteSizeFormat.Format(bytes, fractionFormat: "0.#");
 }

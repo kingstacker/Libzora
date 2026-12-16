@@ -430,13 +430,13 @@ public partial class MainWindow
         var percentage = progress.OverallPercentage ?? progress.FilePercentage;
         var progressText = percentage is { } percentageValue
             ? T("正在下载 {0} · {1:0}%", progress.FileName, percentageValue)
-            : T("正在下载 {0} · {1}", progress.FileName, FormatEmbeddingBytes(progress.BytesReceived));
+            : T("正在下载 {0} · {1}", progress.FileName, ByteSizeFormat.Format(progress.BytesReceived, fractionFormat: "0.#"));
         if (progress.FileTotalBytes is > 0)
         {
             progressText += T(
                 "（{0}/{1}）",
-                FormatEmbeddingBytes(progress.BytesReceived),
-                FormatEmbeddingBytes(progress.FileTotalBytes.Value));
+                ByteSizeFormat.Format(progress.BytesReceived, fractionFormat: "0.#"),
+                ByteSizeFormat.Format(progress.FileTotalBytes.Value, fractionFormat: "0.#"));
         }
 
         foreach (var controls in GetEmbeddingModelControls())
@@ -537,17 +537,6 @@ public partial class MainWindow
     {
         foreach (var controls in GetEmbeddingModelControls())
             controls.Status.Text = text;
-    }
-
-    private static string FormatEmbeddingBytes(long bytes)
-    {
-        const long Kilobyte = 1024;
-        const long Megabyte = Kilobyte * 1024;
-        return bytes >= Megabyte
-            ? $"{bytes / (double)Megabyte:0.0} MB"
-            : bytes >= Kilobyte
-                ? $"{bytes / (double)Kilobyte:0} KB"
-                : $"{bytes} B";
     }
 
     private async void MainReaderEmbeddingModelDownloadButton_Click(

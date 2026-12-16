@@ -44,6 +44,15 @@ public sealed partial class SettingsTests
         Assert.False(scope.Get<ToggleSwitch>("S3DownloadBookFilesCheck").IsChecked);
         Assert.Contains("375 MB", scope.Get<TextBlock>("OfficialSyncNoticeText").Text);
 
+        scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
+            500_000_000, 499_500_000, 0, now.AddMinutes(20), "trial", SyncOffered: true));
+        scope.Call("UpdateOfficialSyncNotice");
+        Assert.Contains("500 KB", scope.Get<TextBlock>("OfficialSyncNoticeText").Text);
+
+        scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
+            500_000_000, 100_000_000, 25_000_000, now.AddMinutes(20), "trial", SyncOffered: true));
+        scope.Call("UpdateOfficialSyncNotice");
+
         // Even with a current grant and an existing key, this user disabled
         // the app-wide network switch. Save must not contact their account.
         var saved = await scope.Sync.LoadSettingsAsync();

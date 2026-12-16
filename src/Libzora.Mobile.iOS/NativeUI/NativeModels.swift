@@ -398,12 +398,12 @@ struct TxtRules: Codable, Equatable { var encoding = 0; var headingPreset = 0; v
 struct TxtChapter: Decodable, Identifiable { let number: Int; let title: String; let isVolume: Bool; var id: Int { number } }
 struct TxtPreview: Decodable { let chapterCount: Int; let detectedEncoding: String; let chapters: [TxtChapter]; let hasPreviousPage: Bool; let hasNextPage: Bool }
 
-/// Account storage and transfer sizes in the desktop's format, such as "1.5 GB".
+/// Account storage and transfer sizes in decimal units, such as "1.5 GB".
 func memberSize(_ bytes: Int64) -> String {
     let value = max(0, bytes)
-    let (amount, unit): (Double, String) = value >= 1_073_741_824 ? (Double(value) / 1_073_741_824, "GB")
-        : value >= 1_048_576 ? (Double(value) / 1_048_576, "MB")
-        : value >= 1024 ? (Double(value) / 1024, "KB") : (Double(value), "B")
+    let (amount, unit): (Double, String) = value >= 1_000_000_000 ? (Double(value) / 1_000_000_000, "GB")
+        : value >= 1_000_000 ? (Double(value) / 1_000_000, "MB")
+        : value >= 1_000 ? (Double(value) / 1_000, "KB") : (Double(value), "B")
     let formatter = NumberFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.numberStyle = .decimal

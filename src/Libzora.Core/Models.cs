@@ -71,17 +71,10 @@ public sealed class KindleDevice
     public string Identity => string.IsNullOrWhiteSpace(VolumeSerial)
         ? RootPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         : VolumeSerial.Trim();
-    public string CapacityLabel => UiText.Get("{0} 可用 / {1}", FormatBytes(FreeBytes), FormatBytes(TotalBytes));
+    public string CapacityLabel => UiText.Get("{0} 可用 / {1}", ByteSizeFormat.Format(FreeBytes, fractionFormat: "0.#"), ByteSizeFormat.Format(TotalBytes, fractionFormat: "0.#"));
     public string ConnectionLabel => Transport == KindleTransport.MassStorage
         ? UiText.Get("USB 磁盘")
         : "MTP";
-
-    private static string FormatBytes(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024)
-            return $"{bytes / 1024d / 1024 / 1024:0.0} GB";
-        return $"{bytes / 1024d / 1024:0} MB";
-    }
 }
 
 public enum KindleTransport
@@ -104,9 +97,7 @@ public sealed class KindleBook
     public string? CoverPath { get; set; }
     public DateTimeOffset? ModifiedAt { get; set; }
     public bool IsManagedByLibzora { get; set; }
-    public string SizeLabel => Size >= 1024L * 1024
-        ? $"{Size / 1024d / 1024:0.0} MB"
-        : $"{Size / 1024d:0} KB";
+    public string SizeLabel => ByteSizeFormat.Format(Size, fractionFormat: "0.#");
 }
 
 public enum KindleScanStage
@@ -291,9 +282,7 @@ public sealed class KindleDeviceResource
     public long Size { get; set; }
     public string Sha256 { get; set; } = string.Empty;
     public DateTimeOffset? ModifiedAt { get; set; }
-    public string SizeLabel => Size >= 1024L * 1024
-        ? $"{Size / 1024d / 1024:0.0} MB"
-        : $"{Math.Max(0, Size) / 1024d:0} KB";
+    public string SizeLabel => ByteSizeFormat.Format(Size, fractionFormat: "0.#");
     public string Display => $"{FileName}  ·  {Format}  ·  {SizeLabel}";
 }
 
@@ -429,9 +418,7 @@ public sealed record LibraryTrashItem(
 
     public string SizeLabel => Size <= 0
         ? string.Empty
-        : Size >= 1024L * 1024
-            ? $"{Size / 1024d / 1024:0.0} MB"
-            : $"{Size / 1024d:0} KB";
+        : ByteSizeFormat.Format(Size, fractionFormat: "0.#");
 
     public string DeletedAtLabel => DeletedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 }

@@ -219,7 +219,7 @@ public sealed class KindleEmailSender
         var fileSizeBytes = new FileInfo(filePath).Length;
         if (!KindleEmailSelectionPolicy.IsWithinAttachmentLimit(fileSizeBytes))
             throw new InvalidOperationException(
-                $"书籍文件大小为 {fileSizeBytes / (1024d * 1024d):0.#} MB，超过 Send to Kindle 邮箱单本 50 MB 的限制。");
+                $"书籍文件大小为 {ByteSizeFormat.Format(fileSizeBytes, fractionFormat: "0.#")}，超过 Send to Kindle 邮箱单本 50 MB 的限制。");
 
         var message = CreateMessage(
             settings,

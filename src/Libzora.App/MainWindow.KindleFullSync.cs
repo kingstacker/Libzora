@@ -42,9 +42,9 @@ public partial class MainWindow
             var hash = string.IsNullOrWhiteSpace(item.Sha256)
                 ? T("旧版备份")
                 : item.Sha256[..Math.Min(12, item.Sha256.Length)];
-            var sizeKb = Math.Max(1, (long)Math.Round(item.FileSizeBytes / 1024d));
+            var sizeLabel = ByteSizeFormat.Format(item.FileSizeBytes, fractionFormat: "0.#");
             var tag = index == 0 ? T(" [最新]") : string.Empty;
-            return $"{item.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}{tag} · {reason}\n{sizeKb:N0} KB · SHA-256: {hash}";
+            return $"{item.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}{tag} · {reason}\n{sizeLabel} · SHA-256: {hash}";
         }).ToArray();
         KindleBackupPickerList.SelectedIndex = backups.Count > 0 ? 0 : -1;
         KindleBackupPickerOverlay.IsVisible = true;

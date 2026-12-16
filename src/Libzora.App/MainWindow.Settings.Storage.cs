@@ -44,8 +44,8 @@ public partial class MainWindow
     private void RenderStorageUsage()
     {
         if (_storageUsage is not { } snapshot) return;
-        StorageUsageTotalText.Text = FormatStorageBytes(snapshot.TotalBytes);
-        StorageUsageClearableText.Text = FormatStorageBytes(snapshot.ClearableCacheBytes);
+        StorageUsageTotalText.Text = ByteSizeFormat.Format(snapshot.TotalBytes);
+        StorageUsageClearableText.Text = ByteSizeFormat.Format(snapshot.ClearableCacheBytes);
         StorageUsageRows.Children.Clear();
         StorageUsageBar.Children.Clear();
         StorageUsageBar.ColumnDefinitions.Clear();
@@ -78,7 +78,7 @@ public partial class MainWindow
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*,Auto"), ColumnSpacing = 8 };
             var marker = new Border { Background = brush, Width = 9, Height = 9, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var title = new TextBlock { Text = T(label) + "  ·  " + details, TextWrapping = TextWrapping.Wrap };
-            var size = new TextBlock { Text = FormatStorageBytes(category.Bytes), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            var size = new TextBlock { Text = ByteSizeFormat.Format(category.Bytes), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             Grid.SetColumn(title, 1);
             Grid.SetColumn(size, 2);
             row.Children.Add(marker);
@@ -86,15 +86,6 @@ public partial class MainWindow
             row.Children.Add(size);
             StorageUsageRows.Children.Add(row);
         }
-    }
-
-    private static string FormatStorageBytes(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        var size = (double)Math.Max(0, bytes);
-        var unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return size.ToString(unit == 0 ? "0" : "0.##", UiText.CurrentCulture) + " " + units[unit];
     }
 
     private bool StorageCleanupIsBusy() =>

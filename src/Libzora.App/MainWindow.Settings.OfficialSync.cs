@@ -79,7 +79,7 @@ public partial class MainWindow
         var visible = SelectedSyncProvider == SyncProvider.OfficialCloud && ShouldShowOfficialSync;
         OfficialSyncNoticeText.IsVisible = visible;
         OfficialSyncNoticeText.Text = !visible ? "" : CanUseSelectedOfficialCloud && _officialSyncOffer is { } quota
-            ? UiText.Get("总容量 {0} · 剩余 {1}", FormatOfficialSyncBytes(quota.QuotaBytes), FormatOfficialSyncBytes(quota.RemainingBytes))
+            ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(quota.QuotaBytes), ByteSizeFormat.Format(quota.RemainingBytes))
             : UiText.Get(_officialSyncOffer?.State switch
             {
                 OfficialCloudStorageState.NotEnrolled => "未开通官方云会员",
@@ -87,8 +87,4 @@ public partial class MainWindow
                 _ => "官方云同步暂不可用，请稍后重试。"
             });
     }
-
-    private static string FormatOfficialSyncBytes(long bytes) => bytes >= 1_000_000_000
-        ? (bytes / 1_000_000_000m).ToString("0.##", UiText.CurrentCulture) + " GB"
-        : (bytes / 1_000_000m).ToString("0.##", UiText.CurrentCulture) + " MB";
 }

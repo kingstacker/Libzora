@@ -11,6 +11,9 @@ public sealed partial class AccountService
         JsonTypeInfo<T> metadata, JsonContent? content, CancellationToken token, string? signInMessage = null,
         AccountChangeScope? expectedScope = null, int? displayedTrialDays = null)
     {
+        if (method == HttpMethod.Get && content is null && displayedTrialDays is null)
+            return await UnlockedGetMemberRequestAsync(action, metadata, token, signInMessage, expectedScope);
+
         await _gate.WaitAsync(token);
         try
         {
@@ -36,6 +39,52 @@ public sealed partial class AccountService
             return (scope, await ReadAsync(response, metadata, token, maximumBytes: 64 * 1024), response.Headers.Date);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task<(AccountStatus Scope, T Value, DateTimeOffset? ServerDate)> UnlockedGetMemberRequestAsync<T>(
+        string action, JsonTypeInfo<T> metadata, CancellationToken token, string? signInMessage,
+        AccountChangeScope? expectedScope)
+    {
+        AccountStatus scope;
+        AccountChangeScope boundScope;
+        HttpRequestMessage request;
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            RequireAccountScope(expectedScope);
+            if (_session is null) throw new DeviceFeatureRequiredException(signInMessage ?? "请先登录当前区域的会员账号后使用多端同步。");
+            scope = Status();
+            boundScope = new(scope.User!.Id, scope.Region, scope.ServerUrl, scope.SessionGeneration);
+            request = Request(HttpMethod.Get, _serverUrl, action, _session.Token);
+        }
+        finally { _gate.Release(); }
+
+        using (request)
+        using (var response = await SendControlWithoutCaptchaAsync(request, token))
+        {
+            if (IsSessionInvalidationFailure(response))
+            {
+                await _gate.WaitAsync(token);
+                try
+                {
+                    if (MatchesAccountScope(boundScope)) await InvalidateAsync(token);
+                }
+                finally { _gate.Release(); }
+                throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
+            }
+            if (!response.IsSuccessStatusCode) ThrowMemberApiFailure(response, AccountErrorContext.General);
+            var value = await ReadAsync(response, metadata, token, maximumBytes: 64 * 1024);
+            var serverDate = response.Headers.Date;
+
+            await _gate.WaitAsync(token);
+            try
+            {
+                RequireAccountScope(boundScope);
+                return (scope, value, serverDate);
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     internal async Task MemberActionAsync(string action, CancellationToken token)

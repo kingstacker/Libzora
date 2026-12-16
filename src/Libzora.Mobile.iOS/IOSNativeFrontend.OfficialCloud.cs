@@ -62,11 +62,29 @@ internal sealed partial class IOSNativeFrontend
             || !IOSNativeRequestPolicy.MayCheckOfficialCloud(initial, _shell.Modules.DataRegion, DateTimeOffset.UtcNow)))
             return Unscoped();
 
-        var beta = AccountServerEndpoints.IsFullBetaBuild && !forSync
-            ? await accounts.GetBetaAccessAsync(expected, token) : null;
-        var storage = beta?.BetaState == "expired"
-            ? new OfficialCloudStorageStatus(OfficialCloudStorageState.Expired)
-            : await accounts.GetOfficialCloudStorageAsync(expected, token);
+        Libzora.Infrastructure.BetaAccess? beta = null;
+        OfficialCloudStorageStatus storage;
+        if (AccountServerEndpoints.IsFullBetaBuild && !forSync)
+        {
+            var betaTask = accounts.GetBetaAccessAsync(expected, token);
+            var storageTask = accounts.GetOfficialCloudStorageAsync(expected, token);
+            try
+            {
+                beta = await betaTask;
+                storage = beta.BetaState == "expired"
+                    ? new OfficialCloudStorageStatus(OfficialCloudStorageState.Expired)
+                    : await storageTask;
+            }
+            finally
+            {
+                ObserveFaultedTask(betaTask);
+                ObserveFaultedTask(storageTask);
+            }
+        }
+        else
+        {
+            storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
+        }
         DateTimeOffset? syncUntil = null;
         if (forSync && storage.SyncOffered && storage.SyncAvailable && storage.ExpiresAt is { } until)
         {
@@ -113,6 +131,17 @@ internal sealed partial class IOSNativeFrontend
             ("membershipExpiresAtMs", storage.Retention?.MembershipExpiresAt.ToUnixTimeMilliseconds()),
             ("retentionExpiresAtMs", storage.Retention?.RetentionExpiresAt.ToUnixTimeMilliseconds()),
             ("sessionExpiresAtMs", current.ExpiresAt?.ToUnixTimeMilliseconds()));
+    }
+
+    private static void ObserveFaultedTask(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            _ = task.Exception;
+            return;
+        }
+        _ = task.ContinueWith(static completed => _ = completed.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 }
 #endif

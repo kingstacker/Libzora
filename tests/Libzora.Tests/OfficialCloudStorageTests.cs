@@ -256,6 +256,133 @@ public sealed class OfficialCloudStorageTests : IDisposable
         else Assert.Equal(OfficialCloudStorageState.NotApplicable, (await read).State);
     }
 
+    [Fact]
+    public async Task InFlightSessionValidationAndMembershipGetDoNotBlockConcurrentOfficialCloudReads()
+    {
+        var sessionEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var membershipEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var inner = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(Quota("cloud", 500_000_000, 0, 0, Future))
+        };
+        Guid accountId = Guid.Empty;
+        using var gateObserver = new RoutingHandler(inner, async (request, innerSend, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/accounts/session")
+            {
+                sessionEntered.TrySetResult();
+                await release.Task.WaitAsync(token);
+                return await innerSend(request, token);
+            }
+            if (path == "/api/accounts/membership")
+            {
+                membershipEntered.TrySetResult();
+                await release.Task.WaitAsync(token);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new AccountMembership(accountId, AccountRegion.International,
+                        "free", false, null, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0, null), AccountJsonContext.Default.AccountMembership)
+                };
+            }
+            return await innerSend(request, token);
+        });
+        using var client = new HttpClient(gateObserver);
+        using var accounts = new AccountService(new(_path), new Protector(), client);
+        var membership = new DeviceMembershipService(accounts);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var signed = await SignInAsync(accounts);
+        accountId = signed.User!.Id;
+        var scope = new AccountChangeScope(accountId, signed.Region, signed.ServerUrl, signed.SessionGeneration);
+
+        var sessionCheck = accounts.GetStatusAsync(validateSession: true, deadline.Token);
+        var summaryCheck = membership.ReadSummaryAsync(scope, deadline.Token);
+        try
+        {
+            await Task.WhenAll(sessionEntered.Task, membershipEntered.Task).WaitAsync(deadline.Token);
+            var cloud = await accounts.GetOfficialCloudStorageAsync(scope, deadline.Token);
+            Assert.Equal(OfficialCloudStorageState.Available, cloud.State);
+            Assert.Equal(500_000_000, cloud.QuotaBytes);
+        }
+        finally { release.TrySetResult(); }
+
+        Assert.True((await sessionCheck).IsLoggedIn);
+        var summary = await summaryCheck;
+        Assert.Equal(accountId, summary.AccountId);
+    }
+
+    [Fact]
+    public async Task StaleInFlightSessionValidationAndMembershipGetDoNotAffectSubsequentSession()
+    {
+        var sessionEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var membershipEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var inner = new AccountHttpHandler();
+        Guid originalAccount = Guid.Empty;
+        using var handler = new RoutingHandler(inner, async (request, innerSend, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/accounts/session")
+            {
+                sessionEntered.TrySetResult();
+                await release.Task.WaitAsync(token);
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+            if (path == "/api/accounts/membership")
+            {
+                membershipEntered.TrySetResult();
+                await release.Task.WaitAsync(token);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new AccountMembership(originalAccount, AccountRegion.International,
+                        "free", false, null, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0, null), AccountJsonContext.Default.AccountMembership)
+                };
+            }
+            return await innerSend(request, token);
+        });
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client);
+        var membership = new DeviceMembershipService(accounts);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var first = await SignInAsync(accounts);
+        originalAccount = first.User!.Id;
+        var firstScope = new AccountChangeScope(originalAccount, first.Region, first.ServerUrl, first.SessionGeneration);
+
+        var staleSession = accounts.GetStatusAsync(validateSession: true, deadline.Token);
+        var staleSummary = membership.ReadSummaryAsync(firstScope, deadline.Token);
+        AccountStatus second;
+        try
+        {
+            await Task.WhenAll(sessionEntered.Task, membershipEntered.Task).WaitAsync(deadline.Token);
+            second = await accounts.SignInAsync(AlternateEndpoint, "offline_fixture_reader", AccountHttpHandler.TestPassword,
+                cancellationToken: deadline.Token);
+        }
+        finally { release.TrySetResult(); }
+
+        var afterStaleSession = await staleSession;
+        Assert.True(afterStaleSession.IsLoggedIn);
+        Assert.Equal(second.SessionGeneration, afterStaleSession.SessionGeneration);
+        Assert.Equal(AlternateEndpoint, afterStaleSession.ServerUrl);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => staleSummary);
+        var current = await accounts.GetStatusAsync(cancellationToken: deadline.Token);
+        Assert.True(current.IsLoggedIn);
+        Assert.Equal(second.SessionGeneration, current.SessionGeneration);
+    }
+
+    private sealed class RoutingHandler(HttpMessageHandler inner,
+        Func<HttpRequestMessage, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>, CancellationToken, Task<HttpResponseMessage>> handle) : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker _invoker = new(inner, disposeHandler: false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handle(request, (req, ct) => _invoker.SendAsync(req, ct), cancellationToken);
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _invoker.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     private static Task<AccountStatus> SignInAsync(AccountService accounts) =>
         accounts.SignInAsync(Endpoint, "offline_fixture_reader", AccountHttpHandler.TestPassword);
 

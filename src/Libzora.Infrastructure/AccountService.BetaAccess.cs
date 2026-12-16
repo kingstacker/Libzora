@@ -24,15 +24,53 @@ public sealed partial class AccountService
         if (!FullBeta || !OfficialCloudProductConfigured || !OfficialCloudUsesSandbox
             || scope.Region != AccountRegion.International || scope.ServerUrl != OfficialCloudProductOrigin)
             throw new InvalidOperationException("Beta access is not configured.");
+        AccountChangeScope boundScope;
+        HttpRequestMessage request;
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
             if (!CanSendOfficialCloudUpload(scope, new Uri(OfficialCloudProductOrigin)))
                 throw new SyncAuthExpiredException("Beta session changed.");
-            return await ReadBetaAccessUnderGateAsync(token);
+            boundScope = new(_session!.User.Id, _region, _serverUrl, _sessionGeneration);
+            request = Request(HttpMethod.Get, _serverUrl, "beta-access", _session.Token);
         }
         finally { _gate.Release(); }
+
+        using (request)
+        using (var response = await SendControlAsync(request, token))
+        {
+            BetaAccess result;
+            if (response.StatusCode == HttpStatusCode.Forbidden && TryGetHeaderErrorCode(response) == "beta_expired")
+            {
+                result = new("expired", null, null);
+            }
+            else if (IsSessionInvalidationFailure(response))
+            {
+                await _gate.WaitAsync(token);
+                try
+                {
+                    if (MatchesAccountScope(boundScope)) await InvalidateAsync(token);
+                }
+                finally { _gate.Release(); }
+                throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
+            }
+            else
+            {
+                if (!response.IsSuccessStatusCode) ThrowMemberApiFailure(response, AccountErrorContext.General);
+                var value = await ReadAsync(response, BetaAccessJsonContext.Default.BetaAccess, token, maximumBytes: 4096);
+                result = ParseBetaAccess(value);
+            }
+
+            await _gate.WaitAsync(token);
+            try
+            {
+                if (!CanSendOfficialCloudUpload(scope, new Uri(OfficialCloudProductOrigin)))
+                    throw new SyncAuthExpiredException("Beta session changed.");
+                return result;
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     private async Task<BetaAccess> ReadBetaAccessUnderGateAsync(CancellationToken token)
@@ -43,6 +81,11 @@ public sealed partial class AccountService
             return new("expired", null, null);
         await EnsureMemberSuccessAsync(response, token);
         var value = await ReadAsync(response, BetaAccessJsonContext.Default.BetaAccess, token, maximumBytes: 4096);
+        return ParseBetaAccess(value);
+    }
+
+    private BetaAccess ParseBetaAccess(BetaAccess value)
+    {
         var now = _clock.GetUtcNow();
         if (value.TrialDays is < 1 or > 30) throw new InvalidDataException("Invalid trial length.");
         if (value is { BetaState: "internal", BetaExpiresAt: null, BetaExportUntil: null }

@@ -123,12 +123,17 @@ public sealed partial class AccountService : IDisposable
         AccountErrorContext context = AccountErrorContext.General)
     {
         if (response.IsSuccessStatusCode) return;
-        var code = TryGetHeaderErrorCode(response);
         if (IsSessionInvalidationFailure(response))
         {
             await InvalidateAsync(token);
             throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
         }
+        ThrowMemberApiFailure(response, context);
+    }
+
+    private void ThrowMemberApiFailure(HttpResponseMessage response, AccountErrorContext context)
+    {
+        var code = TryGetHeaderErrorCode(response);
         if (SecurityApiMessage(code, context) is { } securityMessage)
             throw new AccountApiException(securityMessage, code!, RetrySeconds(response));
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -303,34 +308,52 @@ public sealed partial class AccountService : IDisposable
 
     public async Task<AccountStatus> GetStatusAsync(bool validateSession = false, CancellationToken cancellationToken = default)
     {
+        AccountChangeScope scope;
+        string sessionToken;
+        HttpRequestMessage request;
         await _gate.WaitAsync(cancellationToken);
         try
         {
             await LoadAsync(cancellationToken);
-            if (validateSession && (!_enforceRegionalAvailability || AccountAvailability.IsAccountAvailable(_region)) && _session is { } session)
-            {
-                using var request = Request(HttpMethod.Get, _serverUrl, "session", session.Token);
-                using var response = await SendAsync(request, cancellationToken);
-                if (IsSessionInvalidationFailure(response))
-                {
-                    await InvalidateAsync(cancellationToken);
-                }
-                else
-                {
-                    EnsureSuccess(response, AccountErrorContext.General);
-                    var info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
-                    if (info.Region != _region || info.User is null || info.User.Id != session.User.Id || !AccountValidation.IsUsername(info.User.Username)
-                        || info.ExpiresAt <= _clock.GetUtcNow())
-                        throw new InvalidOperationException("账号服务返回了无效的会话。");
-                    await SetAsync(_serverUrl, new AccountSessionResponse
-                    {
-                        User = info.User, Token = session.Token, ExpiresAt = info.ExpiresAt, Region = _region
-                    }, cancellationToken);
-                }
-            }
-            return Status();
+            if (!validateSession || (_enforceRegionalAvailability && !AccountAvailability.IsAccountAvailable(_region))
+                || _session is not { } session)
+                return Status();
+            scope = new AccountChangeScope(session.User.Id, _region, _serverUrl, _sessionGeneration);
+            sessionToken = session.Token;
+            request = Request(HttpMethod.Get, _serverUrl, "session", sessionToken);
         }
         finally { _gate.Release(); }
+
+        // Release _gate across the network round-trip so concurrent read-only checks do not stall on session validation.
+        using (request)
+        using (var response = await SendControlWithoutCaptchaAsync(request, cancellationToken))
+        {
+            var invalidated = IsSessionInvalidationFailure(response);
+            AccountSessionInfo? info = null;
+            if (!invalidated)
+            {
+                EnsureSuccess(response, AccountErrorContext.General);
+                info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
+                if (info.Region != scope.Region || info.User is null || info.User.Id != scope.AccountId
+                    || !AccountValidation.IsUsername(info.User.Username) || info.ExpiresAt <= _clock.GetUtcNow())
+                    throw new InvalidOperationException("账号服务返回了无效的会话。");
+            }
+
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (!MatchesAccountScope(scope)) return Status();
+                if (invalidated)
+                    await InvalidateAsync(cancellationToken);
+                else
+                    await SetAsync(scope.ServerUrl, new AccountSessionResponse
+                    {
+                        User = info!.User!, Token = sessionToken, ExpiresAt = info.ExpiresAt, Region = scope.Region
+                    }, cancellationToken);
+                return Status();
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     public async Task<AccountStatus> SignInAsync(string serverUrl, string username, string password,
@@ -715,6 +738,15 @@ public sealed partial class AccountService : IDisposable
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         try { return await SendCaptchaAwareAsync(request, token); }
+        catch (HttpRequestException) { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。"); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
+    }
+
+    // For unlocked read-only requests that never enter the interactive CAPTCHA retry path.
+    private async Task<HttpResponseMessage> SendControlWithoutCaptchaAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        try { return await SendControlAsync(request, token); }
         catch (HttpRequestException) { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。"); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }

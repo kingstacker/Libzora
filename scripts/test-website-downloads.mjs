@@ -322,3 +322,20 @@ test('Telegram and support email have exact direct destinations and three locali
     if (ref.startsWith('https:')) assert(link.includes('rel="noopener noreferrer"'));
   }
 });
+
+test('privacy copy distinguishes server operations, prior client sampling, and conditional Apple consent', () => {
+  const privacy = readFileSync(new URL('../website/privacy.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(privacy, /客户端性能样本|分享官方云性能数据|Optional client performance samples|Share Libzora Cloud performance data|用戶端效能樣本|分享官方雲端效能資料/i);
+  for (const [operations, title, condition, decision, withdrawal] of [
+    ['官方云运行统计。', '可选的 Apple 退款审核信息。', /如果此功能已开放.*?明确同意.*?Apple 请求.*?可核实/, /最终由 Apple 决定/, /撤回后不会发起新的提交/],
+    ['Libzora Cloud operations.', 'Optional Apple refund review information.', /If this feature is available.*?explicitly opt in.*?Apple requests.*?verify/, /Apple makes the final decision/, /Withdrawing stops new submissions/],
+    ['官方雲端運作統計。', '選用的 Apple 退款審核資訊。', /如果此功能已開放.*?明確同意.*?Apple 要求.*?可核實/, /最終由 Apple 決定/, /撤回後不會發起新的提交/],
+  ]) {
+    const copy = privacy.split('<strong>' + title + '</strong>')[1]?.split('</p>')[0];
+    assert(privacy.includes('<strong>' + operations + '</strong>'));
+    assert(copy, title);
+    assert.match(copy, condition);
+    assert.match(copy, decision);
+    assert.match(copy, withdrawal);
+  }
+});

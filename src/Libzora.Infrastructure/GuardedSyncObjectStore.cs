@@ -12,13 +12,27 @@ internal sealed class GuardedSyncObjectStore(
     SyncProviderCapabilities capabilities,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     bool retryThrottle = true)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource
 {
     private const int MaxRateLimitAttempts = 3;
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
+    public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+
+    public Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken) =>
+        inner is ISyncRevisionedCleanupStore revisioned
+            ? RetryAsync(ct => revisioned.ListObjectsWithRevisionAsync(prefix, ct), cancellationToken)
+            : throw new NotSupportedException("Store does not support revisioned cleanup.");
+
+    public Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken) =>
+        inner is ISyncRevisionedCleanupStore revisioned
+            ? RetryAsync(ct => revisioned.DeleteBatchIfRevisionAsync(keys, expectedRevision, ct), cancellationToken)
+            : throw new NotSupportedException("Store does not support revisioned cleanup.");
 
     public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
         RetryAsync(ct => inner.ListKeysAsync(prefix, ct), cancellationToken);

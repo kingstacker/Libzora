@@ -4,11 +4,32 @@ namespace Libzora.Infrastructure;
 
 /// <summary>All application sync providers use a fixed namespace for the open library's region.</summary>
 internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountService accounts, AccountRegion region)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource
 {
     private readonly string _root = "regions/" + AccountRegions.Slug(region) + "/";
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
+    public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+
+    public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncRevisionedCleanupStore revisioned)
+            throw new NotSupportedException("Store does not support revisioned cleanup.");
+        await CheckAsync(cancellationToken);
+        var listing = await revisioned.ListObjectsWithRevisionAsync(Map(prefix), cancellationToken);
+        return new(listing.Revision, listing.Objects.Select(item => new SyncObjectMetadata(Unmap(item.Key), item.LastModified)).ToArray());
+    }
+
+    public async Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncRevisionedCleanupStore revisioned)
+            throw new NotSupportedException("Store does not support revisioned cleanup.");
+        await CheckAsync(cancellationToken);
+        return await revisioned.DeleteBatchIfRevisionAsync(keys.Select(Map).ToArray(), expectedRevision, cancellationToken);
+    }
 
     public async Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken)
     {

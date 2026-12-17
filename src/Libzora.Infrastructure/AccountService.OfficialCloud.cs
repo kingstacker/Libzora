@@ -169,17 +169,21 @@ public sealed partial class AccountService
                 ? new Dictionary<string, long> { ["cloud"] = basic, ["cloud_plus"] = plus } : null;
         var offered = allowProduct && OfficialCloudEndpoints.SupportsWorker(reply.UploadEnabled, reply.UploadTransport,
             reply.UploadHost, reply.MaxObjectBytes, sandbox);
+        var inBillingRetry = allowProduct && reply.HasHistory == true
+            && reply.SubscriptionInBillingRetry is { ValueKind: JsonValueKind.True };
         if (reply.QuotaBytes == 0)
         {
             if (reply.Plan is not null || reply.ExpiresAt is not null) return CloudUnavailable;
             return new(reply.HasHistory == true ? OfficialCloudStorageState.Expired : OfficialCloudStorageState.NotEnrolled,
                 TrialEnabled: trialEnabled, SyncOffered: offered,
-                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas);
+                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
+                SubscriptionInBillingRetry: reply.HasHistory == true && inBillingRetry);
         }
 
         if (string.IsNullOrWhiteSpace(reply.Plan) || reply.ExpiresAt is not { } expiry) return CloudUnavailable;
         if (expiry <= now) return new(OfficialCloudStorageState.Expired, TrialEnabled: trialEnabled, SyncOffered: offered,
-                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas);
+                TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
+                SubscriptionInBillingRetry: inBillingRetry);
         // Unknown future tiers may still report quota, but do not label them with network-supplied copy.
         var plan = reply.Plan is "trial" or "cloud" or "cloud_plus" ? reply.Plan : null;
         // The quota may have been granted manually and cannot prove a subscription.
@@ -232,7 +236,8 @@ internal sealed record OfficialCloudStorageReply(
     OfficialCloudNoticeReply? RetentionNotice = null, JsonElement? SubscriptionSource = null,
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
-    JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null);
+    JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
+    JsonElement? SubscriptionInBillingRetry = null);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 

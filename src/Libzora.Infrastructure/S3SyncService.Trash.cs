@@ -579,15 +579,9 @@ public sealed partial class S3SyncService
         }
     }
 
-    private async Task<HashSet<string>> ReclaimTerminallyPurgedBlobsAsync(
-        ISyncObjectStore client,
-        S3SyncSettings settings,
-        IReadOnlyList<SyncObjectMetadata> blobObjects,
-        ISet<string> referencedBlobKeys,
-        ICollection<string> cleanupErrors,
+    private async Task<List<(string EntityKey, List<string> Hashes)>> ReadPendingTerminalPurgesAsync(
         CancellationToken cancellationToken)
     {
-        var deletedKeys = new HashSet<string>(StringComparer.Ordinal);
         var pendingRows = new List<(string EntityKey, List<string> Hashes)>();
         using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
         await using (var connection = await OpenDatabaseConnectionAsync(cancellationToken))
@@ -608,8 +602,15 @@ public sealed partial class S3SyncService
                 }
             }
         }
-        if (pendingRows.Count == 0) return deletedKeys;
+        return pendingRows;
+    }
 
+    private HashSet<string> CollectReclaimCandidateBlobKeys(
+        S3SyncSettings settings,
+        IReadOnlyList<(string EntityKey, List<string> Hashes)> pendingRows,
+        IReadOnlyList<SyncObjectMetadata> blobObjects,
+        ISet<string> referencedBlobKeys)
+    {
         var blobKeySet = blobObjects.Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
         var candidateKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, hashes) in pendingRows)
@@ -619,7 +620,54 @@ public sealed partial class S3SyncService
                     if (blobKeySet.Contains(key) && !referencedBlobKeys.Contains(key))
                         candidateKeys.Add(key);
         }
+        return candidateKeys;
+    }
 
+    private async Task MarkTerminalPurgesReclaimedAsync(
+        S3SyncSettings settings,
+        IReadOnlyList<(string EntityKey, List<string> Hashes)> pendingRows,
+        ISet<string> failedKeys,
+        CancellationToken cancellationToken)
+    {
+        var reclaimedEntities = new List<string>();
+        foreach (var (entityKey, hashes) in pendingRows)
+        {
+            var hasFailure = hashes.Any(hash => BlobKeys(settings, hash).Any(failedKeys.Contains));
+            if (!hasFailure) reclaimedEntities.Add(entityKey);
+        }
+        if (reclaimedEntities.Count == 0) return;
+
+        var nowText = DateTimeOffset.UtcNow.ToString("O");
+        using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
+        await using (var connection = await OpenDatabaseConnectionAsync(cancellationToken))
+        {
+            foreach (var entityKey in reclaimedEntities)
+            {
+                using var update = CreateCommand(connection, null, """
+                    UPDATE TerminalBookPurges
+                    SET PhysicallyReclaimedAt = $reclaimedAt
+                    WHERE EntityKey = $key AND PhysicallyReclaimedAt IS NULL;
+                    """);
+                AddParameter(update, "$reclaimedAt", nowText);
+                AddParameter(update, "$key", entityKey);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+    }
+
+    private async Task<HashSet<string>> ReclaimTerminallyPurgedBlobsAsync(
+        ISyncObjectStore client,
+        S3SyncSettings settings,
+        IReadOnlyList<SyncObjectMetadata> blobObjects,
+        ISet<string> referencedBlobKeys,
+        ICollection<string> cleanupErrors,
+        CancellationToken cancellationToken)
+    {
+        var deletedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var pendingRows = await ReadPendingTerminalPurgesAsync(cancellationToken);
+        if (pendingRows.Count == 0) return deletedKeys;
+
+        var candidateKeys = CollectReclaimCandidateBlobKeys(settings, pendingRows, blobObjects, referencedBlobKeys);
         var failedKeys = new HashSet<string>(StringComparer.Ordinal);
         if (candidateKeys.Count > 0)
         {
@@ -656,31 +704,7 @@ public sealed partial class S3SyncService
             }
         }
 
-        var reclaimedEntities = new List<string>();
-        foreach (var (entityKey, hashes) in pendingRows)
-        {
-            var hasFailure = hashes.Any(hash => BlobKeys(settings, hash).Any(failedKeys.Contains));
-            if (!hasFailure) reclaimedEntities.Add(entityKey);
-        }
-        if (reclaimedEntities.Count > 0)
-        {
-            var nowText = DateTimeOffset.UtcNow.ToString("O");
-            using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
-            await using (var connection = await OpenDatabaseConnectionAsync(cancellationToken))
-            {
-                foreach (var entityKey in reclaimedEntities)
-                {
-                    using var update = CreateCommand(connection, null, """
-                        UPDATE TerminalBookPurges
-                        SET PhysicallyReclaimedAt = $reclaimedAt
-                        WHERE EntityKey = $key AND PhysicallyReclaimedAt IS NULL;
-                        """);
-                    AddParameter(update, "$reclaimedAt", nowText);
-                    AddParameter(update, "$key", entityKey);
-                    await update.ExecuteNonQueryAsync(cancellationToken);
-                }
-            }
-        }
+        await MarkTerminalPurgesReclaimedAsync(settings, pendingRows, failedKeys, cancellationToken);
         return deletedKeys;
     }
 

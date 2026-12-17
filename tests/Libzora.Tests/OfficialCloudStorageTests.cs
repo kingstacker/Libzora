@@ -115,6 +115,45 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task BillingRetryRequiresProductAndPaidHistoryAndGrantsNoQuota(
+        bool hasHistory, bool inBillingRetry, bool expected)
+    {
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan = (string?)null,
+                    quotaBytes = 0L,
+                    usedBytes = 0L,
+                    pendingBytes = 0L,
+                    expiresAt = (DateTimeOffset?)null,
+                    hasHistory,
+                    maxObjectBytes = 1_000_000,
+                    subscriptionInBillingRetry = inBillingRetry
+                })
+            })
+        };
+        var origin = OfficialCloudEndpoints.Control(sandbox: true);
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: true);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(hasHistory ? OfficialCloudStorageState.Expired : OfficialCloudStorageState.NotEnrolled, result.State);
+        Assert.False(result.SyncAvailable);
+        Assert.Equal(0L, result.QuotaBytes);
+        Assert.Null(result.SubscriptionSource);
+        Assert.Equal(expected, result.SubscriptionInBillingRetry);
+    }
+
+    [Theory]
     [InlineData("valid")]
     [InlineData("old_server")]
     [InlineData("wrong_target")]

@@ -235,4 +235,72 @@ public sealed class AppleCloudKitSyncTests
             "regions/international/libzora/objects/plain/test", data, "application/octet-stream", default));
         Assert.Equal(0, writes);
     }
+
+    [Fact]
+    public async Task RevisionPinnedListingAndConditionalDeleteDetectConcurrentChanges()
+    {
+        var apple = new string('a', 64);
+        long rev = 0;
+        var records = new Dictionary<string, (string Key, byte[] Data, long Modified)>();
+        var condCalls = 0;
+        var factory = new AppleCloudKitSyncProviderFactory((zone, action, record, key, path, account, _) =>
+        {
+            if (action == 0) return (0, apple);
+            switch (action)
+            {
+                case 7: return (0, null);
+                case 9:
+                {
+                    if (records.Count == 0) return (8, null);
+                    var items = records.Values
+                        .Where(item => item.Key.StartsWith(key!, StringComparison.Ordinal))
+                        .OrderBy(item => item.Key, StringComparer.Ordinal)
+                        .Select(item => new { k = item.Key, m = item.Modified })
+                        .ToArray();
+                    return (0, JsonSerializer.Serialize(new { rev, items }));
+                }
+                case 10:
+                {
+                    condCalls++;
+                    using var doc = JsonDocument.Parse(key!);
+                    var expectedRev = doc.RootElement.GetProperty("rev").GetInt64();
+                    if (expectedRev != rev) return (9, null);
+                    foreach (var entry in doc.RootElement.GetProperty("keys").EnumerateArray())
+                        records.Remove("obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + entry.GetString()!));
+                    rev++;
+                    return (0, rev.ToString());
+                }
+                case 4:
+                    records[record!] = (key!, File.ReadAllBytes(path!), 1_734_400_000L);
+                    rev++;
+                    return (0, null);
+                default: throw new InvalidOperationException();
+            }
+        });
+        using var store = factory.Create(await factory.BindOnEnableAsync(Profile, default));
+        var revStore = Assert.IsAssignableFrom<ISyncRevisionedCleanupStore>(store);
+        var keys = Enumerable.Range(0, 40)
+            .Select(i => $"regions/international/libzora/objects/enc/rev-{i:D2}")
+            .ToArray();
+        using var input = new MemoryStream([1, 2, 3]);
+        foreach (var k in keys)
+        {
+            input.Position = 0;
+            await store.PutAsync(k, input, "application/octet-stream", default);
+        }
+        var listing = await revStore.ListObjectsWithRevisionAsync("regions/international/libzora/", default);
+        Assert.Equal("40", listing.Revision);
+        Assert.Equal(40, listing.Objects.Count);
+
+        // Stale revision fails immediately with SyncConflictException and leaves all 40 objects intact.
+        await Assert.ThrowsAsync<SyncConflictException>(() =>
+            revStore.DeleteBatchIfRevisionAsync([keys[0]], "39", default));
+        Assert.Equal(40, (await revStore.ListObjectsWithRevisionAsync("regions/international/libzora/", default)).Objects.Count);
+
+        // Matching revision deletes >32 keys across chained sequential revisions (40 -> 41 -> 42).
+        var finalRev = await revStore.DeleteBatchIfRevisionAsync(keys, listing.Revision, default);
+        Assert.Equal("42", finalRev);
+        Assert.Equal(3, condCalls); // 1 conflicted attempt + 2 batched chunks
+        Assert.Empty((await revStore.ListObjectsWithRevisionAsync("regions/international/libzora/", default)).Objects);
+    }
 }

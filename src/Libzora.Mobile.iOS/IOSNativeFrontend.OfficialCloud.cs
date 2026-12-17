@@ -118,6 +118,7 @@ internal sealed partial class IOSNativeFrontend
             ("subscriptionSource", available ? storage.SubscriptionSource : null),
             ("subscriptionAutoRenew", available && storage.SubscriptionSource is not null ? storage.SubscriptionAutoRenew : null),
             ("subscriptionInGracePeriod", available && storage.SubscriptionSource is not null && storage.SubscriptionInGracePeriod ? true : (bool?)null),
+            ("subscriptionInBillingRetry", !available && storage.SubscriptionInBillingRetry ? true : (bool?)null),
             ("pendingUpgradeExpiresAtMs", !forSync && available && beta?.BetaState == "internal"
                 && storage.Retention is (null or { CloudDataStatus: "active" })
                 ? storage.PendingUpgradeExpiresAt?.ToUnixTimeMilliseconds() : null),

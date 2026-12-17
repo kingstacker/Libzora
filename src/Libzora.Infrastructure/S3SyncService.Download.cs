@@ -58,7 +58,8 @@ public sealed partial class S3SyncService : ISyncService
         string localDeviceId,
         bool skipOwnSnapshot,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool bypassSnapshotCache = false)
     {
         var keysToRead = snapshotObjects
             .Where(item => !skipOwnSnapshot || !IsSnapshotKeyForDevice(item.Key, settings, localDeviceId))
@@ -77,7 +78,7 @@ public sealed partial class S3SyncService : ISyncService
             {
                 var cachePath = cachePaths[index];
                 byte[]? payload = null;
-                if (cachePath is not null && File.Exists(cachePath))
+                if (!bypassSnapshotCache && cachePath is not null && File.Exists(cachePath))
                 {
                     try { payload = await File.ReadAllBytesAsync(cachePath, token); }
                     catch (IOException) { payload = null; }

@@ -424,6 +424,23 @@ static LZCKStatus LZVerifyAbsent(LZCKCall *call, NSArray<CKRecordID *> *ids, NSS
     return found.count == 0 && missing.count == ids.count ? LZOK : LZFailure;
 }
 
+static LZCKStatus LZListWithRevision(LZCKCall *call, NSString *scope, NSString *prefix, CKRecordZoneID *zoneID, char **value)
+{
+    LZCKStatus status = LZVerifyAtomicZone(call, zoneID);
+    if (status) return status;
+    int64_t rev = 0;
+    NSMutableDictionary<NSString *, NSDictionary *> *objects = nil;
+    status = LZReadManifest(call, scope, zoneID, NULL, &rev, &objects);
+    if (status == LZMissing) return LZNoZone;
+    if (status) return status;
+    NSData *json = LZBuildListedSnapshotJson(rev, objects, prefix);
+    NSString *encoded = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+    status = [call check];
+    if (status || !encoded) return status ?: LZFailure;
+    *value = strdup(encoded.UTF8String);
+    return *value ? LZOK : LZFailure;
+}
+
 static LZCKStatus LZList(LZCKCall *call, NSString *scope, NSString *prefix, CKRecordZoneID *zoneID, char **value)
 {
     LZCKStatus status = LZVerifyAtomicZone(call, zoneID);
@@ -573,80 +590,139 @@ static LZCKStatus LZPutAtomic(LZCKCall *call, CKRecordZoneID *zoneID, CKRecordID
     return LZThrottled;
 }
 
-static LZCKStatus LZDeleteAtomic(LZCKCall *call, CKRecordZoneID *zoneID, NSString *scope, NSArray<NSString *> *keys)
+static BOOL LZPrepareDeleteTargets(NSString *scope, CKRecordZoneID *zoneID, NSArray<NSString *> *keys,
+                                   NSMutableArray<CKRecordID *> **outTargetIDs,
+                                   NSMutableDictionary<CKRecordID *, NSString *> **outExpectedKeys)
 {
-    if (!keys.count || keys.count > LZMaxBatchDeleteCount) return LZFailure;
+    if (!keys.count || keys.count > LZMaxBatchDeleteCount) return NO;
     NSMutableArray<CKRecordID *> *targetIDs = [NSMutableArray arrayWithCapacity:keys.count];
     NSMutableDictionary<CKRecordID *, NSString *> *expectedKeys = [NSMutableDictionary dictionaryWithCapacity:keys.count];
     for (NSString *logical in keys) {
-        if (!LZValidateLogicalKey(logical, NO)) return LZFailure;
+        if (!LZValidateLogicalKey(logical, NO)) return NO;
         NSString *recordName = LZExpectedRecordName(scope, logical);
-        if (!recordName) return LZFailure;
+        if (!recordName) return NO;
         CKRecordID *rid = [[CKRecordID alloc] initWithRecordName:recordName zoneID:zoneID];
         [targetIDs addObject:rid];
         expectedKeys[rid] = logical;
     }
+    *outTargetIDs = targetIDs;
+    *outExpectedKeys = expectedKeys;
+    return YES;
+}
+
+static LZCKStatus LZExecuteAtomicDeleteAttempt(LZCKCall *call, CKRecordZoneID *zoneID, NSString *scope,
+                                               NSArray<NSString *> *keys,
+                                               NSArray<CKRecordID *> *targetIDs,
+                                               NSDictionary<CKRecordID *, NSString *> *expectedKeys,
+                                               BOOL requireExactRev, int64_t expectedRev,
+                                               int64_t *outFinalRev)
+{
+    LZCKStatus callStatus = [call check];
+    if (callStatus) return callStatus;
+
+    CKRecord *ctrlRecord = nil;
+    int64_t rev = 0;
+    NSMutableDictionary<NSString *, NSDictionary *> *objects = nil;
+    LZCKStatus readStatus = LZReadManifest(call, scope, zoneID, &ctrlRecord, &rev, &objects);
+    if (readStatus == LZMissing) {
+        if (requireExactRev && expectedRev != 0) return LZConflict;
+        LZCKStatus absentStatus = LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
+        if (absentStatus == LZOK && outFinalRev) *outFinalRev = 0;
+        return absentStatus;
+    }
+    if (readStatus != LZOK) return readStatus;
+    if (requireExactRev && rev != expectedRev) return LZConflict;
+
+    NSMutableDictionary<CKRecordID *, CKRecord *> *found = nil;
+    NSMutableSet<CKRecordID *> *missing = nil;
+    LZCKStatus metaStatus = LZFetchMetadata(call, targetIDs, scope, expectedKeys, &found, &missing);
+    if (metaStatus != LZOK) return metaStatus;
+
+    BOOL manifestChanged = NO;
+    for (NSString *logical in keys) {
+        if (objects[logical] != nil) {
+            [objects removeObjectForKey:logical];
+            manifestChanged = YES;
+        }
+    }
+    NSArray<CKRecordID *> *presentIDs = [found allKeys];
+    if (!manifestChanged && !presentIDs.count) {
+        LZCKStatus absentStatus = LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
+        if (absentStatus == LZOK && outFinalRev) *outFinalRev = rev;
+        return absentStatus;
+    }
+
+    int64_t nextRev = rev + 1;
+    NSData *manifestBytes = LZSerializeManifestData(nextRev, objects);
+    if (!manifestBytes) return LZFailure;
+
+    NSString *tempManifestPath = nil;
+    LZCKStatus tempStatus = LZWriteTempAssetFile(manifestBytes, &tempManifestPath);
+    if (tempStatus != LZOK) return tempStatus;
+
+    LZCKStatus modifyStatus = LZFailure;
+    @try {
+        ctrlRecord[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:tempManifestPath isDirectory:NO]];
+        modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord], presentIDs, zoneID);
+    } @finally {
+        unlink(tempManifestPath.fileSystemRepresentation);
+    }
+    if (modifyStatus != LZOK) return modifyStatus;
+
+    LZCKStatus absentStatus = LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
+    if (absentStatus == LZOK && outFinalRev) *outFinalRev = nextRev;
+    return absentStatus;
+}
+
+static LZCKStatus LZSetRevOutput(int64_t rev, char **value)
+{
+    NSString *encoded = [NSString stringWithFormat:@"%lld", rev];
+    *value = strdup(encoded.UTF8String);
+    return *value ? LZOK : LZFailure;
+}
+
+static LZCKStatus LZDeleteAtomic(LZCKCall *call, CKRecordZoneID *zoneID, NSString *scope, NSArray<NSString *> *keys)
+{
+    NSMutableArray<CKRecordID *> *targetIDs = nil;
+    NSMutableDictionary<CKRecordID *, NSString *> *expectedKeys = nil;
+    if (!LZPrepareDeleteTargets(scope, zoneID, keys, &targetIDs, &expectedKeys)) return LZFailure;
 
     LZCKStatus zoneStatus = LZVerifyAtomicZone(call, zoneID);
     if (zoneStatus == LZNoZone) return LZOK;
     if (zoneStatus != LZOK) return zoneStatus;
 
     for (int attempt = 0; attempt < LZMaxAtomicConflictRetries; ++attempt) {
-        LZCKStatus callStatus = [call check];
-        if (callStatus) return callStatus;
-
-        CKRecord *ctrlRecord = nil;
-        int64_t rev = 0;
-        NSMutableDictionary<NSString *, NSDictionary *> *objects = nil;
-        LZCKStatus readStatus = LZReadManifest(call, scope, zoneID, &ctrlRecord, &rev, &objects);
-        if (readStatus == LZMissing) {
-            return LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
-        }
-        if (readStatus != LZOK) return readStatus;
-
-        NSMutableDictionary<CKRecordID *, CKRecord *> *found = nil;
-        NSMutableSet<CKRecordID *> *missing = nil;
-        LZCKStatus metaStatus = LZFetchMetadata(call, targetIDs, scope, expectedKeys, &found, &missing);
-        if (metaStatus != LZOK) return metaStatus;
-
-        BOOL manifestChanged = NO;
-        for (NSString *logical in keys) {
-            if (objects[logical] != nil) {
-                [objects removeObjectForKey:logical];
-                manifestChanged = YES;
-            }
-        }
-        NSArray<CKRecordID *> *presentIDs = [found allKeys];
-        if (!manifestChanged && !presentIDs.count) {
-            return LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
-        }
-
-        NSData *manifestBytes = LZSerializeManifestData(rev + 1, objects);
-        if (!manifestBytes) return LZFailure;
-
-        NSString *tempManifestPath = nil;
-        LZCKStatus tempStatus = LZWriteTempAssetFile(manifestBytes, &tempManifestPath);
-        if (tempStatus != LZOK) return tempStatus;
-
-        LZCKStatus modifyStatus = LZFailure;
-        @try {
-            ctrlRecord[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:tempManifestPath isDirectory:NO]];
-            modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord], presentIDs, zoneID);
-        } @finally {
-            unlink(tempManifestPath.fileSystemRepresentation);
-        }
-        if (modifyStatus == LZOK) {
-            return LZVerifyAbsent(call, targetIDs, scope, expectedKeys);
-        }
-        if (modifyStatus != LZConflict) return modifyStatus;
+        LZCKStatus stepStatus = LZExecuteAtomicDeleteAttempt(
+            call, zoneID, scope, keys, targetIDs, expectedKeys, NO, 0, NULL);
+        if (stepStatus != LZConflict) return stepStatus;
     }
     return LZThrottled;
+}
+
+static LZCKStatus LZDeleteAtomicIfRevision(LZCKCall *call, CKRecordZoneID *zoneID, NSString *scope,
+                                           int64_t expectedRev, NSArray<NSString *> *keys, char **value)
+{
+    if (expectedRev < 0 || !value) return LZFailure;
+    NSMutableArray<CKRecordID *> *targetIDs = nil;
+    NSMutableDictionary<CKRecordID *, NSString *> *expectedKeys = nil;
+    if (!LZPrepareDeleteTargets(scope, zoneID, keys, &targetIDs, &expectedKeys)) return LZFailure;
+
+    LZCKStatus zoneStatus = LZVerifyAtomicZone(call, zoneID);
+    if (zoneStatus == LZNoZone) return LZSetRevOutput(0, value);
+    if (zoneStatus != LZOK) return zoneStatus;
+
+    int64_t finalRev = expectedRev;
+    LZCKStatus stepStatus = LZExecuteAtomicDeleteAttempt(
+        call, zoneID, scope, keys, targetIDs, expectedKeys, YES, expectedRev, &finalRev);
+    if (stepStatus != LZOK) return stepStatus;
+    return LZSetRevOutput(finalRev, value);
 }
 
 // Actions:
 // 0 probe account, 1 list prefix from manifest, 2 exists, 3 download,
 // 4 atomic upsert (object + manifest), 5 atomic delete single key,
-// 6 probe zone & manifest, 7 ensure atomic zone exists, 8 atomic batch delete.
+// 6 probe zone & manifest, 7 ensure atomic zone exists, 8 atomic batch delete,
+// 9 list prefix with manifest revision, 10 conditional batch delete if revision matches.
 __attribute__((visibility("default")))
 int lz_cloudkit_call(const char *container, const char *zone, int action, const char *recordName,
                      const char *key, const char *path, const char *expectedAccount,
@@ -655,7 +731,7 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
     if (!value) return LZFailure;
     *value = NULL;
     if (!container || strcmp(container, LZ_ICLOUD_CONTAINER) ||
-        action < 0 || action > 8 || !isfinite(timeout) || timeout <= 0) return LZFailure;
+        action < 0 || action > 10 || !isfinite(timeout) || timeout <= 0) return LZFailure;
     @autoreleasepool { @try {
         if (@available(macOS 12.0, iOS 15.0, *)) {
             LZCKCall *call = [LZCKCall new];
@@ -691,11 +767,22 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
                     if (!LZValidateLogicalKey(logical, YES)) return LZFailure;
                     return LZList(call, scope, logical, zoneID, value);
                 }
+                if (action == 9) {
+                    if (!LZValidateLogicalKey(logical, YES)) return LZFailure;
+                    return LZListWithRevision(call, scope, logical, zoneID, value);
+                }
                 if (action == 8) {
                     NSData *keyBytes = logical ? [logical dataUsingEncoding:NSUTF8StringEncoding] : nil;
                     NSArray<NSString *> *batch = keyBytes ? LZParseKeyListData(keyBytes) : nil;
                     if (!batch) return LZFailure;
                     return LZDeleteAtomic(call, zoneID, scope, batch);
+                }
+                if (action == 10) {
+                    NSData *condBytes = logical ? [logical dataUsingEncoding:NSUTF8StringEncoding] : nil;
+                    int64_t expectedRev = 0;
+                    NSArray<NSString *> *batch = nil;
+                    if (!condBytes || !LZParseConditionalDeleteData(condBytes, &expectedRev, &batch)) return LZFailure;
+                    return LZDeleteAtomicIfRevision(call, zoneID, scope, expectedRev, batch, value);
                 }
                 if (!LZValidateLogicalKey(logical, NO)) return LZFailure;
                 NSString *name = recordName ? [NSString stringWithUTF8String:recordName] : nil;

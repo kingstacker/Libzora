@@ -12,6 +12,11 @@ final class NativeCloudPurchase: ObservableObject {
     @Published private(set) var restoreResult: NativeStoreKitOutcome?
     @Published private var restoreScope: NativeAccountScope?
     @Published private(set) var upgrade = NativeCloudUpgradePresentation.State()
+    @Published private(set) var billingRetryScope: NativeAccountScope?
+
+    func isLocalBillingRetry(for expected: NativeAccountScope) -> Bool {
+        billingRetryScope == expected && scope == expected && store?.account?.scope == expected
+    }
 
     /// Keeps only an already-started restore's presentation. Not a checkout
     /// credential; stale/mismatched accounts still cannot invoke StoreKit.
@@ -58,6 +63,7 @@ final class NativeCloudPurchase: ObservableObject {
         result = nil
         restoreResult = nil
         restoreScope = nil
+        billingRetryScope = nil
         busy = false
         guard let next else { return }
         listener = Task { [weak self] in
@@ -92,12 +98,37 @@ final class NativeCloudPurchase: ObservableObject {
                                                      bundle: app.bundleID, verified: true)
     }
 
+    private func existingSubscriptionStatus(
+        for products: [Product]
+    ) async -> (state: Product.SubscriptionInfo.RenewalState, entry: VerificationResult<StoreKit.Transaction>)? {
+        guard let subscription = products.first?.subscription,
+              let statuses = try? await subscription.status else { return nil }
+        let priority: (Product.SubscriptionInfo.RenewalState) -> Int? = { state in
+            switch state {
+            case .subscribed: return 0
+            case .inGracePeriod: return 1
+            case .inBillingRetryPeriod: return 2
+            default: return nil
+            }
+        }
+        return statuses
+            .compactMap { status -> (rank: Int, state: Product.SubscriptionInfo.RenewalState, entry: VerificationResult<StoreKit.Transaction>)? in
+                guard let rank = priority(status.state),
+                      let entry = Self.candidate(status.transaction) else { return nil }
+                return (rank, status.state, entry)
+            }
+            .sorted { $0.rank < $1.rank }
+            .first
+            .map { ($0.state, $0.entry) }
+    }
+
     func load(_ expected: NativeAccountScope) async {
         guard current(expected), !busy else { return }
         let id = UUID()
         loadingID = id
         offer = nil
         products = []
+        billingRetryScope = nil
         if result != .pending { result = nil }
         do {
             guard let candidate = try await configuration(expected), loadingID == id, current(expected) else { return }
@@ -114,7 +145,14 @@ final class NativeCloudPurchase: ObservableObject {
             }
             guard NativeCloudStoreKitCatalogProduct.validPair(catalog) else { result = .unavailable; return }
             offer = candidate
-            products = NativeCloudStoreKitProduct.all.compactMap { p in found.first { $0.id == p.productId } }
+            let orderedProducts = NativeCloudStoreKitProduct.all.compactMap { p in found.first { $0.id == p.productId } }
+            products = orderedProducts
+            if let existing = await existingSubscriptionStatus(for: orderedProducts),
+               loadingID == id, current(expected),
+               existing.state == .inBillingRetryPeriod,
+               case .verified(let tx) = existing.entry, tx.appAccountToken == candidate.token {
+                billingRetryScope = expected
+            }
         } catch {
             if current(expected), loadingID == id { result = .unavailable }
         }
@@ -194,6 +232,16 @@ final class NativeCloudPurchase: ObservableObject {
             }
             guard let productId, let product = products.first(where: { $0.id == productId }) else {
                 result = .unavailable
+                return
+            }
+            if let existing = await existingSubscriptionStatus(for: [product]) {
+                guard current(expected) else { return }
+                if existing.state == .inBillingRetryPeriod,
+                   case .verified(let tx) = existing.entry, tx.appAccountToken == offer.token {
+                    billingRetryScope = expected
+                }
+                let outcome = await deliver(existing.entry, offer: offer)
+                if current(expected) { result = outcome }
                 return
             }
             let purchase = try await product.purchase(options: [.appAccountToken(offer.token)])
@@ -413,10 +461,10 @@ struct NativeCloudStoreKitSection: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             } else {
-                if activePlan != nil {
+                if needsSubscriptionManagement {
                     Text(renewalSummary)
                         .font(.footnote)
-                        .foregroundStyle(isGracePeriod ? NativeTheme.warning : .secondary)
+                        .foregroundStyle(isGracePeriod || isBillingRetry ? NativeTheme.warning : .secondary)
                         .accessibilityIdentifier("membership.cloud.renewalStatus")
                     Button(L("管理订阅")) {
                         Task { await purchase.openManageSubscriptions(for: scope, onDismiss: onRefresh) }
@@ -432,7 +480,7 @@ struct NativeCloudStoreKitSection: View {
                 }
                 if checkoutAuthorized, purchase.offer?.scope == scope,
                    let found = purchase.products.first(where: { $0.id == product.productId }) {
-                    if activePlan == nil {
+                    if !needsSubscriptionManagement {
                         Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
                             Task { await purchase.perform(productId: found.id, expected: scope) }
                         }
@@ -442,7 +490,7 @@ struct NativeCloudStoreKitSection: View {
                     Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
                         .disabled(purchase.busy)
                         .accessibilityIdentifier("membership.cloud.restore")
-                } else if activePlan == nil, !purchase.busy {
+                } else if !needsSubscriptionManagement, !purchase.busy {
                     Text(L("官方云订阅尚未开放。")).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("membership.cloud.unavailable")
                     if checkoutAuthorized {
@@ -467,6 +515,14 @@ struct NativeCloudStoreKitSection: View {
         }
     }
 
+    private var isBillingRetry: Bool {
+        renewalStatus == .billingRetry || purchase.isLocalBillingRetry(for: scope)
+    }
+
+    private var needsSubscriptionManagement: Bool {
+        activePlan != nil || isBillingRetry
+    }
+
     private var isGracePeriod: Bool {
         if case .gracePeriod = renewalStatus { return true }
         return false
@@ -482,8 +538,12 @@ struct NativeCloudStoreKitSection: View {
         case .gracePeriod(let end):
             return L("账单宽限期内，请于 {0} 前更新付款方式，避免云同步中断。",
                      NativeOfficialCloudStorage.formatExpiry(end, locale: uiLocale))
+        case .billingRetry:
+            return L("自动续费扣款失败，Apple 正在重试扣款；请前往 Apple 订阅设置更新付款方式，无需重新购买。")
         case nil:
-            return L("请在 Apple 账号的订阅设置中管理现有订阅。")
+            return isBillingRetry
+                ? L("自动续费扣款失败，Apple 正在重试扣款；请前往 Apple 订阅设置更新付款方式，无需重新购买。")
+                : L("请在 Apple 账号的订阅设置中管理现有订阅。")
         }
     }
 

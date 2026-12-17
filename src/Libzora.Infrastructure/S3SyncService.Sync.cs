@@ -298,6 +298,7 @@ public sealed partial class S3SyncService : ISyncService
                 cleanupWarning = await CleanupRemoteStorageAsync(
                     client,
                     normalized,
+                    storageIdentity,
                     deviceId,
                     finalSnapshot,
                     state,

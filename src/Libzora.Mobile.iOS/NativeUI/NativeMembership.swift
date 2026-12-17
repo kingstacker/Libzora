@@ -442,7 +442,8 @@ struct NativeMembershipSections: View {
                     $0.value.paidUsage(at: .now, checkedAt: $0.receivedAt, fullBeta: fullBeta,
                                        accountPresentation: true)?.isOverQuota
                 } == true
-                if authorized || showExistingRestore || pending || (fullBeta && confirmedCloud != nil) {
+                if authorized || showExistingRestore || pending || (fullBeta && confirmedCloud != nil)
+                    || renewalStatus == .billingRetry || cloudPurchase.isLocalBillingRetry(for: scope) {
                     NativeCloudStoreKitSection(purchase: cloudPurchase, scope: scope,
                         product: product, activePlan: confirmedCloud, checkoutAuthorized: authorized,
                         upgradePending: pending, renewalStatus: renewalStatus, isOverQuota: overQuota,

@@ -268,6 +268,142 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 OfficialCloudQaObjectStore.PinnedDownloadUri(new Uri(candidate), sandbox: false, offlineFixture: true));
     }
 
+    [Fact]
+    public async Task CloudExportHydratesTrashedBookAndRejectsMissingLiveBlob()
+    {
+        var sandbox = AccountServerEndpoints.IsFullBetaBuild;
+        const string liveText = "Live book content preserved across cloud export.";
+        const string trashText = "Trashed book content hydrated during cloud export.";
+        var owner = Guid.NewGuid();
+        var remote = new DuplexQaFixture(sandbox);
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var httpA = ProductHttp(owner, remote);
+        using var httpB = ProductHttp(owner, remote);
+        var pathsA = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "trash-export-a")), AccountRegion.International);
+        var pathsB = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "trash-export-b")), AccountRegion.International);
+        var protector = new TestHelpers.PlaintextSecretProtector();
+        using var accountA = ProductAccount(pathsA, protector, httpA, sandbox);
+        using var accountB = ProductAccount(pathsB, protector, httpB, sandbox);
+        await accountA.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        await accountB.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+
+        var libA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+        var libB = new SqliteBookLibraryService(pathsB, new BookMetadataService());
+        await libA.InitializeAsync();
+        await libB.InitializeAsync();
+        await new ReaderDataService(pathsA).InitializeAsync();
+        await new ReaderDataService(pathsB).InitializeAsync();
+
+        var livePath = Path.Combine(_root, "live-export.txt");
+        var trashPath = Path.Combine(_root, "trash-export.txt");
+        await File.WriteAllTextAsync(livePath, liveText);
+        await File.WriteAllTextAsync(trashPath, trashText);
+        await libA.ImportAsync([livePath]);
+        var liveBook = Assert.Single(await libA.SearchAsync());
+
+        const string deviceA = "b4103210b83945afa40679760554bc21";
+        const string deviceB = "b4103210b83945afa40679760554bc22";
+        var settings = new S3SyncSettings
+        {
+            AccountRegion = AccountRegion.International, EncryptionKey = "synthetic-backup-key", Prefix = "personal-books",
+            Provider = SyncProvider.OfficialCloud, ProviderChosenByUser = true, Enabled = true
+        };
+        var engineA = ProductEngine(pathsA, protector, accountA, Factory(accountA, remote, "trash-one"));
+        var engineB = ProductEngine(pathsB, protector, accountB, Factory(accountB, remote, "trash-two"));
+        await new S3SyncSettingsStore(pathsA, protector).SaveAsync(deviceA, settings);
+        await new S3SyncSettingsStore(pathsB, protector).SaveAsync(deviceB, settings);
+        await engineA.SaveConnectionUsingLocalKeyAsync(deviceA, settings, default);
+        await engineB.SaveConnectionUsingLocalKeyAsync(deviceB, settings, default);
+        var a = (await engineA.LoadSettingsAsync()).Settings;
+        var b = (await engineB.LoadSettingsAsync()).Settings;
+
+        var syncLive = await engineA.SyncAsync(deviceA, a);
+        Assert.False(syncLive.IsPartial, syncLive.Warning);
+        var liveObjectKeys = remote.Published.Keys
+            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.NotEmpty(liveObjectKeys);
+
+        var liveExpectedBytes = await File.ReadAllBytesAsync(libA.GetAbsoluteFilePath(Assert.Single(liveBook.Files)));
+        await libA.ImportAsync([trashPath]);
+        var trashBook = Assert.Single(await libA.SearchAsync(), book => book.Id != liveBook.Id);
+        var trashExpectedBytes = await File.ReadAllBytesAsync(libA.GetAbsoluteFilePath(Assert.Single(trashBook.Files)));
+        var syncBoth = await engineA.SyncAsync(deviceA, a);
+        Assert.False(syncBoth.IsPartial, syncBoth.Warning);
+        var trashObjectKeys = remote.Published.Keys
+            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal) && !liveObjectKeys.Contains(k))
+            .ToArray();
+        Assert.NotEmpty(trashObjectKeys);
+
+        await libA.DeleteAsync(trashBook.Id);
+        var syncA = await engineA.SyncAsync(deviceA, a);
+        Assert.False(syncA.IsPartial, syncA.Warning);
+
+        var session = await accountB.GetStatusAsync();
+        async Task ExportAsync(string destination)
+        {
+            if (AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild)
+            {
+                var scope = OfficialCloudQaObjectStore.ValidateAccount(session, b, origin, DateTimeOffset.UtcNow);
+                remote.RestrictToReads = true;
+                await engineB.ExportReadOnlyCloudAsync(scope, destination);
+                return;
+            }
+
+            var exportSettings = new S3SyncSettings
+            {
+                Provider = SyncProvider.OfficialCloud, ProviderChosenByUser = true, Enabled = false,
+                AccountRegion = AccountRegion.International, AccountUserId = owner, AccountServerUrl = origin,
+                EncryptionKey = a.EncryptionKey, DownloadBookFilesOnSync = true, Prefix = "libzora"
+            };
+            var exportFactory = Factory(accountB, remote, "trash-export");
+            var scratch = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "scratch-" + Guid.NewGuid().ToString("N"))), AccountRegion.International);
+            using var store = new RegionalSyncObjectStore(new GuardedSyncObjectStore(
+                exportFactory.MakeStore(exportSettings),
+                exportFactory.Descriptor.Capabilities,
+                retryThrottle: false), accountB, AccountRegion.International);
+            var exportEngine = new S3SyncService(scratch, protector,
+                SyncProviderRegistry.CreateDefault().Register(exportFactory));
+            await exportEngine.ReadBackupSnapshotsAsync(store, exportSettings, default);
+            await new AppBackupService(scratch, protector).ExportEncryptedAsync(destination, exportSettings.EncryptionKey, default);
+        }
+
+        var archived = Path.Combine(_root, "with-trash.libzora");
+        await ExportAsync(archived);
+        Assert.True(File.Exists(archived));
+
+        var restoredPaths = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "trash-restored")), AccountRegion.International);
+        await new S3SyncSettingsStore(restoredPaths, protector).SaveAsync(deviceB, settings);
+        await new SqliteBookLibraryService(restoredPaths, new BookMetadataService()).InitializeAsync();
+        await new ReaderDataService(restoredPaths).InitializeAsync();
+        await new AppBackupService(restoredPaths, protector).ImportAsync(archived);
+
+        var restoredLib = new SqliteBookLibraryService(restoredPaths, new BookMetadataService());
+        await restoredLib.InitializeAsync();
+        var restoredLive = Assert.Single(await restoredLib.SearchAsync());
+        Assert.Equal(liveBook.Id, restoredLive.Id);
+        Assert.Equal(liveExpectedBytes, await File.ReadAllBytesAsync(restoredLib.GetAbsoluteFilePath(Assert.Single(restoredLive.Files))));
+
+        var restoredTrashItem = Assert.Single(await restoredLib.GetTrashItemsAsync());
+        Assert.Equal(trashBook.Id, restoredTrashItem.BookId);
+        await restoredLib.RestoreTrashItemAsync(restoredTrashItem.Id);
+        var recoveredBooks = await restoredLib.SearchAsync();
+        var recoveredTrashBook = Assert.Single(recoveredBooks, book => book.Id == trashBook.Id);
+        Assert.Equal(trashExpectedBytes, await File.ReadAllBytesAsync(restoredLib.GetAbsoluteFilePath(Assert.Single(recoveredTrashBook.Files))));
+
+        // Deleting trash-only blobs must still allow exporting live books; deleting live blobs must fail.
+        foreach (var trashKey in trashObjectKeys)
+            Assert.True(remote.Published.TryRemove(trashKey, out _));
+        var archivedMissingTrash = Path.Combine(_root, "missing-trash-blob.libzora");
+        await ExportAsync(archivedMissingTrash);
+        Assert.True(File.Exists(archivedMissingTrash));
+
+        foreach (var liveKey in liveObjectKeys)
+            Assert.True(remote.Published.TryRemove(liveKey, out _));
+        var archivedMissingLive = Path.Combine(_root, "missing-live-blob.libzora");
+        await Assert.ThrowsAsync<InvalidDataException>(() => ExportAsync(archivedMissingLive));
+    }
+
     private OfficialCloudProviderFactory Factory(AccountService accounts, DuplexQaFixture mock, string leaf) =>
         new(accounts, Path.Combine(_root, "product-cache", leaf), () => new Handler(mock.ReadAsync), () => new Handler(mock.WorkerAsync));
 

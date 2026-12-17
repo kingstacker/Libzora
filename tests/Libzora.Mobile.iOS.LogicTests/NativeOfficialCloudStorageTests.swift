@@ -223,6 +223,7 @@ import Foundation
         check(empty?.usedFraction == 0 && empty?.reservedFraction == 0 && empty?.remainingBytes == 5_000_000_000)
         let over = try usage(["usedBytes":Int64.max, "pendingBytes":Int64.max, "remainingBytes":0])
         check(over?.usedFraction == 1 && over?.reservedFraction == 0 && over?.remainingBytes == 0 && over?.usedBytes == Int64.max)
+        check(ordinary?.isOverQuota == false && over?.isOverQuota == true)
         let reserved = try usage(["pendingBytes":Int64.max, "remainingBytes":0])
         check(reserved?.usedFraction == 0.2 && reserved?.reservedFraction == 0.8 && reserved?.remainingBytes == 0)
         let plus = try usage(["plan":"cloud_plus", "quotaBytes":20_000_000_000 as Int64, "remainingBytes":18_500_000_000 as Int64])
@@ -259,6 +260,23 @@ import Foundation
         precondition(accountDTO.syncDeadline(at: time(119), checkedAt: checked) == wire(120))
         precondition(accountDTO.syncDeadline(at: time(120), checkedAt: checked) == nil)
         precondition(accountDTO.paidPlan(at: time(121), checkedAt: checked, fullBeta: true) == nil)
+        func renewal(_ fields: [String: Any]) throws -> Model.SubscriptionRenewalStatus? {
+            let data = try JSONSerialization.data(withJSONObject: paidFixture.merging([
+                "subscriptionSource": "app_store_sandbox", "quotaBytes": 500_000_000,
+                "remainingBytes": 500_000_000, "usedBytes": 0, "pendingBytes": 0,
+                "expiresAtMs": wire(310), "membershipExpiresAtMs": wire(310), "sessionExpiresAtMs": wire(500)
+            ], uniquingKeysWith: { _, new in new }).merging(fields, uniquingKeysWith: { _, new in new }))
+            return try JSONDecoder().decode(Model.self, from: data)
+                .subscriptionRenewalStatus(at: checked, checkedAt: checked, fullBeta: true, accountPresentation: true)
+        }
+        let noneRenewal = try renewal([:])
+        let autoRenewal = try renewal(["subscriptionAutoRenew": true])
+        let cancelledRenewal = try renewal(["subscriptionAutoRenew": false])
+        let graceRenewal = try renewal(["subscriptionAutoRenew": false, "subscriptionInGracePeriod": true])
+        precondition(noneRenewal == nil)
+        precondition(autoRenewal == .autoRenewing)
+        precondition(cancelledRenewal == .cancelled(time(310)))
+        precondition(graceRenewal == .gracePeriod(time(310)))
         print("5-minute account presentation plus short no-flash grace cannot extend Cloud entitlement or sync authorization.")
         print("Official cloud space and sync authorization assertions passed (quota, trial capability, offer and active state, expiry, freshness and units)")
     }

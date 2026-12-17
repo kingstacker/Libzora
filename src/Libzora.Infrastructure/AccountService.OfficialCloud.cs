@@ -186,6 +186,8 @@ public sealed partial class AccountService
         // Only explicit evidence from the canonical environment may certify the
         // effective entitlement, and it does not grant local sync privileges.
         string? subscriptionSource = null;
+        bool? subscriptionAutoRenew = null;
+        var subscriptionInGracePeriod = false;
         if (allowProduct && reply.HasHistory == true && plan is ("cloud" or "cloud_plus")
             && reply.SubscriptionSource is { ValueKind: JsonValueKind.String } source)
         {
@@ -195,6 +197,13 @@ public sealed partial class AccountService
                 "app_store" when !sandbox => "app_store",
                 _ => null
             };
+            if (subscriptionSource is not null)
+            {
+                if (reply.SubscriptionAutoRenew is { ValueKind: JsonValueKind.True or JsonValueKind.False } autoRenew)
+                    subscriptionAutoRenew = autoRenew.GetBoolean();
+                if (reply.SubscriptionInGracePeriod is { ValueKind: JsonValueKind.True })
+                    subscriptionInGracePeriod = true;
+            }
         }
         // Additive, optional and display-only. A malformed future field must
         // not deny the already-confirmed current plan or appear in Production.
@@ -208,7 +217,8 @@ public sealed partial class AccountService
         return new(OfficialCloudStorageState.Available, reply.QuotaBytes!.Value,
             reply.UsedBytes!.Value, reply.PendingBytes!.Value, expiry, plan, trialEnabled, offered,
             SubscriptionSource: subscriptionSource, TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
-            PendingUpgradeExpiresAt: pendingUpgradeUntil);
+            PendingUpgradeExpiresAt: pendingUpgradeUntil, SubscriptionAutoRenew: subscriptionAutoRenew,
+            SubscriptionInGracePeriod: subscriptionInGracePeriod);
     }
 }
 
@@ -221,7 +231,8 @@ internal sealed record OfficialCloudStorageReply(
     string? CloudDataStatus = null, DateTimeOffset? DeletionScheduledAt = null, DateTimeOffset? DeletedAt = null,
     OfficialCloudNoticeReply? RetentionNotice = null, JsonElement? SubscriptionSource = null,
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
-    JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null);
+    JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
+    JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 

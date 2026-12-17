@@ -434,10 +434,19 @@ struct NativeMembershipSections: View {
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)
                 let pending = upgradeDeadline(at: max(.now, cloudPresentationClock)) != nil
                 let confirmedCloud = activeCloudProduct(at: .now)
+                let renewalStatus = cloudObservation.flatMap {
+                    $0.value.subscriptionRenewalStatus(at: .now, checkedAt: $0.receivedAt, fullBeta: fullBeta,
+                                                       accountPresentation: true)
+                }
+                let overQuota = cloudObservation.flatMap {
+                    $0.value.paidUsage(at: .now, checkedAt: $0.receivedAt, fullBeta: fullBeta,
+                                       accountPresentation: true)?.isOverQuota
+                } == true
                 if authorized || showExistingRestore || pending || (fullBeta && confirmedCloud != nil) {
                     NativeCloudStoreKitSection(purchase: cloudPurchase, scope: scope,
                         product: product, activePlan: confirmedCloud, checkoutAuthorized: authorized,
-                        upgradePending: pending)
+                        upgradePending: pending, renewalStatus: renewalStatus, isOverQuota: overQuota,
+                        onRefresh: { requestMembershipRead() })
                 } else {
                     Section(L("官方云订阅")) {
                         Text(fullBeta ? L("暂时无法确认官方云订阅状态。") : L("官方云订阅尚未开放。"))

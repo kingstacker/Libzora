@@ -1956,7 +1956,7 @@ Buchauszüge:
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">Das Synchronisierungsobjekt ist verschlüsselt. Geben Sie denselben Verschlüsselungsschlüssel ein, der auf Ihren anderen Geräten verwendet wird.</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">Ein Backup-Vorgang läuft. Warten Sie, bis er abgeschlossen ist, bevor Sie mit S3 synchronisieren.</x:String>
     <x:String x:Key="Sync.ProviderLabel">Sync-Methode</x:String>
-    <x:String x:Key="Sync.ICloudHelp">Aktiviere iCloud Drive in den Systemeinstellungen. Nutze auf iPhone, iPad und Mac denselben Apple Account, dieselbe Region und dasselbe Präfix.</x:String>
+    <x:String x:Key="Sync.ICloudHelp">Use the same Apple Account, Libzora account, region, and sync key on each device. Turning on sync starts the first sync immediately.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">Daten nutzen deinen iCloud-Speicher. Aktualisierungen auf anderen Geräten können etwas dauern.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">iCloud wird geprüft…</x:String>
@@ -3937,10 +3937,17 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.7EEA45B742D0FE18">Libzora Cloud storage is temporarily unavailable</x:String>
     <x:String x:Key="Ui.Auto.B202493830643CEC">Checking Libzora Cloud storage…</x:String>
     <x:String x:Key="Ui.Auto.607FEE950054BF56">7-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
-    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">Die Testphase kann derzeit noch nicht aktiviert werden.</x:String>
-    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">Die Testdauer hat sich geändert. Prüfen Sie die neue Dauer, bevor Sie die Testphase erneut anfordern.</x:String>
+    <x:String x:Key="Ui.Auto.32F4F8EE00428C04">Trial enrollment is not available yet.</x:String>
+    <x:String x:Key="Ui.Auto.82F61CF8FD75C33D">The trial length changed. Review the new offer before claiming it.</x:String>
     <x:String x:Key="Ui.Auto.D9469994A1844D0B">The cloud export window has changed. Refresh and try again.</x:String>
     <x:String x:Key="Ui.Auto.27016F23B28AE005">Full export is not available during the current retention period. Try again later.</x:String>
     <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">The cloud index required to download this book is missing. No export was used.</x:String>
     <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">The account service returned an invalid membership or device status.</x:String>
+    <x:String x:Key="Ui.Auto.9B2A52A5757B66EA">Your sync settings changed. Reopen the book menu and try again.</x:String>
+    <x:String x:Key="Ui.Auto.6EF5B07D190584EF">Removed {0} local file(s). Try again for the remaining files.</x:String>
+    <x:String x:Key="Ui.Auto.0C25F85E592445C9">Couldn’t verify the iCloud copy. Your local files were kept.</x:String>
+    <x:String x:Key="Ui.Auto.F25BE90C76FF7B34">{0} permanently deleted item(s) will release their cloud files on the next sync.</x:String>
+    <x:String x:Key="Ui.Auto.91B2308EB2E316C2">The local file changed. Try again.</x:String>
+    <x:String x:Key="Ui.Auto.11243B88CA259686">Enable on-demand downloads in this iCloud sync space first.</x:String>
+    <x:String x:Key="Ui.Auto.E0E8373895F80713">This book hasn’t finished syncing yet, so its local files were kept.</x:String>
 </ResourceDictionary>

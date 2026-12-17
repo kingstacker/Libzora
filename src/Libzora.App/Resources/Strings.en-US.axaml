@@ -3948,4 +3948,11 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.27016F23B28AE005">Full export is not available during the current retention period. Try again later.</x:String>
     <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">The cloud index required to download this book is missing. No export was used.</x:String>
     <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">The account service returned an invalid membership or device status.</x:String>
+    <x:String x:Key="Ui.Auto.9B2A52A5757B66EA">Your sync settings changed. Reopen the book menu and try again.</x:String>
+    <x:String x:Key="Ui.Auto.6EF5B07D190584EF">Removed {0} local file(s). Try again for the remaining files.</x:String>
+    <x:String x:Key="Ui.Auto.0C25F85E592445C9">Couldn’t verify the iCloud copy. Your local files were kept.</x:String>
+    <x:String x:Key="Ui.Auto.F25BE90C76FF7B34">{0} permanently deleted item(s) will release their cloud files on the next sync.</x:String>
+    <x:String x:Key="Ui.Auto.91B2308EB2E316C2">The local file changed. Try again.</x:String>
+    <x:String x:Key="Ui.Auto.11243B88CA259686">Enable on-demand downloads in this iCloud sync space first.</x:String>
+    <x:String x:Key="Ui.Auto.E0E8373895F80713">This book hasn’t finished syncing yet, so its local files were kept.</x:String>
 </ResourceDictionary>

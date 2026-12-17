@@ -43,6 +43,11 @@ public interface ISyncObjectStore : IDisposable
     Task TestWriteAsync(string prefix, CancellationToken cancellationToken);
 }
 
+public interface ISyncBatchDeleteStore
+{
+    Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);
+}
+
 public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified);
 
 public sealed class SyncObjectRead(

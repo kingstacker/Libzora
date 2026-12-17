@@ -249,7 +249,11 @@ public sealed partial class S3SyncService
                 SELECT 1 FROM Books
                 WHERE lower(replace(CoverPath, '\', '/')) = lower(replace($path, '\', '/'))
                 UNION ALL SELECT 1 FROM ReadingMaterialBooks
-                WHERE lower(replace(CoverPath, '\', '/')) = lower(replace($path, '\', '/')));
+                WHERE lower(replace(CoverPath, '\', '/')) = lower(replace($path, '\', '/'))
+                UNION ALL SELECT 1 FROM LibraryTrash
+                WHERE (TrashPath <> '' AND (lower(replace($path, '\', '/')) = lower(replace(TrashPath, '\', '/'))
+                    OR lower(replace($path, '\', '/')) LIKE lower(replace(TrashPath, '\', '/')) || '/%'))
+                    OR (TrashCoverPath IS NOT NULL AND lower(replace(TrashCoverPath, '\', '/')) = lower(replace($path, '\', '/'))));
             """);
         AddParameter(command, "$path", relativePath);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) != 0;

@@ -98,6 +98,7 @@ public interface IBookLibraryService
     Task<IReadOnlyList<LibraryTrashItem>> GetTrashItemsAsync(CancellationToken cancellationToken = default);
     Task RestoreTrashItemAsync(Guid trashItemId, CancellationToken cancellationToken = default);
     Task PurgeTrashItemAsync(Guid trashItemId, CancellationToken cancellationToken = default);
+    Task<int> GetPendingCloudPurgeCountAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
     Task<IReadOnlyList<BookCollection>> GetCollectionsAsync(CancellationToken cancellationToken = default);
     Task<BookCollection> CreateCollectionAsync(string name, CancellationToken cancellationToken = default);
     Task RenameCollectionAsync(Guid collectionId, string name, CancellationToken cancellationToken = default);

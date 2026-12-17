@@ -3937,4 +3937,11 @@
     <x:String x:Key="Ui.Auto.27016F23B28AE005">当前后台未开放保留期完整导出，请稍后重试。</x:String>
     <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">缺少单本下载所需的云端索引。未使用导出次数。</x:String>
     <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">账号服务返回了无效的会员或设备状态。</x:String>
+    <x:String x:Key="Ui.Auto.9B2A52A5757B66EA">同步设置已变化，请重新打开书籍菜单。</x:String>
+    <x:String x:Key="Ui.Auto.6EF5B07D190584EF">已移除 {0} 个本机文件，其余文件请重试。</x:String>
+    <x:String x:Key="Ui.Auto.0C25F85E592445C9">无法验证 iCloud 副本，已保留本机文件。</x:String>
+    <x:String x:Key="Ui.Auto.F25BE90C76FF7B34">有 {0} 项已永久删除，将在下次同步时释放云端文件。</x:String>
+    <x:String x:Key="Ui.Auto.91B2308EB2E316C2">本机文件已变化，请重试。</x:String>
+    <x:String x:Key="Ui.Auto.11243B88CA259686">请先在当前 iCloud 同步空间启用按需下载。</x:String>
+    <x:String x:Key="Ui.Auto.E0E8373895F80713">这本书尚未完整同步，已保留本机文件。</x:String>
 </ResourceDictionary>

@@ -28,7 +28,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),
-        new("59cb5986671546eaa6ca8ae6f29f6d22", "央视配音"),
+        new("e0cbb35d7cc2420c87f2ea6ad623b61a", "成熟男性讲故事"),
         new("fbe02f8306fc4d3d915e9871722a39d5", "嘉岚3.0")
     ];
 

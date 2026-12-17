@@ -29,7 +29,7 @@ VERSION = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}")
 PRODUCTION_R2_BUCKET_SHA256 = "95ba8248c21cd154ddcdca7e270a2737d563579d87c56e9db5e048c06602557a"
 PRODUCTION_CHANNELS = {"ios-app-store-review", "desktop-stable", "windows-stable"}
 PINNED = {
-    "sandbox": ("https://accounts.beta.example.invalid", "https://uploads.beta.example.invalid", "fixture-r2-beta"),
+    "beta": ("https://sandbox.example.invalid", "https://uploads-beta.example.invalid", "example-r2-direct-beta"),
     "production": ("https://api.libzora.org", "https://uploads.libzora.org", "sha256:" + PRODUCTION_R2_BUCKET_SHA256),
 }
 OVERRIDES = (
@@ -41,8 +41,9 @@ OVERRIDES = (
 
 
 QA_TEXT = (
-    "uploads.beta.example.invalid", "fixture-r2-beta", "iCloud.example.invalid.beta".lower(), "full-beta",
-    "accounts.beta.example.invalid", "uploads.legacy.example.invalid", "fixture-r2-legacy",
+    "uploads-beta.example.invalid", "example-r2-direct-beta", "iCloud.example.invalid.beta".lower(), "full-beta",
+    "sandbox.example.invalid", "uploads.beta.example.invalid", "fixture-r2-beta", "accounts.beta.example.invalid",
+    "uploads.legacy.example.invalid", "fixture-r2-legacy",
     "com.kingstacker.libzora.sync25r2isolated", "libzora-official-cloud-product-sandbox",
     "libzora_enable_official_cloud_qa", "libzora_official_cloud_sandbox", "libzora_apple_storekit_sandbox", "apple-storekit-sandbox",
 )
@@ -119,8 +120,8 @@ def release_shape(environment: str, version: str, build: int, sha: str, channels
         raise Refused("Explicit, non-overlapping production channels are required.")
     if prod and (not isinstance(rollback, str) or not VERSION.fullmatch(rollback) or rollback == version):
         raise Refused("Name the known previous stable version for rollback.")
-    if not prod and (channels != ["qa"] or rollback is not None):
-        raise Refused("Sandbox can only prepare private QA; it cannot select release channels.")
+    if not prod and (channels != ["beta"] or rollback is not None):
+        raise Refused("Beta can only prepare private Beta; it cannot select release channels.")
     return {
         "schema": 1, "environment": environment, "version": version, "build": build, "source_sha": sha,
         "channels": channels, "desktop_tag": f"v{version}" if prod else None,
@@ -324,11 +325,11 @@ def package_sha(package) -> str:
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
-    plan = sub.add_parser("plan", help="prepare a dry-run plan; default is isolated sandbox")
-    plan.add_argument("--environment", choices=sorted(PINNED), default="sandbox")
+    plan = sub.add_parser("plan", help="prepare a dry-run plan; default is isolated Beta")
+    plan.add_argument("--environment", choices=sorted(PINNED), default="beta")
     plan.add_argument("--version")
     plan.add_argument("--build", type=int)
-    plan.add_argument("--channel", choices=sorted(PRODUCTION_CHANNELS | {"qa"}), action="append")
+    plan.add_argument("--channel", choices=sorted(PRODUCTION_CHANNELS | {"beta"}), action="append")
     plan.add_argument("--rollback")
     plan.add_argument("--out", required=True, type=Path)
     approve = sub.add_parser("confirm", help="reconfirm a production plan and write a local handoff, never publish")
@@ -356,7 +357,7 @@ def main() -> int:
             project = ET.parse(ROOT / "src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj")
             version = args.version or project.findtext(".//ApplicationDisplayVersion", "")
             build = args.build if args.build is not None else int(project.findtext(".//ApplicationVersion", "0"))
-            channels = sorted(set(args.channel or ["qa"]))
+            channels = sorted(set(args.channel or ["beta"]))
             proposal = release_shape(args.environment, version, build, source_sha(), channels, args.rollback)
             now = int(time.time())
             proposal.update(created_unix=now, expires_unix=now + LIFETIME, nonce=secrets.token_hex(16))

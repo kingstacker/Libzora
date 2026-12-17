@@ -224,7 +224,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     public void EnvironmentPinsCannotCrossAndHistoricalProviderRemainsRetired()
     {
         var qa = SignedUrl();
-        var prod = new Uri(qa.AbsoluteUri.Replace("/fixture-r2-legacy/",
+        var prod = new Uri(qa.AbsoluteUri.Replace("/example-r2-direct-beta/",
             $"/{OfficialCloudEndpoints.OfflineFixtureProductionBucket}/", StringComparison.Ordinal));
         Assert.Equal(prod, OfficialCloudQaObjectStore.PinnedDownloadUri(prod, sandbox: false, offlineFixture: true));
         Assert.Throws<InvalidDataException>(() => OfficialCloudQaObjectStore.PinnedDownloadUri(qa, sandbox: false, offlineFixture: true));
@@ -240,7 +240,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     {
         var qa = SignedUrl();
         var bucket = OfficialCloudEndpoints.OfflineFixtureProductionBucket;
-        var pinned = qa.OriginalString.Replace("/fixture-r2-legacy/", $"/{bucket}/", StringComparison.Ordinal);
+        var pinned = qa.OriginalString.Replace("/example-r2-direct-beta/", $"/{bucket}/", StringComparison.Ordinal);
         var good = new Uri(pinned);
         Assert.Equal(good, OfficialCloudQaObjectStore.PinnedDownloadUri(good, sandbox: false, offlineFixture: true));
         // A fixture can never serve as the production path, even if a caller supplies

@@ -98,8 +98,17 @@ public sealed record AccountMembership(Guid AccountId, AccountRegion Region, str
     DateTimeOffset? EntitlementExpiresAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AppleStoreKitLifetime = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ManualLifetime = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TrialDays = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TrialDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CloudProExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? IndependentTrialProExpiresAt = null)
 {
+    // Filled only from the authenticated transaction response headers by AccountService.
+    // These fields describe delivery, never authorize synchronization or local features.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StoreKitTransactionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? StoreKitTransactionRevoked { get; init; }
+
     /// <summary>The activation API's expiry is authoritative; old responses retain their original limited period.</summary>
     [JsonIgnore]
     public DateTimeOffset? FeatureExpiresAt => EntitlementExpiresAt ?? ProExpiresAt ?? TrialExpiresAt;

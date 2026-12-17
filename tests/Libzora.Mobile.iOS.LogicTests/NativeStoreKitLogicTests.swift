@@ -24,7 +24,7 @@ enum StoreKitLogicTests {
         let productionScope = NativeAccountScope(region: 1, accountId: id.uuidString,
                                                   serverUrl: "https://api.libzora.org", sessionGeneration: 2)
         let sandboxScope = NativeAccountScope(region: 1, accountId: id.uuidString,
-                                               serverUrl: "https://accounts.beta.example.invalid", sessionGeneration: 2)
+                                               serverUrl: "https://sandbox.example.invalid", sessionGeneration: 2)
         guard let production = config.offer(for: productionScope),
               let sandbox = config.offer(for: sandboxScope) else { fatalError("missing scoped fixture") }
         precondition(production.acceptsEnvironment("production"))
@@ -51,6 +51,27 @@ enum StoreKitLogicTests {
         precondition(acknowledgement("lifetime", revoked: true) == .active)
         precondition(offer.acknowledgement(account: other.accountId, region: 1, tier: "lifetime", appleLifetime: true, revoked: false) == .retry)
         precondition(offer.acknowledgement(account: original.accountId, region: 0, tier: "lifetime", appleLifetime: true, revoked: true) == .retry)
-        print("StoreKit purchase scope and delivery policy passed")
+        // The authenticated server receipt overrides a stale local revocation date.
+        precondition(offer.acknowledgement(account: original.accountId, region: 1, tier: "free",
+            appleLifetime: false, revoked: false, verifiedRevoked: true) == .revoked)
+        precondition(offer.acknowledgement(account: original.accountId, region: 1, tier: "lifetime",
+            appleLifetime: false, revoked: false, verifiedRevoked: true) == .active)
+        precondition(offer.acknowledgement(account: original.accountId, region: 1, tier: "lifetime",
+            appleLifetime: true, revoked: true, verifiedRevoked: false) == .active)
+        precondition(offer.acknowledgement(account: other.accountId, region: 1, tier: "free",
+            appleLifetime: false, revoked: false, verifiedRevoked: true) == .retry)
+        var recovery = NativeStoreKitDeliveryLease()
+        let first = recovery.begin(original)!
+        precondition(recovery.begin(original) == nil)
+        recovery.reset()
+        let second = recovery.begin(next)!
+        precondition(!recovery.complete(first, scope: original))
+        precondition(recovery.begin(next) == nil)
+        precondition(recovery.complete(second, scope: next))
+        let third = recovery.begin(original)!
+        precondition(!recovery.complete(first, scope: original))
+        precondition(recovery.complete(third, scope: original))
+        precondition(recovery.begin(original) != nil)
+        print("StoreKit purchase scope, fenced recovery and server receipt policy passed")
     }
 }

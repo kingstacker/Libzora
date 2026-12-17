@@ -19,6 +19,7 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
             AccountJsonContext.Default.DeviceFeatureStatus, null, token, expectedScope: expectedScope);
         Validate(reply.Value, reply.Scope, device.DeviceId);
         await CheckInvitationAsync(reply.Scope, reply.Value, token);
+        CheckCloudSubscription(reply.Scope, reply.Value);
         if (reply.ServerDate is { } date) Times.Add(reply.Value, new(date));
         accounts.NotifyMembershipChecked(reply.Scope, reply.Value);
         return reply.Value;

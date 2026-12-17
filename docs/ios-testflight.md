@@ -41,7 +41,7 @@ python3 -I scripts/build-ios-full-beta.py --version 1.1.8 --build 29
 python3 -I scripts/test-ios-beta-modes.py
 ```
 
-真实 Beta 账号服务、Worker、R2 桶与 CloudKit 容器不在仓库中。普通源码只含保留域示例，不能直接签名或发行 Beta。维护者在仓库外准备本机私密 JSON，包含键 `account_host`、`worker_host`、`legacy_worker_host`、`icloud_container`、`r2_bucket`、`legacy_r2_bucket`。主机只填 DNS 名称，不含协议、路径、端口或凭据；两个桶和两种 Worker 必须隔离。使用已核对、已提交的代码生成不含 Git 的一次性签名副本：
+真实 Beta 账号服务、Worker、R2 桶与 CloudKit 容器不在仓库中。普通源码只含保留域示例，不能直接签名或发行 Beta。维护者在仓库外准备本机私密 JSON，只需 Beta 的四个键 `account_host`、`worker_host`、`icloud_container`、`r2_bucket`。主机只填 DNS 名称，不含协议、路径、端口或凭据；Beta 与生产资源必须隔离。不再创建或选择第三个 QA 环境，旧配置中的 legacy 两项只作输入兼容且不会注入构建。使用已核对、已提交的代码生成不含 Git 的一次性签名副本：
 
 ```bash
 stage_root="$(mktemp -d)"

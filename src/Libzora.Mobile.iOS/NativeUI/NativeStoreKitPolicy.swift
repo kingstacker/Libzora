@@ -30,17 +30,37 @@ struct NativeStoreKitOffer: Equatable {
     func acceptsEnvironment(_ environment: String) -> Bool {
         switch scope.serverUrl {
         case "https://api.libzora.org": return environment == "production"
-        case "https://accounts.beta.example.invalid": return environment == "sandbox"
+        case "https://sandbox.example.invalid": return environment == "sandbox"
         default: return clientEnvironment == "xcode" && environment == "xcode"
         }
     }
 
     /// A local verification alone is never a grant. Refunds can leave manual lifetime access intact.
     func acknowledgement(account: String, region: Int, tier: String, appleLifetime: Bool,
-                         revoked: Bool) -> NativeStoreKitOutcome {
+                         revoked: Bool, verifiedRevoked: Bool? = nil) -> NativeStoreKitOutcome {
         guard UUID(uuidString: account) == token, region == scope.region else { return .retry }
-        if revoked { return tier == "lifetime" ? .active : .revoked }
+        if verifiedRevoked ?? revoked { return tier == "lifetime" ? .active : .revoked }
         return tier == "lifetime" && appleLifetime ? .active : .retry
+    }
+}
+
+/// Fences unfinished-delivery tasks across sign-out, renewal and an A → B → A switch.
+struct NativeStoreKitDeliveryLease {
+    private var active: (id: UUID, scope: NativeAccountScope)?
+
+    mutating func begin(_ scope: NativeAccountScope) -> UUID? {
+        guard active == nil else { return nil }
+        let id = UUID()
+        active = (id, scope)
+        return id
+    }
+
+    mutating func reset() { active = nil }
+
+    mutating func complete(_ id: UUID, scope: NativeAccountScope) -> Bool {
+        guard active?.id == id, active?.scope == scope else { return false }
+        active = nil
+        return true
     }
 }
 

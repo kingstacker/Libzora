@@ -138,6 +138,10 @@ struct AccountMembership: Decodable {
     let metadataDownloadResetsAt: String?
     let appleStoreKitLifetime: Bool?
     let manualLifetime: Bool?
+    let storeKitTransactionId: String?
+    let storeKitTransactionRevoked: Bool?
+    let cloudProExpiresAt: String?
+    let independentTrialProExpiresAt: String?
     let trialDays: Int?
     let trialAvailable: Bool?
     let trialClaimed: Bool?

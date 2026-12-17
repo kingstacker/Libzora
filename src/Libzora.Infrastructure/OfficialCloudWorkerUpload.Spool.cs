@@ -84,8 +84,13 @@ internal sealed partial class OfficialCloudWorkerUpload
         {
             using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/abort",
                 EncodeControl(new CloudWorkerId(uploadId), CloudWorkerJson.Default.CloudWorkerId), token);
-            RequireStatus(response);
-            if (response.StatusCode != System.Net.HttpStatusCode.NoContent) throw InvalidWire();
+            var code = response.Headers.TryGetValues("X-Libzora-Error", out var errors) ? errors.FirstOrDefault() : null;
+            if (response.StatusCode is not System.Net.HttpStatusCode.NotFound
+                && !(response.StatusCode == System.Net.HttpStatusCode.Conflict && code == "cloud_upload_completed"))
+            {
+                RequireStatus(response);
+                if (response.StatusCode != System.Net.HttpStatusCode.NoContent) throw InvalidWire();
+            }
         }
         DiscardContents(directory);
     }

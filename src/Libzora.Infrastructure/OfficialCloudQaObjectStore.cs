@@ -214,7 +214,21 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     await file.FlushAsync(ct);
                 }, token);
             }
-            await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token);
+            try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token); }
+            catch (CloudUploadTerminatedException)
+            {
+                // Commit removed only the terminal spool. Re-stage this caller's current
+                // ciphertext under a fresh operation; never loop on the old upload ID.
+                var replacement = await _upload.StageAsync(scope, key, remote is null, remote?.ETag, async (path, ct) =>
+                {
+                    input.Position = 0;
+                    await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                        128 * 1024, useAsync: true);
+                    await input.CopyToAsync(file, ct);
+                    await file.FlushAsync(ct);
+                }, token);
+                await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token);
+            }
             _observedVersions.TryRemove(key, out _);
         }
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }

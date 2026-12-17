@@ -1,6 +1,6 @@
 # Libzora client release handoff
 
-Prepare QA first. This command only generates a local plan:
+Prepare Beta first. Beta and production are the only deployment environments. This command only generates a local plan:
 
 ```sh
 python3 -I scripts/client-release.py plan --out "${TMPDIR:-/tmp}"/libzora-sandbox-plan.json

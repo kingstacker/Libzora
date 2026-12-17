@@ -8,7 +8,7 @@ public sealed class OfficialCloudQaProviderFactory : ISyncProviderFactory, ISync
 {
     public const string ProviderId = "official-cloud-qa";
     public const string DisplayLabel = "Libzora Cloud (QA)";
-    public const string SandboxEndpoint = "https://accounts.beta.example.invalid";
+    public const string SandboxEndpoint = "https://sandbox.example.invalid";
     internal const string Prefix = "libzora";
 
     internal static bool IsSandboxAccountEndpoint(AccountRegion region, Uri endpoint) =>

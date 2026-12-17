@@ -11,6 +11,7 @@ public sealed class SyncBuyoutSession : IDisposable
     private readonly DeviceFeature _feature;
     private readonly CancellationTokenSource _stop;
     private readonly ITimer _expiry;
+    private bool _verifiedCloud;
 
     private SyncBuyoutSession(AccountService accounts, DeviceMembershipService membership,
         AccountStatus initial, DeviceFeature feature, CancellationToken token)
@@ -156,7 +157,8 @@ public sealed class SyncBuyoutSession : IDisposable
     // lifetime rule. Configurable trials must come from an authenticated device check.
     public static bool IncludesVerifiedSync(DeviceFeatureStatus status, DateTimeOffset now, AccountStatus? scope = null) =>
         status.IsCurrentDeviceActive && (IncludesSync(status.Membership, now)
-            || DeviceMembershipService.VerifiedInvitation(status, now, scope));
+            || DeviceMembershipService.VerifiedInvitation(status, now, scope)
+            || DeviceMembershipService.VerifiedCloudSubscription(status, now, scope));
 
     private bool Allows(AccountMembership member, DeviceFeatureStatus? verified) =>
         member.AccountId == _initial.User?.Id && member.Region == _initial.Region
@@ -179,12 +181,21 @@ public sealed class SyncBuyoutSession : IDisposable
     }
 
     // An observed entitlement may stop a transfer, never start one or grant access.
-    private void EntitlementChecked(AccountStatus scope, AccountMembership member) =>
+    private void EntitlementChecked(AccountStatus scope, AccountMembership member)
+    {
+        // A raw StoreKit response cannot disprove a fresh device-certified Cloud
+        // feature source. Cloud revocation has its own device check/timer; an
+        // unrelated purchase/refund delivery must not cancel it.
+        if (_verifiedCloud) return;
         CheckDeadline(scope, member, null);
+    }
 
     private void CheckDeadline(AccountStatus scope, AccountMembership member, DeviceFeatureStatus? verified)
     {
         if (!Matches(scope)) return;
+        if (verified is not null)
+            _verifiedCloud = DeviceMembershipService.VerifiedCloudSubscription(verified,
+                _accounts.Clock.GetUtcNow(), scope);
         if (!Allows(member, verified)) { Stop(); return; }
         // This endpoint describes the separate self-storage feature grant. Never
         // extend the official storage deadline from it.

@@ -220,6 +220,26 @@ final class NativeCloudPurchase: ObservableObject {
         }
     }
 
+    func openManageSubscriptions(for expected: NativeAccountScope, onDismiss: @escaping () -> Void) async {
+        guard current(expected) else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first {
+            do {
+                try await AppStore.showManageSubscriptions(in: scene)
+                if current(expected) {
+                    resumeDelivery()
+                    onDismiss()
+                }
+                return
+            } catch {
+                // Fall back to Apple's subscriptions URL below when StoreKit's sheet fails to present.
+            }
+        }
+        if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+            _ = await UIApplication.shared.open(url)
+        }
+    }
+
     private func retryUnfinished(_ expected: NativeAccountScope) {
         guard current(expected), !busy, recovery == nil else { return }
         recovery = Task { [weak self] in
@@ -380,6 +400,9 @@ struct NativeCloudStoreKitSection: View {
     let activePlan: NativeCloudStoreKitProduct?
     let checkoutAuthorized: Bool
     let upgradePending: Bool
+    var renewalStatus: NativeOfficialCloudStorage.SubscriptionRenewalStatus? = nil
+    var isOverQuota: Bool = false
+    var onRefresh: () -> Void = {}
 
     var body: some View {
         Section {
@@ -391,8 +414,21 @@ struct NativeCloudStoreKitSection: View {
                 .font(.footnote).foregroundStyle(.secondary)
             } else {
                 if activePlan != nil {
-                    Text(L("请在 Apple 账号的订阅设置中管理现有订阅。"))
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Text(renewalSummary)
+                        .font(.footnote)
+                        .foregroundStyle(isGracePeriod ? NativeTheme.warning : .secondary)
+                        .accessibilityIdentifier("membership.cloud.renewalStatus")
+                    Button(L("管理订阅")) {
+                        Task { await purchase.openManageSubscriptions(for: scope, onDismiss: onRefresh) }
+                    }
+                    .disabled(purchase.busy)
+                    .accessibilityIdentifier("membership.cloud.manage")
+                }
+                if isOverQuota {
+                    Text(L("当前已用空间超出套餐配额，新上传已暂停；仍可下载已有书籍，或在废纸篓彻底删除大文件并同步以释放空间。"))
+                        .font(.footnote)
+                        .foregroundStyle(NativeTheme.warning)
+                        .accessibilityIdentifier("membership.cloud.overQuota")
                 }
                 if checkoutAuthorized, purchase.offer?.scope == scope,
                    let found = purchase.products.first(where: { $0.id == product.productId }) {
@@ -423,11 +459,31 @@ struct NativeCloudStoreKitSection: View {
             Text(L("官方云订阅"))
         } footer: {
             if checkoutAuthorized, purchase.offer?.scope == scope {
-                Text(L("当前使用 Apple 沙盒测试，不实际收费。订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。"))
+                Text(L("当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。"))
             }
         }
         .task(id: checkoutAuthorized ? scope : nil) {
             if checkoutAuthorized { await purchase.load(scope) }
+        }
+    }
+
+    private var isGracePeriod: Bool {
+        if case .gracePeriod = renewalStatus { return true }
+        return false
+    }
+
+    private var renewalSummary: String {
+        switch renewalStatus {
+        case .autoRenewing:
+            return L("自动续期中，可随时在 Apple 订阅设置中更改或取消。")
+        case .cancelled(let end):
+            return L("已取消自动续期，当前权益有效至 {0}。",
+                     NativeOfficialCloudStorage.formatExpiry(end, locale: uiLocale))
+        case .gracePeriod(let end):
+            return L("账单宽限期内，请于 {0} 前更新付款方式，避免云同步中断。",
+                     NativeOfficialCloudStorage.formatExpiry(end, locale: uiLocale))
+        case nil:
+            return L("请在 Apple 账号的订阅设置中管理现有订阅。")
         }
     }
 

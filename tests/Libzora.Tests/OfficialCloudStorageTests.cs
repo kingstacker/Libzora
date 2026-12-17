@@ -73,6 +73,48 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "app_store_sandbox", true, false, "app_store_sandbox", true, false)]
+    [InlineData(true, "app_store_sandbox", false, true, "app_store_sandbox", false, true)]
+    [InlineData(false, "app_store_sandbox", false, true, null, null, false)]
+    [InlineData(true, "admin_grant", false, true, null, null, false)]
+    public async Task RenewalAndGraceStatusRequireMatchingTrustedSubscriptionSource(
+        bool sandbox, string? source, bool autoRenew, bool inGrace,
+        string? expectedSource, bool? expectedAutoRenew, bool expectedGrace)
+    {
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan = "cloud",
+                    quotaBytes = 500_000_000L,
+                    usedBytes = 10_000_000L,
+                    pendingBytes = 0L,
+                    expiresAt = Future,
+                    hasHistory = true,
+                    maxObjectBytes = 1_000_000,
+                    subscriptionSource = source,
+                    subscriptionAutoRenew = autoRenew,
+                    subscriptionInGracePeriod = inGrace
+                })
+            })
+        };
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: sandbox);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Available, result.State);
+        Assert.Equal(expectedSource, result.SubscriptionSource);
+        Assert.Equal(expectedAutoRenew, result.SubscriptionAutoRenew);
+        Assert.Equal(expectedGrace, result.SubscriptionInGracePeriod);
+    }
+
+    [Theory]
     [InlineData("valid")]
     [InlineData("old_server")]
     [InlineData("wrong_target")]

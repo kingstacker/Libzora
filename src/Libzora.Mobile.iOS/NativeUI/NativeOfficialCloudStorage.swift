@@ -36,6 +36,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     let pendingBytes: Int64?
     /// Only explicit evidence for the effective quota, never derived from plan, size or retention.
     let subscriptionSource: String?
+    let subscriptionAutoRenew: Bool?
+    let subscriptionInGracePeriod: Bool?
     let pendingUpgradeExpiresAtMs: Int64?
     let expiresAtMs: Int64?
     let sessionExpiresAtMs: Int64?
@@ -115,6 +117,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         self.usedBytes = usedBytes
         self.pendingBytes = pendingBytes
         self.subscriptionSource = subscriptionSource
+        self.subscriptionAutoRenew = nil
+        self.subscriptionInGracePeriod = nil
         self.expiresAtMs = expiresAtMs
         self.sessionExpiresAtMs = sessionExpiresAtMs
         self.plan = plan
@@ -206,6 +210,20 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         return paid
     }
 
+    enum SubscriptionRenewalStatus: Equatable {
+        case autoRenewing, cancelled(Date), gracePeriod(Date)
+    }
+
+    func subscriptionRenewalStatus(at now: Date, checkedAt: Date, fullBeta: Bool,
+                                   accountPresentation: Bool = false) -> SubscriptionRenewalStatus? {
+        guard paidPlan(at: now, checkedAt: checkedAt, fullBeta: fullBeta, accountPresentation: accountPresentation) != nil,
+              let expires = Self.date(expiresAtMs) else { return nil }
+        if subscriptionInGracePeriod == true { return .gracePeriod(expires) }
+        if subscriptionAutoRenew == false { return .cancelled(expires) }
+        if subscriptionAutoRenew == true { return .autoRenewing }
+        return nil
+    }
+
     func pendingUpgradeDeadline(at now: Date, checkedAt: Date, fullBeta: Bool) -> Date? {
         guard fullBeta, paidPlan(at: now, checkedAt: checkedAt, fullBeta: true, accountPresentation: true) == .cloud,
               let deadline = Self.date(pendingUpgradeExpiresAtMs), now < deadline,
@@ -233,6 +251,7 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         let quotaBytes: Int64
         let pendingBytes: Int64
 
+        var isOverQuota: Bool { usedBytes > quotaBytes }
         var usedFraction: Double { min(1, Double(usedBytes) / Double(quotaBytes)) }
         var reservedFraction: Double {
             min(1 - usedFraction, Double(pendingBytes) / Double(quotaBytes))

@@ -258,6 +258,83 @@ public sealed class CloudKitV2SyncTrashReclamationTests
         Assert.Contains(booksOnB, b => b.Id == legacyBookId);
     }
 
+    [Fact]
+    public async Task RevisionPinnedCleanupAbortsOnConflictAndPreservesBlobReferencedByConcurrentPeer()
+    {
+        var zone = new FakeCloudKitV2Zone();
+        await using var deviceA = await Device.CreateAsync(zone);
+        await using var deviceB = await Device.CreateAsync(zone);
+
+        var book1 = await deviceA.AddBookAsync();
+        await deviceA.SyncAsync();
+        Assert.Single(zone.ListObjectBlobs());
+
+        // Device A moves book1 to Trash and permanently purges it locally.
+        await deviceA.Library.DeleteAsync(book1.BookId);
+        var trashA = Assert.Single(await deviceA.Library.GetTrashItemsAsync());
+        await deviceA.Library.PurgeTrashItemAsync(trashA.Id);
+
+        // Right before Device A executes conditional physical deletion, Device B concurrently syncs a new book sharing the same blob!
+        var raced = false;
+        zone.BeforeConditionalDelete = async () =>
+        {
+            if (raced) return;
+            raced = true;
+            await deviceB.AddBookAsync(book1.Bytes);
+            await deviceB.SyncAsync();
+        };
+
+        var syncResult = await deviceA.SyncAsync();
+        Assert.True(raced);
+        Assert.False(syncResult.IsPartial, syncResult.Warning);
+        Assert.Null(syncResult.Warning);
+
+        // Concurrent write caused SyncConflictException -> Device A re-read Device B's new snapshot and spared the shared blob!
+        Assert.Single(zone.ListObjectBlobs());
+        Assert.Equal(0, await deviceA.Library.GetPendingCloudPurgeCountAsync());
+
+        // A cold device can still sync Device B's book and download its bytes.
+        await using var cold = await Device.CreateAsync(zone);
+        await cold.SyncAsync();
+        var coldBook = Assert.Single(await cold.Library.SearchAsync());
+        var downloaded = await cold.Service.EnsureBookFileDownloadedAsync(cold.Id, cold.Settings, Assert.Single(coldBook.Files));
+        Assert.Equal(book1.Bytes, await File.ReadAllBytesAsync(downloaded));
+    }
+
+    [Fact]
+    public async Task RevisionPinnedCleanupLeavesPurgePendingWhenConflictPersists()
+    {
+        var zone = new FakeCloudKitV2Zone();
+        await using var deviceA = await Device.CreateAsync(zone);
+
+        var book = await deviceA.AddBookAsync();
+        await deviceA.SyncAsync();
+        await deviceA.Library.DeleteAsync(book.BookId);
+        var trashA = Assert.Single(await deviceA.Library.GetTrashItemsAsync());
+        await deviceA.Library.PurgeTrashItemAsync(trashA.Id);
+
+        var conflictCount = 0;
+        zone.BeforeConditionalDelete = () =>
+        {
+            conflictCount++;
+            zone.BumpRevision();
+            return Task.CompletedTask;
+        };
+
+        var syncResult = await deviceA.SyncAsync();
+        Assert.Equal(2, conflictCount);
+        Assert.False(syncResult.IsPartial, syncResult.Warning);
+        Assert.Single(zone.ListObjectBlobs());
+        Assert.Equal(1, await deviceA.Library.GetPendingCloudPurgeCountAsync());
+
+        // Once conflicts clear, the next sync reclaims the blob cleanly.
+        zone.BeforeConditionalDelete = null;
+        var retryResult = await deviceA.SyncAsync();
+        Assert.False(retryResult.IsPartial, retryResult.Warning);
+        Assert.Empty(zone.ListObjectBlobs());
+        Assert.Equal(0, await deviceA.Library.GetPendingCloudPurgeCountAsync());
+    }
+
     private static byte[] EncodeSnapshot(S3SyncSnapshot snapshot, string encryptionKey)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot);
@@ -286,9 +363,13 @@ public sealed class CloudKitV2SyncTrashReclamationTests
 
     private sealed class FakeCloudKitV2Zone
     {
+        private long _revision;
         public ConcurrentDictionary<string, (DateTimeOffset Modified, byte[] Bytes)> Objects { get; } =
             new(StringComparer.Ordinal);
         public int BatchDeleteCalls { get; private set; }
+        public Func<Task>? BeforeConditionalDelete { get; set; }
+        public long Revision => Interlocked.Read(ref _revision);
+        public long BumpRevision() => Interlocked.Increment(ref _revision);
 
         public List<string> ListObjectBlobs() => Objects.Keys
             .Where(k => k.Contains("/objects/", StringComparison.Ordinal))
@@ -331,8 +412,10 @@ public sealed class CloudKitV2SyncTrashReclamationTests
         public ISyncObjectStore Create(S3SyncSettings settings) => new FakeCloudKitV2Store(zone);
     }
 
-    private sealed class FakeCloudKitV2Store(FakeCloudKitV2Zone zone) : ISyncObjectStore, ISyncBatchDeleteStore
+    private sealed class FakeCloudKitV2Store(FakeCloudKitV2Zone zone) : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore
     {
+        public bool SupportsRevisionedCleanup => true;
+
         public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(zone.Objects.Keys
                 .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
@@ -345,6 +428,29 @@ public sealed class CloudKitV2SyncTrashReclamationTests
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value.Modified))
                 .ToArray());
+
+        public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken)
+        {
+            var rev = zone.Revision;
+            var items = await ListObjectsAsync(prefix, cancellationToken);
+            return new(rev.ToString(System.Globalization.CultureInfo.InvariantCulture), items);
+        }
+
+        public async Task<string> DeleteBatchIfRevisionAsync(
+            IReadOnlyList<string> keys,
+            string expectedRevision,
+            CancellationToken cancellationToken)
+        {
+            if (zone.BeforeConditionalDelete is { } hook)
+                await hook();
+            var expected = long.Parse(expectedRevision, System.Globalization.CultureInfo.InvariantCulture);
+            if (zone.Revision != expected)
+                throw new SyncConflictException("Simulated CloudKit V2 manifest revision conflict.");
+            zone.RecordBatchDelete();
+            foreach (var key in keys)
+                zone.Objects.TryRemove(key, out _);
+            return zone.BumpRevision().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken) =>
             Task.FromResult(zone.Objects.ContainsKey(key));
@@ -363,11 +469,13 @@ public sealed class CloudKitV2SyncTrashReclamationTests
             using var copy = new MemoryStream();
             await input.CopyToAsync(copy, cancellationToken);
             zone.Objects[key] = (DateTimeOffset.UtcNow, copy.ToArray());
+            zone.BumpRevision();
         }
 
         public Task DeleteAsync(string key, CancellationToken cancellationToken)
         {
             zone.Objects.TryRemove(key, out _);
+            zone.BumpRevision();
             return Task.CompletedTask;
         }
 
@@ -376,6 +484,7 @@ public sealed class CloudKitV2SyncTrashReclamationTests
             zone.RecordBatchDelete();
             foreach (var key in keys)
                 zone.Objects.TryRemove(key, out _);
+            zone.BumpRevision();
             return Task.CompletedTask;
         }
 

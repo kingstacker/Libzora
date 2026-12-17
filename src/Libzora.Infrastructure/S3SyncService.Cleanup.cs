@@ -15,9 +15,12 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
+    private const int MaxRevisionCleanupAttempts = 2;
+
     private async Task<string?> CleanupRemoteStorageAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
+        string storageIdentity,
         string localDeviceId,
         S3SyncSnapshot localSnapshot,
         S3SyncState state,
@@ -31,6 +34,14 @@ public sealed partial class S3SyncService : ISyncService
         // A provider may return a partial listing without failing. Never turn
         // that into snapshot retirement or object deletion.
         if (!ProviderCapabilities(settings).ReliableListing) return null;
+
+        if (client is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true } revStore)
+        {
+            return await CleanupRevisionPinnedRemoteStorageAsync(
+                client, revStore, settings, storageIdentity, localDeviceId,
+                localSnapshot, state, downloadedRemoteSnapshots, cancellationToken);
+        }
+
         IReadOnlyList<SyncObjectMetadata> deviceObjects;
         try
         {
@@ -43,13 +54,7 @@ public sealed partial class S3SyncService : ISyncService
             return null;
         }
 
-        var snapshotsByDevice = downloadedRemoteSnapshots
-            .Where(snapshot => !string.Equals(
-                NormalizeKnownDeviceId(snapshot.DeviceId),
-                NormalizeDeviceId(localDeviceId),
-                StringComparison.OrdinalIgnoreCase))
-            .GroupBy(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.OrderByDescending(item => item.CreatedAt).First(), StringComparer.OrdinalIgnoreCase);
+        var snapshotsByDevice = BuildSnapshotsByDevice(downloadedRemoteSnapshots, localDeviceId);
         var localId = NormalizeDeviceId(localDeviceId);
         var deletedSnapshots = new HashSet<string>(StringComparer.Ordinal);
         var cleanupErrors = new List<string>();
@@ -88,34 +93,10 @@ public sealed partial class S3SyncService : ISyncService
         }
 
         var retainedSnapshots = snapshotsByDevice.Values.Append(localSnapshot).ToArray();
-        var compactedWatermark = GetTombstoneCompactionWatermark(retainedSnapshots);
-        var existingWatermark = retainedSnapshots
-            .Select(snapshot => snapshot.TombstonesPrunedBefore ?? DateTimeOffset.MinValue)
-            .DefaultIfEmpty(DateTimeOffset.MinValue)
-            .Max();
-        if (compactedWatermark > existingWatermark)
-        {
-            localSnapshot.Tombstones = (localSnapshot.Tombstones ?? [])
-                .Where(tombstone => tombstone.DeletedAt > compactedWatermark)
-                .ToList();
-            localSnapshot.TombstonesPrunedBefore = compactedWatermark;
-            state.LastUploadedSnapshot = localSnapshot;
-            state.Tombstones = localSnapshot.Tombstones;
-            await SaveStateAsync(state, cancellationToken);
-            using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
-                await ClearRecordedDeletionTimesThroughAsync(compactedWatermark, cancellationToken);
-            await UploadSnapshotAsync(client, settings, localSnapshot, cancellationToken);
-        }
+        await CompactTombstonesIfNeededAsync(client, settings, localSnapshot, state, retainedSnapshots, cancellationToken);
 
         retainedSnapshots = snapshotsByDevice.Values.Append(localSnapshot).ToArray();
-        var referencedBlobKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var snapshot in retainedSnapshots)
-        {
-            foreach (var hash in SyncEntities.SelectMany(entity => entity.Rows(snapshot))
-                         .Select(row => row.BlobHash).Where(IsSha256))
-                referencedBlobKeys.UnionWith(BlobKeys(settings, hash!));
-        }
-        referencedBlobKeys.UnionWith(CollectTrashReferencedBlobKeys(settings, retainedSnapshots));
+        var referencedBlobKeys = CollectReferencedBlobKeys(settings, retainedSnapshots);
 
         IReadOnlyList<SyncObjectMetadata> blobObjects;
         try
@@ -171,6 +152,259 @@ public sealed partial class S3SyncService : ISyncService
         return cleanupErrors.Count == 0
             ? null
             : UiText.Get("远端清理未完成：{0}", string.Join("; ", cleanupErrors.Distinct()));
+    }
+
+    private async Task<string?> CleanupRevisionPinnedRemoteStorageAsync(
+        ISyncObjectStore client,
+        ISyncRevisionedCleanupStore revStore,
+        S3SyncSettings settings,
+        string storageIdentity,
+        string localDeviceId,
+        S3SyncSnapshot localSnapshot,
+        S3SyncState state,
+        IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
+        CancellationToken cancellationToken)
+    {
+        var initialSnapshots = BuildSnapshotsByDevice(downloadedRemoteSnapshots, localDeviceId);
+        await CompactTombstonesIfNeededAsync(
+            client, settings, localSnapshot, state,
+            initialSnapshots.Values.Append(localSnapshot).ToArray(),
+            cancellationToken);
+
+        var pendingPurges = await ReadPendingTerminalPurgesAsync(cancellationToken);
+        var localId = NormalizeDeviceId(localDeviceId);
+        var rootPrefix = $"{settings.Prefix}/";
+        var devicePrefix = $"{settings.Prefix}/devices/";
+        var blobPrefixes = BlobPrefixes(settings).ToArray();
+
+        for (var attempt = 0; attempt < MaxRevisionCleanupAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SyncVersionedListing before;
+            try
+            {
+                before = await revStore.ListObjectsWithRevisionAsync(rootPrefix, cancellationToken);
+            }
+            catch (SyncListingUnavailableException)
+            {
+                return null;
+            }
+
+            var (deviceObjects, blobObjects) = PartitionRevisionedObjects(before.Objects, devicePrefix, blobPrefixes);
+            if (!HasCandidateRevisionDeletions(settings, localId, localSnapshot, initialSnapshots,
+                    deviceObjects, blobObjects, pendingPurges))
+            {
+                await MarkTerminalPurgesReclaimedIfNoDeletesNeededAsync(
+                    settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+                return null;
+            }
+
+            IReadOnlyList<S3SyncSnapshot> freshRemotes;
+            SyncVersionedListing after;
+            try
+            {
+                // Always bypass the timestamp cache so sub-second updates on another device cannot look cached.
+                freshRemotes = await DownloadRemoteSnapshotsAsync(
+                    client, settings, deviceObjects, storageIdentity, localDeviceId,
+                    skipOwnSnapshot: true, progress: null, cancellationToken, bypassSnapshotCache: true);
+                after = await revStore.ListObjectsWithRevisionAsync(rootPrefix, cancellationToken);
+            }
+            catch (SyncListingUnavailableException)
+            {
+                return null;
+            }
+
+            if (!string.Equals(before.Revision, after.Revision, StringComparison.Ordinal))
+                continue;
+            if (freshRemotes.Any(HasForwardCompatibleData))
+                return null;
+            EnforceTerminalPurgeFence(freshRemotes, MergeTerminalPurges([localSnapshot], freshRemotes));
+
+            (deviceObjects, blobObjects) = PartitionRevisionedObjects(after.Objects, devicePrefix, blobPrefixes);
+            var freshSnapshotsByDevice = BuildSnapshotsByDevice(freshRemotes, localDeviceId);
+            initialSnapshots = freshSnapshotsByDevice;
+
+            var retiredSnapshotKeys = FindSubsumedRetiredSnapshotKeys(
+                settings, localId, localSnapshot, deviceObjects, freshSnapshotsByDevice);
+            var retainedSnapshots = freshSnapshotsByDevice.Values.Append(localSnapshot).ToArray();
+            var referencedBlobKeys = CollectReferencedBlobKeys(settings, retainedSnapshots);
+            var purgedBlobKeys = CollectReclaimCandidateBlobKeys(settings, pendingPurges, blobObjects, referencedBlobKeys);
+            var orphanBefore = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
+            var orphanBlobKeys = blobObjects
+                .Where(blob => !referencedBlobKeys.Contains(blob.Key)
+                    && !purgedBlobKeys.Contains(blob.Key)
+                    && blob.LastModified is { } modified
+                    && modified <= orphanBefore)
+                .Select(blob => blob.Key)
+                .ToArray();
+
+            var keysToDelete = retiredSnapshotKeys
+                .Concat(purgedBlobKeys)
+                .Concat(orphanBlobKeys)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToArray();
+
+            if (keysToDelete.Length == 0)
+            {
+                await MarkTerminalPurgesReclaimedIfNoDeletesNeededAsync(
+                    settings, pendingPurges, purgedBlobKeys, cancellationToken);
+                return null;
+            }
+
+            try
+            {
+                await revStore.DeleteBatchIfRevisionAsync(keysToDelete, after.Revision, cancellationToken);
+                if (pendingPurges.Count > 0)
+                    await MarkTerminalPurgesReclaimedAsync(settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+                return null;
+            }
+            catch (SyncConflictException)
+            {
+                // Concurrent write changed the manifest revision; re-read snapshots on next attempt/sync without marking reclaimed.
+            }
+            catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
+            {
+                return UiText.Get("远端清理未完成：{0}", exception.Message);
+            }
+        }
+
+        return null;
+    }
+
+    private static (List<SyncObjectMetadata> DeviceObjects, List<SyncObjectMetadata> BlobObjects) PartitionRevisionedObjects(
+        IReadOnlyList<SyncObjectMetadata> objects,
+        string devicePrefix,
+        string[] blobPrefixes)
+    {
+        var deviceObjects = new List<SyncObjectMetadata>();
+        var blobObjects = new List<SyncObjectMetadata>();
+        foreach (var item in objects)
+        {
+            if (item.Key.StartsWith(devicePrefix, StringComparison.Ordinal))
+                deviceObjects.Add(item);
+            else if (blobPrefixes.Any(prefix => item.Key.StartsWith(prefix, StringComparison.Ordinal)))
+                blobObjects.Add(item);
+        }
+        return (deviceObjects, blobObjects);
+    }
+
+    private bool HasCandidateRevisionDeletions(
+        S3SyncSettings settings,
+        string localId,
+        S3SyncSnapshot localSnapshot,
+        Dictionary<string, S3SyncSnapshot> snapshotsByDevice,
+        IReadOnlyList<SyncObjectMetadata> deviceObjects,
+        IReadOnlyList<SyncObjectMetadata> blobObjects,
+        IReadOnlyList<(string EntityKey, List<string> Hashes)> pendingPurges)
+    {
+        var workingSnapshots = new Dictionary<string, S3SyncSnapshot>(snapshotsByDevice, StringComparer.OrdinalIgnoreCase);
+        if (FindSubsumedRetiredSnapshotKeys(settings, localId, localSnapshot, deviceObjects, workingSnapshots).Count > 0)
+            return true;
+        var referenced = CollectReferencedBlobKeys(settings, workingSnapshots.Values.Append(localSnapshot));
+        if (CollectReclaimCandidateBlobKeys(settings, pendingPurges, blobObjects, referenced).Count > 0)
+            return true;
+        var orphanBefore = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
+        return blobObjects.Any(blob => !referenced.Contains(blob.Key) && blob.LastModified is { } modified && modified <= orphanBefore);
+    }
+
+    private Task MarkTerminalPurgesReclaimedIfNoDeletesNeededAsync(
+        S3SyncSettings settings,
+        IReadOnlyList<(string EntityKey, List<string> Hashes)> pendingPurges,
+        ISet<string> skippedKeys,
+        CancellationToken cancellationToken) =>
+        pendingPurges.Count == 0
+            ? Task.CompletedTask
+            : MarkTerminalPurgesReclaimedAsync(settings, pendingPurges, skippedKeys, cancellationToken);
+
+    private static Dictionary<string, S3SyncSnapshot> BuildSnapshotsByDevice(
+        IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
+        string localDeviceId) =>
+        downloadedRemoteSnapshots
+            .Where(snapshot => !string.Equals(
+                NormalizeKnownDeviceId(snapshot.DeviceId),
+                NormalizeDeviceId(localDeviceId),
+                StringComparison.OrdinalIgnoreCase))
+            .GroupBy(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.OrderByDescending(item => item.CreatedAt).First(), StringComparer.OrdinalIgnoreCase);
+
+    private List<string> FindSubsumedRetiredSnapshotKeys(
+        S3SyncSettings settings,
+        string localId,
+        S3SyncSnapshot localSnapshot,
+        IReadOnlyList<SyncObjectMetadata> deviceObjects,
+        Dictionary<string, S3SyncSnapshot> snapshotsByDevice)
+    {
+        var retiredBefore = DateTimeOffset.UtcNow - RetiredDeviceSnapshotRetention;
+        var deletedSnapshots = new HashSet<string>(StringComparer.Ordinal);
+        var retiredKeys = new List<string>();
+        foreach (var remoteObject in deviceObjects
+                     .Where(item => item.Key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)
+                         && item.LastModified is { } modified
+                         && modified <= retiredBefore)
+                     .OrderBy(item => item.LastModified))
+        {
+            if (!TryReadSnapshotDeviceId(settings, remoteObject.Key, out var snapshotDeviceId)
+                || string.Equals(snapshotDeviceId, localId, StringComparison.OrdinalIgnoreCase)
+                || !snapshotsByDevice.TryGetValue(snapshotDeviceId, out var candidate))
+                continue;
+
+            var targets = snapshotsByDevice
+                .Where(pair => !string.Equals(pair.Key, snapshotDeviceId, StringComparison.OrdinalIgnoreCase)
+                    && !deletedSnapshots.Contains(SnapshotKey(settings, pair.Key)))
+                .Select(pair => pair.Value)
+                .Append(localSnapshot)
+                .ToArray();
+            if (!SnapshotIsSubsumed(candidate, targets)) continue;
+
+            deletedSnapshots.Add(remoteObject.Key);
+            snapshotsByDevice.Remove(snapshotDeviceId);
+            retiredKeys.Add(remoteObject.Key);
+        }
+        return retiredKeys;
+    }
+
+    private HashSet<string> CollectReferencedBlobKeys(
+        S3SyncSettings settings,
+        IEnumerable<S3SyncSnapshot> retainedSnapshots)
+    {
+        var list = retainedSnapshots as IReadOnlyList<S3SyncSnapshot> ?? retainedSnapshots.ToArray();
+        var referencedBlobKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var snapshot in list)
+        {
+            foreach (var hash in SyncEntities.SelectMany(entity => entity.Rows(snapshot))
+                         .Select(row => row.BlobHash).Where(IsSha256))
+                referencedBlobKeys.UnionWith(BlobKeys(settings, hash!));
+        }
+        referencedBlobKeys.UnionWith(CollectTrashReferencedBlobKeys(settings, list));
+        return referencedBlobKeys;
+    }
+
+    private async Task CompactTombstonesIfNeededAsync(
+        ISyncObjectStore client,
+        S3SyncSettings settings,
+        S3SyncSnapshot localSnapshot,
+        S3SyncState state,
+        IReadOnlyList<S3SyncSnapshot> retainedSnapshots,
+        CancellationToken cancellationToken)
+    {
+        var compactedWatermark = GetTombstoneCompactionWatermark(retainedSnapshots);
+        var existingWatermark = retainedSnapshots
+            .Select(snapshot => snapshot.TombstonesPrunedBefore ?? DateTimeOffset.MinValue)
+            .DefaultIfEmpty(DateTimeOffset.MinValue)
+            .Max();
+        if (compactedWatermark <= existingWatermark) return;
+
+        localSnapshot.Tombstones = (localSnapshot.Tombstones ?? [])
+            .Where(tombstone => tombstone.DeletedAt > compactedWatermark)
+            .ToList();
+        localSnapshot.TombstonesPrunedBefore = compactedWatermark;
+        state.LastUploadedSnapshot = localSnapshot;
+        state.Tombstones = localSnapshot.Tombstones;
+        await SaveStateAsync(state, cancellationToken);
+        using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
+            await ClearRecordedDeletionTimesThroughAsync(compactedWatermark, cancellationToken);
+        await UploadSnapshotAsync(client, settings, localSnapshot, cancellationToken);
     }
 
     private static bool TryReadSnapshotDeviceId(

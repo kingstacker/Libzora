@@ -277,6 +277,16 @@ import Foundation
         precondition(autoRenewal == .autoRenewing)
         precondition(cancelledRenewal == .cancelled(time(310)))
         precondition(graceRenewal == .gracePeriod(time(310)))
+
+        let billingRetryModel = try JSONDecoder().decode(Model.self, from: JSONSerialization.data(withJSONObject: [
+            "state": "expired", "quotaBytes": 0, "remainingBytes": 0, "sessionExpiresAtMs": wire(500),
+            "subscriptionInBillingRetry": true
+        ]))
+        precondition(billingRetryModel.paidPlan(at: checked, checkedAt: checked, fullBeta: true, accountPresentation: true) == nil)
+        precondition(billingRetryModel.syncDeadline(at: checked, checkedAt: checked) == nil)
+        precondition(billingRetryModel.subscriptionRenewalStatus(at: checked, checkedAt: checked, fullBeta: true, accountPresentation: true) == .billingRetry)
+        precondition(billingRetryModel.subscriptionRenewalStatus(at: time(319), checkedAt: checked, fullBeta: true, accountPresentation: true) == .billingRetry)
+        precondition(billingRetryModel.subscriptionRenewalStatus(at: time(320), checkedAt: checked, fullBeta: true, accountPresentation: true) == nil)
         print("5-minute account presentation plus short no-flash grace cannot extend Cloud entitlement or sync authorization.")
         print("Official cloud space and sync authorization assertions passed (quota, trial capability, offer and active state, expiry, freshness and units)")
     }

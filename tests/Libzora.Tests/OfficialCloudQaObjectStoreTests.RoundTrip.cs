@@ -238,7 +238,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             return new(HttpStatusCode.NoContent) { Headers = { ETag = new(published.ETag) } };
         }
 
-        private Uri ProductUrl(string key) => new(SignedUrl(key).AbsoluteUri.Replace("/fixture-r2-legacy/",
+        private Uri ProductUrl(string key) => new(SignedUrl(key).AbsoluteUri.Replace("/example-r2-direct-beta/",
             $"/{(sandbox ? OfficialCloudEndpoints.SandboxR2Bucket : OfficialCloudEndpoints.OfflineFixtureProductionBucket)}/",
             StringComparison.Ordinal));
 

@@ -13,6 +13,7 @@ final class NativeSyncPurchase: ObservableObject {
     private var scope: NativeAccountScope?
     private var listener: Task<Void, Never>?
     private var retry: Task<Void, Never>?
+    private var retryLease = NativeStoreKitDeliveryLease()
     private var loadingID = UUID()
     private var loading: Task<Void, Never>?
     private var catalog = NativeMembershipCatalogFreshness<NativeAccountScope>()
@@ -32,6 +33,8 @@ final class NativeSyncPurchase: ObservableObject {
         scope = next
         listener?.cancel()
         retry?.cancel()
+        retry = nil
+        retryLease.reset()
         loadingID = UUID()
         loading?.cancel()
         loading = nil
@@ -55,9 +58,11 @@ final class NativeSyncPurchase: ObservableObject {
     }
 
     private func retryDelivery(_ expected: NativeAccountScope) {
-        guard scope == expected, !busy, retry == nil else { return }
+        guard scope == expected, !busy, let id = retryLease.begin(expected) else { return }
         retry = Task { [weak self] in
-            defer { if self?.scope == expected { self?.retry = nil } }
+            defer {
+                if self?.retryLease.complete(id, scope: expected) == true { self?.retry = nil }
+            }
             for await update in StoreKit.Transaction.unfinished {
                 guard !Task.isCancelled else { break }
                 await self?.processUpdate(update, scope: expected)
@@ -219,7 +224,9 @@ final class NativeSyncPurchase: ObservableObject {
             guard current(offer.scope) else { return .retry }
             let outcome = offer.acknowledgement(account: member.accountId, region: member.region, tier: member.tier,
                                                 appleLifetime: member.appleStoreKitLifetime == true,
-                                                revoked: transaction.revocationDate != nil)
+                                                revoked: transaction.revocationDate != nil,
+                                                verifiedRevoked: member.storeKitTransactionId == String(transaction.id)
+                                                    ? member.storeKitTransactionRevoked : nil)
             // AccountService has already notified the local entitlement
             // monitor with the server proof; do not reload the device list.
             guard outcome != .retry else { return .retry }

@@ -9,7 +9,7 @@ namespace Libzora.iOSHead;
 internal sealed record IOSLocalEntitlement(string Channel, string Origin, Guid Account, Guid Device,
     DateTimeOffset SessionEnd, string? SessionBinding, string Kind, DateTimeOffset CheckedAt,
     DateTimeOffset? Until, long UptimeMs, bool Detached = false,
-    DateTimeOffset? SeenAt = null, long SeenUptimeMs = 0)
+    DateTimeOffset? SeenAt = null, long SeenUptimeMs = 0, bool CloudVerified = false)
 {
     internal const int LifetimeOfflineDays = 30;
 
@@ -30,11 +30,13 @@ internal sealed record IOSLocalEntitlement(string Channel, string Origin, Guid A
         // and cannot be promoted to a fresh offline window on upgrade.
         if (serverDate is not { } server || (now - server).Duration() > TimeSpan.FromMinutes(2)
             || uptimeMs <= 0) return null;
-        var paid = cloud is { State: OfficialCloudStorageState.Available, Plan: "cloud" or "cloud_plus",
-            QuotaBytes: > 0, Retention: null or { CloudDataStatus: "active" } } && cloud.ExpiresAt > server;
+        // Storage and functional rights are independent. Manual quota, a retention
+        // window or a subscriptionSource string alone cannot grant local extras.
+        var paid = DeviceMembershipService.VerifiedCloudSubscription(status, now, scope)
+            && member.CloudProExpiresAt > server;
         if (!lifetime && !paid && (!selfHosted || member.Tier != "trial")) return null;
         var kind = lifetime ? "lifetime" : paid ? "cloud" : "trial";
-        var end = lifetime ? server.AddDays(LifetimeOfflineDays) : paid ? cloud!.ExpiresAt!.Value : member.EntitlementExpiresAt!.Value;
+        var end = lifetime ? server.AddDays(LifetimeOfflineDays) : member.EntitlementExpiresAt!.Value;
         var max = now.AddDays(OfflineDays(kind));
         // Server date has one-second resolution. Never use positive clock skew to gain time.
         var positiveSkew = server > now ? server - now : TimeSpan.Zero;
@@ -43,7 +45,7 @@ internal sealed record IOSLocalEntitlement(string Channel, string Origin, Guid A
         if (!lifetime && session < until) until = session;
         return now < until ? new(channel, scope.ServerUrl, user.Id, device, session, binding,
             kind, now, until, uptimeMs,
-            SeenAt: lifetime ? now : null, SeenUptimeMs: lifetime ? uptimeMs : 0) : null;
+            SeenAt: lifetime ? now : null, SeenUptimeMs: lifetime ? uptimeMs : 0, CloudVerified: paid) : null;
     }
 
     internal static bool HasVerifiedLifetime(AccountMembership member) =>
@@ -87,7 +89,8 @@ internal sealed record IOSLocalEntitlement(string Channel, string Origin, Guid A
     }
 
     private bool ValidWindow(DateTimeOffset now, long uptimeMs) =>
-        OfflineDays(Kind) > 0 && Until is { } end && (Kind == "lifetime" || end <= SessionEnd)
+        OfflineDays(Kind) > 0 && (Kind != "cloud" || CloudVerified)
+        && Until is { } end && (Kind == "lifetime" || end <= SessionEnd)
         && end - CheckedAt <= TimeSpan.FromDays(OfflineDays(Kind)) && ClockValid(now, uptimeMs);
 
     internal bool ClockValid(DateTimeOffset now, long uptimeMs)

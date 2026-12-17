@@ -20,11 +20,11 @@ internal static class OfficialCloudEndpoints
         offlineFixture ? host == OfflineFixtureR2Host
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(host))) == R2HostSha256;
 
-    internal static string Control(bool sandbox) => sandbox ? "https://accounts.beta.example.invalid" : "https://api.libzora.org";
-    internal static string Worker(bool sandbox) => !sandbox ? "uploads.libzora.org"
-        : AccountServerEndpoints.IsFullBetaBuild ? "uploads.beta.example.invalid" : "uploads.legacy.example.invalid";
-    internal static string SandboxR2Bucket =>
-        AccountServerEndpoints.IsFullBetaBuild ? "fixture-r2-beta" : "fixture-r2-legacy";
+    // Beta matches the server's FullBetaProfile/Worker templates. Production remains
+    // independently pinned and is not enabled by selecting the Beta endpoint.
+    internal static string Control(bool sandbox) => sandbox ? "https://sandbox.example.invalid" : "https://api.libzora.org";
+    internal static string Worker(bool sandbox) => sandbox ? "uploads-beta.example.invalid" : "uploads.libzora.org";
+    internal const string SandboxR2Bucket = "example-r2-direct-beta";
 
     // The caller compares OriginalString to the parsed URI before applying this
     // exact segment check, so equivalent percent-escaped or routed paths are not accepted.

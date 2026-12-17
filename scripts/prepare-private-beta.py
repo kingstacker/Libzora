@@ -17,12 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 MARKER = ".libzora-private-beta.json"
 PRODUCTION_R2_BUCKET_SHA256 = runpy.run_path(str(ROOT / "scripts/client-release.py"))["PRODUCTION_R2_BUCKET_SHA256"]
 TEMPLATES = {
-    "account_host": "accounts.beta.example.invalid",
-    "worker_host": "uploads.beta.example.invalid",
-    "legacy_worker_host": "uploads.legacy.example.invalid",
+    "account_host": "sandbox.example.invalid",
+    "worker_host": "uploads-beta.example.invalid",
     "icloud_container": "iCloud.example.invalid.beta",
-    "r2_bucket": "fixture-r2-beta",
-    "legacy_r2_bucket": "fixture-r2-legacy",
+    "r2_bucket": "example-r2-direct-beta",
 }
 # Only these reviewed inputs may be populated. Production constants and all fixtures stay public.
 SOURCES = (
@@ -41,8 +39,14 @@ BUCKET = re.compile(r"[a-z0-9](?:[a-z0-9-]{1,61})[a-z0-9]")
 
 
 def validate_bindings(value: dict) -> dict[str, str]:
-    if type(value) is not dict or set(value) != set(TEMPLATES):
-        raise ValueError("Supply the six documented private Beta bindings.")
+    if type(value) is not dict:
+        raise ValueError("Supply the four documented private Beta bindings.")
+    # Older local files may still contain the retired isolation pair. Do not
+    # populate a third runtime environment from it or copy those values to source.
+    legacy = {"legacy_worker_host", "legacy_r2_bucket"}
+    if set(value) not in (set(TEMPLATES), set(TEMPLATES) | legacy):
+        raise ValueError("Supply the four documented private Beta bindings.")
+    value = {key: value[key] for key in TEMPLATES}
     for key, v in value.items():
         if type(v) is not str or not v or v in TEMPLATES.values():
             raise ValueError(f"Missing real private Beta binding: {key}.")
@@ -58,7 +62,7 @@ def validate_bindings(value: dict) -> dict[str, str]:
                                             or len(v) > 255 or v == "iCloud.com.kingstacker.libzora"):
             raise ValueError("Invalid non-production CloudKit container.")
     if len(set(value.values())) != len(value):
-        raise ValueError("Beta and legacy identities must not share bindings.")
+        raise ValueError("Beta identities must not share bindings.")
     return value
 
 

@@ -10,7 +10,7 @@ namespace Libzora.Tests;
 public sealed class ProductionAccountBoundaryTests : IDisposable
 {
     private const string Production = "https://api.libzora.org";
-    private const string Sandbox = "https://accounts.beta.example.invalid";
+    private const string Sandbox = "https://sandbox.example.invalid";
     private const string ProdToken = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP";
     private const string SandboxToken = "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS";
     private const string Product = "fixture.libzora.lifetime";
@@ -140,6 +140,29 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         Assert.Equal("/api/accounts/storekit/transactions", transport.Paths.Last());
     }
 
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("812", "revoked", false)]
+    [InlineData("812", "active", false)]
+    [InlineData("813", "revoked", true)]
+    [InlineData("812", "unknown", true)]
+    [InlineData(null, "revoked", true)]
+    public async Task StoreKitDeliveryAcceptsOnlyExactAuthenticatedReceiptHeaders(string? receiptId, string? state, bool rejected)
+    {
+        var transport = new Fixture(_owner, Production, ProdToken) { ReceiptId = receiptId, ReceiptState = state };
+        using var client = new HttpClient(transport);
+        using var service = ProductionAccounts(client, new Protector());
+        var current = Scope(await service.SignInAsync(Production, "fixture_reader", AccountHttpHandler.TestPassword));
+        Task<AccountMembership> Verify() => service.VerifyStoreKitTransactionAsync(current, Product, "812", storeKitEnvironment: "production");
+        if (rejected) await Assert.ThrowsAsync<InvalidDataException>(Verify);
+        else
+        {
+            var result = await Verify();
+            Assert.Equal(receiptId, result.StoreKitTransactionId);
+            Assert.Equal(state is null ? (bool?)null : state == "revoked", result.StoreKitTransactionRevoked);
+        }
+    }
+
     [Fact]
     public async Task DedicatedR2SandboxDoesNotHonorInjectedProductionEndpointOrApplePurchaseRoutes()
     {
@@ -249,10 +272,10 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         Assert.False(AccountServerEndpoints.IsProductionBuild);
         Assert.Equal(Sandbox, AccountServerEndpoints.DefaultServerUrl(AccountRegion.International));
         Assert.Equal("iCloud.example.invalid.beta", ICloudSyncContainer.Identifier);
-        Assert.Equal("uploads.beta.example.invalid", OfficialCloudEndpoints.Worker(true));
-        Assert.Equal("fixture-r2-beta", OfficialCloudEndpoints.SandboxR2Bucket);
+        Assert.Equal("uploads-beta.example.invalid", OfficialCloudEndpoints.Worker(true));
+        Assert.Equal("example-r2-direct-beta", OfficialCloudEndpoints.SandboxR2Bucket);
         Assert.True(OfficialCloudEndpoints.AllowsReadPath(
-            "/fixture-r2-beta/official/v3/international/00000000000000000000000000000001", sandbox: true, offlineFixture: true));
+            "/example-r2-direct-beta/official/v3/international/00000000000000000000000000000001", sandbox: true, offlineFixture: true));
         Assert.False(OfficialCloudEndpoints.SupportsWorker(true, "worker", "uploads.legacy.example.invalid", 999, true));
         Assert.False(OfficialCloudEndpoints.SupportsWorker(true, "worker", "uploads.libzora.org", 999, true));
         _paths.EnsureDirectories();
@@ -321,6 +344,8 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
     {
         public List<string> Paths { get; } = new();
         public bool SkipBetaMarker { get; set; }
+        public string? ReceiptId { get; init; }
+        public string? ReceiptState { get; init; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal(expectedOrigin, request.RequestUri!.GetLeftPart(UriPartial.Authority));
@@ -358,15 +383,21 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
                 // A spoofed response cannot select an alternate receipt environment.
                 return Task.FromResult(Json(new StoreKitConfiguration(true, Product, owner) { ClientEnvironment = "xcode" }));
             if (path == "/api/accounts/storekit/transactions")
-                return Task.FromResult(Json(new AccountMembership(owner, AccountRegion.International, "lifetime", true, null,
-                    MemberEntitlements.DeviceLimit, 1, 1, 0, 0, 0, 0, 0, 0, 0, null, AppleStoreKitLifetime: true)));
+            {
+                var reply = Json(new AccountMembership(owner, AccountRegion.International, "lifetime", true, null,
+                    MemberEntitlements.DeviceLimit, 1, 1, 0, 0, 0, 0, 0, 0, 0, null, AppleStoreKitLifetime: true)
+                    { StoreKitTransactionId = "forged-json-id", StoreKitTransactionRevoked = true });
+                if (ReceiptId is not null) reply.Headers.Add("X-Libzora-StoreKit-Transaction-Id", ReceiptId);
+                if (ReceiptState is not null) reply.Headers.Add("X-Libzora-StoreKit-Transaction-State", ReceiptState);
+                return Task.FromResult(reply);
+            }
             if (path == "/api/cloud-sync/status")
                 return Task.FromResult(Json(new
                 {
                     version = 1, plan = "cloud", quotaBytes = 5_000_000_000L, usedBytes = 0, pendingBytes = 0, hasHistory = true,
                     expiresAt = today.AddDays(1), uploadEnabled = true, uploadTransport = "worker",
                     uploadHost = expectedOrigin == Production ? "uploads.libzora.org"
-                        : AccountServerEndpoints.IsFullBetaBuild ? "uploads.beta.example.invalid" : "uploads.legacy.example.invalid",
+                        : "uploads-beta.example.invalid",
                     maxObjectBytes = 1_000_000_000
                 }));
             Assert.StartsWith("/api/accounts/devices/", path);

@@ -16,19 +16,19 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
     private const string Prefix = "regions/international/libzora/devices/";
     private const string Key = Prefix + "fixture/snapshot.bin";
     private const string ReadHost = OfficialCloudEndpoints.OfflineFixtureR2Host;
-    private const string Bucket = "fixture-r2-legacy";
+    private const string Bucket = "example-r2-direct-beta";
     private const string PhysicalKey = "official/v3/international/000000000000000000000000000000a1";
     private const string ETag = "\"01bf73c239ab4a27abad4a1719b218d0\"";
     private readonly string _root = TestHelpers.CreateTempDirectory();
 
     [Theory]
-    [InlineData(AccountRegion.International, "https://accounts.beta.example.invalid/", true)]
-    [InlineData(AccountRegion.China, "https://accounts.beta.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.example.invalid/", true)]
+    [InlineData(AccountRegion.China, "https://sandbox.example.invalid/", false)]
     [InlineData(AccountRegion.International, "https://api.libzora.org/", false)]
-    [InlineData(AccountRegion.International, "https://accounts.beta.example.invalid:8443/", false)]
-    [InlineData(AccountRegion.International, "https://accounts.beta.example.invalid/legacy", false)]
-    [InlineData(AccountRegion.International, "https://accounts.beta.example.invalid.example.invalid/", false)]
-    [InlineData(AccountRegion.International, "http://accounts.beta.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.example.invalid:8443/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.example.invalid/legacy", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.example.invalid.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "http://sandbox.example.invalid/", false)]
     public void QaAccountOriginNeverFallsThroughToAnotherService(AccountRegion region, string address, bool accepted) =>
         Assert.Equal(accepted, OfficialCloudQaProviderFactory.IsSandboxAccountEndpoint(region, new(address)));
 
@@ -69,7 +69,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
         using var accountHttp = CreateAccountClient(bookId, (request, _) =>
         {
             var url = request.RequestUri!;
-            Assert.Equal("accounts.beta.example.invalid", url.Host);
+            Assert.Equal("sandbox.example.invalid", url.Host);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("international", Assert.Single(request.Headers.GetValues("X-Libzora-Region")));
             if (url.AbsolutePath.EndsWith("/objects", StringComparison.Ordinal))

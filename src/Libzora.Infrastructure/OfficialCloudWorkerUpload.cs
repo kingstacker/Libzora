@@ -53,46 +53,56 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         var manifest = await ReadManifestAsync(directory, scope, operationId, key, createOnly, ifMatch, token);
         // Payload lives in the app-private cache, outside backups; no supplied
         // file path, account ID, raw key, conditional ETag or ticket is persisted.
-        using (var file = OpenCiphertext(directory))
+        try
         {
-            var hashes = await HashCiphertextAsync(file, manifest.Bytes, token);
-            if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
-                throw InvalidPayload();
-
-            var ready = await ReadCapabilityAsync(scope, token);
-            if (manifest.Bytes > ready)
-                throw new SyncObjectTooLargeException("Official cloud ciphertext is larger than the server limit.", manifest.Bytes, ready);
-
-            CloudWorkerStatus state;
-            if (manifest.UploadId is { } uploadId)
-                state = await StatusAsync(scope, uploadId, manifest.Bytes, token);
-            else
+            using (var file = OpenCiphertext(directory))
             {
-                using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
-                    EncodeControl(new CloudWorkerInit(operationId, key, manifest.Bytes, createOnly, ifMatch),
-                        CloudWorkerJson.Default.CloudWorkerInit), token);
-                state = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
-                await SaveManifestAsync(directory, manifest with { UploadId = state.UploadId }, token);
-            }
-            if (state.State != "ready")
-            {
-                var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();
-                if (state.State == "completing" && missing.Length > 0)
-                    throw InvalidWire();
-                await Parallel.ForEachAsync(missing, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
-                    (number, partToken) => UploadPartAsync(scope, state.UploadId, manifest.Bytes, file,
-                        number, hashes.Parts[number - 1], partToken));
+                var hashes = await HashCiphertextAsync(file, manifest.Bytes, token);
+                if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
+                    throw InvalidPayload();
 
-                state = await StatusAsync(scope, state.UploadId, manifest.Bytes, token);
+                var ready = await ReadCapabilityAsync(scope, token);
+                if (manifest.Bytes > ready)
+                    throw new SyncObjectTooLargeException("Official cloud ciphertext is larger than the server limit.", manifest.Bytes, ready);
+
+                CloudWorkerStatus state;
+                if (manifest.UploadId is { } uploadId)
+                    state = await StatusAsync(scope, uploadId, manifest.Bytes, token);
+                else
+                {
+                    using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
+                        EncodeControl(new CloudWorkerInit(operationId, key, manifest.Bytes, createOnly, ifMatch),
+                            CloudWorkerJson.Default.CloudWorkerInit), token);
+                    state = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
+                    await SaveManifestAsync(directory, manifest with { UploadId = state.UploadId }, token);
+                }
                 if (state.State != "ready")
                 {
-                    if (state.CompletedParts!.Length != state.PartCount)
-                        throw new IOException("Official cloud upload has unconfirmed parts.");
-                    await CompleteAsync(scope, state.UploadId, manifest.Bytes, token);
+                    var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();
+                    if (state.State == "completing" && missing.Length > 0)
+                        throw InvalidWire();
+                    await Parallel.ForEachAsync(missing, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
+                        (number, partToken) => UploadPartAsync(scope, state.UploadId, manifest.Bytes, file,
+                            number, hashes.Parts[number - 1], partToken));
+
+                    state = await StatusAsync(scope, state.UploadId, manifest.Bytes, token);
+                    if (state.State != "ready")
+                    {
+                        if (state.CompletedParts!.Length != state.PartCount)
+                            throw new IOException("Official cloud upload has unconfirmed parts.");
+                        await CompleteAsync(scope, state.UploadId, manifest.Bytes, token);
+                    }
                 }
             }
+            DiscardContents(directory);
         }
-        DiscardContents(directory);
+        catch (CloudUploadTerminatedException)
+        {
+            // A definite terminal state is not a resumable transport failure.
+            // Discard only our locked local spool; the server retains physical debt.
+            DiscardContents(directory);
+            throw;
+        }
     }
 
     private async ValueTask UploadPartAsync(AccountChangeScope scope, Guid uploadId, long bytes, FileStream file,
@@ -114,7 +124,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 try
                 {
                     await WorkerSlots.WaitAsync(token);
-                    try { await TransferPartAsync(scope, uploadId, number, offset, buffer, count, token); }
+                    try { await TransferPartAsync(scope, uploadId, number, offset, buffer, count, expectedPartHash, token); }
                     finally { WorkerSlots.Release(); }
                     return;
                 }
@@ -135,7 +145,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     }
 
     private async Task TransferPartAsync(AccountChangeScope scope, Guid uploadId, int number, long offset, byte[] buffer, int count,
-        CancellationToken token)
+        byte[] expectedPartHash, CancellationToken token)
     {
         using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
             EncodeControl(new CloudWorkerPartRequest(uploadId, number), CloudWorkerJson.Default.CloudWorkerPartRequest), token);
@@ -154,6 +164,9 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         request.Content.Headers.ContentLength = count;
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Headers.Add("X-Libzora-Upload-Ticket", ticket);
+        // Digest of ciphertext only. R2 verifies it on creation; a new scoped ticket
+        // can recover an exact immutable single-part write whose receipt was lost.
+        request.Headers.Add("X-Libzora-Part-SHA256", Convert.ToHexString(expectedPartHash).ToLowerInvariant());
         try
         {
             using var response = await _worker.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
@@ -213,3 +226,5 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     private static InvalidDataException InvalidPayload() => new("Official cloud ciphertext no longer matches its local checkpoint.");
     private sealed class TransientUploadException() : IOException("Official cloud transport temporarily unavailable.");
 }
+
+internal sealed class CloudUploadTerminatedException() : IOException("Official cloud upload checkpoint expired.");

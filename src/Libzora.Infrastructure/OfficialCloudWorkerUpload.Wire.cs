@@ -51,6 +51,8 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     private async Task<CloudWorkerStatus> ReadStatusAsync(HttpResponseMessage response, long bytes, Guid? expectedId, CancellationToken token)
     {
+        if (expectedId is not null && response.StatusCode == HttpStatusCode.NotFound)
+            throw new CloudUploadTerminatedException();
         RequireStatus(response);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created)) throw InvalidWire();
         var status = await AccountService.ReadOfficialCloudUploadControlAsync(response, CloudWorkerJson.Default.CloudWorkerStatus, token);
@@ -62,7 +64,7 @@ internal sealed partial class OfficialCloudWorkerUpload
             || status.State is not ("pending" or "completing" or "ready" or "retired") || status.State == "ready" && received.Length != count)
             throw InvalidWire();
         if (status.State == "retired" || status.State != "ready" && status.CompleteBy <= _clock.GetUtcNow())
-            throw new IOException("Official cloud upload checkpoint expired.");
+            throw new CloudUploadTerminatedException();
         return status;
     }
 

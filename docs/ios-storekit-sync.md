@@ -10,6 +10,12 @@ The product is a one-time, non-consumable unlock of Libzora's own cross-device s
 - Purchase, restore, updates and pending deliveries share validation. A successful server acknowledgement precedes finish. Refunds trigger a fresh device-rights check; independent manual lifetime rights can survive a refund. Signing out, changing regions or renewing a session invalidates stale callbacks. No transfer to another Libzora account; log back into the original account/region and use the purchasing Apple Account to restore. A deleted account with an old purchase needs a reviewed recovery path before launch.
 - Settings → Account → Restore Purchases is the only explicit App Store sync prompt. Foreground and relaunch retry unfinished deliveries without presenting authentication prompts. If confirmation is delayed, restore rather than buying twice.
 
+The authenticated transaction response now includes `X-Libzora-StoreKit-Transaction-Id`
+and `X-Libzora-StoreKit-Transaction-State` (`active` / `revoked`), projected in the
+same account transaction as membership. A matching server revocation completes
+delivery even when the device's receipt has not yet updated. Older servers retain
+the conservative local-receipt path. Neither header is a synchronization grant.
+
 ## Transfer boundaries
 
 Every iOS build verifies the active device against the current region's authenticated account service after waiting for the sync lock. A cached plan, a local receipt and iCloud readiness do not authorize a transfer. This also applies to background work, connection tests, enabling sync and downloading a missing book. The unlaunched China account region cannot purchase or sync in this mode; the client never redirects it to another region.
@@ -19,6 +25,13 @@ Observed sign-out, a changed session or loss of rights cancels queued and runnin
 The authenticated device response must identify the same account, region, active device and session at the standard endpoint. An active device and active feature rights are required for both plans:
 - A permanent tier has no current feature deadline. Existing permanent grants may omit purchase-source flags or retain a historical trial date.
 - A trial must have an explicit seven-day claim, already started, and a live server feature deadline no later than its end. A trial offer or historical timed plan alone is not a claim. The same deadline applies to ongoing work, and queued operations revalidate before contacting storage. A verified upgrade to lifetime supersedes the trial deadline. No local grace period or automatic enrollment is added.
+
+The isolated Full Beta service may also certify a paid Cloud functional source
+in a fresh device response. The client binds that proof to the exact session;
+`cloudProExpiresAt` and `independentTrialProExpiresAt` are kept separately and do
+not promote arbitrary historical `pro` records or manual cloud capacity. Existing
+independent trial access can survive the earlier cloud deadline. Raw membership
+and StoreKit delivery responses cannot create that device proof.
 
 Saved connections are bound locally to the Libzora account. Existing unbound settings remain on device but cannot auto-run until explicitly reviewed and saved. A different account cannot activate the original connection. A local-only disable or backup key change while disabled does not require a purchase and cannot change any provider fields. In offline mode use My → Backup & Restore. This form receives only booleans and a session generation, not a stored key or provider credentials. Both local operations still require onboarding consent.
 

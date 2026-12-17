@@ -25,8 +25,6 @@ public sealed class IOSLocalEntitlementTests
 
     [Theory]
     [InlineData("trial", 1)]
-    [InlineData("cloud", 7)]
-    [InlineData("cloud_plus", 7)]
     public void LocalClockCannotLengthenServerWindow(string plan, int days)
     {
         var cloud = plan == "trial" ? null : new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
@@ -40,6 +38,21 @@ public sealed class IOSLocalEntitlementTests
         Assert.Null(proof.Resolve("full-beta", Scope, _device, "binding", Now, Elapsed + 60_000));
         Assert.Null(proof.Resolve("full-beta", Scope, _device, "binding", Now, Elapsed + days * 86_400_000));
         Assert.Null(proof.Resolve("full-beta", Scope, _device, "binding", end, Elapsed + days * 86_400_000));
+    }
+
+    [Theory]
+    [InlineData("cloud")]
+    [InlineData("cloud_plus")]
+    public void ManualQuotaAndUnverifiedCloudFieldsNeverUnlockLocalPerks(string plan)
+    {
+        var cloud = new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
+            QuotaBytes: 500_000_000, ExpiresAt: Now.AddDays(30), Plan: plan, SubscriptionSource: "app_store_sandbox");
+        Assert.Null(Issue(Active("free"), cloud));
+        var unverified = Active("pro") with { Membership = Active("pro").Membership with
+        {
+            CloudProExpiresAt = Now.AddDays(30), EntitlementExpiresAt = Now.AddDays(30)
+        } };
+        Assert.Null(Issue(unverified, cloud));
     }
 
     [Fact]
@@ -150,7 +163,7 @@ public sealed class IOSLocalEntitlementTests
         var cloud = new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
             QuotaBytes: 100, ExpiresAt: end, Plan: "cloud", Retention: window);
         var free = Active("free");
-        Assert.Equal(end, Issue(free, cloud)!.Until);
+        Assert.Null(Issue(free, cloud)); // Manual capacity is not functional Pro.
         Assert.Null(Issue(free, cloud with { Retention = window with { CloudDataStatus = "readonly" } }));
         Assert.Null(Issue(free, cloud with { State = OfficialCloudStorageState.Expired }));
         Assert.Null(Issue(free, cloud with { Plan = "trial" }));

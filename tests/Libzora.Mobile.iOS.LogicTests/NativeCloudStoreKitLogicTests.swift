@@ -4,7 +4,7 @@ import Foundation
 enum CloudStoreKitLogicTests {
     static func main() throws {
         let token = UUID()
-        let sandbox = "https://accounts.beta.example.invalid"
+        let sandbox = "https://sandbox.example.invalid"
         func scope(_ region: Int = 1, _ origin: String = sandbox, _ id: UUID = token, _ generation: Int64 = 3) -> NativeAccountScope {
             .init(region: region, accountId: id.uuidString, serverUrl: origin, sessionGeneration: generation)
         }

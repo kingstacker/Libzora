@@ -129,7 +129,8 @@ internal sealed partial class IOSNativeFrontend
                 {
                     if (observed == Volatile.Read(ref _grantVersion)) ShowCloudNotice(scope, cloud);
                 });
-            if (cloud.Plan is "cloud" or "cloud_plus" && cloud.State == OfficialCloudStorageState.Available) return;
+            if (cloud.Plan is "cloud" or "cloud_plus" && cloud.State == OfficialCloudStorageState.Available
+                && cloud.SubscriptionSource == "app_store_sandbox") return;
             lock (_grantGate)
             {
                 if (_localGrant?.Kind != "cloud" || _perkScope is not { IsLoggedIn: true } active
@@ -152,6 +153,8 @@ internal sealed partial class IOSNativeFrontend
             {
                 version = ++_grantVersion;
                 if (SameMemberScope(_perkScope, scope) && (!status.IsCurrentDeviceActive
+                    || _localGrant?.Kind == "cloud"
+                        && !DeviceMembershipService.VerifiedCloudSubscription(status, DateTimeOffset.UtcNow, scope)
                     || _localGrant?.Kind is "lifetime" or "trial"
                         && (_localGrant.Kind != status.Membership.Tier
                             || !SyncBuyoutSession.IncludesVerifiedSync(status, DateTimeOffset.UtcNow, scope)
@@ -232,17 +235,6 @@ internal sealed partial class IOSNativeFrontend
                 {
                     if (_localGrant?.Kind == "lifetime") proof = _localGrant;
                 }
-            }
-            if (proof is null && status.IsCurrentDeviceActive
-                && !_shell.Services.NetworkPermit.IsCancellationRequested && _shell.Preferences.Current.OnboardingAccepted)
-            {
-                var cloud = await service.GetOfficialCloudStorageAsync(PerkScope(current), _shell.Services.NetworkPermit);
-                if (cloud.State is OfficialCloudStorageState.Unavailable or OfficialCloudStorageState.Disabled
-                    && _localGrant?.Kind == "cloud")
-                    proof = _localGrant;
-                else if (cloud.Plan is "cloud" or "cloud_plus")
-                    proof = IOSLocalEntitlement.FromVerifiedDevice(IOSLocalGrantStore.Channel, current, status,
-                        device.DeviceId, binding, now, uptime, DeviceMembershipService.ServerDate(status), cloud);
             }
             lock (_grantGate)
             {

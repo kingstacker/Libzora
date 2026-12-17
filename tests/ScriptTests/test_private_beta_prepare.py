@@ -12,10 +12,8 @@ TOOL = runpy.run_path(str(ROOT / "scripts/prepare-private-beta.py"))
 SAMPLE = {
     "account_host": "accounts.beta.example.org",
     "worker_host": "uploads.beta.example.org",
-    "legacy_worker_host": "uploads.legacy.example.org",
     "icloud_container": "iCloud.example.org.beta",
     "r2_bucket": "synthetic-private-beta",
-    "legacy_r2_bucket": "synthetic-private-legacy",
 }
 
 

@@ -54,6 +54,21 @@ public sealed partial class AccountService
                 || (member.Tier == "lifetime" && !member.HasLifetimeFeatures)
                 || ((member.AppleStoreKitLifetime || member.ManualLifetime) && member.Tier != "lifetime"))
                 throw new InvalidOperationException("账号服务返回了无效的会员或设备状态。");
+            // Ignore any similarly named JSON fields. Only the exact transaction's
+            // authenticated response headers can certify delivery/revocation.
+            var receiptId = response.Headers.TryGetValues("X-Libzora-StoreKit-Transaction-Id", out var ids)
+                ? ids.ToArray() : [];
+            var receiptState = response.Headers.TryGetValues("X-Libzora-StoreKit-Transaction-State", out var states)
+                ? states.ToArray() : [];
+            if (receiptId.Length != 0 || receiptState.Length != 0)
+            {
+                if (receiptId is not [var confirmed] || confirmed != transactionId
+                    || receiptState is not ["active" or "revoked"])
+                    throw new InvalidDataException("Invalid StoreKit transaction acknowledgement.");
+                member = member with { StoreKitTransactionId = transactionId,
+                    StoreKitTransactionRevoked = receiptState[0] == "revoked" };
+            }
+            else member = member with { StoreKitTransactionId = null, StoreKitTransactionRevoked = null };
             StoreKitMembershipVerified?.Invoke(Status(), member);
             return member;
         }

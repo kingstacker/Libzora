@@ -79,7 +79,7 @@ public sealed partial class S3SyncService
         using (var version = CreateCommand(connection, transaction,
                    "SELECT SchemaVersion FROM S3SyncDeletionControl WHERE Id = 1;"))
         {
-            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 3)
+            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 4)
             {
                 await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -100,6 +100,7 @@ public sealed partial class S3SyncService
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderBookmarks;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderLayoutSettings;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderReadingStats;
+            DROP TRIGGER IF EXISTS S3SyncDeletionLog_LibraryTrash;
             CREATE TABLE IF NOT EXISTS S3SyncDeletionLog (
                 EntityType TEXT NOT NULL,
                 EntityKey TEXT NOT NULL,
@@ -189,7 +190,15 @@ public sealed partial class S3SyncService
                 INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
                 VALUES ('stats', OLD.BookFileId, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
             END;
-            UPDATE S3SyncDeletionControl SET SchemaVersion = 3 WHERE Id = 1;
+
+            CREATE TRIGGER IF NOT EXISTS S3SyncDeletionLog_LibraryTrash
+            AFTER DELETE ON LibraryTrash
+            WHEN (SELECT Suppressed FROM S3SyncDeletionControl WHERE Id = 1) = 0
+            BEGIN
+                INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
+                VALUES ('trash', OLD.Id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+            END;
+            UPDATE S3SyncDeletionControl SET SchemaVersion = 4 WHERE Id = 1;
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);

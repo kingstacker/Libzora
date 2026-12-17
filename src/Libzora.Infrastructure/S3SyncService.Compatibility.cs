@@ -65,6 +65,9 @@ public sealed partial class S3SyncService
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
         target.BlobNamingSalts = namingSalts.Count == 0 ? null : namingSalts.ToArray();
 
+        var mergedPurges = MergeTerminalPurges(sources.Append(target));
+        target.TerminalPurges = mergedPurges.Count == 0 ? null : mergedPurges.ToArray();
+
         // Only surviving rows receive opaque fields. Never resurrect deleted
         // entities merely to carry data this reader does not understand.
         foreach (var entity in SyncEntities)

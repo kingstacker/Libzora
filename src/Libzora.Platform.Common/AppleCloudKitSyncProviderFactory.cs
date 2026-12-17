@@ -5,12 +5,12 @@ using Libzora.Infrastructure;
 
 namespace Libzora.Platform.Common;
 
-/// <summary>Apple-only private CloudKit storage for the existing encrypted sync protocol.</summary>
+/// <summary>Apple-only private CloudKit V2 storage (custom atomic zone + manifest) for the encrypted sync protocol.</summary>
 public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISyncProviderValidator,
     ISyncProviderAccountBinding, ISyncProviderReadiness, ISyncProviderLocalActivation, ISyncProviderAsyncActivation, ISyncProviderVerifiedMembership
 {
     // A same-bundle upgrade must not silently activate the old container.
-    private static string BindingVersion => AccountServerEndpoints.IsFullBetaBuild ? "ck-beta1:" : "ck1:";
+    private static string BindingVersion => AccountServerEndpoints.IsFullBetaBuild ? "ck-beta2:" : "ck2:";
     internal const string AutomaticPrefix = "libzora";
     internal delegate (int Status, string? Value) CloudKitCall(
         string zone, int action, string? record, string? key, string? path, string? account, double timeout);
@@ -25,10 +25,8 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
 
     public SyncProviderDescriptor Descriptor { get; } = new(
         SyncProvider.ICloud, SyncProviderIds.ICloud, "iCloud",
-        // Keep conservative cleanup until remote listing and recovery have been
-        // validated on real devices; use the existing authenticated snapshots.
-        new SyncProviderCapabilities(SupportsRangeRead: false, ReliableListing: false,
-            ReliableLastModified: false, MaxConcurrentRequests: 2),
+        new SyncProviderCapabilities(SupportsRangeRead: false, ReliableListing: true,
+            ReliableLastModified: true, MaxConcurrentRequests: 2),
         new SyncProviderUiHints(SupportsProfileImportExport: false));
 
     public async Task<SyncProviderReadiness> CheckReadinessAsync(
@@ -53,7 +51,7 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
         }
     }
 
-    // An old Drive profile does not have a CloudKit activation marker.
+    // An old Drive or V1 profile does not have a CloudKit V2 activation marker.
     public bool IsLocallyActivated(S3SyncSettings settings) =>
         settings.ICloudAccountIdentity.StartsWith(BindingVersion, StringComparison.Ordinal) &&
         IsFingerprint(settings.ICloudAccountIdentity[BindingVersion.Length..]);
@@ -82,14 +80,13 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
         if (settings.ICloudAccountIdentity.StartsWith(BindingVersion, StringComparison.Ordinal) &&
             !string.Equals(settings.ICloudAccountIdentity, identity, StringComparison.Ordinal))
             throw new InvalidOperationException(AccountChanged());
-        // Account availability does not prove the private database is usable.
-        // Do not turn the saved switch on if Apple's exact index read is rejected.
+        // Ensure the private custom atomic zone exists and supports atomic operations.
         var (zoneStatus, _) = await Task.Run(
-            () => _call(ZoneName(settings), 6, null, SnapshotPrefix(settings), null, value, 8), cancellationToken).ConfigureAwait(false);
+            () => _call(ZoneName(settings), 7, null, null, null, value, 15), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (zoneStatus == 3) throw new InvalidOperationException(AccountChanged());
         if (zoneStatus == 2) throw new InvalidOperationException(SignedOut());
-        if (zoneStatus is not (0 or 8)) throw new IOException(Unavailable());
+        if (zoneStatus != 0) throw new IOException(Unavailable());
         return Normalize(settings) with { ICloudAccountIdentity = identity };
     }
 
@@ -117,7 +114,7 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
     }
 
     public string BuildStorageIdentity(S3SyncSettings settings) => string.Join("|",
-        "cloudkit-default-v1", ICloudSyncContainer.Identifier, settings.ICloudAccountIdentity, ZoneName(settings),
+        "cloudkit-v2", ICloudSyncContainer.Identifier, settings.ICloudAccountIdentity, ZoneName(settings),
         Hash(settings.EncryptionKey));
 
     public bool IsSameRemoteDirectory(S3SyncSettings left, S3SyncSettings right) =>
@@ -125,14 +122,11 @@ public sealed class AppleCloudKitSyncProviderFactory : ISyncProviderFactory, ISy
         left.ICloudAccountIdentity == right.ICloudAccountIdentity && ZoneName(left) == ZoneName(right);
 
     // A per-account private CK database already isolates Apple IDs. Inside it,
-    // a versioned record namespace isolates authenticated Libzora accounts and regions.
+    // a dedicated V2 private custom atomic zone isolates Libzora accounts and regions.
     // Do not incorporate the key (that would hide wrong-key errors in an empty
     // zone), the old user prefix, a device ID or a plaintext book hash.
-    internal static string ZoneName(S3SyncSettings settings) => "lz-sync-v1-" + Hash(
-        $"libzora/cloudkit/default-namespace/v1\n{AccountRegions.Slug(settings.AccountRegion)}\n{settings.AccountUserId:N}\n{settings.AccountServerUrl}");
-
-    private static string SnapshotPrefix(S3SyncSettings settings) =>
-        $"regions/{AccountRegions.Slug(settings.AccountRegion)}/{AutomaticPrefix}/devices/";
+    internal static string ZoneName(S3SyncSettings settings) => "lz-sync-v2-" + Hash(
+        $"libzora/cloudkit/custom-zone/v2\n{AccountRegions.Slug(settings.AccountRegion)}\n{settings.AccountUserId:N}\n{settings.AccountServerUrl}");
 
     internal static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();

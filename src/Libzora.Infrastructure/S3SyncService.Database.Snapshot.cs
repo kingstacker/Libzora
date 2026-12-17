@@ -308,6 +308,7 @@ public sealed partial class S3SyncService
         snapshot.Tombstones = MergeTombstones(
             FilterReadingTombstones(tombstones, readingReset), GetRecordedTombstones(recorded, snapshot));
         await CaptureReadingMaterialBooksAsync(connection, transaction, snapshot, cancellationToken);
+        await CaptureTrashAndPurgesAsync(connection, transaction, snapshot, cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
         var clock = await S3SyncClock.LoadAsync(connection, transaction, deviceId, cancellationToken);
         await AssignSnapshotVersionsAsync(connection, transaction, snapshot, null, clock, cancellationToken);
@@ -779,6 +780,7 @@ public sealed partial class S3SyncService
             FilterReadingTombstones(snapshot.Tombstones, readingReset),
             GetRecordedTombstones(recorded, snapshot));
         await CaptureReadingMaterialBooksAsync(connection, transaction, snapshot, cancellationToken);
+        await CaptureTrashAndPurgesAsync(connection, transaction, snapshot, cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
         var clock = await S3SyncClock.LoadAsync(connection, transaction, deviceId, cancellationToken);
         await AssignSnapshotVersionsAsync(connection, transaction, snapshot, baseline, clock, cancellationToken);

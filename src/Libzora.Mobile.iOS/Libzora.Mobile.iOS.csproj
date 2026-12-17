@@ -216,7 +216,7 @@
 
   <Target Name="BuildICloudFoundationHelper" BeforeTargets="_ExpandNativeReferences"
           Condition="'$(RuntimeIdentifier)' != '' And '$(DesignTimeBuild)' != 'true'"
-          Inputs="$(ICloudNativeSourceRoot)/LibzoraContainer.h;$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
+          Inputs="$(ICloudNativeSourceRoot)/LibzoraContainer.h;$(ICloudNativeSourceRoot)/LibzoraCloudKitManifest.h;$(ICloudNativeSourceRoot)/LibzoraICloud.m;$(ICloudNativeSourceRoot)/LibzoraCloudKit.m;$(ICloudNativeSourceRoot)/build-icloud.sh"
           Outputs="$(ICloudNativeOutput)/libLibzoraICloud.a">
     <Exec Command="/bin/zsh &quot;$(ICloudNativeSourceRoot)/build-icloud.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ICloudNativeOutput)&quot; &quot;$(Configuration)&quot; &quot;$(AppleBuildPolicy)&quot;" />
   </Target>

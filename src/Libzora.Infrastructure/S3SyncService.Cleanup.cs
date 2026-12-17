@@ -115,6 +115,7 @@ public sealed partial class S3SyncService : ISyncService
                          .Select(row => row.BlobHash).Where(IsSha256))
                 referencedBlobKeys.UnionWith(BlobKeys(settings, hash!));
         }
+        referencedBlobKeys.UnionWith(CollectTrashReferencedBlobKeys(settings, retainedSnapshots));
 
         IReadOnlyList<SyncObjectMetadata> blobObjects;
         try
@@ -131,11 +132,15 @@ public sealed partial class S3SyncService : ISyncService
                 : UiText.Get("已清理部分远端快照，但对象清理失败：{0}", string.Join("; ", cleanupErrors.Distinct()));
         }
 
+        var immediatelyDeletedKeys = await ReclaimTerminallyPurgedBlobsAsync(
+            client, settings, blobObjects, referencedBlobKeys, cleanupErrors, cancellationToken);
+
         var orphanBefore = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
         foreach (var blob in blobObjects)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (referencedBlobKeys.Contains(blob.Key)
+            if (immediatelyDeletedKeys.Contains(blob.Key)
+                || referencedBlobKeys.Contains(blob.Key)
                 || blob.LastModified is not { } modified
                 || modified > orphanBefore)
                 continue;

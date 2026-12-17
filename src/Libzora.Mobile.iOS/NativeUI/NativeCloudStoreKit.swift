@@ -275,7 +275,7 @@ final class NativeCloudPurchase: ObservableObject {
               group: transaction.subscriptionGroupID, accountToken: transaction.appAccountToken,
               environment: receiptEnvironment(transaction), bundle: transaction.appBundleID,
               autoRenewable: transaction.productType == .autoRenewable, purchased: transaction.ownershipType == .purchased,
-              upgraded: transaction.isUpgraded, revoked: transaction.revocationDate != nil,
+              quantity: transaction.purchasedQuantity, upgraded: transaction.isUpgraded, revoked: transaction.revocationDate != nil,
               purchasedAt: transaction.purchaseDate, expiresAt: transaction.expirationDate)
     }
 
@@ -331,7 +331,8 @@ final class NativeCloudPurchase: ObservableObject {
         let environment = Self.receiptEnvironment(transaction)
         guard offer.accepts(id: transaction.productID, token: transaction.appAccountToken, environment: environment,
                             autoRenewable: transaction.productType == .autoRenewable,
-                            purchased: transaction.ownershipType == .purchased) else { return .mismatch }
+                            purchased: transaction.ownershipType == .purchased,
+                            quantity: transaction.purchasedQuantity) else { return .mismatch }
         guard inFlight.insert(transaction.id).inserted else { return .retry }
         defer { inFlight.remove(transaction.id) }
         var args = offer.scope.bridgeArguments

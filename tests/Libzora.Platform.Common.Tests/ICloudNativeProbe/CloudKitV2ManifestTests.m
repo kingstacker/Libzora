@@ -64,6 +64,36 @@ int main(void)
         NSData *emptyBatch = [NSJSONSerialization dataWithJSONObject:@[] options:0 error:NULL];
         assert(LZParseKeyListData(emptyBatch) == nil);
 
+        NSData *snapshotJson = LZBuildListedSnapshotJson(7, parsed, @"regions/international/libzora/objects/");
+        assert(snapshotJson != nil);
+        NSDictionary *snapshotDict = [NSJSONSerialization JSONObjectWithData:snapshotJson options:0 error:NULL];
+        assert([snapshotDict isKindOfClass:NSDictionary.class]);
+        assert([snapshotDict[@"rev"] longLongValue] == 7);
+        NSArray *snapshotItems = snapshotDict[@"items"];
+        assert([snapshotItems isKindOfClass:NSArray.class] && snapshotItems.count == 1);
+        assert([snapshotItems[0][@"k"] isEqual:k2]);
+
+        int64_t condRev = -1;
+        NSArray<NSString *> *condKeys = nil;
+        NSData *condData = [NSJSONSerialization dataWithJSONObject:@{@"rev": @7, @"keys": @[k1, k2]} options:0 error:NULL];
+        assert(LZParseConditionalDeleteData(condData, &condRev, &condKeys));
+        assert(condRev == 7 && condKeys.count == 2);
+
+        NSData *negRev = [NSJSONSerialization dataWithJSONObject:@{@"rev": @(-1), @"keys": @[k1]} options:0 error:NULL];
+        assert(!LZParseConditionalDeleteData(negRev, &condRev, &condKeys));
+        NSData *boolRev = [NSJSONSerialization dataWithJSONObject:@{@"rev": @YES, @"keys": @[k1]} options:0 error:NULL];
+        assert(!LZParseConditionalDeleteData(boolRev, &condRev, &condKeys));
+        NSData *floatRev = [NSJSONSerialization dataWithJSONObject:@{@"rev": @(7.5), @"keys": @[k1]} options:0 error:NULL];
+        assert(!LZParseConditionalDeleteData(floatRev, &condRev, &condKeys));
+        NSData *badCondKeys = [NSJSONSerialization dataWithJSONObject:@{@"rev": @7, @"keys": @[]} options:0 error:NULL];
+        assert(!LZParseConditionalDeleteData(badCondKeys, &condRev, &condKeys));
+
+        NSMutableArray *tooMany = [NSMutableArray arrayWithCapacity:33];
+        for (int i = 0; i < 33; ++i)
+            [tooMany addObject:[NSString stringWithFormat:@"regions/international/libzora/objects/enc/k-%d", i]];
+        NSData *tooManyData = [NSJSONSerialization dataWithJSONObject:@{@"rev": @7, @"keys": tooMany} options:0 error:NULL];
+        assert(!LZParseConditionalDeleteData(tooManyData, &condRev, &condKeys));
+
         printf("CloudKitV2ManifestTests passed\n");
     }
     return 0;

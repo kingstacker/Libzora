@@ -48,6 +48,21 @@ public interface ISyncBatchDeleteStore
     Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);
 }
 
+public sealed record SyncVersionedListing(string Revision, IReadOnlyList<SyncObjectMetadata> Objects);
+
+public sealed class SyncConflictException(string message, Exception? inner = null)
+    : IOException(message, inner);
+
+public interface ISyncRevisionedCleanupStore
+{
+    bool SupportsRevisionedCleanup { get; }
+    Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken);
+    Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken);
+}
+
 public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified);
 
 public sealed class SyncObjectRead(

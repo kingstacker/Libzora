@@ -99,7 +99,7 @@ static NSData *LZSerializeManifestData(int64_t rev, NSDictionary<NSString *, NSD
     return data;
 }
 
-static NSData *LZBuildListedObjectsJson(NSDictionary<NSString *, NSDictionary *> *objects, NSString *prefix)
+static NSArray<NSDictionary *> *LZBuildListedItems(NSDictionary<NSString *, NSDictionary *> *objects, NSString *prefix)
 {
     if (!LZValidateLogicalKey(prefix, YES)) return nil;
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
@@ -113,13 +113,24 @@ static NSData *LZBuildListedObjectsJson(NSDictionary<NSString *, NSDictionary *>
         NSNumber *modified = entry[@"m"] ?: @0;
         [items addObject:@{@"k": key, @"m": modified}];
     }
-    return [NSJSONSerialization dataWithJSONObject:items options:0 error:NULL];
+    return items;
 }
 
-static NSArray<NSString *> *LZParseKeyListData(NSData *data)
+static NSData *LZBuildListedObjectsJson(NSDictionary<NSString *, NSDictionary *> *objects, NSString *prefix)
 {
-    if (![data isKindOfClass:NSData.class] || !data.length || data.length > 128u * 1024u) return nil;
-    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    NSArray<NSDictionary *> *items = LZBuildListedItems(objects, prefix);
+    return items ? [NSJSONSerialization dataWithJSONObject:items options:0 error:NULL] : nil;
+}
+
+static NSData *LZBuildListedSnapshotJson(int64_t rev, NSDictionary<NSString *, NSDictionary *> *objects, NSString *prefix)
+{
+    if (rev < 0) return nil;
+    NSArray<NSDictionary *> *items = LZBuildListedItems(objects, prefix);
+    return items ? [NSJSONSerialization dataWithJSONObject:@{@"rev": @(rev), @"items": items} options:0 error:NULL] : nil;
+}
+
+static NSArray<NSString *> *LZValidateKeyArray(id parsed)
+{
     if (![parsed isKindOfClass:NSArray.class]) return nil;
     NSArray *raw = (NSArray *)parsed;
     if (!raw.count || raw.count > LZMaxBatchDeleteCount) return nil;
@@ -132,4 +143,30 @@ static NSArray<NSString *> *LZParseKeyListData(NSData *data)
         [unique addObject:key];
     }
     return [unique array];
+}
+
+static NSArray<NSString *> *LZParseKeyListData(NSData *data)
+{
+    if (![data isKindOfClass:NSData.class] || !data.length || data.length > 128u * 1024u) return nil;
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return LZValidateKeyArray(parsed);
+}
+
+static BOOL LZParseConditionalDeleteData(NSData *data, int64_t *outRev, NSArray<NSString *> **outKeys)
+{
+    if (![data isKindOfClass:NSData.class] || !data.length || data.length > 128u * 1024u) return NO;
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![parsed isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *dict = (NSDictionary *)parsed;
+    id rawRev = dict[@"rev"];
+    if (![rawRev isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)rawRev) == CFBooleanGetTypeID())
+        return NO;
+    NSNumber *revNum = (NSNumber *)rawRev;
+    double revDouble = revNum.doubleValue;
+    if (!isfinite(revDouble) || floor(revDouble) != revDouble || revNum.longLongValue < 0) return NO;
+    NSArray<NSString *> *keys = LZValidateKeyArray(dict[@"keys"]);
+    if (!keys) return NO;
+    if (outRev) *outRev = revNum.longLongValue;
+    if (outKeys) *outKeys = keys;
+    return YES;
 }

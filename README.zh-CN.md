@@ -133,6 +133,13 @@ Linux 还需要 WebKitGTK 和 Secret Service。平台打包和签名细节见[�
 - 社区：[LINUX DO](https://linux.do/?tl=en)
 - 公益站：any
 
+## 联系方式
+
+- **Telegram 用户群**：[@LibzoraCommunity](https://t.me/LibzoraCommunity)
+- **QQ 用户群**：1109898894
+- **支持邮箱**：[support@libzora.org](mailto:support@libzora.org)
+- **GitHub Issues**：[github.com/kingstacker/Libzora/issues](https://github.com/kingstacker/Libzora/issues)
+
 ## 许可证
 
 本项目采用 [GPL-3.0 License](LICENSE) 开源；第三方组件和随应用分发的字体遵循各自许可证。

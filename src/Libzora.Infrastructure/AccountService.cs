@@ -564,21 +564,27 @@ public sealed partial class AccountService : IDisposable
         {
             await LoadAsync(cancellationToken);
             var revoked = true;
-            if (_session is { } session)
+            var previousSession = _session;
+            // Stop in-flight and queued account-scoped work before waiting for
+            // the network. An offline logout must pause sync immediately too.
+            try { await SetAsync(_serverUrl, null, CancellationToken.None); }
+            finally
             {
-                try
+                // Still revoke the server token if persisting the local sign-out failed.
+                if (previousSession is { } session)
                 {
-                    using var request = Request(HttpMethod.Post, _serverUrl, "logout", session.Token);
-                    using var response = await SendAsync(request, cancellationToken);
-                    revoked = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.Unauthorized;
-                }
-                catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException)
-                {
-                    revoked = false;
+                    try
+                    {
+                        using var request = Request(HttpMethod.Post, _serverUrl, "logout", session.Token);
+                        using var response = await SendAsync(request, cancellationToken);
+                        revoked = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.Unauthorized;
+                    }
+                    catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException)
+                    {
+                        revoked = false;
+                    }
                 }
             }
-            // Even cancellation or a network outage must not leave this device signed in.
-            await SetAsync(_serverUrl, null, CancellationToken.None);
             return revoked;
         }
         finally { _gate.Release(); }

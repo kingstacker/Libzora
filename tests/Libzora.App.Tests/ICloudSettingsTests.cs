@@ -25,10 +25,10 @@ public sealed partial class SettingsTests
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
         scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
         var providers = scope.Get<ComboBox>("SyncProviderBox");
-        Assert.Equal(new object[] { SyncProvider.ICloud, SyncProvider.S3, SyncProvider.WebDav },
-            providers.Items.OfType<ComboBoxItem>().Select(item => item.Tag!).ToArray());
+        Assert.Equal(new[] { SyncProvider.ICloud, SyncProvider.S3, SyncProvider.WebDav },
+            providers.Items.OfType<ComboBoxItem>().Select(item => Assert.IsType<SyncProviderDescriptor>(item.Tag).Provider).ToArray());
         providers.SelectedIndex = 0;
-        Assert.Equal(SyncProvider.ICloud, ((ComboBoxItem)providers.SelectedItem!).Tag);
+        Assert.Equal(SyncProvider.ICloud, Assert.IsType<SyncProviderDescriptor>(((ComboBoxItem)providers.SelectedItem!).Tag).Provider);
         foreach (var name in new[] { "S3ConnectionPanel", "WebDavConnectionPanel", "S3RegionRow", "S3PathStyleCheck",
                      "S3SkipTlsVerifyCheck", "S3ConcurrencyRow", "SettingsS3ProfileExpander" })
             Assert.False(scope.Get<Control>(name).IsVisible, name);
@@ -86,7 +86,7 @@ public sealed partial class SettingsTests
         var initial = new S3SyncSettings { EncryptionKey = "test-local-key" };
         await using var scope = await TestWindow.Create(syncProviders: AppleProviders(), initialSyncSettings: initial);
         var providers = scope.Get<ComboBox>("SyncProviderBox");
-        Assert.Equal(SyncProvider.ICloud, ((ComboBoxItem)providers.SelectedItem!).Tag);
+        Assert.Equal(SyncProvider.ICloud, Assert.IsType<SyncProviderDescriptor>(((ComboBoxItem)providers.SelectedItem!).Tag).Provider);
         Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
         Assert.False(scope.Field<bool>("_s3SettingsDirty"));
         Assert.Equal(initial, (await scope.Sync.LoadSettingsAsync()).Settings);
@@ -101,7 +101,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create(syncProviders: AppleProviders(), initialSyncSettings: saved);
         var providers = scope.Get<ComboBox>("SyncProviderBox");
         Assert.Equal(0, providers.SelectedIndex);
-        Assert.Equal(SyncProvider.ICloud, ((ComboBoxItem)providers.SelectedItem!).Tag);
+        Assert.Equal(SyncProvider.ICloud, Assert.IsType<SyncProviderDescriptor>(((ComboBoxItem)providers.SelectedItem!).Tag).Provider);
         // Both sync switches stay off until a key is stored, and the draft
         // baseline uses that same displayed state (see PopulateS3SyncControls
         // and UpdateS3SettingsDraftState).
@@ -117,7 +117,7 @@ public sealed partial class SettingsTests
         await using var scope = await TestWindow.Create(initialSyncSettings: saved);
         var providers = scope.Get<ComboBox>("SyncProviderBox");
         Assert.Equal(2, providers.Items.Count);
-        Assert.DoesNotContain(providers.Items.OfType<ComboBoxItem>(), item => Equals(item.Tag, SyncProvider.ICloud));
+        Assert.DoesNotContain(providers.Items.OfType<ComboBoxItem>(), item => item.Tag is SyncProviderDescriptor { Provider: SyncProvider.ICloud });
         Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
         Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.Equal(SyncProvider.ICloud, (await scope.Sync.LoadSettingsAsync()).Settings.Provider);

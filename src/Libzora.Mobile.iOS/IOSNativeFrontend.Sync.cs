@@ -60,6 +60,11 @@ internal sealed partial class IOSNativeFrontend
         syncScope.RequireOwner(current.Settings with { AccountRegion = modules.DataRegion });
         if (command != "settings.sync.run")
             settings = settings with { AccountRegion = modules.DataRegion, ProviderChosenByUser = true };
+        if (IOSNativeRequestPolicy.RequiresLibrarySyncConfirmation(command, current.LibrarySyncConfirmed, settings))
+        {
+            if (!await ConfirmLibrarySyncAsync(token))
+                throw new InvalidOperationException(UiText.Get("已取消，未启用同步。"));
+        }
         switch (command)
         {
             case "settings.sync.access":
@@ -113,6 +118,11 @@ internal sealed partial class IOSNativeFrontend
         return Data();
     }
 
+    private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>
+        ConfirmAsync(UiText.Get("将本机书库同步至当前账号？"),
+            UiText.Get("本机现有书籍、批注和阅读进度将与当前账号对应的云端书库合并，不会迁移原账号的云端数据。同步将使用「备份与恢复」中设置的密钥；其他设备需使用相同密钥。"),
+            UiText.Get("确认并继续"), token);
+
     private static string SyncAccessMessage(string source) => source switch
     {
         SyncBuyoutSession.OfficialCloudRequirement => UiText.Get("官方云同步需要有效的云订阅或云试用。"),
@@ -120,7 +130,7 @@ internal sealed partial class IOSNativeFrontend
         SyncBuyoutSession.WrongAccount => UiText.Get("请登录保存此连接的原 Libzora 账号。"),
         SyncBuyoutSession.Unbound => UiText.Get("同步已暂停。请确认并保存设置，将此连接绑定至当前账号。"),
         SyncBuyoutSession.Unavailable => UiText.Get("此区域的账号同步功能尚未开放，本地阅读不受影响。"),
-        SyncBuyoutSession.SignIn => UiText.Get("请先登录当前区域的 Libzora 账号以验证同步权益。"),
+        SyncBuyoutSession.SignIn => UiText.Get("登录 Libzora 账号后可使用同步，本地阅读和备份不受影响。"),
         _ => UiText.Localize(source)
     };
 
@@ -185,7 +195,6 @@ internal sealed partial class IOSNativeFrontend
         var preferred = IOSNativeRequestPolicy.MayPreviewICloud(profile)
             ? catalog.FirstOrDefault(option => option.Provider == SyncProvider.ICloud) : null;
         var choice = preferred ?? match ?? catalog.FirstOrDefault(option => option.Provider != SyncProvider.OfficialCloud);
-        if (showProfile && preferred is not null) summary = "";
         var provider = choice?.Provider ?? SyncProvider.S3;
         var customId = choice is { Provider: SyncProvider.Custom } custom ? custom.Id : string.Empty;
         // A subscriber need not own a separate personal-storage buyout. For
@@ -201,7 +210,7 @@ internal sealed partial class IOSNativeFrontend
         return Data(("settings", SyncFormData(draft)),
             ("hasKey", (showProfile || officialCandidate) && !string.IsNullOrWhiteSpace(profile.EncryptionKey)),
             ("officialCandidate", officialCandidate),
-            ("enabled", profile.Enabled), ("summary", summary), ("providers", available),
+            ("enabled", profile.Enabled), ("suspended", stored.Suspended), ("summary", summary), ("providers", available),
             ("sessionGeneration", account.SessionGeneration),
             ("access", access is { } deadline ? Data(("syncUntil", deadline.ToUnixTimeMilliseconds())) : null));
     }
@@ -219,6 +228,8 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
     {
+        if (stored.Suspended) return UiText.Get("同步已暂停，原配置已保留。请手动恢复同步。");
+        if (!stored.Settings.ProviderChosenByUser) return UiText.Get("尚未启用同步");
         if (stored.Settings.Provider == SyncProvider.ICloud && !stored.Settings.Enabled) return "";
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
         var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);

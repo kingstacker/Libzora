@@ -43,6 +43,7 @@ struct NativeSyncSettings: View {
     @State private var hasLocalKey = false
     @State private var showingBackup = false
     @State private var savedEnabled = false
+    @State private var suspended = false
     @State private var sessionGeneration: Int64?
     @State private var hasAuthorizedDraft = false
     @State private var verifiedScope: NativeAccountScope?
@@ -112,6 +113,11 @@ struct NativeSyncSettings: View {
                         Button(L("重新验证同步权限")) { reloadAccess(checkCloud: true) }
                             .accessibilityIdentifier("sync.official.verify")
                     }
+                    if store.account?.isLoggedIn != true {
+                        NavigationLink { NativeAccountPage(store: store) } label: {
+                            NativeSettingsRow(title: L("登录"), chevron: false, verticalPadding: 2)
+                        }.accessibilityIdentifier("sync.login")
+                    }
                     Toggle(L("启用同步"), isOn: .constant(false))
                         .disabled(true).accessibilityIdentifier("sync.enable")
                     if savedEnabled {
@@ -132,7 +138,7 @@ struct NativeSyncSettings: View {
             if !accountBlocked && form.providerKind != nil {
                 if !selectedOfficial { providerSections }
                 Section {
-                    Toggle(L("启用同步"), isOn: Binding(
+                    Toggle(suspended && savedForm?.selectedProviderID == form.selectedProviderID ? L("恢复同步") : L("启用同步"), isOn: Binding(
                         get: { !accountBlocked && form.enabled },
                         set: { next in
                             if managed {
@@ -449,6 +455,7 @@ struct NativeSyncSettings: View {
             hasLocalKey = value.hasKey
             if savedEnabled && !value.enabled { form.enabled = false }
             savedEnabled = value.enabled
+            suspended = value.suspended == true
             personalProviders = value.providers ?? []
             savedForm = value.settings
             let access = value.access?.active() == true ? value.access : nil

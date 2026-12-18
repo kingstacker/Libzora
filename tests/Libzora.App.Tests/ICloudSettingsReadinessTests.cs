@@ -52,7 +52,7 @@ public sealed partial class SettingsTests
         await (Task)scope.Call("RefreshICloudReadinessAsync")!;
         Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
         var selector = scope.Get<ComboBox>("SyncProviderBox");
-        selector.SelectedItem = selector.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, SyncProvider.S3));
+        selector.SelectedItem = selector.Items.OfType<ComboBoxItem>().Single(item => item.Tag is SyncProviderDescriptor { Provider: SyncProvider.S3, Id: "s3" });
         Assert.True(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
         Assert.True(scope.Get<Button>("S3TestConnectionButton").IsEnabled);
     });

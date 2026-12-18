@@ -47,14 +47,13 @@ public partial class ReaderPage
                 return;
             }
 
-            if (_readerHost is not NativeReaderHost host || _epubDocument is not { } document) return;
+            if (_readerHost is not NativeReaderHost host || _epubDocument is not { } document
+                || !TryResolveChapterHref(href, out var target) || !target.IsFile) return;
+            var chapter = FindEpubChapter(document, Path.GetFullPath(target.LocalPath));
+            if (chapter < 0) return;
             var generation = BeginReaderNavigation();
             var originChapter = _chapterIndex;
             _tts?.NotifyManualNavigation();
-            var target = new Uri(new Uri(document.Chapters[originChapter]), href);
-            var path = Path.GetFullPath(target.LocalPath);
-            var chapter = FindEpubChapter(document, path);
-            if (chapter < 0) return;
             target = new Uri(new Uri(document.Chapters[chapter]).AbsoluteUri + target.Fragment);
             var fragment = string.IsNullOrWhiteSpace(target.Fragment)
                 ? null

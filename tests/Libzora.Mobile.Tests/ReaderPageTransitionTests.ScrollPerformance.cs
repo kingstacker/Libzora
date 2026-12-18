@@ -18,9 +18,10 @@ public sealed partial class ReaderPageTransitionTests
         fixture.Host.SeekToPixelScroll(40);
         fixture.Host.SeekToPixelScroll(80);
         Assert.Equal(0, notifications);
-        Assert.Equal(80, GetField<double>(fixture.Reader, "_epubPosition"));
+        Assert.Equal(80, fixture.Host.GetScrollState().Position);
         Assert.True(GetField<bool>(fixture.Reader, "_scrollPositionPresentationPending"));
         await WaitUntil(() => notifications > 0);
+        Assert.Equal(80, GetField<double>(fixture.Reader, "_epubPosition"));
         Assert.False(GetField<bool>(fixture.Reader, "_scrollPositionPresentationPending"));
         var state = fixture.Reader.GetNativeState();
         Assert.Contains($"{state.Progress:0}%", state.Position);
@@ -67,7 +68,7 @@ public sealed partial class ReaderPageTransitionTests
         var flags = BindingFlags.Instance | BindingFlags.NonPublic;
         typeof(Libzora.Mobile.Views.ReaderPage).GetMethod("StartScrollInertia", flags)!.Invoke(fixture.Reader, [fixture.Host]);
         await WaitUntil(() => fixture.Host.GetScrollState().Position > 60);
-        typeof(Libzora.Mobile.Views.ReaderPage).GetMethod("StopScrollInertia", flags)!.Invoke(fixture.Reader, null);
+        typeof(Libzora.Mobile.Views.ReaderPage).GetMethod("StopScrollInertia", flags)!.Invoke(fixture.Reader, [false]);
         fixture.Host.SeekToPixelScroll(200);
         for (var frame = 0; frame < 5; frame++) await Render();
         Assert.Equal(200, fixture.Host.GetScrollState().Position, 6);
@@ -100,7 +101,9 @@ public sealed partial class ReaderPageTransitionTests
             var measured = (double)typeof(NativeReaderHost).GetMethod("MeasureContinuousContentHeight", flags | BindingFlags.Static)!
                 .Invoke(null, [replacement, fixture.Host.GetScrollState().ClientHeight])!;
             Assert.Equal(measured, (double)method.Invoke(fixture.Host, [replacement])!, 6);
-            Assert.InRange(GetField<IList>(fixture.Host, "_continuousHeightCache").Count, 1, 3);
+            // The eight-entry cache covers the current chapter and its expanded
+            // forward/backward preview window without retaining unbounded layouts.
+            Assert.InRange(GetField<IList>(fixture.Host, "_continuousHeightCache").Count, 1, 8);
         }
     }, CancellationToken.None);
 

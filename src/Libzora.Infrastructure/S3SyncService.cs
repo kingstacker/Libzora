@@ -57,6 +57,7 @@ public sealed partial class S3SyncService : ISyncService
 
     private readonly AppPaths _paths;
     private readonly S3SyncSettingsStore _settingsStore;
+    private readonly S3SyncSettingsStore _localBackupStore;
     private readonly SyncProviderRegistry _providers;
     private readonly Func<S3SyncSettings, ISyncObjectStore>? _storeFactoryOverride;
     private readonly IDeviceFeatureAccess _features;
@@ -101,10 +102,8 @@ public sealed partial class S3SyncService : ISyncService
 
     public S3SyncService(AppPaths paths, ISecretProtector protector, AccountService accounts, AccountRegion dataRegion,
         IDeviceFeatureAccess? features = null)
-        : this(paths, protector, SyncProviderRegistry.CreateDefault(), features ?? new DeviceMembershipService(accounts))
+        : this(paths, protector, accounts, dataRegion, features, SyncProviderRegistry.CreateDefault())
     {
-        _accounts = accounts;
-        _dataRegion = dataRegion;
     }
 
     /// <summary>
@@ -119,6 +118,11 @@ public sealed partial class S3SyncService : ISyncService
     {
         _accounts = accounts;
         _dataRegion = dataRegion;
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true })
+        {
+            _settingsStore = new S3SyncSettingsStore(paths, protector, accounts, dataRegion);
+            _localBackupStore = S3SyncSettingsStore.LocalBackup(paths, protector, dataRegion);
+        }
     }
 
     internal S3SyncService(AppPaths paths, ISecretProtector protector, Func<S3SyncSettings, IAmazonS3> clientFactory,
@@ -141,7 +145,7 @@ public sealed partial class S3SyncService : ISyncService
         _providers = providers;
         _storeFactoryOverride = storeFactoryOverride;
         _features = features ?? DeniedDeviceFeatureAccess.Instance;
-        _settingsStore = new S3SyncSettingsStore(paths, protector);
+        _settingsStore = _localBackupStore = new S3SyncSettingsStore(paths, protector);
         _appSettingsStore = new AppSettingsStore(paths);
     }
 

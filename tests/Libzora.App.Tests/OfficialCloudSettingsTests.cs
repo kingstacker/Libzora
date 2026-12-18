@@ -103,7 +103,13 @@ public sealed partial class SettingsTests
             if (state == "region-switch") Assert.Contains("重新打开应用", notice.Text);
         }
         else Assert.True(string.IsNullOrEmpty(notice.Text));
-        Assert.Contains("不提供官方云同步", ToolTip.GetTip(scope.Get<ComboBox>("SyncProviderBox"))?.ToString());
+        // The picker describes the available personal-storage providers;
+        // official cloud has its own capability-gated option, not a blanket denial.
+        var providerHint = ToolTip.GetTip(scope.Get<ComboBox>("SyncProviderBox"))?.ToString();
+        Assert.Contains("S3", providerHint);
+        Assert.Contains("WebDAV", providerHint);
+        Assert.Equal(new[] { "s3", "webdav" }, scope.Get<ComboBox>("SyncProviderBox").Items.OfType<ComboBoxItem>()
+            .Select(item => Assert.IsType<SyncProviderDescriptor>(item.Tag).Id));
         Assert.True(scope.Get<Button>("S3TestConnectionButton").IsVisible);
         Assert.True(scope.Get<Button>("AccountNavigationButton").IsEnabled);
         Assert.Null(scope.Window.FindControl<Control>("AccountSyncProviderItem"));
@@ -116,9 +122,10 @@ public sealed partial class SettingsTests
     [InlineData(SyncProvider.WebDav, false, true)]
     public Task SigningInNeverChangesCustomStorageEvenWithoutASavedProviderChoice(SyncProvider provider, bool chosen, bool lifetime) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        const AccountRegion region = AccountRegion.International;
+        await using var scope = await TestWindow.Create(initialAccountRegion: region, syncProviders: SyncProviderRegistry.CreateDefault());
         var stored = await scope.Sync.LoadSettingsAsync();
-        var custom = CustomMembershipSyncSettings() with { Provider = provider, ProviderChosenByUser = chosen };
+        var custom = CustomMembershipSyncSettings() with { Provider = provider, ProviderChosenByUser = chosen, AccountRegion = region };
         await scope.Sync.SaveSettingsAsync(stored.DeviceId, custom);
         scope.Set("_s3SyncStoredSettings", stored with { Settings = custom });
         scope.Call("PopulateS3SyncControls", (object?)null);
@@ -127,8 +134,9 @@ public sealed partial class SettingsTests
         using var http = new HttpClient(handler);
         var accounts = scope.Field<ApplicationModules>("_modules").Accounts.Service;
         typeof(AccountService).GetField("_http", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(accounts, http);
-        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password,
+        await accounts.SignInAsync(AccountRegions.DefaultServerUrl(region), handler.User.Username, MembershipHttpHandler.Password,
             email: handler.User.Email);
+        Assert.Equal(handler.User.Id, (await accounts.GetStatusAsync()).User?.Id);
         await scope.Call<Task>("RefreshAccountSummaryAsync");
         await Render();
 

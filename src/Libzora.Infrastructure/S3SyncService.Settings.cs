@@ -122,7 +122,15 @@ public sealed partial class S3SyncService : ISyncService
                 stored = stored with { Settings = stored.Settings with { Enabled = false } };
             }
         }
+        await RequireCurrentOwnerAsync(stored.Settings, cancellationToken);
         return stored;
+    }
+
+    private async Task RequireCurrentOwnerAsync(S3SyncSettings settings, CancellationToken token)
+    {
+        if (_settingsStore.IsAccountScoped && settings.AccountUserId != Guid.Empty
+            && !await _settingsStore.CanReadProfileAsync(settings, token))
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
     }
 
     // A later upload can fail after settings have already been committed.
@@ -165,7 +173,7 @@ public sealed partial class S3SyncService : ISyncService
         {
             var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
             if (preserveLocalKey)
-                normalized = normalized with { EncryptionKey = current.Settings.EncryptionKey };
+                normalized = normalized with { EncryptionKey = (await _localBackupStore.LoadAsync(cancellationToken, initializeIfMissing: false)).Settings.EncryptionKey };
             if (session is not null)
             {
                 session.RequireOwner(current.Settings with { AccountRegion = normalized.AccountRegion });
@@ -202,8 +210,13 @@ public sealed partial class S3SyncService : ISyncService
     {
         await CheckLocalAccountAsync(token);
         var stored = await _settingsStore.LoadAsync(token, initializeIfMissing: false);
-        return IsLocallyActivated(stored.Settings) ? stored
-            : stored with { Settings = stored.Settings with { Enabled = false } };
+        var backup = await _localBackupStore.LoadAsync(token, initializeIfMissing: false);
+        await RequireCurrentOwnerAsync(stored.Settings, token);
+        return stored with { Settings = stored.Settings with
+        {
+            Enabled = stored.Settings.Enabled && IsLocallyActivated(stored.Settings),
+            EncryptionKey = backup.Settings.EncryptionKey
+        } };
     }
 
     private bool IsLocallyActivated(S3SyncSettings settings) =>
@@ -215,7 +228,10 @@ public sealed partial class S3SyncService : ISyncService
     {
         var account = await CheckLocalAccountAsync(token);
         var stored = await _settingsStore.LoadAsync(token, initializeIfMissing: false);
-        return (!string.IsNullOrWhiteSpace(stored.Settings.EncryptionKey), stored.Settings.Enabled && IsLocallyActivated(stored.Settings), account.SessionGeneration);
+        var backup = await _localBackupStore.LoadAsync(token, initializeIfMissing: false);
+        if ((await CheckLocalAccountAsync(token)).SessionGeneration != account.SessionGeneration)
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+        return (!string.IsNullOrWhiteSpace(backup.Settings.EncryptionKey), stored.Settings.Enabled && IsLocallyActivated(stored.Settings), account.SessionGeneration);
     }
 
     // Null means disable only. A key edit must never implicitly disable an
@@ -234,7 +250,12 @@ public sealed partial class S3SyncService : ISyncService
                 AccountRegion = account.Region, Enabled = false,
                 EncryptionKey = key ?? current.Settings.EncryptionKey
             };
-            await PersistSettingsAsync(current.DeviceId, current, updated, token);
+            if (!_settingsStore.IsAccountScoped || (account.IsLoggedIn && updated.AccountUserId == account.User!.Id
+                && updated.AccountServerUrl == account.ServerUrl))
+                await PersistSettingsAsync(current.DeviceId, current, updated, token);
+            if (key is not null)
+                await _localBackupStore.SaveAsync(current.DeviceId,
+                    new S3SyncSettings { AccountRegion = account.Region, EncryptionKey = key }, token);
         }
         finally { _syncGate.Release(); }
     }
@@ -249,7 +270,7 @@ public sealed partial class S3SyncService : ISyncService
         return account;
     }
 
-    private async Task PersistSettingsAsync(string deviceId, S3SyncStoredSettings current,
+    private async Task CheckKeyChangeAsync(string deviceId, S3SyncStoredSettings current,
         S3SyncSettings normalized, CancellationToken cancellationToken)
     {
         if (current.Settings.EncryptionKey != normalized.EncryptionKey
@@ -264,9 +285,24 @@ public sealed partial class S3SyncService : ISyncService
                     _ => UiText.Get("当前同步目录已使用原加密配置。更换密钥或启停加密时，请改用新的同步子目录，并在其他设备上配置相同的前缀和密钥。")
                 });
         }
+    }
+
+    private async Task PersistSettingsAsync(string deviceId, S3SyncStoredSettings current,
+        S3SyncSettings normalized, CancellationToken cancellationToken)
+    {
+        await CheckKeyChangeAsync(deviceId, current, normalized, cancellationToken);
         var local = normalized.Provider == SyncProvider.OfficialCloud
             ? OfficialCloudProviderFactory.RetainPersonalFields(normalized, current.Settings) : normalized;
-        await _settingsStore.SaveAsync(deviceId, local, cancellationToken);
+        if (_settingsStore.IsAccountScoped && local.AccountUserId == Guid.Empty)
+        {
+            // EnterTransferAsync permits this only for a local-only disable/key
+            // edit. Never persist a signed-out connection draft as a profile.
+            var backup = await _localBackupStore.LoadAsync(cancellationToken, initializeIfMissing: false);
+            if (backup.Settings.EncryptionKey == local.EncryptionKey) return;
+            await _localBackupStore.SaveAsync(deviceId,
+                new S3SyncSettings { AccountRegion = local.AccountRegion, EncryptionKey = local.EncryptionKey }, cancellationToken);
+        }
+        else await _settingsStore.SaveAsync(deviceId, local, cancellationToken);
     }
 
     /// <summary>
@@ -312,7 +348,7 @@ public sealed partial class S3SyncService : ISyncService
             {
                 var current = await _settingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
                 session?.RequireOwner(current.Settings with { AccountRegion = normalized.AccountRegion });
-                normalized = normalized with { EncryptionKey = current.Settings.EncryptionKey };
+                normalized = normalized with { EncryptionKey = (await _localBackupStore.LoadAsync(cancellationToken, initializeIfMissing: false)).Settings.EncryptionKey };
                 ThrowIfInvalid(normalized);
             }
             ResetEncryptionSession();
@@ -345,7 +381,7 @@ public sealed partial class S3SyncService : ISyncService
         CancellationToken cancellationToken = default)
     {
         var normalized = S3SyncSettings.Normalize(settings);
-        if (!_providers.TryGet(normalized.Provider, out _))
+        if (!_providers.TryGet(normalized, out _) || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken))
             return new S3SyncStatusSummary(null, 0, 0, 0, 0, 0, 0, null);
         deviceId = NormalizeDeviceId(deviceId);
         var storageIdentity = BuildStorageIdentity(normalized);
@@ -353,6 +389,8 @@ public sealed partial class S3SyncService : ISyncService
         try
         {
             var state = await LoadStateAsync(deviceId, storageIdentity, cancellationToken);
+            if (!await _settingsStore.CanReadProfileAsync(normalized, cancellationToken))
+                return new S3SyncStatusSummary(null, 0, 0, 0, 0, 0, 0, null);
             var snapshot = state.LastUploadedSnapshot;
             return new S3SyncStatusSummary(
                 state.LastSyncAt,
@@ -489,7 +527,8 @@ public sealed partial class S3SyncService : ISyncService
         ArgumentNullException.ThrowIfNull(books);
         var statuses = books.ToDictionary(book => book.Id, _ => BookSyncStatus.NotSynced);
         var normalized = S3SyncSettings.Normalize(settings);
-        if (!normalized.IsConfigured || !_providers.TryGet(normalized.Provider, out _)) return statuses;
+        if (!normalized.IsConfigured || !_providers.TryGet(normalized, out _)
+            || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken)) return statuses;
 
         // The local state file is replaced during SyncAsync. Serialize this
         // read with the same gate, otherwise a badge refresh can observe the
@@ -502,7 +541,7 @@ public sealed partial class S3SyncService : ISyncService
                 BuildStorageIdentity(normalized),
                 cancellationToken);
             var baseline = state.LastUploadedSnapshot;
-            if (baseline is null) return statuses;
+            if (baseline is null || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken)) return statuses;
 
             if (_badgeIndex is null || !ReferenceEquals(_badgeIndex.State, state))
                 _badgeIndex = new BadgeIndex(state);

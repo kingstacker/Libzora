@@ -51,6 +51,8 @@ enum CloudStoreKitLogicTests {
             precondition(!offer.accepts(id: candidate.productId, token: UUID(), environment: "sandbox", autoRenewable: true, purchased: true))
             precondition(!offer.accepts(id: candidate.productId, token: token, environment: "sandbox", autoRenewable: false, purchased: true))
             precondition(!offer.accepts(id: candidate.productId, token: token, environment: "sandbox", autoRenewable: true, purchased: false))
+            precondition(!offer.accepts(id: candidate.productId, token: token, environment: "sandbox", autoRenewable: true, purchased: true, quantity: 0))
+            precondition(!offer.accepts(id: candidate.productId, token: token, environment: "sandbox", autoRenewable: true, purchased: true, quantity: 2))
         }
         precondition(!offer.accepts(id: "com.kingstacker.libzora.sync.lifetime", token: token, environment: "sandbox",
                                     autoRenewable: true, purchased: true))
@@ -85,11 +87,11 @@ enum CloudStoreKitLogicTests {
         func t(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(seconds) }
         func receipt(_ product: NativeCloudStoreKitProduct, _ id: UInt64, chain: UInt64 = 11, group: String? = "a",
                      owner: UUID? = token, environment: String = "sandbox", identity: String = "com.kingstacker.libzora",
-                     auto: Bool = true, purchased: Bool = true, upgraded: Bool = false, revoked: Bool = false,
+                     auto: Bool = true, purchased: Bool = true, quantity: Int = 1, upgraded: Bool = false, revoked: Bool = false,
                      started: Date, until: Date?) -> Upgrade.Receipt {
             .init(id: id, originalId: chain, product: product.productId, group: group, accountToken: owner,
                   environment: environment, bundle: identity, autoRenewable: auto, purchased: purchased,
-                  upgraded: upgraded, revoked: revoked, purchasedAt: started, expiresAt: until)
+                  quantity: quantity, upgraded: upgraded, revoked: revoked, purchasedAt: started, expiresAt: until)
         }
         let old = receipt(.basic, 11, upgraded: true, started: t(-100), until: t(80))
         let paid = receipt(.plus, 12, started: t(-5), until: t(120))
@@ -111,6 +113,8 @@ enum CloudStoreKitLogicTests {
             receipt(.plus, 12, identity: "com.example.other", started: t(-5), until: t(120)),
             receipt(.plus, 12, auto: false, started: t(-5), until: t(120)),
             receipt(.plus, 12, purchased: false, started: t(-5), until: t(120)),
+            receipt(.plus, 12, quantity: 0, started: t(-5), until: t(120)),
+            receipt(.plus, 12, quantity: 2, started: t(-5), until: t(120)),
             receipt(.plus, 12, revoked: true, started: t(-5), until: t(120)),
             receipt(.plus, 12, upgraded: true, started: t(-5), until: t(120)),
             receipt(.plus, 12, started: t(1), until: t(120)),

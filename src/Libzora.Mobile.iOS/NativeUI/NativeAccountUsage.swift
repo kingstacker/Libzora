@@ -98,7 +98,11 @@ private struct NativeAccountPaidCloudUsage: View {
     let usage: NativeOfficialCloudStorage.PaidUsage
 
     private var used: String { L("已用 {0}", NativeOfficialCloudStorage.formatBytes(usage.usedBytes, locale: locale)) }
-    private var remaining: String { L("剩余 {0}", NativeOfficialCloudStorage.formatBytes(usage.remainingBytes, locale: locale)) }
+    private var remaining: String {
+        usage.isOverQuota
+            ? L("已超出配额（{0}）", NativeOfficialCloudStorage.formatBytes(usage.quotaBytes, locale: locale))
+            : L("剩余 {0}", NativeOfficialCloudStorage.formatBytes(usage.remainingBytes, locale: locale))
+    }
 
     private var spokenValue: String {
         let parts = [used, remaining]
@@ -127,7 +131,7 @@ private struct NativeAccountPaidCloudUsage: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(used).foregroundStyle(NativeTheme.ink)
-                Text(remaining).foregroundStyle(NativeTheme.secondary)
+                Text(remaining).foregroundStyle(usage.isOverQuota ? NativeTheme.warning : NativeTheme.secondary)
             }
             .font(NativeTheme.font(12, relativeTo: .caption))
             .monospacedDigit()

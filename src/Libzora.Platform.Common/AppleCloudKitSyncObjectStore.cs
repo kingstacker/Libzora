@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -6,8 +7,10 @@ namespace Libzora.Platform.Common;
 
 internal sealed class AppleCloudKitSyncObjectStore(
     string zone, string account, S3SyncSettings settings, AppleCloudKitSyncProviderFactory.CloudKitCall call)
-    : ISyncObjectStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore
 {
+    private const int MaxBatchDeleteCount = 32;
+    public bool SupportsRevisionedCleanup => true;
     private readonly TimeSpan _timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 10, 600));
     private readonly string _root = "regions/" + AccountRegions.Slug(settings.AccountRegion) + "/"
         + AppleCloudKitSyncProviderFactory.AutomaticPrefix + "/";
@@ -19,37 +22,60 @@ internal sealed class AppleCloudKitSyncObjectStore(
     public async Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken cancellationToken)
     {
         ValidateKey(prefix, isPrefix: true);
-        // No legacy object directory exists in this CloudKit layout. Do not
-        // pretend the device index is a complete listing of book/cover assets.
-        if (!prefix.StartsWith(_root + "devices/", StringComparison.Ordinal))
-            throw new SyncListingUnavailableException(AppleCloudKitSyncProviderFactory.Unavailable(),
-                new NotSupportedException("CloudKit only lists indexed device snapshots."));
         try
         {
-            var (status, value) = await CallAsync(1, _root + "devices/", null, cancellationToken).ConfigureAwait(false);
-            if (status == 8) return []; // Confirmed by CloudKit: the exact scoped index does not exist yet.
+            var (status, value) = await CallAsync(1, prefix, null, cancellationToken).ConfigureAwait(false);
+            if (status == 8) return []; // Confirmed by CloudKit: the V2 zone or manifest does not exist yet.
             ThrowIfError(status);
             using var json = JsonDocument.Parse(value ?? "null");
             if (json.RootElement.ValueKind != JsonValueKind.Array)
                 throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in json.RootElement.EnumerateArray())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (item.ValueKind != JsonValueKind.String)
-                    throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
-                var key = item.GetString()!;
-                ValidateKey(key);
-                if (key.StartsWith(prefix, StringComparison.Ordinal)) keys.Add(key);
-            }
-
-            return keys.OrderBy(key => key, StringComparer.Ordinal)
-                .Select(key => new SyncObjectMetadata(key, null)).ToArray();
+            return ParseListedItems(json.RootElement, prefix, cancellationToken);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or ArgumentException or TimeoutException)
         {
             throw new SyncListingUnavailableException(AppleCloudKitSyncProviderFactory.Unavailable(), error);
         }
+    }
+
+    public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken)
+    {
+        ValidateKey(prefix, isPrefix: true);
+        try
+        {
+            var (status, value) = await CallAsync(9, prefix, null, cancellationToken).ConfigureAwait(false);
+            if (status == 8) return new("0", []);
+            ThrowIfError(status);
+            using var json = JsonDocument.Parse(value ?? "null");
+            if (json.RootElement.ValueKind != JsonValueKind.Object
+                || !json.RootElement.TryGetProperty("rev", out var revElement) || !revElement.TryGetInt64(out var rev) || rev < 0
+                || !json.RootElement.TryGetProperty("items", out var itemsElement) || itemsElement.ValueKind != JsonValueKind.Array)
+                throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
+            return new(rev.ToString(CultureInfo.InvariantCulture), ParseListedItems(itemsElement, prefix, cancellationToken));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or ArgumentException or TimeoutException)
+        {
+            throw new SyncListingUnavailableException(AppleCloudKitSyncProviderFactory.Unavailable(), error);
+        }
+    }
+
+    private IReadOnlyList<SyncObjectMetadata> ParseListedItems(JsonElement array, string prefix, CancellationToken cancellationToken)
+    {
+        var entries = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+        foreach (var item in array.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("k", out var keyElement) || keyElement.ValueKind != JsonValueKind.String
+                || !item.TryGetProperty("m", out var modifiedElement) || !modifiedElement.TryGetInt64(out var unixSeconds))
+                throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
+            var key = keyElement.GetString()!;
+            ValidateKey(key);
+            if (key.StartsWith(prefix, StringComparison.Ordinal))
+                entries[key] = unixSeconds > 0 ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds) : null;
+        }
+        return entries.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value)).ToArray();
     }
 
     public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken)
@@ -110,15 +136,62 @@ internal sealed class AppleCloudKitSyncObjectStore(
     {
         ValidateKey(key);
         var (status, _) = await CallAsync(5, key, null, cancellationToken).ConfigureAwait(false);
-        if (status != 1) ThrowIfError(status);
+        if (status is not (0 or 1 or 8)) ThrowIfError(status);
     }
 
-    // First run can check the private database without seeding a zone or
-    // writing unencrypted test objects. An actual sync reports write errors.
+    public async Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        var validated = ValidateDistinctKeys(keys);
+        for (var offset = 0; offset < validated.Count; offset += MaxBatchDeleteCount)
+        {
+            var chunk = validated.Skip(offset).Take(MaxBatchDeleteCount).ToArray();
+            var payload = JsonSerializer.Serialize(chunk);
+            var (status, _) = await CallAsync(8, payload, null, cancellationToken).ConfigureAwait(false);
+            if (status is not (0 or 8)) ThrowIfError(status);
+        }
+    }
+
+    public async Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken)
+    {
+        if (!long.TryParse(expectedRevision, NumberStyles.None, CultureInfo.InvariantCulture, out var currentRev) || currentRev < 0)
+            throw new ArgumentException("Invalid manifest revision.", nameof(expectedRevision));
+        var validated = ValidateDistinctKeys(keys);
+        if (validated.Count == 0) return expectedRevision;
+        for (var offset = 0; offset < validated.Count; offset += MaxBatchDeleteCount)
+        {
+            var chunk = validated.Skip(offset).Take(MaxBatchDeleteCount).ToArray();
+            var payload = JsonSerializer.Serialize(new { rev = currentRev, keys = chunk });
+            var (status, value) = await CallAsync(10, payload, null, cancellationToken).ConfigureAwait(false);
+            if (status == 8) return "0";
+            ThrowIfError(status);
+            if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var nextRev) || nextRev < 0)
+                throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
+            currentRev = nextRev;
+        }
+        return currentRev.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private List<string> ValidateDistinctKeys(IReadOnlyList<string> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var validated = new List<string>(keys.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in keys)
+        {
+            ValidateKey(key);
+            if (seen.Add(key)) validated.Add(key);
+        }
+        return validated;
+    }
+
     public async Task TestWriteAsync(string prefix, CancellationToken cancellationToken)
     {
         ValidateKey(prefix.TrimEnd('/') + "/", isPrefix: true);
-        _ = await ListObjectsAsync(_root + "devices/", cancellationToken).ConfigureAwait(false);
+        var (status, _) = await CallAsync(6, null, null, cancellationToken).ConfigureAwait(false);
+        if (status is not (0 or 8)) ThrowIfError(status);
     }
 
     private async Task<(int Status, string? Value)> CallAsync(
@@ -126,7 +199,9 @@ internal sealed class AppleCloudKitSyncObjectStore(
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
-        var record = key is null || action == 1 ? null : "obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + key);
+        var record = key is null || action is 1 or 6 or 7 or 8 or 9 or 10
+            ? null
+            : "obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + key);
         // Keep temp-file ownership until the bounded native call has returned.
         // Cancellation suppresses subsequent operations and consumes no stale
         // result; it cannot undo a write already committed by CloudKit.
@@ -161,6 +236,7 @@ internal sealed class AppleCloudKitSyncObjectStore(
             case 4: throw new TimeoutException(UiText.Get("等待 iCloud 文件超时，请检查网络连接后重试。"));
             case 5: throw new SyncQuotaExceededException(UiText.Get("iCloud 存储空间不足。"));
             case 7: throw new SyncRateLimitedException(AppleCloudKitSyncProviderFactory.Unavailable());
+            case 9: throw new SyncConflictException("Remote manifest revision changed.");
             default: throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
         }
     }

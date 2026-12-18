@@ -46,9 +46,9 @@ struct NativeCloudStoreKitOffer: Equatable {
         verified && environment == "sandbox" && bundle == "com.kingstacker.libzora"
     }
 
-    func accepts(id: String, token: UUID?, environment: String, autoRenewable: Bool, purchased: Bool) -> Bool {
+    func accepts(id: String, token: UUID?, environment: String, autoRenewable: Bool, purchased: Bool, quantity: Int = 1) -> Bool {
         NativeCloudStoreKitProduct.contains(id) && self.token == token && environment == "sandbox"
-            && autoRenewable && purchased
+            && autoRenewable && purchased && quantity == 1
     }
 }
 
@@ -106,6 +106,7 @@ enum NativeCloudUpgradePresentation {
         let bundle: String
         let autoRenewable: Bool
         let purchased: Bool
+        let quantity: Int
         let upgraded: Bool
         let revoked: Bool
         let purchasedAt: Date
@@ -114,7 +115,7 @@ enum NativeCloudUpgradePresentation {
         func matches(_ scope: NativeAccountScope) -> Bool {
             id > 0 && originalId > 0 && accountToken != nil
                 && accountToken == UUID(uuidString: scope.accountId) && environment == "sandbox"
-                && bundle == "com.kingstacker.libzora" && autoRenewable && purchased
+                && bundle == "com.kingstacker.libzora" && autoRenewable && purchased && quantity == 1
         }
     }
 

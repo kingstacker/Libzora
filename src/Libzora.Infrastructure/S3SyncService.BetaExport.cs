@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Libzora.Core;
+using Microsoft.Data.Sqlite;
 
 namespace Libzora.Infrastructure;
 
@@ -80,7 +82,7 @@ public sealed partial class S3SyncService
             provider.Descriptor.Capabilities, retryThrottle: false), _accounts, scope.Region);
     }
 
-    private async Task ReadBackupSnapshotsAsync(ISyncObjectStore store, S3SyncSettings settings, CancellationToken token)
+    internal async Task ReadBackupSnapshotsAsync(ISyncObjectStore store, S3SyncSettings settings, CancellationToken token)
     {
         var snapshots = await ListSnapshotObjectsAsync(store, settings, token);
         if (snapshots.Count == 0) throw new InvalidOperationException(UiText.Get("云端没有可导出的同步快照。"));
@@ -100,11 +102,208 @@ public sealed partial class S3SyncService
             await ObserveRemoteVersionsAsync(remotes, id, null, token);
             InitializeBlobNamingSession(settings, state, remotes, createIfMissing: false);
             var merged = await ApplyRemoteSnapshotsAsync(store, settings, local, null, remotes, null, token);
-            if (merged.IsPartial || merged.RemoteOnlyFileHashes.Count != 0)
+            if (merged.IsPartial)
+                throw new InvalidDataException(UiText.Get("云端文件不完整，未生成备份。"));
+            var resolvedTrashHashes = await HydrateTrashForExportAsync(store, settings, token);
+            if (merged.RemoteOnlyFileHashes.Any(hash => !resolvedTrashHashes.Contains(hash)))
                 throw new InvalidDataException(UiText.Get("云端文件不完整，未生成备份。"));
             await ApplyRemoteSettingsAsync(local.Settings!, remotes, state, token);
         }
         finally { ResetEncryptionSession(); }
+    }
+
+    private async Task<HashSet<string>> HydrateTrashForExportAsync(
+        ISyncObjectStore store,
+        S3SyncSettings settings,
+        CancellationToken token)
+    {
+        var resolvedTrashHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pendingRows = new List<(string Id, LibraryTrashItemKind Kind, string? BookJson, string? FileJson,
+            string? OriginalCoverPath, string? CoverSha256)>();
+        var unresolvedLiveHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        await using (var connection = await OpenDatabaseConnectionAsync(token))
+        {
+            if (!await TableExistsAsync(connection, null, "LibraryTrash", token))
+                return resolvedTrashHashes;
+
+            using (var liveCheck = CreateCommand(connection, null, "SELECT RelativePath, Sha256 FROM BookFiles;"))
+            await using (var liveReader = await liveCheck.ExecuteReaderAsync(token))
+            {
+                while (await liveReader.ReadAsync(token))
+                {
+                    var relativePath = NullableString(liveReader, 0);
+                    var hash = NullableString(liveReader, 1);
+                    if (!IsSha256(hash)) continue;
+                    var absolutePath = string.IsNullOrWhiteSpace(relativePath) ? null : ResolveDataPath(relativePath);
+                    if (absolutePath is null || !File.Exists(absolutePath))
+                        unresolvedLiveHashes.Add(hash!);
+                }
+            }
+
+            using var read = CreateCommand(connection, null, """
+                SELECT Id, Kind, BookJson, FileJson, OriginalCoverPath, CoverSha256
+                FROM LibraryTrash
+                WHERE TrashPath = '';
+                """);
+            await using var reader = await read.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+            {
+                if (!Enum.IsDefined(typeof(LibraryTrashItemKind), reader.GetInt32(1))) continue;
+                pendingRows.Add((
+                    reader.GetString(0),
+                    (LibraryTrashItemKind)reader.GetInt32(1),
+                    NullableString(reader, 2),
+                    NullableString(reader, 3),
+                    NullableString(reader, 4),
+                    NullableString(reader, 5)));
+            }
+        }
+
+        if (pendingRows.Count == 0) return resolvedTrashHashes;
+
+        var trashRoot = Path.GetFullPath(_paths.Trash);
+        if (!trashRoot.EndsWith(Path.DirectorySeparatorChar))
+            trashRoot += Path.DirectorySeparatorChar;
+
+        string? SafeTrashTarget(params string[] segments)
+        {
+            var combined = Path.GetFullPath(Path.Combine(segments));
+            return combined.StartsWith(trashRoot, Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                ? combined : null;
+        }
+
+        var updates = new List<(string Id, string TrashPath, string? TrashCoverPath)>();
+        foreach (var row in pendingRows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Guid.TryParse(row.Id, out var trashId) || trashId == Guid.Empty) continue;
+
+            if (row.Kind == LibraryTrashItemKind.Book)
+            {
+                var book = string.IsNullOrWhiteSpace(row.BookJson)
+                    ? null
+                    : JsonSerializer.Deserialize<Book>(row.BookJson, SyncTrashJsonOptions);
+                if (book is null) continue;
+
+                var trashDirectory = Path.Combine(_paths.Trash, "books", trashId.ToString("N"));
+                var anyFileDownloaded = false;
+                foreach (var file in book.Files)
+                {
+                    if (!IsSha256(file.Sha256)) continue;
+                    var fileName = Path.GetFileName((file.RelativePath ?? string.Empty).Replace('\\', '/'));
+                    if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or "..") continue;
+                    var targetPath = SafeTrashTarget(trashDirectory, fileName);
+                    if (targetPath is null) continue;
+
+                    await HydrateTrashBlobAsync(store, settings, file.Sha256, targetPath, token,
+                        downloaded => anyFileDownloaded |= downloaded);
+                    if (!unresolvedLiveHashes.Contains(file.Sha256))
+                        resolvedTrashHashes.Add(file.Sha256);
+                }
+
+                string? trashCoverPath = null;
+                if (IsSha256(row.CoverSha256) && !string.IsNullOrWhiteSpace(row.OriginalCoverPath))
+                {
+                    var coverTarget = SafeTrashTarget(_paths.Trash, "covers", trashId.ToString("N"),
+                        "cover" + NormalizeCoverExtension(row.OriginalCoverPath));
+                    if (coverTarget is not null)
+                    {
+                        await HydrateTrashBlobAsync(store, settings, row.CoverSha256!, coverTarget, token,
+                            downloaded =>
+                            {
+                                if (downloaded)
+                                    trashCoverPath = Path.GetRelativePath(_paths.Data, coverTarget);
+                            });
+                    }
+                }
+
+                if (anyFileDownloaded || trashCoverPath is not null)
+                {
+                    updates.Add((row.Id,
+                        anyFileDownloaded ? Path.GetRelativePath(_paths.Data, trashDirectory) : string.Empty,
+                        trashCoverPath));
+                }
+            }
+            else if (row.Kind == LibraryTrashItemKind.File)
+            {
+                var file = string.IsNullOrWhiteSpace(row.FileJson)
+                    ? null
+                    : JsonSerializer.Deserialize<BookFile>(row.FileJson, SyncTrashJsonOptions);
+                if (file is null || !IsSha256(file.Sha256)) continue;
+
+                var fileName = Path.GetFileName((file.RelativePath ?? string.Empty).Replace('\\', '/'));
+                if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or "..") continue;
+                var targetPath = SafeTrashTarget(_paths.Trash, "files", trashId.ToString("N"), fileName);
+                if (targetPath is null) continue;
+
+                var downloaded = false;
+                await HydrateTrashBlobAsync(store, settings, file.Sha256, targetPath, token,
+                    ok => downloaded |= ok);
+                if (!unresolvedLiveHashes.Contains(file.Sha256))
+                    resolvedTrashHashes.Add(file.Sha256);
+                if (downloaded)
+                    updates.Add((row.Id, Path.GetRelativePath(_paths.Data, targetPath), null));
+            }
+        }
+
+        if (updates.Count > 0)
+        {
+            await using var connection = await OpenDatabaseConnectionAsync(token);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+            try
+            {
+                foreach (var update in updates)
+                {
+                    using var command = CreateCommand(connection, transaction, """
+                        UPDATE LibraryTrash
+                        SET TrashPath = $trashPath,
+                            TrashCoverPath = COALESCE($trashCoverPath, TrashCoverPath)
+                        WHERE Id = $id;
+                        """);
+                    AddParameter(command, "$id", update.Id);
+                    AddParameter(command, "$trashPath", update.TrashPath);
+                    AddParameter(command, "$trashCoverPath", (object?)update.TrashCoverPath ?? DBNull.Value);
+                    await command.ExecuteNonQueryAsync(token);
+                }
+                await transaction.CommitAsync(token);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        return resolvedTrashHashes;
+    }
+
+    private async Task HydrateTrashBlobAsync(
+        ISyncObjectStore store,
+        S3SyncSettings settings,
+        string hash,
+        string targetPath,
+        CancellationToken token,
+        Action<bool> onDownloaded)
+    {
+        StagedSyncBlob? staged = null;
+        try
+        {
+            staged = await DownloadBlobToStagingAsync(store, settings, hash, targetPath, token);
+            PublishStagedSyncBlob(staged.Path, targetPath, overwrite: true);
+            onDownloaded(true);
+        }
+        catch (SyncObjectNotFoundException)
+        {
+            // A trash entry whose blob never reached the cloud should not block exporting live books.
+            onDownloaded(false);
+        }
+        catch
+        {
+            if (staged is not null) TryDeleteSyncPartialFile(staged.Path);
+            throw;
+        }
     }
 
     private sealed class NoStoredSecrets : ISecretProtector

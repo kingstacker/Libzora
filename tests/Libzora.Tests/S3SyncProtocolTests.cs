@@ -272,6 +272,7 @@ public sealed partial class S3SyncIntegrationTests
             ChapterPath = "chapter.xhtml", SelectedText = "quote"
         });
         await a.Library.DeleteAsync(book.BookId);
+        await a.Library.PurgeTrashItemAsync(Assert.Single(await a.Library.GetTrashItemsAsync()).Id);
         await a.SyncAsync();
         var key = Assert.Single(bucket.Objects.Keys, k => k.Contains("/objects/", StringComparison.Ordinal));
         Assert.True(bucket.Objects.TryRemove(key, out var blob));

@@ -334,8 +334,8 @@ Large services are split by responsibility so one change opens one file:
 | Series stacking and volume promotion | `src/Libzora.Core/BookSeriesGrouping.cs`, `src/Libzora.App/SeriesShelfProjection.cs`, `MainWindow.LibrarySeries.cs` |
 | Book import pipeline | `MainWindow.LibraryImport.cs`, `src/Libzora.Application/` |
 | Kindle device transfer | `MainWindow.Stage3Device*.cs`, `src/Libzora.Infrastructure/` |
-| Apple CloudKit transport | `Libzora.Platform.Common/AppleCloudKitSync*.cs`, `AppleICloudSyncFileSystem.CloudKit.cs`, `Apple/LibzoraCloudKit.m`: private default-zone account/region namespaces, existing encrypted object protocol. |
-| S3 / WebDAV / iCloud sync | `S3SyncService*.cs`, `MainWindow.Stage3SettingsS3*.cs`, `docs/icloud-sync.md` |
+| Apple CloudKit V2 transport | `Libzora.Platform.Common/AppleCloudKitSync*.cs`, `AppleICloudSyncFileSystem.CloudKit.cs`, `Apple/LibzoraCloudKit.m`, `Apple/LibzoraCloudKitManifest.h`: private custom atomic zone (`lz-sync-v2-`), same-zone atomic `ctrl-v2` manifest, exact metadata reads and post-verified atomic batch deletion. |
+| S3 / WebDAV / iCloud sync | `S3SyncService*.cs`, `S3SyncService.Trash.cs`, `S3SyncService.ICloudLocalCopy.cs`, `MainWindow.Stage3SettingsS3*.cs`, `docs/icloud-sync.md` |
 | Backup and encryption | `MainWindow.Stage3Backup.cs`, `src/Libzora.Infrastructure/` |
 | SQLite schema or queries | `src/Libzora.Infrastructure/SqliteBookLibraryService*.cs` |
 | iOS screen | `src/Libzora.Mobile.iOS/NativeUI/`, `IOSNativeFrontend.*.cs` |
@@ -457,7 +457,3 @@ robocopy src\Libzora.Desktop.Windows\bin\x64\Debug\net10.0-windows10.0.19041.0\w
 ### 历史验证记录
 
 2026-10-22、提交 `db7837f` 的交接曾记录 `System.Security.Cryptography.Pkcs 10.0.0` 的依赖审计失败；当前项目已显式引用更新版本，是否通过仍须以当前审计为准。2026-10-17 的快速回归结果也不能作为后续提交的测试结论。旧交接的完整内容可通过 Git 历史查看。
-
-## CloudKit V2 groundwork
-
-- [Inactive V2 transport and retirement contract](icloud-trash-v2-foundation.md): explicit custom-zone transport, encrypted staged book writer and outbox, shared asset retirement and read-only legacy evidence. Current iCloud settings and native build do not activate these components.

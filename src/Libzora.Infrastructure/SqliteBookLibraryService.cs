@@ -144,9 +144,19 @@ public sealed partial class SqliteBookLibraryService : IBookLibraryService
                 TrashPath TEXT NOT NULL,
                 OriginalPath TEXT NOT NULL,
                 TrashCoverPath TEXT NULL,
-                OriginalCoverPath TEXT NULL
+                OriginalCoverPath TEXT NULL,
+                CoverSha256 TEXT NULL
             );
             CREATE INDEX IF NOT EXISTS IX_LibraryTrash_DeletedAt ON LibraryTrash(DeletedAt DESC);
+            CREATE TABLE IF NOT EXISTS TerminalBookPurges (
+                EntityKey TEXT PRIMARY KEY,
+                BookId TEXT NOT NULL,
+                BookFileId TEXT NULL,
+                PurgedAt TEXT NOT NULL,
+                CandidateBlobHashesJson TEXT NOT NULL DEFAULT '[]',
+                PhysicallyReclaimedAt TEXT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_TerminalBookPurges_Reclaimed ON TerminalBookPurges(PhysicallyReclaimedAt);
             CREATE TABLE IF NOT EXISTS ReadingMaterialBooks (
                 Id TEXT PRIMARY KEY,
                 Title TEXT NOT NULL,
@@ -162,6 +172,7 @@ public sealed partial class SqliteBookLibraryService : IBookLibraryService
         await ReadingMaterialBookSchema.EnsureAsync(connection, cancellationToken);
         await BookFileSyncVersion.EnsureAsync(connection, cancellationToken);
         await EnsureLibraryTrashBookFileIdColumnAsync(connection, cancellationToken);
+        await EnsureLibraryTrashCoverSha256ColumnAsync(connection, cancellationToken);
         await EnsureBookCollectionUpdatedAtColumnAsync(connection, cancellationToken);
         await EnsureBookProductivityColumnsAsync(connection, cancellationToken);
         // These columns are added by the migration above, so their indexes
@@ -234,6 +245,25 @@ public sealed partial class SqliteBookLibraryService : IBookLibraryService
         if (columns.Contains("BookFileId")) return;
         using var alter = connection.CreateCommand();
         alter.CommandText = "ALTER TABLE LibraryTrash ADD COLUMN BookFileId TEXT NULL;";
+        await alter.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task EnsureLibraryTrashCoverSha256ColumnAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var inspect = connection.CreateCommand();
+        inspect.CommandText = "PRAGMA table_info(LibraryTrash);";
+        await using (var reader = await inspect.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+                columns.Add(reader.GetString(1));
+        }
+
+        if (columns.Contains("CoverSha256")) return;
+        using var alter = connection.CreateCommand();
+        alter.CommandText = "ALTER TABLE LibraryTrash ADD COLUMN CoverSha256 TEXT NULL;";
         await alter.ExecuteNonQueryAsync(cancellationToken);
     }
 

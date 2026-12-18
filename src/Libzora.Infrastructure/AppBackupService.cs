@@ -57,12 +57,16 @@ public sealed partial class AppBackupService
     private readonly KindleEmailSettingsStore _kindleEmailSettingsStore;
     private readonly S3SyncSettingsStore _s3SyncSettingsStore;
 
-    public AppBackupService(AppPaths paths, ISecretProtector protector)
+    private readonly bool _accountScopedSync;
+
+    public AppBackupService(AppPaths paths, ISecretProtector protector, AccountRegion? syncRegion = null)
     {
         _paths = paths;
         _aiSettingsStore = new AiSettingsStore(paths, protector);
         _kindleEmailSettingsStore = new KindleEmailSettingsStore(paths, protector);
-        _s3SyncSettingsStore = new S3SyncSettingsStore(paths, protector);
+        _accountScopedSync = syncRegion.HasValue;
+        _s3SyncSettingsStore = syncRegion is { } region
+            ? S3SyncSettingsStore.LocalBackup(paths, protector, region) : new S3SyncSettingsStore(paths, protector);
     }
 
     public async Task<AppBackupExportResult> ExportAsync(
@@ -261,7 +265,8 @@ public sealed partial class AppBackupService
             var importedKindleEmailSettings = BuildImportedKindleEmailSettings(
                 backupSettings?.KindleEmail,
                 currentKindleEmailSettings);
-            var importedS3Settings = BuildImportedS3Settings(backupSettings?.S3, currentS3Settings);
+            // Account-bound connections and the local key never travel with a portable library.
+            var importedS3Settings = _accountScopedSync ? null : BuildImportedS3Settings(backupSettings?.S3, currentS3Settings);
 
             var stagedCoversPath = Path.Combine(stagingRoot, "covers");
             var stagedReadingMaterialCoversPath = Path.Combine(stagingRoot, ReadingMaterialCoversDirectory);
@@ -313,10 +318,8 @@ public sealed partial class AppBackupService
 
                 await _aiSettingsStore.SaveAsync(importedAiSettings, cancellationToken);
                 await _kindleEmailSettingsStore.SaveAsync(importedKindleEmailSettings, cancellationToken);
-                await _s3SyncSettingsStore.SaveAsync(
-                    currentS3Settings.DeviceId,
-                    importedS3Settings,
-                    cancellationToken);
+                if (importedS3Settings is not null)
+                    await _s3SyncSettingsStore.SaveAsync(currentS3Settings.DeviceId, importedS3Settings, cancellationToken);
                 journal.Phase = ImportPhase.Committed;
                 await WriteImportJournalAsync(rollbackRoot, journal, cancellationToken);
                 importCommitted = true;
@@ -394,7 +397,7 @@ public sealed partial class AppBackupService
                 SmtpUsername = kindleEmail.SmtpUsername,
                 EnableSsl = kindleEmail.EnableSsl
             },
-            S3 = new BackupS3Settings
+            S3 = _accountScopedSync ? null : new BackupS3Settings
             {
                 Provider = s3.Settings.Provider,
                 ProviderChosenByUser = s3.Settings.ProviderChosenByUser,

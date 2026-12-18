@@ -828,14 +828,18 @@ internal sealed partial class IOSNativeFrontend
         }
     }
 
-    private async Task<bool> ConfirmAsync(string title, string message, string confirm)
+    private Task<bool> ConfirmAsync(string title, string message, string confirm) =>
+        ConfirmAsync(title, message, confirm, CancellationToken.None);
+
+    private async Task<bool> ConfirmAsync(string title, string message, string confirm, CancellationToken token)
     {
         var id = ++_promptId;
         var decision = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _prompts.Add(id, decision);
         Publish(Data(("type", "confirm"), ("prompt", Data(("id", id),
             ("title", UiText.Localize(title)), ("message", UiText.Localize(message)), ("confirm", UiText.Localize(confirm))))));
-        try { return await decision.Task.WaitAsync(_requestToken.Value) == "confirm"; }
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_requestToken.Value, token);
+        try { return await decision.Task.WaitAsync(cancellation.Token) == "confirm"; }
         finally
         {
             _prompts.Remove(id);

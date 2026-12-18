@@ -29,6 +29,21 @@ public sealed partial class AccountService
         finally { _gate.Release(); }
     }
 
+    /// <summary>Local-only activation marker. A new login requires explicitly resuming sync.</summary>
+    internal async Task<string?> GetSyncSessionBindingAsync(AccountChangeScope scope, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (!MatchesAccountScope(scope) || _session is null) return null;
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(
+                    $"libzora:sync-activation:v1|{(int)_region}|{_serverUrl}|{_session.User.Id:N}|{_session.Token}")));
+        }
+        finally { _gate.Release(); }
+    }
+
     // Called under the account lock while this verified session is still in memory.
     // It is a purpose-bound digest, never a credential or an authorization.
     private string LocalPerksSessionBinding() =>

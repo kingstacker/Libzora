@@ -32,7 +32,7 @@ public sealed class ApplicationModules : IDisposable
         StartupSettings = AppSettings.Normalize(options.StartupSettings);
         Accounts = new AccountModule(options, DataRegion);
         var regionalOptions = options with { Paths = Paths };
-        Library = new LibraryModule(regionalOptions);
+        Library = new LibraryModule(regionalOptions, DataRegion);
         Reader = new ReaderModule(regionalOptions, Library);
         Ai = new AiModule(regionalOptions, StartupSettings, Reader);
         IDeviceFeatureAccess syncFeatures = options.RequireSyncBuyout || AccountAvailability.EnforceSyncEntitlements

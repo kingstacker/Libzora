@@ -31,6 +31,8 @@ internal sealed class NativeReaderScrollTileCache(long maximumBytes = 32L * 1024
         for (var index = first; index <= last; index++) _visible.Add(index);
     }
 
+    internal bool Contains(int index) => _entries.ContainsKey(index);
+
     internal WriteableBitmap? Get(int index)
     {
         if (!_entries.TryGetValue(index, out var entry)) return null;

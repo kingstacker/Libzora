@@ -15,6 +15,7 @@ public sealed partial class AppBackupService
     {
         foreach (var name in ManagedImportPaths)
         {
+            if (name == S3SyncSettingsPath && _accountScopedSync) continue;
             if (name == ReadingMaterialCoversDirectory && !journal.ReplaceReadingMaterialCovers) continue;
             var source = Path.Combine(_paths.Data, name);
             if (!File.Exists(source) && !Directory.Exists(source)) continue;

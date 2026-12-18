@@ -18,7 +18,7 @@ public partial class ReaderPage
             {
                 Interval = TimeSpan.FromMilliseconds(100)
             };
-            _scrollPositionPresentationTimer.Tick += (_, _) => FlushScrollPositionPresentation(notifyNative: true);
+            _scrollPositionPresentationTimer.Tick += (_, _) => RefreshNativeScrollPosition(notifyNative: true);
         }
         // Do not restart on each movement: continuous input still publishes
         // periodically, and the last position is delivered once input stops.

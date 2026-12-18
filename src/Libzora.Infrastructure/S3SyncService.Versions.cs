@@ -303,6 +303,24 @@ public sealed partial class S3SyncService : ISyncService
         SettingsFile.Publish(markerTemporaryPath, markerPath);
 
         await ClearRecordedDeletionTimesAsync(cancellationToken);
+        // A portable restore replaces the shared local library. Clear every
+        // account's derived baseline so omissions cannot become remote deletes.
+        var accountStates = Path.Combine(_paths.Data, "sync-account-state");
+        if (Directory.Exists(accountStates))
+        {
+            if (File.GetAttributes(accountStates).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException(UiText.Get("无法读取同步详情"));
+            foreach (var directory in Directory.EnumerateDirectories(accountStates))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(directory);
+                if (name.Length != 64 || !name.All(char.IsAsciiHexDigit)) continue;
+                if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException(UiText.Get("无法读取同步详情"));
+                File.Delete(Path.Combine(directory, "s3-sync-state.json"));
+                File.Delete(Path.Combine(directory, "s3-sync-baseline.json.gz"));
+            }
+        }
         await SaveStateAsync(new S3SyncState
         {
             DeviceId = NormalizeDeviceId(deviceId),

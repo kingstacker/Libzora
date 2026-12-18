@@ -14,7 +14,7 @@ using Xunit;
 namespace Libzora.Mobile.Tests;
 
 [Collection("Mobile UI")]
-public sealed class SyncBuyoutTests : IDisposable
+public sealed partial class SyncBuyoutTests : IDisposable
 {
     private const AccountRegion Region = AccountRegion.International;
     private readonly AppPaths _root = new(Directory.CreateTempSubdirectory().FullName);
@@ -604,11 +604,16 @@ public sealed class SyncBuyoutTests : IDisposable
         Assert.Equal(1, _store.Opens);
         await _accounts.SignOutAsync();
         var paused = await _sync.LoadSettingsAsync();
-        Assert.True(paused.Suspended);
-        Assert.Equal(bound with { Enabled = false }, paused.Settings);
+        Assert.False(paused.Settings.Enabled);
+        Assert.Equal(Guid.Empty, paused.Settings.AccountUserId);
+        Assert.Empty(paused.Settings.AccountServerUrl);
+        Assert.Equal(bound.EncryptionKey, paused.Settings.EncryptionKey);
         await _sync.SaveSettingsAsync(saved.DeviceId, paused.Settings);
-        Assert.False((await _sync.LoadSettingsAsync()).Suspended);
         Assert.Equal(paused.Settings, (await _sync.LoadSettingsAsync()).Settings);
+        await Login();
+        var restored = await _sync.LoadSettingsAsync();
+        Assert.True(restored.Suspended);
+        Assert.Equal(bound with { Enabled = false }, restored.Settings);
     }
 
     [Fact]
@@ -730,10 +735,15 @@ public sealed class SyncBuyoutTests : IDisposable
             { ProviderOptions = new Dictionary<string, string> { ["option"] = "after" } }));
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(device, disabled with
             { ProviderSecrets = null }));
-        await _sync.SaveSettingsAsync(device, disabled);
-        var stored = await _sync.LoadSettingsAsync();
-        Assert.False(stored.Suspended || stored.Settings.Enabled);
-        Assert.True(stored.Settings.ProviderSecrets?["value"] == saved.ProviderSecrets?["value"]);
+        // Signed-out callers cannot edit or reuse a former account's profile.
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => _sync.SaveSettingsAsync(device, disabled));
+        Assert.Null((await _sync.LoadSettingsAsync()).Settings.ProviderSecrets);
+        await Login();
+        var restored = await _sync.LoadSettingsAsync();
+        Assert.True(restored.Suspended);
+        Assert.True(restored.Settings.ProviderSecrets?["value"] == saved.ProviderSecrets?["value"]);
+        await _sync.SaveSettingsAsync(device, restored.Settings);
+        Assert.False((await _sync.LoadSettingsAsync()).Suspended);
     }
 
     [Fact]

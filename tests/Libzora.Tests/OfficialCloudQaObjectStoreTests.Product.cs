@@ -58,7 +58,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         const string deviceB = "a4103210b83945afa40679760554bc22";
         var personal = new S3SyncSettings
         {
-            AccountRegion = AccountRegion.International, EncryptionKey = "synthetic-backup-key", Prefix = "personal-books",
+            AccountRegion = AccountRegion.International, AccountUserId = owner, AccountServerUrl = origin,
+            EncryptionKey = "synthetic-backup-key", Prefix = "personal-books",
             Endpoint = "https://reader.example.invalid", AccessKey = "fictional-identity", SecretKey = "fictional-secret",
             WebDavPassword = "fictional-webdav", WebDavUsername = "fictional-reader", PathStyle = true, SkipTlsVerify = true
         };

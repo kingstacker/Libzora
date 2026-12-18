@@ -133,6 +133,13 @@ Thank you to the developers who have submitted code and improvements to Libzora:
 - Community: [LINUX DO](https://linux.do/?tl=en)
 - Public-service site: any
 
+## Contact
+
+- **Telegram Group** — [@LibzoraCommunity](https://t.me/LibzoraCommunity)
+- **QQ Group** — 1109898894
+- **Email support** — [support@libzora.org](mailto:support@libzora.org)
+- **GitHub Issues** — [github.com/kingstacker/Libzora/issues](https://github.com/kingstacker/Libzora/issues)
+
 ## License
 
 [GPL-3.0 License](LICENSE). Third-party components and bundled fonts retain their own licenses.

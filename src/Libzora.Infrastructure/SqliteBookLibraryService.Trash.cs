@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -82,36 +83,45 @@ public sealed partial class SqliteBookLibraryService
                     throw new IOException("上一次永久清理的暂存内容无法自动恢复。");
             }
 
-            var bodySource = ResolveDataPath(entry.TrashPath);
-            var coverSource = string.IsNullOrWhiteSpace(entry.TrashCoverPath)
-                ? null
-                : ResolveDataPath(entry.TrashCoverPath);
-            var manifest = new LibraryTrashPurgeManifest
-            {
-                TrashItemId = entry.Id,
-                TrashPath = entry.TrashPath,
-                TrashCoverPath = entry.TrashCoverPath,
-                CreatedAt = DateTimeOffset.UtcNow
-            };
+            var hasLocalBody = !string.IsNullOrWhiteSpace(entry.TrashPath);
+            var hasLocalCover = !string.IsNullOrWhiteSpace(entry.TrashCoverPath);
+            var bodySource = hasLocalBody ? ResolveDataPath(entry.TrashPath) : null;
+            var coverSource = hasLocalCover ? ResolveDataPath(entry.TrashCoverPath!) : null;
             var stagedBody = GetPurgeStagedBodyPath(stagingDirectory);
             var stagedCover = coverSource is null ? null : GetPurgeStagedCoverPath(stagingDirectory, coverSource);
+            var stagingCreated = false;
             var bodyMoved = false;
             var coverMoved = false;
 
-            try
+            if (hasLocalBody || hasLocalCover)
             {
-                Directory.CreateDirectory(stagingDirectory);
-                await WritePurgeManifestAsync(stagingDirectory, manifest, cancellationToken);
-                bodyMoved = MovePath(bodySource, stagedBody);
-                if (coverSource is not null && stagedCover is not null)
-                    coverMoved = MovePath(coverSource, stagedCover);
-            }
-            catch
-            {
-                RestoreStagedPurgePath(stagedCover, coverSource, "封面", coverMoved);
-                RestoreStagedPurgePath(stagedBody, bodySource, "书籍内容", bodyMoved);
-                TryDeletePurgeStagingDirectory(stagingDirectory, "准备永久清理失败后的回滚");
-                throw;
+                var manifest = new LibraryTrashPurgeManifest
+                {
+                    TrashItemId = entry.Id,
+                    TrashPath = hasLocalBody ? entry.TrashPath : entry.OriginalPath,
+                    TrashCoverPath = entry.TrashCoverPath,
+                    CreatedAt = DateTimeOffset.UtcNow
+                };
+                try
+                {
+                    Directory.CreateDirectory(stagingDirectory);
+                    stagingCreated = true;
+                    await WritePurgeManifestAsync(stagingDirectory, manifest, cancellationToken);
+                    if (bodySource is not null)
+                        bodyMoved = MovePath(bodySource, stagedBody);
+                    if (coverSource is not null && stagedCover is not null)
+                        coverMoved = MovePath(coverSource, stagedCover);
+                }
+                catch
+                {
+                    if (coverSource is not null)
+                        RestoreStagedPurgePath(stagedCover, coverSource, "封面", coverMoved);
+                    if (bodySource is not null)
+                        RestoreStagedPurgePath(stagedBody, bodySource, "书籍内容", bodyMoved);
+                    if (stagingCreated)
+                        TryDeletePurgeStagingDirectory(stagingDirectory, "准备永久清理失败后的回滚");
+                    throw;
+                }
             }
 
             try
@@ -151,6 +161,9 @@ public sealed partial class SqliteBookLibraryService
                             cancellationToken);
                     }
 
+                    await RecordTerminalPurgeAsync(connection, transaction, entry, cancellationToken);
+                    await RecordTrashSyncDeletionAsync(connection, transaction, entry.Id, cancellationToken);
+
                     var delete = connection.CreateCommand();
                     delete.Transaction = transaction;
                     delete.CommandText = "DELETE FROM LibraryTrash WHERE Id = $id;";
@@ -173,17 +186,34 @@ public sealed partial class SqliteBookLibraryService
             }
             catch
             {
-                var coverRestored = RestoreStagedPurgePath(stagedCover, coverSource, "封面", coverMoved);
-                var bodyRestored = RestoreStagedPurgePath(stagedBody, bodySource, "书籍内容", bodyMoved);
-                if (coverRestored && bodyRestored)
+                var coverRestored = coverSource is null || RestoreStagedPurgePath(stagedCover, coverSource, "封面", coverMoved);
+                var bodyRestored = bodySource is null || RestoreStagedPurgePath(stagedBody, bodySource, "书籍内容", bodyMoved);
+                if (stagingCreated && coverRestored && bodyRestored)
                     TryDeletePurgeStagingDirectory(stagingDirectory, "永久清理失败后的回滚");
                 throw;
             }
 
-            TryDeletePurgeStagingDirectory(stagingDirectory, "永久清理完成后的清理");
+            if (stagingCreated)
+                TryDeletePurgeStagingDirectory(stagingDirectory, "永久清理完成后的清理");
             NotifyDataChanged();
         }
         finally { _databaseGate.Release(); }
+    }
+
+    public async Task<int> GetPendingCloudPurgeCountAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var exists = connection.CreateCommand();
+        exists.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TerminalBookPurges');";
+        if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken)) == 0) return 0;
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM TerminalBookPurges
+            WHERE PhysicallyReclaimedAt IS NULL
+              AND CandidateBlobHashesJson <> '[]'
+              AND CandidateBlobHashesJson <> '';
+            """;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
 
     private async Task MoveBookToTrashAsync(
@@ -205,6 +235,9 @@ public sealed partial class SqliteBookLibraryService
                 _paths.Data,
                 Path.Combine(_paths.Trash, "covers", trashId.ToString("N"), "cover" + Path.GetExtension(book.CoverPath)));
         var originalCoverPath = book.CoverPath;
+        var coverSha256 = string.IsNullOrWhiteSpace(originalCoverPath)
+            ? null
+            : await ComputeFileSha256LowerAsync(ResolveDataPath(originalCoverPath), cancellationToken);
 
         try
         {
@@ -234,10 +267,11 @@ public sealed partial class SqliteBookLibraryService
             Size = book.Files.Sum(file => Math.Max(0, file.Size)),
             DeletedAt = DateTimeOffset.UtcNow,
             BookJson = JsonSerializer.Serialize(book, TrashJsonOptions),
-            TrashPath = trashPath,
+            TrashPath = Directory.Exists(trashDirectory) ? trashPath : string.Empty,
             OriginalPath = originalPath,
-            TrashCoverPath = trashCoverPath,
-            OriginalCoverPath = originalCoverPath
+            TrashCoverPath = trashCoverPath is not null && File.Exists(ResolveDataPath(trashCoverPath)) ? trashCoverPath : null,
+            OriginalCoverPath = originalCoverPath,
+            CoverSha256 = coverSha256
         };
 
         try
@@ -298,7 +332,7 @@ public sealed partial class SqliteBookLibraryService
         var trashDirectory = Path.Combine(_paths.Trash, "files", trashId.ToString("N"));
         var trashFilePath = Path.Combine(trashDirectory, SanitizeFileName(Path.GetFileName(originalPath)));
         var trashPath = Path.GetRelativePath(_paths.Data, trashFilePath);
-        MovePath(sourcePath, trashFilePath);
+        var movedFile = MovePath(sourcePath, trashFilePath);
 
         var entry = new TrashEntry
         {
@@ -311,7 +345,7 @@ public sealed partial class SqliteBookLibraryService
             Size = file.Size,
             DeletedAt = DateTimeOffset.UtcNow,
             FileJson = JsonSerializer.Serialize(file, TrashJsonOptions),
-            TrashPath = trashPath,
+            TrashPath = movedFile ? trashPath : string.Empty,
             OriginalPath = originalPath
         };
 
@@ -358,6 +392,8 @@ public sealed partial class SqliteBookLibraryService
             ?? throw new InvalidDataException("回收站中的书籍记录无法读取。");
         book.Files ??= [];
         book.CollectionIds ??= [];
+        if (await IsEntityTerminallyPurgedAsync(connection, "book", book.Id, cancellationToken))
+            throw new InvalidOperationException("该书籍已被永久清理，无法恢复。");
         if (await BookExistsAsync(connection, book.Id, cancellationToken))
             throw new InvalidOperationException("同 ID 的书籍已经存在，无法恢复。");
         foreach (var file in book.Files)
@@ -366,7 +402,7 @@ public sealed partial class SqliteBookLibraryService
                 throw new InvalidOperationException($"恢复失败：文件 {file.Format.ToUpperInvariant()} 已存在于书库中。");
         }
 
-        var sourceDirectory = ResolveDataPath(entry.TrashPath);
+        var sourceDirectory = string.IsNullOrWhiteSpace(entry.TrashPath) ? null : ResolveDataPath(entry.TrashPath);
         var targetDirectory = ResolveDataPath(entry.OriginalPath);
         var targetCover = string.IsNullOrWhiteSpace(entry.OriginalCoverPath)
             ? null
@@ -381,9 +417,12 @@ public sealed partial class SqliteBookLibraryService
         var coverMoved = false;
         try
         {
-            directoryMoved = MovePath(sourceDirectory, targetDirectory);
-            if (sourceCover is not null && targetCover is not null)
+            if (sourceDirectory is not null && Directory.Exists(sourceDirectory))
+                directoryMoved = MovePath(sourceDirectory, targetDirectory);
+            if (sourceCover is not null && targetCover is not null && File.Exists(sourceCover))
                 coverMoved = MovePath(sourceCover, targetCover);
+            else if (targetCover is not null && !File.Exists(targetCover))
+                book.CoverPath = null;
             book.UpdatedAt = DateTimeOffset.UtcNow;
 
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -407,6 +446,7 @@ public sealed partial class SqliteBookLibraryService
                         book.Id,
                         cancellationToken);
                 }
+                await RecordTrashSyncDeletionAsync(connection, transaction, entry.Id, cancellationToken);
                 await DeleteTrashEntryAsync(connection, transaction, entry.Id, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
@@ -425,8 +465,10 @@ public sealed partial class SqliteBookLibraryService
         }
         catch
         {
-            RollbackMovedPath(targetCover, sourceCover, coverMoved, "恢复书籍封面");
-            RollbackMovedPath(targetDirectory, sourceDirectory, directoryMoved, "恢复书籍内容");
+            if (targetCover is not null && sourceCover is not null)
+                RollbackMovedPath(targetCover, sourceCover, coverMoved, "恢复书籍封面");
+            if (sourceDirectory is not null)
+                RollbackMovedPath(targetDirectory, sourceDirectory, directoryMoved, "恢复书籍内容");
             throw;
         }
     }
@@ -438,19 +480,23 @@ public sealed partial class SqliteBookLibraryService
     {
         var file = JsonSerializer.Deserialize<BookFile>(entry.FileJson ?? string.Empty, TrashJsonOptions)
             ?? throw new InvalidDataException("回收站中的文件记录无法读取。");
+        if (await IsEntityTerminallyPurgedAsync(connection, "book", file.BookId, cancellationToken)
+            || await IsEntityTerminallyPurgedAsync(connection, "file", file.Id, cancellationToken))
+            throw new InvalidOperationException("该书籍或格式已被永久清理，无法恢复。");
         if (!await BookExistsAsync(connection, file.BookId, cancellationToken))
             throw new InvalidOperationException("原书籍已经不存在，无法恢复此格式。");
         if (await FindFileByHashAsync(connection, file.Sha256, cancellationToken) is not null)
             throw new InvalidOperationException("相同文件已经在书库中，无法重复恢复。");
 
-        var sourcePath = ResolveDataPath(entry.TrashPath);
+        var sourcePath = string.IsNullOrWhiteSpace(entry.TrashPath) ? null : ResolveDataPath(entry.TrashPath);
         var targetPath = ResolveDataPath(entry.OriginalPath);
         EnsureMoveTargetAvailable(targetPath);
         var fileMoved = false;
 
         try
         {
-            fileMoved = MovePath(sourcePath, targetPath);
+            if (sourcePath is not null && File.Exists(sourcePath))
+                fileMoved = MovePath(sourcePath, targetPath);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
             try
             {
@@ -461,6 +507,7 @@ public sealed partial class SqliteBookLibraryService
                 update.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
                 update.Parameters.AddWithValue("$bookId", file.BookId.ToString());
                 await update.ExecuteNonQueryAsync(cancellationToken);
+                await RecordTrashSyncDeletionAsync(connection, transaction, entry.Id, cancellationToken);
                 await DeleteTrashEntryAsync(connection, transaction, entry.Id, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
@@ -479,10 +526,118 @@ public sealed partial class SqliteBookLibraryService
         }
         catch
         {
-            RollbackMovedPath(targetPath, sourcePath, fileMoved, "恢复格式文件");
+            if (sourcePath is not null)
+                RollbackMovedPath(targetPath, sourcePath, fileMoved, "恢复格式文件");
             throw;
         }
     }
+
+    private static async Task<string?> ComputeFileSha256LowerAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path)) return null;
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+    }
+
+    private static async Task<bool> IsEntityTerminallyPurgedAsync(
+        SqliteConnection connection,
+        string entityType,
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        using var exists = connection.CreateCommand();
+        exists.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TerminalBookPurges');";
+        if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken)) == 0) return false;
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM TerminalBookPurges WHERE EntityKey = $key LIMIT 1;";
+        command.Parameters.AddWithValue("$key", $"{entityType}:{id:N}");
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
+    private static async Task RecordTerminalPurgeAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        TrashEntry entry,
+        CancellationToken cancellationToken)
+    {
+        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string entityKey;
+        Guid? fileId = entry.BookFileId;
+        if (entry.Kind == LibraryTrashItemKind.Book)
+        {
+            entityKey = $"book:{entry.BookId:N}";
+            var book = JsonSerializer.Deserialize<Book>(entry.BookJson ?? string.Empty, TrashJsonOptions);
+            if (book?.Files is not null)
+                foreach (var file in book.Files)
+                    if (IsValidSha256Hex(file.Sha256))
+                        hashes.Add(file.Sha256.ToLowerInvariant());
+            if (IsValidSha256Hex(entry.CoverSha256))
+                hashes.Add(entry.CoverSha256!.ToLowerInvariant());
+        }
+        else
+        {
+            var file = JsonSerializer.Deserialize<BookFile>(entry.FileJson ?? string.Empty, TrashJsonOptions);
+            fileId ??= file?.Id;
+            if (file is not null && IsValidSha256Hex(file.Sha256))
+                hashes.Add(file.Sha256.ToLowerInvariant());
+            entityKey = $"file:{(fileId ?? entry.Id):N}";
+        }
+
+        using var existingCommand = connection.CreateCommand();
+        existingCommand.Transaction = transaction;
+        existingCommand.CommandText = "SELECT CandidateBlobHashesJson FROM TerminalBookPurges WHERE EntityKey = $key LIMIT 1;";
+        existingCommand.Parameters.AddWithValue("$key", entityKey);
+        if (await existingCommand.ExecuteScalarAsync(cancellationToken) is string existingJson)
+        {
+            var existing = JsonSerializer.Deserialize<string[]>(existingJson);
+            if (existing is not null)
+                foreach (var hash in existing)
+                    if (IsValidSha256Hex(hash))
+                        hashes.Add(hash.ToLowerInvariant());
+        }
+
+        var hashesJson = JsonSerializer.Serialize(hashes.OrderBy(item => item, StringComparer.Ordinal).ToArray());
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO TerminalBookPurges (EntityKey, BookId, BookFileId, PurgedAt, CandidateBlobHashesJson, PhysicallyReclaimedAt)
+            VALUES ($key, $bookId, $fileId, $purgedAt, $hashes, NULL)
+            ON CONFLICT(EntityKey) DO UPDATE SET
+                PurgedAt = excluded.PurgedAt,
+                CandidateBlobHashesJson = excluded.CandidateBlobHashesJson,
+                PhysicallyReclaimedAt = NULL;
+            """;
+        command.Parameters.AddWithValue("$key", entityKey);
+        command.Parameters.AddWithValue("$bookId", entry.BookId.ToString());
+        command.Parameters.AddWithValue("$fileId", (object?)fileId?.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("$purgedAt", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$hashes", hashesJson);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task RecordTrashSyncDeletionAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        Guid trashId,
+        CancellationToken cancellationToken)
+    {
+        if (!await TableExistsAsync(connection, transaction, "S3SyncDeletionLog", cancellationToken)) return;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
+            VALUES ('trash', $key, $deletedAt)
+            ON CONFLICT(EntityType, EntityKey) DO UPDATE SET
+                DeletedAt = excluded.DeletedAt
+            WHERE julianday(excluded.DeletedAt) > julianday(S3SyncDeletionLog.DeletedAt);
+            """;
+        command.Parameters.AddWithValue("$key", trashId.ToString());
+        command.Parameters.AddWithValue("$deletedAt", DateTimeOffset.UtcNow.ToString("O"));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static bool IsValidSha256Hex(string? value) =>
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
     private static async Task RestoreCollectionMembershipAsync(
         SqliteConnection connection,

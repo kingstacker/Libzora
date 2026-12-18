@@ -158,6 +158,30 @@ public sealed partial class S3SyncService : ISyncService
                 objects.Add(new LocalSyncObject(book.CoverHash!, path, "image/*"));
         }
 
+        foreach (var trashItem in snapshot.TrashItems ?? [])
+        {
+            var trashFiles = trashItem.Files is not null
+                ? trashItem.Files
+                : trashItem.File is not null ? [trashItem.File] : [];
+            foreach (var file in trashFiles)
+            {
+                if (!IsSha256(file.Sha256)) continue;
+                var relativePath = snapshot.LocalTrashFilePaths.GetValueOrDefault(TrashFileMapKey(trashItem.Id, file.Id));
+                var path = string.IsNullOrWhiteSpace(relativePath) ? null : ResolveDataPath(relativePath);
+                if (path is not null && File.Exists(path) && seen.Add(file.Sha256))
+                    objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream"));
+            }
+
+            if (IsSha256(trashItem.CoverHash)
+                && snapshot.LocalTrashCoverPaths.TryGetValue(trashItem.Id, out var coverRelative)
+                && ResolveDataPath(coverRelative) is { } coverPath
+                && File.Exists(coverPath)
+                && seen.Add(trashItem.CoverHash!))
+            {
+                objects.Add(new LocalSyncObject(trashItem.CoverHash!, coverPath, "image/*"));
+            }
+        }
+
         // Objects are content-addressed and immutable. Listing the object
         // prefix once avoids one HEAD round-trip for every file. If a backend
         // does not allow listing this prefix, fall back to the existing HEAD

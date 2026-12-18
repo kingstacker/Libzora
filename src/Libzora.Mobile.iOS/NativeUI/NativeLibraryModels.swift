@@ -13,6 +13,7 @@ struct LibraryBook: Decodable, Identifiable, Equatable {
     let favorite: Bool
     let readingStatus: Int
     let syncStatus: Int?
+    var hasLocalICloudDownload: Bool?
     let collectionIds: [String]
     let updatedAt: String
     let createdAt: String

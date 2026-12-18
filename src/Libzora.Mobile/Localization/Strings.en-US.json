@@ -1002,5 +1002,18 @@
   "查询注销进度": "Check account deletion status",
   "注销进度": "Account deletion status",
   "这台设备没有可查询的注销申请。请使用提交申请的设备查询。": "There is no deletion request to check on this device. Use the device that submitted the request.",
-  "暂时无法查询，请联网后重试。": "Status is unavailable. Connect to the internet and try again."
+  "暂时无法查询，请联网后重试。": "Status is unavailable. Connect to the internet and try again.",
+  "移除本机下载": "Remove Download",
+  "先校验 iCloud 副本，再移除这本书在本机的下载。书籍、封面和阅读记录会保留，可以重新下载。": "Libzora will verify your iCloud copy before removing the download from this device. Your book, cover, and reading history stay intact and can be downloaded again.",
+  "没有可移除的本机下载。": "There are no local downloads to remove.",
+  "已移除本机下载，iCloud 副本未改变。": "Local download removed. Your iCloud copy is unchanged.",
+  "有 {0} 项已永久删除，将在下次同步时释放云端文件。": "{0} permanently deleted item(s) will release their cloud files on the next sync.",
+  "管理订阅": "Manage Subscription",
+  "自动续期中，可随时在 Apple 订阅设置中更改或取消。": "Auto-renewing. You can change or cancel anytime in Apple subscription settings.",
+  "已取消自动续期，当前权益有效至 {0}。": "Auto-renewal is canceled. Your plan remains active until {0}.",
+  "账单宽限期内，请于 {0} 前更新付款方式，避免云同步中断。": "In billing grace period. Update your payment method before {0} to avoid interrupting cloud sync.",
+  "自动续费扣款失败，Apple 正在重试扣款；请前往 Apple 订阅设置更新付款方式，无需重新购买。": "Renewal payment failed and Apple is retrying billing. Update your payment method in Apple Subscription Settings — no need to purchase again.",
+  "当前已用空间超出套餐配额，新上传已暂停；仍可下载已有书籍，或在废纸篓彻底删除大文件并同步以释放空间。": "Your storage usage exceeds your plan quota, so new uploads are paused. You can still download existing books, or permanently delete large items from Trash and sync to free space.",
+  "已超出配额（{0}）": "Over quota ({0})",
+  "当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。": "This uses the Apple sandbox and will not charge you. During Beta testing, both 5 GB and 20 GB plans include 500 MB of test storage. Subscriptions are tied to the current Libzora account, and cloud space follows the server-verified entitlement."
 }

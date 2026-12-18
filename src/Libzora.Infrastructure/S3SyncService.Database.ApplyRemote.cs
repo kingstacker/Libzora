@@ -11,14 +11,26 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService
 {
-    private async Task<DatabaseMergeResult> ApplyRemoteSnapshotsAsync(
+    private Task<DatabaseMergeResult> ApplyRemoteSnapshotsAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot localSnapshot,
         S3SyncSnapshot? baselineSnapshot,
         IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ApplyRemoteSnapshotsCoreAsync(
+            client, settings, localSnapshot, baselineSnapshot, remoteSnapshots, progress, cancellationToken, null);
+
+    private async Task<DatabaseMergeResult> ApplyRemoteSnapshotsCoreAsync(
+        ISyncObjectStore client,
+        S3SyncSettings settings,
+        S3SyncSnapshot localSnapshot,
+        S3SyncSnapshot? baselineSnapshot,
+        IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken,
+        IReadOnlyList<S3SyncTerminalPurge>? terminalPurges)
     {
         var snapshots = remoteSnapshots
             .GroupBy(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId), StringComparer.OrdinalIgnoreCase)
@@ -556,6 +568,11 @@ public sealed partial class S3SyncService
                 FilterReadingTombstones(currentLocal.Tombstones, readingReset),
                 snapshots.SelectMany(snapshot => FilterReadingTombstones(snapshot.Tombstones ?? [], readingReset)));
             tombstoneIndex = BuildTombstoneIndex(localSnapshot.Tombstones);
+            var activeTerminalPurges = MergeTerminalPurges(
+                terminalPurges is { Count: > 0 } ? [new S3SyncSnapshot { TerminalPurges = terminalPurges.ToArray() }] : [],
+                [currentLocal],
+                snapshots);
+            EnforceTerminalPurgeFence(snapshots.Prepend(currentLocal), activeTerminalPurges);
             RefilterRemoteRows();
             foreach (var (id, prepared) in preparedFilesByLocalId.ToArray())
             {
@@ -1154,6 +1171,16 @@ public sealed partial class S3SyncService
                 cancellationToken);
 
             changed |= await SaveReadingMaterialBooksAsync(connection, transaction, retainedBooks, cancellationToken);
+            changed |= await ApplyRemoteTrashAndTerminalPurgesAsync(
+                connection,
+                transaction,
+                currentLocal,
+                activeTerminalPurges,
+                snapshots,
+                tombstoneIndex,
+                remoteOnlyFileHashes,
+                pathsToDelete,
+                cancellationToken);
 
             // Older snapshots can contain both the system "未收藏" row and
             // user-created collection rows. Keep the derived system view

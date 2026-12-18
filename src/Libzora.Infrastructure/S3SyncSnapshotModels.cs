@@ -34,6 +34,10 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     public List<S3SyncBookmark> Bookmarks { get; set; } = [];
     public List<S3SyncLayout> Layouts { get; set; } = [];
     public List<S3SyncReadingStats> ReadingStats { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncTrashItem[]? TrashItems { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncTerminalPurge[]? TerminalPurges { get; set; }
     public List<S3SyncTombstone> Tombstones { get; set; } = [];
     public DateTimeOffset? TombstonesPrunedBefore { get; set; }
 
@@ -45,6 +49,12 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
 
     [JsonIgnore]
     public Dictionary<Guid, string> LocalCoverPaths { get; } = [];
+
+    [JsonIgnore]
+    public Dictionary<string, string> LocalTrashFilePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public Dictionary<Guid, string> LocalTrashCoverPaths { get; } = [];
 
     // Captured in the same SQLite transaction as the reset generation and
     // reader rows, so a concurrent reset cannot re-label an old deletion.
@@ -360,4 +370,31 @@ internal abstract class S3SyncExtensibleData
     // Preserve the original field clock when an older client republishes it.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, DateTimeOffset>? ExtensionDataVersions { get; set; }
+}
+
+internal sealed class S3SyncTrashItem : S3SyncVersionedData
+{
+    public Guid Id { get; set; }
+    public LibraryTrashItemKind Kind { get; set; }
+    public Guid BookId { get; set; }
+    public Guid? BookFileId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? Format { get; set; }
+    public long Size { get; set; }
+    public DateTimeOffset DeletedAt { get; set; }
+    public S3SyncBook? Book { get; set; }
+    public List<S3SyncBookFile>? Files { get; set; }
+    public List<Guid>? CollectionIds { get; set; }
+    public S3SyncBookFile? File { get; set; }
+    public string? CoverHash { get; set; }
+    public string? CoverFileName { get; set; }
+}
+
+internal sealed class S3SyncTerminalPurge : S3SyncExtensibleData
+{
+    public string EntityKey { get; set; } = string.Empty;
+    public Guid BookId { get; set; }
+    public Guid? BookFileId { get; set; }
+    public DateTimeOffset PurgedAt { get; set; }
+    public List<string> CandidateBlobHashes { get; set; } = [];
 }

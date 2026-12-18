@@ -109,6 +109,7 @@ struct LibrarySnapshot: Decodable {
     let collections: [LibraryFolder]
     let preferences: MobilePreferences
     let continueBookId: String?
+    let canRemoveICloudDownload: Bool?
 }
 
 struct NativePromptChoice: Decodable {
@@ -242,6 +243,7 @@ final class NativeStore: ObservableObject {
     var canOpenReader: Bool {
         NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: onboardingConfirmed, debugBypass: bypassWelcome)
     }
+    @Published private(set) var canRemoveICloudDownload = false
     @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryLoadError: String?
     /// Isolated from `NativeStore.objectWillChange` so scroll-driven palette
@@ -677,6 +679,8 @@ final class NativeStore: ObservableObject {
         // Every assignment re-renders all tabs, even with an equal value.
         if library != value.books { library = value.books }
         if folders != value.collections { folders = value.collections }
+        let removalAllowed = value.canRemoveICloudDownload == true
+        if canRemoveICloudDownload != removalAllowed { canRemoveICloudDownload = removalAllowed }
         if revision == preferenceRevision && preferenceWrites == 0 { receivePreferences(value.preferences) }
         appliedLibraryRevision = refreshRevision
         if continueBookId != value.continueBookId { continueBookId = value.continueBookId }

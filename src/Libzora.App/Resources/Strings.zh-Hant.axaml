@@ -1800,7 +1800,7 @@
     <x:String x:Key="Ui.Auto.DA54722730A44FAB">請選擇要匯入的 S3 配置檔案。</x:String>
     <x:String x:Key="Ui.Auto.37E7E1EFA89D10E1">跳過 TLS 證書校驗（僅限本地測試）</x:String>
     <x:String x:Key="Ui.Auto.4B0555D62E5B60B5">這不是受支援的 Libzora S3 配置檔案。 </x:String>
-    <x:String x:Key="Ui.Auto.72251455F2297070">連接參數</x:String>
+    <x:String x:Key="Ui.Auto.72251455F2297070">連線參數</x:String>
     <x:String x:Key="Ui.Auto.AF350F4FDBDCDD84">連接參數檔案</x:String>
     <x:String x:Key="Ui.Auto.DC291AB0E7F0316E">閱讀布局</x:String>
     <x:String x:Key="Ui.Auto.78A18B97981E0E17">閱讀統計</x:String>
@@ -2611,7 +2611,7 @@
     <x:String x:Key="Ui.Auto.8CE8EBFC203CDCCD">取消任務並關閉</x:String>
     <x:String x:Key="Ui.Auto.CE7EF28B670ADE58">允許</x:String>
     <x:String x:Key="Ui.Auto.7BDD5CE1E298A972">重新加載</x:String>
-    <x:String x:Key="Ui.Auto.CCA50AC5654E5656">清空日誌</x:String>
+    <x:String x:Key="Ui.Auto.CCA50AC5654E5656">清除記錄</x:String>
     <x:String x:Key="Ui.Auto.5A8376197ED597AA">開發者模式：在頁面內右鍵可打開開發者工具</x:String>
     <x:String x:Key="Ui.Auto.10AF5F74DC7E5698">正在重新載入外掛…</x:String>
     <x:String x:Key="Ui.Auto.822FB37DBA29381A">選擇檔案</x:String>
@@ -2708,7 +2708,7 @@
     <x:String x:Key="Ui.Auto.C6EF2F54E9BB93F6">已在本機退出；伺服器暫時不可用，遠端會話將在到期後失效。</x:String>
     <x:String x:Key="Ui.Auto.D6D014E8EF305BDE">請輸入有效的帳號服務地址。</x:String>
     <x:String x:Key="Ui.Auto.0C1BFF9FE6C4F198">帳號服務須使用 HTTPS；本機驗證可使用 localhost 或 127.0.0.1。</x:String>
-    <x:String x:Key="Ui.Auto.58932E88B17999A3">使用者名需爲 3–32 位字母、數字、點、下劃線或連字符。</x:String>
+    <x:String x:Key="Ui.Auto.58932E88B17999A3">使用者名需為 3–32 位字母、數字、點、下劃線或連字元。</x:String>
     <x:String x:Key="Ui.Auto.B829E0D437BBA34D">密碼需爲 8–128 位，且不能全部爲空格。</x:String>
     <x:String x:Key="Ui.Auto.971C1182F4BC8D69">使用者名或密碼錯誤。</x:String>
     <x:String x:Key="Ui.Auto.00E77D637C46B7F2">該使用者名已註冊，請登入或換一個使用者名。</x:String>
@@ -2864,7 +2864,7 @@
     <x:String x:Key="Ui.Auto.558CB9D9B2BB5B06">請輸入有效的電子郵件地址。</x:String>
     <x:String x:Key="Ui.Auto.7030881D882360C5">該電子郵件已被其他帳號使用。</x:String>
     <x:String x:Key="Ui.Auto.0790932F305DCB81">該使用者名已註冊，請換一個使用者名。</x:String>
-    <x:String x:Key="Ui.Auto.3238F2F4BB4B33F0">請輸入當前密碼。</x:String>
+    <x:String x:Key="Ui.Auto.3238F2F4BB4B33F0">請輸入目前的密碼。</x:String>
     <x:String x:Key="Ui.Auto.F72ECF5321C6AAF7">當前密碼不正確。</x:String>
     <x:String x:Key="Ui.Auto.FD38D4FD462B7D05">新密碼不能與當前密碼相同。</x:String>
     <x:String x:Key="Ui.Auto.A1DB818E844942FC">帳號資料已更新。</x:String>
@@ -3026,7 +3026,7 @@
     <x:String x:Key="Ui.Auto.FF6BE25DE2B5CEB3">永久買斷</x:String>
     <x:String x:Key="Ui.Auto.0D8BDCDAF6C6BE59">一次付費，永久有效</x:String>
     <x:String x:Key="Ui.Auto.DCA793EFD7C4F418">存儲服務由你自行配置和管理，試用與買斷同步功能相同。</x:String>
-    <x:String x:Key="Ui.Auto.9D30779D91181EFD">自配 AI 接口</x:String>
+    <x:String x:Key="Ui.Auto.9D30779D91181EFD">自備 AI 介面</x:String>
     <x:String x:Key="Ui.Auto.D7283E5DA29C306A">多端進度、書籤、批註和書籍同步</x:String>
     <x:String x:Key="Ui.Auto.BE71A258BCA99D75">購買永久買斷</x:String>
     <x:String x:Key="Ui.Auto.DEE03C115116C4F3">買斷購買服務暫未開放，請稍後重新整理。</x:String>
@@ -3943,4 +3943,11 @@
     <x:String x:Key="Ui.Auto.27016F23B28AE005">目前未開放保留期內的完整匯出，請稍後再試。</x:String>
     <x:String x:Key="Ui.Auto.2CA71BC8683A3DF6">缺少下載單本書籍所需的雲端索引。未消耗匯出次數。</x:String>
     <x:String x:Key="Ui.Auto.AA4CBA438A1EB3F5">帳號服務傳回了無效的會員或裝置狀態。</x:String>
+    <x:String x:Key="Ui.Auto.9B2A52A5757B66EA">同步設定已變更，請重新開啟書籍選單。</x:String>
+    <x:String x:Key="Ui.Auto.6EF5B07D190584EF">已移除 {0} 個本機檔案，其餘檔案請重試。</x:String>
+    <x:String x:Key="Ui.Auto.0C25F85E592445C9">無法驗證 iCloud 副本，已保留本機檔案。</x:String>
+    <x:String x:Key="Ui.Auto.F25BE90C76FF7B34">有 {0} 項已永久刪除，將在下次同步時釋放雲端檔案。</x:String>
+    <x:String x:Key="Ui.Auto.91B2308EB2E316C2">本機檔案已變更，請重試。</x:String>
+    <x:String x:Key="Ui.Auto.11243B88CA259686">請先在目前的 iCloud 同步空間啟用隨需下載。</x:String>
+    <x:String x:Key="Ui.Auto.E0E8373895F80713">這本書尚未完整同步，已保留本機檔案。</x:String>
 </ResourceDictionary>

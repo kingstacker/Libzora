@@ -230,6 +230,15 @@ final class NativeShelfBookDestinations: ObservableObject {
                 onMultiSelect(book.id)
             })
         }
+        if store.canRemoveICloudDownload && book.hasLocalICloudDownload == true {
+            menuItems.append(NativeBookMenuItem(L("移除本机下载"), identifier: "book.action.removeICloudDownload",
+                                                systemImage: "arrow.down.circle") {
+                store.perform {
+                    try await store.command("book.removeICloudDownload", ["bookId": book.id])
+                    try await store.refreshLibrary()
+                }
+            })
+        }
         menuItems.append(contentsOf: [
             NativeBookMenuItem(L("加入收藏夹"), identifier: "book.action.collections", systemImage: "folder.badge.plus") {
                 NativeBookPreviewCenter.shared.dismiss(immediate: true)

@@ -723,9 +723,11 @@ internal sealed partial class IOSNativeFrontend
                 && !(readingStates.GetValueOrDefault(item.BookId) == LibraryReadingStatus.Unread
                     && _shell.Preferences.Current.HasManualReadingStatus(item.BookId, LibraryReadingStatus.Unread)))
             .OrderByDescending(item => item.UpdatedAt).Select(item => (Guid?)item.BookId).FirstOrDefault();
+        var showSyncStatus = _shell.Preferences.Current.ShowBookSyncStatus;
+        var canRemoveICloudDownload = await MayOfferICloudDownloadRemovalAsync(token);
         IReadOnlyDictionary<Guid, BookSyncStatus>? syncStatuses = null;
         if (!_shell.Services.NetworkPermit.IsCancellationRequested &&
-            _shell.Preferences.Current is { OnboardingAccepted: true, ShowBookSyncStatus: true })
+            _shell.Preferences.Current.OnboardingAccepted && (showSyncStatus || canRemoveICloudDownload))
         {
             using var badges = CancellationTokenSource.CreateLinkedTokenSource(token, _shell.Services.NetworkPermit);
             syncStatuses = await IOSNativeBookLibraryPolicy.OptionalSyncStatusesAsync(async badgeToken =>
@@ -739,11 +741,13 @@ internal sealed partial class IOSNativeFrontend
         _widgetSnapshots.Schedule();
         return Data(
             ("books", books.Select(book => BookData(book, progress.GetValueOrDefault(book.Id),
-                syncStatuses != null && syncStatuses.TryGetValue(book.Id, out var status) ? status : null)).ToArray()),
+                syncStatuses != null && syncStatuses.TryGetValue(book.Id, out var status) ? status : null,
+                showSyncStatus)).ToArray()),
             ("collections", collections.Select(item => Data(
                 ("id", item.Collection.Id), ("name", item.Collection.Name), ("count", item.BookCount),
                 ("automatic", MobileCollections.IsUncollected(item.Collection)))).ToArray()),
-            ("preferences", _shell.Preferences.Current), ("continueBookId", continueBookId));
+            ("preferences", _shell.Preferences.Current), ("continueBookId", continueBookId),
+            ("canRemoveICloudDownload", canRemoveICloudDownload));
     }
 
     // The native shelf retains its existing book snapshot; return matching IDs
@@ -766,14 +770,15 @@ internal sealed partial class IOSNativeFrontend
         return ids.ToArray();
     }
 
-    private object BookData(Book book, double progress, BookSyncStatus? syncStatus) => Data(
+    private object BookData(Book book, double progress, BookSyncStatus? syncStatus, bool showSyncStatus = true) => Data(
         ("id", book.Id), ("title", book.Title), ("authors", book.Authors), ("formats", book.FormatSummary),
         ("size", MobileFormat.Size(book.Files.Sum(file => file.Size))),
         ("coverPath", string.IsNullOrWhiteSpace(book.CoverPath) ? null
             : Path.IsPathRooted(book.CoverPath) ? book.CoverPath : Path.Combine(_shell.Modules.Paths.Data, book.CoverPath)),
         ("progress", progress), ("favorite", book.IsFavorite), ("readingStatus", (int)book.ReadingStatus),
         ("readingStatusExplicit", _shell.Preferences.Current.HasManualReadingStatus(book.Id, book.ReadingStatus)),
-        ("syncStatus", syncStatus is { } status ? (int?)status : null),
+        ("syncStatus", showSyncStatus && syncStatus is { } status ? (int?)status : null),
+        ("hasLocalICloudDownload", syncStatus is BookSyncStatus.Synced or BookSyncStatus.Downloaded),
         ("collectionIds", book.CollectionIds.ToArray()), ("updatedAt", book.UpdatedAt), ("createdAt", book.CreatedAt),
         ("description", book.Description), ("series", book.Series),
         ("seriesIndex", IOSNativeBookLibraryPolicy.FiniteSeriesIndex(book.SeriesIndex)),

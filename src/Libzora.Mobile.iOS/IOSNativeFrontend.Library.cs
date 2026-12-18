@@ -59,6 +59,9 @@ internal sealed partial class IOSNativeFrontend
                     await DeleteBookTtsCacheBestEffortAsync(deleteFiles, token);
                 }
                 break;
+            case "book.removeICloudDownload":
+                await RemoveICloudDownloadAsync(args, token);
+                break;
             case "book.deleteBatch":
                 return await DeleteBooksBatchAsync(args, token);
             case "book.kindle":
@@ -115,6 +118,8 @@ internal sealed partial class IOSNativeFrontend
                 return (await library.GetTrashItemsAsync(token)).Select(item => Data(
                     ("id", item.Id), ("title", item.DisplayTitle), ("detail", UiText.Localize(item.KindLabel) + " · " + UiText.Localize(item.SizeLabel)),
                     ("deletedAt", item.DeletedAt))).ToArray();
+            case "trash.status":
+                return Data(("pendingCloudPurgeCount", await library.GetPendingCloudPurgeCountAsync(token)));
             case "trash.restore":
                 await library.RestoreTrashItemAsync(Id(args, "id"), token);
                 break;
@@ -140,6 +145,42 @@ internal sealed partial class IOSNativeFrontend
             default: throw new InvalidOperationException(UiText.Get("未知书库操作：{0}", command));
         }
         return Data();
+    }
+
+    private async Task<bool> MayOfferICloudDownloadRemovalAsync(CancellationToken token)
+    {
+        if (!_shell.Preferences.Current.OnboardingAccepted
+            || _shell.Services.NetworkPermit.IsCancellationRequested
+            || _shell.Modules.Sync.Service is not S3SyncService service)
+            return false;
+        try
+        {
+            var current = await service.LoadLocalConnectionProfileAsync(token);
+            var settings = S3SyncSettings.Normalize(current.Settings);
+            return settings is { Enabled: true, Provider: SyncProvider.ICloud, ProviderChosenByUser: true, DownloadBookFilesOnSync: false }
+                && string.Equals(settings.EffectiveProviderId, SyncProviderIds.ICloud, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(settings.EncryptionKey);
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.Security.Cryptography.CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    private async Task RemoveICloudDownloadAsync(JsonElement args, CancellationToken token)
+    {
+        if (_reader is not null)
+            throw new InvalidOperationException(UiText.Get("当前正在阅读书籍，请先关闭阅读器。"));
+        if (_shell.Modules.Sync.Service is not S3SyncService service)
+            throw new InvalidOperationException(UiText.Get("当前平台不支持此同步方式。"));
+        var book = await GetBookAsync(args, token);
+        var current = await service.LoadLocalConnectionProfileAsync(token);
+        if (!await ConfirmAsync(UiText.Get("移除本机下载"),
+            UiText.Get("先校验 iCloud 副本，再移除这本书在本机的下载。书籍、封面和阅读记录会保留，可以重新下载。"),
+            UiText.Get("移除本机下载"))) return;
+        token.ThrowIfCancellationRequested();
+        var removed = await service.RemoveICloudBookLocalCopiesAsync(current, book, token);
+        PublishSuccessToast(removed == 0 ? UiText.Get("没有可移除的本机下载。") : UiText.Get("已移除本机下载，iCloud 副本未改变。"));
     }
 
     private async Task<Book> GetBookAsync(JsonElement args, CancellationToken token) =>

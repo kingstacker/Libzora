@@ -115,11 +115,14 @@ public sealed partial class S3SyncService : ISyncService
             local.Tombstones = MergeTombstones(
                 local.Tombstones,
                 remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []));
+            var mergedTerminalPurges = MergeTerminalPurges([local], remoteSnapshots);
+            EnforceTerminalPurgeFence(remoteSnapshots.Prepend(local), mergedTerminalPurges);
             var restoredEntityKeys = await ResolveLocalRestorationsAsync(
                 local,
                 state.LastUploadedSnapshot,
                 remoteSnapshots,
                 cancellationToken);
+            EnforceTerminalPurgeFence(remoteSnapshots.Prepend(local), mergedTerminalPurges, restoredEntityKeys);
             if (restoredEntityKeys.Count > 0)
             {
                 // Retain dominated tombstones as acknowledgements. Dropping
@@ -145,14 +148,15 @@ public sealed partial class S3SyncService : ISyncService
             await AssignTombstoneVersionsAsync(local, deviceId, cancellationToken);
 
             progress?.Report(UiText.Get("正在合并书籍和阅读数据…"));
-            var databaseResult = await ApplyRemoteSnapshotsAsync(
+            var databaseResult = await ApplyRemoteSnapshotsCoreAsync(
                 client,
                 normalized,
                 local,
                 state.LastUploadedSnapshot,
                 remoteSnapshots,
                 progress,
-                cancellationToken);
+                cancellationToken,
+                mergedTerminalPurges);
 
             // The database transaction commits before the remaining network
             // work. Persist the remote provenance immediately so a later
@@ -206,6 +210,11 @@ public sealed partial class S3SyncService : ISyncService
                 MergeTombstones(FilterReadingTombstones(detectedDeletions, finalSnapshot.ReadingDataReset), recordedTombstones),
                 options?.ConfirmedDeletionFingerprint);
             finalSnapshot.Tombstones = MergeTombstones(finalSnapshot.Tombstones, recordedTombstones);
+            var convergedTerminalPurges = MergeTerminalPurges(
+                mergedTerminalPurges.Count == 0 ? [] : [new S3SyncSnapshot { TerminalPurges = mergedTerminalPurges.ToArray() }],
+                [finalSnapshot]);
+            finalSnapshot.TerminalPurges = convergedTerminalPurges.Count == 0 ? null : convergedTerminalPurges.ToArray();
+            EnforceTerminalPurgeFence([finalSnapshot], convergedTerminalPurges);
             finalSnapshot.BlobNamingSalts = _blobNamingSession?.Salts is { Count: > 0 } salts ? salts.ToArray() : null;
             PreserveForwardCompatibleData(finalSnapshot, state.LastUploadedSnapshot, remoteSnapshots);
 
@@ -270,8 +279,11 @@ public sealed partial class S3SyncService : ISyncService
                 .Where(id => Guid.TryParse(id, out var parsed) && finalBookIds.Contains(parsed))
                 .ToList();
             state.RemoteOnlyFileHashes = remoteOnlyFileHashes
-                .Where(hash => finalSnapshot.Files.Any(file =>
-                        string.Equals(file.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                .Where(hash => (finalSnapshot.Files.Any(file =>
+                            string.Equals(file.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                        || (finalSnapshot.TrashItems ?? []).Any(item =>
+                            (item.Files ?? []).Any(file => string.Equals(file.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                            || string.Equals(item.File?.Sha256, hash, StringComparison.OrdinalIgnoreCase)))
                     && !finalSnapshot.Files.Any(file =>
                         string.Equals(file.Sha256, hash, StringComparison.OrdinalIgnoreCase)
                         && finalSnapshot.LocalFilePaths.TryGetValue(file.Id, out var relativePath)
@@ -286,6 +298,7 @@ public sealed partial class S3SyncService : ISyncService
                 cleanupWarning = await CleanupRemoteStorageAsync(
                     client,
                     normalized,
+                    storageIdentity,
                     deviceId,
                     finalSnapshot,
                     state,

@@ -176,7 +176,7 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
 
                 var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 host.NavigationCompleted += (_, args) => { if (args.IsSuccess) ready.TrySetResult(); };
-                host.Navigate(new Uri(chapterPath));
+                host.Navigate(new Uri(chapterPath), GetField<ReaderLayoutSettings>(reader, "_layout"), false, null, false);
                 await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
                 await host.EnsureCompleteLayoutAsync();
                 await Render();
@@ -515,7 +515,7 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
                 var renderedBaselineY = targetPage.Index * targetPage.Height + targetRun.OriginY - jumpedScroll;
                 Assert.InRange(renderedBaselineY, targetRun.FontSize * 1.5, targetPage.Height * 0.6);
 
-                typeof(ReaderPage).GetMethod("StopScrollInertia", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(reader, null);
+                typeof(ReaderPage).GetMethod("StopScrollInertia", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(reader, [false]);
                 host.SeekToPixelScroll(0);
                 // One finger movement crosses the seam, then reverses slightly
                 // before the asynchronous promotion commits. Every signed pixel

@@ -258,6 +258,9 @@ internal static class IOSNativeRequestPolicy
     internal static bool MayPreviewICloud(S3SyncSettings profile) =>
         profile == new S3SyncSettings { EncryptionKey = profile.EncryptionKey, AccountRegion = profile.AccountRegion };
 
+    internal static bool RequiresLibrarySyncConfirmation(string command, bool confirmed, S3SyncSettings draft) =>
+        !confirmed && (command == "settings.sync.test" || command == "settings.sync.save" && draft.Enabled);
+
     internal static bool MayRunSavedSync(S3SyncSettings saved, string? selectedProviderId) =>
         saved.Enabled && !string.IsNullOrEmpty(selectedProviderId)
             && (selectedProviderId != OfficialCloudProviderFactory.ProviderId || saved.Provider == SyncProvider.OfficialCloud)

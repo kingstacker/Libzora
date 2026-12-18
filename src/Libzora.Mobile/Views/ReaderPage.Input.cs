@@ -420,11 +420,9 @@ public partial class ReaderPage
         var dt = (nowTicks - _lastDragTicks) / (double)Stopwatch.Frequency;
         if (dt > 0.002)
         {
-            var instantVelocityX = (current.X - _lastDragX) / dt;
-            _dragVelocityX = _dragVelocityX * 0.4 + instantVelocityX * 0.6;
+            _dragVelocityX = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityX, current.X - _lastDragX, dt);
             _lastDragX = current.X;
-            var instantVelocityY = (current.Y - _lastDragY) / dt;
-            _dragVelocityY = _dragVelocityY * 0.4 + instantVelocityY * 0.6;
+            _dragVelocityY = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityY, current.Y - _lastDragY, dt);
             _lastDragY = current.Y;
             _lastDragTicks = nowTicks;
         }
@@ -598,12 +596,15 @@ public partial class ReaderPage
         {
             _interactiveDrag = null;
             ConsumeSurfaceRelease(e);
+            var age = _lastDragTicks > 0
+                ? (Stopwatch.GetTimestamp() - _lastDragTicks) / (double)Stopwatch.Frequency : 0;
+            var velocityX = MobileReaderScrollPhysics.ReleaseFingerVelocity(_dragVelocityX, age);
             var forwardFlick = _interactiveDragVisualDirection >= 0
-                ? _dragVelocityX < -260
-                : _dragVelocityX > 260;
+                ? velocityX < -260
+                : velocityX > 260;
             var backwardFlick = _interactiveDragVisualDirection >= 0
-                ? _dragVelocityX > 260
-                : _dragVelocityX < -260;
+                ? velocityX > 260
+                : velocityX < -260;
             var commit = !backwardFlick && (drag.Progress >= 0.25 || forwardFlick);
             _ = FinishInteractiveDragAsync(drag, commit);
             return;
@@ -627,7 +628,7 @@ public partial class ReaderPage
                     var now = Stopwatch.GetTimestamp();
                     var elapsed = (now - _lastDragTicks) / (double)Stopwatch.Frequency;
                     if (elapsed > 0.002)
-                        _dragVelocityY = _dragVelocityY * 0.4 + finalDelta / elapsed * 0.6;
+                        _dragVelocityY = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityY, finalDelta, elapsed);
                     _lastDragTicks = now;
                 }
                 StartScrollInertia(scrollHost);

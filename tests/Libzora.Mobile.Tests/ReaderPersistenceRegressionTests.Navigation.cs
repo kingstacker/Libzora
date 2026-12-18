@@ -72,7 +72,7 @@ public sealed partial class ReaderPersistenceRegressionTests
         using var state = await ReaderState.CreateAsync();
         Set(state.Reader, "_epubPosition", 345d);
         await JumpToFigure(state);
-        typeof(ReaderPage).GetMethod("ApplyScrollUpdate", PrivateInstance)!.Invoke(state.Reader, [0d, 999d]);
+        typeof(ReaderPage).GetMethod("ApplyScrollUpdate", PrivateInstance)!.Invoke(state.Reader, [0d, 999d, true]);
         Assert.False(state.Reader.GetNativeState().FootnoteReturnVisible);
         Assert.False((bool)Field("_footnoteProgressSuppressed").GetValue(state.Reader)!);
         await state.Reader.PauseAsync();
@@ -85,7 +85,7 @@ public sealed partial class ReaderPersistenceRegressionTests
         using var state = await ReaderState.CreateAsync();
         await JumpToFigure(state);
         Set(state.Reader, "_footnoteNavigationInFlight", true);
-        typeof(ReaderPage).GetMethod("ApplyScrollUpdate", PrivateInstance)!.Invoke(state.Reader, [0d, 500d]);
+        typeof(ReaderPage).GetMethod("ApplyScrollUpdate", PrivateInstance)!.Invoke(state.Reader, [0d, 500d, true]);
         Assert.True(state.Reader.GetNativeState().FootnoteReturnVisible);
         Set(state.Reader, "_footnoteNavigationInFlight", false);
         typeof(ReaderPage).GetMethod("OnReaderWebMessage", PrivateInstance)!.Invoke(state.Reader,

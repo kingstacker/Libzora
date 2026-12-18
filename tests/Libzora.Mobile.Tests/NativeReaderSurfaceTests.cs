@@ -314,6 +314,7 @@ public sealed class NativeReaderSurfaceTests(MobileUiSession session)
         var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
             new UnavailableBookFormatConverter(), new NoFileImportSource());
         using var modules = MobileComposition.Create(services);
+        paths = modules.Paths;
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
         await modules.Library.Books.InitializeAsync();
         await modules.Reader.Data.InitializeAsync();

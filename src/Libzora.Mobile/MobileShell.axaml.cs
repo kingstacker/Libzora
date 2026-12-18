@@ -200,7 +200,7 @@ public partial class MobileShell : UserControl
         RunBackupAsync(path, restore: true, token);
 
     public Task EnsureBackupEncryptionAsync(CancellationToken token = default) =>
-        new AppBackupService(_services.Paths, _services.SecretProtector).EnsureEncryptionConfiguredAsync(token);
+        _modules.Library.Backups.EnsureEncryptionConfiguredAsync(token);
 
     private async Task RunBackupAsync(string path, bool restore, CancellationToken token)
     {
@@ -224,7 +224,7 @@ public partial class MobileShell : UserControl
         {
             using var lease = await MobileDataCoordinator.BeginRestoreAsync(token)
                 ?? throw new InvalidOperationException("数据操作暂不可用，请重新启动应用。");
-            var backup = new AppBackupService(_services.Paths, _services.SecretProtector);
+            var backup = _modules.Library.Backups;
             if (restore)
             {
                 try

@@ -523,6 +523,9 @@ public partial class ReaderPage
         return href;
     }
 
+    // A raw filesystem path parsed as a file URI does not resolve relative
+    // references (`#fragment` or `chapter.xhtml#id`) on Unix; reparse the
+    // explicit absolute URI before using it as a base.
     private bool TryResolveChapterHref(string? href, out Uri target)
     {
         target = null!;
@@ -533,7 +536,8 @@ public partial class ReaderPage
             return true;
         }
         if (_epubDocument is { } document && _chapterIndex >= 0 && _chapterIndex < document.Chapters.Count
-            && Uri.TryCreate(new Uri(document.Chapters[_chapterIndex]), href, out var resolved))
+            && Uri.TryCreate(document.Chapters[_chapterIndex], UriKind.Absolute, out var chapter) && chapter.IsFile
+            && Uri.TryCreate(new Uri(chapter.AbsoluteUri), href, out var resolved))
         {
             target = resolved;
             return true;

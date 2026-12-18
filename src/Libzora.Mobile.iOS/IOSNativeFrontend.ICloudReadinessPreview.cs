@@ -11,6 +11,14 @@ internal sealed partial class IOSNativeFrontend
     private int _iCloudPreviewRechecks;
     private bool _previewBackupKeySaved;
     private bool _previewSyncEnabled;
+    private bool _previewSyncResumed;
+    private bool _previewLibraryConfirmed;
+
+    private bool NeedsPreviewSyncConfirmation(string command, JsonElement args) =>
+        Foundation.NSBundle.MainBundle.BundleIdentifier == "com.kingstacker.libzora.nativepreview"
+        && Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-cloud-sync=new-account")
+        && !_previewLibraryConfirmed && args.TryGetProperty("settings", out var draft)
+        && (command == "settings.sync.test" || command == "settings.sync.save" && Flag(draft, "enabled"));
     private SyncProvider _previewSyncProvider;
     private readonly AccountUser _syncPreviewUser = new(Guid.NewGuid(), "sync_preview");
 
@@ -23,9 +31,10 @@ internal sealed partial class IOSNativeFrontend
         var memberMode = arguments.FirstOrDefault(value => value.StartsWith("--libzora-test-cloud-sync=", StringComparison.Ordinal))
             ?.Split('=', 2)[1];
         var fakeICloud = arguments.Contains("--libzora-test-icloud-readiness");
-        if (!fakeICloud && memberMode is not ("free" or "paid" or "paid-no-key" or "signed-out")) return false;
-        var paid = memberMode is "paid" or "paid-no-key";
-        var hasKey = memberMode == "paid" || _previewBackupKeySaved;
+        if (!fakeICloud && memberMode is not ("free" or "paid" or "paid-no-key" or "signed-out" or "paused" or "new-account")) return false;
+        var paused = memberMode == "paused" && !_previewSyncResumed;
+        var paid = memberMode is "paid" or "paid-no-key" or "paused" or "new-account";
+        var hasKey = memberMode is "paid" or "paused" or "new-account" || _previewBackupKeySaved;
         var generation = memberMode is not null ? 50L : 0L;
         if (memberMode is not null && command == "settings.account.get")
         {
@@ -38,9 +47,12 @@ internal sealed partial class IOSNativeFrontend
         {
             result = Data(("settings", SyncFormData(new S3SyncSettings
             {
-                Provider = fakeICloud ? SyncProvider.ICloud : _previewSyncProvider, Prefix = "preview",
+                Provider = fakeICloud || paused ? SyncProvider.ICloud : _previewSyncProvider, Prefix = "preview",
+                ProviderChosenByUser = paused || _previewSyncResumed,
                 AutomaticSyncEnabled = paid, Enabled = _previewSyncEnabled
-            })), ("summary", paid ? "" : memberMode == "free" ? UiText.Get("需要试用会员或永久会员。")
+            })), ("suspended", paused), ("summary", paused ? UiText.Get("同步已暂停，原配置已保留。请手动恢复同步。")
+                : memberMode == "new-account" && !_previewSyncEnabled ? UiText.Get("尚未启用同步")
+                : paid ? "" : memberMode == "free" ? UiText.Get("需要试用会员或永久会员。")
                     : SyncAccessMessage(SyncBuyoutSession.SignIn)),
                 ("hasKey", hasKey), ("enabled", _previewSyncEnabled), ("sessionGeneration", generation),
                 ("access", paid ? Data(("syncUntil", 0L)) : null), ("providers", new[]
@@ -91,12 +103,18 @@ internal sealed partial class IOSNativeFrontend
             {
                 _previewSyncEnabled = Flag(payload, "enabled");
                 _previewSyncProvider = provider;
+                _previewSyncResumed = true;
             }
             result = command == "settings.sync.access" ? Data(("syncUntil", 0L)) : Data(("message", UiText.Get("连接成功")));
             return true;
         }
         if (command == "settings.sync.readiness")
         {
+            if (memberMode == "paused")
+            {
+                result = new SyncProviderReadiness(SyncProviderReadinessState.Ready);
+                return true;
+            }
             if (Flag(args, "recheck")) _iCloudPreviewRechecks++;
             result = _iCloudPreviewRechecks switch
             {

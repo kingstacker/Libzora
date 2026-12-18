@@ -263,6 +263,7 @@ struct SyncFormSnapshot: Decodable {
     let summary: String
     let providers: [NativeSyncProviderOption]?
     let officialCandidate: Bool?
+    let suspended: Bool?
 }
 
 struct AiForm: Codable {

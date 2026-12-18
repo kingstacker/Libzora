@@ -40,6 +40,12 @@ internal sealed partial class IOSNativeFrontend
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;
+        if (NeedsPreviewSyncConfirmation(command, args))
+        {
+            if (!await ConfirmLibrarySyncAsync(token))
+                throw new InvalidOperationException(UiText.Get("已取消，未启用同步。"));
+            _previewLibraryConfirmed = true;
+        }
         if (TryICloudReadinessPreview(command, args, out var iCloudPreview)) return iCloudPreview;
         if (await TryAccountSecurityPreviewAsync(command, args) is { } securityPreview) return securityPreview;
 #endif

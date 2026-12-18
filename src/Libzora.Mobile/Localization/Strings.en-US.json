@@ -1,4 +1,12 @@
 {
+  "登录 Libzora 账号后可使用同步，本地阅读和备份不受影响。": "Sign in to Libzora to use sync. Local reading and backups are unaffected.",
+  "同步已暂停，原配置已保留。请手动恢复同步。": "Sync is paused and your settings are saved. Resume sync when you are ready.",
+  "恢复同步": "Resume sync",
+  "尚未启用同步": "Sync is not enabled",
+  "将本机书库同步至当前账号？": "Sync this device’s library with the current account?",
+  "本机现有书籍、批注和阅读进度将与当前账号对应的云端书库合并，不会迁移原账号的云端数据。同步将使用「备份与恢复」中设置的密钥；其他设备需使用相同密钥。": "Books, annotations, and reading progress on this device will merge with the current account’s cloud library. The previous account’s cloud data will not be transferred. Sync will use the key set in Backup & Restore; use the same key on your other devices.",
+  "确认并继续": "Confirm and continue",
+  "已取消，未启用同步。": "Canceled. Sync was not enabled.",
   "Apple 退款消费信息": "Apple refund information",
   "允许向 Apple 提交": "Allow sharing with Apple",
   "允许向 Apple 提交退款消费信息？": "Share refund information with Apple?",

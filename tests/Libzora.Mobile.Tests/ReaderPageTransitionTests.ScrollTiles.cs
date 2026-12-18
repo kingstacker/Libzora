@@ -18,29 +18,42 @@ public sealed partial class ReaderPageTransitionTests
         fixture.Host.SeekToPixelScroll(20);
         await Render();
         DrawHost(fixture.Host);
+        await WaitForNeighbourAsync(fixture.Host);
         var tiles = GetField<object>(fixture.Host, "_scrollTiles");
         var before = TileCounter(tiles, "PaintCount");
-        var clock = Stopwatch.StartNew();
-        for (var step = 0; step < 60; step++)
+        // Best of several trials keeps wall-clock noise from a loaded test host
+        // from deciding a micro-benchmark whose margins are small.
+        var cachedMilliseconds = double.MaxValue;
+        for (var trial = 0; trial < 3; trial++)
         {
-            fixture.Host.ScrollByPixel(1);
+            fixture.Host.SeekToPixelScroll(20);
             DrawHost(fixture.Host);
+            var clock = Stopwatch.StartNew();
+            for (var step = 0; step < 60; step++)
+            {
+                fixture.Host.ScrollByPixel(1);
+                DrawHost(fixture.Host);
+            }
+            cachedMilliseconds = Math.Min(cachedMilliseconds, clock.Elapsed.TotalMilliseconds);
         }
         Assert.Equal(before, TileCounter(tiles, "PaintCount"));
         Assert.True(TileCounter(tiles, "HitCount") >= 60);
         Assert.Null(GetField<object?>(fixture.Host, "_bitmap"));
-        var cachedMilliseconds = clock.Elapsed.TotalMilliseconds;
         fixture.Host.UseCachedScrollRendering = false;
-        fixture.Host.SeekToPixelScroll(20);
-        DrawHost(fixture.Host);
-        clock.Restart();
-        for (var step = 0; step < 60; step++)
+        var legacyMilliseconds = double.MaxValue;
+        for (var trial = 0; trial < 3; trial++)
         {
-            fixture.Host.ScrollByPixel(1);
+            fixture.Host.SeekToPixelScroll(20);
             DrawHost(fixture.Host);
+            var clock = Stopwatch.StartNew();
+            for (var step = 0; step < 60; step++)
+            {
+                fixture.Host.ScrollByPixel(1);
+                DrawHost(fixture.Host);
+            }
+            legacyMilliseconds = Math.Min(legacyMilliseconds, clock.Elapsed.TotalMilliseconds);
         }
-        var legacyMilliseconds = clock.Elapsed.TotalMilliseconds;
-        output.WriteLine($"60-frame warm scroll: tile renderer {cachedMilliseconds:F2} ms, legacy raster renderer {legacyMilliseconds:F2} ms; 0 tile repaints.");
+        output.WriteLine($"60-frame warm scroll (best of 3): tile renderer {cachedMilliseconds:F2} ms, legacy raster renderer {legacyMilliseconds:F2} ms; 0 tile repaints.");
         Assert.True(cachedMilliseconds < legacyMilliseconds,
             $"Cached scrolling must beat repainting text on every frame ({cachedMilliseconds:F2} ms vs {legacyMilliseconds:F2} ms).");
     }, CancellationToken.None);
@@ -109,29 +122,40 @@ public sealed partial class ReaderPageTransitionTests
         fixture.Host.SeekToPixelScroll(20);
         await Render();
         DrawHost(fixture.Host);
+        await WaitForNeighbourAsync(fixture.Host);
         var tiles = GetField<object>(fixture.Host, "_scrollTiles");
         var before = TileCounter(tiles, "PaintCount");
-        var clock = Stopwatch.StartNew();
-        for (var step = 0; step < 60; step++)
+        var cachedMilliseconds = double.MaxValue;
+        for (var trial = 0; trial < 3; trial++)
         {
-            fixture.Host.ScrollByPixel(1);
+            fixture.Host.SeekToPixelScroll(20);
             DrawHost(fixture.Host);
+            var clock = Stopwatch.StartNew();
+            for (var step = 0; step < 60; step++)
+            {
+                fixture.Host.ScrollByPixel(1);
+                DrawHost(fixture.Host);
+            }
+            cachedMilliseconds = Math.Min(cachedMilliseconds, clock.Elapsed.TotalMilliseconds);
         }
         Assert.Equal(before, TileCounter(tiles, "PaintCount"));
         Assert.True(TileCounter(tiles, "HitCount") >= 60);
         Assert.Null(GetField<object?>(fixture.Host, "_bitmap"));
-        var cachedMilliseconds = clock.Elapsed.TotalMilliseconds;
         fixture.Host.UseCachedScrollRendering = false;
-        fixture.Host.SeekToPixelScroll(20);
-        DrawHost(fixture.Host);
-        clock.Restart();
-        for (var step = 0; step < 60; step++)
+        var legacyMilliseconds = double.MaxValue;
+        for (var trial = 0; trial < 3; trial++)
         {
-            fixture.Host.ScrollByPixel(1);
+            fixture.Host.SeekToPixelScroll(20);
             DrawHost(fixture.Host);
+            var clock = Stopwatch.StartNew();
+            for (var step = 0; step < 60; step++)
+            {
+                fixture.Host.ScrollByPixel(1);
+                DrawHost(fixture.Host);
+            }
+            legacyMilliseconds = Math.Min(legacyMilliseconds, clock.Elapsed.TotalMilliseconds);
         }
-        var legacyMilliseconds = clock.Elapsed.TotalMilliseconds;
-        output.WriteLine($"60-frame webtoon warm scroll: tile renderer {cachedMilliseconds:F2} ms, legacy raster renderer {legacyMilliseconds:F2} ms; 0 tile repaints.");
+        output.WriteLine($"60-frame webtoon warm scroll (best of 3): tile renderer {cachedMilliseconds:F2} ms, legacy raster renderer {legacyMilliseconds:F2} ms; 0 tile repaints.");
         Assert.True(cachedMilliseconds < legacyMilliseconds,
             $"Cached webtoon scrolling must beat repainting on every frame ({cachedMilliseconds:F2} ms vs {legacyMilliseconds:F2} ms).");
     }, CancellationToken.None);
@@ -160,11 +184,53 @@ public sealed partial class ReaderPageTransitionTests
     private static long TileCounter(object cache, string name) =>
         (long)cache.GetType().GetProperty(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cache)!;
 
+    [Fact]
+    public Task VisibleOnlyBudgetDoesNotScheduleAnEndlessPrewarm() => session.Session.Dispatch(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([300, 300, 28]);
+        var host = fixture.Host;
+        DrawHost(host);
+        var original = GetField<object>(host, "_scrollTiles");
+        var type = original.GetType();
+        var snapshot = type.GetProperty("Snapshot", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var empty = Activator.CreateInstance(type, 32L * 1024 * 1024)!;
+        SetField(host, "_scrollTiles", empty);
+        try
+        {
+            DrawHost(host);
+            var (_, bytes) = ((int, long))snapshot.GetValue(empty)!;
+            Assert.True(bytes > 0);
+            var visibleOnly = Activator.CreateInstance(type, bytes)!;
+            SetField(host, "_scrollTiles", visibleOnly);
+            DrawHost(host);
+            Assert.Null(GetField<object?>(host, "_bitmap"));
+            Assert.Equal(int.MinValue, GetField<int>(host, "_scrollPrewarmTileIndex"));
+            Assert.False(GetField<Avalonia.Threading.DispatcherTimer>(host, "_scrollTilePrewarmTimer").IsEnabled);
+        }
+        finally
+        {
+            ((IDisposable)original).Dispose();
+            if (!ReferenceEquals(empty, GetField<object>(host, "_scrollTiles"))) ((IDisposable)empty).Dispose();
+        }
+    }, CancellationToken.None);
+
+    private static async Task WaitForNeighbourAsync(NativeReaderHost host)
+    {
+        // Wait for actual prewarming instead of assuming a timer has fired.
+        await WaitUntil(() =>
+        {
+            if (GetField<bool>(host, "_scrollPrewarmReady")) DrawHost(host);
+            return GetField<int>(host, "_scrollPrewarmTileIndex") == int.MinValue;
+        });
+    }
+
     private static void DrawHost(NativeReaderHost host)
     {
-        var drawing = new DrawingGroup();
-        using var context = drawing.Open();
-        host.Render(context);
+        // DrawingGroup's recording context cannot draw cached bitmaps in
+        // Avalonia 12. Render through the real Skia-backed target instead.
+        using var target = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(host.Bounds.Width),
+            (int)Math.Ceiling(host.Bounds.Height)), new Vector(96, 96));
+        target.Render(host);
     }
 
     private static byte[] CaptureHost(NativeReaderHost host)

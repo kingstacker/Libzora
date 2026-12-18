@@ -353,6 +353,7 @@ public sealed partial class ReaderPersistenceRegressionTests(MobileUiSession ses
             var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
                 new UnavailableBookFormatConverter(), new NoFileImportSource());
             var modules = MobileComposition.Create(services);
+            paths = modules.Paths;
             await modules.Reader.Data.InitializeAsync();
             var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
             var book = new Book { Id = Guid.NewGuid(), Title = "阅读保存回归" };
@@ -363,10 +364,16 @@ public sealed partial class ReaderPersistenceRegressionTests(MobileUiSession ses
             var host = new NativeReaderHost();
             var body = Path.Combine(root, "body.xhtml");
             var notes = Path.Combine(root, "notes.xhtml");
+            await System.IO.File.WriteAllTextAsync(body,
+                "<html><body><p id='ref-1'>Body text with a note reference.</p><div style='page-break-before:always'></div><table id='figure'><tr><td>Figure</td></tr></table></body></html>");
+            await System.IO.File.WriteAllTextAsync(notes, "<html><body><p id='note'>Note definition.</p></body></html>");
             Set(reader, "_readerHost", host);
             Set(reader, "_bookFile", file);
             Set(reader, "_epubDocument", new EpubReaderDocument(root, [body, notes], [], ["正文", "注释"]));
             Set(reader, "_ready", true);
+            // A ready reader must have a committed host chapter matching its
+            // document; synthetic readiness alone is no longer a valid position.
+            await LoadChapter(host, body);
             // Tests inject exact pending seconds rather than depending on
             // filesystem speed or a wall-clock boundary during setup.
             PauseClock(reader);
@@ -374,7 +381,7 @@ public sealed partial class ReaderPersistenceRegressionTests(MobileUiSession ses
             {
                 Root = root, Paths = paths, Modules = modules, Shell = shell,
                 Book = book, File = file, Reader = reader, Host = host,
-                Note = new NativeReaderFootnote(1, true, "注释", new Uri(body).AbsoluteUri + "#note",
+                Note = new NativeReaderFootnote(1, true, "注释", new Uri(notes).AbsoluteUri + "#note",
                     "原注", false, true, NativeReaderFootnoteAnchor.Empty, null)
             };
         }

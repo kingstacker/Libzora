@@ -59,6 +59,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             if (action == "register") User = User with { Email = credentials.Email!.Trim() };
             CurrentDeviceId = credentials.DeviceId;
             Revoked = false;
+            _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             Devices.Clear();
             Devices.Add(new(CurrentDeviceId, credentials.DeviceName, credentials.Platform, "active", Now, Now));
             Devices.Add(new(OtherDeviceId, "Fictional second device", "iOS", "active", Now, Now));
@@ -87,6 +88,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             }
             CurrentDeviceId = apple.DeviceId;
             Revoked = false;
+            _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             Devices.Clear();
             Devices.Add(new(CurrentDeviceId, apple.DeviceName, apple.Platform, "active", Now, Now));
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse

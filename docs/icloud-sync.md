@@ -1,4 +1,4 @@
-# iCloud 同步
+# iCloud 同步（CloudKit V2）
 
 ## 使用
 
@@ -6,19 +6,23 @@ iPhone、iPad 和 macOS 提供 **iCloud** 同步。Windows、Linux 继续使用 
 
 1. 在设备的系统设置中登入 Apple 账户，在 Libzora 登入具有同步权益的账号。有效的 7 天试用与永久会员均可使用同步。
 2. 在「备份与恢复」设置同步加密密钥。其他设备使用同一 Apple 账户、同一 Libzora 账号及区域、同一个密钥。
-3. 在「同步」选择 **iCloud** 并打开开关。不需要输入目录前缀、服务器地址或 Apple 密码。不开启“同步时下载书籍文件”时，先同步书目，打开书籍时再下载正文。
+3. 在「同步」选择 **iCloud** 并打开开关。不需要输入目录前缀、服务器地址或 Apple 密码。不开启“同步时下载书籍文件”时，先同步书目，打开书籍时再下载正文；iOS 长按已同步书籍菜单可通过「移除本机下载」校验云端副本后仅释放本机空间。
 
-iCloud 使用自己的 Apple 存储空间。关闭同步、试用到期或系统账户切换不会删除本地书库或云端数据。旧版 iCloud Drive 连接不会自动开启 CloudKit；原云盘文件保持不动，也不会自动复制。若原先另一台设备只有云端正文，在升级前先从旧版下载到本地并备份，再用资料最完整的设备开启 CloudKit。不要在仍需旧云端数据时删除旧连接或旧文件。
+iCloud 使用自己的 Apple 存储空间。关闭同步、试用到期或系统账户切换不会删除本地书库或云端数据。
 
-## 储存和安全
+## 储存、回收站与彻底清理
 
-iOS、iPadOS 和 macOS 共同使用 Apple 私有 CloudKit 数据库的默认区域。记录命名空间由 Libzora 账号、服务和区域自动确定，独立于设备、旧前缀和密钥。密钥不上传、不进入连接参数或普通备份。书籍/封面对象和设备快照延用现有端侧加密协议；不同密钥不能写入另一设备已有的加密快照。数据库同步不是复制正在运行的 SQLite 文件。
+iOS、iPadOS 和 macOS 共同使用 Apple 私有 CloudKit 数据库中的 **V2 独立私有自定义原子区域**（`lz-sync-v2-<hash>`，按容器、Libzora 账号、服务地址与区域派生）。密钥不上传、不进入连接参数或普通备份；书籍/封面对象和设备快照沿用端侧加密与 HMAC 混淆路径协议，不同密钥不能写入另一设备已有的加密快照。
 
-CloudKit 读取设备快照和附件不依赖本地云盘占位文件。出错、超时、系统账户变更及配额不足不会当成已经同步。设备快照用该命名空间下的独立索引直接读取，不依赖可能延迟的记录查询。只有 CloudKit 明确返回该索引不存在，才允许视作新空间；新增设备使用版本检查更新索引。首版保留保守的远端清理策略，不启用远端快照回收或附件垃圾回收。S3 和 WebDAV 仍沿用原来的地址、目录和凭据配置。
+- **同区原子清单（`ctrl-v2`）**：每次上传或删除均在同一个支持 `CKRecordZoneCapabilityAtomic` 的自定义区域内，以 `CKRecordSaveIfServerRecordUnchanged` 条件事务同时提交对象变更与加密空间内的 `ctrl-v2` 清单记录，不依赖延迟的 CloudKit 查询，也不存在半写入或残留清单。
+- **云同步回收站与不可逆彻底删除**：
+  - 将书籍移入回收站后，回收站条目随快照同步到其他设备与冷重装设备，且受引用的书籍正文与封面对象在云端完整保留，随时可从云端恢复并按需下载。
+  - 在回收站执行永久删除 / 清空回收站时，本地同一事务写入不可逆终态栅栏（`TerminalBookPurges`）并随快照同步；离线旧设备即使之后修改该书目并同步，也不会让已彻底清理的书籍复活。
+  - 下一次同步时，同步引擎重新汇总全部活跃书籍、阅读资料与回收站条目，仅对已无任何引用的候选对象在同区原子事务内执行批量物理删除（`DeleteBatchAsync`），并在删除后逐条复核确认云端记录已不存在（`CKErrorUnknownItem`）后才标记已释放。与其他未删除书籍共享同一正文/封面 SHA-256 的对象会完整保留。
 
 ## Apple 配置
 
-- 在同一个 Apple Developer team，将 iOS App ID 及 macOS App ID 关联同一个 iCloud 容器，启用 CloudKit，使用带该能力的描述文件。保留现有 CloudDocuments 权限以兼容旧版本和签名配置；新同步不访问旧目录。
-- CloudKit Development 验证 iPhone / macOS 同一测试账号往返，以及换账号、错密钥、断网、大文件及取消。模拟器、模拟传输层和无描述文件的 Mac 构建不能代替签名真机测试。
-- CloudKit schema 为 `LibzoraObject`（`spaceKey`、`objectKey`: String，`payload`: Asset，`snapshotKeys`: String List）。在 Development 验证记录和字段后，经发布确认再部署 schema；部署并不会把测试账号的数据带到 Production。[Apple：部署 CloudKit schema](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema)
+- 在同一个 Apple Developer team，将 iOS App ID 及 macOS App ID 关联同一个 iCloud 容器，启用 CloudKit，使用带该能力的描述文件。
+- CloudKit Development 验证 iPhone / macOS 同一测试账号往返（含移入回收站、冷重装恢复、永久删除立即释放云端文件、共享文件保留及离线旧端防复活），以及换账号、错密钥、断网、大文件及取消。模拟器、模拟传输层和无描述文件的 Mac 构建不能代替签名真机测试。
+- CloudKit schema 为 `LibzoraObject`（`spaceKey`、`objectKey`: String，`payload`: Asset）。在 Development 验证记录和字段后，经发布确认再部署 schema；部署并不会把测试账号的数据带到 Production。[Apple：部署 CloudKit schema](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema)
 - iOS 真机签名及小组件权限参考 [iOS 开发](ios-development.md)；macOS Developer ID、公证和嵌入描述文件参考 [macOS 签名与公证](macos-notarization.md)。

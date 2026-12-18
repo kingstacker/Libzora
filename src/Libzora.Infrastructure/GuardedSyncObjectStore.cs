@@ -12,13 +12,27 @@ internal sealed class GuardedSyncObjectStore(
     SyncProviderCapabilities capabilities,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     bool retryThrottle = true)
-    : ISyncObjectStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource
 {
     private const int MaxRateLimitAttempts = 3;
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
+    public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+
+    public Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken) =>
+        inner is ISyncRevisionedCleanupStore revisioned
+            ? RetryAsync(ct => revisioned.ListObjectsWithRevisionAsync(prefix, ct), cancellationToken)
+            : throw new NotSupportedException("Store does not support revisioned cleanup.");
+
+    public Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken) =>
+        inner is ISyncRevisionedCleanupStore revisioned
+            ? RetryAsync(ct => revisioned.DeleteBatchIfRevisionAsync(keys, expectedRevision, ct), cancellationToken)
+            : throw new NotSupportedException("Store does not support revisioned cleanup.");
 
     public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
         RetryAsync(ct => inner.ListKeysAsync(prefix, ct), cancellationToken);
@@ -70,6 +84,25 @@ internal sealed class GuardedSyncObjectStore(
             await inner.DeleteAsync(key, ct).ConfigureAwait(false);
             return true;
         }, cancellationToken);
+
+    public Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        if (inner is ISyncBatchDeleteStore batchStore)
+        {
+            return RetryAsync(async ct =>
+            {
+                await batchStore.DeleteBatchAsync(keys, ct).ConfigureAwait(false);
+                return true;
+            }, cancellationToken);
+        }
+        return DeleteIndividuallyAsync(keys, cancellationToken);
+    }
+
+    private async Task DeleteIndividuallyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        foreach (var key in keys)
+            await DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task TestWriteAsync(string prefix, CancellationToken cancellationToken) =>
         RetryAsync(async ct =>

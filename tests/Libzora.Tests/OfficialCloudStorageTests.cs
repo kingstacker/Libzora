@@ -73,6 +73,87 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "app_store_sandbox", true, false, "app_store_sandbox", true, false)]
+    [InlineData(true, "app_store_sandbox", false, true, "app_store_sandbox", false, true)]
+    [InlineData(false, "app_store_sandbox", false, true, null, null, false)]
+    [InlineData(true, "admin_grant", false, true, null, null, false)]
+    public async Task RenewalAndGraceStatusRequireMatchingTrustedSubscriptionSource(
+        bool sandbox, string? source, bool autoRenew, bool inGrace,
+        string? expectedSource, bool? expectedAutoRenew, bool expectedGrace)
+    {
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan = "cloud",
+                    quotaBytes = 500_000_000L,
+                    usedBytes = 10_000_000L,
+                    pendingBytes = 0L,
+                    expiresAt = Future,
+                    hasHistory = true,
+                    maxObjectBytes = 1_000_000,
+                    subscriptionSource = source,
+                    subscriptionAutoRenew = autoRenew,
+                    subscriptionInGracePeriod = inGrace
+                })
+            })
+        };
+        var origin = OfficialCloudEndpoints.Control(sandbox);
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: sandbox);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Available, result.State);
+        Assert.Equal(expectedSource, result.SubscriptionSource);
+        Assert.Equal(expectedAutoRenew, result.SubscriptionAutoRenew);
+        Assert.Equal(expectedGrace, result.SubscriptionInGracePeriod);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task BillingRetryRequiresProductAndPaidHistoryAndGrantsNoQuota(
+        bool hasHistory, bool inBillingRetry, bool expected)
+    {
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan = (string?)null,
+                    quotaBytes = 0L,
+                    usedBytes = 0L,
+                    pendingBytes = 0L,
+                    expiresAt = (DateTimeOffset?)null,
+                    hasHistory,
+                    maxObjectBytes = 1_000_000,
+                    subscriptionInBillingRetry = inBillingRetry
+                })
+            })
+        };
+        var origin = OfficialCloudEndpoints.Control(sandbox: true);
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: true);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(hasHistory ? OfficialCloudStorageState.Expired : OfficialCloudStorageState.NotEnrolled, result.State);
+        Assert.False(result.SyncAvailable);
+        Assert.Equal(0L, result.QuotaBytes);
+        Assert.Null(result.SubscriptionSource);
+        Assert.Equal(expected, result.SubscriptionInBillingRetry);
+    }
+
+    [Theory]
     [InlineData("valid")]
     [InlineData("old_server")]
     [InlineData("wrong_target")]

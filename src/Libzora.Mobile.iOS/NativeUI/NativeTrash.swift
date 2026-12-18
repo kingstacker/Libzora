@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct NativeTrash: View {
+    private struct TrashStatus: Decodable { let pendingCloudPurgeCount: Int }
     @ObservedObject var store: NativeStore
     @State private var items: [TrashRecord] = []
+    @State private var pendingCloudPurgeCount = 0
     @State private var loading = true
     @State private var busy = false
     @State private var openedItemId: String?
@@ -16,6 +18,15 @@ struct NativeTrash: View {
                         Text(L("回收站是空的")).font(NativeTheme.font(15))
                             .foregroundStyle(NativeTheme.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 36)
+                    }
+                    if !loading && pendingCloudPurgeCount > 0 {
+                        Text(L("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurgeCount))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, 4)
+                            .accessibilityIdentifier("trash.pendingCloudPurge")
                     }
                     ForEach(items) { item in
                         NativeSwipeDeleteCard(itemId: item.id, openedEntryId: $openedItemId, disabled: busy,
@@ -81,7 +92,11 @@ struct NativeTrash: View {
     }
     private func load() async {
         defer { loading = false }
-        do { items = try await store.request("trash.get") }
+        do {
+            items = try await store.request("trash.get")
+            let status: TrashStatus? = try? await store.request("trash.status")
+            pendingCloudPurgeCount = status?.pendingCloudPurgeCount ?? 0
+        }
         catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
     }
     @MainActor private func performCommand(_ command: String, _ args: [String: Any]) async {
@@ -91,6 +106,8 @@ struct NativeTrash: View {
         do {
             try await store.command(command, args)
             items = try await store.request("trash.get")
+            let status: TrashStatus? = try? await store.request("trash.status")
+            pendingCloudPurgeCount = status?.pendingCloudPurgeCount ?? 0
             try await store.refreshLibrary()
         } catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
     }

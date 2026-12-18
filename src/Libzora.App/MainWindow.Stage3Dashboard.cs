@@ -591,6 +591,7 @@ public partial class MainWindow
         try
         {
             var items = await _library.GetTrashItemsAsync(_lifetimeCancellation.Token);
+            var pendingCloudPurges = await _library.GetPendingCloudPurgeCountAsync(_lifetimeCancellation.Token);
             foreach (var item in LibraryTrashItems)
                 item.Dispose();
             LibraryTrashItems.Clear();
@@ -601,9 +602,12 @@ public partial class MainWindow
             LibraryTrashList.IsVisible = hasItems;
             PurgeAllTrashButton.IsVisible = hasItems;
             PurgeAllTrashButton.IsEnabled = !_trashPurgeAllBusy && hasItems;
-            LibraryTrashStatusText.Text = !hasItems
-                ? string.Empty
-                : T("共 {0} 项，恢复前请确认原文件位置没有同名文件。", LibraryTrashItems.Count);
+            var statusParts = new List<string>();
+            if (hasItems)
+                statusParts.Add(T("共 {0} 项，恢复前请确认原文件位置没有同名文件。", LibraryTrashItems.Count));
+            if (pendingCloudPurges > 0)
+                statusParts.Add(T("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurges));
+            LibraryTrashStatusText.Text = string.Join(" ", statusParts);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
         {

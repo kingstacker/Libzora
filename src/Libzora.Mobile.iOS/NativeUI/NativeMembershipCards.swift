@@ -18,14 +18,14 @@ struct NativeMembershipCards: View {
     private var companionPlans: [NativeMembershipPlan] { plans.filter { $0.presentation == .compact } }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             ForEach(plans.filter { $0.presentation == .readingPass }) { plan in
                 card(plan)
             }
             companionGrid
         }
         // Retain clear pixels outside the first and last card inside the row.
-        .padding(.vertical, 6)
+        .padding(.vertical, 2)
         .padding(.horizontal, 2)
     }
 
@@ -86,7 +86,7 @@ private struct NativeMembershipPlanCard: View {
     @Environment(\.nativeUiFont) private var uiFont
     @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .title) private var passTextWidth: CGFloat = 171
-    @ScaledMetric(relativeTo: .headline) private var compactHeight: CGFloat = 82
+    @ScaledMetric(relativeTo: .headline) private var compactHeight: CGFloat = 70
     let plan: NativeMembershipPlan
     let title: String
     let current: Bool
@@ -126,7 +126,7 @@ private struct NativeMembershipPlanCard: View {
     }
 
     private var readingPass: some View {
-        cardPaper(VStack(alignment: .leading, spacing: 10) {
+        cardPaper(VStack(alignment: .leading, spacing: 8) {
             Text("LIBZORA · READING PASS")
                 .font(.system(.caption2, design: .monospaced))
                 .tracking(1.25)
@@ -142,10 +142,10 @@ private struct NativeMembershipPlanCard: View {
                         NativeReadingPassSpines()
                             .stroke(NativeTheme.ink.opacity(0.82),
                                     style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
-                            .frame(width: 83, height: 63)
+                            .frame(width: 74, height: 56)
                             .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 66)
+                    .frame(minHeight: 58)
                     passTitle
                 }
             } else {
@@ -157,15 +157,15 @@ private struct NativeMembershipPlanCard: View {
                 .accessibilityHidden(true)
             cardFooter(subtitle)
         }
-        .padding(.horizontal, 19)
-        .padding(.vertical, 17)
-        .frame(maxWidth: .infinity, alignment: .leading), cornerRadius: 21)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading), cornerRadius: 20)
     }
 
     private var passTitle: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(NativeTheme.font(31, relativeTo: .title, useSystem: uiFont == 1).weight(.semibold))
+                .font(NativeTheme.font(27, relativeTo: .title, useSystem: uiFont == 1).weight(.semibold))
                 .foregroundStyle(NativeTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let badge { currentBadge(badge) }
@@ -238,19 +238,25 @@ private struct NativeMembershipPlanCard: View {
 
     private func compactTitle(_ value: String) -> some View {
         Text(value)
-            .font(NativeTheme.font(18, relativeTo: .headline, useSystem: uiFont == 1))
+            .font(NativeTheme.font(17, relativeTo: .headline, useSystem: uiFont == 1))
             .foregroundStyle(NativeTheme.ink)
+            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+            .minimumScaleFactor(0.78)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func currentBadge(_ value: String) -> some View {
-        Text(value)
-            .font(NativeTheme.font(11, relativeTo: .caption2, useSystem: uiFont == 1))
-            .foregroundStyle(NativeTheme.secondary)
+        let accent = NativeTheme.planAccent(plan.rawValue)
+        return Text(value)
+            .font(NativeTheme.font(11, relativeTo: .caption2, useSystem: uiFont == 1).weight(.medium))
+            .foregroundStyle(current ? accent : NativeTheme.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(NativeTheme.ink.opacity(scheme == .dark ? 0.11 : 0.065), in: Capsule())
+            .background(
+                current ? accent.opacity(scheme == .dark ? 0.22 : 0.12) : NativeTheme.ink.opacity(scheme == .dark ? 0.11 : 0.065),
+                in: Capsule()
+            )
     }
 
     private func cardFooter(_ value: String) -> some View {

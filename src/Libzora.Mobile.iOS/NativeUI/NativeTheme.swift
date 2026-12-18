@@ -717,6 +717,7 @@ struct NativeHideTabBar: ViewModifier {
 /// over a transparent bar that pill blurs the page title into a ghost. A plain
 /// chevron keeps the same back behavior without that overlay.
 struct NativeBackButton: ViewModifier {
+    var identifier: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var uiLocale
     func body(content: Content) -> some View {
@@ -725,8 +726,14 @@ struct NativeBackButton: ViewModifier {
             .background(NativeSwipeBackEnabler().frame(width: 0, height: 0))
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel(L("返回"))
+                    if let identifier {
+                        Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel(L("返回"))
+                            .accessibilityIdentifier(identifier)
+                    } else {
+                        Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel(L("返回"))
+                    }
                 }
             }
     }
@@ -766,5 +773,7 @@ private struct NativeSwipeBackEnabler: UIViewControllerRepresentable {
 }
 
 extension View {
-    func nativeBackButton() -> some View { modifier(NativeBackButton()) }
+    func nativeBackButton(identifier: String? = nil) -> some View {
+        modifier(NativeBackButton(identifier: identifier))
+    }
 }

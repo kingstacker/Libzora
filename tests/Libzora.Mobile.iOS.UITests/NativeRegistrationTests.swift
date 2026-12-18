@@ -688,6 +688,10 @@ final class NativeAccountSecurityTests: XCTestCase {
         reset.tap()
         XCTAssertTrue(wait { avatar.isHittable && avatar.value as? String != "枫树" })
         app.buttons["account.logout"].tap()
+        let confirmLogout = app.buttons["account.logout.confirm"]
+        XCTAssertTrue(confirmLogout.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { confirmLogout.isHittable })
+        confirmLogout.tap()
         XCTAssertTrue(wait { !avatar.exists })
     }
 

@@ -32,11 +32,15 @@ struct NativeAccountPage: View {
     @State private var serverUrl = ""
     @State private var verificationResendAt = Date.distantPast
     @State private var registrationNow = Date()
-    private let registrationClock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var emailCode = ""
     @State private var emailCodeSent = false
-    @State private var linkPassword = ""
-    @State private var confirmUnbindApple = false
+    @State private var emailBusy = false
+    @State private var emailStatus = ""
+    @State private var emailStatusIsError = false
+    @State private var appleLinkSheetMode: NativeAppleLinkSheet.Mode?
+    @State private var appleStatus = ""
+    @State private var appleStatusIsError = false
+    @State private var confirmSignOut = false
     @State private var showingEditProfile = false
     @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
@@ -51,9 +55,14 @@ struct NativeAccountPage: View {
     @State private var deletionProgressMessage = ""
     @State private var deletionProgressCanRefresh = true
     @State private var loading = true
-    @State private var busy = false
+    @State private var signingOut = false
     @State private var status = ""
-    @State private var actionTask: Task<Void, Never>?
+    @State private var signOutTask: Task<Void, Never>?
+    @State private var emailTask: Task<Void, Never>?
+
+    private var emailCountdownDeadline: Date? {
+        verificationResendAt > registrationNow ? verificationResendAt : nil
+    }
 
     var body: some View {
         if let account = store.account, store.isAccountAvailable(for: account.region) {
@@ -76,14 +85,23 @@ struct NativeAccountPage: View {
         }
         .navigationTitle(store.account?.isLoggedIn == true ? L("用户账号") : "")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(store.account?.isLoggedIn != true)
-        .nativeBackButton()
+        .navigationBarHidden(false)
+        .nativeBackButton(identifier: "account.back")
         .modifier(NativeHideTabBar())
-        .confirmationDialog(L("解绑 Apple ID？"), isPresented: $confirmUnbindApple, titleVisibility: .visible) {
-            Button(L("解绑 Apple ID"), role: .destructive) { unbindAppleId() }
+        .confirmationDialog(L("退出登录？"), isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button(L("退出登录"), role: .destructive) { signOut() }
+                .accessibilityIdentifier("account.logout.confirm")
             Button(L("取消"), role: .cancel) {}
         } message: {
-            Text(L("解绑后将无法再使用此 Apple ID 直接登录当前账号。"))
+            Text(L("退出后将暂停当前账号的云端同步，本机书库和阅读进度不受影响。"))
+        }
+        .sheet(item: $appleLinkSheetMode) { mode in
+            if let scope = store.account?.scope {
+                NativeAppleLinkSheet(store: store, mode: mode, scope: scope, onDismiss: { appleLinkSheetMode = nil }) { message in
+                    appleStatus = message
+                    appleStatusIsError = false
+                }
+            }
         }
         .sheet(isPresented: $showingEditProfile) {
             NativeEditProfileSheet(store: store, isPresented: $showingEditProfile) { message in
@@ -128,15 +146,32 @@ struct NativeAccountPage: View {
                     checkReceipt(account)
                 }
                     .font(NativeTheme.font(13))
-                    .disabled(receiptCheckBusy || busy || loading)
+                    .disabled(receiptCheckBusy || signingOut || loading)
                     .padding(.vertical, 10).frame(maxWidth: .infinity)
                     .background(.regularMaterial)
                     .accessibilityIdentifier("account.deletion.status")
             }
         }
-        .onReceive(registrationClock) { registrationNow = $0 }
+        .task(id: emailCountdownDeadline) {
+            let deadline = emailCountdownDeadline
+            let now = Date()
+            registrationNow = now
+            guard let deadline = deadline, deadline > now else { return }
+            while !Task.isCancelled, Date() < deadline {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                registrationNow = Date()
+            }
+        }
         .onChange(of: store.account?.scope) { _ in
-            emailCodeSent = false; emailCode = ""; verificationResendAt = .distantPast; linkPassword = ""
+            emailTask?.cancel()
+            emailBusy = false
+            emailCodeSent = false; emailCode = ""; verificationResendAt = .distantPast
+            emailStatus = ""; emailStatusIsError = false
+            appleStatus = ""; appleStatusIsError = false
+            appleLinkSheetMode = nil
+            confirmSignOut = false
         }
         .onAppear {
             let state = UIApplication.shared.applicationState
@@ -148,7 +183,11 @@ struct NativeAccountPage: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             membershipForeground.observe(.didEnterBackground)
         }
-        .onDisappear { actionTask?.cancel(); linkPassword = "" }
+        .onDisappear {
+            signOutTask?.cancel()
+            emailTask?.cancel()
+            emailBusy = false
+        }
     }
 
     private var fullBeta: Bool {
@@ -169,14 +208,14 @@ struct NativeAccountPage: View {
                 restartNotice
                 NativeMembershipSections(store: store, membershipReads: membershipReads, cloudPurchase: store.cloudPurchase,
                     membershipReadKey: key, paidCatalogAvailable: catalogAvailable,
-                    onSignOut: { signOut() }, signingOut: busy, accountStatus: status)
+                    onSignOut: { confirmSignOut = true }, signingOut: signingOut, accountStatus: status)
                 emailVerificationSection
                 accountSecuritySection
                 if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
                 closeAccountSection
             }
         }
-        .textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
+        .textInputAutocapitalization(.never).disableAutocorrection(true)
         .id("account.signed-in")
         // Attach to the stable List, not to each conditional section in a Group.
         .task(id: key) { await membershipReads.readAccount(key, store: store) }
@@ -237,14 +276,28 @@ struct NativeAccountPage: View {
                     if emailCodeSent {
                         accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
                             .textContentType(.oneTimeCode)
+                            .disabled(emailBusy || signingOut)
                         Button { verifyEmail() } label: {
-                            centeredActionLabel(L("确认验证"), tint: Color(uiColor: .systemBlue))
-                        }.accessibilityIdentifier("account.email.verify")
+                            centeredActionLabel(emailBusy ? L("正在验证邮箱…") : L("确认验证"),
+                                                tint: emailBusy || signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                        }.disabled(emailBusy || signingOut).accessibilityIdentifier("account.email.verify")
                     }
                     Button { sendEmailCode() } label: {
-                        HStack { Text(mailActionTitle(emailCodeSent ? L("重新发送验证码") : L("发送验证码"), until: verificationResendAt)).foregroundStyle(Color(uiColor: .systemBlue)); Spacer() }
-                            .contentShape(Rectangle())
-                    }.disabled(verificationResendAt > registrationNow).accessibilityIdentifier("account.email.send")
+                        HStack {
+                            Text(mailActionTitle(emailCodeSent ? L("重新发送验证码") : L("发送验证码"), until: verificationResendAt))
+                                .foregroundStyle(emailBusy || signingOut || verificationResendAt > registrationNow
+                                                 ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }.disabled(emailBusy || signingOut || verificationResendAt > registrationNow)
+                     .accessibilityIdentifier("account.email.send")
+                }
+                if !emailStatus.isEmpty {
+                    Text(emailStatus)
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(emailStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
+                        .accessibilityIdentifier("account.email.status")
                 }
             } header: {
                 Text(L("邮箱验证"))
@@ -270,36 +323,41 @@ struct NativeAccountPage: View {
     }
 
     private func sendEmailCode() {
-        guard verificationResendAt <= Date(), !busy, let scope = store.account?.scope else { return }
-        busy = true; status = L("正在发送邮箱验证码…")
-        actionTask = Task {
-            defer { busy = false }
+        guard verificationResendAt <= Date(), !emailBusy, !signingOut, let scope = store.account?.scope else { return }
+        emailBusy = true; emailStatus = L("正在发送邮箱验证码…"); emailStatusIsError = false
+        emailTask = Task {
+            defer { emailBusy = false }
             do {
                 let result: MessageResult = try await store.requestWithCaptcha("settings.account.email.request", scope.bridgeArguments)
                 guard !Task.isCancelled, store.account?.scope == scope else { return }
                 verificationResendAt = mailRetryDate(result.retryAfterSeconds, previous: verificationResendAt)
-                emailCodeSent = true; emailCode = ""; status = result.message
+                emailCodeSent = true; emailCode = ""; emailStatus = result.message; emailStatusIsError = false
             } catch is CancellationError {
-                if !Task.isCancelled { status = "" }
+                if !Task.isCancelled { emailStatus = ""; emailStatusIsError = false }
             } catch {
                 if !Task.isCancelled, store.account?.scope == scope {
                     verificationResendAt = mailRetryDate((error as? NativeFailure)?.retryAfterSeconds, previous: verificationResendAt)
-                    status = error.localizedDescription
+                    emailStatus = error.localizedDescription; emailStatusIsError = true
                 }
             }
         }
     }
 
     private func verifyEmail() {
-        guard let scope = store.account?.scope, !busy else { return }
-        busy = true; status = L("正在验证邮箱…")
-        actionTask = Task {
-            defer { busy = false }
+        guard let scope = store.account?.scope, !emailBusy, !signingOut else { return }
+        emailBusy = true; emailStatus = L("正在验证邮箱…"); emailStatusIsError = false
+        emailTask = Task {
+            defer { emailBusy = false }
             do {
                 let _: AccountStatus = try await store.request("settings.account.email.verify", scope.bridgeArguments.merging(["code": emailCode]) { _, v in v })
-                guard !Task.isCancelled else { return }
-                emailCodeSent = false; emailCode = ""; status = L("邮箱验证成功。")
-            } catch { if !Task.isCancelled, store.account?.scope == scope { emailCode = ""; status = error.localizedDescription } }
+                guard !Task.isCancelled, store.account?.scope == scope else { return }
+                emailCodeSent = false; emailCode = ""; emailStatus = ""; emailStatusIsError = false
+                status = L("邮箱验证成功。")
+            } catch {
+                if !Task.isCancelled, store.account?.scope == scope {
+                    emailCode = ""; emailStatus = error.localizedDescription; emailStatusIsError = true
+                }
+            }
         }
     }
 
@@ -315,10 +373,12 @@ struct NativeAccountPage: View {
     }
 
     private func signOut() {
-        guard !busy else { return }
-        busy = true; status = L("正在退出…")
-        actionTask = Task {
-            defer { busy = false }
+        guard !signingOut else { return }
+        emailTask?.cancel()
+        emailBusy = false
+        signingOut = true; status = L("正在退出…")
+        signOutTask = Task {
+            defer { signingOut = false }
             do {
                 let result: MessageResult = try await store.request("settings.account.logout")
                 try await store.reloadAccount()
@@ -337,6 +397,7 @@ struct NativeAccountPage: View {
                     NativeSettingsRow(title: L("修改用户名"), value: user.username, verticalPadding: 4)
                 }
                 .buttonStyle(.plain)
+                .disabled(signingOut)
                 .accessibilityIdentifier("account.profile.open")
 
                 Button {
@@ -350,6 +411,7 @@ struct NativeAccountPage: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(signingOut)
                 .accessibilityIdentifier("account.password.open")
             } header: {
                 Text(L("账号资料与安全"))
@@ -364,9 +426,6 @@ struct NativeAccountPage: View {
     @ViewBuilder private var appleLinkSection: some View {
         Section {
             if let user = store.account?.user {
-                if user.passwordConfigured {
-                    SecureField(L("当前登录密码"), text: $linkPassword).textContentType(.password)
-                }
                 if user.appleLinked == true {
                     HStack {
                         Text(L("Apple ID"))
@@ -379,9 +438,11 @@ struct NativeAccountPage: View {
                     .accessibilityIdentifier("account.apple.linked")
                     Button(role: .destructive) {
                         if !user.passwordConfigured {
-                            status = L("请先设置登录密码后再解绑 Apple ID，以免无法登录。")
+                            appleStatus = L("请先设置登录密码后再解绑 Apple ID，以免无法登录。")
+                            appleStatusIsError = true
                         } else {
-                            confirmUnbindApple = true
+                            appleStatus = ""; appleStatusIsError = false
+                            appleLinkSheetMode = .unbind
                         }
                     } label: {
                         HStack {
@@ -390,19 +451,28 @@ struct NativeAccountPage: View {
                         }
                         .contentShape(Rectangle())
                     }
+                    .disabled(signingOut)
                     .accessibilityIdentifier("account.apple.unbind")
                 } else {
                     Button {
-                        bindAppleId()
+                        appleStatus = ""; appleStatusIsError = false
+                        appleLinkSheetMode = .bind
                     } label: {
                         HStack {
                             Text(L("绑定 Apple ID"))
-                                .foregroundStyle(Color(uiColor: .systemBlue))
+                                .foregroundStyle(signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
                             Spacer()
                         }
                         .contentShape(Rectangle())
                     }
+                    .disabled(signingOut)
                     .accessibilityIdentifier("account.apple.bind")
+                }
+                if !appleStatus.isEmpty {
+                    Text(appleStatus)
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(appleStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
+                        .accessibilityIdentifier("account.apple.status")
                 }
             }
         } header: {
@@ -412,48 +482,6 @@ struct NativeAccountPage: View {
                 accountFooterText(L("已绑定 Apple ID，可在支持的设备上直接使用 Apple ID 登录此账号。"))
             } else {
                 accountFooterText(L("绑定后可直接使用 Apple ID 登录当前账号。"))
-            }
-        }
-    }
-
-    private func bindAppleId() {
-        guard !busy, let expectedScope = store.account?.scope else { return }
-        let password = linkPassword; linkPassword = ""
-        guard NativeAccountSecurityPolicy.isPassword(password) else { status = L("请输入当前密码。"); return }
-        busy = true; status = L("正在绑定 Apple ID…")
-        actionTask = Task {
-            defer { busy = false }
-            do {
-                guard let credential = try await NativeAppleSignInCoordinator.authorize("bind", store: store, arguments: expectedScope.bridgeArguments) else {
-                    status = ""
-                    return
-                }
-                guard !Task.isCancelled else { return }
-                let _: AccountStatus = try await store.request(
-                    "settings.account.apple.bind",
-                    credential.bridgeArguments.merging(["currentPassword": password]) { _, v in v }.merging(expectedScope.bridgeArguments) { _, value in value }
-                )
-                guard !Task.isCancelled else { return }
-                status = L("Apple ID 绑定成功。")
-            } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
-            }
-        }
-    }
-
-    private func unbindAppleId() {
-        guard !busy, let expectedScope = store.account?.scope else { return }
-        let password = linkPassword; linkPassword = ""
-        guard NativeAccountSecurityPolicy.isPassword(password) else { status = L("请输入当前密码。"); return }
-        busy = true; status = L("正在解绑 Apple ID…")
-        actionTask = Task {
-            defer { busy = false }
-            do {
-                let _: AccountStatus = try await store.request("settings.account.apple.unbind", expectedScope.bridgeArguments.merging(["currentPassword": password]) { _, v in v })
-                guard !Task.isCancelled else { return }
-                status = L("已解绑 Apple ID。")
-            } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
             }
         }
     }
@@ -557,7 +585,7 @@ struct NativeAccountPage: View {
                     guard removal.reviewDays > 0, scope == store.account?.scope else { return }
                     showingCloseAccount = true
                 }
-                .disabled(removal.reviewDays <= 0)
+                .disabled(signingOut || removal.reviewDays <= 0)
                 .accessibilityIdentifier("account.deletion.open")
             } footer: {
                 accountFooterText(removal.reviewDays > 0

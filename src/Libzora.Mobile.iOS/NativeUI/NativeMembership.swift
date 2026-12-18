@@ -147,6 +147,32 @@ struct NativeMembershipSections: View {
         return L("当前暂未开放试用领取。")
     }
 
+    private func headerBadge(at now: Date) -> (text: String, accent: Color)? {
+        if let activeCloud = activeCloudProduct(at: now) {
+            return (activeCloud.displayName(locale: NativeLocalization.locale), NativeTheme.planAccent(activeCloud.plan))
+        }
+        guard let plan = confirmedCurrentPlan(at: now) else { return nil }
+        switch plan {
+        case .lifetime: return (L("永久会员"), NativeTheme.planAccent("lifetime"))
+        case .trial: return (L("免费试用"), NativeTheme.planAccent("trial"))
+        case .free: return (L("免费版"), NativeTheme.secondary)
+        case .cloud, .cloudPlus: return (plan.title(locale: NativeLocalization.locale), NativeTheme.planAccent(plan.rawValue))
+        }
+    }
+
+    private func headerExpiry(at now: Date) -> String? {
+        if activeCloudProduct(at: now) != nil, let ms = cloudObservation?.value.expiresAtMs, ms > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+            if date > now {
+                return L("有效至 {0}", NativeOfficialCloudStorage.formatExpiry(date, locale: NativeLocalization.locale))
+            }
+        }
+        if confirmedCurrentPlan(at: now) == .trial, let text = verifiedMember?.planExpiryText, !text.isEmpty {
+            return text
+        }
+        return nil
+    }
+
     var body: some View {
         let presentationTime = max(.now, cloudPresentationClock)
         let nextCloudChange = ((cloudObservation?.redrawDates ?? []) + [upgradeDeadline(at: presentationTime)].compactMap { $0 })
@@ -157,9 +183,18 @@ struct NativeMembershipSections: View {
         }
         return Group {
             Section {
-                NativeAccountHeader(store: store, busy: busy, signingOut: signingOut,
-                                    accountStatus: accountStatus, cloudUsage: usage,
-                                    refresh: { requestMembershipRead(); perform { await refresh() } }, signOut: onSignOut)
+                TimelineView(.explicit(cloudRedrawDates)) { context in
+                    let headerNow = max(.now, context.date)
+                    let headerUsage = signingOut ? nil : cloudObservation.flatMap {
+                        $0.value.paidUsage(at: headerNow, checkedAt: $0.receivedAt, fullBeta: fullBeta,
+                                           accountPresentation: true)
+                    }
+                    NativeAccountHeader(store: store, busy: busy, signingOut: signingOut,
+                                        accountStatus: accountStatus, cloudUsage: headerUsage,
+                                        membershipBadge: headerBadge(at: headerNow),
+                                        membershipExpiry: headerExpiry(at: headerNow),
+                                        refresh: { requestMembershipRead(); perform { await refresh() } }, signOut: onSignOut)
+                }
             }
             Section {
                 TimelineView(.explicit(cloudRedrawDates)) { context in
@@ -189,9 +224,6 @@ struct NativeMembershipSections: View {
                 .listRowSeparator(.hidden)
             } header: {
                 Text(L("会员方案"))
-                    .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
-                    .foregroundStyle(NativeTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
             }
             if fullBeta, !paidCatalogAvailable, let value = cloudObservation?.value, let scope = cloudScope,
                value.betaDisplay(at: presentationTime) != .internalAccount,
@@ -207,15 +239,31 @@ struct NativeMembershipSections: View {
                 }
             }
             if membershipReads.officialFailed(for: membershipReadKey) {
-                Button(L("刷新"), action: requestMembershipRead)
-                    .accessibilityIdentifier("membership.status.retry")
+                Section {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(L("官方云状态暂不可用"))
+                            .font(NativeTheme.font(13, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.warning)
+                        Spacer(minLength: 8)
+                        Button(L("重试")) {
+                            requestMembershipRead()
+                            perform { await refresh() }
+                        }
+                        .font(NativeTheme.font(12, relativeTo: .caption).weight(.medium))
+                        .foregroundStyle(NativeTheme.ink)
+                        .disabled(busy || membershipReads.officialLoading(for: membershipReadKey))
+                        .accessibilityIdentifier("membership.status.retry")
+                    }
+                }
             }
             // A TimelineView produces a Form row even if its content is empty.
-            // Insert the retention row only when there is a real message/action.
+            // Insert the retention section only when there is a real message/action.
             if let scope = cloudScope, let value = cloudObservation?.value,
                (!fullBeta || value.betaState == "internal"),
                let retention = value.retention(at: presentationTime) {
-                retentionAccess(retention, scope: scope)
+                Section(L("官方云保留期")) {
+                    retentionAccess(retention, scope: scope)
+                }
             }
             // A confirmed free account has neither use nor quota. Keep the
             // distinct retained-data export above visible when authorized.
@@ -265,6 +313,7 @@ struct NativeMembershipSections: View {
                 }
             }
         }
+        .disabled(signingOut)
         .task(id: nextCloudChange) {
             guard let deadline = nextCloudChange else { return }
             let interval = max(0, deadline.timeIntervalSinceNow)
@@ -377,20 +426,20 @@ struct NativeMembershipSections: View {
                                                retained: Bool = false, retentionOnly: Bool = false) -> some View {
         Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
             .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
-        let existing = Button(retained ? L("导出官方云备份") : L("导出公测云端备份")) {
+        Button(retained ? L("导出官方云备份") : L("导出公测云端备份")) {
             beginCloudExport(until: end, scope: scope, retained: retained)
         }.disabled(exportingBeta || signingOut)
          .accessibilityIdentifier(retained ? "membership.retained.export" : "membership.beta.export")
         if retentionOnly {
-            existing.contextMenu {
-                Button(L("新建一次完整导出")) {
-                    guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
-                    newCloudExport = (scope, end, retained)
-                    confirmNewCloudExport = true
-                }
+            Button(L("新建一次完整导出")) {
+                guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
+                newCloudExport = (scope, end, retained)
+                confirmNewCloudExport = true
             }
-        } else {
-            existing
+            .font(NativeTheme.font(13, relativeTo: .subheadline))
+            .foregroundStyle(NativeTheme.secondary)
+            .disabled(exportingBeta || signingOut)
+            .accessibilityIdentifier("membership.retained.newExport")
         }
     }
 
@@ -591,7 +640,10 @@ struct NativeMembershipSections: View {
                 }
             }
             Spacer(minLength: 8)
-            Button(L("重试")) { perform { await refresh() } }
+            Button(L("重试")) {
+                requestMembershipRead()
+                perform { await refresh() }
+            }
                 .font(NativeTheme.font(12, relativeTo: .caption).weight(.medium))
                 .foregroundStyle(NativeTheme.ink)
                 .disabled(busy)
@@ -635,7 +687,7 @@ struct NativeMembershipSections: View {
             guard !Task.isCancelled, generation == loadGeneration, scope == store.account?.scope else { return }
             if error.localizedDescription == L("书库加载超时，请重试。") {
                 loadState = .timedOut
-                status = L("读取会员信息超时，请重试。")
+                status = L("读取设备信息超时，请重试。")
             } else {
                 loadState = .unavailable
                 status = error.localizedDescription

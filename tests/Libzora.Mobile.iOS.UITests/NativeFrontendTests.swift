@@ -520,6 +520,7 @@ final class NativeFrontendTests: XCTestCase {
         tapAccountElement(app.buttons["profile.account"])
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
+            confirmAccountLogout()
         }
         let loginMode = app.segmentedControls["account.mode"].buttons["登录"]
         let registerMode = app.segmentedControls["account.mode"].buttons["注册"]
@@ -1073,6 +1074,7 @@ final class NativeFrontendTests: XCTestCase {
         tapAccountElement(app.buttons["profile.account"])
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
+            confirmAccountLogout()
         }
         XCTAssertFalse(app.buttons["account.region"].exists)
         register()
@@ -1111,6 +1113,7 @@ final class NativeFrontendTests: XCTestCase {
 
         func verifySignOutAndLogin() {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
+            confirmAccountLogout()
             let mode = app.segmentedControls["account.mode"].buttons["登录"]
             XCTAssertTrue(mode.waitForExistence(timeout: 15))
             tapAccountElement(mode)
@@ -1172,6 +1175,7 @@ final class NativeFrontendTests: XCTestCase {
         tapAccountElement(app.buttons["profile.account"])
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
+            confirmAccountLogout()
         }
         XCTAssertFalse(app.buttons["account.region"].exists)
         let mode = app.segmentedControls["account.mode"].buttons["注册"]
@@ -1253,6 +1257,7 @@ final class NativeFrontendTests: XCTestCase {
         tapAccountElement(app.buttons["profile.account"])
         if app.staticTexts["account.username"].exists {
             reveal(app.buttons["account.logout"]); tapAccountElement(app.buttons["account.logout"])
+            confirmAccountLogout()
         }
         XCTAssertFalse(app.buttons["account.region"].exists)
         let mode = app.segmentedControls["account.mode"].buttons["注册"]
@@ -2992,6 +2997,12 @@ final class NativeFrontendTests: XCTestCase {
             return element.exists && element.isEnabled && element.isHittable
         }, "Account control must be ready after any system password-saving prompt.")
         element.tap()
+    }
+
+    private func confirmAccountLogout() {
+        let confirm = app.buttons["account.logout.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        tapAccountElement(confirm)
     }
 
     private func dismissKeyboard() {

@@ -13,7 +13,6 @@ struct NativeRemovalOptions: Decodable {
         let deleteTitle, deleteToken, deleteWarning, appleRequired, appleUnavailable, checkStatus, confirmHint: String
     }
     let reviewDays: Int
-    let hasReceipt: Bool
     let text: Copy
 }
 
@@ -136,22 +135,6 @@ struct NativeAccountPage: View {
             }
         }
         .sheet(isPresented: $showingDeletionProgress) { deletionProgressSheet }
-        .safeAreaInset(edge: .bottom) {
-            if let account = store.account,
-               NativeDeletionProgressPolicy.showsEntry(isLoggedIn: account.isLoggedIn, hasReceipt: removal?.hasReceipt == true) {
-                Button(L("查询注销进度")) {
-                    deletionProgressMessage = ""
-                    deletionProgressCanRefresh = true
-                    showingDeletionProgress = true
-                    checkReceipt(account)
-                }
-                    .font(NativeTheme.font(13))
-                    .disabled(receiptCheckBusy || signingOut || loading)
-                    .padding(.vertical, 10).frame(maxWidth: .infinity)
-                    .background(.regularMaterial)
-                    .accessibilityIdentifier("account.deletion.status")
-            }
-        }
         .task(id: emailCountdownDeadline) {
             let deadline = emailCountdownDeadline
             let now = Date()
@@ -377,14 +360,14 @@ struct NativeAccountPage: View {
         guard !signingOut else { return }
         emailTask?.cancel()
         emailBusy = false
-        signingOut = true; status = L("正在退出…")
+        signingOut = true; status = ""
         signOutTask = Task {
             defer { signingOut = false }
             do {
-                let result: MessageResult = try await store.request("settings.account.logout")
+                let _: MessageResult = try await store.request("settings.account.logout")
                 try await store.reloadAccount()
                 guard !Task.isCancelled else { return }
-                status = result.message
+                status = ""
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }
     }

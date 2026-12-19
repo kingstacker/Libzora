@@ -127,10 +127,6 @@ struct NativePasswordResetFlow {
 }
 
 enum NativeDeletionProgressPolicy {
-    static func showsEntry(isLoggedIn: Bool, hasReceipt: Bool) -> Bool {
-        !isLoggedIn || hasReceipt
-    }
-
     static func canRefresh(hasLocalResult: Bool, status: String?) -> Bool {
         hasLocalResult && status != "deleted"
     }

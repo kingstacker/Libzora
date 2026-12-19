@@ -22,6 +22,44 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('Button(L("取消"), role: .cancel) {}', alert)
         self.assertIn("本机书库和阅读进度不受影响。", alert)
 
+    def test_deletion_status_has_no_standalone_mobile_entry(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        policy = (NATIVE / "NativeAccountSecurityPolicy.swift").read_text(encoding="utf-8")
+        self.assertNotIn('Button(L("查询注销进度"))', account)
+        self.assertNotIn('accessibilityIdentifier("account.deletion.status")', account)
+        self.assertNotIn('let hasReceipt:', account)
+        self.assertNotIn('static func showsEntry(', policy)
+        self.assertIn('.sheet(isPresented: $showingDeletionProgress)', account)
+        self.assertIn('accessibilityIdentifier("account.deletion.progress.refresh")', account)
+
+    def test_successful_logout_does_not_populate_login_status(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        logout = account.split('private func signOut()', 1)[1].split(
+            '@ViewBuilder private var accountSecuritySection', 1)[0]
+        self.assertIn('signingOut = true; status = ""', logout)
+        self.assertIn('let _: MessageResult = try await store.request("settings.account.logout")', logout)
+        self.assertNotIn('status = result.message', logout)
+        self.assertNotIn('正在退出', logout)
+        self.assertIn('status = error.localizedDescription', logout)
+
+    def test_auth_busy_state_uses_only_button_spinner_and_keeps_errors(self):
+        auth = (NATIVE / "NativeAccountAuth.swift").read_text(encoding="utf-8")
+        display = auth.split('private var displayStatus:', 1)[1].split('var body:', 1)[0]
+        self.assertIn('guard !busy else { return "" }', display)
+        self.assertIn('status.isEmpty ? loadError : status', display)
+        button = auth.split('private var primaryButton:', 1)[1].split(
+            'private var canResumeRegistration:', 1)[0]
+        self.assertIn('if busy {', button)
+        self.assertIn('ProgressView().tint(NativeTheme.page)', button)
+        self.assertIn('} else {\n                    Text(primaryTitle)', button)
+        self.assertIn('.accessibilityLabel(primaryTitle)', button)
+        self.assertIn('.disabled(!primaryEnabled)', button)
+        login = auth.split('private func login()', 1)[1].split(
+            'private var resetScope:', 1)[0]
+        self.assertIn('busy = true; status = ""', login)
+        self.assertNotIn('正在登录', login)
+        self.assertIn('status = error.localizedDescription', login)
+
     def test_retention_has_only_one_action_outside_the_information_row(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         retention = membership.split('@ViewBuilder private func retentionAccess', 1)[1].split(

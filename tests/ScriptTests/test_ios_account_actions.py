@@ -48,10 +48,24 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertEqual(buttons.count('.contentShape(Rectangle())'), 2)
         self.assertIn('Color(uiColor: .systemBlue)', buttons)
         self.assertIn('foregroundStyle(NativeTheme.secondary)', buttons)
-        self.assertIn('confirmNewCloudExport = true', buttons)
+        self.assertIn('confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: false)', buttons)
+        self.assertIn('confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: true)', buttons)
+        self.assertNotIn('beginCloudExport(', buttons)
         export = membership.split('private func beginCloudExport', 1)[1].split('private func planLink', 1)[0]
         self.assertIn('guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end', export)
         self.assertIn('if startNew { args["startNewRetainedExport"] = true }', export)
+
+    def test_kick_and_cloud_exports_use_centered_alerts(self):
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        self.assertNotIn('.confirmationDialog(L("踢出设备？")', membership)
+        self.assertNotIn('.confirmationDialog(L("新建一次完整导出？")', membership)
+        self.assertIn('.alert(confirmationAlert?.title ?? "",', membership)
+        self.assertIn('accessibilityIdentifier("membership.kick.confirm")', membership)
+        self.assertIn('membership.retained.export.confirm', membership)
+        self.assertIn('membership.retained.newExport.confirm', membership)
+        self.assertIn('case .kick: return L("踢出设备？")', membership)
+        self.assertIn('return retained ? L("导出官方云备份？") : L("导出公测云端备份？")', membership)
+        self.assertIn('if startNew { return L("新建一次完整导出？") }', membership)
 
     def test_retention_section_is_placed_immediately_before_delete_account(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")

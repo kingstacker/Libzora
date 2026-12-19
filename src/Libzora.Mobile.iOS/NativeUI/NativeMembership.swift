@@ -20,12 +20,24 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     @State private var busy = false
     @State private var loadGeneration = 0
     @State private var task: Task<Void, Never>?
-    @State private var kickTarget: AccountDevice?
+    private enum ConfirmationAlert {
+        case kick(AccountDevice)
+        case exportCloud(scope: NativeAccountScope, end: Date, retained: Bool, startNew: Bool)
+
+        var title: String {
+            switch self {
+            case .kick: return L("踢出设备？")
+            case .exportCloud(_, _, let retained, let startNew):
+                if startNew { return L("新建一次完整导出？") }
+                return retained ? L("导出官方云备份？") : L("导出公测云端备份？")
+            }
+        }
+    }
+
+    @State private var confirmationAlert: ConfirmationAlert?
     @State private var selectedPlan: NativeMembershipPlan?
     @State private var trialError = ""
     @State private var exportingBeta = false
-    @State private var confirmNewCloudExport = false
-    @State private var newCloudExport: (scope: NativeAccountScope, end: Date, retained: Bool)?
     @State private var cloudPresentationClock = Date.distantPast
     private var fullBeta: Bool {
         Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
@@ -289,7 +301,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     }
                     ForEach(activeDevices) { device in
                         NativeDeviceRow(device: device, current: device.deviceId == details.currentDeviceId) {
-                            kickTarget = device
+                            confirmationAlert = .kick(device)
                         }
                     }
                 } else if isMembershipFailed {
@@ -330,8 +342,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
         .onChange(of: membershipReadKey.identity?.scope) { _ in
             selectedPlan = nil
-            newCloudExport = nil
-            confirmNewCloudExport = false
+            confirmationAlert = nil
             trialQuote = nil
             confirmTrialClaim = false
         }
@@ -345,15 +356,31 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         } message: {
             if let quote = trialQuote { Text(L("本次实际试用期限：{0} 天", quote.days)) }
         }
-        .confirmationDialog(L("新建一次完整导出？"), isPresented: $confirmNewCloudExport, titleVisibility: .visible) {
-            Button(L("新建导出")) {
-                guard let request = newCloudExport else { return }
-                newCloudExport = nil
-                beginCloudExport(until: request.end, scope: request.scope, retained: request.retained, startNew: true)
+        .alert(confirmationAlert?.title ?? "",
+               isPresented: Binding(get: { confirmationAlert != nil }, set: { if !$0 { confirmationAlert = nil } }),
+               presenting: confirmationAlert) { alert in
+            switch alert {
+            case .kick(let device):
+                Button(L("踢出 {0}", device.name), role: .destructive) { kick(device) }
+                    .accessibilityIdentifier("membership.kick.confirm")
+                Button(L("取消"), role: .cancel) {}
+            case .exportCloud(let scope, let end, let retained, let startNew):
+                Button(startNew ? L("新建导出") : L("开始导出")) {
+                    beginCloudExport(until: end, scope: scope, retained: retained, startNew: startNew)
+                }
+                .accessibilityIdentifier(startNew ? "membership.retained.newExport.confirm"
+                                                  : (retained ? "membership.retained.export.confirm" : "membership.beta.export.confirm"))
+                Button(L("取消"), role: .cancel) {}
             }
-            Button(L("取消"), role: .cancel) { newCloudExport = nil }
-        } message: {
-            Text(L("新建任务会占用一次导出额度。失败或中断时，选现有导出继续，不会重复计次。"))
+        } message: { alert in
+            switch alert {
+            case .kick:
+                Text(L("此设备会退出登录并释放名额。"))
+            case .exportCloud(_, _, _, let startNew):
+                Text(startNew
+                     ? L("新建任务会占用一次导出额度。失败或中断时，选现有导出继续，不会重复计次。")
+                     : L("将从云端打包并导出加密备份文件，不会修改本机书库。"))
+            }
         }
         .task(id: "\(store.account?.region ?? 1):\(store.account?.user?.id ?? ""):\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision)") {
             let scope = store.account?.scope
@@ -370,12 +397,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             defer { busy = false }
             await refresh()
         }
-        .confirmationDialog(L("踢出设备？"), isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }), titleVisibility: .visible) {
-            if let device = kickTarget {
-                Button(L("踢出 {0}", device.name), role: .destructive) { kick(device) }
-            }
-            Button(L("取消"), role: .cancel) { kickTarget = nil }
-        } message: { Text(L("此设备会退出登录并释放名额。")) }
         .onDisappear { task?.cancel() }
     }
 
@@ -444,7 +465,8 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
         }
         Button {
-            beginCloudExport(until: end, scope: scope, retained: retained)
+            guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
+            confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: false)
         } label: {
             Text(retained ? L("导出官方云备份") : L("导出公测云端备份"))
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -457,8 +479,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         if retentionOnly {
             Button {
                 guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
-                newCloudExport = (scope, end, retained)
-                confirmNewCloudExport = true
+                confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: true)
             } label: {
                 Text(L("新建一次完整导出"))
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -767,7 +788,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     }
 
     private func kick(_ device: AccountDevice) {
-        kickTarget = nil
+        confirmationAlert = nil
         perform {
             let _: MessageResult = try await store.request("settings.membership.kick", ["deviceId": device.deviceId])
             try await store.reloadAccount()

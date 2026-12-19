@@ -96,7 +96,8 @@ public sealed partial class AppBackupService
         string sourcePath,
         string entryName,
         CancellationToken cancellationToken,
-        RequiredBookFile? expected = null)
+        RequiredBookFile? expected = null,
+        Action<long>? onBytesCopied = null)
     {
         var entry = archive.CreateEntry(entryName, CompressionLevel.Fastest);
         await using var source = new FileStream(
@@ -112,15 +113,31 @@ public sealed partial class AppBackupService
         {
             using var digest = SHA256.Create();
             await using var checkedOutput = new CryptoStream(destination, digest, CryptoStreamMode.Write, leaveOpen: true);
-            await source.CopyToAsync(checkedOutput, 81920, cancellationToken);
+            await CopyStreamWithProgressAsync(source, checkedOutput, cancellationToken, onBytesCopied);
             await checkedOutput.FlushFinalBlockAsync(cancellationToken);
             hash = digest.Hash;
         }
         else
-            await source.CopyToAsync(destination, 81920, cancellationToken);
+            await CopyStreamWithProgressAsync(source, destination, cancellationToken, onBytesCopied);
         if (expected is not null && !expected.Matches(source.Position, hash))
             throw new IncompleteBookBackupException(1, restoring: false);
         return source.Position;
+    }
+
+    private static async Task CopyStreamWithProgressAsync(
+        Stream source,
+        Stream destination,
+        CancellationToken cancellationToken,
+        Action<long>? onBytesCopied)
+    {
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (read == 0) break;
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            onBytesCopied?.Invoke(read);
+        }
     }
 
     private static async Task AddJsonEntryAsync<T>(

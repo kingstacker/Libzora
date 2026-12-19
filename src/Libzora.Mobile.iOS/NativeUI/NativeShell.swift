@@ -181,8 +181,39 @@ struct NativeShell: View {
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(NativeTheme.page)
             } else if store.dataBusy {
-                VStack(spacing: 18) { ProgressView(); Text(store.busyMessage).foregroundStyle(.secondary) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial)
+                VStack(spacing: 14) {
+                    if let progress = store.busyProgress {
+                        Text(store.busyMessage)
+                            .font(NativeTheme.font(15, relativeTo: .headline))
+                            .foregroundStyle(NativeTheme.ink)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("shell.busy.message")
+                        ProgressView(value: progress, total: 1)
+                            .progressViewStyle(.linear)
+                            .tint(NativeTheme.ink)
+                            .frame(maxWidth: 260)
+                            .accessibilityIdentifier("shell.busy.progress")
+                        Text(NativeOfficialCloudStorage.formatBusyProgressDetail(
+                            progress: progress,
+                            completedBytes: store.busyCompletedBytes,
+                            totalBytes: store.busyTotalBytes,
+                            locale: NativeLocalization.locale))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .monospacedDigit()
+                            .foregroundStyle(NativeTheme.secondary)
+                            .accessibilityIdentifier("shell.busy.detail")
+                    } else {
+                        ProgressView()
+                        Text(store.busyMessage)
+                            .font(NativeTheme.font(14, relativeTo: .subheadline))
+                            .foregroundStyle(NativeTheme.secondary)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("shell.busy.message")
+                    }
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial)
             } else if showingLaunch {
                 NativeLaunchBrandView()
                     .transition(.identity)

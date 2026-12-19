@@ -189,10 +189,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         let presentationTime = max(.now, cloudPresentationClock)
         let nextCloudChange = ((cloudObservation?.redrawDates ?? []) + [upgradeDeadline(at: presentationTime)].compactMap { $0 })
             .filter { $0 > presentationTime }.min()
-        let usage = signingOut ? nil : cloudObservation.flatMap {
-            $0.value.paidUsage(at: presentationTime, checkedAt: $0.receivedAt, fullBeta: fullBeta,
-                               accountPresentation: true)
-        }
         return Group {
             Section {
                 TimelineView(.explicit(cloudRedrawDates)) { context in
@@ -242,7 +238,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                value.betaDisplay(at: presentationTime) != .unavailable {
                 Section(L("邀请公测")) {
                     if let retention = value.retention(at: presentationTime) {
-                        retentionAccess(retention, scope: scope)
+                        retentionAccess(retention, scope: scope, usedBytes: value.retainedUsedBytes(at: presentationTime))
                     } else {
                         TimelineView(.explicit(cloudRedrawDates)) { _ in
                             betaAccess(value.betaDisplay(at: .now), scope: scope)
@@ -267,14 +263,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                         .accessibilityIdentifier("membership.status.retry")
                     }
                 }
-            }
-            // A confirmed free account has neither use nor quota. Keep the
-            // distinct retained-data export below visible when authorized.
-            if cloudScope != nil, usage == nil, let observation = cloudObservation,
-               case .capacity = observation.value.display(at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true) {
-                NativeOfficialCloudStorageSection(observation: cloudObservation,
-                    loading: membershipReads.officialLoading(for: membershipReadKey),
-                    failed: membershipReads.officialFailed(for: membershipReadKey), refresh: requestMembershipRead, accountPresentation: true)
             }
             Section(devicesSectionHeader) {
                 if let details {
@@ -316,13 +304,30 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 }
             }
             middleSections()
-            // A TimelineView produces a Form row even if its content is empty.
-            // Place the retention section right before Delete Account when active.
-            if let scope = cloudScope, let value = cloudObservation?.value,
-               (!fullBeta || value.betaState == "internal"),
-               let retention = value.retention(at: presentationTime) {
-                Section(L("官方云保留期")) {
-                    retentionAccess(retention, scope: scope)
+            // Place the unified cloud quota section right before Delete Account:
+            // active plans show visual used/remaining storage; expired retention
+            // shows used storage, paused-sync details, deadline, and backup export.
+            if let scope = cloudScope, let observation = cloudObservation,
+               (!fullBeta || observation.value.betaState == "internal") {
+                let activeQuota = observation.value.activeQuotaSummary(
+                    at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true)
+                let retention = observation.value.retention(at: presentationTime)
+                if let activeQuota {
+                    let trialExpiry: Date? = {
+                        if case .active(_, let expiresAt) = observation.value.trial(
+                            at: presentationTime, checkedAt: observation.receivedAt,
+                            eligible: false, activeMembership: currentPlan == .trial, accountPresentation: true) {
+                            return expiresAt
+                        }
+                        return nil
+                    }()
+                    Section(L("官方云额度")) {
+                        NativeAccountCloudQuotaRow(summary: activeQuota, trialExpiresAt: trialExpiry)
+                    }
+                } else if let retention {
+                    Section(L("官方云额度")) {
+                        retentionAccess(retention, scope: scope, usedBytes: observation.value.retainedUsedBytes(at: presentationTime))
+                    }
                 }
             }
         }
@@ -426,20 +431,34 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
     }
 
-    @ViewBuilder private func retentionAccess(_ status: NativeOfficialCloudStorage.Retention, scope: NativeAccountScope) -> some View {
+    @ViewBuilder private func retentionAccess(_ status: NativeOfficialCloudStorage.Retention, scope: NativeAccountScope,
+                                              usedBytes: Int64? = nil) -> some View {
         // Keep the backup action in its own full-width Form row.
         switch status {
         case .readOnly(let end):
             VStack(alignment: .leading, spacing: 8) {
+                if let usedBytes {
+                    NativeRetainedCloudUsedRow(usedBytes: usedBytes)
+                }
                 Text(L("官方云同步已暂停。保留期内可下载书籍或导出备份，续订后恢复同步。"))
                 Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
                     .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
             }
             exportBetaButton(until: end, scope: scope, retained: true, showsDeadline: false)
         case .pending:
-            Text(L("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。"))
+            VStack(alignment: .leading, spacing: 8) {
+                if let usedBytes {
+                    NativeRetainedCloudUsedRow(usedBytes: usedBytes)
+                }
+                Text(L("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。"))
+            }
         case .deleted:
-            Text(L("原官方云数据已删除，续订不能恢复。本地书库不受影响。"))
+            VStack(alignment: .leading, spacing: 8) {
+                if let usedBytes {
+                    NativeRetainedCloudUsedRow(usedBytes: usedBytes)
+                }
+                Text(L("原官方云数据已删除，续订不能恢复。本地书库不受影响。"))
+            }
         }
     }
 

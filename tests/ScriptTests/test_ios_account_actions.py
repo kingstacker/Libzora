@@ -36,7 +36,7 @@ class IOSAccountActionsTests(unittest.TestCase):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         section = membership.split('Section(L("邀请公测")) {', 1)[1].split(
             'if membershipReads.officialFailed', 1)[0]
-        self.assertLess(section.index('retentionAccess(retention, scope: scope)'),
+        self.assertLess(section.index('retentionAccess(retention, scope: scope,'),
                         section.index('TimelineView('))
         self.assertIn('} else {\n                        TimelineView', section)
 
@@ -75,7 +75,9 @@ class IOSAccountActionsTests(unittest.TestCase):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
         self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
-        self.assertLess(body.index('middleSections()'), body.index('Section(L("官方云保留期"))'))
+        self.assertLess(body.index('middleSections()'), body.index('Section(L("官方云额度"))'))
+        self.assertIn('NativeAccountCloudQuotaRow(', body)
+        self.assertIn('retainedUsedBytes(', body)
 
     def test_cloud_subscription_section_shows_loading_before_unavailable(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")

@@ -151,7 +151,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     ValidateKey(key);
                     var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
                     ObserveVersion(key, metadata.ETag);
-                    rows.Add(new(key, modified));
+                    rows.Add(new(key, modified, metadata.Bytes));
                     cursor = key;
                 }
                 if (payload.NextCursor is null) return rows;

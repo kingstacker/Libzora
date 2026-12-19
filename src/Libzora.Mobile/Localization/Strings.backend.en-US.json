@@ -298,5 +298,13 @@
   "请选择 1 至 20 个不同的章节。": "Select 1 to 20 different chapters.",
   "选中的章节不可用。": "The selected chapters are unavailable.",
   "选中的章节没有可朗读的正文。": "The selected chapters contain no readable text.",
-  "目录还在准备，请稍后刷新。": "The table of contents is still being prepared. Refresh in a moment."
+  "目录还在准备，请稍后刷新。": "The table of contents is still being prepared. Refresh in a moment.",
+  "正在准备官方云备份…": "Preparing official cloud backup…",
+  "正在下载云端书籍…": "Downloading cloud books…",
+  "正在读取云端数据…": "Reading cloud data…",
+  "正在读取书库…": "Reading library…",
+  "正在整理书籍文件…": "Preparing book files…",
+  "正在打包书籍文件…": "Packaging book files…",
+  "正在写入加密备份文件…": "Writing encrypted backup…",
+  "备份已完成。": "Backup complete."
 }

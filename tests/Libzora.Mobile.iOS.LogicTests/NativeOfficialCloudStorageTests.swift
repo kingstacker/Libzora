@@ -287,6 +287,26 @@ import Foundation
         precondition(billingRetryModel.subscriptionRenewalStatus(at: checked, checkedAt: checked, fullBeta: true, accountPresentation: true) == .billingRetry)
         precondition(billingRetryModel.subscriptionRenewalStatus(at: time(319), checkedAt: checked, fullBeta: true, accountPresentation: true) == .billingRetry)
         precondition(billingRetryModel.subscriptionRenewalStatus(at: time(320), checkedAt: checked, fullBeta: true, accountPresentation: true) == nil)
+        precondition(Model.formatBusyProgressDetail(progress: 0.25, completedBytes: 12_500_000, totalBytes: 50_000_000, locale: en) == "12.5\u{00A0}MB / 50\u{00A0}MB · 25%")
+        precondition(Model.formatBusyProgressDetail(progress: 1.4, completedBytes: 60_000_000, totalBytes: 50_000_000, locale: en) == "50\u{00A0}MB / 50\u{00A0}MB · 100%")
+        precondition(Model.formatBusyProgressDetail(progress: -0.2, completedBytes: nil, totalBytes: nil, locale: en) == "0%")
+        precondition(Model.formatBusyProgressDetail(progress: .nan, completedBytes: 100, totalBytes: 0, locale: en) == "0%")
+        let activeModel = try JSONDecoder().decode(Model.self, from: JSONSerialization.data(withJSONObject: [
+            "state": "available", "quotaBytes": 500_000_000 as Int64, "remainingBytes": 350_000_000 as Int64,
+            "usedBytes": 100_000_000 as Int64, "pendingBytes": 50_000_000 as Int64,
+            "expiresAtMs": wire(310), "sessionExpiresAtMs": wire(500), "plan": "trial"
+        ]))
+        let activeSummary = activeModel.activeQuotaSummary(at: checked, checkedAt: checked, accountPresentation: true)
+        precondition(activeSummary == .init(usedBytes: 100_000_000, remainingBytes: 350_000_000, quotaBytes: 500_000_000, pendingBytes: 50_000_000))
+        precondition(activeSummary?.usedFraction == 0.2 && activeSummary?.reservedFraction == 0.1 && activeSummary?.isOverQuota == false)
+        precondition(activeModel.retainedUsedBytes(at: checked) == nil)
+        let retainedModel = try JSONDecoder().decode(Model.self, from: JSONSerialization.data(withJSONObject: [
+            "state": "expired", "quotaBytes": 0, "remainingBytes": 0, "usedBytes": 42_500_000 as Int64,
+            "cloudDataStatus": "readonly", "membershipExpiresAtMs": wire(0), "retentionExpiresAtMs": wire(7 * 86400),
+            "sessionExpiresAtMs": wire(500)
+        ]))
+        precondition(retainedModel.activeQuotaSummary(at: checked, checkedAt: checked, accountPresentation: true) == nil)
+        precondition(retainedModel.retainedUsedBytes(at: checked) == 42_500_000)
         print("5-minute account presentation plus short no-flash grace cannot extend Cloud entitlement or sync authorization.")
         print("Official cloud space and sync authorization assertions passed (quota, trial capability, offer and active state, expiry, freshness and units)")
     }

@@ -325,6 +325,9 @@ final class NativeStore: ObservableObject {
     @Published var restartRequired = false
     @Published var dataBusy = false
     @Published var busyMessage = ""
+    @Published var busyProgress: Double?
+    @Published var busyCompletedBytes: Int64?
+    @Published var busyTotalBytes: Int64?
     @Published var txtReview: TxtReview?
     var txtPresentationActive = false
     private var nextTxtReview: TxtReview?
@@ -521,6 +524,15 @@ final class NativeStore: ObservableObject {
         case "dataBusy":
             dataBusy = event.busy ?? false
             busyMessage = event.message ?? ""
+            if dataBusy, event.indeterminate != true, let value = event.progress, value.isFinite {
+                busyProgress = min(1, max(0, value))
+                busyCompletedBytes = event.completedBytes
+                busyTotalBytes = event.totalBytes
+            } else {
+                busyProgress = nil
+                busyCompletedBytes = nil
+                busyTotalBytes = nil
+            }
             launchBrandOverlay?.isHidden = dataBusy
         case "status": if event.channel == "sync" { syncStatus = event.message ?? "" }
         case "aiText":

@@ -17,7 +17,7 @@ internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountSer
             throw new NotSupportedException("Store does not support revisioned cleanup.");
         await CheckAsync(cancellationToken);
         var listing = await revisioned.ListObjectsWithRevisionAsync(Map(prefix), cancellationToken);
-        return new(listing.Revision, listing.Objects.Select(item => new SyncObjectMetadata(Unmap(item.Key), item.LastModified)).ToArray());
+        return new(listing.Revision, listing.Objects.Select(item => item with { Key = Unmap(item.Key) }).ToArray());
     }
 
     public async Task<string> DeleteBatchIfRevisionAsync(
@@ -42,7 +42,7 @@ internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountSer
     {
         await CheckAsync(cancellationToken);
         var items = await inner.ListObjectsAsync(Map(prefix), cancellationToken);
-        return items.Select(item => new SyncObjectMetadata(Unmap(item.Key), item.LastModified)).ToArray();
+        return items.Select(item => item with { Key = Unmap(item.Key) }).ToArray();
     }
 
     public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken)

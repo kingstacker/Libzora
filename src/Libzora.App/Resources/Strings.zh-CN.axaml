@@ -3959,4 +3959,8 @@
     <x:String x:Key="Ui.Auto.2AEB8B94EA665005">官方云会员</x:String>
     <x:String x:Key="Ui.Auto.07A1B4C59F70DB0D">公测有效期至 {0:yyyy/MM/dd}。</x:String>
     <x:String x:Key="Ui.Auto.A0483350A3E155F0">公测免费试用尚未领取。</x:String>
+    <x:String x:Key="Ui.Auto.8BEEEBBAA18F2974">正在准备官方云备份…</x:String>
+    <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">正在下载云端书籍…</x:String>
+    <x:String x:Key="Ui.Auto.53329945F0CF3335">正在读取云端数据…</x:String>
+    <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">备份已完成。</x:String>
 </ResourceDictionary>

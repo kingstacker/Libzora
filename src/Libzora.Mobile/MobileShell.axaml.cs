@@ -193,16 +193,17 @@ public partial class MobileShell : UserControl
 
     public MobileSync Sync { get; }
 
-    public Task ExportBackupAsync(string path, CancellationToken token = default) =>
-        RunBackupAsync(path, restore: false, token);
+    public Task ExportBackupAsync(string path, CancellationToken token = default, IProgress<AppBackupProgress>? progress = null) =>
+        RunBackupAsync(path, restore: false, token, progress);
 
-    public Task RestoreBackupAsync(string path, CancellationToken token = default) =>
-        RunBackupAsync(path, restore: true, token);
+    public Task RestoreBackupAsync(string path, CancellationToken token = default, IProgress<AppBackupProgress>? progress = null) =>
+        RunBackupAsync(path, restore: true, token, progress);
 
     public Task EnsureBackupEncryptionAsync(CancellationToken token = default) =>
         _modules.Library.Backups.EnsureEncryptionConfiguredAsync(token);
 
-    private async Task RunBackupAsync(string path, bool restore, CancellationToken token)
+    private async Task RunBackupAsync(string path, bool restore, CancellationToken token,
+        IProgress<AppBackupProgress>? externalProgress = null)
     {
         await EnsureBackupEncryptionAsync(token);
         if (_backupBlocked) throw new InvalidOperationException("备份或恢复正在进行，请稍候。");
@@ -219,6 +220,7 @@ public partial class MobileShell : UserControl
         {
             BackupBlockerProgress.Value = Math.Clamp(update.Fraction, 0, 1);
             if (!string.IsNullOrWhiteSpace(update.Message)) BackupBlockerText.Text = update.Message;
+            externalProgress?.Report(update);
         });
         try
         {

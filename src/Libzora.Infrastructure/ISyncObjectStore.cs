@@ -63,7 +63,7 @@ public interface ISyncRevisionedCleanupStore
         CancellationToken cancellationToken);
 }
 
-public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified);
+public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified, long? SizeBytes = null);
 
 public sealed class SyncObjectRead(
     Stream stream,

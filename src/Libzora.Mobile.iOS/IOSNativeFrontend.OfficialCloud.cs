@@ -111,9 +111,10 @@ internal sealed partial class IOSNativeFrontend
             _ => "unavailable"
         };
         var available = storage.State == OfficialCloudStorageState.Available;
+        var hasUsage = available || storage.Retention is not null;
         return Data(("state", state), ("quotaBytes", available ? storage.QuotaBytes : 0L),
             ("remainingBytes", available ? storage.RemainingBytes : 0L),
-            ("usedBytes", available ? storage.UsedBytes : (long?)null),
+            ("usedBytes", hasUsage ? storage.UsedBytes : (long?)null),
             ("pendingBytes", available ? storage.PendingBytes : (long?)null),
             ("subscriptionSource", available ? storage.SubscriptionSource : null),
             ("subscriptionAutoRenew", available && storage.SubscriptionSource is not null ? storage.SubscriptionAutoRenew : null),

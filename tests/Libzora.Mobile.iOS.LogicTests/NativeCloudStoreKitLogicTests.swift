@@ -171,6 +171,23 @@ enum CloudStoreKitLogicTests {
             require(!Upgrade.supersedesUnconfirmedMessage(activePlan: .basic, receipt: receipt))
         }
         require(!Upgrade.supersedesUnconfirmedMessage(activePlan: .plus, receipt: .mismatch))
+        typealias CatalogState = NativeCloudCatalogPresentation
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: true, isLoadingCatalog: false, hasLoadedCatalog: true, canLoadCatalog: true) == .ready)
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: true, isLoadingCatalog: true, hasLoadedCatalog: true, canLoadCatalog: true) == .ready)
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: false, isLoadingCatalog: true, hasLoadedCatalog: false, canLoadCatalog: true) == .loading)
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: false, isLoadingCatalog: false, hasLoadedCatalog: false, canLoadCatalog: true) == .loading)
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: false, isLoadingCatalog: false, hasLoadedCatalog: true, canLoadCatalog: true) == .unavailable)
+        require(CatalogState.resolve(checkoutAuthorized: true, hasMatchingProduct: false, isLoadingCatalog: false, hasLoadedCatalog: false, canLoadCatalog: false) == .unavailable)
+        require(CatalogState.resolve(checkoutAuthorized: false, hasMatchingProduct: true, isLoadingCatalog: true, hasLoadedCatalog: false, canLoadCatalog: true) == .unavailable)
+        require(CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: true, betaObserved: false, betaFailed: false))
+        require(CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: false, betaObserved: false, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: false, betaObserved: true, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: false, betaObserved: false, betaFailed: true))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: false, officialLoading: false, isInternalAccount: true, betaLoading: false, betaObserved: false, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: false, betaLoading: false, betaObserved: false, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: false, signingOut: false, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: true, betaObserved: false, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: true, selectedPlanMatches: true, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: true, betaObserved: false, betaFailed: false))
+        require(!CatalogState.awaitingBetaAccess(fullBeta: true, signingOut: false, selectedPlanMatches: false, foreground: true, automatic: true, officialLoading: false, isInternalAccount: true, betaLoading: true, betaObserved: false, betaFailed: false))
         print("Cloud upgrade evidence/presentation: \(assertions) assertions passed")
         print("Cloud StoreKit capability, StoreKit metadata, environment/ownership/session, and acknowledgement checks passed")
     }

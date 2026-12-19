@@ -272,6 +272,33 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         }
     }
 
+    struct QuotaSummary: Equatable {
+        let usedBytes: Int64
+        let remainingBytes: Int64
+        let quotaBytes: Int64
+        let pendingBytes: Int64
+
+        var isOverQuota: Bool { usedBytes > quotaBytes }
+        var usedFraction: Double { quotaBytes > 0 ? min(1, max(0, Double(usedBytes) / Double(quotaBytes))) : 0 }
+        var reservedFraction: Double {
+            guard quotaBytes > 0, !isOverQuota else { return 0 }
+            return min(1 - usedFraction, max(0, Double(pendingBytes) / Double(quotaBytes)))
+        }
+    }
+
+    func activeQuotaSummary(at now: Date, checkedAt: Date, accountPresentation: Bool = false) -> QuotaSummary? {
+        guard case .capacity(let total, let remaining) = display(at: now, checkedAt: checkedAt, accountPresentation: accountPresentation),
+              total > 0 else { return nil }
+        let pending = max(0, pendingBytes ?? 0)
+        let used = usedBytes.map { max(0, $0) } ?? max(0, total - remaining - pending)
+        return .init(usedBytes: used, remainingBytes: remaining, quotaBytes: total, pendingBytes: pending)
+    }
+
+    func retainedUsedBytes(at now: Date) -> Int64? {
+        guard retention(at: now) != nil, let usedBytes, usedBytes >= 0 else { return nil }
+        return usedBytes
+    }
+
     // Use an actual observed usage count. Remaining already accounts for
     // outstanding reservations, so subtracting it from quota is not "used."
     func paidUsage(at now: Date, checkedAt: Date, fullBeta: Bool, accountPresentation: Bool = false) -> PaidUsage? {
@@ -327,6 +354,16 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         formatter.maximumFractionDigits = index == 0 ? 0 : 2
         let number = formatter.string(from: NSNumber(value: amount)) ?? String(amount)
         return number + "\u{00A0}" + units[index]
+    }
+
+    static func formatBusyProgressDetail(progress: Double, completedBytes: Int64?, totalBytes: Int64?, locale: Locale) -> String {
+        let clamped = progress.isFinite ? min(1, max(0, progress)) : 0
+        let percent = "\(Int((clamped * 100).rounded()))%"
+        if let total = totalBytes, total > 0, let completed = completedBytes {
+            let shown = min(max(0, completed), total)
+            return "\(formatBytes(shown, locale: locale)) / \(formatBytes(total, locale: locale)) · \(percent)"
+        }
+        return percent
     }
 
     private static func date(_ milliseconds: Int64?) -> Date? {

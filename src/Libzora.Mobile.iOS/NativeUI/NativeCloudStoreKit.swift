@@ -8,6 +8,8 @@ final class NativeCloudPurchase: ObservableObject {
     @Published private(set) var offer: NativeCloudStoreKitOffer?
     @Published private(set) var products: [Product] = []
     @Published private(set) var busy = false
+    @Published private(set) var loadingScope: NativeAccountScope?
+    @Published private(set) var loadedScope: NativeAccountScope?
     @Published private(set) var result: NativeStoreKitOutcome?
     @Published private(set) var restoreResult: NativeStoreKitOutcome?
     @Published private var restoreScope: NativeAccountScope?
@@ -16,6 +18,19 @@ final class NativeCloudPurchase: ObservableObject {
 
     func isLocalBillingRetry(for expected: NativeAccountScope) -> Bool {
         billingRetryScope == expected && scope == expected && store?.account?.scope == expected
+    }
+
+    func isLoadingCatalog(for expected: NativeAccountScope) -> Bool {
+        loadingScope == expected && scope == expected && store?.account?.scope == expected
+    }
+
+    func hasLoadedCatalog(for expected: NativeAccountScope) -> Bool {
+        loadedScope == expected && scope == expected && store?.account?.scope == expected
+    }
+
+    func canLoadCatalog(for expected: NativeAccountScope) -> Bool {
+        scope == expected && store?.account?.scope == expected
+            && store?.canRefreshAutomatically == true && store?.account?.requiresDataRestart == false
     }
 
     /// Keeps only an already-started restore's presentation. Not a checkout
@@ -31,6 +46,8 @@ final class NativeCloudPurchase: ObservableObject {
     private var upgradeProbe: Task<Void, Never>?
     private var pendingUpgradeProbeUpdate = false
     private var loadingID = UUID()
+    private var loadingTask: Task<Void, Never>?
+    private var catalog = NativeMembershipCatalogFreshness<NativeAccountScope>()
     private var inFlight: Set<UInt64> = []
     private var seenRevocations: Set<UInt64> = []
 
@@ -40,6 +57,7 @@ final class NativeCloudPurchase: ObservableObject {
         listener?.cancel()
         recovery?.cancel()
         upgradeProbe?.cancel()
+        loadingTask?.cancel()
     }
 
     func bind(_ store: NativeStore) {
@@ -58,6 +76,11 @@ final class NativeCloudPurchase: ObservableObject {
         pendingUpgradeProbeUpdate = false
         upgrade = .init()
         loadingID = UUID()
+        loadingTask?.cancel()
+        loadingTask = nil
+        loadingScope = nil
+        loadedScope = nil
+        catalog.reset()
         offer = nil
         products = []
         result = nil
@@ -122,31 +145,82 @@ final class NativeCloudPurchase: ObservableObject {
             .map { ($0.state, $0.entry) }
     }
 
-    func load(_ expected: NativeAccountScope) async {
+    func load(_ expected: NativeAccountScope, force: Bool = false) async {
         guard current(expected), !busy else { return }
+        // Owned here rather than by a List row so switching plans or view
+        // redraws do not cancel and restart the same provider request.
+        if let existing = loadingTask, loadingScope == expected {
+            await existing.value
+            return
+        }
+        guard catalog.shouldLoad(expected, at: .now, force: force) else { return }
+        loadingTask?.cancel()
         let id = UUID()
         loadingID = id
-        offer = nil
-        products = []
-        billingRetryScope = nil
+        loadingScope = expected
+        if force || offer?.scope != expected {
+            offer = nil
+            products = []
+            billingRetryScope = nil
+        }
         if result != .pending { result = nil }
+        let read = Task<Void, Never> { [weak self] in
+            await self?.readCatalog(expected, id: id)
+        }
+        loadingTask = read
+        await read.value
+        if loadingID == id {
+            loadingTask = nil
+            if loadingScope == expected { loadingScope = nil }
+        }
+    }
+
+    private func readCatalog(_ expected: NativeAccountScope, id: UUID) async {
+        defer {
+            if loadingID == id, loadingScope == expected { loadingScope = nil }
+        }
         do {
-            guard let candidate = try await configuration(expected), loadingID == id, current(expected) else { return }
-            let sandbox = await Self.verifySandboxInstall()
-            guard loadingID == id, current(expected) else { return }
-            guard sandbox else { result = .unavailable; return }
+            async let sandboxCheck = Self.verifySandboxInstall()
+            guard let candidate = try await configuration(expected), loadingID == id, current(expected), !busy else {
+                if loadingID == id, current(expected), !busy {
+                    offer = nil; products = []; billingRetryScope = nil
+                    catalog.reset()
+                    loadedScope = expected
+                    if result != .pending { result = .unavailable }
+                }
+                return
+            }
+            let sandbox = await sandboxCheck
+            guard loadingID == id, current(expected), !busy else { return }
+            guard sandbox else {
+                offer = nil; products = []; billingRetryScope = nil
+                catalog.reset()
+                loadedScope = expected
+                result = .unavailable
+                return
+            }
             let found = try await Product.products(for: NativeCloudStoreKitProduct.all.map(\.productId))
             guard loadingID == id, current(expected), !busy else { return }
-            let catalog = found.map { product in
+            let catalogProducts = found.map { product in
                 let subscription = product.subscription
                 return NativeCloudStoreKitCatalogProduct(id: product.id, group: subscription?.subscriptionGroupID ?? "",
                    autoRenewableAnnual: product.type == .autoRenewable && subscription?.subscriptionPeriod.unit == .year
                         && subscription?.subscriptionPeriod.value == 1)
             }
-            guard NativeCloudStoreKitCatalogProduct.validPair(catalog) else { result = .unavailable; return }
+            guard NativeCloudStoreKitCatalogProduct.validPair(catalogProducts) else {
+                offer = nil; products = []; billingRetryScope = nil
+                catalog.reset()
+                loadedScope = expected
+                result = .unavailable
+                return
+            }
             offer = candidate
             let orderedProducts = NativeCloudStoreKitProduct.all.compactMap { p in found.first { $0.id == p.productId } }
             products = orderedProducts
+            billingRetryScope = nil
+            catalog.record(expected, at: .now)
+            loadedScope = expected
+            if result == .unavailable { result = nil }
             if let existing = await existingSubscriptionStatus(for: orderedProducts),
                loadingID == id, current(expected),
                existing.state == .inBillingRetryPeriod,
@@ -154,7 +228,12 @@ final class NativeCloudPurchase: ObservableObject {
                 billingRetryScope = expected
             }
         } catch {
-            if current(expected), loadingID == id { result = .unavailable }
+            if current(expected), loadingID == id, !busy {
+                offer = nil; products = []; billingRetryScope = nil
+                catalog.reset()
+                loadedScope = expected
+                if result != .pending { result = .unavailable }
+            }
         }
     }
 
@@ -166,6 +245,9 @@ final class NativeCloudPurchase: ObservableObject {
         }
         busy = true
         loadingID = UUID()
+        loadingTask?.cancel()
+        loadingTask = nil
+        loadingScope = nil
         result = nil
         restoreScope = productId == nil ? expected : nil
         restoreResult = nil
@@ -177,19 +259,19 @@ final class NativeCloudPurchase: ObservableObject {
         defer { if scope == expected { busy = false } }
         do {
             guard try await configuration(expected) == offer else {
-                if current(expected) { self.offer = nil; products = []; publish(.unavailable) }
+                if current(expected) { self.offer = nil; products = []; catalog.reset(); loadedScope = expected; publish(.unavailable) }
                 return
             }
             let sandbox = await Self.verifySandboxInstall()
             guard current(expected) else { return }
-            guard sandbox else { self.offer = nil; products = []; publish(.unavailable); return }
+            guard sandbox else { self.offer = nil; products = []; catalog.reset(); loadedScope = expected; publish(.unavailable); return }
             if productId == nil {
                 try await AppStore.sync()
                 // The person may spend longer than the role proof or temporary
                 // Beta purchase window on Apple's sheet. Never reuse a stale
                 // offer to post a receipt, and never invoke Apple a second time.
                 guard try await configuration(expected) == offer else {
-                    if current(expected) { self.offer = nil; products = []; publish(.unavailable) }
+                    if current(expected) { self.offer = nil; products = []; catalog.reset(); loadedScope = expected; publish(.unavailable) }
                     return
                 }
             }
@@ -432,6 +514,8 @@ final class NativeCloudPurchase: ObservableObject {
             case "cloud_storekit_disabled":
                 self.offer = nil
                 products = []
+                catalog.reset()
+                loadedScope = offer.scope
                 return .unavailable
             default: return .retry
             }
@@ -478,23 +562,47 @@ struct NativeCloudStoreKitSection: View {
                         .foregroundStyle(NativeTheme.warning)
                         .accessibilityIdentifier("membership.cloud.overQuota")
                 }
-                if checkoutAuthorized, purchase.offer?.scope == scope,
-                   let found = purchase.products.first(where: { $0.id == product.productId }) {
-                    if !needsSubscriptionManagement {
-                        Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
-                            Task { await purchase.perform(productId: found.id, expected: scope) }
+                let foundProduct = purchase.offer?.scope == scope
+                    ? purchase.products.first(where: { $0.id == product.productId })
+                    : nil
+                let catalogState = NativeCloudCatalogPresentation.resolve(
+                    checkoutAuthorized: checkoutAuthorized,
+                    hasMatchingProduct: foundProduct != nil,
+                    isLoadingCatalog: purchase.isLoadingCatalog(for: scope),
+                    hasLoadedCatalog: purchase.hasLoadedCatalog(for: scope),
+                    canLoadCatalog: purchase.canLoadCatalog(for: scope)
+                )
+                switch catalogState {
+                case .ready:
+                    if let found = foundProduct {
+                        if !needsSubscriptionManagement {
+                            Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
+                                Task { await purchase.perform(productId: found.id, expected: scope) }
+                            }
+                            .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope) || purchase.result == .pending)
+                            .accessibilityIdentifier("membership.cloud.subscribe." + found.id)
                         }
-                        .disabled(purchase.busy || purchase.result == .pending)
-                        .accessibilityIdentifier("membership.cloud.subscribe." + found.id)
+                        Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
+                            .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
+                            .accessibilityIdentifier("membership.cloud.restore")
                     }
-                    Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
-                        .disabled(purchase.busy)
-                        .accessibilityIdentifier("membership.cloud.restore")
-                } else if !needsSubscriptionManagement, !purchase.busy {
-                    Text(L("官方云订阅尚未开放。")).font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("membership.cloud.unavailable")
-                    if checkoutAuthorized {
-                        Button(L("刷新权益")) { Task { await purchase.load(scope) } }.disabled(purchase.busy)
+                case .loading:
+                    if !needsSubscriptionManagement, !purchase.busy {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在读取官方云订阅…"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("membership.cloud.loading")
+                    }
+                case .unavailable:
+                    if !needsSubscriptionManagement, !purchase.busy {
+                        Text(L("官方云订阅尚未开放。")).font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("membership.cloud.unavailable")
+                        if checkoutAuthorized {
+                            Button(L("刷新权益")) { Task { await purchase.load(scope, force: true) } }
+                                .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
+                        }
                     }
                 }
             }

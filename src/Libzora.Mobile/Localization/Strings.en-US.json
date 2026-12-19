@@ -18,6 +18,7 @@
   "启用自动退款建议时，每次符合条件的提交都会附上 Libzora 的不退款建议。是否退款由 Apple 决定。不同意或撤回不影响申请退款；撤回后停止新提交，已发送的信息无法收回。": "When automatic refund recommendations are enabled, every eligible submission includes Libzora’s recommendation to decline the refund. Apple makes the decision. Declining permission or withdrawing won’t affect your ability to request a refund. Withdrawal stops future submissions but cannot recall information already sent.",
   "联网验证后，本地会员功能最多可离线使用 30 天。到期联网刷新权益，无需重新购买。本地书库和免费阅读不受影响。": "After online verification, local member features work offline for up to 30 days. Go online to refresh your access without buying again. Your local library and free reading are unaffected.",
   "官方云订阅": "Official cloud subscriptions",
+  "正在读取官方云订阅…": "Loading official cloud subscriptions…",
   "官方云订阅尚未开放。": "Official cloud subscriptions are not available yet.",
   "官方云同步 · 含 Pro": "Official cloud sync · Includes Pro",
   "大容量官方云 · 含 Pro": "Expanded official cloud · Includes Pro",

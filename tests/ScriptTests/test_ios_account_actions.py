@@ -53,6 +53,28 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end', export)
         self.assertIn('if startNew { args["startNewRetainedExport"] = true }', export)
 
+    def test_retention_section_is_placed_immediately_before_delete_account(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        form = account.split('private var signedInForm: some View {', 1)[1].split('.textInputAutocapitalization', 1)[0]
+        self.assertIn('emailVerificationSection', form)
+        self.assertIn('accountSecuritySection', form)
+        self.assertIn('appleLinkSection', form)
+        self.assertLess(form.index('appleLinkSection'), form.index('closeAccountSection'))
+
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
+        self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
+        self.assertLess(body.index('middleSections()'), body.index('Section(L("官方云保留期"))'))
+
+    def test_cloud_subscription_section_shows_loading_before_unavailable(self):
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        self.assertIn('NativeCloudCatalogPresentation.awaitingBetaAccess(', membership)
+        self.assertIn('accessibilityIdentifier("membership.cloud.loading")', membership)
+        cloud = (NATIVE / "NativeCloudStoreKit.swift").read_text(encoding="utf-8")
+        self.assertIn('NativeCloudCatalogPresentation.resolve(', cloud)
+        self.assertIn('accessibilityIdentifier("membership.cloud.loading")', cloud)
+        self.assertIn('NativeMembershipCatalogFreshness<NativeAccountScope>()', cloud)
+
 
 if __name__ == "__main__":
     unittest.main()

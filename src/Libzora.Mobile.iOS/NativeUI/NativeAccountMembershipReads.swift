@@ -68,6 +68,11 @@ import UIKit
               let end = snapshot.value.internalProofDeadline(checkedAt: snapshot.receivedAt) else { return false }
         return now < end
     }
+    func betaLoading(for key: NativeMembershipReadKey) -> Bool { beta.loading(for: key) }
+    func betaFailed(for key: NativeMembershipReadKey) -> Bool { beta.failed(for: key) }
+    func betaObserved(for key: NativeMembershipReadKey, at now: Date = .now) -> Bool {
+        beta.snapshot(for: key, at: now) != nil
+    }
 
     func readAccount(_ key: NativeMembershipReadKey, store: NativeStore) async {
         guard key.foreground, let scope = key.identity?.scope else { return }

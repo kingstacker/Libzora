@@ -87,6 +87,45 @@ enum NativeCloudRestorePresentation {
     }
 }
 
+/// Pure presentation state for the cloud subscription section while beta
+/// access or StoreKit product metadata is being fetched. Never grants access.
+enum NativeCloudCatalogPresentation: Equatable {
+    case loading
+    case ready
+    case unavailable
+
+    static func resolve(
+        checkoutAuthorized: Bool,
+        hasMatchingProduct: Bool,
+        isLoadingCatalog: Bool,
+        hasLoadedCatalog: Bool,
+        canLoadCatalog: Bool
+    ) -> Self {
+        if checkoutAuthorized && hasMatchingProduct { return .ready }
+        if checkoutAuthorized && (isLoadingCatalog || (!hasLoadedCatalog && canLoadCatalog)) {
+            return .loading
+        }
+        return .unavailable
+    }
+
+    static func awaitingBetaAccess(
+        fullBeta: Bool,
+        signingOut: Bool,
+        selectedPlanMatches: Bool,
+        foreground: Bool,
+        automatic: Bool,
+        officialLoading: Bool,
+        isInternalAccount: Bool,
+        betaLoading: Bool,
+        betaObserved: Bool,
+        betaFailed: Bool
+    ) -> Bool {
+        guard fullBeta, !signingOut, selectedPlanMatches, foreground,
+              officialLoading || isInternalAccount else { return false }
+        return betaLoading || (automatic && !betaObserved && !betaFailed)
+    }
+}
+
 /// Presentation evidence only. Never use this to choose a plan, finish a
 /// transaction, authorize a checkout, compute quota, or unlock access.
 enum NativeCloudUpgradePresentation {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct NativeMembershipSections: View {
+struct NativeMembershipSections<MiddleSections: View>: View {
     @ObservedObject var store: NativeStore
     @ObservedObject var membershipReads: NativeAccountMembershipReads
     @ObservedObject var cloudPurchase: NativeCloudPurchase
@@ -9,6 +9,7 @@ struct NativeMembershipSections: View {
     var onSignOut: (() -> Void)?
     var signingOut = false
     var accountStatus = ""
+    @ViewBuilder var middleSections: () -> MiddleSections
     @State private var details: DeviceFeatureStatus?
     @State private var detailsScope: NativeAccountScope?
     @State private var deviceLoadedRevision: Int?
@@ -85,7 +86,7 @@ struct NativeMembershipSections: View {
                                             eligible: eligible, activeMembership: activeMembership, accountPresentation: true)
     }
 
-    private static let refreshTimeoutNanoseconds: UInt64 = 10_000_000_000
+    private static var refreshTimeoutNanoseconds: UInt64 { 10_000_000_000 }
 
     // A display hint only. Entitlement enforcement remains in the account service.
     private var verifiedMember: AccountMembership? {
@@ -256,17 +257,8 @@ struct NativeMembershipSections: View {
                     }
                 }
             }
-            // A TimelineView produces a Form row even if its content is empty.
-            // Insert the retention section only when there is a real message/action.
-            if let scope = cloudScope, let value = cloudObservation?.value,
-               (!fullBeta || value.betaState == "internal"),
-               let retention = value.retention(at: presentationTime) {
-                Section(L("官方云保留期")) {
-                    retentionAccess(retention, scope: scope)
-                }
-            }
             // A confirmed free account has neither use nor quota. Keep the
-            // distinct retained-data export above visible when authorized.
+            // distinct retained-data export below visible when authorized.
             if cloudScope != nil, usage == nil, let observation = cloudObservation,
                case .capacity = observation.value.display(at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true) {
                 NativeOfficialCloudStorageSection(observation: cloudObservation,
@@ -310,6 +302,16 @@ struct NativeMembershipSections: View {
                             .font(NativeTheme.font(13))
                             .foregroundStyle(NativeTheme.secondary)
                     }
+                }
+            }
+            middleSections()
+            // A TimelineView produces a Form row even if its content is empty.
+            // Place the retention section right before Delete Account when active.
+            if let scope = cloudScope, let value = cloudObservation?.value,
+               (!fullBeta || value.betaState == "internal"),
+               let retention = value.retention(at: presentationTime) {
+                Section(L("官方云保留期")) {
+                    retentionAccess(retention, scope: scope)
                 }
             }
         }
@@ -505,8 +507,9 @@ struct NativeMembershipSections: View {
             && (!fullBeta || membershipReads.allowsPaidCatalog(for: membershipReadKey)) ? store.account?.scope : nil
         return NativeMembershipPlanDetail(plan: plan, includesCloudTrial: cloudTrial.capacity != nil) {
             if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
+                let isInternalAccount = cloudObservation?.value.betaDisplay(at: .now) == .internalAccount
                 let authorized = !signingOut && fullBeta && membershipReads.allowsPaidCatalog(for: membershipReadKey)
-                    && cloudObservation?.value.betaDisplay(at: .now) == .internalAccount
+                    && isInternalAccount
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)
                 let pending = upgradeDeadline(at: max(.now, cloudPresentationClock)) != nil
                 let confirmedCloud = activeCloudProduct(at: .now)
@@ -518,17 +521,43 @@ struct NativeMembershipSections: View {
                     $0.value.paidUsage(at: .now, checkedAt: $0.receivedAt, fullBeta: fullBeta,
                                        accountPresentation: true)?.isOverQuota
                 } == true
+                let awaitingBetaStatus = NativeCloudCatalogPresentation.awaitingBetaAccess(
+                    fullBeta: fullBeta,
+                    signingOut: signingOut,
+                    selectedPlanMatches: selectedPlan == plan,
+                    foreground: membershipReadKey.foreground,
+                    automatic: membershipReadKey.automatic,
+                    officialLoading: membershipReads.officialLoading(for: membershipReadKey),
+                    isInternalAccount: isInternalAccount,
+                    betaLoading: membershipReads.betaLoading(for: membershipReadKey),
+                    betaObserved: membershipReads.betaObserved(for: membershipReadKey),
+                    betaFailed: membershipReads.betaFailed(for: membershipReadKey)
+                )
                 if authorized || showExistingRestore || pending || (fullBeta && confirmedCloud != nil)
                     || renewalStatus == .billingRetry || cloudPurchase.isLocalBillingRetry(for: scope) {
                     NativeCloudStoreKitSection(purchase: cloudPurchase, scope: scope,
                         product: product, activePlan: confirmedCloud, checkoutAuthorized: authorized,
                         upgradePending: pending, renewalStatus: renewalStatus, isOverQuota: overQuota,
                         onRefresh: { requestMembershipRead() })
+                } else if awaitingBetaStatus {
+                    Section(L("官方云订阅")) {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在读取官方云订阅…"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("membership.cloud.loading")
+                    }
                 } else {
                     Section(L("官方云订阅")) {
                         Text(fullBeta ? L("暂时无法确认官方云订阅状态。") : L("官方云订阅尚未开放。"))
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("membership.cloud.unavailable")
+                        if fullBeta, !signingOut, isInternalAccount {
+                            Button(L("重试")) { requestMembershipRead() }
+                                .disabled(membershipReads.betaLoading(for: membershipReadKey))
+                                .accessibilityIdentifier("membership.cloud.retry")
+                        }
                     }
                 }
             }

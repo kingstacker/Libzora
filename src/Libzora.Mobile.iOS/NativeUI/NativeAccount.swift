@@ -208,10 +208,11 @@ struct NativeAccountPage: View {
                 restartNotice
                 NativeMembershipSections(store: store, membershipReads: membershipReads, cloudPurchase: store.cloudPurchase,
                     membershipReadKey: key, paidCatalogAvailable: catalogAvailable,
-                    onSignOut: { confirmSignOut = true }, signingOut: signingOut, accountStatus: status)
-                emailVerificationSection
-                accountSecuritySection
-                if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
+                    onSignOut: { confirmSignOut = true }, signingOut: signingOut, accountStatus: status) {
+                    emailVerificationSection
+                    accountSecuritySection
+                    if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
+                }
                 closeAccountSection
             }
         }

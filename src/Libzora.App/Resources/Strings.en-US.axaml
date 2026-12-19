@@ -3970,4 +3970,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.2AEB8B94EA665005">Libzora Cloud</x:String>
     <x:String x:Key="Ui.Auto.07A1B4C59F70DB0D">Beta access ends on {0:yyyy/MM/dd}.</x:String>
     <x:String x:Key="Ui.Auto.A0483350A3E155F0">Your free beta trial has not been claimed.</x:String>
+    <x:String x:Key="Ui.Auto.8BEEEBBAA18F2974">Preparing official cloud backup…</x:String>
+    <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">Downloading cloud books…</x:String>
+    <x:String x:Key="Ui.Auto.53329945F0CF3335">Reading cloud data…</x:String>
+    <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">Backup complete.</x:String>
 </ResourceDictionary>

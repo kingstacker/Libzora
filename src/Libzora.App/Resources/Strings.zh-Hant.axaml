@@ -3965,4 +3965,8 @@
     <x:String x:Key="Ui.Auto.2AEB8B94EA665005">官方雲端會員</x:String>
     <x:String x:Key="Ui.Auto.07A1B4C59F70DB0D">公測有效期限至 {0:yyyy/MM/dd}。</x:String>
     <x:String x:Key="Ui.Auto.A0483350A3E155F0">尚未領取公測免費試用。</x:String>
+    <x:String x:Key="Ui.Auto.8BEEEBBAA18F2974">正在準備官方雲端備份…</x:String>
+    <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">正在下載雲端書籍…</x:String>
+    <x:String x:Key="Ui.Auto.53329945F0CF3335">正在讀取雲端資料…</x:String>
+    <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">備份已完成。</x:String>
 </ResourceDictionary>

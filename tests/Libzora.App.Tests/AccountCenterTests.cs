@@ -698,7 +698,9 @@ public sealed partial class SettingsTests
     [Fact]
     public Task ClosingTheMainWindowCancelsTheAccountRefreshAndClearsSensitiveInputs() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        await using var scope = await TestWindow.Create(
+            new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true, NetworkEnabled = true },
+            initialAccountRegion: AccountRegion.International);
         using var membership = new MembershipHttpHandler();
         using var handler = new DeferredAccountRefreshHandler(membership);
         using var http = new HttpClient(handler);
@@ -757,7 +759,9 @@ public sealed partial class SettingsTests
     [InlineData("lifetime")]
     public Task AccountLoginPreservesTheConfiguredSelfHostedProvider(string tier) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        await using var scope = await TestWindow.Create(
+            new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true, NetworkEnabled = true },
+            initialAccountRegion: AccountRegion.International);
         using var handler = new MembershipHttpHandler
         {
             LifetimeFeatures = tier == "lifetime", ProExpiresAt = tier == "trial" ? DateTimeOffset.UtcNow.AddDays(7) : null

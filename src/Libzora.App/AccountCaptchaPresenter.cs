@@ -31,29 +31,30 @@ public static class AccountCaptchaPresenter
             e.EnableDevTools = false;
             if (e is AppleWKWebViewEnvironmentRequestedEventArgs apple) apple.NonPersistentDataStore = true;
             if (e is WindowsWebView2EnvironmentRequestedEventArgs windows) windows.IsInPrivateModeEnabled = true;
+            if (e is GtkWebViewEnvironmentRequestedEventArgs gtk) gtk.EphemeralDataManager = true;
         };
         var loaded = false;
         var failed = false;
         view.NavigationStarted += (_, e) =>
         {
-            if (e.Request is null || e.Request.AbsoluteUri == "about:blank") return;
-            // This event represents top-level navigation; the Cloudflare widget runs in its frame.
-            if (e.Request.AbsoluteUri != page.AbsoluteUri) { e.Cancel = true; return; }
-            loaded = false; failed = false;
+            if (e.Request is null) return;
+            if (!AccountCaptchaNavigationPolicy.AllowsNavigation(e.Request, page)) { e.Cancel = true; return; }
+            if (AccountCaptchaNavigationPolicy.IsChallengePage(e.Request, page)) { loaded = false; failed = false; }
         };
         view.NavigationCompleted += (_, e) =>
         {
-            if (e.Request is { } request && request.AbsoluteUri != page.AbsoluteUri) return;
+            if (e.Request is { } request && !AccountCaptchaNavigationPolicy.IsChallengePage(request, page)) return;
             loaded = e.IsSuccess; failed = !e.IsSuccess;
         };
         view.NewWindowRequested += (_, e) => e.Handled = true;
-        var cancel = new Button { Content = UiText.Get("取消"), HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = UiText.Get("取消"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         AutomationProperties.SetName(cancel, UiText.Get("取消"));
         cancel.Click += (_, _) => lifetime.Cancel();
         var panel = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(16) };
         panel.Children.Add(view); Grid.SetRow(cancel, 1); panel.Children.Add(cancel);
         var dark = Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
-        var border = new Border { Child = panel, Width = 384, Height = 240, MaxWidth = Math.Max(1, layer.Bounds.Width - 24),
+        var border = new Border { Child = panel, Width = 420, Height = 460,
+            MaxWidth = Math.Max(1, layer.Bounds.Width - 24), MaxHeight = Math.Max(1, layer.Bounds.Height - 24),
             Background = dark ? Brushes.Black : Brushes.White, BorderBrush = dark ? Brushes.Gray : Brushes.LightGray,
             BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var overlay = new Grid { Background = new SolidColorBrush(Color.FromArgb(90, 0, 0, 0)) };
@@ -61,6 +62,7 @@ public static class AccountCaptchaPresenter
         {
             overlay.Width = size.Width; overlay.Height = size.Height;
             border.MaxWidth = Math.Max(1, size.Width - 24);
+            border.MaxHeight = Math.Max(1, size.Height - 24);
         }
         void LayerResized(object? sender, SizeChangedEventArgs e) => Resize(e.NewSize);
         Resize(layer.Bounds.Size);
@@ -75,6 +77,8 @@ public static class AccountCaptchaPresenter
         overlay.KeyDown += OverlayKeyDown;
         layer.Children.Add(overlay);
         cancel.Focus();
+        var expectedPage = JsonSerializer.Serialize(page.GetLeftPart(UriPartial.Query));
+        var readTokenScript = $"JSON.stringify({{ ready: window.location.origin + window.location.pathname + window.location.search === {expectedPage} && typeof window.libzoraCaptchaToken === 'string', token: window.libzoraCaptchaToken || '' }})";
         try
         {
             view.Navigate(page);
@@ -83,9 +87,8 @@ public static class AccountCaptchaPresenter
                 await Task.Delay(300, lifetime.Token);
                 if (failed) throw new InvalidOperationException(UiText.Get("人机验证页面无法打开，请稍后再试。"));
                 if (!loaded) continue;
-                var value = await view.InvokeScript("window.libzoraCaptchaToken || ''").WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token);
-                if (value?.StartsWith('"') == true) { using var json = JsonDocument.Parse(value); value = json.RootElement.GetString(); }
-                if (value is { Length: > 0 and <= 2048 }) return value;
+                var value = await view.InvokeScript(readTokenScript).WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token);
+                if (AccountCaptchaTokenBridge.ReadToken(value) is { } proof) return proof;
             }
             return null;
         }
@@ -100,6 +103,66 @@ public static class AccountCaptchaPresenter
             overlay.KeyDown -= OverlayKeyDown;
             layer.Children.Remove(overlay);
         }
+    }
+}
+
+internal static class AccountCaptchaTokenBridge
+{
+    internal static string? ReadToken(string? result)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(result)) throw PageUnavailable();
+            // WebView2 JSON-encodes a script's string result; WKWebView returns it directly.
+            if (result.StartsWith('"'))
+            {
+                using var encoded = JsonDocument.Parse(result);
+                result = encoded.RootElement.GetString();
+                if (string.IsNullOrWhiteSpace(result)) throw PageUnavailable();
+            }
+            using var document = JsonDocument.Parse(result);
+            var page = document.RootElement;
+            if (page.ValueKind != JsonValueKind.Object
+                || !page.TryGetProperty("ready", out var ready) || ready.ValueKind != JsonValueKind.True
+                || !page.TryGetProperty("token", out var token) || token.ValueKind != JsonValueKind.String)
+                throw PageUnavailable();
+            var proof = token.GetString();
+            if (proof is { Length: > 2048 }) throw PageUnavailable();
+            return string.IsNullOrEmpty(proof) ? null : proof;
+        }
+        catch (JsonException) { throw PageUnavailable(); }
+    }
+
+    private static InvalidOperationException PageUnavailable() =>
+        new(UiText.Get("人机验证页面无法打开，请稍后再试。"));
+}
+
+/// <summary>Matches iOS NativeCaptchaNavigationPolicy: exact challenge page plus Cloudflare Turnstile subframes.</summary>
+internal static class AccountCaptchaNavigationPolicy
+{
+    internal static bool IsChallengePage(Uri? candidate, Uri expected) =>
+        candidate is { IsAbsoluteUri: true }
+        && string.Equals(candidate.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(candidate.Host, expected.Host, StringComparison.OrdinalIgnoreCase)
+        && candidate.Port == expected.Port
+        && string.Equals(candidate.AbsolutePath, expected.AbsolutePath, StringComparison.Ordinal)
+        && string.Equals(candidate.Query, expected.Query, StringComparison.Ordinal)
+        && candidate.UserInfo.Length == 0
+        && candidate.Fragment.Length == 0;
+
+    internal static bool AllowsNavigation(Uri? candidate, Uri expected)
+    {
+        if (candidate is null) return true;
+        if (!candidate.IsAbsoluteUri) return false;
+        if (IsChallengePage(candidate, expected)) return true;
+        if (candidate.AbsoluteUri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)
+            || candidate.AbsoluteUri.Equals("about:srcdoc", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return candidate.IsAbsoluteUri
+            && string.Equals(candidate.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(candidate.Host, "challenges.cloudflare.com", StringComparison.OrdinalIgnoreCase)
+            && candidate.Port == 443
+            && candidate.UserInfo.Length == 0;
     }
 }
 

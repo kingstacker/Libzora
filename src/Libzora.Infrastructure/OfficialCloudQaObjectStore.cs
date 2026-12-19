@@ -52,7 +52,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         _hasOfflineDownload = downloadHandler is not null;
         _download = new HttpClient(downloadHandler ?? new HttpClientHandler
         {
-            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.None
+            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.None,
+            UseProxy = true, Proxy = accounts.AccountProxy
         }) { Timeout = TimeSpan.FromMinutes(6) };
     }
 

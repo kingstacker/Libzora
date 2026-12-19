@@ -33,8 +33,11 @@ internal static class DesktopApplicationBootstrap
             SyncProviders = services?.SyncProviders,
             OfficialCloudQaCacheRoot = services?.OfficialCloudQaCacheRoot,
             OfficialCloudCacheRoot = AccountServerEndpoints.IsFullBetaBuild
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Libzora", "Cache", "OfficialCloudBeta")
+                ? (OperatingSystem.IsMacOS()
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        "Library", "Caches", "Libzora", "OfficialCloudBeta")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Libzora", "Cache", "OfficialCloudBeta"))
                 : AccountServerEndpoints.IsDesktopFixture && services?.UseOfficialCloudSandbox != true
                     ? null : services?.OfficialCloudCacheRoot,
             UseOfficialCloudSandbox = AccountServerEndpoints.IsFullBetaBuild || services?.UseOfficialCloudSandbox == true,

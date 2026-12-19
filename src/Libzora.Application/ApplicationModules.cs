@@ -30,7 +30,7 @@ public sealed class ApplicationModules : IDisposable
         SecretProtector = options.SecretProtector;
         HasStartupSettings = options.StartupSettings is not null;
         StartupSettings = AppSettings.Normalize(options.StartupSettings);
-        Accounts = new AccountModule(options, DataRegion);
+        Accounts = new AccountModule(options, DataRegion, StartupSettings);
         var regionalOptions = options with { Paths = Paths };
         Library = new LibraryModule(regionalOptions, DataRegion);
         Reader = new ReaderModule(regionalOptions, Library);

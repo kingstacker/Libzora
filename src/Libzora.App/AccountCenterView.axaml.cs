@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -17,7 +18,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private readonly AppleCredentialIdentifierStore? _appleCredentials;
     private readonly bool? _registrationAvailableOverride;
     private readonly Func<string, string, Task>? _showNoticeDialog;
+    private readonly Func<bool>? _isNetworkEnabled;
+    private readonly Action? _restartApplication;
+    private readonly Func<AccountChangeScope, string, CancellationToken, Task<AppBackupExportResult>>? _exportBetaCloud;
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _refreshCancellation;
+    private bool _sessionRefreshing;
     private AccountStatus? _status;
     private DeviceFeatureStatus? _memberStatus;
     private bool _loaded;
@@ -33,11 +39,21 @@ public partial class AccountCenterView : UserControl, IDisposable
     // Authentication notification only; never requests provider selection or sync.
     internal event EventHandler<AccountStateChangedEventArgs>? AccountSignedIn;
 
+    private bool IsNetworkEnabled => _isNetworkEnabled?.Invoke() ?? true;
+
+    private bool EnsureNetworkEnabledForAction()
+    {
+        if (IsNetworkEnabled) return true;
+        SetAccountStatus(UiText.Get("请先开启“允许网络功能”。"), isError: true);
+        return false;
+    }
+
     /// <summary>Design-time constructor; the form stays disabled without an account service.</summary>
     public AccountCenterView()
     {
         InitializeComponent();
         InitializePasswordVisibility();
+        InitializeKeyboardSubmission();
         PresentAccountSubtitles();
         MembershipAvatarIcon.Data = AccountVisuals.User;
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
@@ -46,12 +62,17 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     public AccountCenterView(AccountService accounts, DeviceMembershipService? membership = null,
         bool? registrationAvailable = null, IAppleSignInProvider? appleSignIn = null,
-        Func<string, string, Task>? showNoticeDialog = null, AppleCredentialIdentifierStore? appleCredentials = null) : this()
+        Func<string, string, Task>? showNoticeDialog = null, AppleCredentialIdentifierStore? appleCredentials = null,
+        Func<bool>? isNetworkEnabled = null, Action? restartApplication = null,
+        Func<AccountChangeScope, string, CancellationToken, Task<AppBackupExportResult>>? exportBetaCloud = null) : this()
     {
         _registrationAvailableOverride = registrationAvailable;
         _appleSignIn = appleSignIn;
         _appleCredentials = appleCredentials;
         _showNoticeDialog = showNoticeDialog;
+        _isNetworkEnabled = isNetworkEnabled;
+        _restartApplication = restartApplication;
+        _exportBetaCloud = exportBetaCloud;
         _accounts = accounts;
         accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _avatarStore = new AccountAvatarStore(accounts.InstallationPaths);
@@ -65,6 +86,68 @@ public partial class AccountCenterView : UserControl, IDisposable
         DetachedFromVisualTree += (_, _) => Deactivate();
     }
 
+    private void InitializeKeyboardSubmission()
+    {
+        void BindEnter(TextBox box, Action submit)
+        {
+            box.KeyDown += (_, args) =>
+            {
+                if (args.Key != Key.Enter || args.KeyModifiers != KeyModifiers.None) return;
+                args.Handled = true;
+                submit();
+            };
+        }
+
+        BindEnter(UsernameBox, () =>
+        {
+            if (_resetMode) return;
+            if (!Register && string.IsNullOrEmpty(PasswordBox.Text))
+            {
+                PasswordBox.Focus();
+                return;
+            }
+            if (!_busy && SubmitButton.IsVisible && SubmitButton.IsEnabled)
+                OnSubmitClick(SubmitButton, new RoutedEventArgs(Button.ClickEvent));
+        });
+        foreach (var authBox in new[] { RegistrationEmailBox, PasswordBox, ConfirmPasswordBox, RegistrationCodeBox })
+        {
+            BindEnter(authBox, () =>
+            {
+                if (!_busy && !_resetMode && SubmitButton.IsVisible && SubmitButton.IsEnabled)
+                    OnSubmitClick(SubmitButton, new RoutedEventArgs(Button.ClickEvent));
+            });
+        }
+        foreach (var resetBox in new[] { ResetCodeBox, ResetPasswordBox, ResetConfirmPasswordBox })
+        {
+            BindEnter(resetBox, () =>
+            {
+                if (!_busy && _resetMode && ResetSubmitButton.IsVisible && ResetSubmitButton.IsEnabled)
+                    OnResetSubmitClick(ResetSubmitButton, new RoutedEventArgs(Button.ClickEvent));
+            });
+        }
+        BindEnter(EmailCodeBox, () =>
+        {
+            if (!_busy && EmailCodePanel.IsVisible && ConfirmEmailCodeButton.IsEnabled)
+                OnConfirmEmailCodeClick(ConfirmEmailCodeButton, new RoutedEventArgs(Button.ClickEvent));
+        });
+        foreach (var profileBox in new[] { ProfileUsernameBox, ProfilePasswordBox })
+        {
+            BindEnter(profileBox, () =>
+            {
+                if (!_busy && ProfileSaveButton.IsEnabled)
+                    OnProfileSaveClick(ProfileSaveButton, new RoutedEventArgs(Button.ClickEvent));
+            });
+        }
+        foreach (var passwordBox in new[] { NewPasswordBox, ConfirmNewPasswordBox })
+        {
+            BindEnter(passwordBox, () =>
+            {
+                if (!_busy && PasswordSaveButton.IsEnabled)
+                    OnPasswordSaveClick(PasswordSaveButton, new RoutedEventArgs(Button.ClickEvent));
+            });
+        }
+    }
+
     internal Task RefreshAsync()
     {
         if (_lifetime.IsCancellationRequested || _accounts is null) return Task.CompletedTask;
@@ -72,7 +155,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         var reopening = !_officialCloudActive;
         _officialCloudActive = true;
         if (Bounds.Width > 0) ApplyResponsiveLayout(Bounds.Width);
-        if (_busy)
+        if (_busy || _refreshTask is { IsCompleted: false })
         {
             if (reopening && _status is { } shown) RefreshOfficialCloudStorage(shown);
             return _refreshTask is { IsCompleted: false } refreshing ? refreshing : Task.CompletedTask;
@@ -84,6 +167,7 @@ public partial class AccountCenterView : UserControl, IDisposable
 
     internal void Deactivate()
     {
+        CancelAccountRefresh();
         _officialCloudActive = false;
         ClearOfficialCloudStorage();
         _mailCooldown.Clear();
@@ -138,19 +222,39 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async Task LoadAsync()
     {
         if (_accounts is null) return;
+        using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _refreshCancellation = refresh;
+        _sessionRefreshing = true;
         ClearOfficialCloudStorage();
         SetBusy(true);
+        var ownsBusy = true;
+        var shouldLoadMembership = false;
         try
         {
-            var status = await _accounts.GetStatusAsync(true, _lifetime.Token);
+            var localStatus = await _accounts.GetStatusAsync(false, refresh.Token);
+            refresh.Token.ThrowIfCancellationRequested();
+            Present(localStatus);
+            SetBusy(false);
+            ownsBusy = false;
+            if (!IsNetworkEnabled)
+            {
+                SetAccountStatus("");
+                await AwaitAvatarOperationSafeAsync();
+                if (localStatus.IsLoggedIn && _membership is not null)
+                    MarkMembershipUnavailable(UiText.Get("请先开启“允许网络功能”。"));
+                return;
+            }
+            var status = await _accounts.GetStatusAsync(true, refresh.Token);
+            refresh.Token.ThrowIfCancellationRequested();
             SetAccountStatus("");
             Present(status);
             await AwaitAvatarOperationSafeAsync();
-            await LoadMembershipAsync(sectionOnly: false);
+            shouldLoadMembership = status.IsLoggedIn && _membership is not null && MembershipPanel.IsVisible;
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            if (refresh.IsCancellationRequested) return;
             try { Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token)); }
             catch (Exception fallback) when (fallback is not OutOfMemoryException) { }
             var localized = UiText.Localize(exception.Message);
@@ -158,7 +262,32 @@ public partial class AccountCenterView : UserControl, IDisposable
             if (_status?.IsLoggedIn == true && _membership is not null && _memberStatus is null)
                 MarkMembershipUnavailable(localized);
         }
-        finally { _loaded = true; SetBusy(false); }
+        finally
+        {
+            if (ReferenceEquals(_refreshCancellation, refresh)) _refreshCancellation = null;
+            _sessionRefreshing = false;
+            _loaded = true;
+            if (ownsBusy) SetBusy(false);
+            else UpdateMembershipInteractiveState();
+        }
+        if (shouldLoadMembership && !refresh.IsCancellationRequested)
+            await LoadMembershipAsync(sectionOnly: true);
+    }
+
+    private void CancelAccountRefresh()
+    {
+        _refreshCancellation?.Cancel();
+        _sessionRefreshing = false;
+    }
+
+    internal void NotifyNetworkSettingsChanged()
+    {
+        if (IsNetworkEnabled) return;
+        CancelAccountRefresh();
+        CancelMembershipLoad();
+        ClearOfficialCloudStorage();
+        if (_status?.IsLoggedIn == true && _membership is not null)
+            MarkMembershipUnavailable(UiText.Get("请先开启“允许网络功能”。"));
     }
 
     private void Present(AccountStatus status)
@@ -195,6 +324,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         try { RegionBox.SelectedIndex = (int)status.Region; }
         finally { _presenting = false; }
         RestartText.IsVisible = status.RequiresDataRestart;
+        RestartAppButton.IsVisible = status.RequiresDataRestart && _restartApplication is not null;
         PresentRemovalActions(status);
         AccountCard.IsVisible = status.IsLoggedIn;
         AccountPanel.IsVisible = status.IsLoggedIn;
@@ -309,6 +439,13 @@ public partial class AccountCenterView : UserControl, IDisposable
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
         PresentSecuritySections();
+        PresentOfficialCloudStorage();
+    }
+
+    private void OnRestartAppClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        _restartApplication?.Invoke();
     }
 
     private void SetAccountStatus(string message, bool isError = false)
@@ -404,17 +541,20 @@ public partial class AccountCenterView : UserControl, IDisposable
                 SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
                 return;
             }
+            if (!EnsureNetworkEnabledForAction()) return;
             if (_registration.Pending is { } pending)
                 await ConfirmRegistrationAsync(pending);
             else
                 await BeginRegistrationAsync();
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在登录…"));
         try
         {
-            Present(await _accounts.SignInAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "", cancellationToken: _lifetime.Token));
+            Present(await _accounts.SignInAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "", PasswordBox.Text ?? "",
+                cancellationToken: _lifetime.Token, expectedRegion: CurrentRegion, expectedSessionGeneration: _status?.SessionGeneration));
             await AwaitAvatarOperationSafeAsync();
             SetAccountStatus(UiText.Get("登录成功。"));
             await LoadMembershipAsync(sectionOnly: false);
@@ -426,7 +566,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         {
             SetAccountStatus(UiText.Localize(exception.Message), isError: true);
         }
-        finally { ClearPasswords(); SetBusy(false); }
+        finally { ResetPasswordVisibility(); SetBusy(false); }
     }
 
     private async void OnForgotPasswordClick(object? sender, RoutedEventArgs e)
@@ -437,6 +577,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             ShowChinaAccountUnavailableNotice(openDialog: true);
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         var identifier = (UsernameBox.Text ?? "").Trim();
         if (!AccountValidation.IsLogin(identifier))
         { SetAccountStatus(UiText.Get("请输入有效的用户名或邮箱。"), isError: true); return; }
@@ -446,7 +587,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         {
             var serverUrl = _status?.ServerUrl ?? "";
             var region = CurrentRegion;
-            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(serverUrl, identifier, _lifetime.Token));
+            _mailCooldown.Track(ForgotPasswordButton, await _accounts.RequestPasswordResetAsync(serverUrl, identifier, _lifetime.Token,
+                expectedRegion: region, expectedSessionGeneration: _status?.SessionGeneration));
             _resetContext = (region, serverUrl, identifier);
             _resetMode = true;
             ApplyResetMode();
@@ -475,6 +617,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             ShowChinaAccountUnavailableNotice(openDialog: true);
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         var currentIdentifier = (UsernameBox.Text ?? "").Trim();
         var currentServer = _status?.ServerUrl ?? "";
         if (_resetContext is { } resetContext
@@ -531,6 +674,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnSendEmailCodeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var expectedScope = CurrentAccountScope();
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在发送邮箱验证码…"));
@@ -559,6 +703,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnConfirmEmailCodeClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var expectedScope = CurrentAccountScope();
         SetBusy(true);
         SetAccountStatus(UiText.Get("正在验证邮箱…"));
@@ -586,11 +731,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private async void OnSignOutClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        CancelAccountRefresh();
         CancelMembershipLoad();
         SetBusy(true);
         try
         {
-            var revoked = await _accounts.SignOutAsync(_lifetime.Token);
+            var revoked = await _accounts.SignOutAsync(_lifetime.Token, revokeRemote: IsNetworkEnabled);
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
             SetAccountStatus(UiText.Get(revoked ? "已退出登录。" : "已在本机退出；服务器暂时不可用，远端会话将在到期后失效。"), !revoked);
         }

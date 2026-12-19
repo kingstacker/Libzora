@@ -3950,4 +3950,19 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Auto.91B2308EB2E316C2">The local file changed. Try again.</x:String>
     <x:String x:Key="Ui.Auto.11243B88CA259686">Enable on-demand downloads in this iCloud sync space first.</x:String>
     <x:String x:Key="Ui.Auto.E0E8373895F80713">This book hasn’t finished syncing yet, so its local files were kept.</x:String>
+    <x:String x:Key="Ui.Account.RestartNow">Restart now</x:String>
+    <x:String x:Key="Ui.Auto.28B6793FA381F8D3">Libzora Cloud · Custom storage sync unlocked</x:String>
+    <x:String x:Key="Ui.Auto.98EF64738BC64577">Cross-device sync is unlocked while your Libzora Cloud membership is active.</x:String>
+    <x:String x:Key="Ui.Auto.746E53BF149FE672">Libzora encrypted backup</x:String>
+    <x:String x:Key="Ui.Auto.DBEBFCC415C00969">{0}-day free trial. No auto-renewal. Only Libzora Cloud storage is counted here.</x:String>
+    <x:String x:Key="Ui.Auto.C4C68989E9A9F888">Encrypted cloud backup exported.</x:String>
+    <x:String x:Key="Ui.Auto.41FEC7B06D4E31F2">Free trial claimed.</x:String>
+    <x:String x:Key="Ui.Auto.2ADA0A784989738F">Beta cloud storage is read-only. Export an encrypted backup before {0:yyyy/MM/dd}.</x:String>
+    <x:String x:Key="Ui.Auto.301B634889FF51DE">Export encrypted cloud backup</x:String>
+    <x:String x:Key="Ui.Auto.733E7DF19AA599E5">Exporting encrypted cloud backup…</x:String>
+    <x:String x:Key="Ui.Auto.8F8B230E8C4D392D">Claiming free trial…</x:String>
+    <x:String x:Key="Ui.Auto.1BDF8E4566B7FE93">Claim {0}-day free trial</x:String>
+    <x:String x:Key="Ui.Auto.2AEB8B94EA665005">Libzora Cloud</x:String>
+    <x:String x:Key="Ui.Auto.07A1B4C59F70DB0D">Beta access ends on {0:yyyy/MM/dd}.</x:String>
+    <x:String x:Key="Ui.Auto.A0483350A3E155F0">Your free beta trial has not been claimed.</x:String>
 </ResourceDictionary>

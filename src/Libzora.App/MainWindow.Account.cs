@@ -12,6 +12,7 @@ public partial class MainWindow
     private int _appleRevocationCheckGeneration;
     private AccountCenterView? _accountCenterView;
     private bool _deviceChecksStarted;
+    private CancellationTokenSource? _accountNetworkPermit;
     private AccountStatus? _syncAccountStatus;
     private AccountMembership? _accountNavigationMembership;
     private int _accountSummaryRevision;
@@ -19,13 +20,58 @@ public partial class MainWindow
     private AppleCredentialIdentifierStore AppleCredentials =>
         _appleCredentialStore ??= new AppleCredentialIdentifierStore(_modules.Accounts.Service.InstallationPaths, _secretProtector);
 
+    private CancellationToken GetAccountNetworkPermit()
+    {
+        if (!_appSettings.NetworkEnabled) return new CancellationToken(canceled: true);
+        return (_accountNetworkPermit ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token)).Token;
+    }
+
+    private void RefreshAccountNetworkPermit()
+    {
+        if (!_appSettings.NetworkEnabled)
+        {
+            var previous = Interlocked.Exchange(ref _accountNetworkPermit, null);
+            if (previous is not null)
+            {
+                try { previous.Cancel(); }
+                catch (ObjectDisposedException) { }
+                previous.Dispose();
+            }
+            return;
+        }
+        if (_accountNetworkPermit is null || _accountNetworkPermit.IsCancellationRequested)
+            _accountNetworkPermit = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+    }
+
+    private void RestartApplicationForAccountRegionChange()
+    {
+        AppRestartRequest.Request();
+        Close();
+    }
+
+    private Task<AppBackupExportResult> ExportOfficialCloudBackupAsync(
+        AccountChangeScope scope,
+        string destination,
+        CancellationToken token) =>
+        _s3SyncService is S3SyncService sync
+            ? sync.ExportReadOnlyCloudAsync(scope, destination, token)
+            : Task.FromException<AppBackupExportResult>(new InvalidOperationException(UiText.Get("官方云暂未开放")));
+
     private async void AccountNavigationButton_Click(object? sender, RoutedEventArgs e)
     {
         if (BlockNavigationWhileTransferring()) return;
+        _modules.Accounts.Service.TryConfigureProxy(_appSettings.Translation.GoogleProxyAddress);
         if (_accountCenterView is null)
         {
-            _accountCenterView = new AccountCenterView(_modules.Accounts.Service, _modules.Accounts.Membership,
-                appleSignIn: _appleSignInProvider, showNoticeDialog: ShowAccountNoticeAsync, appleCredentials: AppleCredentials);
+            _accountCenterView = new AccountCenterView(
+                _modules.Accounts.Service,
+                _modules.Accounts.Membership,
+                appleSignIn: _appleSignInProvider,
+                showNoticeDialog: ShowAccountNoticeAsync,
+                appleCredentials: AppleCredentials,
+                isNetworkEnabled: () => _appSettings.NetworkEnabled,
+                restartApplication: RestartApplicationForAccountRegionChange,
+                exportBetaCloud: ExportOfficialCloudBackupAsync);
             _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;
@@ -41,10 +87,22 @@ public partial class MainWindow
     {
         if (_deviceChecksStarted) return;
         _deviceChecksStarted = true;
+        _modules.Accounts.Service.TryConfigureProxy(_appSettings.Translation.GoogleProxyAddress);
+        RefreshAccountNetworkPermit();
+        Closed += (_, _) =>
+        {
+            var permit = Interlocked.Exchange(ref _accountNetworkPermit, null);
+            if (permit is not null)
+            {
+                try { permit.Cancel(); }
+                catch (ObjectDisposedException) { }
+                permit.Dispose();
+            }
+        };
         _modules.Accounts.Service.DeviceInvalidated += OnDeviceInvalidated;
         _modules.Accounts.Monitor.MembershipExpired += OnMembershipExpired;
         _modules.Accounts.Monitor.MembershipExpiring += OnMembershipExpiring;
-        _modules.Accounts.Monitor.Start();
+        _modules.Accounts.Monitor.Start(GetAccountNetworkPermit);
         if (_appleSignInProvider is IAppleCredentialRevocationProvider revocation)
         {
             revocation.CredentialRevoked += OnAppleCredentialRevoked;
@@ -116,18 +174,20 @@ public partial class MainWindow
     private async Task RefreshAccountSummaryAsync()
     {
         var revision = ++_accountSummaryRevision;
+        _modules.Accounts.Service.TryConfigureProxy(_appSettings.Translation.GoogleProxyAddress);
         try
         {
             var status = await _modules.Accounts.Service.GetStatusAsync(cancellationToken: _lifetimeCancellation.Token);
             if (revision != _accountSummaryRevision || _lifetimeCancellation.IsCancellationRequested) return;
             PresentAccountSummary(status, null);
             revision = _accountSummaryRevision;
-            if (status.IsLoggedIn)
+            if (status.IsLoggedIn && _appSettings.NetworkEnabled)
             {
                 try
                 {
-                    var membership = await _modules.Accounts.Membership.RefreshAsync(_lifetimeCancellation.Token);
-                    if (revision == _accountSummaryRevision && !_lifetimeCancellation.IsCancellationRequested)
+                    var permit = GetAccountNetworkPermit();
+                    var membership = await _modules.Accounts.Membership.RefreshAsync(permit);
+                    if (revision == _accountSummaryRevision && !permit.IsCancellationRequested)
                         PresentAccountSummary(status, membership.Membership);
                 }
                 catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
@@ -168,13 +228,16 @@ public partial class MainWindow
     private void RefreshAccountNavigationText()
     {
         if (_syncAccountStatus is not { } status) return;
-        var tier = AccountVisuals.Tier(_accountNavigationMembership);
+        var isCloudSubscription = _accountNavigationMembership is { Tier: "pro", ProExpiresAt: null, CloudProExpiresAt: { } cloudEnd }
+            && cloudEnd > DateTimeOffset.UtcNow;
+        var tier = isCloudSubscription ? "lifetime" : AccountVisuals.Tier(_accountNavigationMembership);
         AccountNavigationText.Text = UiText.Get(status.IsLoggedIn ? "已登录" : "登录");
         AccountNavigationIcon.Data = AccountVisuals.MembershipIcon(tier, status.IsLoggedIn);
         AccountVisuals.SetTier(AccountNavigationIcon, tier);
         var region = UiText.Get(AccountRegions.DisplayName(status.Region));
+        var tierLabel = isCloudSubscription ? UiText.Get("官方云会员") : UiText.Get(MemberEntitlements.TierName(tier));
         var tooltip = status.IsLoggedIn ? status.User!.Username + "\n" + region
-            + (_accountNavigationMembership is null ? "" : " · " + UiText.Get(MemberEntitlements.TierName(tier))) : region;
+            + (_accountNavigationMembership is null ? "" : " · " + tierLabel) : region;
         AccountNavigationButton.SetValue(Avalonia.Controls.ToolTip.TipProperty, tooltip);
     }
 
@@ -185,6 +248,10 @@ public partial class MainWindow
                 : _s3SyncService.AvailableProviders.Any(provider => provider.Provider == SyncProvider.ICloud)
                 ? "iCloud / S3 / WebDAV"
                 : "S3 / WebDAV");
+        var status = _syncAccountStatus;
+        var regionChanged = status is { RequiresDataRestart: true } || status is not null && status.Region != _modules.DataRegion;
+        if (regionChanged)
+            _ = StopMcpAfterRegionChangeAsync();
         if (!AccountAvailability.EnforceSyncEntitlements || SelectedOfficialSync)
         {
             SyncMembershipNoticeText.Text = "";
@@ -192,12 +259,8 @@ public partial class MainWindow
             return;
         }
         string? notice = null;
-        var status = _syncAccountStatus;
-        if (status is { RequiresDataRestart: true } || status is not null && status.Region != _modules.DataRegion)
-        {
-            _ = StopMcpAfterRegionChangeAsync();
+        if (regionChanged)
             notice = UiText.Get("区域已切换，请重新打开应用后同步。");
-        }
         else if (status is not { IsLoggedIn: true })
             notice = UiText.Get("登录后领取试用订阅或购买买断订阅，即可使用自备 S3 / WebDAV 多端同步。");
         else if (_accountNavigationMembership is { } membership

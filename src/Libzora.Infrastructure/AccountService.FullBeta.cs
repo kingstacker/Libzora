@@ -22,7 +22,11 @@ public sealed partial class AccountService
             || !(uri.AbsolutePath.StartsWith("/api/accounts/", StringComparison.Ordinal)
                 || uri.AbsolutePath.StartsWith("/api/cloud-sync/", StringComparison.Ordinal))
             || request.Headers.Contains("X-Libzora-Official-Cloud-QA"))
-            throw new HttpRequestException("Unexpected Beta account route.");
+        {
+            var error = new HttpRequestException("Unexpected Beta account route.");
+            SoftwareLog.ErrorWithoutMessage("account.beta.route", error, ("reason", "unexpected_route"));
+            throw error;
+        }
 
         if (Volatile.Read(ref _betaRouteVerified) == 0)
         {
@@ -32,7 +36,13 @@ public sealed partial class AccountService
             probe.Headers.Add(BetaHeader, "1");
             using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
             if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
-                throw new HttpRequestException("Beta service unavailable.");
+            {
+                var error = new HttpRequestException("Beta service unavailable.");
+                SoftwareLog.ErrorWithoutMessage("account.beta.probe", error,
+                    ("status", (int)result.StatusCode),
+                    ("marker", IsBetaResponse(result)));
+                throw error;
+            }
             Volatile.Write(ref _betaRouteVerified, 1);
         }
 
@@ -42,7 +52,12 @@ public sealed partial class AccountService
         var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (IsBetaResponse(response)) return response;
         Volatile.Write(ref _betaRouteVerified, 0);
+        var statusCode = (int)response.StatusCode;
         response.Dispose();
-        throw new HttpRequestException("Unexpected Beta response.");
+        var markerError = new HttpRequestException("Unexpected Beta response.");
+        SoftwareLog.ErrorWithoutMessage("account.beta.response", markerError,
+            ("status", statusCode),
+            ("reason", "missing_marker"));
+        throw markerError;
     }
 }

@@ -22,13 +22,12 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     @State private var task: Task<Void, Never>?
     private enum ConfirmationAlert {
         case kick(AccountDevice)
-        case exportCloud(scope: NativeAccountScope, end: Date, retained: Bool, startNew: Bool)
+        case exportCloud(scope: NativeAccountScope, end: Date, retained: Bool)
 
         var title: String {
             switch self {
             case .kick: return L("踢出设备？")
-            case .exportCloud(_, _, let retained, let startNew):
-                if startNew { return L("新建一次完整导出？") }
+            case .exportCloud(_, _, let retained):
                 return retained ? L("导出官方云备份？") : L("导出公测云端备份？")
             }
         }
@@ -364,22 +363,19 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 Button(L("退出登录"), role: .destructive) { kick(device) }
                     .accessibilityIdentifier("membership.kick.confirm")
                 Button(L("取消"), role: .cancel) {}
-            case .exportCloud(let scope, let end, let retained, let startNew):
-                Button(startNew ? L("新建导出") : L("开始导出")) {
-                    beginCloudExport(until: end, scope: scope, retained: retained, startNew: startNew)
+            case .exportCloud(let scope, let end, let retained):
+                Button(L("开始导出")) {
+                    beginCloudExport(until: end, scope: scope, retained: retained)
                 }
-                .accessibilityIdentifier(startNew ? "membership.retained.newExport.confirm"
-                                                  : (retained ? "membership.retained.export.confirm" : "membership.beta.export.confirm"))
+                .accessibilityIdentifier(retained ? "membership.retained.export.confirm" : "membership.beta.export.confirm")
                 Button(L("取消"), role: .cancel) {}
             }
         } message: { alert in
             switch alert {
             case .kick(let device):
                 Text(L("“{0}”会退出登录并释放设备名额。", device.name))
-            case .exportCloud(_, _, _, let startNew):
-                Text(startNew
-                     ? L("新建任务会占用一次导出额度。失败或中断时，选现有导出继续，不会重复计次。")
-                     : L("将从云端打包并导出加密备份文件，不会修改本机书库。"))
+            case .exportCloud:
+                Text(L("将从云端打包并导出加密备份文件，不会修改本机书库。"))
             }
         }
         .task(id: "\(store.account?.region ?? 1):\(store.account?.user?.id ?? ""):\(store.account?.sessionGeneration ?? 0):\(store.accountDevicesRevision)") {
@@ -421,7 +417,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 exportBetaButton(until: end, scope: scope)
             case .readOnly(let end):
                 Text(L("公测云空间已只读，请及时导出备份。"))
-                exportBetaButton(until: end, scope: scope, retentionOnly: true)
+                exportBetaButton(until: end, scope: scope)
             case .expired:
                 Text(L("公测已结束，本地书库仍可使用。"))
             case .unavailable, .internalAccount:
@@ -431,8 +427,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     }
 
     @ViewBuilder private func retentionAccess(_ status: NativeOfficialCloudStorage.Retention, scope: NativeAccountScope) -> some View {
-        // Keep actions as direct Section children so each gets its own row,
-        // separator and full-width hit target rather than sharing a VStack row.
+        // Keep the backup action in its own full-width Form row.
         switch status {
         case .readOnly(let end):
             VStack(alignment: .leading, spacing: 8) {
@@ -440,25 +435,16 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
                     .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
             }
-            exportBetaButton(until: end, scope: scope, retained: true, retentionOnly: true, showsDeadline: false)
+            exportBetaButton(until: end, scope: scope, retained: true, showsDeadline: false)
         case .pending:
             Text(L("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。"))
         case .deleted:
             Text(L("原官方云数据已删除，续订不能恢复。本地书库不受影响。"))
         }
-        Button { requestMembershipRead() } label: {
-            Text(L("刷新"))
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(NativeTheme.secondary)
-        .disabled(membershipReads.officialLoading(for: membershipReadKey))
-        .accessibilityIdentifier("membership.retained.refresh")
     }
 
     @ViewBuilder private func exportBetaButton(until end: Date, scope: NativeAccountScope,
-                                               retained: Bool = false, retentionOnly: Bool = false,
+                                               retained: Bool = false,
                                                showsDeadline: Bool = true) -> some View {
         if showsDeadline {
             Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
@@ -466,7 +452,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
         Button {
             guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
-            confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: false)
+            confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained)
         } label: {
             Text(retained ? L("导出官方云备份") : L("导出公测云端备份"))
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -476,31 +462,14 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         .foregroundStyle(exportingBeta || signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
         .disabled(exportingBeta || signingOut)
         .accessibilityIdentifier(retained ? "membership.retained.export" : "membership.beta.export")
-        if retentionOnly {
-            Button {
-                guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
-                confirmationAlert = .exportCloud(scope: scope, end: end, retained: retained, startNew: true)
-            } label: {
-                Text(L("新建一次完整导出"))
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .font(NativeTheme.font(13, relativeTo: .subheadline))
-            .foregroundStyle(NativeTheme.secondary)
-            .disabled(exportingBeta || signingOut)
-            .accessibilityIdentifier("membership.retained.newExport")
-        }
     }
 
-    private func beginCloudExport(until end: Date, scope: NativeAccountScope, retained: Bool, startNew: Bool = false) {
+    private func beginCloudExport(until end: Date, scope: NativeAccountScope, retained: Bool) {
         guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
         exportingBeta = true
         store.perform {
             defer { exportingBeta = false }
-            var args = scope.bridgeArguments
-            if startNew { args["startNewRetainedExport"] = true }
-            try await store.command(retained ? "backup.cloudExport" : "backup.betaExport", args)
+            try await store.command(retained ? "backup.cloudExport" : "backup.betaExport", scope.bridgeArguments)
         }
     }
 

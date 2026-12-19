@@ -8,15 +8,15 @@ public sealed partial class S3SyncService
 {
     // Never use SyncAsync for export: it can upload, prune or merge into the user's library.
     public async Task<AppBackupExportResult> ExportBetaCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default, bool startNewRetainedExport = false)
+        CancellationToken token = default)
     {
         if (!AccountServerEndpoints.IsFullBetaBuild || _accounts is not { OfficialCloudUsesSandbox: true })
             throw new InvalidOperationException("Cloud export unavailable.");
-        return await ExportReadOnlyCloudAsync(scope, destination, token, startNewRetainedExport);
+        return await ExportReadOnlyCloudAsync(scope, destination, token);
     }
 
     public async Task<AppBackupExportResult> ExportReadOnlyCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default, bool startNewRetainedExport = false)
+        CancellationToken token = default)
     {
         if (_accounts is not { OfficialCloudProductConfigured: true } accounts
             || !(accounts.OfficialCloudUsesSandbox ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)
@@ -37,10 +37,8 @@ public sealed partial class S3SyncService
                 EncryptionKey = stored.EncryptionKey, DownloadBookFilesOnSync = true
             });
             var window = await accounts.ReadCloudExportWindowAsync(scope, token);
-            if (startNewRetainedExport && !window.RetentionOnly)
-                throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
             var lease = window.RetentionOnly
-                ? await accounts.BeginRetainedCloudExportAsync(scope, window, startNewRetainedExport, token)
+                ? await accounts.BeginRetainedCloudExportAsync(scope, window, token)
                 : null;
             var scratch = Directory.CreateTempSubdirectory("libzora-cloud-export-");
             // Keep the user's existing destination intact until a valid encrypted archive

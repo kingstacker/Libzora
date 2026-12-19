@@ -20,9 +20,7 @@ internal sealed partial class IOSNativeFrontend
         {
             await BackupAsync(command == "backup.restore", token,
                 command is "backup.betaExport" or "backup.cloudExport" ? ExpectedAccountScope(args) : null,
-                betaOnly: command == "backup.betaExport",
-                startNewRetainedExport: args.TryGetProperty("startNewRetainedExport", out var newExport)
-                    && newExport.ValueKind == JsonValueKind.True);
+                betaOnly: command == "backup.betaExport");
             return Data();
         }
         using var operation = BeginOperation();
@@ -544,7 +542,7 @@ internal sealed partial class IOSNativeFrontend
     }
 
     private async Task BackupAsync(bool restore, CancellationToken token, AccountChangeScope? exportScope = null,
-        bool betaOnly = false, bool startNewRetainedExport = false)
+        bool betaOnly = false)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
@@ -574,8 +572,8 @@ internal sealed partial class IOSNativeFrontend
                     path = Path.Combine(directory, $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora");
                     var service = _shell.Modules.Accounts.Service;
                     var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
-                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, startNewRetainedExport);
-                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, startNewRetainedExport);
+                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token);
+                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token);
                     // Recheck the exact account and active-vs-retention window before sharing.
                     if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
                         throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));

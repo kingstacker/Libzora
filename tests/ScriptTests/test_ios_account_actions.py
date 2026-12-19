@@ -61,6 +61,8 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('.confirmationDialog(L("新建一次完整导出？")', membership)
         self.assertIn('.alert(confirmationAlert?.title ?? "",', membership)
         self.assertIn('accessibilityIdentifier("membership.kick.confirm")', membership)
+        self.assertIn('Button(L("退出登录"), role: .destructive) { kick(device) }', membership)
+        self.assertIn('Text(L("“{0}”会退出登录并释放设备名额。", device.name))', membership)
         self.assertIn('membership.retained.export.confirm', membership)
         self.assertIn('membership.retained.newExport.confirm', membership)
         self.assertIn('case .kick: return L("踢出设备？")', membership)

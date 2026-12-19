@@ -361,7 +361,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                presenting: confirmationAlert) { alert in
             switch alert {
             case .kick(let device):
-                Button(L("踢出 {0}", device.name), role: .destructive) { kick(device) }
+                Button(L("退出登录"), role: .destructive) { kick(device) }
                     .accessibilityIdentifier("membership.kick.confirm")
                 Button(L("取消"), role: .cancel) {}
             case .exportCloud(let scope, let end, let retained, let startNew):
@@ -374,8 +374,8 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             }
         } message: { alert in
             switch alert {
-            case .kick:
-                Text(L("此设备会退出登录并释放名额。"))
+            case .kick(let device):
+                Text(L("“{0}”会退出登录并释放设备名额。", device.name))
             case .exportCloud(_, _, _, let startNew):
                 Text(startNew
                      ? L("新建任务会占用一次导出额度。失败或中断时，选现有导出继续，不会重复计次。")

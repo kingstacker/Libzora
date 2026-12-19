@@ -19,6 +19,7 @@ public partial class AccountCenterView
     private async void OnProfileSaveClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var hasPassword = _status?.User?.HasPassword ?? true;
         var expectedScope = CurrentAccountScope();
         if (!hasPassword && _appleSignIn is not { IsSupported: true })
@@ -61,6 +62,7 @@ public partial class AccountCenterView
     private async void OnPasswordSaveClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         if (NewPasswordBox.Text != ConfirmNewPasswordBox.Text)
         { SetAccountStatus(UiText.Get("两次输入的密码不一致。"), isError: true); return; }
         var hasPassword = _status?.User?.HasPassword ?? true;
@@ -115,6 +117,7 @@ public partial class AccountCenterView
             SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         var serverUrl = _status?.ServerUrl ?? "";
         var expectedRegion = CurrentRegion;
         var expectedGeneration = _status?.SessionGeneration;
@@ -156,6 +159,7 @@ public partial class AccountCenterView
     private async void OnAppleBindClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || _appleSignIn is not { IsSupported: true }) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var currentPassword = AppleLinkPasswordBox?.Text ?? "";
         if (!AccountValidation.IsPassword(currentPassword))
         {
@@ -198,6 +202,7 @@ public partial class AccountCenterView
     private async void OnAppleUnbindClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         if (_status?.User?.HasPassword == false)
         {
             SetAccountStatus(UiText.Get("请先设置登录密码后再解绑 Apple ID，以免无法登录。"), isError: true);
@@ -249,7 +254,7 @@ public partial class AccountCenterView
 
     private async Task LoadRemovalPolicyAsync(AccountChangeScope scope)
     {
-        if (_accounts is null) return;
+        if (_accounts is null || !IsNetworkEnabled) return;
         try
         {
             var policy = await _accounts.GetDeletionCapabilityAsync(scope, _lifetime.Token);
@@ -264,6 +269,7 @@ public partial class AccountCenterView
     private async void OnDeletionStatusClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || _status is not { } status) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var scope = CurrentAccountScope();
         SetBusy(true);
         try
@@ -286,6 +292,7 @@ public partial class AccountCenterView
     private async void OnCloseAccountClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _accounts is null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         if (CurrentAccountScope() is not { } expectedScope || _status?.User is not { } user) return;
         var deleting = ReferenceEquals(sender, DeleteAccountButton);
         if (deleting && (_reviewDays <= 0 || _removalScope != expectedScope)) return;

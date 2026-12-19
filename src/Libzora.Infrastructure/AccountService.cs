@@ -13,6 +13,7 @@ public sealed partial class AccountService : IDisposable
 {
     public static string DefaultServerUrl => AccountRegions.DefaultServerUrl(AccountRegion.International);
     private readonly AppPaths _paths;
+    private readonly DynamicAccountProxy _proxy = new();
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
     private readonly AccountSessionStore _store;
@@ -66,7 +67,13 @@ public sealed partial class AccountService : IDisposable
         _registrationStore = new(sidecars, protector);
         _ownsHttp = http is null;
         // A redirect must never forward a password or a bearer token to another host.
-        _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = !FullBeta }) { Timeout = TimeSpan.FromSeconds(15) };
+        _http = http ?? new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = !FullBeta,
+            UseProxy = true,
+            Proxy = _proxy
+        }) { Timeout = TimeSpan.FromSeconds(15) };
         _clock = clock ?? TimeProvider.System;
         _dataRegion = dataRegion;
         _defaultServerUrl = defaultServerUrl ?? AccountRegions.DefaultServerUrl;
@@ -554,40 +561,6 @@ public sealed partial class AccountService : IDisposable
             throw new InvalidOperationException("会话已失效，请重新登录。");
         }
         EnsureSuccess(response, context);
-    }
-
-    /// <returns>False when the device signed out but the server could not revoke the session.</returns>
-    public async Task<bool> SignOutAsync(CancellationToken cancellationToken = default)
-    {
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            await LoadAsync(cancellationToken);
-            var revoked = true;
-            var previousSession = _session;
-            // Stop in-flight and queued account-scoped work before waiting for
-            // the network. An offline logout must pause sync immediately too.
-            try { await SetAsync(_serverUrl, null, CancellationToken.None); }
-            finally
-            {
-                // Still revoke the server token if persisting the local sign-out failed.
-                if (previousSession is { } session)
-                {
-                    try
-                    {
-                        using var request = Request(HttpMethod.Post, _serverUrl, "logout", session.Token);
-                        using var response = await SendAsync(request, cancellationToken);
-                        revoked = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.Unauthorized;
-                    }
-                    catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException)
-                    {
-                        revoked = false;
-                    }
-                }
-            }
-            return revoked;
-        }
-        finally { _gate.Release(); }
     }
 
     private async Task LoadAsync(CancellationToken token)

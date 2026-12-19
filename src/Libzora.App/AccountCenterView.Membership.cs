@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Libzora.Core;
+using Libzora.Infrastructure;
 using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace Libzora;
@@ -43,6 +44,11 @@ public partial class AccountCenterView
     private async Task LoadMembershipAsync(bool sectionOnly)
     {
         if (_membership is null || _status?.IsLoggedIn != true || !MembershipPanel.IsVisible) return;
+        if (!IsNetworkEnabled)
+        {
+            MarkMembershipUnavailable(UiText.Get("请先开启“允许网络功能”。"));
+            return;
+        }
         CancelMembershipLoad();
         var generation = ++_membershipGeneration;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -57,8 +63,10 @@ public partial class AccountCenterView
 
         try
         {
-            var status = await _membership.RefreshAsync(cts.Token);
+            var scope = CurrentAccountScope();
+            var status = await _membership.RefreshAsync(cts.Token, scope);
             if (_lifetime.IsCancellationRequested || generation != _membershipGeneration) return;
+            if (CurrentAccountScope() != scope) return;
             if (_status?.User?.Id != status.Membership.AccountId || _status.Region != status.Membership.Region) return;
             _memberStatus = status;
             _membershipState = MembershipLoadState.Loaded;
@@ -104,37 +112,46 @@ public partial class AccountCenterView
 
     private void UpdateMembershipInteractiveState()
     {
-        var interactive = !_busy && !_membershipLoading;
+        var interactive = !_busy && !_membershipLoading && !_sessionRefreshing;
         MembershipPanel.IsEnabled = interactive;
         MembershipRefreshButton.IsEnabled = interactive && _accounts is not null;
         DevicesRetryButton.IsEnabled = interactive;
         DevicesPanelRetryButton.IsEnabled = interactive;
+        PresentOfficialCloudStorage();
     }
 
     private void PresentMembership(DeviceFeatureStatus status)
     {
         var member = status.Membership;
-        var tier = AccountVisuals.Tier(member);
         var now = DateTimeOffset.UtcNow;
-        var expired = tier == "free" && member.FeatureExpiresAt is { } expiry && expiry <= now;
-        var expiring = tier == "trial" && member.FeatureExpiresAt is { } reminderAt
+        var isCloudSubscription = DeviceMembershipService.VerifiedCloudSubscription(status, now, _status)
+            || (member.Tier == "pro" && member.ProExpiresAt is null
+                && member.CloudProExpiresAt is { } cloudEnd && cloudEnd > now);
+        var tier = AccountVisuals.Tier(member);
+        var expired = !isCloudSubscription && tier == "free" && member.FeatureExpiresAt is { } expiry && expiry <= now;
+        var expiring = !isCloudSubscription && tier == "trial" && member.FeatureExpiresAt is { } reminderAt
             && MemberEntitlements.TrialRenewalReminder(reminderAt, now) is not null;
-        SetMembershipAppearance(tier);
-        MembershipSummary.Text = UiText.Get(tier switch
-        {
-            "trial" => "试用中 · 自备存储同步已解锁",
-            "lifetime" => "永久买断 · 自备存储同步已解锁",
-            _ => "Free · 畅享本地阅读"
-        });
-        MembershipHintText.Text = UiText.Get(tier is "trial" or "lifetime"
-            ? "使用自己的 S3 / WebDAV，在多端同步书籍、阅读进度、书签和批注。"
-            : "本地阅读、USB Kindle 同步、插件与自配 AI 接口永久免费。Free 不含多端同步。");
+        SetMembershipAppearance(isCloudSubscription ? "lifetime" : tier);
+        MembershipSummary.Text = UiText.Get(isCloudSubscription
+            ? "官方云会员 · 自备存储同步已解锁"
+            : tier switch
+            {
+                "trial" => "试用中 · 自备存储同步已解锁",
+                "lifetime" => "永久买断 · 自备存储同步已解锁",
+                _ => "Free · 畅享本地阅读"
+            });
+        MembershipHintText.Text = UiText.Get(isCloudSubscription
+            ? "官方云会员有效期内可使用多端同步功能。"
+            : tier is "trial" or "lifetime"
+                ? "使用自己的 S3 / WebDAV，在多端同步书籍、阅读进度、书签和批注。"
+                : "本地阅读、USB Kindle 同步、插件与自配 AI 接口永久免费。Free 不含多端同步。");
         ExpiryNoticeBorder.IsVisible = expired || expiring;
         ExpiryNoticeText.Text = expired
             ? MemberEntitlements.TrialExpiryMessage(member.FeatureExpiresAt!.Value, now)
             : expiring ? MemberEntitlements.TrialRenewalMessage(member.FeatureExpiresAt!.Value, now) : "";
         PresentDevices(status);
         PresentMembershipState();
+        PresentOfficialCloudStorage();
     }
 
     private void PresentMembershipState()
@@ -286,18 +303,21 @@ public partial class AccountCenterView
     private async void OnMembershipRefreshClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _membershipLoading) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         await RefreshAsync();
     }
 
     private async void OnMembershipRetryClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _membershipLoading) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         await LoadMembershipAsync(sectionOnly: true);
     }
 
     private async void OnKickDeviceClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _membershipLoading || _membership is null || sender is not Button { Tag: Guid device }) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         CancelMembershipLoad();
         SetBusy(true);
         try

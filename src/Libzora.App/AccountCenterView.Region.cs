@@ -56,6 +56,7 @@ public partial class AccountCenterView
     {
         if (_presenting || _busy || RegionPanel is null || _accounts is null || RegionBox.SelectedIndex < 0) return;
         var requestedRegion = (AccountRegion)RegionBox.SelectedIndex;
+        CancelAccountRefresh();
         CancelMembershipLoad();
         SetBusy(true);
         _resetMode = false;
@@ -70,9 +71,12 @@ public partial class AccountCenterView
         {
             _mailCooldown.Clear();
             Present(await _accounts.SelectRegionAsync(requestedRegion, _lifetime.Token));
-            Present(await _accounts.GetStatusAsync(true, _lifetime.Token));
+            Present(await _accounts.GetStatusAsync(IsNetworkEnabled, _lifetime.Token));
             await AwaitAvatarOperationSafeAsync();
-            await LoadMembershipAsync(sectionOnly: false);
+            if (IsNetworkEnabled)
+                await LoadMembershipAsync(sectionOnly: false);
+            else if (_status?.IsLoggedIn == true && _membership is not null)
+                MarkMembershipUnavailable(UiText.Get("请先开启“允许网络功能”。"));
             if (!IsRegionAccountAvailable)
                 ShowChinaAccountUnavailableNotice(openDialog: false);
         }

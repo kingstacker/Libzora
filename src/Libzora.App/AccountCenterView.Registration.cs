@@ -195,6 +195,7 @@ public partial class AccountCenterView
             SetAccountStatus(UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。"), isError: true);
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         var now = DateTimeOffset.UtcNow;
         if (!_registration.CanRequestCode(now))
         {
@@ -214,7 +215,8 @@ public partial class AccountCenterView
         {
             var digest = ComputeRegistrationCredentialsDigest();
             var pending = await _accounts.BeginRegistrationAsync(_status?.ServerUrl ?? "", UsernameBox.Text ?? "",
-                PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token);
+                PasswordBox.Text ?? "", RegistrationEmailBox.Text ?? "", ConfirmPasswordBox.Text ?? "", _lifetime.Token,
+                expectedRegion: CurrentRegion, expectedSessionGeneration: _status?.SessionGeneration);
             BeginRegistrationVerification(pending, digest);
             SetAccountStatus(UiText.Get("验证码发送请求已受理，请查收邮件。"));
             focusCode = true;
@@ -242,6 +244,7 @@ public partial class AccountCenterView
             ShowChinaAccountUnavailableNotice(openDialog: true);
             return;
         }
+        if (!EnsureNetworkEnabledForAction()) return;
         var now = DateTimeOffset.UtcNow;
         if (_registration.IsExpired(now))
         {
@@ -287,6 +290,7 @@ public partial class AccountCenterView
             return;
         }
         if (!IsRegistrationAvailable) return;
+        if (!EnsureNetworkEnabledForAction()) return;
         var now = DateTimeOffset.UtcNow;
         if (_registration.Pending is not null && _registration.IsExpired(now))
             InvalidateRegistrationPending(clearStatus: false);

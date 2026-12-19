@@ -107,6 +107,9 @@ public partial class MainWindow
             }
             var autoConnectChanged = _appSettings.AutoConnectDevice != settings.AutoConnectDevice;
             _appSettings = settings;
+            _modules.Accounts.Service.TryConfigureProxy(settings.Translation.GoogleProxyAddress);
+            RefreshAccountNetworkPermit();
+            _accountCenterView?.NotifyNetworkSettingsChanged();
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
             Environment.SetEnvironmentVariable("LIBZORA_CALIBRE_CONVERT",

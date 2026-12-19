@@ -3950,4 +3950,19 @@
     <x:String x:Key="Ui.Auto.91B2308EB2E316C2">本機檔案已變更，請重試。</x:String>
     <x:String x:Key="Ui.Auto.11243B88CA259686">請先在目前的 iCloud 同步空間啟用隨需下載。</x:String>
     <x:String x:Key="Ui.Auto.E0E8373895F80713">這本書尚未完整同步，已保留本機檔案。</x:String>
+    <x:String x:Key="Ui.Account.RestartNow">立即重新啟動</x:String>
+    <x:String x:Key="Ui.Auto.28B6793FA381F8D3">官方雲端會員 · 自備儲存同步已解鎖</x:String>
+    <x:String x:Key="Ui.Auto.98EF64738BC64577">官方雲端會員有效期間內可使用多端同步功能。</x:String>
+    <x:String x:Key="Ui.Auto.746E53BF149FE672">Libzora 加密備份</x:String>
+    <x:String x:Key="Ui.Auto.DBEBFCC415C00969">{0} 天免費試用，不會自動續費。此處僅計算官方雲端空間。</x:String>
+    <x:String x:Key="Ui.Auto.C4C68989E9A9F888">雲端加密備份已匯出。</x:String>
+    <x:String x:Key="Ui.Auto.41FEC7B06D4E31F2">免費試用已領取。</x:String>
+    <x:String x:Key="Ui.Auto.2ADA0A784989738F">公測雲端空間已改為唯讀，請於 {0:yyyy/MM/dd} 前匯出加密備份。</x:String>
+    <x:String x:Key="Ui.Auto.301B634889FF51DE">匯出雲端加密備份</x:String>
+    <x:String x:Key="Ui.Auto.733E7DF19AA599E5">正在匯出雲端加密備份…</x:String>
+    <x:String x:Key="Ui.Auto.8F8B230E8C4D392D">正在領取免費試用…</x:String>
+    <x:String x:Key="Ui.Auto.1BDF8E4566B7FE93">領取 {0} 天免費試用</x:String>
+    <x:String x:Key="Ui.Auto.2AEB8B94EA665005">官方雲端會員</x:String>
+    <x:String x:Key="Ui.Auto.07A1B4C59F70DB0D">公測有效期限至 {0:yyyy/MM/dd}。</x:String>
+    <x:String x:Key="Ui.Auto.A0483350A3E155F0">尚未領取公測免費試用。</x:String>
 </ResourceDictionary>

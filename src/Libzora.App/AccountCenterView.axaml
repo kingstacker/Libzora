@@ -318,8 +318,14 @@
     <ScrollViewer Name="AccountScrollViewer" Classes="settingsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto" Padding="0,0,12,20">
       <StackPanel Spacing="0">
-        <TextBlock Name="RestartText" Text="{DynamicResource Ui.Account.Restart}" FontSize="12" TextWrapping="Wrap"
-                   Margin="8,0,8,12" Foreground="{DynamicResource AccountWarningBrush}" IsVisible="False" />
+        <Grid ColumnDefinitions="*,Auto" Margin="8,0,8,12"
+              IsVisible="{Binding IsVisible, ElementName=RestartText}">
+          <TextBlock Name="RestartText" Grid.Column="0" Text="{DynamicResource Ui.Account.Restart}" FontSize="12" TextWrapping="Wrap"
+                     VerticalAlignment="Center" Foreground="{DynamicResource AccountWarningBrush}" IsVisible="False" />
+          <Button Name="RestartAppButton" Grid.Column="1" Margin="10,0,0,0" Content="{DynamicResource Ui.Account.RestartNow}" Classes="accountInlineRetry"
+                  VerticalAlignment="Center" IsVisible="False" Click="OnRestartAppClick"
+                  AutomationProperties.Name="{DynamicResource Ui.Account.RestartNow}" />
+        </Grid>
         <Button Name="DeletionStatusButton" IsVisible="False" Margin="8,0,8,12"
                 Click="OnDeletionStatusClick" />
         <Border Name="AccountCard" Classes="accountSection" Padding="8,14" IsVisible="False">
@@ -532,10 +538,17 @@
           </Border>
         </StackPanel>
         <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
-          <StackPanel>
+          <StackPanel Spacing="4">
             <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
             <TextBlock Name="OfficialCloudCapacityText" Margin="8,0" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
             <TextBlock Name="OfficialCloudStateText" Margin="8,0" Classes="accountMuted" />
+            <TextBlock Name="OfficialCloudBetaStatusText" Margin="8,2,8,0" Classes="accountMuted" IsVisible="False" />
+            <StackPanel Name="OfficialCloudActionsPanel" Orientation="Horizontal" Spacing="8" Margin="8,8,8,0" IsVisible="False">
+              <Button Name="OfficialCloudBetaTrialButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaTrialClaimClick" />
+              <Button Name="OfficialCloudBetaExportButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaCloudExportClick" />
+            </StackPanel>
           </StackPanel>
         </Border>
         <Border Name="AccountSettingsCard" Classes="accountSection" Padding="0,14,0,4" IsVisible="False">

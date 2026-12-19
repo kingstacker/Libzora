@@ -35,7 +35,9 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
             AllowAutoRedirect = false,
             UseCookies = false,
             UseDefaultCredentials = false,
-            AutomaticDecompression = DecompressionMethods.None
+            AutomaticDecompression = DecompressionMethods.None,
+            UseProxy = true,
+            Proxy = accounts.AccountProxy
         })
         { Timeout = TimeSpan.FromMinutes(6) };
     }

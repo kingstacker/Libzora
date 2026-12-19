@@ -61,7 +61,11 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
                 var status = await new DeviceMembershipService(accounts).RefreshAsync(token);
                 now = _clock.GetUtcNow();
                 checks.Remove("plus-active-expiry:" + key);
-                if (MemberEntitlements.EffectiveTier(status.Membership, now) == "trial"
+                var hasCloudOnlySubscription = status.Membership is
+                    { Tier: "pro", ProExpiresAt: null, CloudProExpiresAt: not null, IndependentTrialProExpiresAt: null };
+                var isActiveCloudSubscription = status.Membership is
+                    { Tier: "pro", ProExpiresAt: null, CloudProExpiresAt: { } cloudEnd } && cloudEnd > now;
+                if (!isActiveCloudSubscription && MemberEntitlements.EffectiveTier(status.Membership, now) == "trial"
                     && status.Membership.FeatureExpiresAt is { } nextExpiry && nextExpiry > now)
                 {
                     checks[activeExpiryKey] = nextExpiry;
@@ -81,7 +85,7 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
                 }
                 else
                     checks.Remove(activeExpiryKey);
-                if (status.Membership.FeatureExpiresAt is { } expiry && expiry <= now
+                if (!hasCloudOnlySubscription && status.Membership.FeatureExpiresAt is { } expiry && expiry <= now
                     && MemberEntitlements.EffectiveTier(status.Membership, now) == "free")
                 {
                     var noticeKey = "trial-expiry:" + key;

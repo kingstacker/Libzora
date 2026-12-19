@@ -88,7 +88,7 @@ struct NativeAccountPage: View {
         .navigationBarHidden(false)
         .nativeBackButton(identifier: "account.back")
         .modifier(NativeHideTabBar())
-        .confirmationDialog(L("退出登录？"), isPresented: $confirmSignOut, titleVisibility: .visible) {
+        .alert(L("退出登录？"), isPresented: $confirmSignOut) {
             Button(L("退出登录"), role: .destructive) { signOut() }
                 .accessibilityIdentifier("account.logout.confirm")
             Button(L("取消"), role: .cancel) {}

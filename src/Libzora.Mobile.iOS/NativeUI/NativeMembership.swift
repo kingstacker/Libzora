@@ -229,10 +229,10 @@ struct NativeMembershipSections: View {
                value.betaDisplay(at: presentationTime) != .internalAccount,
                value.betaDisplay(at: presentationTime) != .unavailable {
                 Section(L("邀请公测")) {
-                    TimelineView(.explicit(cloudRedrawDates)) { _ in
-                        if let retention = value.retention(at: max(.now, presentationTime)) {
-                            retentionAccess(retention, scope: scope)
-                        } else {
+                    if let retention = value.retention(at: presentationTime) {
+                        retentionAccess(retention, scope: scope)
+                    } else {
+                        TimelineView(.explicit(cloudRedrawDates)) { _ in
                             betaAccess(value.betaDisplay(at: .now), scope: scope)
                         }
                     }
@@ -407,35 +407,62 @@ struct NativeMembershipSections: View {
         }
     }
 
-    private func retentionAccess(_ status: NativeOfficialCloudStorage.Retention, scope: NativeAccountScope) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch status {
-            case .readOnly(let end):
+    @ViewBuilder private func retentionAccess(_ status: NativeOfficialCloudStorage.Retention, scope: NativeAccountScope) -> some View {
+        // Keep actions as direct Section children so each gets its own row,
+        // separator and full-width hit target rather than sharing a VStack row.
+        switch status {
+        case .readOnly(let end):
+            VStack(alignment: .leading, spacing: 8) {
                 Text(L("官方云同步已暂停。保留期内可下载书籍或导出备份，续订后恢复同步。"))
-                exportBetaButton(until: end, scope: scope, retained: true, retentionOnly: true)
-            case .pending:
-                Text(L("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。"))
-            case .deleted:
-                Text(L("原官方云数据已删除，续订不能恢复。本地书库不受影响。"))
+                Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
+                    .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
             }
-            Button(L("刷新")) { requestMembershipRead() }.disabled(membershipReads.officialLoading(for: membershipReadKey))
+            exportBetaButton(until: end, scope: scope, retained: true, retentionOnly: true, showsDeadline: false)
+        case .pending:
+            Text(L("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。"))
+        case .deleted:
+            Text(L("原官方云数据已删除，续订不能恢复。本地书库不受影响。"))
         }
+        Button { requestMembershipRead() } label: {
+            Text(L("刷新"))
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(NativeTheme.secondary)
+        .disabled(membershipReads.officialLoading(for: membershipReadKey))
+        .accessibilityIdentifier("membership.retained.refresh")
     }
 
     @ViewBuilder private func exportBetaButton(until end: Date, scope: NativeAccountScope,
-                                               retained: Bool = false, retentionOnly: Bool = false) -> some View {
-        Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
-            .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
-        Button(retained ? L("导出官方云备份") : L("导出公测云端备份")) {
+                                               retained: Bool = false, retentionOnly: Bool = false,
+                                               showsDeadline: Bool = true) -> some View {
+        if showsDeadline {
+            Text(L("云端备份导出截止 {0}", NativeOfficialCloudStorage.formatExpiry(end, locale: NativeLocalization.locale)))
+                .font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
+        }
+        Button {
             beginCloudExport(until: end, scope: scope, retained: retained)
-        }.disabled(exportingBeta || signingOut)
-         .accessibilityIdentifier(retained ? "membership.retained.export" : "membership.beta.export")
+        } label: {
+            Text(retained ? L("导出官方云备份") : L("导出公测云端备份"))
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(exportingBeta || signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
+        .disabled(exportingBeta || signingOut)
+        .accessibilityIdentifier(retained ? "membership.retained.export" : "membership.beta.export")
         if retentionOnly {
-            Button(L("新建一次完整导出")) {
+            Button {
                 guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end else { return }
                 newCloudExport = (scope, end, retained)
                 confirmNewCloudExport = true
+            } label: {
+                Text(L("新建一次完整导出"))
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .font(NativeTheme.font(13, relativeTo: .subheadline))
             .foregroundStyle(NativeTheme.secondary)
             .disabled(exportingBeta || signingOut)

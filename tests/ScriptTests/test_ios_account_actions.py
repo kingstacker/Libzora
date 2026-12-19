@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Source contracts for native account confirmation and retained-cloud action rows.
+
+These checks guard view composition only; device tests verify actual rendering.
+"""
+
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE = ROOT / "src/Libzora.Mobile.iOS/NativeUI"
+
+
+class IOSAccountActionsTests(unittest.TestCase):
+    def test_logout_uses_alert_and_keeps_explicit_confirmation(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        self.assertIn('.alert(L("退出登录？"), isPresented: $confirmSignOut)', account)
+        self.assertNotIn('.confirmationDialog(L("退出登录？")', account)
+        alert = account.split('.alert(L("退出登录？")', 1)[1].split('.sheet(item:', 1)[0]
+        self.assertIn('role: .destructive) { signOut() }', alert)
+        self.assertIn('accessibilityIdentifier("account.logout.confirm")', alert)
+        self.assertIn('Button(L("取消"), role: .cancel) {}', alert)
+        self.assertIn("本机书库和阅读进度不受影响。", alert)
+
+    def test_retention_actions_are_outside_the_information_row(self):
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        retention = membership.split('@ViewBuilder private func retentionAccess', 1)[1].split(
+            '@ViewBuilder private func exportBetaButton', 1)[0]
+        self.assertIn('}\n            exportBetaButton(', retention)
+        self.assertIn('retentionOnly: true, showsDeadline: false)', retention)
+        self.assertIn('}\n        Button { requestMembershipRead() }', retention)
+        self.assertIn('accessibilityIdentifier("membership.retained.refresh")', retention)
+        self.assertIn('.frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)', retention)
+
+    def test_invited_retention_is_not_wrapped_in_one_timeline_row(self):
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        section = membership.split('Section(L("邀请公测")) {', 1)[1].split(
+            'if membershipReads.officialFailed', 1)[0]
+        self.assertLess(section.index('retentionAccess(retention, scope: scope)'),
+                        section.index('TimelineView('))
+        self.assertIn('} else {\n                        TimelineView', section)
+
+    def test_export_rows_keep_their_hit_targets_and_safety_guards(self):
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        buttons = membership.split('@ViewBuilder private func exportBetaButton', 1)[1].split(
+            'private func beginCloudExport', 1)[0]
+        self.assertEqual(buttons.count('.frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)'), 2)
+        self.assertEqual(buttons.count('.contentShape(Rectangle())'), 2)
+        self.assertIn('Color(uiColor: .systemBlue)', buttons)
+        self.assertIn('foregroundStyle(NativeTheme.secondary)', buttons)
+        self.assertIn('confirmNewCloudExport = true', buttons)
+        export = membership.split('private func beginCloudExport', 1)[1].split('private func planLink', 1)[0]
+        self.assertIn('guard !exportingBeta, !signingOut, cloudScope == scope, Date() < end', export)
+        self.assertIn('if startNew { args["startNewRetainedExport"] = true }', export)
+
+
+if __name__ == "__main__":
+    unittest.main()

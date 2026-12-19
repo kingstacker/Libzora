@@ -20,9 +20,7 @@ internal sealed partial class IOSNativeFrontend
         {
             await BackupAsync(command == "backup.restore", token,
                 command is "backup.betaExport" or "backup.cloudExport" ? ExpectedAccountScope(args) : null,
-                betaOnly: command == "backup.betaExport",
-                startNewRetainedExport: args.TryGetProperty("startNewRetainedExport", out var newExport)
-                    && newExport.ValueKind == JsonValueKind.True);
+                betaOnly: command == "backup.betaExport");
             return Data();
         }
         using var operation = BeginOperation();
@@ -544,26 +542,69 @@ internal sealed partial class IOSNativeFrontend
     }
 
     private async Task BackupAsync(bool restore, CancellationToken token, AccountChangeScope? exportScope = null,
-        bool betaOnly = false, bool startNewRetainedExport = false)
+        bool betaOnly = false)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
+        var progressClosed = false;
+        var progressGate = new object();
+        void CloseBusyProgress()
+        {
+            lock (progressGate) { progressClosed = true; }
+            Publish(Data(("type", "dataBusy"), ("busy", false)));
+        }
         await PauseReaderCacheMaintenanceAsync();
         try
         {
             await _shell.EnsureBackupEncryptionAsync(token);
+            var lastProgressTicks = 0L;
+            var lastProgressMessage = string.Empty;
+            var lastProgressFraction = -1.0;
+            var lastIndeterminate = (bool?)null;
+            IProgress<AppBackupProgress> busyProgress = new DirectBackupProgress(update =>
+            {
+                var localized = UiText.Localize(update.Message);
+                var fraction = Math.Clamp(update.Fraction, 0, 1);
+                var nowTicks = Environment.TickCount64;
+                lock (progressGate)
+                {
+                    if (progressClosed) return;
+                    var stateChanged = lastIndeterminate != update.IsIndeterminate
+                        || !string.Equals(lastProgressMessage, localized, StringComparison.Ordinal)
+                        || fraction >= 1.0;
+                    var movedEnough = nowTicks - lastProgressTicks >= 60
+                        && (lastProgressFraction < 0 || Math.Abs(fraction - lastProgressFraction) >= 0.004);
+                    if (!stateChanged && !movedEnough) return;
+                    lastProgressTicks = nowTicks;
+                    lastProgressMessage = localized;
+                    lastProgressFraction = fraction;
+                    lastIndeterminate = update.IsIndeterminate;
+                }
+                Publish(Data(
+                    ("type", "dataBusy"),
+                    ("busy", true),
+                    ("message", localized),
+                    ("progress", update.IsIndeterminate ? null : (object?)fraction),
+                    ("completedBytes", update.CompletedBytes),
+                    ("totalBytes", update.TotalBytes),
+                    ("indeterminate", update.IsIndeterminate)));
+            });
             if (restore)
             {
                 files = await _shell.Services.ImportSource.PickFilesAsync(token);
                 if (files.Count == 0) return;
                 if (files.Count != 1) throw new InvalidOperationException(UiText.Get("请选择一个 .libzora 备份文件。"));
                 if (!await ConfirmAsync(UiText.Get("恢复 Libzora 备份"), UiText.Get("恢复将覆盖当前整个书库，包括书籍、封面和阅读记录。建议先导出备份。恢复成功后需要完全关闭并重新打开应用。"), UiText.Get("覆盖并恢复"))) return;
-                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在恢复备份…"))));
-                await _shell.RestoreBackupAsync(files[0], token);
+                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在恢复备份…")), ("indeterminate", true)));
+                await _shell.RestoreBackupAsync(files[0], token, busyProgress);
             }
             else
             {
-                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在导出备份…"))));
+                Publish(Data(
+                    ("type", "dataBusy"),
+                    ("busy", true),
+                    ("message", exportScope is not null ? UiText.Get("正在准备官方云备份…") : UiText.Get("正在导出备份…")),
+                    ("indeterminate", true)));
                 directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(directory);
                 var path = Path.Combine(directory, UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension));
@@ -574,21 +615,21 @@ internal sealed partial class IOSNativeFrontend
                     path = Path.Combine(directory, $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora");
                     var service = _shell.Modules.Accounts.Service;
                     var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
-                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, startNewRetainedExport);
-                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, startNewRetainedExport);
+                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, busyProgress);
+                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, busyProgress);
                     // Recheck the exact account and active-vs-retention window before sharing.
                     if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
                         throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
                 }
-                else await _shell.ExportBackupAsync(path, token);
-                Publish(Data(("type", "dataBusy"), ("busy", false)));
+                else await _shell.ExportBackupAsync(path, token, busyProgress);
+                CloseBusyProgress();
                 if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
                     PublishSuccessToast(UiText.Get("备份已分享。"));
             }
         }
         finally
         {
-            Publish(Data(("type", "dataBusy"), ("busy", false)));
+            CloseBusyProgress();
             _shell.Services.ImportSource.ReleaseFiles(files);
             await ResumeReaderCacheMaintenanceAsync();
             if (directory is not null)
@@ -616,6 +657,11 @@ internal sealed partial class IOSNativeFrontend
         var preview = await TxtToEpubService.PreviewAsync(pending.Path, rules, Number(args, "page"), 20, token);
         return Data(("chapterCount", preview.ChapterCount), ("detectedEncoding", preview.DetectedEncoding.ToString()),
             ("chapters", preview.Chapters.ToArray()), ("hasPreviousPage", preview.HasPreviousPage), ("hasNextPage", preview.HasNextPage));
+    }
+
+    private sealed class DirectBackupProgress(Action<AppBackupProgress> report) : IProgress<AppBackupProgress>
+    {
+        public void Report(AppBackupProgress value) => report(value);
     }
 }
 #endif

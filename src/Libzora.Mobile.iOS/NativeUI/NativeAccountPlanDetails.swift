@@ -56,7 +56,8 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         case .free: return duration
         case .trial: return L("体验会员权益")
         case .lifetime: return L("一次买断")
-        case .cloud, .cloudPlus: return L("官方云同步 · 含 Pro")
+        case .cloud: return L("官方云同步 · 含 Pro")
+        case .cloudPlus: return L("大容量官方云 · 含 Pro")
         }
     }
 

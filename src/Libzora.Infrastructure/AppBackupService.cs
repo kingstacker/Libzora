@@ -17,8 +17,13 @@ public sealed class IncompleteBookBackupException(int fileCount, bool restoring)
     public int FileCount { get; } = fileCount;
 }
 
-/// <summary>Coarse backup progress for a progress bar; fraction is 0..1.</summary>
-public sealed record AppBackupProgress(double Fraction, string Message);
+/// <summary>Backup progress for a progress bar; fraction is 0..1, with optional byte counts.</summary>
+public sealed record AppBackupProgress(
+    double Fraction,
+    string Message,
+    long? CompletedBytes = null,
+    long? TotalBytes = null,
+    bool IsIndeterminate = false);
 
 /// <summary>
 /// Creates and restores a portable Libzora backup package, encrypted with the local sync key.
@@ -83,9 +88,9 @@ public sealed partial class AppBackupService
         CancellationToken cancellationToken, IProgress<AppBackupProgress>? progress = null)
     {
         if (string.IsNullOrWhiteSpace(encryptionKey)) throw new SyncEncryptionKeyRequiredException();
-        void Report(double fraction, string message) =>
-            progress?.Report(new AppBackupProgress(fraction, message));
-        Report(0, "正在读取书库…");
+        void Report(double fraction, string message, long? completedBytes = null, long? totalBytes = null, bool indeterminate = false) =>
+            progress?.Report(new AppBackupProgress(fraction, message, completedBytes, totalBytes, indeterminate));
+        Report(0, "正在读取书库…", indeterminate: true);
         using var processLease = await AppDataProcessLock.AcquireAsync(_paths, cancellationToken);
         await RecoverPendingImportsAsync(_paths, cancellationToken);
         if (string.IsNullOrWhiteSpace(destinationPath))
@@ -102,7 +107,7 @@ public sealed partial class AppBackupService
         {
             await CreateDatabaseSnapshotAsync(databaseSnapshotPath, cancellationToken);
             await NormalizeSnapshotPathsAsync(databaseSnapshotPath, cancellationToken);
-            Report(0.06, "正在整理书籍文件…");
+            Report(0.06, "正在整理书籍文件…", indeterminate: true);
             var summary = await ReadLibrarySummaryAsync(databaseSnapshotPath, cancellationToken);
             var settings = await BuildExportSettingsAsync(cancellationToken);
             var manifest = new BackupManifest
@@ -136,12 +141,21 @@ public sealed partial class AppBackupService
             var totalBytes = files.Sum(file => new FileInfo(file.Path).Length)
                 + new FileInfo(databaseSnapshotPath).Length;
             var processedBytes = 0L;
-            void ReportFile(long length)
+            var lastReportedBytes = -1L;
+            void ReportCopied(long delta, bool force = false)
             {
-                processedBytes += length;
-                Report(0.1 + 0.85 * Math.Min(1, totalBytes <= 0 ? 1 : (double)processedBytes / totalBytes),
-                    "正在打包书籍文件…");
+                if (delta > 0) processedBytes += delta;
+                if (!force && lastReportedBytes >= 0 && processedBytes - lastReportedBytes < 256 * 1024)
+                    return;
+                lastReportedBytes = processedBytes;
+                var clamped = totalBytes > 0 ? Math.Min(processedBytes, totalBytes) : processedBytes;
+                Report(
+                    0.1 + 0.85 * Math.Min(1, totalBytes <= 0 ? 1 : (double)clamped / totalBytes),
+                    "正在打包书籍文件…",
+                    clamped,
+                    totalBytes > 0 ? totalBytes : null);
             }
+            ReportCopied(0, force: true);
 
             await using (var output = new FileStream(
                 pendingPath,
@@ -154,26 +168,30 @@ public sealed partial class AppBackupService
             using (var archive = new ZipArchive(encrypted, ZipArchiveMode.Create, leaveOpen: true))
             {
                 await AddJsonEntryAsync(archive, ManifestEntryName, manifest, cancellationToken);
-                ReportFile(await AddFileEntryAsync(archive, databaseSnapshotPath, DatabaseEntryName, cancellationToken));
+                await AddFileEntryAsync(archive, databaseSnapshotPath, DatabaseEntryName, cancellationToken,
+                    onBytesCopied: bytes => ReportCopied(bytes));
                 // Mark even an empty directory so imports can distinguish it from older backups.
                 archive.CreateEntry(ReadingMaterialCoversDirectory + "/");
                 foreach (var file in files)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     required.TryGetValue(file.Entry, out var expected);
-                    ReportFile(await AddFileEntryAsync(archive, file.Path, file.Entry, cancellationToken, expected));
+                    await AddFileEntryAsync(archive, file.Path, file.Entry, cancellationToken, expected,
+                        onBytesCopied: bytes => ReportCopied(bytes));
                 }
                 await AddJsonEntryAsync(archive, SettingsEntryName, settings, cancellationToken);
             }
-            Report(0.97, "正在写入加密备份文件…");
+            ReportCopied(0, force: true);
+            Report(0.97, "正在写入加密备份文件…", totalBytes > 0 ? totalBytes : null, totalBytes > 0 ? totalBytes : null);
 
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(pendingPath, destinationPath, overwrite: true);
-            Report(1, "备份已完成。");
+            var finalSize = new FileInfo(destinationPath).Length;
+            Report(1, "备份已完成。", finalSize, finalSize);
             return new AppBackupExportResult(
                 manifest.BookCount,
                 manifest.FileCount,
-                new FileInfo(destinationPath).Length);
+                finalSize);
         }
         finally
         {

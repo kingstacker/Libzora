@@ -22,10 +22,10 @@ internal sealed partial class RetainedCloudExportJsonContext : JsonSerializerCon
 public sealed partial class AccountService
 {
     private readonly SemaphoreSlim _retainedExportGate = new(1, 1);
-    private sealed record ExportIntent(Guid Request, bool ResumeExisting, bool Acknowledged);
+    private sealed record ExportIntent(Guid Request, bool Acknowledged);
 
     internal async Task<RetainedCloudExportLease> BeginRetainedCloudExportAsync(AccountChangeScope scope,
-        CloudExportWindow window, bool startNew, CancellationToken token)
+        CloudExportWindow window, CancellationToken token)
     {
         var origin = new Uri(OfficialCloudProductOrigin + "/");
         if (!OfficialCloudProductConfigured || !window.RetentionOnly || window.EndsAt <= _clock.GetUtcNow())
@@ -43,13 +43,13 @@ public sealed partial class AccountService
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, key + ".intent");
             var intent = ReadExportIntent(path);
-            if (intent is null || startNew && intent.Acknowledged)
+            if (intent is null)
             {
-                intent = new(Guid.NewGuid(), !startNew, false);
+                intent = new(Guid.NewGuid(), false);
                 await WriteExportIntentAsync(path, intent, token);
             }
 
-            using var content = JsonContent.Create(new RetainedCloudExportRequest(intent.Request, intent.ResumeExisting),
+            using var content = JsonContent.Create(new RetainedCloudExportRequest(intent.Request, ResumeExisting: true),
                 RetainedCloudExportJsonContext.Default.RetainedCloudExportRequest);
             using var reply = await SendOfficialCloudUploadControlAsync(scope, origin, HttpMethod.Post,
                 "retention/export", content, token);
@@ -75,7 +75,7 @@ public sealed partial class AccountService
                 lease.AccessUntil <= _clock.GetUtcNow() || lease.AccessUntil > window.EndsAt)
                 throw new SyncAuthExpiredException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
             await RequireOfficialCloudUploadScopeAsync(scope, origin, token);
-            await WriteExportIntentAsync(path, new(lease.RequestId, true, true), token);
+            await WriteExportIntentAsync(path, new(lease.RequestId, true), token);
             return new(lease.ExportId, lease.AccessUntil);
         }
         finally { _retainedExportGate.Release(); }
@@ -92,7 +92,8 @@ public sealed partial class AccountService
         if (value.Length != 39 || !Guid.TryParseExact(value[..36], "D", out var id) || id == Guid.Empty
             || value[36] != '|' || value[37] is not ('Y' or 'N') || value[38] is not ('Y' or 'N'))
             throw new IOException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
-        return new(id, value[37] == 'Y', value[38] == 'Y');
+        // Older clients could store a new-task intent. Always resume now.
+        return new(id, value[38] == 'Y');
     }
 
     private static async Task WriteExportIntentAsync(string path, ExportIntent intent, CancellationToken token)
@@ -102,7 +103,7 @@ public sealed partial class AccountService
         {
             await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                var data = Encoding.ASCII.GetBytes($"{intent.Request:D}|{(intent.ResumeExisting ? 'Y' : 'N')}{(intent.Acknowledged ? 'Y' : 'N')}");
+                var data = Encoding.ASCII.GetBytes($"{intent.Request:D}|Y{(intent.Acknowledged ? 'Y' : 'N')}");
                 await stream.WriteAsync(data, token);
                 stream.Flush(flushToDisk: true);
             }

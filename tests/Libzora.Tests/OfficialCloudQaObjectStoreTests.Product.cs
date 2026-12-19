@@ -405,6 +405,106 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         await Assert.ThrowsAsync<InvalidDataException>(() => ExportAsync(archivedMissingLive));
     }
 
+    [Fact]
+    public async Task ReadBackupSnapshots_AndPackaging_ReportMonotonicByteProgress()
+    {
+        var origin = OfficialCloudEndpoints.Control(sandbox: true);
+        var owner = Guid.NewGuid();
+        var remote = new DuplexQaFixture(sandbox: true);
+        var protector = new TestHelpers.PlaintextSecretProtector();
+        const string deviceA = "c4103210b83945afa40679760554bc21";
+        var pathsA = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "prog-a")), AccountRegion.International);
+        var pathsB = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "prog-b")), AccountRegion.International);
+        using var httpA = ProductHttp(owner, remote);
+        using var httpB = ProductHttp(owner, remote);
+        using var accountA = ProductAccount(pathsA, protector, httpA, sandbox: true);
+        using var accountB = ProductAccount(pathsB, protector, httpB, sandbox: true);
+        await accountA.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        await accountB.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+
+        var libA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+        await libA.InitializeAsync();
+        await new ReaderDataService(pathsA).InitializeAsync();
+        var samplePath = Path.Combine(_root, "progress-book.txt");
+        var paragraph = "Chapter 1\n" + string.Join("\n", Enumerable.Range(0, 6000)
+            .Select(i => $"Line {i:D5}: Libzora cloud export byte progress verification payload with distinct index {i * 7919}."));
+        await File.WriteAllTextAsync(samplePath, paragraph);
+        await libA.ImportAsync([samplePath]);
+        var importedBook = Assert.Single(await libA.SearchAsync());
+        var importedFile = Assert.Single(importedBook.Files);
+        Assert.True(importedFile.Size > 100_000);
+
+        var factoryA = Factory(accountA, remote, "prog-a");
+        var factoryB = Factory(accountB, remote, "prog-b");
+        var engineA = ProductEngine(pathsA, protector, accountA, factoryA);
+        var syncKey = "progress-export-key-2026";
+        var settings = new S3SyncSettings
+        {
+            Provider = SyncProvider.OfficialCloud, ProviderChosenByUser = true, Enabled = true,
+            AccountRegion = AccountRegion.International, AccountUserId = owner, AccountServerUrl = origin,
+            EncryptionKey = syncKey, DownloadBookFilesOnSync = true, Prefix = "personal-books"
+        };
+        await new S3SyncSettingsStore(pathsA, protector).SaveAsync(deviceA, settings);
+        await engineA.SaveConnectionUsingLocalKeyAsync(deviceA, settings, default);
+        var a = (await engineA.LoadSettingsAsync()).Settings;
+        Assert.False((await engineA.SyncAsync(deviceA, a)).IsPartial);
+
+        // Verify expired retention still exposes server-reported used bytes.
+        remote.RetainedDays = 7;
+        remote.RestrictToReads = true;
+        remote.RetentionState = "readonly";
+        remote.RetentionStart = DateTimeOffset.UtcNow.AddDays(-1);
+        var expiredStatus = await accountB.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Expired, expiredStatus.State);
+        Assert.NotNull(expiredStatus.Retention);
+        Assert.Equal(42, expiredStatus.UsedBytes);
+        Assert.Equal(0, expiredStatus.QuotaBytes);
+        Assert.Equal(0, expiredStatus.RemainingBytes);
+        remote.RetainedDays = 0;
+        remote.RestrictToReads = false;
+
+        var exportSettings = new S3SyncSettings
+        {
+            Provider = SyncProvider.OfficialCloud, ProviderChosenByUser = true, Enabled = false,
+            AccountRegion = AccountRegion.International, AccountUserId = owner, AccountServerUrl = origin,
+            EncryptionKey = syncKey, DownloadBookFilesOnSync = true, Prefix = "libzora"
+        };
+        var scratch = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "prog-scratch")), AccountRegion.International);
+        using var store = new RegionalSyncObjectStore(new GuardedSyncObjectStore(
+            factoryB.MakeStore(exportSettings),
+            factoryB.Descriptor.Capabilities,
+            retryThrottle: false), accountB, AccountRegion.International);
+        var exportEngine = new S3SyncService(scratch, protector,
+            SyncProviderRegistry.CreateDefault().Register(factoryB));
+
+        var downloadReports = new List<AppBackupProgress>();
+        var hadDownloadBytes = await exportEngine.ReadBackupSnapshotsAsync(
+            store, exportSettings, default,
+            new TestHelpers.InlineProgress<AppBackupProgress>(downloadReports.Add));
+        Assert.True(hadDownloadBytes);
+        Assert.Contains(downloadReports, item => item.IsIndeterminate);
+        var determinateDownloads = downloadReports.Where(item => !item.IsIndeterminate).ToList();
+        Assert.NotEmpty(determinateDownloads);
+        Assert.True(determinateDownloads.All(item => item.TotalBytes is > 0 && item.TotalBytes >= importedFile.Size));
+        Assert.Equal(0.75, determinateDownloads[^1].Fraction, 3);
+        Assert.Equal(determinateDownloads[^1].TotalBytes, determinateDownloads[^1].CompletedBytes);
+        for (var i = 1; i < determinateDownloads.Count; i++)
+            Assert.True(determinateDownloads[i].Fraction >= determinateDownloads[i - 1].Fraction);
+
+        var packageReports = new List<AppBackupProgress>();
+        var destination = Path.Combine(_root, "progress-export.libzora");
+        var exportResult = await new AppBackupService(scratch, protector).ExportEncryptedAsync(
+            destination, syncKey, default,
+            new TestHelpers.InlineProgress<AppBackupProgress>(packageReports.Add));
+        Assert.True(exportResult.ArchiveSize > 0);
+        var bytePackages = packageReports.Where(item => !item.IsIndeterminate && item.TotalBytes is > 0).ToList();
+        Assert.NotEmpty(bytePackages);
+        Assert.Equal(1.0, bytePackages[^1].Fraction, 3);
+        Assert.True(bytePackages.Count >= 2);
+        for (var i = 1; i < bytePackages.Count; i++)
+            Assert.True(bytePackages[i].Fraction >= bytePackages[i - 1].Fraction);
+    }
+
     private OfficialCloudProviderFactory Factory(AccountService accounts, DuplexQaFixture mock, string leaf) =>
         new(accounts, Path.Combine(_root, "product-cache", leaf), () => new Handler(mock.ReadAsync), () => new Handler(mock.WorkerAsync));
 

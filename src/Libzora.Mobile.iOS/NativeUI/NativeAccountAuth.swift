@@ -10,7 +10,6 @@ struct NativeAccountAuthView: View {
     var loadError = ""
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
     @State private var register = false
     @State private var username = ""
     @State private var email = ""
@@ -34,7 +33,12 @@ struct NativeAccountAuthView: View {
     @State private var actionTask: Task<Void, Never>?
     @FocusState private var focusedInput: NativeAccountInput?
     @State private var codeFocusRequest = 0
-    private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var countdownDeadline: Date? {
+        let resetUntil = resetFlow.blockedUntil(resetScope, resend: resetMode, now: registrationNow)
+        let latest = max(registration.resendAt, resetUntil)
+        return latest > registrationNow ? latest : nil
+    }
 
     private var activeServerUrl: String { store.account?.serverUrl ?? serverUrl }
     private var region: Int { store.account?.region ?? NativeAccountRegionPolicy.internationalRegion }
@@ -92,18 +96,13 @@ struct NativeAccountAuthView: View {
                     .padding(.bottom, 28)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 62)
+            .padding(.top, 16)
             .background {
                 Color.clear.contentShape(Rectangle()).onTapGesture { focusedInput = nil }
             }
         }
         .scrollDismissesKeyboardIfAvailable()
         .background(background)
-        .overlay(alignment: .topLeading) {
-            backCircle
-                .padding(.leading, 20)
-                .padding(.top, 8)
-        }
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
         .opacity(obscured ? 0 : 1)
@@ -121,7 +120,18 @@ struct NativeAccountAuthView: View {
         }
         .disabled(loading)
         .id("account.signed-out")
-        .onReceive(clock) { registrationNow = $0 }
+        .task(id: countdownDeadline) {
+            let deadline = countdownDeadline
+            let now = Date()
+            registrationNow = now
+            guard let deadline = deadline, deadline > now else { return }
+            while !Task.isCancelled, Date() < deadline {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                registrationNow = Date()
+            }
+        }
         .onChange(of: email) { _ in invalidatePendingIfNeeded() }
         .onChange(of: username) { _ in invalidatePendingIfNeeded() }
         .onChange(of: resetScope) { _ in
@@ -146,21 +156,6 @@ struct NativeAccountAuthView: View {
                     .ignoresSafeArea()
             }
         }
-    }
-
-    private var backCircle: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(NativeTheme.ink)
-                .frame(width: 38, height: 38)
-                .background(NativeTheme.surface, in: Circle())
-                .overlay(Circle().stroke(NativeTheme.divider.opacity(0.7), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(L("返回"))
-        .accessibilityIdentifier("account.back")
     }
 
     private var header: some View {
@@ -556,7 +551,8 @@ struct NativeAccountAuthView: View {
 
     private func sendRegistrationCode() {
         guard canSendCode else { return }
-        if registration.pending != nil && registration.remainingSeconds(registrationNow) == 0 {
+        let now = Date()
+        if registration.pending != nil && registration.remainingSeconds(now) == 0 {
             registration.clear()
         }
         if registration.pending == nil { beginRegistration() } else { resendRegistration() }
@@ -592,8 +588,9 @@ struct NativeAccountAuthView: View {
     private func confirmRegistration() {
         guard accountAvailable else { return }
         guard !busy, let pending = registration.pending else { return }
-        guard registration.canConfirm(registrationCode, now: registrationNow) else {
-            status = registration.remainingSeconds(registrationNow) == 0
+        let now = Date()
+        guard registration.canConfirm(registrationCode, now: now) else {
+            status = registration.remainingSeconds(now) == 0
                 ? L("注册验证已过期，请重新发送验证码。")
                 : L("请输入邮件中的验证码。")
             return
@@ -665,7 +662,9 @@ struct NativeAccountAuthView: View {
                     ["serverUrl": scope.serverUrl, "username": scope.identifier, "region": scope.region,
                      "expectedSessionGeneration": scope.sessionGeneration])
                 guard !Task.isCancelled, resetScope == scope else { return }
-                resetFlow.recordRequest(scope, accepted: true, retryAfter: result.retryAfterSeconds, now: Date())
+                let now = Date()
+                registrationNow = now
+                resetFlow.recordRequest(scope, accepted: true, retryAfter: result.retryAfterSeconds, now: now)
                 if !resend { clearSecrets() }
                 resetMode = true; resetCode = ""
                 status = result.message
@@ -673,8 +672,10 @@ struct NativeAccountAuthView: View {
                 if !Task.isCancelled { status = "" }
             } catch {
                 guard !Task.isCancelled, resetScope == scope else { return }
+                let now = Date()
+                registrationNow = now
                 resetFlow.recordRequest(scope, accepted: false,
-                    retryAfter: (error as? NativeFailure)?.retryAfterSeconds, now: Date())
+                    retryAfter: (error as? NativeFailure)?.retryAfterSeconds, now: now)
                 status = error.localizedDescription
             }
         }

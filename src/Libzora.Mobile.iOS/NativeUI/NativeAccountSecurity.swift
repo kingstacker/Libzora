@@ -498,3 +498,162 @@ struct NativeAccountErasureSheet: View {
         }
     }
 }
+
+struct NativeAppleLinkSheet: View {
+    enum Mode: String, Identifiable {
+        case bind, unbind
+        var id: String { rawValue }
+    }
+
+    @ObservedObject var store: NativeStore
+    let mode: Mode
+    let scope: NativeAccountScope
+    var onDismiss: () -> Void
+    var onCompleted: (String) -> Void
+
+    @State private var currentPassword = ""
+    @State private var busy = false
+    @State private var error = ""
+    @State private var actionTask: Task<Void, Never>?
+
+    private var passwordConfigured: Bool { store.account?.user?.passwordConfigured ?? true }
+    private var canSubmit: Bool {
+        !busy && store.account?.scope == scope && passwordConfigured && NativeAccountSecurityPolicy.isPassword(currentPassword)
+    }
+
+    var body: some View {
+        NavigationView {
+            NativeForm {
+                Section {
+                    Text(mode == .bind
+                         ? L("绑定后可直接使用 Apple ID 登录当前账号。")
+                         : L("解绑后将无法再使用此 Apple ID 直接登录当前账号。"))
+                        .font(NativeTheme.font(13))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+
+                if passwordConfigured {
+                    Section {
+                        SecureField(L("当前登录密码"), text: $currentPassword)
+                            .font(NativeTheme.font())
+                            .textContentType(.password)
+                            .accessibilityIdentifier("account.apple.password")
+                    } header: {
+                        Text(L("安全验证"))
+                    }
+                } else {
+                    Section {
+                        Text(mode == .bind
+                             ? L("请先设置登录密码后再绑定 Apple ID。")
+                             : L("请先设置登录密码后再解绑 Apple ID，以免无法登录。"))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                    } header: {
+                        Text(L("安全验证"))
+                    }
+                }
+
+                if !error.isEmpty {
+                    Section {
+                        Text(error)
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(Color(uiColor: .systemRed))
+                            .accessibilityIdentifier("account.apple.error")
+                    }
+                }
+
+                Section {
+                    Button(role: mode == .unbind ? .destructive : nil) {
+                        submit()
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Text(submitTitle)
+                                .font(NativeTheme.font().weight(.semibold))
+                                .foregroundStyle(submitTint)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier(mode == .bind ? "account.apple.bind.confirm" : "account.apple.unbind.confirm")
+                }
+            }
+            .disabled(busy)
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(true)
+            .navigationTitle(mode == .bind ? L("绑定 Apple ID") : L("解绑 Apple ID"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("取消")) { onDismiss() }.disabled(busy)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .interactiveDismissDisabled(busy)
+        .font(NativeTheme.font())
+        .foregroundStyle(NativeTheme.ink)
+        .tint(NativeTheme.ink)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            if !busy { currentPassword = "" }
+        }
+        .onChange(of: store.account?.scope) { current in
+            if current != scope {
+                actionTask?.cancel()
+                currentPassword = ""
+                if !busy { onDismiss() }
+            }
+        }
+        .onDisappear {
+            actionTask?.cancel()
+            currentPassword = ""
+        }
+    }
+
+    private var submitTitle: String {
+        if busy { return mode == .bind ? L("正在绑定 Apple ID…") : L("正在解绑 Apple ID…") }
+        return mode == .bind ? L("绑定 Apple ID") : L("确认解绑")
+    }
+
+    private var submitTint: Color {
+        guard canSubmit else { return NativeTheme.muted }
+        return mode == .unbind ? Color(uiColor: .systemRed) : Color(uiColor: .systemBlue)
+    }
+
+    private func submit() {
+        guard canSubmit, let expectedScope = store.account?.scope else { return }
+        let password = currentPassword
+        busy = true
+        error = ""
+        actionTask = Task {
+            defer { busy = false }
+            do {
+                if mode == .bind {
+                    guard let credential = try await NativeAppleSignInCoordinator.authorize(
+                        "bind", store: store, arguments: expectedScope.bridgeArguments) else {
+                        return
+                    }
+                    guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                    let args = credential.bridgeArguments.merging(["currentPassword": password]) { _, value in value }
+                        .merging(expectedScope.bridgeArguments) { _, value in value }
+                    let _: AccountStatus = try await store.request("settings.account.apple.bind", args)
+                    guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                    currentPassword = ""
+                    onCompleted(L("Apple ID 绑定成功。"))
+                    onDismiss()
+                } else {
+                    let args = expectedScope.bridgeArguments.merging(["currentPassword": password]) { _, v in v }
+                    let _: AccountStatus = try await store.request("settings.account.apple.unbind", args)
+                    guard !Task.isCancelled, store.account?.scope == expectedScope else { return }
+                    currentPassword = ""
+                    onCompleted(L("已解绑 Apple ID。"))
+                    onDismiss()
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}

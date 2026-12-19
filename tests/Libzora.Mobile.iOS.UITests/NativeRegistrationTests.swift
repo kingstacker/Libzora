@@ -660,6 +660,29 @@ final class NativeAccountSecurityTests: XCTestCase {
     }
     override func tearDown() { app.terminate(); super.tearDown() }
 
+    func testLogoutShowsCenteredAlertAndCancelKeepsSession() {
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let logout = app.buttons["account.logout"]
+        XCTAssertTrue(logout.waitForExistence(timeout: 15))
+        for _ in 0..<2 {
+            XCTAssertTrue(wait { logout.isHittable })
+            logout.tap()
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 10))
+            XCTAssertTrue(alert.buttons["account.logout.confirm"].exists)
+            XCTAssertTrue(alert.staticTexts["退出后将暂停当前账号的云端同步，本机书库和阅读进度不受影响。"].exists)
+            XCTAssertLessThan(abs(alert.frame.midY - app.frame.midY), app.frame.height * 0.15)
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "account-logout-centered-alert"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            alert.buttons["取消"].tap()
+            XCTAssertTrue(wait { !alert.exists && logout.isHittable })
+            XCTAssertTrue(app.staticTexts["account.username"].exists)
+        }
+    }
+
     func testAccountAvatarPickerSelectsAndRestoresDefault() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
@@ -688,6 +711,10 @@ final class NativeAccountSecurityTests: XCTestCase {
         reset.tap()
         XCTAssertTrue(wait { avatar.isHittable && avatar.value as? String != "枫树" })
         app.buttons["account.logout"].tap()
+        let confirmLogout = app.buttons["account.logout.confirm"]
+        XCTAssertTrue(confirmLogout.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { confirmLogout.isHittable })
+        confirmLogout.tap()
         XCTAssertTrue(wait { !avatar.exists })
     }
 

@@ -16,6 +16,10 @@ struct NativeEvent: Decodable {
     let search: ReaderSearchBatch?
     let txtImport: TxtReview?
     let busy: Bool?
+    let progress: Double?
+    let completedBytes: Int64?
+    let totalBytes: Int64?
+    let indeterminate: Bool?
     let channel: String?
     let sessionId: String?
     let text: String?

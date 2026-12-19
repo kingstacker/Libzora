@@ -8,20 +8,21 @@ public sealed partial class S3SyncService
 {
     // Never use SyncAsync for export: it can upload, prune or merge into the user's library.
     public async Task<AppBackupExportResult> ExportBetaCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default, bool startNewRetainedExport = false)
+        CancellationToken token = default, IProgress<AppBackupProgress>? progress = null)
     {
         if (!AccountServerEndpoints.IsFullBetaBuild || _accounts is not { OfficialCloudUsesSandbox: true })
             throw new InvalidOperationException("Cloud export unavailable.");
-        return await ExportReadOnlyCloudAsync(scope, destination, token, startNewRetainedExport);
+        return await ExportReadOnlyCloudAsync(scope, destination, token, progress);
     }
 
     public async Task<AppBackupExportResult> ExportReadOnlyCloudAsync(AccountChangeScope scope, string destination,
-        CancellationToken token = default, bool startNewRetainedExport = false)
+        CancellationToken token = default, IProgress<AppBackupProgress>? progress = null)
     {
         if (_accounts is not { OfficialCloudProductConfigured: true } accounts
             || !(accounts.OfficialCloudUsesSandbox ? AccountServerEndpoints.IsFullBetaBuild : AccountServerEndpoints.IsProductionBuild)
             || _dataRegion != AccountRegion.International || scope.Region != _dataRegion)
             throw new InvalidOperationException("Cloud export unavailable.");
+        progress?.Report(new AppBackupProgress(0, UiText.Get("正在准备官方云备份…"), IsIndeterminate: true));
         await _syncGate.WaitAsync(token);
         try
         {
@@ -37,10 +38,8 @@ public sealed partial class S3SyncService
                 EncryptionKey = stored.EncryptionKey, DownloadBookFilesOnSync = true
             });
             var window = await accounts.ReadCloudExportWindowAsync(scope, token);
-            if (startNewRetainedExport && !window.RetentionOnly)
-                throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
             var lease = window.RetentionOnly
-                ? await accounts.BeginRetainedCloudExportAsync(scope, window, startNewRetainedExport, token)
+                ? await accounts.BeginRetainedCloudExportAsync(scope, window, token)
                 : null;
             var scratch = Directory.CreateTempSubdirectory("libzora-cloud-export-");
             // Keep the user's existing destination intact until a valid encrypted archive
@@ -52,16 +51,32 @@ public sealed partial class S3SyncService
                 var protector = new NoStoredSecrets();
                 using var store = CreateReadOnlyCloudStore(settings, scope, lease);
                 var engine = new S3SyncService(paths, protector, _providers);
-                await engine.ReadBackupSnapshotsAsync(store, settings, token);
+                var hadDownloadBytes = await engine.ReadBackupSnapshotsAsync(store, settings, token, progress);
                 if (await accounts.ReadCloudExportWindowAsync(scope, token) != window)
                     throw new SyncAuthExpiredException("Cloud export window changed.");
+                var downloadWeight = hadDownloadBytes ? 0.75 : 0.0;
+                IProgress<AppBackupProgress>? packageProgress = progress is null
+                    ? null
+                    : new DirectProgress<AppBackupProgress>(update =>
+                    {
+                        var localized = UiText.Localize(update.Message);
+                        if (downloadWeight > 0 && update.IsIndeterminate)
+                        {
+                            progress.Report(new AppBackupProgress(downloadWeight, localized));
+                            return;
+                        }
+                        var fraction = downloadWeight + (0.99 - downloadWeight) * Math.Clamp(update.Fraction, 0, 1);
+                        progress.Report(new AppBackupProgress(
+                            fraction, localized, update.CompletedBytes, update.TotalBytes, update.IsIndeterminate));
+                    });
                 var result = await new AppBackupService(paths, protector)
-                    .ExportEncryptedAsync(preparedArchive, settings.EncryptionKey, token);
+                    .ExportEncryptedAsync(preparedArchive, settings.EncryptionKey, token, packageProgress);
                 if (await accounts.ReadCloudExportWindowAsync(scope, token) != window ||
                     lease is { } grant && grant.AccessUntil <= accounts.Clock.GetUtcNow())
                     throw new SyncAuthExpiredException("Cloud export window changed.");
                 token.ThrowIfCancellationRequested();
                 File.Move(preparedArchive, destination, overwrite: true);
+                progress?.Report(new AppBackupProgress(1, UiText.Get("备份已完成。"), result.ArchiveSize, result.ArchiveSize));
                 return result;
             }
             finally
@@ -82,8 +97,13 @@ public sealed partial class S3SyncService
             provider.Descriptor.Capabilities, retryThrottle: false), _accounts, scope.Region);
     }
 
-    internal async Task ReadBackupSnapshotsAsync(ISyncObjectStore store, S3SyncSettings settings, CancellationToken token)
+    internal async Task<bool> ReadBackupSnapshotsAsync(
+        ISyncObjectStore store,
+        S3SyncSettings settings,
+        CancellationToken token,
+        IProgress<AppBackupProgress>? progress = null)
     {
+        progress?.Report(new AppBackupProgress(0, UiText.Get("正在准备官方云备份…"), IsIndeterminate: true));
         var snapshots = await ListSnapshotObjectsAsync(store, settings, token);
         if (snapshots.Count == 0) throw new InvalidOperationException(UiText.Get("云端没有可导出的同步快照。"));
         var id = Guid.NewGuid().ToString("N");
@@ -101,15 +121,145 @@ public sealed partial class S3SyncService
                 id, false, null, token);
             await ObserveRemoteVersionsAsync(remotes, id, null, token);
             InitializeBlobNamingSession(settings, state, remotes, createIfMissing: false);
-            var merged = await ApplyRemoteSnapshotsAsync(store, settings, local, null, remotes, null, token);
+
+            var estimatedDownloadBytes = progress is null
+                ? 0L
+                : await EstimateBackupDownloadBytesAsync(store, settings, remotes, token);
+            var downloadStore = store;
+            var downloadedBytes = 0L;
+            var lastReportedBytes = -1L;
+            var progressGate = new object();
+            void ReportDownload(long delta, bool force = false)
+            {
+                if (progress is null || estimatedDownloadBytes <= 0) return;
+                long current;
+                lock (progressGate)
+                {
+                    if (delta > 0) downloadedBytes += delta;
+                    if (!force && lastReportedBytes >= 0 && downloadedBytes - lastReportedBytes < 128 * 1024)
+                        return;
+                    lastReportedBytes = downloadedBytes;
+                    current = downloadedBytes;
+                }
+                var total = Math.Max(estimatedDownloadBytes, current);
+                var fraction = 0.75 * Math.Min(1.0, (double)current / total);
+                progress.Report(new AppBackupProgress(fraction, UiText.Get("正在下载云端书籍…"), current, total));
+            }
+
+            if (progress is not null)
+            {
+                if (estimatedDownloadBytes > 0)
+                {
+                    ReportDownload(0, force: true);
+                    downloadStore = new ProgressSyncObjectStore(store, bytes => ReportDownload(bytes));
+                }
+                else
+                {
+                    progress.Report(new AppBackupProgress(0, UiText.Get("正在读取云端数据…"), IsIndeterminate: true));
+                }
+            }
+
+            var merged = await ApplyRemoteSnapshotsAsync(downloadStore, settings, local, null, remotes, null, token);
             if (merged.IsPartial)
                 throw new InvalidDataException(UiText.Get("云端文件不完整，未生成备份。"));
-            var resolvedTrashHashes = await HydrateTrashForExportAsync(store, settings, token);
+            var resolvedTrashHashes = await HydrateTrashForExportAsync(downloadStore, settings, token);
             if (merged.RemoteOnlyFileHashes.Any(hash => !resolvedTrashHashes.Contains(hash)))
                 throw new InvalidDataException(UiText.Get("云端文件不完整，未生成备份。"));
+            if (progress is not null && estimatedDownloadBytes > 0)
+            {
+                long current;
+                lock (progressGate) { current = downloadedBytes; }
+                var completed = current > 0 ? current : estimatedDownloadBytes;
+                progress.Report(new AppBackupProgress(0.75, UiText.Get("正在下载云端书籍…"), completed, completed));
+            }
             await ApplyRemoteSettingsAsync(local.Settings!, remotes, state, token);
+            return estimatedDownloadBytes > 0;
         }
         finally { ResetEncryptionSession(); }
+    }
+
+    private async Task<long> EstimateBackupDownloadBytesAsync(
+        ISyncObjectStore store,
+        S3SyncSettings settings,
+        IReadOnlyList<S3SyncSnapshot> remotes,
+        CancellationToken token)
+    {
+        var remoteObjectSizes = new Dictionary<string, long>(StringComparer.Ordinal);
+        try
+        {
+            var listed = await store.ListObjectsAsync($"{settings.Prefix}/objects/", token);
+            foreach (var item in listed)
+                if (item.SizeBytes is > 0)
+                    remoteObjectSizes[item.Key] = item.SizeBytes.Value;
+        }
+        catch (SyncListingUnavailableException)
+        {
+        }
+
+        var tombstones = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tombstone in remotes.SelectMany(snapshot => snapshot.Tombstones))
+        {
+            if (string.IsNullOrWhiteSpace(tombstone.EntityType) || string.IsNullOrWhiteSpace(tombstone.Key)) continue;
+            var key = VersionKey(tombstone.EntityType, NormalizeTombstoneKey(tombstone.EntityType, tombstone.Key));
+            if (!tombstones.TryGetValue(key, out var existing) || tombstone.DeletedAt > existing)
+                tombstones[key] = tombstone.DeletedAt;
+        }
+
+        var fallbackSizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        void RegisterHash(string? hash, long fallbackSize = 0)
+        {
+            if (!IsSha256(hash)) return;
+            var normalized = hash!.ToLowerInvariant();
+            if (!fallbackSizes.TryGetValue(normalized, out var existing) || fallbackSize > existing)
+                fallbackSizes[normalized] = Math.Max(0, fallbackSize);
+        }
+
+        foreach (var snapshot in remotes)
+        {
+            foreach (var file in snapshot.Files)
+            {
+                if (tombstones.TryGetValue(VersionKey("file", NormalizeTombstoneKey("file", file.Id.ToString("N"))), out var deletedFile) && file.ModifiedAt <= deletedFile)
+                    continue;
+                if (tombstones.TryGetValue(VersionKey("book", NormalizeTombstoneKey("book", file.BookId.ToString("N"))), out var deletedBook) && file.ModifiedAt <= deletedBook)
+                    continue;
+                RegisterHash(file.Sha256, file.Size);
+            }
+            foreach (var book in snapshot.Books)
+            {
+                if (tombstones.TryGetValue(VersionKey("book", NormalizeTombstoneKey("book", book.Id.ToString("N"))), out var deletedBook) && book.UpdatedAt <= deletedBook)
+                    continue;
+                RegisterHash(book.CoverHash);
+            }
+            foreach (var book in snapshot.ReadingMaterialBooks)
+                RegisterHash(book.CoverHash);
+            foreach (var trash in snapshot.TrashItems ?? [])
+            {
+                if (tombstones.TryGetValue(VersionKey("trash", NormalizeTombstoneKey("trash", trash.Id.ToString("N"))), out var deletedTrash) && trash.DeletedAt <= deletedTrash)
+                    continue;
+                RegisterHash(trash.CoverHash);
+                if (trash.File is not null)
+                    RegisterHash(trash.File.Sha256, trash.File.Size);
+                if (trash.Files is not null)
+                    foreach (var file in trash.Files)
+                        RegisterHash(file.Sha256, file.Size);
+            }
+        }
+
+        var total = 0L;
+        foreach (var (hash, fallback) in fallbackSizes)
+        {
+            var resolved = 0L;
+            foreach (var key in BlobKeys(settings, hash))
+            {
+                if (remoteObjectSizes.TryGetValue(key, out var bytes) && bytes > 0)
+                {
+                    resolved = bytes;
+                    break;
+                }
+            }
+            total += resolved > 0 ? resolved : fallback;
+        }
+        return total;
     }
 
     private async Task<HashSet<string>> HydrateTrashForExportAsync(
@@ -303,6 +453,92 @@ public sealed partial class S3SyncService
         {
             if (staged is not null) TryDeleteSyncPartialFile(staged.Path);
             throw;
+        }
+    }
+
+    private sealed class DirectProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
+    private sealed class ProgressSyncObjectStore(ISyncObjectStore inner, Action<long> onBytesRead) : ISyncObjectStore
+    {
+        public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
+            inner.ListKeysAsync(prefix, cancellationToken);
+
+        public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken cancellationToken) =>
+            inner.ListObjectsAsync(prefix, cancellationToken);
+
+        public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken) =>
+            inner.ExistsAsync(key, cancellationToken);
+
+        public async Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken cancellationToken, long rangeStart = 0)
+        {
+            var response = await inner.OpenReadAsync(key, cancellationToken, rangeStart);
+            return new SyncObjectRead(
+                new ProgressReadStream(response.ResponseStream, onBytesRead),
+                response.ContentLength,
+                response,
+                response.IsPartialResponse,
+                response.TotalLength);
+        }
+
+        public Task PutAsync(string key, Stream input, string contentType, CancellationToken cancellationToken, string? knownSha256 = null) =>
+            inner.PutAsync(key, input, contentType, cancellationToken, knownSha256);
+
+        public Task DeleteAsync(string key, CancellationToken cancellationToken) =>
+            inner.DeleteAsync(key, cancellationToken);
+
+        public Task TestWriteAsync(string prefix, CancellationToken cancellationToken) =>
+            inner.TestWriteAsync(prefix, cancellationToken);
+
+        public void Dispose() { }
+    }
+
+    private sealed class ProgressReadStream(Stream inner, Action<long> onBytesRead) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = inner.Read(buffer, offset, count);
+            if (read > 0) onBytesRead(read);
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = inner.Read(buffer);
+            if (read > 0) onBytesRead(read);
+            return read;
+        }
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            var read = await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false);
+            if (read > 0) onBytesRead(read);
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read > 0) onBytesRead(read);
+            return read;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
         }
     }
 

@@ -119,7 +119,7 @@ public sealed partial class AccountService
         {
             if (reply.QuotaBytes != 0 || legacy.State != OfficialCloudStorageState.Expired || reply.UploadEnabled == true
                 || (reply.CloudDataStatus == "deleted") != (reply.DeletedAt is not null)) return CloudUnavailable;
-            legacy = legacy with { SyncOffered = false };
+            legacy = legacy with { SyncOffered = false, UsedBytes = reply.UsedBytes!.Value };
         }
         Guid? reminder = null;
         if (reply.CloudDataStatus == "readonly" && reply.RetentionNotice is { } notice && notice.Id != Guid.Empty

@@ -149,6 +149,12 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('iCloudCheckedScope', sync)
         self.assertIn('savedEnabled || suspended', sync)
         self.assertNotIn('NativeOfficialCloudStorageSection(', sync)
+        self.assertIn('NativeSyncDraftStore.saveSelection(', sync)
+        self.assertIn('NativeSyncDraftStore.preferredProviderID(for: scope)', sync)
+        picker = (NATIVE / "NativeSyncProviderPicker.swift").read_text(encoding="utf-8")
+        self.assertIn('"\(keyPrefix)\(scope.region).\(scope.accountId)"', picker)
+        self.assertNotIn('secretKey', picker)
+        self.assertNotIn('webDavPassword', picker)
         body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]
         self.assertLess(body.index('accessibilityIdentifier("sync.enable")'), body.index('iCloudReadinessSection'))
         filters = (NATIVE / "NativeLibraryFilters.swift").read_text(encoding="utf-8")

@@ -273,6 +273,10 @@ struct NativeSyncSettings: View {
                     returningFromProviderPicker = true
                     return
                 }
+                if formLoaded, let scope = draftScope, scope == store.account?.scope,
+                   !form.selectedProviderID.isEmpty {
+                    NativeSyncDraftStore.saveSelection(from: form, for: scope)
+                }
                 returningFromProviderPicker = false
                 actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1
                 iCloudChecking = false; iCloudCheckedScope = nil
@@ -416,6 +420,9 @@ struct NativeSyncSettings: View {
         }
         advanced = false
         status = ""
+        if let scope = draftScope ?? store.account?.scope, scope == store.account?.scope {
+            NativeSyncDraftStore.saveSelection(from: form, for: scope)
+        }
     }
 
     private func refreshICloudReadiness(recheck: Bool = false) {
@@ -492,9 +499,33 @@ struct NativeSyncSettings: View {
             savedForm = value.settings
             let access = value.access?.active() == true ? value.access : nil
             let allowed = scope != nil && access != nil && store.account?.requiresDataRestart == false
-            if !formLoaded || scope != draftScope || !allowed || !hasAuthorizedDraft {
-                form = value.settings
+            let keepLiveForm = sameScopeRefresh && ((allowed && hasAuthorizedDraft) || (selectedOfficial && officialAccess?.active() == true))
+            if !keepLiveForm {
+                var initial = value.settings
                 connectionDrafts.removeAll()
+                if let scope {
+                    let preferred = NativeSyncDraftStore.preferredProviderID(for: scope)
+                    let cachedDraft = NativeSyncDraftStore.draft(for: scope)
+                    let canPreferOfficial = preferred == NativeSyncProviderKind.officialCloud.bridgeID
+                        && value.officialCandidate == true
+                        && store.account?.requiresDataRestart == false
+                        && store.account?.region == NativeOfficialCloudStorage.internationalRegion
+                        && store.isAccountAvailable(for: scope.region)
+                    if canPreferOfficial {
+                        initial.provider = NativeSyncProviderKind.officialCloud.rawValue
+                        initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID
+                        initial.enabled = value.enabled && value.settings.selectedProviderID == NativeSyncProviderKind.officialCloud.bridgeID
+                    } else if let preferred, preferred != initial.selectedProviderID,
+                              let choice = personalProviders.first(where: { $0.id == preferred }) {
+                        initial.provider = choice.provider
+                        initial.providerId = choice.id
+                        initial.enabled = value.enabled && value.settings.selectedProviderID == choice.id
+                    }
+                    if let cachedDraft, !initial.enabled {
+                        NativeSyncDraftStore.apply(cachedDraft, to: &initial)
+                    }
+                }
+                form = initial
             }
             formLoaded = true
             hasAuthorizedDraft = allowed
@@ -515,6 +546,10 @@ struct NativeSyncSettings: View {
                 officialScope = nil
                 officialAccess = nil
                 officialFailed = false
+                if form.providerKind == .officialCloud {
+                    form = value.settings
+                    if allowed { refreshICloudReadiness() }
+                }
                 return
             }
             guard checkCloud || store.canRefreshAutomatically else { officialFailed = true; return }
@@ -526,6 +561,10 @@ struct NativeSyncSettings: View {
                 let now = Date()
                 official = .init(value: snapshot, receivedAt: now)
                 officialFailed = snapshot.state == .unavailable
+                if !snapshot.syncOffered && form.providerKind == .officialCloud {
+                    form = value.settings
+                    if allowed { refreshICloudReadiness() }
+                }
                 if let deadline = snapshot.syncDeadline(at: now, checkedAt: now) {
                     officialAccess = NativeSyncAccess(syncUntil: deadline)
                     officialScope = scope
@@ -630,6 +669,7 @@ struct NativeSyncSettings: View {
                     try await store.command("settings.sync.\(operation)", args)
                     guard !Task.isCancelled, scope == store.account?.scope else { return }
                     if operation == "save" {
+                        NativeSyncDraftStore.saveCommittedProvider((managedDraft ?? form).selectedProviderID, for: scope)
                         status = L("已保存")
                         hasAuthorizedDraft = false
                         await load(checkCloud: managedDraft?.providerKind == .officialCloud)
@@ -656,45 +696,6 @@ struct NativeSyncSettings: View {
     }
 
 }
-
-private struct NativeSyncProviderOptionPage: View {
-    let providers: [NativeSyncProviderOption]
-    @Binding var selectedID: String
-
-    var body: some View {
-        NativeForm {
-            Section {
-                ForEach(providers) { provider in
-                    let isSelected = provider.id == selectedID
-                    Button {
-                        guard !isSelected else { return }
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        selectedID = provider.id
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(verbatim: provider.displayName)
-                                .font(NativeTheme.font())
-                                .foregroundStyle(NativeTheme.ink)
-                            Spacer(minLength: 12)
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Color(uiColor: .systemBlue))
-                            }
-                        }
-                        .frame(minHeight: 26)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(provider.displayName)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("sync.provider.option.\(provider.id)")
-                }
-            }
-        }
-        .nativePageBar(title: L("同步方式"))
-    }
-}
-
 
 /// The offline backup form never receives a connection or a stored key.
 struct NativeOfflineBackupKey: View {

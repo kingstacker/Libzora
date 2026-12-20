@@ -21,29 +21,31 @@ enum NativeSyncDraftStore {
     }
 
     private static let keyPrefix = "libzora.sync.preferredProvider."
-    private static var drafts: [NativeAccountScope: Draft] = [:]
+    private static var drafts: [String: Draft] = [:]
 
     private static func defaultsKey(for scope: NativeAccountScope) -> String {
         "\(keyPrefix)\(scope.region).\(scope.accountId)"
     }
 
     static func preferredProviderID(for scope: NativeAccountScope) -> String? {
-        if let draft = drafts[scope], !draft.providerId.isEmpty {
+        let key = defaultsKey(for: scope)
+        if let draft = drafts[key], !draft.providerId.isEmpty {
             return draft.providerId
         }
-        let stored = UserDefaults.standard.string(forKey: defaultsKey(for: scope))
+        let stored = UserDefaults.standard.string(forKey: key)
         return stored?.isEmpty == false ? stored : nil
     }
 
     static func draft(for scope: NativeAccountScope) -> Draft? {
-        drafts[scope]
+        drafts[defaultsKey(for: scope)]
     }
 
     static func saveSelection(from form: SyncForm, for scope: NativeAccountScope) {
         let providerId = form.selectedProviderID
         guard !providerId.isEmpty else { return }
-        UserDefaults.standard.set(providerId, forKey: defaultsKey(for: scope))
-        drafts[scope] = Draft(
+        let key = defaultsKey(for: scope)
+        UserDefaults.standard.set(providerId, forKey: key)
+        drafts[key] = Draft(
             providerId: providerId,
             automaticSyncEnabled: form.automaticSyncEnabled,
             downloadBookFilesOnSync: form.downloadBookFilesOnSync,
@@ -60,8 +62,9 @@ enum NativeSyncDraftStore {
 
     static func saveCommittedProvider(_ providerId: String, for scope: NativeAccountScope) {
         guard !providerId.isEmpty else { return }
-        UserDefaults.standard.set(providerId, forKey: defaultsKey(for: scope))
-        drafts.removeValue(forKey: scope)
+        let key = defaultsKey(for: scope)
+        UserDefaults.standard.set(providerId, forKey: key)
+        drafts.removeValue(forKey: key)
     }
 
     static func apply(_ draft: Draft, to form: inout SyncForm) {

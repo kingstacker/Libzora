@@ -172,6 +172,8 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('if purchase.busy { ProgressView() }', cloud)
         self.assertIn('purchase.activeAction == .buy', storekit)
         self.assertIn('purchase.activeAction == .restore', storekit)
+        self.assertNotIn('一次购买，永久解锁会员权益。同步需自备存储，不含存储空间。', storekit)
+        self.assertNotIn('换机请登录原账号，并使用购买时的 Apple 账户恢复。', storekit)
         self.assertIn('purchase.activeAction == .subscribe(found.id)', cloud)
         self.assertIn('purchase.activeAction == .restore', cloud)
         self.assertIn('benefit(L("更多阅读伙伴"), id: "memberCompanions")', details)

@@ -192,10 +192,10 @@ public sealed partial class S3SyncService : ISyncService
         var progressGate = new object();
         var fileProgress = progress as IProgress<S3SyncFileProgress>;
 
-        void ReportFile(string message)
+        void ReportFile(S3SyncFileStage stage, string fileName, long bytes)
         {
             lock (progressGate)
-                fileProgress?.Report(new(message, processed, objects.Count));
+                fileProgress?.Report(new(stage, processed, objects.Count, fileName, bytes));
         }
 
         await Parallel.ForEachAsync(
@@ -226,7 +226,7 @@ public sealed partial class S3SyncService : ISyncService
                 {
                     processed++;
                     if (fileProgress is not null)
-                        fileProgress.Report(new("", processed, objects.Count));
+                        fileProgress.Report(new(S3SyncFileStage.Checked, processed, objects.Count));
                     else if (processed == objects.Count || processed % 10 == 0)
                         progress?.Report(UiText.Get("已处理 {0}/{1} 个同步对象…", processed, objects.Count));
                 }
@@ -273,11 +273,11 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSettings settings,
         LocalSyncObject item,
         ConcurrentDictionary<string, byte>? existingKeys,
-        Action<string>? report,
+        Action<S3SyncFileStage, string, long>? report,
         CancellationToken cancellationToken)
     {
         var fileName = Path.GetFileName(item.Path);
-        report?.Invoke(UiText.Get("正在检查云端是否已有 {0}…", fileName));
+        report?.Invoke(S3SyncFileStage.CheckingCloud, fileName, 0);
         if (await BlobExistsAsync(client, settings, item.Hash, existingKeys, cancellationToken)) return;
         var key = BlobKey(settings, item.Hash);
 
@@ -285,7 +285,7 @@ public sealed partial class S3SyncService : ISyncService
         // the sharing mode also prevents a concurrent edit or removal.
         await using var input = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
             128 * 1024, useAsync: true);
-        report?.Invoke(UiText.Get("正在校验 {0}…", fileName));
+        report?.Invoke(S3SyncFileStage.Verifying, fileName, 0);
         var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
         if (!string.Equals(actualHash, item.Hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(UiText.Get("本地文件内容与 SHA-256 校验值不匹配，已跳过上传。"));
@@ -296,7 +296,7 @@ public sealed partial class S3SyncService : ISyncService
         {
             if (settings.EncryptionKey.Length == 0)
             {
-                report?.Invoke(UiText.Get("正在上传 {0}（{1:F1} MB）…", fileName, input.Length / 1_000_000d));
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, input.Length);
                 await client.PutAsync(key, input, item.ContentType, cancellationToken, actualHash);
             }
             else
@@ -304,7 +304,7 @@ public sealed partial class S3SyncService : ISyncService
                 temporaryEncryptedPath = Path.Combine(
                     Path.GetTempPath(),
                     $"libzora-sync-{Guid.NewGuid():N}.bin");
-                report?.Invoke(UiText.Get("正在加密 {0}…", fileName));
+                report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0);
                 await EncryptStreamToPathAsync(
                     input,
                     temporaryEncryptedPath,
@@ -312,7 +312,7 @@ public sealed partial class S3SyncService : ISyncService
                     cancellationToken);
                 await using var encrypted = new FileStream(temporaryEncryptedPath, FileMode.Open,
                     FileAccess.Read, FileShare.Read, 128 * 1024, useAsync: true);
-                report?.Invoke(UiText.Get("正在上传 {0}（{1:F1} MB）…", fileName, encrypted.Length / 1_000_000d));
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length);
                 await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
             }
             existingKeys?.TryAdd(key, 0);

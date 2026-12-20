@@ -232,8 +232,11 @@ public sealed record S3SyncSettings
     }
 }
 
+public enum S3SyncFileStage { Checked, CheckingCloud, Verifying, Encrypting, Uploading }
+
 /// <summary>Progress through local file checks and uploads, including files already in the cloud.</summary>
-public sealed record S3SyncFileProgress(string Message, int Completed, int Total);
+public sealed record S3SyncFileProgress(
+    S3SyncFileStage Stage, int Completed, int Total, string? FileName = null, long Bytes = 0);
 
 public sealed record S3SyncResult(
     int DeviceCount,

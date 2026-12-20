@@ -152,7 +152,18 @@ internal sealed partial class IOSNativeFrontend
     {
         public void Report(string message) => Send(message, null, null);
 
-        public void Report(S3SyncFileProgress progress) => Send(progress.Message, progress.Completed, progress.Total);
+        public void Report(S3SyncFileProgress progress)
+        {
+            var message = progress.Stage switch
+            {
+                S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
+                S3SyncFileStage.Verifying => UiText.Get("正在校验 {0}…", progress.FileName),
+                S3SyncFileStage.Encrypting => UiText.Get("正在加密 {0}…", progress.FileName),
+                S3SyncFileStage.Uploading => UiText.Get("正在上传 {0}（{1:F1} MB）…", progress.FileName, progress.Bytes / 1_000_000d),
+                _ => ""
+            };
+            Send(message, progress.Completed, progress.Total);
+        }
 
         private void Send(string message, int? completed, int? total) =>
             Publish(Data(("type", "syncProgress"), ("sessionId", runId),

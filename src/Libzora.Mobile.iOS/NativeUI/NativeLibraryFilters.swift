@@ -100,7 +100,7 @@ struct NativeLibraryFilterSheet: View {
                                              values: options.categories, selection: $draft.category)
                             }.padding(.vertical, 2)
                         }
-                    }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 20)
+                    }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 20)
                 }
             }
             .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
@@ -108,6 +108,7 @@ struct NativeLibraryFilterSheet: View {
             .nativePageBar(
                 title: L("筛选书籍"),
                 backIdentifier: "library.filters.cancel",
+                topInset: 12,
                 onBack: { dismiss() },
                 trailing: .title(L("清除"), identifier: "library.filters.clear") {
                     let cleared = NativeLibraryFilterSelection()
@@ -278,12 +279,13 @@ private struct NativeLibraryFilterValuePage: View {
                         Text(L("没有找到匹配项")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
                             .padding(.top, 24)
                     }
-                }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+                }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
             }
         }
         .background(NativeAmbientBackground())
         .nativePageBar(
             title: title,
+            topInset: 12,
             trailing: .symbol(
                 searching ? "xmark" : "magnifyingglass",
                 accessibilityLabel: searching ? L("关闭搜索{0}", title) : L("搜索{0}", title),

@@ -90,10 +90,7 @@ struct NativeSyncSettings: View {
                 .accessibilityIdentifier("sync.provider")
             }
 
-            if isInternational && selectedOfficial {
-                NativeOfficialCloudStorageSection(observation: official, loading: officialLoading,
-                                                  failed: officialFailed, refresh: { reloadAccess(checkCloud: true) })
-            } else if isInternational && officialFailed {
+            if isInternational && officialFailed {
                 Section {
                     Button(L("重新检查官方云同步")) { reloadAccess(checkCloud: true) }
                         .accessibilityIdentifier("sync.official.retry")

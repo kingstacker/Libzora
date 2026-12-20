@@ -148,8 +148,11 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('chevron.up.chevron.down', sync)
         self.assertIn('iCloudCheckedScope', sync)
         self.assertIn('savedEnabled || suspended', sync)
+        self.assertNotIn('NativeOfficialCloudStorageSection(', sync)
         body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]
         self.assertLess(body.index('accessibilityIdentifier("sync.enable")'), body.index('iCloudReadinessSection'))
+        filters = (NATIVE / "NativeLibraryFilters.swift").read_text(encoding="utf-8")
+        self.assertEqual(filters.count('topInset: 12'), 2)
 
     def test_profile_header_matches_account_page_and_unified_plan_names(self):
         settings = (NATIVE / "NativeSettings.swift").read_text(encoding="utf-8")

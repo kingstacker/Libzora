@@ -169,7 +169,7 @@ public partial class AccountCenterView
             {
                 Width = 44,
                 Height = 44,
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 ClipToBounds = true,
                 Child = new AccountTreeAvatarView
                 {

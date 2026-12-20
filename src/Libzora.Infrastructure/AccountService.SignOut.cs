@@ -6,12 +6,15 @@ namespace Libzora.Infrastructure;
 public sealed partial class AccountService
 {
     /// <returns>False when the device signed out but the server could not revoke the session.</returns>
-    public async Task<bool> SignOutAsync(CancellationToken cancellationToken = default, bool revokeRemote = true)
+    public async Task<bool> SignOutAsync(CancellationToken cancellationToken = default, bool revokeRemote = true,
+        AccountChangeScope? expectedScope = null)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
             await LoadAsync(cancellationToken);
+            if (expectedScope is not null && !MatchesAccountScope(expectedScope))
+                throw new InvalidOperationException(UiText.Get("请求已取消。"));
             var revoked = true;
             var previousSession = _session;
             // Stop in-flight and queued account-scoped work before waiting for

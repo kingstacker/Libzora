@@ -40,19 +40,83 @@ public sealed partial class SettingsTests
             await Until(() => Get<Button>("SubmitButton").IsEnabled);
             Get<ComboBox>("ModeBox").SelectedIndex = 1;
             Get<TextBox>("RegistrationEmailBox").Text = "reader@example.invalid";
-            Assert.True(Get<Button>("RegistrationResumeButton").IsVisible);
+            Assert.Null(page.FindControl<Button>("RegistrationResumeButton"));
             var requests = handler.RequestCount;
-            Click("RegistrationResumeButton");
-            await Until(() => Get<Button>("RegistrationBackButton").IsVisible && Get<Button>("SubmitButton").IsEnabled);
-            Assert.False(Get<StackPanel>("LoginPasswordPanel").IsVisible);
-            Assert.False(Get<Button>("RegistrationResendButton").IsEnabled);
-            Assert.Equal(requests, handler.RequestCount);
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
+            await Render();
+            Assert.Equal(requests, handler.RequestCount);
             Click("SubmitButton");
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
             Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(requests + 1, handler.RequestCount);
+            Assert.Equal(1, handler.CredentialRequests);
             Assert.Equal(1, handler.ConfirmRequests);
             Assert.Equal(0, handler.ResendRequests);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en-US")]
+    [InlineData("zh-Hant")]
+    public Task RegistrationFieldsFollowUsernameEmailPasswordsThenCodeWithoutResumeRow(string language) => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var app = (Libzora.App)Application.Current!;
+        app.ApplyLanguage(language);
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var page = new AccountCenterView(service, registrationAvailable: true);
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
+            page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = 1;
+            await Render();
+            var names = new[] { "LoginIdentifierPanel", "RegistrationEmailPanel", "LoginPasswordPanel", "ConfirmPasswordPanel", "RegistrationCodePanel" };
+            var fields = names.Select(name => page.FindControl<StackPanel>(name)!).ToArray();
+            var parent = Assert.IsType<StackPanel>(fields[0].Parent);
+            Assert.Equal(names, parent.Children.Where(child => names.Contains(child.Name)).Select(child => child.Name));
+            Assert.All(fields, field => Assert.True(field.IsEffectivelyVisible));
+            var positions = fields.Select(field => field.TranslatePoint(default, page)!.Value.Y).ToArray();
+            for (var index = 1; index < positions.Length; index++)
+                Assert.True(positions[index] > positions[index - 1]);
+            Assert.Null(page.FindControl<Button>("RegistrationResumeButton"));
+            Assert.Equal(0, handler.RequestCount);
+        }
+        finally
+        {
+            UnmountAccountCenter(scope, page);
+            app.ApplyLanguage("zh-CN");
+        }
+    });
+
+    [Theory]
+    [InlineData("123456")]
+    [InlineData("123")]
+    public Task RegistrationCodeWithoutSavedPendingDoesNotSendAnotherEmail(string code) => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new AccountHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var page = new AccountCenterView(service, registrationAvailable: true);
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled);
+            page.FindControl<ComboBox>("ModeBox")!.SelectedIndex = 1;
+            page.FindControl<TextBox>("RegistrationEmailBox")!.Text = "reader@example.invalid";
+            page.FindControl<TextBox>("RegistrationCodeBox")!.Text = code;
+            page.FindControl<Button>("SubmitButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => page.FindControl<Button>("SubmitButton")!.IsEnabled
+                && !string.IsNullOrEmpty(page.FindControl<TextBlock>("StatusText")!.Text));
+            Assert.False((await service.GetStatusAsync()).IsLoggedIn);
+            Assert.Equal(0, handler.RequestCount);
         }
         finally { UnmountAccountCenter(scope, page); }
     });
@@ -223,10 +287,11 @@ public sealed partial class SettingsTests
         Assert.Equal(UiText.Get("登录"), Get<Button>("SubmitButton").Content);
         Assert.True(Get<Button>("ForgotPasswordButton").IsVisible);
 
-        // International registration works inline by default without dev override.
+        // The closed beta label leaves the inline registration flow available.
         Get<ComboBox>("ModeBox").SelectedIndex = 1;
         await Render();
-        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.Equal(UiText.Get("国际区注册内测中。"), Get<TextBlock>("RegistrationNoticeText").Text);
         Assert.Null(page.FindControl<TextBlock>("RegisterSubtitle"));
         Assert.True(Get<StackPanel>("RegistrationEmailPanel").IsVisible);
         Assert.True(Get<StackPanel>("RegistrationCodePanel").IsVisible);

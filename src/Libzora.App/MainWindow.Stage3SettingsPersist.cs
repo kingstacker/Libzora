@@ -106,10 +106,12 @@ public partial class MainWindow
                 HideUpdateBadge();
             }
             var autoConnectChanged = _appSettings.AutoConnectDevice != settings.AutoConnectDevice;
+            var networkEnabled = !_appSettings.NetworkEnabled && settings.NetworkEnabled;
             _appSettings = settings;
             _modules.Accounts.Service.TryConfigureProxy(settings.Translation.GoogleProxyAddress);
             RefreshAccountNetworkPermit();
             _accountCenterView?.NotifyNetworkSettingsChanged();
+            if (networkEnabled && RequiresInternalBetaForCloudSync) _ = RefreshOfficialSyncOfferAsync();
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
             Environment.SetEnvironmentVariable("LIBZORA_CALIBRE_CONVERT",

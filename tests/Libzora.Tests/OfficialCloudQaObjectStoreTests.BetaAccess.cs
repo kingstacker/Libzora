@@ -44,7 +44,9 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 betaExportUntil = state is "internal" or "malformed" or "unclaimed" or "missing_days" ? (DateTimeOffset?)null : now.AddHours(state == "past" ? -1 : 2)
             }));
         });
-        using var accounts = ProductAccount(new(_root), new TestHelpers.PlaintextSecretProtector(), client, true);
+        using var accounts = new AccountService(new(_root), new TestHelpers.PlaintextSecretProtector(), client,
+            dataRegion: AccountRegion.International, officialCloudProduct: true, officialCloudProductSandbox: true,
+            requireInternalBetaForCloudSync: true);
         var signed = await accounts.SignInAsync(OfficialCloudEndpoints.Control(true), "offline_fixture_reader", AccountHttpHandler.TestPassword);
         var scope = OfficialCloudQaObjectStore.ValidateAccount(signed, Enabled(signed));
         await Assert.ThrowsAsync<SyncAuthExpiredException>(() => accounts.GetBetaAccessAsync(
@@ -62,5 +64,17 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         }
         Assert.True((await accounts.GetStatusAsync()).IsLoggedIn);
         Assert.Equal(1, calls);
+        if (expected is not null)
+            Assert.Equal(expected == "internal", await accounts.HasInternalBetaCloudSyncAccessAsync(scope, default));
+        if (expected is not null and not "internal")
+        {
+            var membership = new DeviceMembershipService(accounts);
+            foreach (var provider in new[] { SyncProvider.ICloud, SyncProvider.OfficialCloud })
+            {
+                using var sync = await membership.TrackSyncAsync(provider, default);
+                var denied = await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => sync.AuthorizeAsync());
+                Assert.Equal(AccountService.InternalBetaSyncRequirement, denied.Message);
+            }
+        }
     }
 }

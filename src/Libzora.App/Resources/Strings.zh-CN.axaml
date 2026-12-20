@@ -1956,7 +1956,7 @@
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">云端同步对象已加密，请配置相同的加密密钥。</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">备份任务正在进行，请完成后再执行 云端同步。</x:String>
     <x:String x:Key="Sync.ProviderLabel">同步方式</x:String>
-    <x:String x:Key="Sync.ICloudHelp">请在各设备上使用相同的 Apple 账户、Libzora 账号、区域和同步密钥。开启后会立即同步。</x:String>
+    <x:String x:Key="Sync.ICloudHelp">各设备需使用相同的 Apple 账户、同一区域的 Libzora 账号和同步密钥。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">数据占用你的 iCloud 存储空间，其他设备可能需要稍等片刻才能收到更新。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud 云盘</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">正在检查 iCloud…</x:String>
@@ -3777,7 +3777,7 @@
     <x:String x:Key="Ui.Account.Retry">重试</x:String>
     <x:String x:Key="Ui.Account.RetryMembership">重试读取会员信息</x:String>
     <x:String x:Key="Ui.Account.RetryDevices">重试读取设备信息</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountSummary">停用后所有设备将退出登录，本地书库不受影响。</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountSummary">注销后所有设备将退出登录，本地书库不受影响。</x:String>
     <x:String x:Key="Ui.Auto.7BE99CBDB5B76857">会员信息暂不可用</x:String>
     <x:String x:Key="Ui.Auto.12799AA3A906BDE0">会员信息读取超时</x:String>
     <x:String x:Key="Ui.Auto.BC1F7CFE17CBD6A8">读取会员信息超时，请重试。</x:String>
@@ -3963,4 +3963,13 @@
     <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">正在下载云端书籍…</x:String>
     <x:String x:Key="Ui.Auto.53329945F0CF3335">正在读取云端数据…</x:String>
     <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">备份已完成。</x:String>
+    <x:String x:Key="Sync.OfficialCloudLabel">官方云同步</x:String>
+    <x:String x:Key="Ui.Auto.EC09C1EA6F28EB40">账号已注销并退出登录。</x:String>
+    <x:String x:Key="Ui.Auto.2FF7AD9C8350B1C6">注销后无法再登录，所有设备将退出。账号及权益记录将保留，本地书库和自备存储不受影响。</x:String>
+    <x:String x:Key="Ui.Auto.435550CC6DC1E0EA">确定退出当前账号吗？本地书库会保留，同步将暂停。</x:String>
+    <x:String x:Key="Ui.Auto.5B99CBEFF0268955">确定退出设备“{0}”吗？该设备的同步将暂停，本地书库会保留。</x:String>
+    <x:String x:Key="Ui.Auto.3FC58C166E2A6892">请先登录。</x:String>
+    <x:String x:Key="Ui.Auto.4ABB194686C605AA">当前账号暂无 iCloud 同步权益。</x:String>
+    <x:String x:Key="Ui.Auto.8F7AE600F3EB0450">国际区注册内测中。</x:String>
+    <x:String x:Key="Ui.Auto.D6EDDC3793E8B525">iCloud 和官方云同步仅向内测账号开放。</x:String>
 </ResourceDictionary>

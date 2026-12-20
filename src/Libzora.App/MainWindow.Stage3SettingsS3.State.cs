@@ -67,7 +67,8 @@ public partial class MainWindow
 
     private bool IsAutomaticS3SyncReady()
     {
-        return !_s3SyncStoredSettings.Suspended && _s3SyncStoredSettings.Settings.HasChosenCustomProvider
+        return !_s3SyncStoredSettings.Suspended && IsDesktopCloudSyncAllowed(_s3SyncStoredSettings.Settings.Provider)
+            && _s3SyncStoredSettings.Settings.HasChosenCustomProvider
             && AutomaticSyncCoordinator.IsReady(_s3SyncStoredSettings.Settings,
             _stage3Ready, _appSettings.NetworkEnabled,
             _backupBusy || _readingDataResetBusy || _s3SyncExitInProgress,

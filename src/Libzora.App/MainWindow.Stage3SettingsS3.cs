@@ -84,6 +84,7 @@ public partial class MainWindow
             // substitute a saved or partly configured private connection.
             var previewICloud = settingsOverride is null
                 && settings == new S3SyncSettings { EncryptionKey = settings.EncryptionKey, AccountRegion = settings.AccountRegion }
+                && IsDesktopCloudSyncAllowed(SyncProvider.ICloud)
                 && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud);
             var selected = previewICloud ? SyncProvider.ICloud : settings.Provider;
             SyncProviderBox.SelectedItem = SyncProviderBox.Items.OfType<ComboBoxItem>()
@@ -120,8 +121,9 @@ public partial class MainWindow
         UpdateS3SettingsDraftState();
     }
 
-    private S3SyncSettings ReadS3SyncSettingsFromControls() => SelectedSyncProvider == SyncProvider.ICloud
-        ? ReadICloudSettingsFromControls()
+    private S3SyncSettings ReadS3SyncSettingsFromControls() => IsSelectedDesktopCloudSyncRestricted
+        ? _s3SyncStoredSettings.Settings with { Enabled = false, EncryptionKey = S3EncryptionKeyBox.Text ?? "" }
+        : SelectedSyncProvider == SyncProvider.ICloud ? ReadICloudSettingsFromControls()
         : SelectedOfficialSync ? ReadOfficialSyncSettings()
         : S3SyncSettings.Normalize(new S3SyncSettings
     {
@@ -185,8 +187,13 @@ public partial class MainWindow
 
     private async Task<bool> PersistS3SyncSettingsAsync(bool showStatus, CancellationToken cancellationToken)
     {
-        // Saving from this form is the user's explicit provider choice.
-        var settings = ReadS3SyncSettingsFromControls() with { ProviderChosenByUser = true };
+        var settings = ReadS3SyncSettingsFromControls();
+        if (IsSelectedDesktopCloudSyncRestricted)
+        {
+            // The backup key remains editable without activating the paused provider.
+            if (settings.EncryptionKey == _s3SyncStoredSettings.Settings.EncryptionKey) return false;
+        }
+        else settings = settings with { ProviderChosenByUser = true };
         var editVersion = _s3SettingsEditVersion;
         if (settings.Provider == SyncProvider.OfficialCloud && settings.Enabled && !_appSettings.NetworkEnabled)
         {
@@ -250,7 +257,7 @@ public partial class MainWindow
             }
             await _s3SyncService.SaveSettingsAsync(_s3SyncStoredSettings.DeviceId, settings, linkedCancellation.Token);
             var draftUnchanged = _s3SettingsEditVersion == editVersion
-                && (ReadS3SyncSettingsFromControls() with { ProviderChosenByUser = true }) == settings;
+                && (ReadS3SyncSettingsFromControls() with { ProviderChosenByUser = settings.ProviderChosenByUser }) == settings;
             settings = (await _s3SyncService.LoadSettingsAsync(linkedCancellation.Token)).Settings;
             if (settings != _s3SyncStoredSettings.Settings)
             {

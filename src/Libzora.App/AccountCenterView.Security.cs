@@ -240,7 +240,7 @@ public partial class AccountCenterView
     private void PresentRemovalActions(AccountStatus status)
     {
         var copy = AccountRemovalText.For(0);
-        CloseAccountButton.Content = copy.DisableTitle;
+        CloseAccountButton.Content = UiText.Get("注销账号");
         DeleteAccountButton.Content = copy.DeleteTitle;
         DeletionStatusButton.Content = copy.CheckStatus;
         DeletionStatusButton.IsVisible = _accounts?.HasDeletionReceipt(status) == true;
@@ -307,6 +307,12 @@ public partial class AccountCenterView
         var target = $"{UiText.Get(AccountRegions.DisplayName(expectedScope.Region))} · {user.Username}";
         var dialog = new AccountClosureWindow(user.HasPassword, days, target, user.AppleLinked);
         if (!await dialog.ShowDialog<bool>(owner)) return;
+        if (_lifetime.IsCancellationRequested || CurrentAccountScope() != expectedScope || !IsEffectivelyVisible
+            || !EnsureNetworkEnabledForAction())
+        {
+            dialog.ClearPassword();
+            return;
+        }
         CancelMembershipLoad();
         SetBusy(true);
         try
@@ -328,11 +334,12 @@ public partial class AccountCenterView
                 result = await _accounts.RequestDeletionAsync(expectedScope, days, "申请删除账号",
                     dialog.CurrentPassword, credential, _lifetime.Token);
             else
+                // Preserve the existing protocol token; only the desktop action label changes.
                 await _accounts.CloseAccountAsync(dialog.CurrentPassword, "停用账号", _lifetime.Token, credential, expectedScope);
             if (_appleCredentials is not null && result != "unknown")
                 await _appleCredentials.ForgetAsync(expectedScope, _lifetime.Token);
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(result is null ? copy.Disabled : copy.Describe(result), isError: result == "unknown");
+            SetAccountStatus(result is null ? UiText.Get("账号已注销并退出登录。") : copy.Describe(result), isError: result == "unknown");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

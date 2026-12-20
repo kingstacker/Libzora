@@ -1956,7 +1956,7 @@
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">雲端同步對象已加密，請配置相同的加密密鑰。</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">備份任務正在進行，請完成後再執行 雲端同步。</x:String>
     <x:String x:Key="Sync.ProviderLabel">同步方式</x:String>
-    <x:String x:Key="Sync.ICloudHelp">請在各裝置上使用相同的 Apple 帳戶、Libzora 帳號、區域和同步密鑰。開啟後會立即同步。</x:String>
+    <x:String x:Key="Sync.ICloudHelp">各裝置需使用相同的 Apple 帳戶、同一區域的 Libzora 帳號與同步密鑰。</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">資料佔用你的 iCloud 存儲空間，其他設備可能需要稍等片刻才能收到更新。</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud 雲碟</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">正在檢查 iCloud…</x:String>
@@ -3783,7 +3783,7 @@
     <x:String x:Key="Ui.Account.Retry">重試</x:String>
     <x:String x:Key="Ui.Account.RetryMembership">重試讀取會員資訊</x:String>
     <x:String x:Key="Ui.Account.RetryDevices">重試讀取設備資訊</x:String>
-    <x:String x:Key="Ui.Account.CloseAccountSummary">停用後所有設備將登出，本地書庫不受影響。</x:String>
+    <x:String x:Key="Ui.Account.CloseAccountSummary">註銷後所有裝置將登出，本機書庫不受影響。</x:String>
     <x:String x:Key="Ui.Auto.7BE99CBDB5B76857">會員資訊暫不可用</x:String>
     <x:String x:Key="Ui.Auto.12799AA3A906BDE0">會員資訊讀取逾時</x:String>
     <x:String x:Key="Ui.Auto.BC1F7CFE17CBD6A8">讀取會員資訊逾時，請重試。</x:String>
@@ -3969,4 +3969,13 @@
     <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">正在下載雲端書籍…</x:String>
     <x:String x:Key="Ui.Auto.53329945F0CF3335">正在讀取雲端資料…</x:String>
     <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">備份已完成。</x:String>
+    <x:String x:Key="Sync.OfficialCloudLabel">官方雲端同步</x:String>
+    <x:String x:Key="Ui.Auto.EC09C1EA6F28EB40">帳號已註銷並登出。</x:String>
+    <x:String x:Key="Ui.Auto.2FF7AD9C8350B1C6">註銷後無法再登入，所有裝置將登出。帳號及權益記錄將保留，本機書庫和自備儲存不受影響。</x:String>
+    <x:String x:Key="Ui.Auto.435550CC6DC1E0EA">確定登出目前帳號嗎？本機書庫會保留，同步將暫停。</x:String>
+    <x:String x:Key="Ui.Auto.5B99CBEFF0268955">確定登出裝置「{0}」嗎？該裝置的同步將暫停，本機書庫會保留。</x:String>
+    <x:String x:Key="Ui.Auto.3FC58C166E2A6892">請先登入。</x:String>
+    <x:String x:Key="Ui.Auto.4ABB194686C605AA">目前帳號尚無 iCloud 同步權益。</x:String>
+    <x:String x:Key="Ui.Auto.8F7AE600F3EB0450">國際區註冊內測中。</x:String>
+    <x:String x:Key="Ui.Auto.D6EDDC3793E8B525">iCloud 和官方雲端同步僅向內測帳號開放。</x:String>
 </ResourceDictionary>

@@ -288,7 +288,7 @@
       <Setter Property="Stroke" Value="{DynamicResource SuccessBrush}" />
     </Style>
   </UserControl.Styles>
-  <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" MaxWidth="1120" RowDefinitions="Auto,*" RowSpacing="14">
+  <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" RowDefinitions="Auto,*" RowSpacing="14">
     <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
       <StackPanel Spacing="3" VerticalAlignment="Center">
         <TextBlock Name="AccountPageTitle" Text="{DynamicResource Ui.Account.Center}" Classes="pageTitle" />
@@ -388,35 +388,15 @@
                 <ComboBoxItem Content="{DynamicResource Ui.Account.Login}" />
                 <ComboBoxItem Content="{DynamicResource Ui.Account.Register}" />
               </local:LocalizedComboBox>
-              <StackPanel Name="RegistrationEmailPanel" IsVisible="False" Spacing="7">
-                <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
-                <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
-                         TextChanged="OnRegistrationCredentialChanged" />
-                <Button Name="RegistrationResumeButton" Classes="accountTextAction" HorizontalAlignment="Left"
-                        IsVisible="False" Click="OnRegistrationResumeClick" />
-              </StackPanel>
               <StackPanel Name="LoginIdentifierPanel" Spacing="7">
                 <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />
                 <TextBox Name="UsernameBox" MaxLength="254" TextInputOptions.IsSensitive="True"
                          TextChanged="OnRegistrationCredentialChanged" />
               </StackPanel>
-              <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="7">
-                <TextBlock Text="{DynamicResource Ui.Account.RegistrationCode}" FontSize="13" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Name="RegistrationCodeBox" MaxLength="8"
-                           TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
-                           TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True"
-                           AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationCode}"
-                           TextChanged="OnRegistrationCodeChanged" />
-                  <Button Name="RegistrationResendButton" Grid.Column="1" Classes="quiet" VerticalAlignment="Stretch"
-                          Content="{DynamicResource Ui.Account.SendEmailCode}"
-                          AutomationProperties.Name="{DynamicResource Ui.Account.SendEmailCode}"
-                          Click="OnRegistrationResendClick" />
-                </Grid>
-                <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
-                <Button Name="RegistrationBackButton" Content="{DynamicResource Ui.Account.RegistrationBack}"
-                        Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
-                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />
+              <StackPanel Name="RegistrationEmailPanel" IsVisible="False" Spacing="7">
+                <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
+                <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
+                         TextChanged="OnRegistrationCredentialChanged" />
               </StackPanel>
               <StackPanel Name="LoginPasswordPanel" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.LoginPassword}" FontSize="13" />
@@ -453,6 +433,24 @@
                     </ToggleButton>
                   </TextBox.InnerRightContent>
                 </TextBox>
+              </StackPanel>
+              <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="7">
+                <TextBlock Text="{DynamicResource Ui.Account.RegistrationCode}" FontSize="13" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Name="RegistrationCodeBox" MaxLength="8"
+                           TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
+                           TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True"
+                           AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationCode}"
+                           TextChanged="OnRegistrationCodeChanged" />
+                  <Button Name="RegistrationResendButton" Grid.Column="1" Classes="quiet" VerticalAlignment="Stretch"
+                          Content="{DynamicResource Ui.Account.SendEmailCode}"
+                          AutomationProperties.Name="{DynamicResource Ui.Account.SendEmailCode}"
+                          Click="OnRegistrationResendClick" />
+                </Grid>
+                <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
+                <Button Name="RegistrationBackButton" Content="{DynamicResource Ui.Account.RegistrationBack}"
+                        Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
+                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />
               </StackPanel>
               <Button Name="SubmitButton" Content="{DynamicResource Ui.Account.Login}" Classes="settingsActionCancel"
                       HorizontalAlignment="Left" Click="OnSubmitClick" IsEnabled="False" />

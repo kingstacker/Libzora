@@ -81,6 +81,10 @@ public sealed partial class S3SyncService : ISyncService
             : requested;
     }
 
+    private int EffectiveDownloadConcurrency(S3SyncSettings settings) =>
+        ProviderCapabilities(settings).MaxConcurrentDownloads is { } limit && limit > 0
+            ? limit : EffectiveConcurrency(settings);
+
     private string? _statePartition;
     private string StateDirectory => _statePartition is null ? _paths.Data
         : Path.Combine(_paths.Data, "sync-account-state", _statePartition);
@@ -181,6 +185,7 @@ public sealed partial class S3SyncService : ISyncService
             }
 
             state.StorageIdentity = storageIdentity;
+            state.KnownUploadedBlobKeys = new(state.KnownUploadedBlobKeys ?? [], StringComparer.OrdinalIgnoreCase);
             state.Tombstones ??= [];
             state.RemoteBookIds ??= [];
             state.RemoteOnlyFileHashes ??= [];

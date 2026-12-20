@@ -10,7 +10,7 @@ public sealed record OfficialCloudStorageStatus(
     OfficialCloudRetention? Retention = null, string? SubscriptionSource = null,
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
     DateTimeOffset? PendingUpgradeExpiresAt = null, bool? SubscriptionAutoRenew = null,
-    bool SubscriptionInGracePeriod = false, bool SubscriptionInBillingRetry = false)
+    bool SubscriptionInGracePeriod = false, bool SubscriptionInBillingRetry = false, long? MaxObjectBytes = null)
 {
     public bool SyncAvailable => (Retention is null or { CloudDataStatus: "active" }) && SyncOffered && State == OfficialCloudStorageState.Available
         && Plan is "trial" or "cloud" or "cloud_plus" && ExpiresAt is not null;

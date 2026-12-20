@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">In der Cloud fehlen Dateien. Es wurde keine Sicherung erstellt.</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">Keine Cloud-Schnappschüsse zum Exportieren vorhanden.</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">Der Beta-Speicher ist schreibgeschützt. Exportiere rechtzeitig eine Sicherung.</x:String>

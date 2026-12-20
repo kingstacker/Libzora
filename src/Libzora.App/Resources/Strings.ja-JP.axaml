@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">クラウドのファイルが不足しているため、バックアップは作成されませんでした。</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">書き出せるクラウドスナップショットがありません。</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">ベータ版のクラウドは読み取り専用です。期限までにバックアップを書き出してください。</x:String>

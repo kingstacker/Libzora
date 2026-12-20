@@ -64,7 +64,32 @@ internal sealed partial class IOSNativeFrontend
 
         Libzora.Infrastructure.BetaAccess? beta = null;
         OfficialCloudStorageStatus storage;
-        if (AccountServerEndpoints.IsFullBetaBuild && !forSync)
+        DateTimeOffset? syncUntil = null;
+        if (forSync)
+        {
+            using var scope = await _shell.Modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, token);
+            scope.RequireScope(expected);
+            var profile = await ((Libzora.Infrastructure.S3SyncService)_shell.Modules.Sync.Service)
+                .LoadLocalConnectionProfileAsync(scope.Token);
+            scope.RequireOwner(profile.Settings with { AccountRegion = _shell.Modules.DataRegion });
+            var storageTask = accounts.GetOfficialCloudStorageAsync(expected, scope.Token);
+            var deviceTask = _shell.Modules.Accounts.Membership.RefreshAsync(scope.Token, expected);
+            try
+            {
+                try { await Task.WhenAll(storageTask, deviceTask); }
+                catch when (storageTask.IsCompletedSuccessfully && !storageTask.Result.SyncAvailable && !scope.Token.IsCancellationRequested) { }
+                storage = await storageTask;
+                if (storage.SyncOffered && storage.SyncAvailable && storage.ExpiresAt is { } until)
+                {
+                    var device = await deviceTask;
+                    scope.Token.ThrowIfCancellationRequested();
+                    if (device.IsCurrentDeviceActive && device.Membership.AccountId == expected.AccountId
+                        && device.Membership.Region == expected.Region) syncUntil = until;
+                }
+            }
+            finally { ObserveFaultedTask(storageTask); ObserveFaultedTask(deviceTask); }
+        }
+        else if (AccountServerEndpoints.IsFullBetaBuild)
         {
             var betaTask = accounts.GetBetaAccessAsync(expected, token);
             var storageTask = accounts.GetOfficialCloudStorageAsync(expected, token);
@@ -84,20 +109,6 @@ internal sealed partial class IOSNativeFrontend
         else
         {
             storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
-        }
-        DateTimeOffset? syncUntil = null;
-        if (forSync && storage.SyncOffered && storage.SyncAvailable && storage.ExpiresAt is { } until)
-        {
-            using var scope = await _shell.Modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, token);
-            scope.RequireScope(expected);
-            var profile = await ((Libzora.Infrastructure.S3SyncService)_shell.Modules.Sync.Service)
-                .LoadLocalConnectionProfileAsync(scope.Token);
-            scope.RequireOwner(profile.Settings with { AccountRegion = _shell.Modules.DataRegion });
-            var device = await _shell.Modules.Accounts.Membership.RefreshAsync(scope.Token);
-            scope.Token.ThrowIfCancellationRequested();
-            if (device.IsCurrentDeviceActive && device.Membership.AccountId == expected.AccountId
-                && device.Membership.Region == expected.Region)
-                syncUntil = until;
         }
         var current = await accounts.GetStatusAsync(cancellationToken: token);
         if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();

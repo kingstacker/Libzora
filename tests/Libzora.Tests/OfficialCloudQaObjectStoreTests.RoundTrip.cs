@@ -118,6 +118,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         {
             public string ETag => $"\"{Version:N}\"";
         }
+        internal int CapabilityRequests, UploadStatusRequests, BlobListingRequests;
         private sealed record Pending(string Key, long Bytes, string? IfMatch)
         {
             public ConcurrentDictionary<int, byte[]> Parts { get; } = new();
@@ -131,6 +132,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Null(Sample(request));
             var path = request.RequestUri.AbsolutePath;
+            if (path == "/api/cloud-sync/status") Interlocked.Increment(ref CapabilityRequests);
+            if (path == "/api/cloud-sync/uploads/status") Interlocked.Increment(ref UploadStatusRequests);
             var query = request.RequestUri.Query;
             Assert.Equal(RestrictToReads && path is "/api/cloud-sync/objects" or "/api/cloud-sync/object",
                 request.Headers.Contains("X-Libzora-Retention-Export"));
@@ -176,6 +179,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             if (path.EndsWith("/objects", StringComparison.Ordinal))
             {
                 var prefix = Uri.UnescapeDataString(query["?prefix=".Length..]);
+                if (prefix.Contains("/objects/", StringComparison.Ordinal)) Interlocked.Increment(ref BlobListingRequests);
                 var rows = Published.Where(x => x.Key.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(x => x.Key, StringComparer.Ordinal)
                     .Select(x => new { key = x.Key, bytes = x.Value.Payload.LongLength, modifiedAt = DateTimeOffset.UtcNow, eTag = x.Value.ETag }).ToArray();
                 return Reply(new { objects = rows, nextCursor = (string?)null });

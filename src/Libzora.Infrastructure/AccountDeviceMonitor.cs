@@ -51,14 +51,23 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
             var expiryDue = hasExpiry && activeExpiry <= now;
             if (!expiryDue && checks.TryGetValue(key, out var previous) && previous <= now && now-previous < TimeSpan.FromDays(1)) return false;
             // Connection failures don't erase a valid local session or record a successful check.
-            var checkedAccount = await accounts.GetStatusAsync(validateSession: true, cancellationToken: token);
+            var expected = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+            DeviceFeatureStatus? verified;
+            try { verified = await new DeviceMembershipService(accounts).RefreshAsync(token, expected); }
+            catch (DeviceFeatureRequiredException)
+            {
+                var current = await accounts.GetStatusAsync(cancellationToken: token);
+                if (current.IsLoggedIn || current.Region != account.Region || current.ServerUrl != account.ServerUrl) throw;
+                verified = null; // The device endpoint already invalidated this exact session.
+            }
+            var checkedAccount = await accounts.GetStatusAsync(cancellationToken: token);
             if (checkedAccount.Region != account.Region || checkedAccount.ServerUrl != account.ServerUrl
-                || (checkedAccount.IsLoggedIn && checkedAccount.User?.Id != account.User?.Id)) return false;
+                || (checkedAccount.IsLoggedIn && (checkedAccount.User?.Id != account.User?.Id
+                    || checkedAccount.SessionGeneration != account.SessionGeneration))) return false;
             AccountMembershipExpiredEventArgs? notice = null;
             AccountMembershipExpiringEventArgs? expiring = null;
-            if (checkedAccount.IsLoggedIn)
+            if (checkedAccount.IsLoggedIn && verified is { } status)
             {
-                var status = await new DeviceMembershipService(accounts).RefreshAsync(token);
                 now = _clock.GetUtcNow();
                 checks.Remove("plus-active-expiry:" + key);
                 var hasCloudOnlySubscription = status.Membership is

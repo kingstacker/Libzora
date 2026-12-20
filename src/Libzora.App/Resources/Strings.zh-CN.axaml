@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">官方云上传已达到本周期安全上限，请等待冷却结束后重试。</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">官方云下载已达到本周期安全上限，请等待冷却结束后重试。</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">云端文件不完整，未生成备份。</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">云端没有可导出的同步快照。</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">公测云空间已只读，请及时导出备份。</x:String>

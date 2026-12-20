@@ -31,6 +31,23 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     internal async Task<long> ReadCapabilityAsync(AccountChangeScope scope, CancellationToken token)
     {
+        await _accounts.RequireOfficialCloudUploadScopeAsync(scope, _accountOrigin, token);
+        await _capabilityGate.WaitAsync(token);
+        try
+        {
+            if (Volatile.Read(ref _capability) is { } cached)
+            {
+                if (cached.Scope != scope || cached.ExpiresAt <= _clock.GetUtcNow())
+                    throw new SyncAuthExpiredException("Official cloud capability expired or account changed.");
+                return cached.MaxBytes;
+            }
+            return await ReadCapabilityCoreAsync(scope, token);
+        }
+        finally { _capabilityGate.Release(); }
+    }
+
+    private async Task<long> ReadCapabilityCoreAsync(AccountChangeScope scope, CancellationToken token)
+    {
         using var response = await ControlAsync(scope, HttpMethod.Get, "status", null, token);
         RequireStatus(response);
         if (response.StatusCode != HttpStatusCode.OK) throw InvalidWire();
@@ -40,6 +57,7 @@ internal sealed partial class OfficialCloudWorkerUpload
             throw new InvalidOperationException("Official cloud Worker upload is not enabled for this app and server.");
         if (status.QuotaBytes is not > 0 || status.ExpiresAt is not { } expires || expires <= _clock.GetUtcNow())
             throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+        UseVerifiedCapability(scope, status.MaxObjectBytes.Value, expires);
         return status.MaxObjectBytes.Value;
     }
 
@@ -70,19 +88,25 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     private async Task CompleteAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token)
     {
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/complete",
-                EncodeControl(new CloudWorkerId(id), CloudWorkerJson.Default.CloudWorkerId), token);
-            RequireStatus(response);
-            if (response.StatusCode != HttpStatusCode.NoContent || !IsStrongObjectETag(response.Headers.ETag?.ToString()))
-                throw InvalidWire();
-        }
-        catch (TransientUploadException) when (!token.IsCancellationRequested)
-        {
-            // The VPS may commit before acknowledging. Only its account-bound ready
-            // state is authoritative; never double-publish based on a Worker response.
-            if ((await StatusAsync(scope, id, bytes, token)).State != "ready") throw;
+            try
+            {
+                using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/complete",
+                    EncodeControl(new CloudWorkerId(id), CloudWorkerJson.Default.CloudWorkerId), token);
+                RequireStatus(response);
+                if (response.StatusCode != HttpStatusCode.NoContent || !IsStrongObjectETag(response.Headers.ETag?.ToString()))
+                    throw InvalidWire();
+                return;
+            }
+            catch (TransientUploadException) when (!token.IsCancellationRequested)
+            {
+                // Lost acknowledgement or 409 not-ready: reconcile once with the
+                // account-bound control plane; never publish from a Worker receipt.
+                var state = await StatusAsync(scope, id, bytes, token);
+                if (state.State == "ready") return;
+                if (attempt > 0 || state.CompletedParts!.Length != state.PartCount) throw;
+            }
         }
     }
 
@@ -98,7 +122,13 @@ internal sealed partial class OfficialCloudWorkerUpload
         // can schedule a later explicit resume; the checkpoint remains intact.
         if (response.StatusCode == HttpStatusCode.TooManyRequests ||
             delay is not null && (int)response.StatusCode >= 400 && response.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
-            throw new SyncRateLimitedException("Official cloud upload is temporarily limited.", delay);
+            throw new SyncRateLimitedException(code switch
+            {
+                "cloud_upload_quota_exceeded" => CloudUploadPeriodLimit,
+                "cloud_download_quota_exceeded" => CloudDownloadPeriodLimit,
+                _ => "Official cloud upload is temporarily limited."
+            }, delay);
+        if (response.StatusCode == HttpStatusCode.PreconditionFailed) throw new CloudObjectAlreadyExistsException();
         if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
             || response.StatusCode == HttpStatusCode.Conflict && code is ("cloud_object_busy" or "cloud_upload_not_ready"))
             throw new TransientUploadException();
@@ -109,6 +139,9 @@ internal sealed partial class OfficialCloudWorkerUpload
         // Do not use remote bodies, headers or ticket text in messages.
         throw new IOException("Official cloud upload was rejected.");
     }
+
+    internal const string CloudUploadPeriodLimit = "官方云上传已达到本周期安全上限，请等待冷却结束后重试。";
+    internal const string CloudDownloadPeriodLimit = "官方云下载已达到本周期安全上限，请等待冷却结束后重试。";
 
     internal static int PartCount(long bytes) => bytes is > 0 and <= MaxObjectBytes
         ? (int)((bytes + PartBytes - 1) / PartBytes) : throw InvalidPayload();

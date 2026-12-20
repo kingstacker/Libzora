@@ -77,25 +77,21 @@ public partial class AccountCenterView
         _officialCloudLoad = load;
         try
         {
-            var result = await accounts.GetOfficialCloudStorageAsync(scope, load.Token);
+            async Task<BetaAccess?> ReadBetaAsync()
+            {
+                if (!IsFullBetaUi) return null;
+                try { return BetaAccessLoaderForTest is not null
+                    ? await BetaAccessLoaderForTest(scope, load.Token) : await accounts.GetBetaAccessAsync(scope, load.Token); }
+                catch (OperationCanceledException) when (load.IsCancellationRequested) { return null; }
+                catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+            }
+            var betaTask = ReadBetaAsync();
+            var storageTask = accounts.GetOfficialCloudStorageAsync(scope, load.Token);
+            await Task.WhenAll(betaTask, storageTask);
+            var result = await storageTask;
             if (load.IsCancellationRequested || _officialCloudScope != scope) return;
             _officialCloudStorage = result;
-            if (IsFullBetaUi)
-            {
-                try
-                {
-                    var beta = BetaAccessLoaderForTest is not null
-                        ? await BetaAccessLoaderForTest(scope, load.Token)
-                        : await accounts.GetBetaAccessAsync(scope, load.Token);
-                    if (load.IsCancellationRequested || _officialCloudScope != scope) return;
-                    _betaAccess = beta;
-                }
-                catch (OperationCanceledException) when (load.IsCancellationRequested) { return; }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    if (_officialCloudScope == scope) _betaAccess = null;
-                }
-            }
+            _betaAccess = await betaTask;
             PresentOfficialCloudStorage();
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested) { }

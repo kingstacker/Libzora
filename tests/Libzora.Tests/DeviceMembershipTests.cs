@@ -233,6 +233,8 @@ public sealed class DeviceMembershipTests
             Assert.True(await restarted.CheckIfDueAsync());
         }
         Assert.Single(notices);
+        // Session/profile renewal is an explicit account read, no longer a side effect of device monitoring.
+        await scope.Accounts.GetStatusAsync(validateSession: true);
 
         Advance(TimeSpan.FromDays(22));
         Assert.True(await monitor.CheckIfDueAsync());
@@ -363,6 +365,7 @@ public sealed class DeviceMembershipTests
         Assert.True((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
         Assert.Equal(1, (await scope.Membership.RefreshAsync()).Membership.LoggedInDeviceCount);
         await scope.Membership.KickAsync(scope.Handler.CurrentDeviceId);
+        Assert.Equal(0, scope.Handler.SessionChecks);
         Assert.False((await scope.Accounts.GetStatusAsync()).IsLoggedIn); Assert.Equal(1, notices);
         await scope.Accounts.GetStatusAsync(true); Assert.Equal(1, notices);
     }
@@ -374,14 +377,15 @@ public sealed class DeviceMembershipTests
         using (var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
         {
             var checks = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => monitor.CheckIfDueAsync()));
-            Assert.Single(checks, checkedServer => checkedServer); Assert.Equal(1, scope.Handler.SessionChecks);
+            Assert.Single(checks, checkedServer => checkedServer); Assert.Equal(1, scope.Handler.DeviceStatusChecks);
+            Assert.Equal(0, scope.Handler.SessionChecks);
         }
         using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
         using var next = new AccountDeviceMonitor(restarted, scope.Paths, scope.Clock);
         scope.Clock.Advance(TimeSpan.FromHours(23)); Assert.False(await next.CheckIfDueAsync());
-        Assert.Equal(1, scope.Handler.SessionChecks);
+        Assert.Equal(1, scope.Handler.DeviceStatusChecks);
         scope.Clock.Advance(TimeSpan.FromHours(1)); Assert.True(await next.CheckIfDueAsync());
-        Assert.False(await next.CheckIfDueAsync()); Assert.Equal(2, scope.Handler.SessionChecks);
+        Assert.False(await next.CheckIfDueAsync()); Assert.Equal(2, scope.Handler.DeviceStatusChecks);
         var checkpoint = await File.ReadAllTextAsync(Path.Combine(scope.Paths.Data, "device-check.json"));
         Assert.DoesNotContain(scope.Handler.User.Id.ToString(), checkpoint);
         Assert.DoesNotContain(scope.Handler.CurrentDeviceId.ToString(), checkpoint);
@@ -410,7 +414,7 @@ public sealed class DeviceMembershipTests
         Assert.True((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
         Assert.False(File.Exists(Path.Combine(scope.Paths.Data, "device-check.json")));
         scope.Handler.Offline = false;
-        Assert.True(await monitor.CheckIfDueAsync()); Assert.Equal(1, scope.Handler.SessionChecks);
+        Assert.True(await monitor.CheckIfDueAsync()); Assert.Equal(1, scope.Handler.DeviceStatusChecks);
     }
 
     [Fact]

@@ -31,6 +31,8 @@ public sealed partial class AccountService : IDisposable
     private static bool FullBeta => AccountServerEndpoints.IsFullBetaBuild;
     private bool IsOfficialCloudSandbox => FullBeta || _officialCloudSandboxQa || _officialCloudProductSandbox;
     private bool _loaded;
+    private AccountStatus? _statusSnapshot;
+    internal readonly InFlightQuery<AccountChangeScope, DeviceFeatureStatus> DeviceReads = new();
     private AccountRegion _region = AccountRegion.International;
     private Dictionary<AccountRegion, RegionalAccountConnection> _connections = [];
     private string _serverUrl = "";
@@ -68,8 +70,10 @@ public sealed partial class AccountService : IDisposable
         _registrationStore = new(sidecars, protector);
         _ownsHttp = http is null;
         // A redirect must never forward a password or a bearer token to another host.
-        _http = http ?? new HttpClient(new HttpClientHandler
+        _http = http ?? new HttpClient(new SocketsHttpHandler
         {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(5),
             AllowAutoRedirect = false,
             UseCookies = !FullBeta,
             UseProxy = true,
@@ -315,56 +319,6 @@ public sealed partial class AccountService : IDisposable
     private static InvalidOperationException FeedbackRemoved() =>
         new(UiText.Get("账号服务不接收反馈、截图或日志，请使用 GitHub Issues。"));
 
-    public async Task<AccountStatus> GetStatusAsync(bool validateSession = false, CancellationToken cancellationToken = default)
-    {
-        AccountChangeScope scope;
-        string sessionToken;
-        HttpRequestMessage request;
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            await LoadAsync(cancellationToken);
-            if (!validateSession || (_enforceRegionalAvailability && !AccountAvailability.IsAccountAvailable(_region))
-                || _session is not { } session)
-                return Status();
-            scope = new AccountChangeScope(session.User.Id, _region, _serverUrl, _sessionGeneration);
-            sessionToken = session.Token;
-            request = Request(HttpMethod.Get, _serverUrl, "session", sessionToken);
-        }
-        finally { _gate.Release(); }
-
-        // Release _gate across the network round-trip so concurrent read-only checks do not stall on session validation.
-        using (request)
-        using (var response = await SendControlWithoutCaptchaAsync(request, cancellationToken))
-        {
-            var invalidated = IsSessionInvalidationFailure(response);
-            AccountSessionInfo? info = null;
-            if (!invalidated)
-            {
-                EnsureSuccess(response, AccountErrorContext.General);
-                info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
-                if (info.Region != scope.Region || info.User is null || info.User.Id != scope.AccountId
-                    || !AccountValidation.IsUsername(info.User.Username) || info.ExpiresAt <= _clock.GetUtcNow())
-                    throw new InvalidOperationException("账号服务返回了无效的会话。");
-            }
-
-            await _gate.WaitAsync(cancellationToken);
-            try
-            {
-                if (!MatchesAccountScope(scope)) return Status();
-                if (invalidated)
-                    await InvalidateAsync(cancellationToken);
-                else
-                    await SetAsync(scope.ServerUrl, new AccountSessionResponse
-                    {
-                        User = info!.User!, Token = sessionToken, ExpiresAt = info.ExpiresAt, Region = scope.Region
-                    }, cancellationToken);
-                return Status();
-            }
-            finally { _gate.Release(); }
-        }
-    }
-
     public async Task<AccountStatus> SignInAsync(string serverUrl, string username, string password,
         bool register = false, CancellationToken cancellationToken = default, string? email = null, string? confirmPassword = null,
         string? captcha = null, AccountRegion? expectedRegion = null, long? expectedSessionGeneration = null)
@@ -597,6 +551,7 @@ public sealed partial class AccountService : IDisposable
             _connections[_region] = connection;
             _serverUrl = connection.ServerUrl;
         }
+        _ = Status();
     }
 
     private string DefaultEndpoint(AccountRegion region) => _productionAccounts
@@ -657,7 +612,7 @@ public sealed partial class AccountService : IDisposable
             ForgetRegistration();
             _pendingPasswordReset = null;
             _store.MarkCleared(_region);
-            StatusChanged?.Invoke(this, Status());
+            NotifyStatusChanged();
             Exception? persistFailure = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -695,11 +650,22 @@ public sealed partial class AccountService : IDisposable
         _session = connection.Session;
         ForgetRegistration();
         _pendingPasswordReset = null;
-        StatusChanged?.Invoke(this, Status());
+        NotifyStatusChanged();
     }
 
-    private AccountStatus Status() => new(_serverUrl, _session?.User, _session?.ExpiresAt, _region,
-        _dataRegion is { } region && region != _region) { SessionGeneration = _sessionGeneration };
+    private void NotifyStatusChanged()
+    {
+        var status = Status(); // Publish even when there are no event subscribers.
+        StatusChanged?.Invoke(this, status);
+    }
+
+    private AccountStatus Status()
+    {
+        var status = new AccountStatus(_serverUrl, _session?.User, _session?.ExpiresAt, _region,
+            _dataRegion is { } region && region != _region) { SessionGeneration = _sessionGeneration };
+        Volatile.Write(ref _statusSnapshot, status);
+        return status;
+    }
 
     private HttpRequestMessage Request(HttpMethod method, string server, string action, string? bearer = null)
     {
@@ -783,6 +749,7 @@ public sealed partial class AccountService : IDisposable
 
     public void Dispose()
     {
+        OfficialCloudHttpPool.DisposeFor(this);
         if (_ownsHttp) _http.Dispose();
     }
 }

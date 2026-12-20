@@ -98,16 +98,18 @@ public sealed class OfficialCloudQaProviderFactory : ISyncProviderFactory, ISync
 internal sealed class OfficialCloudQaBackoff
 {
     private long _resumeAt;
+    private string _message = "Official cloud QA is temporarily limited.";
     internal void ThrowIfLimited()
     {
         var now = DateTimeOffset.UtcNow.UtcTicks;
         var pending = Volatile.Read(ref _resumeAt) - now;
         if (pending > 0)
-            throw new SyncRateLimitedException("Official cloud QA is temporarily limited.", TimeSpan.FromTicks(pending));
+            throw new SyncRateLimitedException(Volatile.Read(ref _message), TimeSpan.FromTicks(pending));
     }
 
     internal void Observe(SyncRateLimitedException error)
     {
+        Volatile.Write(ref _message, error.Message);
         var now = DateTimeOffset.UtcNow.UtcTicks;
         var hint = error.RetryAfter is { } delay && delay > TimeSpan.Zero ? delay : TimeSpan.FromMinutes(1);
         var target = now + Math.Min(hint.Ticks, DateTimeOffset.MaxValue.UtcTicks - now);

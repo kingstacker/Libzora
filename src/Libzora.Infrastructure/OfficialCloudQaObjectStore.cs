@@ -23,13 +23,16 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private readonly ConcurrentDictionary<string, string> _observedVersions = new(StringComparer.Ordinal);
     private AccountChangeScope? _scope;
     private long _productDeadline;
+    private readonly SemaphoreSlim _productGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, IReadOnlySet<string>> _completeBlobListings = new(StringComparer.Ordinal);
     private readonly AccountChangeScope? _exportOnly;
     private readonly RetainedCloudExportLease? _exportLease;
 
     internal OfficialCloudQaObjectStore(AccountService accounts, S3SyncSettings settings, string cache,
         OfficialCloudQaBackoff backoff, HttpMessageHandler? downloadHandler = null, HttpMessageHandler? workerHandler = null,
         bool sandbox = true, bool product = false, AccountChangeScope? exportOnly = null,
-        RetainedCloudExportLease? exportLease = null)
+        RetainedCloudExportLease? exportLease = null, OfficialCloudStorageStatus? verifiedCloud = null,
+        OfficialCloudHttpPool? httpPool = null)
     {
         if (exportLease is not null && exportOnly is null)
             throw new InvalidOperationException("Cloud export authorization is read-only.");
@@ -48,13 +51,25 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         _display = product ? "Official cloud" : "Official cloud QA";
         _settings = settings;
         _backoff = backoff;
-        _upload = new(accounts, cache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler);
+        AccountChangeScope? owner = null;
+        long max = 0;
+        DateTimeOffset end = default;
+        if (verifiedCloud is not null && (!product || exportOnly is not null || !verifiedCloud.SyncAvailable
+            || !accounts.TryGetCloudTransportProof(verifiedCloud, out owner, out max, out end)
+            || owner.AccountId != settings.AccountUserId || owner.Region != settings.AccountRegion
+            || owner.ServerUrl != settings.AccountServerUrl || owner.ServerUrl != _controlOrigin.AbsoluteUri.TrimEnd('/')
+            || end <= accounts.Clock.GetUtcNow()))
+            throw new SyncAuthExpiredException("Official cloud capability is not verified for this connection.");
+        _upload = new(accounts, cache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler, httpPool: httpPool);
         _hasOfflineDownload = downloadHandler is not null;
-        _download = new HttpClient(downloadHandler ?? new HttpClientHandler
+        _download = downloadHandler is null ? (httpPool ?? OfficialCloudHttpPool.For(accounts)).Download()
+            : OfficialCloudHttpPool.Isolated(downloadHandler);
+        if (owner is not null)
         {
-            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.None,
-            UseProxy = true, Proxy = accounts.AccountProxy
-        }) { Timeout = TimeSpan.FromMinutes(6) };
+            _upload.UseVerifiedCapability(owner, max, end);
+            _scope = owner;
+            _productDeadline = end.UtcTicks;
+        }
     }
 
     internal static AccountChangeScope ValidateAccount(AccountStatus status, S3SyncSettings settings,
@@ -100,11 +115,24 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         }
         if (_product && Volatile.Read(ref _productDeadline) <= now.UtcTicks)
         {
-            // Runtime defense for every new object-store session, not a UI grant.
-            var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
-            if (!storage.SyncAvailable || storage.ExpiresAt is not { } expires || expires <= _accounts.Clock.GetUtcNow())
-                throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
-            Volatile.Write(ref _productDeadline, expires.UtcTicks);
+            await _productGate.WaitAsync(token);
+            try
+            {
+                var deadline = Volatile.Read(ref _productDeadline);
+                if (deadline != 0 && deadline <= _accounts.Clock.GetUtcNow().UtcTicks)
+                    throw new SyncAuthExpiredException("Official cloud capability expired.");
+                if (deadline == 0)
+                {
+                    // Runtime defense, scoped to this run; no UI DTO can seed it.
+                    var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
+                    if (!storage.SyncAvailable || !_accounts.TryGetCloudTransportProof(storage, out var owner, out var max, out var expires)
+                        || owner != live || expires <= _accounts.Clock.GetUtcNow())
+                        throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+                    _upload.UseVerifiedCapability(live, max, expires);
+                    Volatile.Write(ref _productDeadline, expires.UtcTicks);
+                }
+            }
+            finally { _productGate.Release(); }
         }
         return live;
     }
@@ -154,7 +182,12 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     rows.Add(new(key, modified, metadata.Bytes));
                     cursor = key;
                 }
-                if (payload.NextCursor is null) return rows;
+                if (payload.NextCursor is null)
+                {
+                    if (IsImmutableBlob(prefix + new string('0', 64)))
+                        _completeBlobListings[prefix] = rows.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+                    return rows;
+                }
                 if (payload.NextCursor != cursor || objects.Length != 500) throw InvalidWire();
             }
             throw InvalidWire();
@@ -193,7 +226,9 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         // No HEAD-based snapshot overwrite without its strong published ETag.
         try
         {
-            var remote = await HeadAsync(scope, key, token);
+            var listedMissing = blob && _completeBlobListings.Any(list => key.StartsWith(list.Key, StringComparison.Ordinal)
+                && !list.Value.Contains(key));
+            var remote = listedMissing ? null : await HeadAsync(scope, key, token);
             if (blob && remote is not null) return;
             var operation = await _upload.FindCheckpointAsync(scope, key, remote is null, remote?.ETag, token);
             // Blob keys name immutable content. A newer snapshot shares a
@@ -275,8 +310,9 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             throw new InvalidDataException("Official cloud key is outside the international encrypted namespace.");
     }
 
-    private static bool IsImmutableBlob(string key)
+    internal static bool IsImmutableBlob(string key)
     {
+        if (!key.StartsWith(ObjectNamespace, StringComparison.Ordinal)) return false;
         var parts = key[ObjectNamespace.Length..].Split('/');
         return parts is ["objects", "encrypted", { Length: 64 } ns, { Length: 64 } digest]
             && ns.All(Uri.IsHexDigit) && digest.All(Uri.IsHexDigit);

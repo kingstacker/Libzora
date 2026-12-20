@@ -20,9 +20,20 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     private readonly HttpClient _worker;
     private readonly string _spool;
     private readonly TimeProvider _clock;
+    private readonly SemaphoreSlim _capabilityGate = new(1, 1);
+    private sealed record Capability(AccountChangeScope Scope, long MaxBytes, DateTimeOffset ExpiresAt);
+    private Capability? _capability;
+
+    internal void UseVerifiedCapability(AccountChangeScope scope, long maxBytes, DateTimeOffset expires)
+    {
+        if (scope.SessionGeneration is null || maxBytes is not (> 0 and <= MaxObjectBytes) || expires <= _clock.GetUtcNow())
+            throw new SyncAuthExpiredException("Official cloud capability expired.");
+        Volatile.Write(ref _capability, new(scope, maxBytes, expires));
+    }
 
     internal OfficialCloudWorkerUpload(AccountService accounts, string appPrivateBackupExcludedCache,
-        bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null)
+        bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null,
+        OfficialCloudHttpPool? httpPool = null)
     {
         if (!explicitEnable) throw new InvalidOperationException("Official cloud uploads are disabled.");
         _accounts = accounts;
@@ -30,16 +41,8 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         _spool = Path.Combine(Path.GetFullPath(appPrivateBackupExcludedCache), "official-cloud-uploads-v1");
         _accountOrigin = new(OfficialCloudEndpoints.Control(sandbox) + "/");
         _workerRoute = new("https://" + OfficialCloudEndpoints.Worker(sandbox) + "/v1/parts");
-        _worker = new HttpClient(offlineWorker ?? new HttpClientHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseDefaultCredentials = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            UseProxy = true,
-            Proxy = accounts.AccountProxy
-        })
-        { Timeout = TimeSpan.FromMinutes(6) };
+        _worker = offlineWorker is null ? (httpPool ?? OfficialCloudHttpPool.For(accounts)).Worker()
+            : OfficialCloudHttpPool.Isolated(offlineWorker);
     }
 
     /// <summary>Resume the exact ciphertext staged by the engine, not a newly encrypted copy of the source.</summary>
@@ -87,15 +90,17 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         (number, partToken) => UploadPartAsync(scope, state.UploadId, manifest.Bytes, file,
                             number, hashes.Parts[number - 1], partToken));
 
-                    state = await StatusAsync(scope, state.UploadId, manifest.Bytes, token);
-                    if (state.State != "ready")
-                    {
-                        if (state.CompletedParts!.Length != state.PartCount)
-                            throw new IOException("Official cloud upload has unconfirmed parts.");
-                        await CompleteAsync(scope, state.UploadId, manifest.Bytes, token);
-                    }
+                    // Every missing part has an authenticated 204 receipt. The control
+                    // plane still verifies completeness and the published strong ETag.
+                    await CompleteAsync(scope, state.UploadId, manifest.Bytes, token);
                 }
             }
+            DiscardContents(directory);
+        }
+        catch (CloudObjectAlreadyExistsException) when (createOnly && OfficialCloudQaObjectStore.IsImmutableBlob(key))
+        {
+            // A concurrent creator published the same immutable content-addressed blob.
+            // This must never authorize skipping a mutable snapshot overwrite.
             DiscardContents(directory);
         }
         catch (CloudUploadTerminatedException)
@@ -230,3 +235,4 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 }
 
 internal sealed class CloudUploadTerminatedException() : IOException("Official cloud upload checkpoint expired.");
+internal sealed class CloudObjectAlreadyExistsException() : IOException("Official cloud object already exists or changed.");

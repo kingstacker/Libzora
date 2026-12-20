@@ -71,7 +71,7 @@ public sealed partial class S3SyncService : ISyncService
             Enumerable.Range(0, keysToRead.Length),
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = EffectiveConcurrency(settings),
+                MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                 CancellationToken = cancellationToken
             },
             async (index, token) =>
@@ -160,7 +160,7 @@ public sealed partial class S3SyncService : ISyncService
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions);
         EnsureSnapshotSize(json.Length);
         await using var output = new MemoryStream();
-        await using (var gzip = new GZipStream(output, CompressionLevel.SmallestSize, leaveOpen: true))
+        await using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
             await gzip.WriteAsync(json, cancellationToken);
         var compressed = output.ToArray();
         EnsureSnapshotSize(compressed.Length);

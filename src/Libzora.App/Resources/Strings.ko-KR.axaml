@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">클라우드 파일이 누락되어 백업을 만들지 못했습니다.</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">내보낼 클라우드 스냅샷이 없습니다.</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">베타 클라우드가 읽기 전용입니다. 기한 내에 백업을 내보내세요.</x:String>

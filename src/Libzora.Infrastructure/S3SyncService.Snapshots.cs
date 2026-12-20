@@ -106,6 +106,7 @@ public sealed partial class S3SyncService : ISyncService
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
+        S3SyncState state,
         IReadOnlySet<string> remoteOnlyFileHashes,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
@@ -186,7 +187,15 @@ public sealed partial class S3SyncService : ISyncService
         // prefix once avoids one HEAD round-trip for every file. If a backend
         // does not allow listing this prefix, fall back to the existing HEAD
         // check so synchronization remains compatible.
-        var existingKeys = await TryListBlobKeysAsync(client, settings, cancellationToken);
+        var cacheable = settings.Provider == SyncProvider.OfficialCloud && ProviderCapabilities(settings).ReliableListing;
+        var known = cacheable ? state.KnownUploadedBlobKeys : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = objects.Where(item => !BlobKeys(settings, item.Hash).Any(known.Contains)).ToArray();
+        var unresolved = unconfirmed.Any(hash => !BlobKeys(settings, hash).Any(known.Contains));
+        var existingKeys = candidates.Length == 0 && !unresolved
+            ? new ConcurrentDictionary<string, byte>(known.Select(key => new KeyValuePair<string, byte>(key, 0)), StringComparer.OrdinalIgnoreCase)
+            : await TryListBlobKeysAsync(client, settings, cancellationToken);
+        if (cacheable && existingKeys is not null) known.IntersectWith(existingKeys.Keys);
+        var confirmed = new ConcurrentBag<string>();
 
         var uploaded = 0;
         await Parallel.ForEachAsync(
@@ -200,7 +209,7 @@ public sealed partial class S3SyncService : ISyncService
             {
                 try
                 {
-                    await UploadObjectIfMissingAsync(client, settings, item, existingKeys, token);
+                    confirmed.Add(await UploadObjectIfMissingAsync(client, settings, item, existingKeys, token));
                 }
                 catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                 {
@@ -216,6 +225,8 @@ public sealed partial class S3SyncService : ISyncService
                 if (count == objects.Count || count % 10 == 0)
                     progress?.Report(UiText.Get("已处理 {0}/{1} 个同步对象…", count, objects.Count));
             });
+
+        if (cacheable) known.UnionWith(confirmed);
 
         // Covers are optional. A missing local body is also harmless if its
         // immutable object already exists (including a duplicate uploaded above).
@@ -253,14 +264,16 @@ public sealed partial class S3SyncService : ISyncService
         return false;
     }
 
-    private async Task UploadObjectIfMissingAsync(
+    private async Task<string> UploadObjectIfMissingAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         LocalSyncObject item,
         ConcurrentDictionary<string, byte>? existingKeys,
         CancellationToken cancellationToken)
     {
-        if (await BlobExistsAsync(client, settings, item.Hash, existingKeys, cancellationToken)) return;
+        foreach (var candidate in BlobKeys(settings, item.Hash))
+            if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
+                : await client.ExistsAsync(candidate, cancellationToken)) return candidate;
         var key = BlobKey(settings, item.Hash);
 
         // Hold the same input stream through validation and upload. On Windows
@@ -294,6 +307,7 @@ public sealed partial class S3SyncService : ISyncService
                 await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
             }
             existingKeys?.TryAdd(key, 0);
+            return key;
         }
         finally
         {

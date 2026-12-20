@@ -20,13 +20,15 @@ public sealed partial class S3SyncService : ISyncService
     /// the only place that knows about a concrete backend; the engine sees only
     /// <see cref="ISyncObjectStore"/>.
     /// </summary>
-    private ISyncObjectStore CreateStore(S3SyncSettings settings)
+    private ISyncObjectStore CreateStore(S3SyncSettings settings, SyncBuyoutSession? session = null)
     {
         if (_accounts is not null && _dataRegion is { } expectedRegion && settings.AccountRegion != expectedRegion)
             throw new InvalidOperationException("同步区域与当前书库不一致，请检查区域设置。");
         var hasFactory = _providers.TryGet(settings, out var factory);
         var rawStore = _storeFactoryOverride?.Invoke(settings)
-            ?? (hasFactory ? factory.Create(settings) : _providers.Get(settings).Create(settings));
+            ?? (hasFactory && factory is OfficialCloudProviderFactory official && session is not null
+                ? official.MakeStore(settings, verifiedCloud: session.VerifiedOfficialCloud)
+                : hasFactory ? factory.Create(settings) : _providers.Get(settings).Create(settings));
         var capabilities = hasFactory ? factory.Descriptor.Capabilities : new SyncProviderCapabilities();
         ISyncObjectStore store = new GuardedSyncObjectStore(rawStore, capabilities, retryThrottle: rawStore is not OfficialCloudQaObjectStore);
         return _accounts is { } accounts && _dataRegion is { } region
@@ -352,7 +354,7 @@ public sealed partial class S3SyncService : ISyncService
                 ThrowIfInvalid(normalized);
             }
             ResetEncryptionSession();
-            using var client = CreateStore(normalized);
+            using var client = CreateStore(normalized, session);
             // Validate every device snapshot before a probe: a supported older
             // device must not hide another device's incompatible protocol.
             // Serialize with sync so session key erasure cannot race decryption.
@@ -443,7 +445,7 @@ public sealed partial class S3SyncService : ISyncService
             var state = await LoadStateAsync(deviceId, storageIdentity, cancellationToken);
             var retainedScope = session?.RetainedReadScope;
             using var client = retainedScope is { } scope
-                ? CreateReadOnlyCloudStore(normalized, scope) : CreateStore(normalized);
+                ? CreateReadOnlyCloudStore(normalized, scope) : CreateStore(normalized, session);
             if (retainedScope is null)
                 await InitializeBlobNamingForDownloadAsync(client, normalized, deviceId, storageIdentity, state, cancellationToken);
             progress?.Report(UiText.Get("正在下载《{0}》…", Path.GetFileName(file.RelativePath)));

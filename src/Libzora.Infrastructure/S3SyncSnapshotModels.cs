@@ -317,6 +317,9 @@ internal sealed class S3SyncState
     public string DeviceId { get; set; } = string.Empty;
     public string StorageIdentity { get; set; } = string.Empty;
     public DateTimeOffset? LastSyncAt { get; set; }
+    // Derived, device-local knowledge for this exact storage identity only.
+    public HashSet<string> KnownUploadedBlobKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTimeOffset? LastRemoteCleanupAt { get; set; }
     public S3SyncSnapshot? LastUploadedSnapshot { get; set; }
     // Device-local retry state, not a successful baseline. Keeps encrypted
     // uploads addressable before the first snapshot publishes their random salt.

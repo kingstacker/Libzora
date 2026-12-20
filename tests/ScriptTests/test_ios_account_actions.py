@@ -140,6 +140,13 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("membership.cloud.loading")', cloud)
         self.assertIn('NativeMembershipCatalogFreshness<NativeAccountScope>()', cloud)
 
+    def test_sync_provider_uses_push_page_with_official_cloud_first(self):
+        sync = (NATIVE / "NativeSyncSettings.swift").read_text(encoding="utf-8")
+        self.assertIn('NavigationLink(isActive: $pickingProvider)', sync)
+        self.assertIn('NativeSyncProviderOptionPage(', sync)
+        self.assertIn('displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)] + personalProviders', sync)
+        self.assertNotIn('chevron.up.chevron.down', sync)
+
 
 if __name__ == "__main__":
     unittest.main()

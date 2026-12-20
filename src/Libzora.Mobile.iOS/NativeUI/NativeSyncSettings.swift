@@ -27,9 +27,11 @@ struct NativeSyncSettings: View {
 
     private var providers: [NativeSyncProviderOption] {
         guard isInternational, official?.value.syncOffered == true else { return personalProviders }
-        return personalProviders + [NativeSyncProviderOption(provider: NativeSyncProviderKind.officialCloud.rawValue,
-            displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)]
+        return [NativeSyncProviderOption(provider: NativeSyncProviderKind.officialCloud.rawValue,
+            displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)] + personalProviders
     }
+    @State private var pickingProvider = false
+    @State private var returningFromProviderPicker = false
     @State private var savedForm: SyncForm?
     @State private var connectionDrafts: [String: ConnectionDraft] = [:]
 
@@ -65,28 +67,21 @@ struct NativeSyncSettings: View {
     var body: some View {
         NativeForm {
             Section {
-                Menu {
-                    Picker(L("同步方式"), selection: Binding(
-                        get: { form.selectedProviderID },
-                        set: { id in selectEditor(id) }
-                    )) {
-                        ForEach(providers) { provider in
-                            Text(verbatim: provider.displayName).tag(provider.id)
-                        }
-                    }.pickerStyle(.inline).labelsHidden()
-                } label: {
-                    HStack(spacing: 8) {
-                        NativeSettingsRow(
-                            title: L("同步方式"),
-                            value: selectedName,
-                            chevron: false, verticalPadding: 2, preservesFullValue: true
+                NavigationLink(isActive: $pickingProvider) {
+                    NativeSyncProviderOptionPage(
+                        providers: providers,
+                        selectedID: Binding(
+                            get: { form.selectedProviderID },
+                            set: { id in selectEditor(id) }
                         )
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(NativeTheme.muted)
-                    }.contentShape(Rectangle())
+                    )
+                } label: {
+                    NativeSettingsRow(
+                        title: L("同步方式"),
+                        value: selectedName,
+                        chevron: false, verticalPadding: 2, preservesFullValue: true
+                    )
                 }
-                .buttonStyle(.plain)
                 .disabled(providers.isEmpty)
                 .accessibilityLabel(L("同步方式"))
                 .accessibilityValue(selectedName)
@@ -239,7 +234,13 @@ struct NativeSyncSettings: View {
                 officialScope = nil
                 officialAccess = nil
             }
-            .onAppear { if formLoaded { reloadAccess() } }
+            .onAppear {
+                if returningFromProviderPicker {
+                    returningFromProviderPicker = false
+                    return
+                }
+                if formLoaded { reloadAccess() }
+            }
             .onChange(of: store.accountDevicesRevision) { _ in reloadAccess() }
             .onChange(of: store.syncAccessRevision) { _ in
                 officialScope = nil
@@ -258,6 +259,11 @@ struct NativeSyncSettings: View {
                 if !busy { reloadAccess() }
             }
             .onDisappear {
+                if pickingProvider {
+                    returningFromProviderPicker = true
+                    return
+                }
+                returningFromProviderPicker = false
                 actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1
                 accessRevision += 1; verifiedScope = nil; officialScope = nil; official = nil; officialAccess = nil
             }
@@ -609,6 +615,47 @@ struct NativeSyncSettings: View {
         }
     }
 
+}
+
+private struct NativeSyncProviderOptionPage: View {
+    let providers: [NativeSyncProviderOption]
+    @Binding var selectedID: String
+
+    var body: some View {
+        NativeForm {
+            Section {
+                ForEach(providers) { provider in
+                    let isSelected = provider.id == selectedID
+                    Button {
+                        guard !isSelected else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        selectedID = provider.id
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(verbatim: provider.displayName)
+                                .font(NativeTheme.font())
+                                .foregroundStyle(NativeTheme.ink)
+                            Spacer(minLength: 12)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color(uiColor: .systemBlue))
+                            }
+                        }
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(provider.displayName)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("sync.provider.option.\(provider.id)")
+                }
+            }
+        }
+        .navigationTitle(L("同步方式"))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(false)
+        .nativeBackButton()
+    }
 }
 
 

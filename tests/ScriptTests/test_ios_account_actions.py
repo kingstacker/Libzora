@@ -75,7 +75,8 @@ class IOSAccountActionsTests(unittest.TestCase):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         self.assertNotIn('Section(L("邀请公测"))', membership)
         self.assertNotIn('暂时无法确认官方云订阅状态。', membership)
-        self.assertIn('removal.serverDisabled != true', account)
+        self.assertIn('if let removal, removal.reviewDays > 0', account)
+        self.assertNotIn('目前无法发起注销，请联网刷新后重试。', account)
         self.assertIn('onRefreshAccount: { Task { await loadRemovalOptions() } }', account)
 
     def test_export_rows_keep_their_hit_targets_and_safety_guards(self):

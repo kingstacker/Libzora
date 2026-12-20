@@ -566,19 +566,17 @@ struct NativeAccountPage: View {
     }
 
     @ViewBuilder private var closeAccountSection: some View {
-        if let removal, let scope = removalScope, scope == store.account?.scope,
+        if let removal, removal.reviewDays > 0, let scope = removalScope, scope == store.account?.scope,
            removal.serverDisabled != true {
             Section {
                 Button(L("注销账号"), role: .destructive) {
                     guard removal.reviewDays > 0, scope == store.account?.scope else { return }
                     showingCloseAccount = true
                 }
-                .disabled(signingOut || removal.reviewDays <= 0)
+                .disabled(signingOut)
                 .accessibilityIdentifier("account.deletion.open")
             } footer: {
-                accountFooterText(removal.reviewDays > 0
-                    ? L("注销申请一经接受，所有设备将立即失去账号访问。")
-                    : L("目前无法发起注销，请联网刷新后重试。"))
+                accountFooterText(L("注销申请一经接受，所有设备将立即失去账号访问。"))
             }
         }
     }

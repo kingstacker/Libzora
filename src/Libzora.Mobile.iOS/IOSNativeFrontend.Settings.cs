@@ -31,12 +31,6 @@ internal sealed partial class IOSNativeFrontend
             return Data();
         }
 
-        if (AccountServerEndpoints.IsFullBetaBuild && command is ("settings.membership.storekit.configuration"
-            or "settings.membership.storekit.verify"))
-        {
-            var access = await _shell.Modules.Accounts.Service.GetBetaAccessAsync(ExpectedAccountScope(args), token);
-            if (access.BetaState != "internal") throw new InvalidOperationException(UiText.Get("公测账号不支持购买。"));
-        }
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;

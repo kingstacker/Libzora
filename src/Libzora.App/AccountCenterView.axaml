@@ -630,17 +630,13 @@
               </StackPanel>
             </Border>
             <Border Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4">
-              <StackPanel Spacing="10">
-                <Button Name="DeleteAccountButton" IsVisible="False" Classes="destructive"
-                        HorizontalAlignment="Right" Click="OnCloseAccountClick" />
-                <Grid Name="CloseAccountRow">
-                  <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"
-                        ToolTip.Tip="{DynamicResource Ui.Account.CloseAccountSummary}"
-                        ToolTip.Placement="TopEdgeAlignedRight"
-                        ToolTip.VerticalOffset="-6"
-                          Classes="destructive" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseAccountClick" />
-                </Grid>
-              </StackPanel>
+              <Grid Name="CloseAccountRow">
+                <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"
+                      ToolTip.Tip="{DynamicResource Ui.Account.CloseAccountSummary}"
+                      ToolTip.Placement="TopEdgeAlignedRight"
+                      ToolTip.VerticalOffset="-6"
+                        Classes="destructive" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseAccountClick" />
+              </Grid>
             </Border>
           </StackPanel>
         </Border>

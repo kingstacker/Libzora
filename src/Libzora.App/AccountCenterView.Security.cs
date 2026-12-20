@@ -234,36 +234,12 @@ public partial class AccountCenterView
         finally { ClearPasswords(); SetBusy(false); }
     }
 
-    private AccountChangeScope? _removalScope;
-    private int _reviewDays;
-
     private void PresentRemovalActions(AccountStatus status)
     {
         var copy = AccountRemovalText.For(0);
         CloseAccountButton.Content = UiText.Get("注销账号");
-        DeleteAccountButton.Content = copy.DeleteTitle;
         DeletionStatusButton.Content = copy.CheckStatus;
         DeletionStatusButton.IsVisible = _accounts?.HasDeletionReceipt(status) == true;
-        var scope = CurrentAccountScope();
-        if (_removalScope == scope) return;
-        _removalScope = scope;
-        _reviewDays = 0;
-        DeleteAccountButton.IsVisible = false;
-        if (scope is not null) _ = LoadRemovalPolicyAsync(scope);
-    }
-
-    private async Task LoadRemovalPolicyAsync(AccountChangeScope scope)
-    {
-        if (_accounts is null || !IsNetworkEnabled) return;
-        try
-        {
-            var policy = await _accounts.GetDeletionCapabilityAsync(scope, _lifetime.Token);
-            if (_lifetime.IsCancellationRequested || scope != CurrentAccountScope() || !policy.Enabled) return;
-            _reviewDays = policy.ReviewDays;
-            DeleteAccountButton.IsVisible = true;
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (InvalidOperationException) { /* Old server or offline. Keep deactivation independent. */ }
     }
 
     private async void OnDeletionStatusClick(object? sender, RoutedEventArgs e)
@@ -294,18 +270,15 @@ public partial class AccountCenterView
         if (_busy || _accounts is null || TopLevel.GetTopLevel(this) is not Window owner) return;
         if (!EnsureNetworkEnabledForAction()) return;
         if (CurrentAccountScope() is not { } expectedScope || _status?.User is not { } user) return;
-        var deleting = ReferenceEquals(sender, DeleteAccountButton);
-        if (deleting && (_reviewDays <= 0 || _removalScope != expectedScope)) return;
-        var days = deleting ? _reviewDays : 0;
-        var copy = AccountRemovalText.For(days);
-        var needsApple = !user.HasPassword || (deleting && user.AppleLinked);
+        var copy = AccountRemovalText.For(0);
+        var needsApple = !user.HasPassword;
         if (needsApple && _appleSignIn is not { IsSupported: true })
         {
             SetAccountStatus(copy.AppleUnavailable, isError: true);
             return;
         }
         var target = $"{UiText.Get(AccountRegions.DisplayName(expectedScope.Region))} · {user.Username}";
-        var dialog = new AccountClosureWindow(user.HasPassword, days, target, user.AppleLinked);
+        var dialog = new AccountClosureWindow(user.HasPassword, 0, target, user.AppleLinked);
         if (!await dialog.ShowDialog<bool>(owner)) return;
         if (_lifetime.IsCancellationRequested || CurrentAccountScope() != expectedScope || !IsEffectivelyVisible
             || !EnsureNetworkEnabledForAction())
@@ -320,7 +293,7 @@ public partial class AccountCenterView
             AppleSignInCredential? credential = null;
             if (needsApple)
             {
-                var challenge = await _accounts.RequestAppleChallengeAsync(deleting ? "delete" : "close",
+                var challenge = await _accounts.RequestAppleChallengeAsync("close",
                     cancellationToken: _lifetime.Token, expectedScope: expectedScope);
                 credential = await _appleSignIn!.SignInAsync(challenge.Nonce, _lifetime.Token);
                 if (credential is null)
@@ -329,17 +302,12 @@ public partial class AccountCenterView
                     return;
                 }
             }
-            string? result = null;
-            if (deleting)
-                result = await _accounts.RequestDeletionAsync(expectedScope, days, "申请删除账号",
-                    dialog.CurrentPassword, credential, _lifetime.Token);
-            else
-                // Preserve the existing protocol token; only the desktop action label changes.
-                await _accounts.CloseAccountAsync(dialog.CurrentPassword, "停用账号", _lifetime.Token, credential, expectedScope);
-            if (_appleCredentials is not null && result != "unknown")
+            // Preserve the existing protocol token; only the desktop action label changes.
+            await _accounts.CloseAccountAsync(dialog.CurrentPassword, "停用账号", _lifetime.Token, credential, expectedScope);
+            if (_appleCredentials is not null)
                 await _appleCredentials.ForgetAsync(expectedScope, _lifetime.Token);
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(result is null ? UiText.Get("账号已注销并退出登录。") : copy.Describe(result), isError: result == "unknown");
+            SetAccountStatus(UiText.Get("账号已注销并退出登录。"));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

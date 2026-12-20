@@ -5,9 +5,15 @@ import UIKit
 /// The account service, not the StoreKit receipt or view state, owns sync rights.
 @MainActor
 final class NativeSyncPurchase: ObservableObject {
+    enum ActiveAction: Equatable {
+        case buy
+        case restore
+    }
+
     @Published private(set) var offer: NativeStoreKitOffer?
     @Published private(set) var product: Product?
     @Published private(set) var busy = false
+    @Published private(set) var activeAction: ActiveAction?
     @Published private(set) var result: NativeStoreKitOutcome?
     private weak var store: NativeStore?
     private var scope: NativeAccountScope?
@@ -43,6 +49,7 @@ final class NativeSyncPurchase: ObservableObject {
         product = nil
         result = nil
         busy = false
+        activeAction = nil
         guard let next else { return }
         listener = Task { [weak self] in
             for await update in StoreKit.Transaction.updates {
@@ -122,11 +129,17 @@ final class NativeSyncPurchase: ObservableObject {
     func perform(restore: Bool, expected: NativeAccountScope) async {
         guard !busy, let offer, expected == offer.scope, current(expected), let store else { return }
         busy = true
+        activeAction = restore ? .restore : .buy
         loadingID = UUID()
         loading?.cancel()
         loading = nil
         result = nil
-        defer { if scope == offer.scope { busy = false } }
+        defer {
+            if scope == offer.scope {
+                busy = false
+                activeAction = nil
+            }
+        }
         do {
             guard try await configuration(offer.scope) == offer else {
                 if current(offer.scope) { self.offer = nil; product = nil; catalog.reset(); result = .unavailable }
@@ -255,16 +268,33 @@ struct NativeStoreKitSection: View {
         Section {
             if purchase.offer?.scope == scope {
                 if member?.tier != "lifetime", let product = purchase.product {
-                    Button(L("购买并永久解锁 · {0}", product.displayPrice)) {
+                    Button {
                         Task { await purchase.perform(restore: false, expected: scope) }
+                    } label: {
+                        HStack {
+                            Text(L("购买并永久解锁 · {0}", product.displayPrice))
+                            Spacer(minLength: 8)
+                            if purchase.activeAction == .buy {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                     }
                     .disabled(member == nil || purchase.busy || purchase.result == .pending)
                     .accessibilityIdentifier("membership.buy.sync")
                 }
-                Button(L("恢复购买")) { Task { await purchase.perform(restore: true, expected: scope) } }
-                    .disabled(purchase.busy)
-                    .accessibilityIdentifier("membership.restore")
-                if purchase.busy { ProgressView() }
+                Button {
+                    Task { await purchase.perform(restore: true, expected: scope) }
+                } label: {
+                    HStack {
+                        Text(L("恢复购买"))
+                        Spacer(minLength: 8)
+                        if purchase.activeAction == .restore {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(purchase.busy)
+                .accessibilityIdentifier("membership.restore")
             }
             if let message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
@@ -276,11 +306,6 @@ struct NativeStoreKitSection: View {
             }
             .disabled(purchase.busy)
             .accessibilityIdentifier("membership.rights.refresh")
-        } footer: {
-            if purchase.offer?.scope == scope {
-                Text(L("一次购买，永久解锁会员权益。同步需自备存储，不含存储空间。")
-                     + "\n" + L("购买绑定当前 Libzora 账号（{0} · {1}）。换机请登录原账号，并使用购买时的 Apple 账户恢复。", region, username))
-            }
         }
     }
 

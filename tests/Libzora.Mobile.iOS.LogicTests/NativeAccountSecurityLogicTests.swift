@@ -114,10 +114,6 @@ struct NativeAccountSecurityLogicTests {
         precondition(!erasure.take(scope: account, now: now.addingTimeInterval(59)))
         print("Account deletion confirmation 10/10: two-step, account change, expiry, cancellation and no replay")
         typealias Progress = NativeDeletionProgressPolicy
-        precondition(Progress.showsEntry(isLoggedIn: false, hasReceipt: false))
-        precondition(Progress.showsEntry(isLoggedIn: false, hasReceipt: true))
-        precondition(!Progress.showsEntry(isLoggedIn: true, hasReceipt: false))
-        precondition(Progress.showsEntry(isLoggedIn: true, hasReceipt: true))
         precondition(!Progress.canRefresh(hasLocalResult: false, status: "unknown"))
         precondition(Progress.canRefresh(hasLocalResult: true, status: "unknown"))
         precondition(Progress.canRefresh(hasLocalResult: true, status: "pending"))
@@ -129,6 +125,6 @@ struct NativeAccountSecurityLogicTests {
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: account, current: otherAccount))
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: account, current: otherSession))
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: nil, current: nil))
-        print("Account deletion progress 15/15: pre-login entry, terminal receipt, and endpoint/account isolation")
+        print("Account deletion progress 11/11: terminal receipt and endpoint/account isolation")
     }
 }

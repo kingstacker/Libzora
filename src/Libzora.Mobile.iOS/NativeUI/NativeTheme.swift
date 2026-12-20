@@ -147,7 +147,7 @@ enum NativeTheme {
         UITabBar.appearance().unselectedItemTintColor = .secondaryLabel
     }
 
-    @MainActor private static func makeNavigationBarAppearance() -> UINavigationBarAppearance {
+    @MainActor static func makeNavigationBarAppearance() -> UINavigationBarAppearance {
         let navigation = UINavigationBarAppearance()
         navigation.configureWithTransparentBackground()
         navigation.titleTextAttributes = [.font: uiKitFont(17), .foregroundColor: UIColor.label]
@@ -197,6 +197,24 @@ enum NativeTheme {
         }
 
         func updateView(_ view: UIView) {
+            if let navBar = view as? UINavigationBar {
+                navBar.standardAppearance = navigationAppearance
+                navBar.scrollEdgeAppearance = navigationAppearance
+                navBar.compactAppearance = navigationAppearance
+                for item in navBar.items ?? [] {
+                    for barButton in (item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? []) {
+                        if barButton.tintColor == .systemRed {
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.systemRed], for: .normal)
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.systemRed.withAlphaComponent(0.45)], for: .highlighted)
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.tertiaryLabel], for: .disabled)
+                        } else {
+                            barButton.setTitleTextAttributes(barButtonFontAttrs, for: .normal)
+                            barButton.setTitleTextAttributes(barButtonFontAttrs, for: .disabled)
+                        }
+                    }
+                }
+                navBar.setNeedsLayout()
+            }
             if let segmented = view as? UISegmentedControl {
                 for state: UIControl.State in [.normal, .selected, .highlighted, .disabled] {
                     segmented.setTitleTextAttributes(segmentFontAttrs, for: state)
@@ -710,70 +728,5 @@ struct NativeHideTabBar: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// The system back button grows into a translucent history menu on long press;
-/// over a transparent bar that pill blurs the page title into a ghost. A plain
-/// chevron keeps the same back behavior without that overlay.
-struct NativeBackButton: ViewModifier {
-    var identifier: String? = nil
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var uiLocale
-    func body(content: Content) -> some View {
-        let _ = uiLocale
-        return content.navigationBarBackButtonHidden(true)
-            .background(NativeSwipeBackEnabler().frame(width: 0, height: 0))
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if let identifier {
-                        Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                            .accessibilityLabel(L("返回"))
-                            .accessibilityIdentifier(identifier)
-                    } else {
-                        Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                            .accessibilityLabel(L("返回"))
-                    }
-                }
-            }
-    }
-}
-
-/// Hiding the system back button also disables the leading-edge swipe. Hook the
-/// existing pop gesture back up, but only while there is a page to pop to.
-private struct NativeSwipeBackEnabler: UIViewControllerRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
-        context.coordinator.host = controller
-        DispatchQueue.main.async { context.coordinator.install() }
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        context.coordinator.host = uiViewController
-        DispatchQueue.main.async { context.coordinator.install() }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        weak var host: UIViewController?
-
-        func install() {
-            guard let navigation = host?.navigationController,
-                  let gesture = navigation.interactivePopGestureRecognizer else { return }
-            gesture.delegate = self
-            gesture.isEnabled = true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            (host?.navigationController?.viewControllers.count ?? 0) > 1
-        }
-    }
-}
-
-extension View {
-    func nativeBackButton(identifier: String? = nil) -> some View {
-        modifier(NativeBackButton(identifier: identifier))
     }
 }

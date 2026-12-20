@@ -57,6 +57,7 @@ internal sealed partial class OfficialCloudQaObjectStore
 
     internal static Uri PinnedDownloadUri(Uri? uri, bool sandbox = true, bool offlineFixture = false)
     {
+        if (IsMeteredReadUri(uri, sandbox, offlineFixture)) return uri!;
         if (uri is not { IsAbsoluteUri: true } || uri.Scheme != "https" || !OfficialCloudEndpoints.AllowsReadHost(uri.IdnHost, offlineFixture)
             || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0
             || uri.Query.Length is < 2 or > 4096
@@ -82,6 +83,21 @@ internal sealed partial class OfficialCloudQaObjectStore
                 System.Globalization.CultureInfo.InvariantCulture, out var seconds) || seconds is < 1 or > 600)
             throw InvalidWire();
         return uri;
+    }
+
+    private static bool IsMeteredReadUri(Uri? uri, bool sandbox, bool offlineFixture)
+    {
+        if (uri is not { IsAbsoluteUri: true } || uri.Scheme != "https"
+            || !(uri.IdnHost == OfficialCloudEndpoints.Worker(sandbox)
+                || offlineFixture && sandbox && uri.IdnHost == "uploads-qa.example.invalid")
+            || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0
+            || uri.AbsolutePath != "/v1/objects" || !uri.Query.StartsWith("?ticket=", StringComparison.Ordinal)) return false;
+        var ticket = uri.Query[8..];
+        var dot = ticket.IndexOf('.');
+        return ticket.Length <= 256 && dot > 0 && ticket.Length - dot == 44
+            && ticket[..dot].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+            && ticket[(dot + 1)..].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+            && uri.OriginalString == "https://" + uri.IdnHost + "/v1/objects?ticket=" + ticket;
     }
 
     private sealed record RemoteObject(long Bytes, string ETag);

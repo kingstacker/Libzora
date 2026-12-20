@@ -13,6 +13,75 @@ public sealed class OfficialCloudStorageTests : IDisposable
     private const string AlternateEndpoint = "https://another.example.invalid";
     private static readonly DateTimeOffset Future = DateTimeOffset.UtcNow.AddDays(7);
 
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("missing")]
+    [InlineData("negative")]
+    [InlineData("wrong-type")]
+    [InlineData("foreign-period")]
+    public async Task PeriodUsageIsOptionalValidatedAndCannotInvalidateCapacity(string scenario)
+    {
+        var since = DateTimeOffset.UtcNow.AddHours(-1);
+        var usage = new Dictionary<string, object>
+        {
+            ["periodStart"] = since.AddDays(-1), ["periodEnd"] = Future, ["measuredSince"] = since,
+            ["putRequests"] = 4L, ["getRequests"] = 7L, ["headRequests"] = 2L,
+            ["listRequests"] = 1L, ["deleteRequests"] = 0L, ["downloadBytes"] = 1234L,
+            ["downloadUnlimited"] = true
+        };
+        if (scenario == "missing") usage.Remove("downloadBytes");
+        if (scenario == "negative") usage["getRequests"] = -1L;
+        if (scenario == "wrong-type") usage["getRequests"] = "not-a-count";
+        if (scenario == "foreign-period") usage["periodEnd"] = Future.AddDays(1);
+        using var handler = new AccountHttpHandler { OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { version = 1, plan = "cloud", quotaBytes = 5_000_000_000L,
+                usedBytes = 100L, pendingBytes = 0L, expiresAt = Future, hasHistory = true, usage })
+        }) };
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client);
+        await SignInAsync(accounts);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Available, result.State);
+        if (scenario == "valid") { Assert.Equal(1234, result.Usage!.DownloadBytes); Assert.True(result.Usage.DownloadUnlimited); }
+        else Assert.Null(result.Usage);
+    }
+
+    [Fact]
+    public async Task NonExpiringCloudPlanRequiresExplicitFlagAndSupportsPeriodUsage()
+    {
+        var since = DateTimeOffset.UtcNow.AddHours(-1);
+        var usage = new Dictionary<string, object?>
+        {
+            ["periodStart"] = since.AddDays(-1), ["periodEnd"] = null, ["measuredSince"] = since,
+            ["putRequests"] = 1L, ["getRequests"] = 2L, ["headRequests"] = 0L,
+            ["listRequests"] = 1L, ["deleteRequests"] = 0L, ["downloadBytes"] = 512L,
+            ["downloadUnlimited"] = true
+        };
+        var neverExpires = true;
+        using var handler = new AccountHttpHandler { OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { version = 1, plan = "cloud", quotaBytes = 500_000_000L,
+                usedBytes = 100L, pendingBytes = 0L, expiresAt = (DateTimeOffset?)null, neverExpires, hasHistory = true, usage })
+        }) };
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client);
+        await SignInAsync(accounts);
+        var active = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Available, active.State);
+        Assert.Equal("cloud", active.Plan);
+        Assert.True(active.NeverExpires);
+        Assert.Null(active.ExpiresAt);
+        Assert.Equal(500_000_000L, active.QuotaBytes);
+        Assert.NotNull(active.Usage);
+        Assert.Null(active.Usage!.PeriodEnd);
+        Assert.Equal(512L, active.Usage.DownloadBytes);
+
+        neverExpires = false;
+        var invalid = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(OfficialCloudStorageState.Unavailable, invalid.State);
+    }
+
     [Fact]
     public async Task ReadsOnlyOfficialCloudCapacityFromCurrentAccountAndSubtractsReservations()
     {

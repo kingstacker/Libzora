@@ -148,7 +148,7 @@ struct NativeProfilePage: View {
                     profileRow(title: NativeLocalization.compact("speech", fallback: L("朗读设置")))
                 }.accessibilityLabel(L("朗读设置")).accessibilityIdentifier("profile.speech")
                 cardDivider()
-                NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
+                NavigationLink { NativeDictionary(store: store, initialTerm: "") } label: {
                     profileRow(title: L("本地词典"))
                 }.accessibilityIdentifier("profile.dictionary")
                 cardDivider()
@@ -205,35 +205,38 @@ struct NativeProfilePage: View {
                 let signedIn = account?.isLoggedIn == true
                 let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
                 NavigationLink { NativeAccountPage(store: store) } label: {
-                    HStack(spacing: 14) {
-                        avatar(signedIn: signedIn, name: name)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                Text(name).font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
-                                    .foregroundStyle(NativeTheme.ink)
-                                    .lineLimit(1).minimumScaleFactor(0.8)
-                                if signedIn, activeProfileCloudPlan(at: .now) == nil,
-                                   let membership, membership.plan != "free" {
-                                    NativePlanBadge(text: membership.planName,
-                                                    accent: NativeTheme.planAccent(membership.plan))
+                    TimelineView(.explicit(profileRedrawDates)) { clock in
+                        let now = max(.now, clock.date)
+                        HStack(spacing: 14) {
+                            avatar(signedIn: signedIn, name: name)
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text(name)
+                                        .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
+                                        .foregroundStyle(NativeTheme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                        .truncationMode(.tail)
+                                    if signedIn, let badge = profileBadge(at: now) {
+                                        NativePlanBadge(text: badge.text, accent: badge.accent)
+                                            .fixedSize()
+                                    }
                                 }
-                            }
-                            TimelineView(.explicit(profileRedrawDates)) { clock in
-                                if let subtitle = accountSubtitle(at: max(.now, clock.date)) {
+                                if let subtitle = accountSubtitle(at: now) {
                                     Text(subtitle)
                                         .font(NativeTheme.font(12, relativeTo: .caption))
                                         .foregroundStyle(detailColor).lineLimit(2)
                                         .accessibilityIdentifier("profile.account.type")
                                 }
                             }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(detailColor.opacity(0.85))
                         }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(detailColor.opacity(0.85))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 16)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 16)
-                    .contentShape(Rectangle())
                 }.accessibilityIdentifier("profile.account")
                     .accessibilityValue(store.accountAvatarName)
                 cardDivider()
@@ -374,14 +377,14 @@ struct NativeProfilePage: View {
                 Image(uiImage: artwork).resizable().scaledToFit().clipShape(Circle())
             } else if signedIn {
                 Text(String(name.prefix(1)))
-                    .font(NativeTheme.font(21, relativeTo: .headline).weight(.semibold))
+                    .font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
                     .foregroundStyle(NativeTheme.secondary)
             } else {
                 Image(systemName: "person")
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(NativeTheme.secondary)
             }
-        }.frame(width: 52, height: 52).accessibilityHidden(true)
+        }.frame(width: 44, height: 44).accessibilityHidden(true)
     }
 
     private var profileRedrawDates: [Date] {
@@ -392,25 +395,61 @@ struct NativeProfilePage: View {
         cloudMembership.flatMap { $0.value.paidPlan(at: now, checkedAt: $0.receivedAt, fullBeta: fullBeta, accountPresentation: true) }
     }
 
+    private func profileBadge(at now: Date) -> (text: String, accent: Color)? {
+        if let paid = activeProfileCloudPlan(at: now) {
+            let plan: NativeMembershipPlan = paid == .cloudPlus ? .cloudPlus : .cloud
+            return (plan.title(locale: NativeLocalization.locale), NativeTheme.planAccent(plan.rawValue))
+        }
+        if let obs = cloudMembership,
+           case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true) {
+            switch obs.value.plan {
+            case "cloud":
+                return (NativeMembershipPlan.cloud.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud"))
+            case "cloud_plus":
+                return (NativeMembershipPlan.cloudPlus.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud_plus"))
+            default: break
+            }
+        }
+        guard let membership else { return nil }
+        switch membership.plan(at: now) {
+        case "lifetime": return (L("永久会员"), NativeTheme.planAccent("lifetime"))
+        case "trial": return (L("免费试用"), NativeTheme.planAccent("trial"))
+        case "pro": return ("Pro", NativeTheme.planAccent("lifetime"))
+        default: return nil
+        }
+    }
+
     private func accountSubtitle(at now: Date) -> String? {
         guard let account, account.supportsAccountUI, account.isLoggedIn,
               !account.requiresDataRestart else { return nil }
         let region = account.regionName
-        if let plan = activeProfileCloudPlan(at: now) {
-            return region + " · " + plan.name
+        if let obs = cloudMembership,
+           case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true),
+           let plan = obs.value.plan, ["cloud", "cloud_plus"].contains(plan) {
+            if obs.value.neverExpires == true { return region }
+            if let ms = obs.value.expiresAtMs, ms > 0 {
+                let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+                if date > now {
+                    return region + " · " + L("有效至 {0}", NativeOfficialCloudStorage.formatExpiry(date, locale: NativeLocalization.locale))
+                }
+            }
+            return region
         }
         guard let membership else { return region }
-        if membership.plan(at: now) == "free" {
+        let currentPlan = membership.plan(at: now)
+        if currentPlan == "free" {
             if membershipKey.identity?.scope.region == NativeOfficialCloudStorage.internationalRegion {
                 guard let cloud = cloudMembership,
                       cloud.value.knowsSubscriptionState(at: now, checkedAt: cloud.receivedAt, accountPresentation: true)
                 else { return region }
             }
         }
-        switch membership.plan(at: now) {
-        case "trial": return region + L(" · 试用订阅 · ") + membership.planExpiryText
-        case "lifetime": return region + " · " + L("永久买断")
-        default: return membership.isTrialExpired ? region + L(" · 试用订阅已到期") : region + L(" · 免费账户")
+        switch currentPlan {
+        case "trial": return region + " · " + membership.planExpiryText
+        case "lifetime": return region
+        case "pro":
+            return membership.featureExpiresAtDate != nil ? region + " · " + membership.planExpiryText : region
+        default: return membership.isTrialExpired ? region + " · " + L("试用已到期") : region + " · " + L("免费版")
         }
     }
 
@@ -478,10 +517,7 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
                 }
             }
         }
-        .navigationTitle(title())
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: title())
     }
 }
 
@@ -523,8 +559,7 @@ struct NativeBackupPage: View {
                 }
             }
         }
-        .navigationTitle(L("备份与恢复")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("备份与恢复"))
     }
 
     private func run(_ restore: Bool) {
@@ -569,8 +604,7 @@ struct NativeAboutPage: View {
                 NativeSettingsRow(title: L("开发者"), value: "kingstacker", chevron: false, verticalPadding: 2)
             }
         }
-        .navigationTitle(L("关于")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("关于"))
     }
 }
 
@@ -633,8 +667,7 @@ struct NativeLibrarySettings: View {
                 }))
             }
         }
-        .navigationTitle(L("书库设置")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("书库设置"))
     }
 
     private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
@@ -713,9 +746,10 @@ struct NativeAiSettings: View {
                 }
             }
         }.disabled(loading || busy)
-            .navigationTitle(L("AI 接口")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) { run(test: false) }.disabled(busy || loading) }
+            .nativePageBar(
+                title: L("AI 接口"),
+                trailing: .title(L("保存"), disabled: busy || loading) { run(test: false) }
+            )
             .task {
                 loading = true
                 defer { loading = false }
@@ -871,12 +905,13 @@ struct NativeEmailSettings: View {
             }
         }.textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
             .modifier(NativeScrollDismissesKeyboard())
-            .navigationTitle(L("发送到 Kindle")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) {
-                busy = true
-                store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
-            }.disabled(loading || busy) }
+            .nativePageBar(
+                title: L("发送到 Kindle"),
+                trailing: .title(L("保存"), disabled: loading || busy) {
+                    busy = true
+                    store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
+                }
+            )
             .task {
                 defer { loading = false }
                 do { form = try await store.request("settings.kindle.get") }

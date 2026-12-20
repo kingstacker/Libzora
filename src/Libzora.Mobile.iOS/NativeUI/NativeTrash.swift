@@ -77,17 +77,19 @@ struct NativeTrash: View {
             .refreshable { openedItemId = nil; await load() }
         }
         .font(NativeTheme.font()).modifier(NativeGroupedListBackground()).disabled(busy)
-        .navigationTitle(L("回收站")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(L("清空"), role: .destructive) {
-                    openedItemId = nil
-                    store.perform { await performCommand("trash.empty", [:]) }
-                }.disabled(busy || items.isEmpty).accessibilityLabel(L("清空回收站"))
-                    .accessibilityIdentifier("trash.empty")
+        .nativePageBar(
+            title: L("回收站"),
+            trailing: .title(
+                L("清空"),
+                destructive: true,
+                disabled: busy || items.isEmpty,
+                accessibilityLabel: L("清空回收站"),
+                identifier: "trash.empty"
+            ) {
+                openedItemId = nil
+                store.perform { await performCommand("trash.empty", [:]) }
             }
-        }
+        )
         .task { await load() }
     }
     private func load() async {

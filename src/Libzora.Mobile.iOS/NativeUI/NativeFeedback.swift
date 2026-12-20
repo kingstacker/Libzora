@@ -29,14 +29,6 @@ struct NativeFeedbackPage: View {
                     NativeSettingsRow(title: L("GitHub Issues"), chevron: true, verticalPadding: 2)
                 }
                 .accessibilityIdentifier("feedback.issues")
-                Button {
-                    UIPasteboard.general.string = "1109898894"
-                    store.showToast(L("群号已复制到剪贴板"), success: true)
-                } label: {
-                    NativeSettingsRow(title: L("QQ 交流群"), value: "1109898894", chevron: false, verticalPadding: 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("feedback.qqGroup")
             }
             Section {
                 NavigationLink { NativeDiagnosticPreview(store: store) } label: {
@@ -49,8 +41,6 @@ struct NativeFeedbackPage: View {
                 .accessibilityIdentifier("feedback.clearDiagnostics")
             } header: {
                 Text(L("诊断日志"))
-            } footer: {
-                Text(L("本机仅保留近 72 小时内最多 128 条错误记录，包含相对时间、出错环节、错误类别和耗时范围，不含账号、书名或正文。导出时附应用构建号和 iOS 主版本。可先查看再分享，不会自动上传。"))
             }
             .disabled(clearing)
         }
@@ -65,10 +55,7 @@ struct NativeFeedbackPage: View {
                 }
             }
         }
-        .navigationTitle(L("问题反馈"))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("问题反馈"))
     }
 }
 
@@ -96,27 +83,24 @@ private struct NativeDiagnosticPreview: View {
                 ProgressView().padding()
             }
         }
-        .navigationTitle(L("诊断日志"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    guard let report, !report.isEmpty, !sharing else { return }
-                    sharing = true
-                    Task {
-                        defer { sharing = false }
-                        do { let _: Bool = try await store.request("diagnostics.share", ["preview": report]) }
-                        catch { failed = true }
-                    }
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
+        .background(NativeTheme.page)
+        .nativePageBar(
+            title: L("诊断日志"),
+            trailing: .symbol(
+                "square.and.arrow.up",
+                disabled: failed || sharing || report?.isEmpty != false,
+                accessibilityLabel: L("分享日志"),
+                identifier: "diagnostics.share"
+            ) {
+                guard let report, !report.isEmpty, !sharing else { return }
+                sharing = true
+                Task {
+                    defer { sharing = false }
+                    do { let _: Bool = try await store.request("diagnostics.share", ["preview": report]) }
+                    catch { failed = true }
                 }
-                .accessibilityLabel(L("分享日志"))
-                .accessibilityIdentifier("diagnostics.share")
-                .disabled(failed || sharing || report?.isEmpty != false)
             }
-        }
+        )
         .task {
             do { report = try await store.request("diagnostics.preview") }
             catch { if !Task.isCancelled { failed = true } }

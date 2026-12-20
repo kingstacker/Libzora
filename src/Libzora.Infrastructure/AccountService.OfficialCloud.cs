@@ -157,6 +157,37 @@ public sealed partial class AccountService
         throw new SyncAuthExpiredException("Cloud export unavailable.");
     }
 
+    private static OfficialCloudPeriodUsage? ReadCloudPeriodUsage(JsonElement? raw, DateTimeOffset? expiry, bool neverExpires, DateTimeOffset now)
+    {
+        if (raw is not { ValueKind: JsonValueKind.Object } value) return null;
+        try
+        {
+            foreach (var field in new[] { "putRequests", "getRequests", "headRequests", "listRequests", "deleteRequests", "downloadBytes" })
+                if (!value.TryGetProperty(field, out var number) || number.ValueKind != JsonValueKind.Number
+                    || !number.TryGetInt64(out var count) || count < 0) return null;
+            foreach (var field in new[] { "periodStart", "measuredSince" })
+                if (!value.TryGetProperty(field, out var date) || date.ValueKind != JsonValueKind.String
+                    || !date.TryGetDateTimeOffset(out var time) || time <= DateTimeOffset.UnixEpoch) return null;
+            if (!neverExpires)
+            {
+                if (!value.TryGetProperty("periodEnd", out var endDate) || endDate.ValueKind != JsonValueKind.String
+                    || !endDate.TryGetDateTimeOffset(out var endTime) || endTime <= DateTimeOffset.UnixEpoch) return null;
+            }
+            var skew = now.AddMinutes(5);
+            var usage = value.Deserialize(OfficialCloudStorageJsonContext.Default.OfficialCloudPeriodUsage);
+            if (usage is null || usage.PeriodStart <= DateTimeOffset.UnixEpoch || usage.PeriodStart > skew
+                || usage.MeasuredSince < usage.PeriodStart || usage.MeasuredSince > skew
+                || usage.PutRequests < 0 || usage.GetRequests < 0 || usage.HeadRequests < 0
+                || usage.ListRequests < 0 || usage.DeleteRequests < 0 || usage.DownloadBytes < 0
+                || !usage.DownloadUnlimited || usage.IncompleteDownloads < 0) return null;
+            if (neverExpires)
+                return usage.PeriodEnd is null ? usage : null;
+            return usage.PeriodEnd is { } periodEnd && usage.PeriodStart < periodEnd && periodEnd == expiry
+                && usage.MeasuredSince <= periodEnd ? usage : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     private static OfficialCloudStorageStatus ReadQuota(OfficialCloudStorageReply reply, DateTimeOffset now,
         bool allowProduct, bool sandbox)
     {
@@ -180,8 +211,10 @@ public sealed partial class AccountService
                 SubscriptionInBillingRetry: reply.HasHistory == true && inBillingRetry);
         }
 
-        if (string.IsNullOrWhiteSpace(reply.Plan) || reply.ExpiresAt is not { } expiry) return CloudUnavailable;
-        if (expiry <= now) return new(OfficialCloudStorageState.Expired, TrialEnabled: trialEnabled, SyncOffered: offered,
+        var neverExpires = reply.NeverExpires == true && reply.ExpiresAt is null;
+        if (string.IsNullOrWhiteSpace(reply.Plan) || (!neverExpires && reply.ExpiresAt is null)) return CloudUnavailable;
+        var expiry = reply.ExpiresAt;
+        if (!neverExpires && expiry <= now) return new(OfficialCloudStorageState.Expired, TrialEnabled: trialEnabled, SyncOffered: offered,
                 TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
                 SubscriptionInBillingRetry: inBillingRetry);
         // Unknown future tiers may still report quota, but do not label them with network-supplied copy.
@@ -222,7 +255,8 @@ public sealed partial class AccountService
             reply.UsedBytes!.Value, reply.PendingBytes!.Value, expiry, plan, trialEnabled, offered,
             SubscriptionSource: subscriptionSource, TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
             PendingUpgradeExpiresAt: pendingUpgradeUntil, SubscriptionAutoRenew: subscriptionAutoRenew,
-            SubscriptionInGracePeriod: subscriptionInGracePeriod);
+            SubscriptionInGracePeriod: subscriptionInGracePeriod,
+            Usage: ReadCloudPeriodUsage(reply.Usage, expiry, neverExpires, now), NeverExpires: neverExpires);
     }
 }
 
@@ -237,10 +271,11 @@ internal sealed record OfficialCloudStorageReply(
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
-    JsonElement? SubscriptionInBillingRetry = null);
+    JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(OfficialCloudStorageReply))]
+[JsonSerializable(typeof(OfficialCloudPeriodUsage))]
 internal sealed partial class OfficialCloudStorageJsonContext : JsonSerializerContext;

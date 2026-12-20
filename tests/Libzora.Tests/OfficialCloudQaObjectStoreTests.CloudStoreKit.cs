@@ -18,18 +18,15 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     ], token, "sandbox");
 
     [Theory]
-    [InlineData("internal", "enabled", true)]
-    [InlineData("internal", "disabled", false)]
-    [InlineData("internal", "old_server", false)]
-    [InlineData("internal", "wrong_account", false)]
-    [InlineData("internal", "duplicate_sku", false)]
-    [InlineData("internal", "wrong_quota", false)]
-    [InlineData("internal", "wrong_environment", false)]
-    [InlineData("internal", "missing_environment", false)]
-    [InlineData("unclaimed", "enabled", false)]
-    [InlineData("active", "enabled", false)]
-    [InlineData("read_only", "enabled", false)]
-    public async Task CompiledFullBetaCloudStoreKitOffersOnlyExactProductsForInternalAccounts(string beta, string shape, bool allowed)
+    [InlineData("enabled", true)]
+    [InlineData("disabled", false)]
+    [InlineData("old_server", false)]
+    [InlineData("wrong_account", false)]
+    [InlineData("duplicate_sku", false)]
+    [InlineData("wrong_quota", false)]
+    [InlineData("wrong_environment", false)]
+    [InlineData("missing_environment", false)]
+    public async Task CompiledFullBetaCloudStoreKitOffersOnlyExactProducts(string shape, bool allowed)
     {
         if (!AccountServerEndpoints.IsFullBetaBuild) return;
         var id = Guid.NewGuid();
@@ -39,14 +36,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("international", Assert.Single(request.Headers.GetValues("X-Libzora-Region")));
-            if (request.RequestUri!.AbsolutePath == "/api/accounts/beta-access")
-            {
-                var now = DateTimeOffset.UtcNow;
-                var end = beta == "read_only" ? now.AddMinutes(-1) : now.AddHours(1);
-                return Task.FromResult(Reply(new BetaAccess(beta, beta is "active" or "read_only" ? end : null,
-                    beta is "active" or "read_only" ? end.AddDays(7) : null, 14)));
-            }
-            Assert.Equal("/api/accounts/storekit/cloud", request.RequestUri.AbsolutePath);
+            Assert.Equal("/api/accounts/storekit/cloud", request.RequestUri!.AbsolutePath);
             capabilityCalls++;
             var config = AppleCloudConfiguration(id);
             return Task.FromResult(shape switch
@@ -73,7 +63,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         Assert.Equal(0, capabilityCalls);
         var reply = await accounts.GetCloudStoreKitConfigurationAsync(scope);
         Assert.Equal(allowed, reply.Enabled);
-        Assert.Equal(beta == "internal" ? 1 : 0, capabilityCalls);
+        Assert.Equal(1, capabilityCalls);
         if (allowed)
         {
             Assert.Equal(id, reply.AppAccountToken);

@@ -10,7 +10,7 @@ namespace Libzora.Infrastructure;
 public sealed record CloudStoreKitProduct(string ProductId, string Plan, long QuotaBytes);
 public sealed record CloudStoreKitConfiguration(bool Enabled, CloudStoreKitProduct[] Products, Guid? AppAccountToken,
     string? TransactionEnvironment = null);
-public sealed record CloudStoreKitEntitlement(string? Plan, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? HasHistory);
+public sealed record CloudStoreKitEntitlement(string? Plan, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? HasHistory, bool NeverExpires = false);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(CloudStoreKitConfiguration))]
@@ -95,7 +95,6 @@ public sealed partial class AccountService
     private async Task<CloudStoreKitConfiguration> ReadCloudStoreKitUnderGateAsync(AccountChangeScope scope,
         CancellationToken token)
     {
-        if ((await ReadBetaAccessUnderGateAsync(token)).BetaState != "internal") return CloudStoreKitDisabled;
         RequireCloudStoreKitScope(scope);
         using var request = Request(HttpMethod.Get, _serverUrl, "storekit/cloud", _session!.Token);
         using var response = await SendControlAsync(request, token);
@@ -118,6 +117,7 @@ public sealed partial class AccountService
         {
             (null, 0L, null) => true,
             ("trial" or "cloud" or "cloud_plus", FullBetaCloudQuotaBytes, not null) => state.HasHistory == true,
+            ("cloud" or "cloud_plus", FullBetaCloudQuotaBytes, null) when state.NeverExpires => state.HasHistory == true,
             _ => false
         };
 }

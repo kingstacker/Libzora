@@ -10,13 +10,19 @@ public sealed record OfficialCloudStorageStatus(
     OfficialCloudRetention? Retention = null, string? SubscriptionSource = null,
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
     DateTimeOffset? PendingUpgradeExpiresAt = null, bool? SubscriptionAutoRenew = null,
-    bool SubscriptionInGracePeriod = false, bool SubscriptionInBillingRetry = false)
+    bool SubscriptionInGracePeriod = false, bool SubscriptionInBillingRetry = false,
+    OfficialCloudPeriodUsage? Usage = null, bool NeverExpires = false)
 {
     public bool SyncAvailable => (Retention is null or { CloudDataStatus: "active" }) && SyncOffered && State == OfficialCloudStorageState.Available
-        && Plan is "trial" or "cloud" or "cloud_plus" && ExpiresAt is not null;
+        && Plan is "trial" or "cloud" or "cloud_plus" && (NeverExpires || ExpiresAt is not null);
     // Subtract in two steps: an over-quota account can still have pending uploads.
     public long RemainingBytes => Math.Max(0, Math.Max(0, QuotaBytes - UsedBytes) - PendingBytes);
 }
+
+/// <summary>Authenticated logical storage requests and Worker-transferred ciphertext bytes for one membership period.</summary>
+public sealed record OfficialCloudPeriodUsage(DateTimeOffset PeriodStart, DateTimeOffset? PeriodEnd,
+    DateTimeOffset MeasuredSince, long PutRequests, long GetRequests, long HeadRequests,
+    long ListRequests, long DeleteRequests, long DownloadBytes, bool DownloadUnlimited, long IncompleteDownloads = 0);
 
 /// <summary>Authoritative UTC storage window, not a membership or a command to delete data.</summary>
 public sealed record OfficialCloudRetention(string MembershipType, DateTimeOffset MembershipExpiresAt,

@@ -86,6 +86,18 @@ internal sealed partial class IOSNativeFrontend
                 _securityPreviewUser = null;
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
                 return Data(("message", UiText.Get("已退出登录。")));
+            case "settings.membership.officialCloudStatus" when Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-cloud-usage"):
+            {
+                var now = DateTimeOffset.UtcNow;
+                var start = now.AddDays(-3).ToUnixTimeMilliseconds();
+                var end = now.AddDays(7).ToUnixTimeMilliseconds();
+                return Data(("state", "available"), ("quotaBytes", 5_000_000_000L), ("usedBytes", 1_250_000_000L),
+                    ("pendingBytes", 0L), ("remainingBytes", 3_750_000_000L), ("plan", "cloud"),
+                    ("subscriptionSource", "app_store"), ("expiresAtMs", end), ("sessionExpiresAtMs", end),
+                    ("usage", Data(("periodStartMs", start), ("periodEndMs", end), ("measuredSinceMs", start),
+                        ("putRequests", 128L), ("getRequests", 356L), ("headRequests", 72L), ("listRequests", 24L),
+                        ("deleteRequests", 3L), ("downloadBytes", 2_400_000_000L), ("downloadUnlimited", true))));
+            }
             case "settings.membership.get":
                 return new DeviceFeatureStatus(new AccountMembership(_securityPreviewUser?.Id ?? Guid.Empty,
                     AccountRegion.International, "free", false, null, MemberEntitlements.DeviceLimit, 0, 0,

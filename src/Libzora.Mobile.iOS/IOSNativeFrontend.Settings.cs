@@ -31,12 +31,6 @@ internal sealed partial class IOSNativeFrontend
             return Data();
         }
 
-        if (AccountServerEndpoints.IsFullBetaBuild && command is ("settings.membership.storekit.configuration"
-            or "settings.membership.storekit.verify"))
-        {
-            var access = await _shell.Modules.Accounts.Service.GetBetaAccessAsync(ExpectedAccountScope(args), token);
-            if (access.BetaState != "internal") throw new InvalidOperationException(UiText.Get("公测账号不支持购买。"));
-        }
         using var operation = BeginOperation();
 #if DEBUG
         if (TryRegistrationPreview(command, args, out var preview)) return preview;
@@ -191,16 +185,19 @@ internal sealed partial class IOSNativeFrontend
             {
                 var account = await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
                 var days = 0;
+                var policyChecked = false;
                 if (account.IsLoggedIn && args.TryGetProperty("expectedAccountId", out _))
                 {
                     try
                     {
                         var policy = await modules.Accounts.Service.GetDeletionCapabilityAsync(ExpectedAccountScope(args), token);
+                        policyChecked = true;
                         if (policy.Enabled) days = policy.ReviewDays;
                     }
                     catch (InvalidOperationException) { /* Old or offline: never offer deletion by mistake. */ }
                 }
                 return Data(("text", AccountRemovalText.For(days)), ("reviewDays", days),
+                    ("serverDisabled", policyChecked && days == 0),
                     ("hasReceipt", modules.Accounts.Service.HasDeletionReceipt(account)));
             }
             case "settings.account.deletion.status":

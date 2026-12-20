@@ -5,9 +5,15 @@ import UIKit
 /// Separate only the Cloud subscription flow; Pro continues to own its own receipt type and UI.
 @MainActor
 final class NativeCloudPurchase: ObservableObject {
+    enum ActiveAction: Equatable {
+        case subscribe(String)
+        case restore
+    }
+
     @Published private(set) var offer: NativeCloudStoreKitOffer?
     @Published private(set) var products: [Product] = []
     @Published private(set) var busy = false
+    @Published private(set) var activeAction: ActiveAction?
     @Published private(set) var loadingScope: NativeAccountScope?
     @Published private(set) var loadedScope: NativeAccountScope?
     @Published private(set) var result: NativeStoreKitOutcome?
@@ -88,6 +94,7 @@ final class NativeCloudPurchase: ObservableObject {
         restoreScope = nil
         billingRetryScope = nil
         busy = false
+        activeAction = nil
         guard let next else { return }
         listener = Task { [weak self] in
             for await update in StoreKit.Transaction.updates {
@@ -109,16 +116,34 @@ final class NativeCloudPurchase: ObservableObject {
         let config: NativeCloudStoreKitConfiguration = try await store.request(
             "settings.membership.storekit.cloud.configuration", expected.bridgeArguments, timeoutNanoseconds: 15_000_000_000)
         guard current(expected) else { throw CancellationError() }
-        return config.offer(for: expected, deployment: deployment)
+        let offer = config.offer(for: expected, deployment: deployment)
+        #if DEBUG
+        NSLog("[LibzoraCloudStoreKit] config enabled=%d products=%d env=%@ matched=%d",
+              config.enabled ? 1 : 0, config.products.count, config.transactionEnvironment ?? "nil", offer != nil ? 1 : 0)
+        #endif
+        return offer
     }
 
     // Reject a mislabeled archive before opening the payment sheet, not just after delivery.
     // Do not call AppTransaction.refresh() or prompt for Apple credentials here.
     private static func verifySandboxInstall() async -> Bool {
+        #if DEBUG
+        guard Bundle.main.bundleIdentifier == "com.kingstacker.libzora" else { return false }
+        if #available(iOS 16.0, *), let result = try? await AppTransaction.shared,
+           case .verified(let app) = result {
+            return app.bundleID == "com.kingstacker.libzora"
+                && app.environment.rawValue.lowercased() != "production"
+        }
+        // Local Apple Development Debug builds installed over USB/WiFi may not carry a TestFlight
+        // AppTransaction receipt yet. StoreKit transaction checks and server Sandbox API validation
+        // still enforce Sandbox-only delivery.
+        return true
+        #else
         guard #available(iOS 16.0, *), let result = try? await AppTransaction.shared,
               case .verified(let app) = result else { return false }
         return NativeCloudStoreKitOffer.isSandboxApp(environment: app.environment.rawValue.lowercased(),
                                                      bundle: app.bundleID, verified: true)
+        #endif
     }
 
     private func existingSubscriptionStatus(
@@ -182,6 +207,9 @@ final class NativeCloudPurchase: ObservableObject {
         do {
             async let sandboxCheck = Self.verifySandboxInstall()
             guard let candidate = try await configuration(expected), loadingID == id, current(expected), !busy else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=config_disabled")
+                #endif
                 if loadingID == id, current(expected), !busy {
                     offer = nil; products = []; billingRetryScope = nil
                     catalog.reset()
@@ -193,6 +221,9 @@ final class NativeCloudPurchase: ObservableObject {
             let sandbox = await sandboxCheck
             guard loadingID == id, current(expected), !busy else { return }
             guard sandbox else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=sandbox_check_failed")
+                #endif
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()
                 loadedScope = expected
@@ -208,12 +239,18 @@ final class NativeCloudPurchase: ObservableObject {
                         && subscription?.subscriptionPeriod.value == 1)
             }
             guard NativeCloudStoreKitCatalogProduct.validPair(catalogProducts) else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=products_invalid count=%d", found.count)
+                #endif
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()
                 loadedScope = expected
                 result = .unavailable
                 return
             }
+            #if DEBUG
+            NSLog("[LibzoraCloudStoreKit] stage=ready count=%d", found.count)
+            #endif
             offer = candidate
             let orderedProducts = NativeCloudStoreKitProduct.all.compactMap { p in found.first { $0.id == p.productId } }
             products = orderedProducts
@@ -228,6 +265,9 @@ final class NativeCloudPurchase: ObservableObject {
                 billingRetryScope = expected
             }
         } catch {
+            #if DEBUG
+            NSLog("[LibzoraCloudStoreKit] stage=error code=%@", (error as? NativeFailure)?.code ?? String(describing: type(of: error)))
+            #endif
             if current(expected), loadingID == id, !busy {
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()
@@ -244,6 +284,7 @@ final class NativeCloudPurchase: ObservableObject {
             return
         }
         busy = true
+        activeAction = productId.map(ActiveAction.subscribe) ?? .restore
         loadingID = UUID()
         loadingTask?.cancel()
         loadingTask = nil
@@ -256,7 +297,12 @@ final class NativeCloudPurchase: ObservableObject {
             if productId == nil { restoreResult = outcome }
             else { result = outcome }
         }
-        defer { if scope == expected { busy = false } }
+        defer {
+            if scope == expected {
+                busy = false
+                activeAction = nil
+            }
+        }
         do {
             guard try await configuration(expected) == offer else {
                 if current(expected) { self.offer = nil; products = []; catalog.reset(); loadedScope = expected; publish(.unavailable) }
@@ -576,15 +622,33 @@ struct NativeCloudStoreKitSection: View {
                 case .ready:
                     if let found = foundProduct {
                         if !needsSubscriptionManagement {
-                            Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
+                            Button {
                                 Task { await purchase.perform(productId: found.id, expected: scope) }
+                            } label: {
+                                HStack {
+                                    Text(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice))
+                                    Spacer(minLength: 8)
+                                    if purchase.activeAction == .subscribe(found.id) {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                }
                             }
                             .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope) || purchase.result == .pending)
                             .accessibilityIdentifier("membership.cloud.subscribe." + found.id)
                         }
-                        Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
-                            .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
-                            .accessibilityIdentifier("membership.cloud.restore")
+                        Button {
+                            Task { await purchase.perform(productId: nil, expected: scope) }
+                        } label: {
+                            HStack {
+                                Text(L("恢复购买"))
+                                Spacer(minLength: 8)
+                                if purchase.activeAction == .restore {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
+                        .accessibilityIdentifier("membership.cloud.restore")
                     }
                 case .loading:
                     if !needsSubscriptionManagement, !purchase.busy {
@@ -606,17 +670,12 @@ struct NativeCloudStoreKitSection: View {
                     }
                 }
             }
-            if purchase.busy { ProgressView() }
             if !upgradePending, let message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("membership.cloud.purchaseStatus")
             }
         } header: {
             Text(L("官方云订阅"))
-        } footer: {
-            if checkoutAuthorized, purchase.offer?.scope == scope {
-                Text(L("当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。"))
-            }
         }
         .task(id: checkoutAuthorized ? scope : nil) {
             if checkoutAuthorized { await purchase.load(scope) }

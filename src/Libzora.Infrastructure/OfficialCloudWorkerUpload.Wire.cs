@@ -38,7 +38,7 @@ internal sealed partial class OfficialCloudWorkerUpload
         if (status.Version != 1 || status.UploadEnabled != true || status.UploadTransport != "worker"
             || status.UploadHost != _workerRoute.Host || status.MaxObjectBytes is not (> 0 and <= MaxObjectBytes))
             throw new InvalidOperationException("Official cloud Worker upload is not enabled for this app and server.");
-        if (status.QuotaBytes is not > 0 || status.ExpiresAt is not { } expires || expires <= _clock.GetUtcNow())
+        if (status.QuotaBytes is not > 0 || (status.NeverExpires != true && (status.ExpiresAt is not { } expires || expires <= _clock.GetUtcNow())))
             throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
         return status.MaxObjectBytes.Value;
     }
@@ -130,7 +130,7 @@ internal sealed partial class OfficialCloudWorkerUpload
 // One append-only version-1 control protocol. Optional capability fields from
 // older account servers are rejected by the uploader, not by read-only quota.
 internal sealed record CloudWorkerCapability(int? Version, bool? UploadEnabled, string? UploadTransport, string? UploadHost,
-    long? MaxObjectBytes, long? QuotaBytes, DateTimeOffset? ExpiresAt);
+    long? MaxObjectBytes, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? NeverExpires = null);
 internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch);
 internal sealed record CloudWorkerPartRequest(Guid UploadId, int PartNumber);
 internal sealed record CloudWorkerId(Guid UploadId);

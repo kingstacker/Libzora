@@ -561,7 +561,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertEqual(copied.label, "已复制")
         XCTAssertTrue(app.navigationBars["问题反馈"].exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.issues").firstMatch.exists)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "feedback.qqGroup").firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "feedback.qqGroup").firstMatch.exists)
         XCTAssertFalse(app.staticTexts["feedback.serviceBoundary"].exists)
         XCTAssertFalse(app.staticTexts["feedback.loginRequired"].exists)
         XCTAssertFalse(app.buttons["feedback.openAccount"].exists)

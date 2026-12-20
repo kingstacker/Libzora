@@ -22,6 +22,44 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('Button(L("取消"), role: .cancel) {}', alert)
         self.assertIn("本机书库和阅读进度不受影响。", alert)
 
+    def test_deletion_status_has_no_standalone_mobile_entry(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        policy = (NATIVE / "NativeAccountSecurityPolicy.swift").read_text(encoding="utf-8")
+        self.assertNotIn('Button(L("查询注销进度"))', account)
+        self.assertNotIn('accessibilityIdentifier("account.deletion.status")', account)
+        self.assertNotIn('let hasReceipt:', account)
+        self.assertNotIn('static func showsEntry(', policy)
+        self.assertIn('.sheet(isPresented: $showingDeletionProgress)', account)
+        self.assertIn('accessibilityIdentifier("account.deletion.progress.refresh")', account)
+
+    def test_successful_logout_does_not_populate_login_status(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        logout = account.split('private func signOut()', 1)[1].split(
+            '@ViewBuilder private var accountSecuritySection', 1)[0]
+        self.assertIn('signingOut = true; status = ""', logout)
+        self.assertIn('let _: MessageResult = try await store.request("settings.account.logout")', logout)
+        self.assertNotIn('status = result.message', logout)
+        self.assertNotIn('正在退出', logout)
+        self.assertIn('status = error.localizedDescription', logout)
+
+    def test_auth_busy_state_uses_only_button_spinner_and_keeps_errors(self):
+        auth = (NATIVE / "NativeAccountAuth.swift").read_text(encoding="utf-8")
+        display = auth.split('private var displayStatus:', 1)[1].split('var body:', 1)[0]
+        self.assertIn('guard !busy else { return "" }', display)
+        self.assertIn('status.isEmpty ? loadError : status', display)
+        button = auth.split('private var primaryButton:', 1)[1].split(
+            'private var canResumeRegistration:', 1)[0]
+        self.assertIn('if busy {', button)
+        self.assertIn('ProgressView().tint(NativeTheme.page)', button)
+        self.assertIn('} else {\n                    Text(primaryTitle)', button)
+        self.assertIn('.accessibilityLabel(primaryTitle)', button)
+        self.assertIn('.disabled(!primaryEnabled)', button)
+        login = auth.split('private func login()', 1)[1].split(
+            'private var resetScope:', 1)[0]
+        self.assertIn('busy = true; status = ""', login)
+        self.assertNotIn('正在登录', login)
+        self.assertIn('status = error.localizedDescription', login)
+
     def test_retention_has_only_one_action_outside_the_information_row(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         retention = membership.split('@ViewBuilder private func retentionAccess', 1)[1].split(
@@ -32,13 +70,14 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('membership.retained.newExport', membership)
         self.assertNotIn('membership.retained.refresh', membership)
 
-    def test_invited_retention_is_not_wrapped_in_one_timeline_row(self):
+    def test_public_beta_section_removed_and_deletion_section_preserved(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
-        section = membership.split('Section(L("邀请公测")) {', 1)[1].split(
-            'if membershipReads.officialFailed', 1)[0]
-        self.assertLess(section.index('retentionAccess(retention, scope: scope,'),
-                        section.index('TimelineView('))
-        self.assertIn('} else {\n                        TimelineView', section)
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        self.assertNotIn('Section(L("邀请公测"))', membership)
+        self.assertNotIn('暂时无法确认官方云订阅状态。', membership)
+        self.assertIn('account.deletion.open', account)
+        self.assertIn('removal.serverDisabled != true', account)
+        self.assertIn('onRefreshAccount: { Task { await loadRemovalOptions() } }', account)
 
     def test_export_rows_keep_their_hit_targets_and_safety_guards(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
@@ -64,29 +103,137 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('case .kick: return L("踢出设备？")', membership)
         self.assertIn('return retained ? L("导出官方云备份？") : L("导出公测云端备份？")', membership)
 
-    def test_retention_section_is_placed_immediately_before_delete_account(self):
+    def test_cloud_space_is_below_always_visible_membership_plans(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         form = account.split('private var signedInForm: some View {', 1)[1].split('.textInputAutocapitalization', 1)[0]
-        self.assertIn('emailVerificationSection', form)
         self.assertIn('accountSecuritySection', form)
-        self.assertIn('appleLinkSection', form)
-        self.assertLess(form.index('appleLinkSection'), form.index('closeAccountSection'))
+        self.assertLess(form.index('accountSecuritySection'), form.index('closeAccountSection'))
+        security = account.split('@ViewBuilder private var accountSecuritySection: some View {', 1)[1].split(
+            '@ViewBuilder private func appleLinkRows', 1)[0]
+        self.assertIn('emailRows(for: user)', security)
+        self.assertIn('appleLinkRows(for: user)', security)
+        deletion = account.split('@ViewBuilder private var closeAccountSection: some View {', 1)[1]
+        self.assertIn('centeredActionLabel(', deletion)
+        self.assertIn('Color(uiColor: .systemRed)', deletion)
 
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
         self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
-        self.assertLess(body.index('middleSections()'), body.index('Section(L("官方云额度"))'))
+        self.assertNotIn('membershipPlansExpanded', membership)
+        self.assertNotIn('DisclosureGroup(L("会员方案")', body)
+        self.assertNotIn('membership.plans.disclosure', body)
+        self.assertIn('Text(L("会员方案"))', body)
+        self.assertIn('.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))', body)
+        self.assertLess(body.index('Text(L("会员方案"))'), body.index('Section(L("官方云空间"))'))
+        self.assertLess(body.index('Section(L("官方云空间"))'), body.index('Section(devicesSectionHeader)'))
+        header = (NATIVE / "NativeAccountUsage.swift").read_text(encoding="utf-8")
+        self.assertNotIn('NativeAccountPaidCloudUsage', header)
+        self.assertNotIn('account.officialCloud.paidUsage', header)
         self.assertIn('NativeAccountCloudQuotaRow(', body)
         self.assertIn('retainedUsedBytes(', body)
+        quota_section = (NATIVE / "NativeOfficialCloudStorageSection.swift").read_text(encoding="utf-8")
+        usage_rows = (NATIVE / "NativeCloudPeriodUsageRows.swift").read_text(encoding="utf-8")
+        self.assertNotIn('总额度 {0}', quota_section)
+        self.assertNotIn('统计自 {0}', usage_rows)
+        self.assertIn('row(L("请求次数"), value: totalRequests, id: "totalRequests")', usage_rows)
+        self.assertNotIn('PUT 请求', usage_rows)
 
     def test_cloud_subscription_section_shows_loading_before_unavailable(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
-        self.assertIn('NativeCloudCatalogPresentation.awaitingBetaAccess(', membership)
-        self.assertIn('accessibilityIdentifier("membership.cloud.loading")', membership)
+        self.assertIn('NativeCloudStoreKitSection(', membership)
         cloud = (NATIVE / "NativeCloudStoreKit.swift").read_text(encoding="utf-8")
         self.assertIn('NativeCloudCatalogPresentation.resolve(', cloud)
         self.assertIn('accessibilityIdentifier("membership.cloud.loading")', cloud)
         self.assertIn('NativeMembershipCatalogFreshness<NativeAccountScope>()', cloud)
+
+    def test_sync_provider_uses_push_page_with_official_cloud_first(self):
+        sync = (NATIVE / "NativeSyncSettings.swift").read_text(encoding="utf-8")
+        self.assertIn('NavigationLink(isActive: $pickingProvider)', sync)
+        self.assertIn('NativeSyncProviderOptionPage(', sync)
+        self.assertIn('displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)] + personalProviders', sync)
+        self.assertNotIn('chevron.up.chevron.down', sync)
+        self.assertIn('iCloudCheckedScope', sync)
+        self.assertIn('savedEnabled || suspended', sync)
+        self.assertNotIn('NativeOfficialCloudStorageSection(', sync)
+        self.assertIn('NativeSyncDraftStore.saveSelection(', sync)
+        self.assertIn('NativeSyncDraftStore.preferredProviderID(for: scope)', sync)
+        picker = (NATIVE / "NativeSyncProviderPicker.swift").read_text(encoding="utf-8")
+        self.assertIn('"\(keyPrefix)\(scope.region).\(scope.accountId)"', picker)
+        self.assertNotIn('secretKey', picker)
+        self.assertNotIn('webDavPassword', picker)
+        body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]
+        self.assertLess(body.index('accessibilityIdentifier("sync.enable")'), body.index('iCloudReadinessSection'))
+        filters = (NATIVE / "NativeLibraryFilters.swift").read_text(encoding="utf-8")
+        self.assertIn('NavigationView {', filters)
+        self.assertIn('.navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)', filters)
+        self.assertIn('NativeInteractivePopEnabler()', filters)
+        self.assertEqual(filters.count('Image(systemName: "chevron.left")'), 2)
+        self.assertNotIn('.nativePageBar(', filters)
+
+    def test_ios_feedback_and_terms_omit_qq_group(self):
+        feedback = (NATIVE / "NativeFeedback.swift").read_text(encoding="utf-8")
+        self.assertIn('accessibilityIdentifier("feedback.supportEmail")', feedback)
+        self.assertIn('accessibilityIdentifier("feedback.issues")', feedback)
+        self.assertNotIn('feedback.qqGroup', feedback)
+        self.assertNotIn('QQ 交流群', feedback)
+        self.assertNotIn('1109898894', feedback)
+        self.assertNotIn('本机仅保留近 72 小时', feedback)
+        self.assertNotIn('不会自动上传', feedback)
+
+        terms = (ROOT / "website/terms.html").read_text(encoding="utf-8")
+        for lang in ("zh-CN", "en-US", "zh-Hant"):
+            marker = f'<article data-legal="{lang}"'
+            self.assertIn(marker, terms)
+            article = terms.split(marker, 1)[1].split('</article>', 1)[0]
+            self.assertNotIn('1109898894', article)
+            self.assertNotIn('QQ', article)
+            self.assertIn('support@libzora.org', article)
+
+    def test_profile_header_matches_account_page_and_unified_plan_names(self):
+        settings = (NATIVE / "NativeSettings.swift").read_text(encoding="utf-8")
+        models = (NATIVE / "NativeModels.swift").read_text(encoding="utf-8")
+        self.assertIn('.frame(width: 44, height: 44).accessibilityHidden(true)', settings)
+        self.assertIn('NativeTheme.font(20, relativeTo: .title3).weight(.semibold)', settings)
+        self.assertNotIn('试用订阅', settings)
+        self.assertNotIn('永久买断', settings)
+        self.assertNotIn('免费账户', settings)
+        self.assertNotIn('试用订阅', models)
+        self.assertNotIn('永久买断', models)
+        self.assertIn('case "trial": return region + " · " + membership.planExpiryText', settings)
+
+    def test_storekit_spinners_inline_and_trial_plan_details_match_500mb_cloud(self):
+        storekit = (NATIVE / "NativeStoreKit.swift").read_text(encoding="utf-8")
+        cloud = (NATIVE / "NativeCloudStoreKit.swift").read_text(encoding="utf-8")
+        details = (NATIVE / "NativeAccountPlanDetails.swift").read_text(encoding="utf-8")
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        self.assertNotIn('if purchase.busy { ProgressView() }', storekit)
+        self.assertNotIn('if purchase.busy { ProgressView() }', cloud)
+        self.assertIn('purchase.activeAction == .buy', storekit)
+        self.assertIn('purchase.activeAction == .restore', storekit)
+        self.assertNotIn('一次购买，永久解锁会员权益。同步需自备存储，不含存储空间。', storekit)
+        self.assertNotIn('换机请登录原账号，并使用购买时的 Apple 账户恢复。', storekit)
+        self.assertIn('purchase.activeAction == .subscribe(found.id)', cloud)
+        self.assertIn('purchase.activeAction == .restore', cloud)
+        self.assertIn('benefit(L("更多阅读伙伴"), id: "memberCompanions")', details)
+        self.assertNotIn('小猫', details)
+        self.assertIn('NativeOfficialCloudStorage.trialOfferBytes', details)
+        self.assertIn('benefit(L("试用期内包含 Pro 功能"), id: "trialIncludesPro")', details)
+        self.assertNotIn('官方云同步试用', membership)
+        self.assertNotIn('membership.trial.status', membership)
+        self.assertIn('Text(L("已领取"))', membership)
+        self.assertIn('accessibilityIdentifier("membership.trial.claimed")', membership)
+
+    def test_pushed_pages_use_in_page_navigation_bar(self):
+        nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")
+        self.assertIn('struct NativePageBarModifier: ViewModifier', nav)
+        self.assertIn('struct NativeInPageUINavigationBar: UIViewRepresentable', nav)
+        self.assertIn('objc_setAssociatedObject(navigation, &interactivePopDelegateKey', nav)
+        for path in NATIVE.glob("*.swift"):
+            self.assertNotIn('nativeBackButton(', path.read_text(encoding="utf-8"), path.name)
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        self.assertIn('backIdentifier: "account.back"', account)
+        for name in ("NativeSyncSettings.swift", "NativeSettings.swift", "NativeTrash.swift", "NativeFeedback.swift"):
+            self.assertIn('.nativePageBar(', (NATIVE / name).read_text(encoding="utf-8"), name)
 
 
 if __name__ == "__main__":

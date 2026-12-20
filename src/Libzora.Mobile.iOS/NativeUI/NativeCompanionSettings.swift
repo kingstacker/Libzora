@@ -99,10 +99,7 @@ struct NativeCompanionSettings: View {
         .alert(L("操作失败"), isPresented: $failed) {
             Button(L("好"), role: .cancel) {}
         }
-        .navigationTitle(WidgetLocalization.companionTitle(Self.language))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: WidgetLocalization.companionTitle(Self.language))
     }
 
     private func title(_ role: ReadingCompanion) -> String {

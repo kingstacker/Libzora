@@ -109,16 +109,34 @@ final class NativeCloudPurchase: ObservableObject {
         let config: NativeCloudStoreKitConfiguration = try await store.request(
             "settings.membership.storekit.cloud.configuration", expected.bridgeArguments, timeoutNanoseconds: 15_000_000_000)
         guard current(expected) else { throw CancellationError() }
-        return config.offer(for: expected, deployment: deployment)
+        let offer = config.offer(for: expected, deployment: deployment)
+        #if DEBUG
+        NSLog("[LibzoraCloudStoreKit] config enabled=%d products=%d env=%@ matched=%d",
+              config.enabled ? 1 : 0, config.products.count, config.transactionEnvironment ?? "nil", offer != nil ? 1 : 0)
+        #endif
+        return offer
     }
 
     // Reject a mislabeled archive before opening the payment sheet, not just after delivery.
     // Do not call AppTransaction.refresh() or prompt for Apple credentials here.
     private static func verifySandboxInstall() async -> Bool {
+        #if DEBUG
+        guard Bundle.main.bundleIdentifier == "com.kingstacker.libzora" else { return false }
+        if #available(iOS 16.0, *), let result = try? await AppTransaction.shared,
+           case .verified(let app) = result {
+            return app.bundleID == "com.kingstacker.libzora"
+                && app.environment.rawValue.lowercased() != "production"
+        }
+        // Local Apple Development Debug builds installed over USB/WiFi may not carry a TestFlight
+        // AppTransaction receipt yet. StoreKit transaction checks and server Sandbox API validation
+        // still enforce Sandbox-only delivery.
+        return true
+        #else
         guard #available(iOS 16.0, *), let result = try? await AppTransaction.shared,
               case .verified(let app) = result else { return false }
         return NativeCloudStoreKitOffer.isSandboxApp(environment: app.environment.rawValue.lowercased(),
                                                      bundle: app.bundleID, verified: true)
+        #endif
     }
 
     private func existingSubscriptionStatus(
@@ -182,6 +200,9 @@ final class NativeCloudPurchase: ObservableObject {
         do {
             async let sandboxCheck = Self.verifySandboxInstall()
             guard let candidate = try await configuration(expected), loadingID == id, current(expected), !busy else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=config_disabled")
+                #endif
                 if loadingID == id, current(expected), !busy {
                     offer = nil; products = []; billingRetryScope = nil
                     catalog.reset()
@@ -193,6 +214,9 @@ final class NativeCloudPurchase: ObservableObject {
             let sandbox = await sandboxCheck
             guard loadingID == id, current(expected), !busy else { return }
             guard sandbox else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=sandbox_check_failed")
+                #endif
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()
                 loadedScope = expected
@@ -208,12 +232,18 @@ final class NativeCloudPurchase: ObservableObject {
                         && subscription?.subscriptionPeriod.value == 1)
             }
             guard NativeCloudStoreKitCatalogProduct.validPair(catalogProducts) else {
+                #if DEBUG
+                NSLog("[LibzoraCloudStoreKit] stage=products_invalid count=%d", found.count)
+                #endif
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()
                 loadedScope = expected
                 result = .unavailable
                 return
             }
+            #if DEBUG
+            NSLog("[LibzoraCloudStoreKit] stage=ready count=%d", found.count)
+            #endif
             offer = candidate
             let orderedProducts = NativeCloudStoreKitProduct.all.compactMap { p in found.first { $0.id == p.productId } }
             products = orderedProducts
@@ -228,6 +258,9 @@ final class NativeCloudPurchase: ObservableObject {
                 billingRetryScope = expected
             }
         } catch {
+            #if DEBUG
+            NSLog("[LibzoraCloudStoreKit] stage=error code=%@", (error as? NativeFailure)?.code ?? String(describing: type(of: error)))
+            #endif
             if current(expected), loadingID == id, !busy {
                 offer = nil; products = []; billingRetryScope = nil
                 catalog.reset()

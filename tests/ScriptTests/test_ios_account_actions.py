@@ -70,13 +70,13 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('membership.retained.newExport', membership)
         self.assertNotIn('membership.retained.refresh', membership)
 
-    def test_invited_retention_is_not_wrapped_in_one_timeline_row(self):
+    def test_public_beta_section_removed_and_deletion_hides_when_server_disabled(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
-        section = membership.split('Section(L("邀请公测")) {', 1)[1].split(
-            'if membershipReads.officialFailed', 1)[0]
-        self.assertLess(section.index('retentionAccess(retention, scope: scope,'),
-                        section.index('TimelineView('))
-        self.assertIn('} else {\n                        TimelineView', section)
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        self.assertNotIn('Section(L("邀请公测"))', membership)
+        self.assertNotIn('暂时无法确认官方云订阅状态。', membership)
+        self.assertIn('removal.serverDisabled != true', account)
+        self.assertIn('onRefreshAccount: { Task { await loadRemovalOptions() } }', account)
 
     def test_export_rows_keep_their_hit_targets_and_safety_guards(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
@@ -114,7 +114,9 @@ class IOSAccountActionsTests(unittest.TestCase):
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
         self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
         self.assertIn('@State private var membershipPlansExpanded = false', membership)
-        self.assertIn('DisclosureGroup(L("会员方案"), isExpanded: $membershipPlansExpanded)', body)
+        self.assertNotIn('DisclosureGroup(L("会员方案")', body)
+        self.assertIn('accessibilityIdentifier("membership.plans.disclosure")', body)
+        self.assertIn('.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))', body)
         self.assertLess(body.index('membership.plans.disclosure'), body.index('Section(L("官方云空间"))'))
         self.assertLess(body.index('Section(L("官方云空间"))'), body.index('Section(devicesSectionHeader)'))
         header = (NATIVE / "NativeAccountUsage.swift").read_text(encoding="utf-8")
@@ -125,8 +127,7 @@ class IOSAccountActionsTests(unittest.TestCase):
 
     def test_cloud_subscription_section_shows_loading_before_unavailable(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
-        self.assertIn('NativeCloudCatalogPresentation.awaitingBetaAccess(', membership)
-        self.assertIn('accessibilityIdentifier("membership.cloud.loading")', membership)
+        self.assertIn('NativeCloudStoreKitSection(', membership)
         cloud = (NATIVE / "NativeCloudStoreKit.swift").read_text(encoding="utf-8")
         self.assertIn('NativeCloudCatalogPresentation.resolve(', cloud)
         self.assertIn('accessibilityIdentifier("membership.cloud.loading")', cloud)

@@ -114,7 +114,8 @@ public sealed class SyncBuyoutSession : IDisposable
             Token.ThrowIfCancellationRequested();
             return end;
         }
-        if (!grant.SyncAvailable || grant.ExpiresAt is not { } expiry || expiry <= _accounts.Clock.GetUtcNow())
+        var grantExpiry = grant.NeverExpires ? _initial.ExpiresAt : grant.ExpiresAt;
+        if (!grant.SyncAvailable || grantExpiry is not { } expiry || expiry <= _accounts.Clock.GetUtcNow())
             throw new DeviceFeatureRequiredException(OfficialCloudRequirement);
         LimitTo(_initial.ExpiresAt is { } sessionExpiry && sessionExpiry < expiry ? sessionExpiry : expiry);
         VerifiedOfficialCloud = grant;

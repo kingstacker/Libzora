@@ -78,7 +78,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             || string.IsNullOrWhiteSpace(_settings.EncryptionKey)))
             throw new InvalidOperationException("Enable the official cloud connection explicitly before writing.");
         var now = _accounts.Clock.GetUtcNow();
-        var live = ValidateAccount(await _accounts.GetStatusAsync(cancellationToken: token), _settings,
+        var status = await _accounts.GetStatusAsync(cancellationToken: token);
+        var live = ValidateAccount(status, _settings,
             _controlOrigin.AbsoluteUri.TrimEnd('/'), now);
         var saved = Interlocked.CompareExchange(ref _scope, live, null);
         if (saved is not null && saved != live) throw new SyncAuthExpiredException("Official cloud session changed during sync.");
@@ -102,9 +103,10 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         {
             // Runtime defense for every new object-store session, not a UI grant.
             var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
-            if (!storage.SyncAvailable || storage.ExpiresAt is not { } expires || expires <= _accounts.Clock.GetUtcNow())
+            var expires = storage.NeverExpires ? status.ExpiresAt : storage.ExpiresAt;
+            if (!storage.SyncAvailable || expires is not { } validUntil || validUntil <= _accounts.Clock.GetUtcNow())
                 throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
-            Volatile.Write(ref _productDeadline, expires.UtcTicks);
+            Volatile.Write(ref _productDeadline, validUntil.UtcTicks);
         }
         return live;
     }

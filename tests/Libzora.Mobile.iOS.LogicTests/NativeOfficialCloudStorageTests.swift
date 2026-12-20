@@ -142,7 +142,19 @@ import Foundation
         let otherPeriod = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
             expiresAtMs: wire(50), sessionExpiresAtMs: wire(100), usage: metered)
         precondition(otherPeriod.periodUsage(at: checked, checkedAt: checked) == nil)
-        print("Cloud period usage: scoped expiry, old-server absence, freshness and unlimited download bytes passed")
+        let betaUsage = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: nil, measuredSinceMs: wire(-20),
+            putRequests: 2, getRequests: 3, headRequests: 1, listRequests: 1, deleteRequests: 0,
+            downloadBytes: 4096, downloadUnlimited: true)
+        let betaCloud = Model(state: .available, quotaBytes: 500_000_000, remainingBytes: 499_000_000,
+            expiresAtMs: nil, sessionExpiresAtMs: wire(100), plan: "beta", syncOffered: true, syncUntil: wire(100),
+            usage: betaUsage, neverExpires: true)
+        precondition(betaCloud.display(at: checked, checkedAt: checked) == .capacity(total: 500_000_000, remaining: 499_000_000))
+        precondition(betaCloud.periodUsage(at: checked, checkedAt: checked) == betaUsage)
+        precondition(betaCloud.syncDeadline(at: checked, checkedAt: checked) == wire(100))
+        let missingExpiryWithoutFlag = Model(state: .available, quotaBytes: 500_000_000, remainingBytes: 499_000_000,
+            expiresAtMs: nil, sessionExpiresAtMs: wire(100), plan: "beta")
+        precondition(missingExpiryWithoutFlag.display(at: checked, checkedAt: checked) == .unavailable)
+        print("Cloud period usage: scoped expiry, non-expiring beta, old-server absence, freshness and unlimited download bytes passed")
 
         let oldDTO = """
         {"state":"notEnrolled","quotaBytes":0,"remainingBytes":0,"sessionExpiresAtMs":\(wire(100))}

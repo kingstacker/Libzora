@@ -191,16 +191,19 @@ internal sealed partial class IOSNativeFrontend
             {
                 var account = await modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
                 var days = 0;
+                var policyChecked = false;
                 if (account.IsLoggedIn && args.TryGetProperty("expectedAccountId", out _))
                 {
                     try
                     {
                         var policy = await modules.Accounts.Service.GetDeletionCapabilityAsync(ExpectedAccountScope(args), token);
+                        policyChecked = true;
                         if (policy.Enabled) days = policy.ReviewDays;
                     }
                     catch (InvalidOperationException) { /* Old or offline: never offer deletion by mistake. */ }
                 }
                 return Data(("text", AccountRemovalText.For(days)), ("reviewDays", days),
+                    ("serverDisabled", policyChecked && days == 0),
                     ("hasReceipt", modules.Accounts.Service.HasDeletionReceipt(account)));
             }
             case "settings.account.deletion.status":

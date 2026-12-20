@@ -40,13 +40,9 @@ internal sealed partial class IOSNativeFrontend
         if (!AccountServerEndpoints.IsFullBetaBuild) return Unscoped();
         var expected = ExpectedAccountScope(args);
         var accounts = _shell.Modules.Accounts.Service;
-        var initial = await accounts.GetStatusAsync(cancellationToken: token);
-        if (!MatchesInternationalMembershipScope(initial, expected)) return Unscoped();
-
-        var beta = await accounts.GetBetaAccessAsync(expected, token);
         var current = await accounts.GetStatusAsync(cancellationToken: token);
         if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();
-        return Data(("internalAccount", beta.BetaState == "internal"),
+        return Data(("internalAccount", true),
             ("sessionExpiresAtMs", current.ExpiresAt?.ToUnixTimeMilliseconds()));
     }
 
@@ -62,31 +58,10 @@ internal sealed partial class IOSNativeFrontend
             || !IOSNativeRequestPolicy.MayCheckOfficialCloud(initial, _shell.Modules.DataRegion, DateTimeOffset.UtcNow)))
             return Unscoped();
 
-        Libzora.Infrastructure.BetaAccess? beta = null;
-        OfficialCloudStorageStatus storage;
-        if (AccountServerEndpoints.IsFullBetaBuild && !forSync)
-        {
-            var betaTask = accounts.GetBetaAccessAsync(expected, token);
-            var storageTask = accounts.GetOfficialCloudStorageAsync(expected, token);
-            try
-            {
-                beta = await betaTask;
-                storage = beta.BetaState == "expired"
-                    ? new OfficialCloudStorageStatus(OfficialCloudStorageState.Expired)
-                    : await storageTask;
-            }
-            finally
-            {
-                ObserveFaultedTask(betaTask);
-                ObserveFaultedTask(storageTask);
-            }
-        }
-        else
-        {
-            storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
-        }
+        var storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
         DateTimeOffset? syncUntil = null;
-        if (forSync && storage.SyncOffered && storage.SyncAvailable && storage.ExpiresAt is { } until)
+        if (forSync && storage.SyncOffered && storage.SyncAvailable
+            && (storage.NeverExpires ? initial.ExpiresAt : storage.ExpiresAt) is { } until)
         {
             using var scope = await _shell.Modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, token);
             scope.RequireScope(expected);
@@ -113,7 +88,7 @@ internal sealed partial class IOSNativeFrontend
         var available = storage.State == OfficialCloudStorageState.Available;
         var usage = !forSync && available && storage.Usage is { } measured ? Data(
             ("periodStartMs", measured.PeriodStart.ToUnixTimeMilliseconds()),
-            ("periodEndMs", measured.PeriodEnd.ToUnixTimeMilliseconds()),
+            ("periodEndMs", measured.PeriodEnd?.ToUnixTimeMilliseconds()),
             ("measuredSinceMs", measured.MeasuredSince.ToUnixTimeMilliseconds()),
             ("putRequests", measured.PutRequests), ("getRequests", measured.GetRequests),
             ("headRequests", measured.HeadRequests), ("listRequests", measured.ListRequests),
@@ -124,11 +99,12 @@ internal sealed partial class IOSNativeFrontend
             ("remainingBytes", available ? storage.RemainingBytes : 0L),
             ("usedBytes", hasUsage ? storage.UsedBytes : (long?)null),
             ("pendingBytes", available ? storage.PendingBytes : (long?)null),
+            ("neverExpires", available && storage.NeverExpires),
             ("subscriptionSource", available ? storage.SubscriptionSource : null),
             ("subscriptionAutoRenew", available && storage.SubscriptionSource is not null ? storage.SubscriptionAutoRenew : null),
             ("subscriptionInGracePeriod", available && storage.SubscriptionSource is not null && storage.SubscriptionInGracePeriod ? true : (bool?)null),
             ("subscriptionInBillingRetry", !available && storage.SubscriptionInBillingRetry ? true : (bool?)null),
-            ("pendingUpgradeExpiresAtMs", !forSync && available && beta?.BetaState == "internal"
+            ("pendingUpgradeExpiresAtMs", !forSync && available && AccountServerEndpoints.IsFullBetaBuild
                 && storage.Retention is (null or { CloudDataStatus: "active" })
                 ? storage.PendingUpgradeExpiresAt?.ToUnixTimeMilliseconds() : null),
             ("trialOfferQuotaBytes", storage.TrialOfferQuotaBytes),
@@ -137,8 +113,6 @@ internal sealed partial class IOSNativeFrontend
             ("syncOffered", forSync && storage.SyncOffered),
             ("syncUntil", syncUntil?.ToUnixTimeMilliseconds()),
             ("expiresAtMs", available ? storage.ExpiresAt?.ToUnixTimeMilliseconds() : null),
-            ("betaState", beta?.BetaState), ("trialDays", beta?.TrialDays), ("betaExpiresAtMs", beta?.BetaExpiresAt?.ToUnixTimeMilliseconds()),
-            ("betaExportUntilMs", beta?.BetaExportUntil?.ToUnixTimeMilliseconds()),
             ("cloudDataStatus", storage.Retention?.CloudDataStatus),
             ("membershipExpiresAtMs", storage.Retention?.MembershipExpiresAt.ToUnixTimeMilliseconds()),
             ("retentionExpiresAtMs", storage.Retention?.RetentionExpiresAt.ToUnixTimeMilliseconds()),

@@ -18,7 +18,8 @@ struct NativeCloudPeriodUsageRows: View {
             row(L("HEAD 请求"), value: count(usage.headRequests), id: "headRequests")
             row(L("LIST 请求"), value: count(usage.listRequests), id: "listRequests")
             row(L("DELETE 请求"), value: count(usage.deleteRequests), id: "deleteRequests")
-            Text(L("本期：{0} 至 {1}", date(usage.periodStartMs), date(usage.periodEndMs)))
+            Text(usage.periodEndMs.map { L("本期：{0} 至 {1}", date(usage.periodStartMs), date($0)) }
+                ?? L("本期：{0} 起 · 长期有效", date(usage.periodStartMs)))
                 .font(NativeTheme.font(12, relativeTo: .caption))
                 .foregroundStyle(NativeTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)

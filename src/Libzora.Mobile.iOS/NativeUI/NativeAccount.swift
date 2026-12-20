@@ -13,6 +13,7 @@ struct NativeRemovalOptions: Decodable {
         let deleteTitle, deleteToken, deleteWarning, appleRequired, appleUnavailable, checkStatus, confirmHint: String
     }
     let reviewDays: Int
+    let serverDisabled: Bool?
     let text: Copy
 }
 
@@ -191,7 +192,9 @@ struct NativeAccountPage: View {
                 restartNotice
                 NativeMembershipSections(store: store, membershipReads: membershipReads, cloudPurchase: store.cloudPurchase,
                     membershipReadKey: key, paidCatalogAvailable: catalogAvailable,
-                    onSignOut: { confirmSignOut = true }, signingOut: signingOut, accountStatus: status) {
+                    onSignOut: { confirmSignOut = true },
+                    onRefreshAccount: { Task { await loadRemovalOptions() } },
+                    signingOut: signingOut, accountStatus: status) {
                     emailVerificationSection
                     accountSecuritySection
                     if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
@@ -563,7 +566,8 @@ struct NativeAccountPage: View {
     }
 
     @ViewBuilder private var closeAccountSection: some View {
-        if let removal, let scope = removalScope, scope == store.account?.scope {
+        if let removal, let scope = removalScope, scope == store.account?.scope,
+           removal.serverDisabled != true {
             Section {
                 Button(L("注销账号"), role: .destructive) {
                     guard removal.reviewDays > 0, scope == store.account?.scope else { return }

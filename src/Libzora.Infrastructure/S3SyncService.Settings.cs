@@ -378,14 +378,28 @@ public sealed partial class S3SyncService : ISyncService
     public async Task<S3SyncStatusSummary> GetStatusAsync(
         string deviceId,
         S3SyncSettings settings,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await ReadStatusAsync(deviceId, settings, Timeout.Infinite, cancellationToken))!;
+
+    /// <summary>Returns null while a transfer holds the baseline lock.</summary>
+    public Task<S3SyncStatusSummary?> TryGetStatusAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        CancellationToken cancellationToken = default) =>
+        ReadStatusAsync(deviceId, settings, 0, cancellationToken);
+
+    private async Task<S3SyncStatusSummary?> ReadStatusAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        int lockTimeout,
+        CancellationToken cancellationToken)
     {
         var normalized = S3SyncSettings.Normalize(settings);
         if (!_providers.TryGet(normalized, out _) || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken))
             return new S3SyncStatusSummary(null, 0, 0, 0, 0, 0, 0, null);
         deviceId = NormalizeDeviceId(deviceId);
         var storageIdentity = BuildStorageIdentity(normalized);
-        await _syncGate.WaitAsync(cancellationToken);
+        if (!await _syncGate.WaitAsync(lockTimeout, cancellationToken)) return null;
         try
         {
             var state = await LoadStateAsync(deviceId, storageIdentity, cancellationToken);

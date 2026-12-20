@@ -216,7 +216,7 @@ internal sealed partial class IOSNativeFrontend
             : !account.IsLoggedIn ? SyncAccessMessage(SyncBuyoutSession.SignIn)
             : verified is null ? UiText.Get("需要试用会员或永久会员。")
             : !owner ? SyncAccessMessage(SyncBuyoutSession.WrongAccount)
-            : await Task.Run(() => SyncSummaryAsync(stored, token), token);
+            : await Task.Run(() => SyncSummaryAsync(service, stored, token), token);
         // Reading the local profile and sync baseline can suspend. Never
         // bridge a previous session's credentials if scope changed meanwhile.
         var latest = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
@@ -279,13 +279,14 @@ internal sealed partial class IOSNativeFrontend
         ("bucket", value.Bucket), ("region", value.Region), ("pathStyle", value.PathStyle),
         ("skipTlsVerify", value.SkipTlsVerify), ("prefix", value.Prefix));
 
-    private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
+    private static async Task<string> SyncSummaryAsync(S3SyncService service, S3SyncStoredSettings stored, CancellationToken token)
     {
         if (stored.Suspended) return UiText.Get("同步已暂停，原配置已保留。请手动恢复同步。");
         if (!stored.Settings.ProviderChosenByUser) return UiText.Get("尚未启用同步");
         if (stored.Settings.Provider == SyncProvider.ICloud && !stored.Settings.Enabled) return "";
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
-        var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
+        var status = await service.TryGetStatusAsync(stored.DeviceId, stored.Settings, token);
+        if (status is null) return "";
         return status.LastSyncAt is { } last
             ? UiText.Get("上次同步 {0:yyyy/MM/dd HH:mm} · {1} 本", last.LocalDateTime, status.SnapshotBookCount)
                 + (status.PendingFileDownloadCount > 0 ? UiText.Get(" · {0} 个文件待下载", status.PendingFileDownloadCount) : "")

@@ -68,7 +68,8 @@ struct NativeSyncSettings: View {
 
     private var currentRun: NativeSyncRun? {
         guard let run = store.syncRun, run.scope == store.account?.scope,
-              run.providerID == form.selectedProviderID else { return nil }
+              !formLoaded || run.providerID == form.selectedProviderID
+                  || (accountBlocked && run.providerID == savedForm?.selectedProviderID) else { return nil }
         return run
     }
 
@@ -212,22 +213,7 @@ struct NativeSyncSettings: View {
                         VStack(alignment: .leading, spacing: 6) {
                             if busy { ProgressView().controlSize(.small) }
                             if let run = currentRun, status.isEmpty {
-                                if run.running {
-                                    if let total = run.totalFiles, total > 0 {
-                                        ProgressView(value: Double(run.completedFiles), total: Double(total))
-                                            .accessibilityLabel(L("同步进度"))
-                                        footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
-                                                             Int64(run.completedFiles), Int64(total)))
-                                    } else {
-                                        ProgressView().controlSize(.small)
-                                            .accessibilityLabel(L("同步进度"))
-                                    }
-                                }
-                                if !run.message.isEmpty {
-                                    footerCaption(run.message)
-                                        .textSelection(.enabled)
-                                        .accessibilityIdentifier("sync.status")
-                                }
+                                syncRunDetails(run)
                             } else if showSummary {
                                 footerCaption(summary)
                             }
@@ -240,6 +226,11 @@ struct NativeSyncSettings: View {
                             }
                         }
                     }
+                }
+            }
+            if let run = currentRun, accountBlocked || form.providerKind == nil {
+                Section {
+                    syncRunDetails(run)
                 }
             }
         }.disabled(busy || loading)
@@ -309,6 +300,27 @@ struct NativeSyncSettings: View {
                 iCloudChecking = false; iCloudCheckedScope = nil
                 accessRevision += 1; verifiedScope = nil; officialScope = nil; official = nil; officialAccess = nil
             }
+    }
+
+    private func syncRunDetails(_ run: NativeSyncRun) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if run.running {
+                if let total = run.totalFiles, total > 0 {
+                    ProgressView(value: Double(run.completedFiles), total: Double(total))
+                        .accessibilityLabel(L("同步进度"))
+                    footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
+                                         Int64(run.completedFiles), Int64(total)))
+                } else {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(L("同步进度"))
+                }
+            }
+            if !run.message.isEmpty {
+                footerCaption(run.message)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("sync.status")
+            }
+        }
     }
 
     @ViewBuilder private var personalConnectionSections: some View {

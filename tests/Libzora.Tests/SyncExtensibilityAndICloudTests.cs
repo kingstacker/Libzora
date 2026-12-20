@@ -123,11 +123,30 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
 
         // Fail after the first device uploads its files but before it can publish
         // a baseline. A fresh service must find those same objects on retry.
-        sharedRemote.FailSnapshotWrite = true;
-        await Assert.ThrowsAsync<IOException>(() => serviceA.SyncAsync(reloadedA.DeviceId, reloadedA.Settings));
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interrupt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sharedRemote.BeforeSnapshotWrite = async () =>
+        {
+            publishing.SetResult();
+            await interrupt.Task;
+            throw new IOException("Simulated interruption before snapshot publish.");
+        };
+        var firstSync = serviceA.SyncAsync(reloadedA.DeviceId, reloadedA.Settings);
+        try
+        {
+            await publishing.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var status = await serviceA.TryGetStatusAsync(reloadedA.DeviceId, reloadedA.Settings)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Null(status);
+        }
+        finally
+        {
+            interrupt.SetResult();
+        }
+        await Assert.ThrowsAsync<IOException>(() => firstSync);
         var uploadedFiles = sharedRemote.Objects.Keys.Order(StringComparer.Ordinal).ToArray();
         Assert.NotEmpty(uploadedFiles);
-        sharedRemote.FailSnapshotWrite = false;
+        sharedRemote.BeforeSnapshotWrite = null;
         var restarted = new S3SyncService(pathsA, protectorA, registry, new AllowAllFeatures());
         _ = await restarted.SyncAsync(reloadedA.DeviceId, reloadedA.Settings);
         Assert.Equal(uploadedFiles, sharedRemote.Objects.Keys
@@ -213,7 +232,7 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
 
     private sealed class InMemoryObjectStore : ISyncObjectStore
     {
-        public bool FailSnapshotWrite { get; set; }
+        public Func<Task>? BeforeSnapshotWrite { get; set; }
         public ConcurrentDictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(Objects.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal).ToArray());
@@ -226,14 +245,13 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
             var stream = new MemoryStream(data, writable: false);
             return Task.FromResult(new SyncObjectRead(stream, data.Length, stream));
         }
-        public Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null)
+        public async Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null)
         {
-            if (FailSnapshotWrite && key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
-                throw new IOException("Simulated interruption before snapshot publish.");
+            if (BeforeSnapshotWrite is { } beforeWrite && key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+                await beforeWrite();
             using var ms = new MemoryStream();
             input.CopyTo(ms);
             Objects[key] = ms.ToArray();
-            return Task.CompletedTask;
         }
         public Task DeleteAsync(string key, CancellationToken ct) { Objects.TryRemove(key, out _); return Task.CompletedTask; }
         public Task TestWriteAsync(string prefix, CancellationToken ct) => Task.CompletedTask;

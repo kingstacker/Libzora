@@ -576,9 +576,9 @@ struct NativeAccountPage: View {
                 .disabled(signingOut || removal.reviewDays <= 0)
                 .accessibilityIdentifier("account.deletion.open")
             } footer: {
-                accountFooterText(removal.reviewDays > 0
-                    ? L("注销申请一经接受，所有设备将立即失去账号访问。")
-                    : L("目前无法发起注销，请联网刷新后重试。"))
+                if removal.reviewDays <= 0 {
+                    accountFooterText(L("目前无法发起注销，请联网刷新后重试。"))
+                }
             }
         }
     }

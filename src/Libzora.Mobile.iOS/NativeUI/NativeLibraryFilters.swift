@@ -56,67 +56,87 @@ struct NativeLibraryFilterSheet: View {
     var body: some View {
         let _ = uiLocale
 
-        NavigationView {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                sectionTitle(L("阅读状态"))
-                                chipRow {
-                                    chip(L("全部"), selected: draft.readingStatus == nil,
-                                         identifier: "library.filters.option.status.all") { draft.readingStatus = nil }
-                                    chip(L("待读"), selected: draft.readingStatus == "0",
-                                         identifier: "library.filters.option.status.0") { draft.readingStatus = "0" }
-                                    chip(L("在读"), selected: draft.readingStatus == "1",
-                                         identifier: "library.filters.option.status.1") { draft.readingStatus = "1" }
-                                    chip(L("读完"), selected: draft.readingStatus == "2",
-                                         identifier: "library.filters.option.status.2") { draft.readingStatus = "2" }
-                                }
-                            }
-                        }
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                sectionTitle(L("格式"))
-                                chipRow {
-                                    chip(L("全部"), selected: draft.format == nil,
-                                         identifier: "library.filters.option.format.all") { draft.format = nil }
-                                    ForEach(options.formats, id: \.self) { format in
-                                        chip(format, selected: draft.format == format,
-                                             identifier: "library.filters.option.format.\(format)") { draft.format = format }
-                                    }
-                                }
-                            }
-                        }
-                        card {
-                            VStack(spacing: 0) {
-                                metadataLink(icon: "person", title: L("作者"), key: "author",
-                                             values: options.authors, selection: $draft.author)
-                                divider
-                                metadataLink(icon: "tag", title: L("标签"), key: "tag",
-                                             values: options.tags, selection: $draft.tag)
-                                divider
-                                metadataLink(icon: "square.stack.3d.up", title: L("分类"), key: "category",
-                                             values: options.categories, selection: $draft.category)
-                            }.padding(.vertical, 2)
-                        }
-                    }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 20)
+        Group {
+            if #available(iOS 16.0, *) {
+                NavigationStack {
+                    sheetContent
                 }
+            } else {
+                NavigationView {
+                    sheetContent
+                }.navigationViewStyle(.stack)
             }
-            .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-            .nativePageBar(
-                title: L("筛选书籍"),
-                backIdentifier: "library.filters.cancel",
-                topInset: 12,
-                onBack: { dismiss() },
-                trailing: .title(L("清除"), identifier: "library.filters.clear") {
+        }
+        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
+    }
+
+    private var sheetContent: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            sectionTitle(L("阅读状态"))
+                            chipRow {
+                                chip(L("全部"), selected: draft.readingStatus == nil,
+                                     identifier: "library.filters.option.status.all") { draft.readingStatus = nil }
+                                chip(L("待读"), selected: draft.readingStatus == "0",
+                                     identifier: "library.filters.option.status.0") { draft.readingStatus = "0" }
+                                chip(L("在读"), selected: draft.readingStatus == "1",
+                                     identifier: "library.filters.option.status.1") { draft.readingStatus = "1" }
+                                chip(L("读完"), selected: draft.readingStatus == "2",
+                                     identifier: "library.filters.option.status.2") { draft.readingStatus = "2" }
+                            }
+                        }
+                    }
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            sectionTitle(L("格式"))
+                            chipRow {
+                                chip(L("全部"), selected: draft.format == nil,
+                                     identifier: "library.filters.option.format.all") { draft.format = nil }
+                                ForEach(options.formats, id: \.self) { format in
+                                    chip(format, selected: draft.format == format,
+                                         identifier: "library.filters.option.format.\(format)") { draft.format = format }
+                                }
+                            }
+                        }
+                    }
+                    card {
+                        VStack(spacing: 0) {
+                            metadataLink(icon: "person", title: L("作者"), key: "author",
+                                         values: options.authors, selection: $draft.author)
+                            divider
+                            metadataLink(icon: "tag", title: L("标签"), key: "tag",
+                                         values: options.tags, selection: $draft.tag)
+                            divider
+                            metadataLink(icon: "square.stack.3d.up", title: L("分类"), key: "category",
+                                         values: options.categories, selection: $draft.category)
+                        }.padding(.vertical, 2)
+                    }
+                }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 20)
+            }
+        }
+        .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
+        .background(NativeMinimalBackButtonTitle().frame(width: 0, height: 0))
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
+        .modifier(NativeTransparentNavigationBar())
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel(L("返回"))
+                    .accessibilityIdentifier("library.filters.cancel")
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(L("清除")) {
                     let cleared = NativeLibraryFilterSelection()
                     draft = cleared
                     apply(cleared)
                 }
-            )
-        }.navigationViewStyle(.stack).font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
+                .accessibilityIdentifier("library.filters.clear")
+            }
+        }
     }
 
     private var bottomBar: some View {
@@ -211,6 +231,45 @@ struct NativeLibraryFilterSheet: View {
     }
 }
 
+/// The filter sheet draws its own ambient page; a system bar background would
+/// add a differently tinted band above the cards.
+private struct NativeTransparentNavigationBar: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) { content.toolbarBackground(.hidden, for: .navigationBar) }
+        else { content }
+    }
+}
+
+/// Keeps the system back button icon-only on pushed value sheets without
+/// replacing the native bar button or disrupting swipe-back alignment.
+private struct NativeMinimalBackButtonTitle: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.apply() }
+
+    final class Controller: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            apply()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            apply()
+        }
+
+        func apply() {
+            var current: UIViewController? = self
+            while let controller = current {
+                if controller.parent is UINavigationController {
+                    controller.navigationItem.backButtonDisplayMode = .minimal
+                    return
+                }
+                current = controller.parent
+            }
+        }
+    }
+}
+
 /// Uses the system glass material where available, with a solid fallback on older iOS.
 private struct NativeFilterGlass<S: Shape>: ViewModifier {
     let shape: S
@@ -279,22 +338,24 @@ private struct NativeLibraryFilterValuePage: View {
                         Text(L("没有找到匹配项")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
                             .padding(.top, 24)
                     }
-                }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
+                }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
             }
         }
         .background(NativeAmbientBackground())
-        .nativePageBar(
-            title: title,
-            topInset: 12,
-            trailing: .symbol(
-                searching ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searching ? L("关闭搜索{0}", title) : L("搜索{0}", title),
-                identifier: "library.filters.search.\(key)"
-            ) {
-                searching.toggle()
-                if searching { searchFocused = true } else { search = ""; searchFocused = false }
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
+        .modifier(NativeTransparentNavigationBar())
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    searching.toggle()
+                    if searching { searchFocused = true } else { search = ""; searchFocused = false }
+                } label: {
+                    Image(systemName: searching ? "xmark" : "magnifyingglass")
+                }
+                .accessibilityLabel(searching ? L("关闭搜索{0}", title) : L("搜索{0}", title))
+                .accessibilityIdentifier("library.filters.search.\(key)")
             }
-        )
+        }
     }
 
     private func option(_ label: String, value: String?, id: String) -> some View {

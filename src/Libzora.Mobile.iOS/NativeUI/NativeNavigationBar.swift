@@ -56,7 +56,6 @@ struct NativePageBarAction {
 struct NativePageBarModifier: ViewModifier {
     let title: String
     var backIdentifier: String? = nil
-    var topInset: CGFloat = 0
     var onBack: (() -> Void)? = nil
     var trailing: NativePageBarAction? = nil
 
@@ -82,7 +81,6 @@ struct NativePageBarModifier: ViewModifier {
                     trailing: trailing
                 )
                 .frame(height: 44)
-                .padding(.top, topInset)
             }
     }
 }
@@ -305,13 +303,11 @@ private struct NativeInteractivePopEnabler: UIViewControllerRepresentable {
 extension View {
     func nativePageBar(title: String,
                        backIdentifier: String? = nil,
-                       topInset: CGFloat = 0,
                        onBack: (() -> Void)? = nil,
                        trailing: NativePageBarAction? = nil) -> some View {
         modifier(NativePageBarModifier(
             title: title,
             backIdentifier: backIdentifier,
-            topInset: topInset,
             onBack: onBack,
             trailing: trailing
         ))

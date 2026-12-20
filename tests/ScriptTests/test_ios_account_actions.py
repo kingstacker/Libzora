@@ -146,6 +146,22 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('NativeSyncProviderOptionPage(', sync)
         self.assertIn('displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)] + personalProviders', sync)
         self.assertNotIn('chevron.up.chevron.down', sync)
+        self.assertIn('iCloudCheckedScope', sync)
+        self.assertIn('savedEnabled || suspended', sync)
+        body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]
+        self.assertLess(body.index('accessibilityIdentifier("sync.enable")'), body.index('iCloudReadinessSection'))
+
+    def test_profile_header_matches_account_page_and_unified_plan_names(self):
+        settings = (NATIVE / "NativeSettings.swift").read_text(encoding="utf-8")
+        models = (NATIVE / "NativeModels.swift").read_text(encoding="utf-8")
+        self.assertIn('.frame(width: 44, height: 44).accessibilityHidden(true)', settings)
+        self.assertIn('NativeTheme.font(20, relativeTo: .title3).weight(.semibold)', settings)
+        self.assertNotIn('试用订阅', settings)
+        self.assertNotIn('永久买断', settings)
+        self.assertNotIn('免费账户', settings)
+        self.assertNotIn('试用订阅', models)
+        self.assertNotIn('永久买断', models)
+        self.assertIn('case "trial": return region + " · " + membership.planExpiryText', settings)
 
     def test_pushed_pages_use_in_page_navigation_bar(self):
         nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")

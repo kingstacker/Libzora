@@ -161,13 +161,13 @@ struct AccountMembership: Decodable {
     var planName: String {
         switch plan {
         case "pro": return "Pro"
-        case "trial": return L("试用订阅")
-        case "lifetime": return L("永久买断")
-        default: return "Free"
+        case "trial": return L("免费试用")
+        case "lifetime": return L("永久会员")
+        default: return L("免费版")
         }
     }
     var planSummary: String {
-        if plan == "lifetime" { return L("永久买断") }
+        if plan == "lifetime" { return L("永久会员") }
         if plan == "pro" { return "Pro" }
         if plan == "trial" {
             if let expiry = featureExpiresAtDate {
@@ -195,7 +195,7 @@ struct AccountMembership: Decodable {
             return L("长期有效")
         }
         if plan == "trial", let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
-        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用订阅已到期") : L("永久免费")
+        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用已到期") : L("永久免费")
     }
     private static func date(_ text: String?) -> Date? {
         guard let text else { return nil }

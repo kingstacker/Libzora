@@ -1053,5 +1053,7 @@
   "自动续费扣款失败，Apple 正在重试扣款；请前往 Apple 订阅设置更新付款方式，无需重新购买。": "Renewal payment failed and Apple is retrying billing. Update your payment method in Apple Subscription Settings — no need to purchase again.",
   "当前已用空间超出套餐配额，新上传已暂停；仍可下载已有书籍，或在废纸篓彻底删除大文件并同步以释放空间。": "Your storage usage exceeds your plan quota, so new uploads are paused. You can still download existing books, or permanently delete large items from Trash and sync to free space.",
   "已超出配额（{0}）": "Over quota ({0})",
-  "当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。": "This uses the Apple sandbox and will not charge you. During Beta testing, both 5 GB and 20 GB plans include 500 MB of test storage. Subscriptions are tied to the current Libzora account, and cloud space follows the server-verified entitlement."
+  "当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。": "This uses the Apple sandbox and will not charge you. During Beta testing, both 5 GB and 20 GB plans include 500 MB of test storage. Subscriptions are tied to the current Libzora account, and cloud space follows the server-verified entitlement.",
+  "试用已到期": "Trial Expired",
+  "永久有效": "No expiration"
 }

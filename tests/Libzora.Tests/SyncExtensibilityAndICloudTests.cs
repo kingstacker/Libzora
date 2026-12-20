@@ -121,9 +121,17 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
         Assert.Equal("secret-bearer-token-xyz", reloadedA.Settings.ProviderSecrets?["accessToken"]);
         Assert.Equal("https://sync.example.com", reloadedA.Settings.ProviderOptions?["serverUrl"]);
 
-        // Sync Device A -> shared remote
-        _ = await serviceA.SyncAsync("device-a", reloadedA.Settings);
-        Assert.NotEmpty(sharedRemote.Objects);
+        // Fail after the first device uploads its files but before it can publish
+        // a baseline. A fresh service must find those same objects on retry.
+        sharedRemote.FailSnapshotWrite = true;
+        await Assert.ThrowsAsync<IOException>(() => serviceA.SyncAsync(reloadedA.DeviceId, reloadedA.Settings));
+        var uploadedFiles = sharedRemote.Objects.Keys.Order(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(uploadedFiles);
+        sharedRemote.FailSnapshotWrite = false;
+        var restarted = new S3SyncService(pathsA, protectorA, registry, new AllowAllFeatures());
+        _ = await restarted.SyncAsync(reloadedA.DeviceId, reloadedA.Settings);
+        Assert.Equal(uploadedFiles, sharedRemote.Objects.Keys
+            .Where(key => key.Contains("/objects/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         // Verify remote payload is genuinely client-side encrypted (no plaintext book content on server)
         Assert.All(sharedRemote.Objects.Values, payload =>
             Assert.DoesNotContain("Cross-device encrypted sync test content", Encoding.UTF8.GetString(payload), StringComparison.Ordinal));
@@ -205,6 +213,7 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
 
     private sealed class InMemoryObjectStore : ISyncObjectStore
     {
+        public bool FailSnapshotWrite { get; set; }
         public ConcurrentDictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(Objects.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal).ToArray());
@@ -219,6 +228,8 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
         }
         public Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null)
         {
+            if (FailSnapshotWrite && key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+                throw new IOException("Simulated interruption before snapshot publish.");
             using var ms = new MemoryStream();
             input.CopyTo(ms);
             Objects[key] = ms.ToArray();

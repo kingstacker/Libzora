@@ -232,6 +232,9 @@ public sealed record S3SyncSettings
     }
 }
 
+/// <summary>Progress through local file checks and uploads, including files already in the cloud.</summary>
+public sealed record S3SyncFileProgress(string Message, int Completed, int Total);
+
 public sealed record S3SyncResult(
     int DeviceCount,
     int BooksAdded,

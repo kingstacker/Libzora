@@ -284,6 +284,7 @@ final class NativeStore: ObservableObject {
     @Published var account: AccountStatus? {
         didSet {
             accountRevision += 1
+            if oldValue?.scope != account?.scope || account?.requiresDataRestart == true { syncRun = nil }
             if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
             syncPurchase.bind(self)
             cloudPurchase.bind(self)
@@ -343,7 +344,7 @@ final class NativeStore: ObservableObject {
         openQueuedReaderIfNeeded()
         restorePendingReaderIfNeeded()
     }
-    @Published var syncStatus = ""
+    @Published var syncRun: NativeSyncRun?
     @Published var requestedTab: Int?
     static let lastReaderKey = "libzora.reader.lastBookId"
     var pendingReaderRestore: String?
@@ -534,7 +535,7 @@ final class NativeStore: ObservableObject {
                 busyTotalBytes = nil
             }
             launchBrandOverlay?.isHidden = dataBusy
-        case "status": if event.channel == "sync" { syncStatus = event.message ?? "" }
+        case "syncProgress": applySyncProgress(event)
         case "aiText":
             if let id = event.sessionId {
                 session.receiveAiStream(
@@ -545,6 +546,7 @@ final class NativeStore: ObservableObject {
                     sources: event.sources ?? [])
             }
         case "restart":
+            syncRun = nil
             memberPerksUnlocked = false
             restartRequired = true
             dismissLaunchBrandCover()

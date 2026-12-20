@@ -66,6 +66,12 @@ struct NativeSyncSettings: View {
     @State private var readinessTask: Task<Void, Never>?
     @State private var readinessRevision = 0
 
+    private var currentRun: NativeSyncRun? {
+        guard let run = store.syncRun, run.scope == store.account?.scope,
+              run.providerID == form.selectedProviderID else { return nil }
+        return run
+    }
+
     var body: some View {
         NativeForm {
             Section {
@@ -174,7 +180,7 @@ struct NativeSyncSettings: View {
                     && savedForm?.selectedProviderID == form.selectedProviderID
                     && (!selectedOfficial || verifiedScope != nil)
                 let showActionSection = form.providerKind?.allowsConnectionFile == true
-                    || canRun || !managed || busy || showSummary || !status.isEmpty
+                    || canRun || !managed || busy || showSummary || !status.isEmpty || currentRun != nil
                 if showActionSection {
                     Section {
                         if form.providerKind?.allowsConnectionFile == true {
@@ -188,7 +194,7 @@ struct NativeSyncSettings: View {
                             }.accessibilityIdentifier("sync.connectionFile")
                         }
                         if canRun {
-                            Button(L("立即同步")) { perform("run") }
+                            Button(currentRun?.paused == true ? L("继续同步") : L("立即同步")) { perform("run") }
                                 .disabled(transferBlocked).accessibilityIdentifier("sync.run")
                         }
                         if !managed {
@@ -205,7 +211,26 @@ struct NativeSyncSettings: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
                             if busy { ProgressView().controlSize(.small) }
-                            if showSummary { footerCaption(summary) }
+                            if let run = currentRun, status.isEmpty {
+                                if run.running {
+                                    if let total = run.totalFiles, total > 0 {
+                                        ProgressView(value: Double(run.completedFiles), total: Double(total))
+                                            .accessibilityLabel(L("同步进度"))
+                                        footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
+                                                             Int64(run.completedFiles), Int64(total)))
+                                    } else {
+                                        ProgressView().controlSize(.small)
+                                            .accessibilityLabel(L("同步进度"))
+                                    }
+                                }
+                                if !run.message.isEmpty {
+                                    footerCaption(run.message)
+                                        .textSelection(.enabled)
+                                        .accessibilityIdentifier("sync.status")
+                                }
+                            } else if showSummary {
+                                footerCaption(summary)
+                            }
                             if !status.isEmpty {
                                 Text(status)
                                     .font(NativeTheme.font(12, relativeTo: .caption))
@@ -263,7 +288,9 @@ struct NativeSyncSettings: View {
                     reloadAccess()
                 }
             }
-            .onChange(of: store.syncStatus) { status = $0 }
+            .onChange(of: currentRun?.running) { running in
+                if running == false { reloadAccessOrDefer() }
+            }
             .onChange(of: form.selectedProviderID) { _ in refreshICloudReadiness() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 if !busy && verifiedScope == nil { reloadAccess() }
@@ -362,7 +389,8 @@ struct NativeSyncSettings: View {
     }
 
     private var transferBlocked: Bool {
-        accountBlocked || !hasLocalKey || (form.providerKind == .iCloud && !iCloudReadiness.canSync)
+        accountBlocked || !hasLocalKey || store.syncRun?.running == true
+            || (form.providerKind == .iCloud && !iCloudReadiness.canSync)
     }
 
     private var canRun: Bool {
@@ -630,10 +658,16 @@ struct NativeSyncSettings: View {
         guard operation != "run" || canRun else { return }
         guard operation != "save" || !saveBlocked else { return }
         let scope = currentScope
+        if operation == "run" {
+            guard let scope else { return }
+            status = ""
+            store.startSync(providerID: form.selectedProviderID, scope: scope)
+            return
+        }
         let generation = sessionGeneration
         let runAfterSave = managedDraft?.enabled == true && !form.enabled
         busy = true
-        status = operation == "run" ? L("正在同步…") : operation == "test" ? L("正在测试连接…") : ""
+        status = operation == "test" ? L("正在测试连接…") : ""
         actionTask = Task {
             defer { busy = false }
             do {
@@ -647,24 +681,18 @@ struct NativeSyncSettings: View {
                     return
                 }
                 guard let scope, scope == store.account?.scope, !Task.isCancelled else { return }
-                let body: [String: Any] = operation == "run"
-                    ? ["providerId": form.selectedProviderID]
-                    : ["settings": try (managedDraft ?? form).connectionArguments()]
-                let args = scope.bridgeArguments.merging(body) { _, next in next }
+                let body = try (managedDraft ?? form).connectionArguments()
+                let args = scope.bridgeArguments.merging(["settings": body]) { _, next in next }
                 if operation == "import" {
                     let imported: SyncForm = try await store.request("settings.sync.import", args)
                     guard !Task.isCancelled, scope == store.account?.scope, !accountBlocked else { return }
                     if imported.selectedProviderID != form.selectedProviderID { chooseProvider(imported.selectedProviderID) }
                     form = imported
                     status = L("参数已导入，请检查后点击保存。同步加密密钥保持本机原值。")
-                } else if operation == "test" || operation == "run" {
-                    let result: MessageResult = try await store.request("settings.sync.\(operation)", args)
+                } else if operation == "test" {
+                    let result: MessageResult = try await store.request("settings.sync.test", args)
                     guard !Task.isCancelled, scope == store.account?.scope else { return }
                     status = result.message + (result.warning.map { " " + $0 } ?? "")
-                    if operation == "run" {
-                        await load()
-                        try await store.refreshLibrary()
-                    }
                 } else {
                     try await store.command("settings.sync.\(operation)", args)
                     guard !Task.isCancelled, scope == store.account?.scope else { return }
@@ -676,13 +704,8 @@ struct NativeSyncSettings: View {
                         if runAfterSave {
                             guard !Task.isCancelled, scope == currentScope, !accountBlocked,
                                   managed, managedDraft?.selectedProviderID == form.selectedProviderID, canRun else { return }
-                            status = L("正在同步…")
-                            let runArgs = scope.bridgeArguments.merging(["providerId": form.selectedProviderID]) { _, next in next }
-                            let result: MessageResult = try await store.request("settings.sync.run", runArgs)
-                            guard !Task.isCancelled, scope == store.account?.scope else { return }
-                            status = result.message + (result.warning.map { " " + $0 } ?? "")
-                            await load()
-                            try await store.refreshLibrary()
+                            status = ""
+                            store.startSync(providerID: form.selectedProviderID, scope: scope)
                         } else if store.preferences.showBookSyncStatus { try await store.refreshLibrary() }
                     }
                 }

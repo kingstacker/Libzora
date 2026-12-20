@@ -14,7 +14,7 @@ public sealed record OfficialCloudStorageStatus(
     OfficialCloudPeriodUsage? Usage = null, bool NeverExpires = false)
 {
     public bool SyncAvailable => (Retention is null or { CloudDataStatus: "active" }) && SyncOffered && State == OfficialCloudStorageState.Available
-        && Plan is "beta" or "trial" or "cloud" or "cloud_plus" && (NeverExpires || ExpiresAt is not null);
+        && Plan is "trial" or "cloud" or "cloud_plus" && (NeverExpires || ExpiresAt is not null);
     // Subtract in two steps: an over-quota account can still have pending uploads.
     public long RemainingBytes => Math.Max(0, Math.Max(0, QuotaBytes - UsedBytes) - PendingBytes);
 }

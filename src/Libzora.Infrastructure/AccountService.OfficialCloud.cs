@@ -218,7 +218,7 @@ public sealed partial class AccountService
                 TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
                 SubscriptionInBillingRetry: inBillingRetry);
         // Unknown future tiers may still report quota, but do not label them with network-supplied copy.
-        var plan = reply.Plan is "beta" or "trial" or "cloud" or "cloud_plus" ? reply.Plan : null;
+        var plan = reply.Plan is "trial" or "cloud" or "cloud_plus" ? reply.Plan : null;
         // The quota may have been granted manually and cannot prove a subscription.
         // Only explicit evidence from the canonical environment may certify the
         // effective entitlement, and it does not grant local sync privileges.

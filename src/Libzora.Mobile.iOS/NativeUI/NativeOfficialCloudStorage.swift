@@ -161,7 +161,7 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         guard syncOffered == true, let syncUntil, syncUntil > 0,
               let sessionExpiresAtMs,
               case .capacity = display(at: now, checkedAt: checkedAt),
-              let plan, ["beta", "trial", "cloud", "cloud_plus"].contains(plan) else { return nil }
+              let plan, ["trial", "cloud", "cloud_plus"].contains(plan) else { return nil }
         var end = min(syncUntil, sessionExpiresAtMs,
                       Int64(checkedAt.addingTimeInterval(Self.freshness).timeIntervalSince1970 * 1000))
         if neverExpires != true {

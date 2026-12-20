@@ -48,7 +48,7 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Fact]
-    public async Task NonExpiringBetaPlanRequiresExplicitFlagAndSupportsPeriodUsage()
+    public async Task NonExpiringCloudPlanRequiresExplicitFlagAndSupportsPeriodUsage()
     {
         var since = DateTimeOffset.UtcNow.AddHours(-1);
         var usage = new Dictionary<string, object?>
@@ -61,7 +61,7 @@ public sealed class OfficialCloudStorageTests : IDisposable
         var neverExpires = true;
         using var handler = new AccountHttpHandler { OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = JsonContent.Create(new { version = 1, plan = "beta", quotaBytes = 500_000_000L,
+            Content = JsonContent.Create(new { version = 1, plan = "cloud", quotaBytes = 500_000_000L,
                 usedBytes = 100L, pendingBytes = 0L, expiresAt = (DateTimeOffset?)null, neverExpires, hasHistory = true, usage })
         }) };
         using var client = new HttpClient(handler);
@@ -69,7 +69,7 @@ public sealed class OfficialCloudStorageTests : IDisposable
         await SignInAsync(accounts);
         var active = await accounts.GetOfficialCloudStorageAsync();
         Assert.Equal(OfficialCloudStorageState.Available, active.State);
-        Assert.Equal("beta", active.Plan);
+        Assert.Equal("cloud", active.Plan);
         Assert.True(active.NeverExpires);
         Assert.Null(active.ExpiresAt);
         Assert.Equal(500_000_000L, active.QuotaBytes);

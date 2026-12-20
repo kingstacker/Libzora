@@ -154,14 +154,12 @@ struct AccountMembership: Decodable {
     var plan: String { plan(at: .now) }
     func plan(at now: Date) -> String {
         if tier == "lifetime" { return "lifetime" }
-        if tier == "beta", hasLifetimeFeatures, (featureExpiresAtDate.map { $0 > now } ?? true) { return "beta" }
         if tier == "pro", hasLifetimeFeatures, (featureExpiresAtDate.map { $0 > now } ?? true) { return "pro" }
         if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > now { return "trial" }
         return "free"
     }
     var planName: String {
         switch plan {
-        case "beta": return L("内测会员")
         case "pro": return "Pro"
         case "trial": return L("试用订阅")
         case "lifetime": return L("永久买断")
@@ -170,7 +168,6 @@ struct AccountMembership: Decodable {
     }
     var planSummary: String {
         if plan == "lifetime" { return L("永久买断") }
-        if plan == "beta" { return L("内测会员") }
         if plan == "pro" { return "Pro" }
         if plan == "trial" {
             if let expiry = featureExpiresAtDate {
@@ -191,9 +188,9 @@ struct AccountMembership: Decodable {
               end > start else { return nil }
         return Self.date(featureExpiresAt).map { min($0, end) } ?? end
     }
-    var isTrialExpired: Bool { plan != "lifetime" && plan != "beta" && plan != "pro" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
+    var isTrialExpired: Bool { plan != "lifetime" && plan != "pro" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
     var planExpiryText: String {
-        if plan == "beta" || plan == "pro" {
+        if plan == "pro" {
             if let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
             return L("长期有效")
         }

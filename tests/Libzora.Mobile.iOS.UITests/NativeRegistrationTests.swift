@@ -724,11 +724,7 @@ final class NativeAccountSecurityTests: XCTestCase {
     func testMembershipCardsOpenSeparatePlans() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
-        let plans = app.descendants(matching: .any)["membership.plans.disclosure"].firstMatch
-        XCTAssertTrue(plans.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.descendants(matching: .any)["membership.plan.free"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["account.officialCloud.paidUsage"].firstMatch.exists)
-        plans.tap()
         let free = app.descendants(matching: .any)["membership.plan.free"].firstMatch
         XCTAssertTrue(free.waitForExistence(timeout: 15))
         XCTAssertTrue(wait { free.value as? String == "当前方案" })

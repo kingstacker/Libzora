@@ -102,7 +102,7 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('case .kick: return L("踢出设备？")', membership)
         self.assertIn('return retained ? L("导出官方云备份？") : L("导出公测云端备份？")', membership)
 
-    def test_cloud_space_is_below_collapsed_membership_plans(self):
+    def test_cloud_space_is_below_always_visible_membership_plans(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         form = account.split('private var signedInForm: some View {', 1)[1].split('.textInputAutocapitalization', 1)[0]
         self.assertIn('emailVerificationSection', form)
@@ -113,11 +113,12 @@ class IOSAccountActionsTests(unittest.TestCase):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
         self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
-        self.assertIn('@State private var membershipPlansExpanded = false', membership)
+        self.assertNotIn('membershipPlansExpanded', membership)
         self.assertNotIn('DisclosureGroup(L("会员方案")', body)
-        self.assertIn('accessibilityIdentifier("membership.plans.disclosure")', body)
+        self.assertNotIn('membership.plans.disclosure', body)
+        self.assertIn('Text(L("会员方案"))', body)
         self.assertIn('.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))', body)
-        self.assertLess(body.index('membership.plans.disclosure'), body.index('Section(L("官方云空间"))'))
+        self.assertLess(body.index('Text(L("会员方案"))'), body.index('Section(L("官方云空间"))'))
         self.assertLess(body.index('Section(L("官方云空间"))'), body.index('Section(devicesSectionHeader)'))
         header = (NATIVE / "NativeAccountUsage.swift").read_text(encoding="utf-8")
         self.assertNotIn('NativeAccountPaidCloudUsage', header)

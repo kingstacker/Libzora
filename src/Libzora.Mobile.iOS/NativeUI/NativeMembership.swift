@@ -36,7 +36,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
 
     @State private var confirmationAlert: ConfirmationAlert?
     @State private var selectedPlan: NativeMembershipPlan?
-    @State private var membershipPlansExpanded = false
     @State private var trialError = ""
     @State private var exportingBeta = false
     @State private var cloudPresentationClock = Date.distantPast
@@ -172,13 +171,8 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 return (NativeMembershipPlan.cloud.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud"))
             case "cloud_plus":
                 return (NativeMembershipPlan.cloudPlus.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud_plus"))
-            case "beta":
-                return (L("内测会员"), NativeTheme.planAccent("trial"))
             default: break
             }
-        }
-        if verifiedMember?.plan(at: now) == "beta" {
-            return (L("内测会员"), NativeTheme.planAccent("trial"))
         }
         guard let plan = confirmedCurrentPlan(at: now) else { return nil }
         switch plan {
@@ -192,7 +186,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     private func headerExpiry(at now: Date) -> String? {
         if let obs = cloudObservation,
            case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true),
-           let plan = obs.value.plan, ["beta", "cloud", "cloud_plus"].contains(plan) {
+           let plan = obs.value.plan, ["cloud", "cloud_plus"].contains(plan) {
             if obs.value.neverExpires == true { return L("长期有效") }
             if let ms = obs.value.expiresAtMs, ms > 0 {
                 let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
@@ -200,9 +194,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     return L("有效至 {0}", NativeOfficialCloudStorage.formatExpiry(date, locale: NativeLocalization.locale))
                 }
             }
-        }
-        if verifiedMember?.plan(at: now) == "beta", let text = verifiedMember?.planExpiryText, !text.isEmpty {
-            return text
         }
         if confirmedCurrentPlan(at: now) == .trial, let text = verifiedMember?.planExpiryText, !text.isEmpty {
             return text
@@ -226,25 +217,16 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 }
             }
             Section {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        membershipPlansExpanded.toggle()
+                TimelineView(.explicit(cloudRedrawDates)) { context in
+                    NativeMembershipCards(currentPlan: confirmedCurrentPlan(at: max(.now, context.date)), cloudPlans: officialCloudPlans,
+                        activeCloudProduct: activeCloudProduct(at: max(.now, context.date)),
+                        ownsLifetime: verifiedMember?.appleStoreKitLifetime == true
+                            || verifiedMember?.manualLifetime == true || currentPlan == .lifetime,
+                        trialPreviouslyUsed: verifiedMember?.claimedTrialEnd.map { $0 <= presentationTime } == true,
+                        cloudUpgradePending: upgradeDeadline(at: max(.now, context.date)) != nil) { plan in
+                        selectedPlan = plan
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(L("会员方案"))
-                            .font(NativeTheme.font())
-                            .foregroundStyle(NativeTheme.ink)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .rotationEffect(.degrees(membershipPlansExpanded ? 90 : 0))
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("membership.plans.disclosure")
                 // A single typed selection activates a link whose destination
                 // already belongs to that plan. A boolean plus a changing
                 // destination can push the previous (initially Free) plan.
@@ -257,25 +239,13 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                         ForEach(officialCloudPlans) { planLink($0) }
                     }
                 }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } header: {
+                Text(L("会员方案"))
             }
-            if membershipPlansExpanded {
-                Section {
-                    TimelineView(.explicit(cloudRedrawDates)) { context in
-                        NativeMembershipCards(currentPlan: confirmedCurrentPlan(at: max(.now, context.date)), cloudPlans: officialCloudPlans,
-                            activeCloudProduct: activeCloudProduct(at: max(.now, context.date)),
-                            ownsLifetime: verifiedMember?.appleStoreKitLifetime == true
-                                || verifiedMember?.manualLifetime == true || currentPlan == .lifetime,
-                            trialPreviouslyUsed: verifiedMember?.claimedTrialEnd.map { $0 <= presentationTime } == true,
-                            cloudUpgradePending: upgradeDeadline(at: max(.now, context.date)) != nil) { plan in
-                            selectedPlan = plan
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            }
-            // Space and membership-period usage always remain visible below the collapsed catalog.
+            // Space and membership-period usage remain immediately below the plans catalog.
             if let scope = cloudScope, let observation = cloudObservation {
                 let activeQuota = observation.value.activeQuotaSummary(
                     at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true)
@@ -372,7 +342,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             }
         }
         .onChange(of: membershipReadKey.identity?.scope) { _ in
-            membershipPlansExpanded = false
             selectedPlan = nil
             confirmationAlert = nil
             trialQuote = nil

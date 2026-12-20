@@ -105,23 +105,16 @@ struct NativeLibraryFilterSheet: View {
             }
             .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-            .navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .modifier(NativeTransparentNavigationBar())
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel(L("返回"))
-                        .accessibilityIdentifier("library.filters.cancel")
+            .nativePageBar(
+                title: L("筛选书籍"),
+                backIdentifier: "library.filters.cancel",
+                onBack: { dismiss() },
+                trailing: .title(L("清除"), identifier: "library.filters.clear") {
+                    let cleared = NativeLibraryFilterSelection()
+                    draft = cleared
+                    apply(cleared)
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(L("清除")) {
-                        let cleared = NativeLibraryFilterSelection()
-                        draft = cleared
-                        apply(cleared)
-                    }
-                    .accessibilityIdentifier("library.filters.clear")
-                }
-            }
+            )
         }.navigationViewStyle(.stack).font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
     }
 
@@ -217,15 +210,6 @@ struct NativeLibraryFilterSheet: View {
     }
 }
 
-/// The filter sheet draws its own ambient page; a system bar background would
-/// add a differently tinted band above the cards.
-private struct NativeTransparentNavigationBar: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) { content.toolbarBackground(.hidden, for: .navigationBar) }
-        else { content }
-    }
-}
-
 /// Uses the system glass material where available, with a solid fallback on older iOS.
 private struct NativeFilterGlass<S: Shape>: ViewModifier {
     let shape: S
@@ -298,20 +282,17 @@ private struct NativeLibraryFilterValuePage: View {
             }
         }
         .background(NativeAmbientBackground())
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    searching.toggle()
-                    if searching { searchFocused = true } else { search = ""; searchFocused = false }
-                } label: {
-                    Image(systemName: searching ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 15))
-                }.accessibilityLabel(searching ? L("关闭搜索{0}", title) : L("搜索{0}", title))
-                    .accessibilityIdentifier("library.filters.search.\(key)")
+        .nativePageBar(
+            title: title,
+            trailing: .symbol(
+                searching ? "xmark" : "magnifyingglass",
+                accessibilityLabel: searching ? L("关闭搜索{0}", title) : L("搜索{0}", title),
+                identifier: "library.filters.search.\(key)"
+            ) {
+                searching.toggle()
+                if searching { searchFocused = true } else { search = ""; searchFocused = false }
             }
-        }
+        )
     }
 
     private func option(_ label: String, value: String?, id: String) -> some View {

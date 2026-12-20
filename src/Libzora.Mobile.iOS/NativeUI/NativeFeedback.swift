@@ -65,10 +65,7 @@ struct NativeFeedbackPage: View {
                 }
             }
         }
-        .navigationTitle(L("问题反馈"))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("问题反馈"))
     }
 }
 
@@ -96,27 +93,24 @@ private struct NativeDiagnosticPreview: View {
                 ProgressView().padding()
             }
         }
-        .navigationTitle(L("诊断日志"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    guard let report, !report.isEmpty, !sharing else { return }
-                    sharing = true
-                    Task {
-                        defer { sharing = false }
-                        do { let _: Bool = try await store.request("diagnostics.share", ["preview": report]) }
-                        catch { failed = true }
-                    }
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
+        .background(NativeTheme.page)
+        .nativePageBar(
+            title: L("诊断日志"),
+            trailing: .symbol(
+                "square.and.arrow.up",
+                disabled: failed || sharing || report?.isEmpty != false,
+                accessibilityLabel: L("分享日志"),
+                identifier: "diagnostics.share"
+            ) {
+                guard let report, !report.isEmpty, !sharing else { return }
+                sharing = true
+                Task {
+                    defer { sharing = false }
+                    do { let _: Bool = try await store.request("diagnostics.share", ["preview": report]) }
+                    catch { failed = true }
                 }
-                .accessibilityLabel(L("分享日志"))
-                .accessibilityIdentifier("diagnostics.share")
-                .disabled(failed || sharing || report?.isEmpty != false)
             }
-        }
+        )
         .task {
             do { report = try await store.request("diagnostics.preview") }
             catch { if !Task.isCancelled { failed = true } }

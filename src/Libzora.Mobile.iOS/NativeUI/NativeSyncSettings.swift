@@ -217,8 +217,7 @@ struct NativeSyncSettings: View {
                     NativeBackupPage(store: store)
                 } label: { EmptyView() }.hidden()
             }
-            .navigationTitle(L("同步")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
+            .nativePageBar(title: L("同步"))
             .task(id: store.account?.scope) { await load() }
             .task(id: verifiedAccess) {
                 guard let access = verifiedAccess, await access.reachedDeadline(),
@@ -651,10 +650,7 @@ private struct NativeSyncProviderOptionPage: View {
                 }
             }
         }
-        .navigationTitle(L("同步方式"))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("同步方式"))
     }
 }
 

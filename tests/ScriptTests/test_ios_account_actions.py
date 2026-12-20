@@ -147,6 +147,18 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('displayName: L("官方云同步"), providerId: NativeSyncProviderKind.officialCloud.bridgeID)] + personalProviders', sync)
         self.assertNotIn('chevron.up.chevron.down', sync)
 
+    def test_pushed_pages_use_in_page_navigation_bar(self):
+        nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")
+        self.assertIn('struct NativePageBarModifier: ViewModifier', nav)
+        self.assertIn('struct NativeInPageUINavigationBar: UIViewRepresentable', nav)
+        self.assertIn('objc_setAssociatedObject(navigation, &interactivePopDelegateKey', nav)
+        for path in NATIVE.glob("*.swift"):
+            self.assertNotIn('nativeBackButton(', path.read_text(encoding="utf-8"), path.name)
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        self.assertIn('backIdentifier: "account.back"', account)
+        for name in ("NativeSyncSettings.swift", "NativeSettings.swift", "NativeTrash.swift", "NativeFeedback.swift"):
+            self.assertIn('.nativePageBar(', (NATIVE / name).read_text(encoding="utf-8"), name)
+
 
 if __name__ == "__main__":
     unittest.main()

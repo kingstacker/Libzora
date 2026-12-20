@@ -5,16 +5,14 @@ struct NativeSpeechSettingsPage: View {
     @ObservedObject var store: NativeStore
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        NativeSpeechSettings(store: store, close: { dismiss() })
-            .navigationTitle(L("朗读设置"))
-            .navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
+        NativeSpeechSettings(store: store, close: { dismiss() }, usesInPageNavigationBar: true)
     }
 }
 
 struct NativeSpeechSettings: View {
     @ObservedObject var store: NativeStore
     let close: () -> Void
+    var usesInPageNavigationBar = false
     @State private var voices: [SpeechVoice] = []
     @State private var fishVoices: [SpeechVoice] = []
     @State private var customVoices: [SpeechVoice] = []
@@ -166,23 +164,7 @@ struct NativeSpeechSettings: View {
             }
         }
         .disabled(!ready || busy)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L("保存")) {
-                    busy = true
-                    store.perform {
-                        defer { busy = false; apiKey = "" }
-                        try await store.command("settings.speech.save", [
-                            "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
-                            "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
-                        ])
-                        close()
-                    }
-                }
-                .disabled(!ready || busy)
-                .accessibilityIdentifier("speech.save")
-            }
-        }
+        .modifier(speechChrome)
         .task {
             do {
                 let value: SpeechSnapshot = try await store.request("settings.speech.get")
@@ -312,6 +294,49 @@ struct NativeSpeechSettings: View {
         }
     }
 
+    private var speechChrome: NativeSpeechChromeModifier {
+        NativeSpeechChromeModifier(
+            usesInPageNavigationBar: usesInPageNavigationBar,
+            disabled: !ready || busy,
+            save: saveSpeechSettings
+        )
+    }
+
+    private func saveSpeechSettings() {
+        busy = true
+        store.perform {
+            defer { busy = false; apiKey = "" }
+            try await store.command("settings.speech.save", [
+                "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
+                "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
+            ])
+            close()
+        }
+    }
+
     private var zhVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("zh") } }
     private var enVoices: [SpeechVoice] { voices.filter { ($0.culture ?? "").lowercased().hasPrefix("en") } }
+}
+
+private struct NativeSpeechChromeModifier: ViewModifier {
+    let usesInPageNavigationBar: Bool
+    let disabled: Bool
+    let save: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if usesInPageNavigationBar {
+            content.nativePageBar(
+                title: L("朗读设置"),
+                trailing: .title(L("保存"), disabled: disabled, identifier: "speech.save", action: save)
+            )
+        } else {
+            content.toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("保存"), action: save)
+                        .disabled(disabled)
+                        .accessibilityIdentifier("speech.save")
+                }
+            }
+        }
+    }
 }

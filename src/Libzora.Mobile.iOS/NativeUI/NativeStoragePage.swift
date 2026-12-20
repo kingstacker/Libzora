@@ -82,9 +82,7 @@ struct NativeStoragePage: View {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
             }
         }
-        .navigationTitle(L("存储占用"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
+        .nativePageBar(title: L("存储占用"))
         .task { await loadBreakdown() }
         .refreshable { await loadBreakdown() }
     }

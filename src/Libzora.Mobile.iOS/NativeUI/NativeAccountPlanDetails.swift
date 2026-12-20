@@ -186,9 +186,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
 
             actions
         }
-        .navigationTitle(L("会员权益"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
+        .nativePageBar(title: L("会员权益"))
         .modifier(NativeHideTabBar())
     }
 

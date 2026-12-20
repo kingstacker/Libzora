@@ -148,7 +148,7 @@ struct NativeProfilePage: View {
                     profileRow(title: NativeLocalization.compact("speech", fallback: L("朗读设置")))
                 }.accessibilityLabel(L("朗读设置")).accessibilityIdentifier("profile.speech")
                 cardDivider()
-                NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
+                NavigationLink { NativeDictionary(store: store, initialTerm: "") } label: {
                     profileRow(title: L("本地词典"))
                 }.accessibilityIdentifier("profile.dictionary")
                 cardDivider()
@@ -478,10 +478,7 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
                 }
             }
         }
-        .navigationTitle(title())
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: title())
     }
 }
 
@@ -523,8 +520,7 @@ struct NativeBackupPage: View {
                 }
             }
         }
-        .navigationTitle(L("备份与恢复")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("备份与恢复"))
     }
 
     private func run(_ restore: Bool) {
@@ -569,8 +565,7 @@ struct NativeAboutPage: View {
                 NativeSettingsRow(title: L("开发者"), value: "kingstacker", chevron: false, verticalPadding: 2)
             }
         }
-        .navigationTitle(L("关于")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("关于"))
     }
 }
 
@@ -633,8 +628,7 @@ struct NativeLibrarySettings: View {
                 }))
             }
         }
-        .navigationTitle(L("书库设置")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("书库设置"))
     }
 
     private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
@@ -713,9 +707,10 @@ struct NativeAiSettings: View {
                 }
             }
         }.disabled(loading || busy)
-            .navigationTitle(L("AI 接口")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) { run(test: false) }.disabled(busy || loading) }
+            .nativePageBar(
+                title: L("AI 接口"),
+                trailing: .title(L("保存"), disabled: busy || loading) { run(test: false) }
+            )
             .task {
                 loading = true
                 defer { loading = false }
@@ -871,12 +866,13 @@ struct NativeEmailSettings: View {
             }
         }.textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
             .modifier(NativeScrollDismissesKeyboard())
-            .navigationTitle(L("发送到 Kindle")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) {
-                busy = true
-                store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
-            }.disabled(loading || busy) }
+            .nativePageBar(
+                title: L("发送到 Kindle"),
+                trailing: .title(L("保存"), disabled: loading || busy) {
+                    busy = true
+                    store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
+                }
+            )
             .task {
                 defer { loading = false }
                 do { form = try await store.request("settings.kindle.get") }

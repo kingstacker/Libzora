@@ -70,7 +70,9 @@ struct NativeAccountPage: View {
         } else {
             Text(L("当前书库暂不支持账号服务，仍可在本地阅读。"))
                 .padding()
-                .nativeBackButton()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(NativeAmbientBackground())
+                .nativePageBar(title: "")
         }
     }
 
@@ -83,10 +85,10 @@ struct NativeAccountPage: View {
                                       loadError: status)
             }
         }
-        .navigationTitle(store.account?.isLoggedIn == true ? L("用户账号") : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton(identifier: "account.back")
+        .nativePageBar(
+            title: store.account?.isLoggedIn == true ? L("用户账号") : "",
+            backIdentifier: "account.back"
+        )
         .modifier(NativeHideTabBar())
         .alert(L("退出登录？"), isPresented: $confirmSignOut) {
             Button(L("退出登录"), role: .destructive) { signOut() }

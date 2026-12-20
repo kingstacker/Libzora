@@ -46,9 +46,7 @@ struct NativePrivacySettings: View {
             await appleRefund.refresh(refundScope, in: store)
         }
         .disabled(busy)
-        .navigationTitle(L("隐私授权"))
-        .navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("隐私授权"))
     }
 
     private func permission(_ title: String, granted: Bool) -> some View {

@@ -561,7 +561,7 @@ struct NativeSyncSettings: View {
                 let now = Date()
                 official = .init(value: snapshot, receivedAt: now)
                 officialFailed = snapshot.state == .unavailable
-                if !snapshot.syncOffered && form.providerKind == .officialCloud {
+                if snapshot.syncOffered != true && form.providerKind == .officialCloud {
                     form = value.settings
                     if allowed { refreshICloudReadiness() }
                 }

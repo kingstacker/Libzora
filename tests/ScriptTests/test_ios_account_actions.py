@@ -180,6 +180,8 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('benefit(L("试用期内包含 Pro 功能"), id: "trialIncludesPro")', details)
         self.assertNotIn('官方云同步试用', membership)
         self.assertNotIn('membership.trial.status', membership)
+        self.assertIn('Text(L("已领取"))', membership)
+        self.assertIn('accessibilityIdentifier("membership.trial.claimed")', membership)
 
     def test_pushed_pages_use_in_page_navigation_bar(self):
         nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")

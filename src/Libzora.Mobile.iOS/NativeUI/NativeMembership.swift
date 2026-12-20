@@ -482,15 +482,23 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     }
                 }
             }
-            if plan == .trial, claimableTrialScope != nil || !trialError.isEmpty {
-                Section {
-                    if let scope = claimableTrialScope, let days = displayedDays {
-                        claimButton(scope, days: days)
-                    }
-                    if !trialError.isEmpty {
-                        Text(trialError)
-                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.warning)
+            if plan == .trial {
+                let trialClaimed = verifiedMember?.trialClaimed == true || currentPlan == .trial
+                if claimableTrialScope != nil || trialClaimed || !trialError.isEmpty {
+                    Section {
+                        if let scope = claimableTrialScope, let days = displayedDays {
+                            claimButton(scope, days: days)
+                        } else if trialClaimed {
+                            Text(L("已领取"))
+                                .font(NativeTheme.font(15))
+                                .foregroundStyle(NativeTheme.secondary)
+                                .accessibilityIdentifier("membership.trial.claimed")
+                        }
+                        if !trialError.isEmpty {
+                            Text(trialError)
+                                .font(NativeTheme.font(13, relativeTo: .subheadline))
+                                .foregroundStyle(NativeTheme.warning)
+                        }
                     }
                 }
             }

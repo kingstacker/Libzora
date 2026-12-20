@@ -64,9 +64,9 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
     public Task<SyncBuyoutSession> TrackSyncAsync(SyncProvider provider, CancellationToken token) =>
         SyncBuyoutSession.OpenAsync(accounts, this, MemberEntitlements.SyncFeature(provider), token);
 
-    public async Task KickAsync(Guid device, CancellationToken token = default)
+    public async Task KickAsync(Guid device, CancellationToken token = default, AccountChangeScope? expectedScope = null)
     {
-        await accounts.MemberActionAsync("devices/" + device + "/kick", token);
+        await accounts.MemberActionAsync("devices/" + device + "/kick", token, expectedScope);
         var current = await accounts.GetDeviceAsync(token);
         if (current.DeviceId == device) await accounts.GetStatusAsync(validateSession: true, cancellationToken: token);
     }

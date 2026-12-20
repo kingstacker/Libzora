@@ -408,8 +408,8 @@
             <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
             <Setter Property="Transitions" Value="{x:Null}" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1.5" />
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Padding" Value="4,6,4,5" />
             <Setter Property="MinWidth" Value="0" />
@@ -421,11 +421,9 @@
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:pointerover">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:pressed">
             <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton.selected">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
@@ -433,8 +431,7 @@
             <Setter Property="BorderThickness" Value="1.5" />
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:focus-visible">
-            <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
-            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.accountAvatarFooterAction">
             <Setter Property="FontSize" Value="12" />
@@ -1288,6 +1285,9 @@
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
             <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Grid.settingsPage">
+            <Setter Property="MaxWidth" Value="1120" />
         </Style>
         <Style Selector="Grid.settingsPage TextBox, Grid.settingsPage ComboBox, Grid.settingsPage NumericUpDown">
             <Setter Property="MinHeight" Value="38" />

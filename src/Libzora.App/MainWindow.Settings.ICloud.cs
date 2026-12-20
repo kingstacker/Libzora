@@ -14,7 +14,8 @@ public partial class MainWindow
     {
         _iCloudReadinessCancellation?.Cancel();
         var version = ++_iCloudReadinessVersion;
-        if (SelectedSyncProvider != SyncProvider.ICloud || _lifetimeCancellation.IsCancellationRequested) return;
+        if (SelectedSyncProvider != SyncProvider.ICloud || IsSelectedDesktopCloudSyncRestricted
+            || _lifetimeCancellation.IsCancellationRequested) return;
         _iCloudReadiness = new(SyncProviderReadinessState.Checking);
         UpdateS3SettingsActions();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
@@ -31,8 +32,11 @@ public partial class MainWindow
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             if (version == _iCloudReadinessVersion && !cancellation.IsCancellationRequested)
-                _iCloudReadiness = new(SyncProviderReadinessState.Unavailable,
-                    exception is DeviceFeatureRequiredException ? UiText.Localize(exception.Message) : UiText.Get("iCloud 暂不可用"));
+                _iCloudReadiness = new(SyncProviderReadinessState.Unavailable, exception is DeviceFeatureRequiredException
+                    ? exception.Message == SyncBuyoutSession.Requirement
+                        ? UiText.Get("当前账号暂无 iCloud 同步权益。")
+                        : UiText.Localize(exception.Message)
+                    : null);
         }
         finally
         {
@@ -49,6 +53,7 @@ public partial class MainWindow
         SetLocalizedStatusText(ICloudReadinessDetailText,
             () => _iCloudReadiness.Message is { } message ? UiText.Localize(message) : string.Empty);
         ICloudReadinessDetailText.IsVisible = !string.IsNullOrWhiteSpace(_iCloudReadiness.Message);
+        ICloudHelpText.IsVisible = _iCloudReadiness.CanSync;
         var interactive = !_s3SyncBusy && !_s3SettingsSaving;
         var enabled = S3SyncEnabledCheck.IsChecked == true;
         ICloudRecheckButton.IsVisible = !_iCloudReadiness.CanSync && _iCloudReadiness.State != SyncProviderReadinessState.Checking;

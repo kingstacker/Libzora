@@ -12,7 +12,8 @@ internal static class DesktopApplicationBootstrap
         IBookLibraryService? library = null,
         IBookFormatConverter? formatConverter = null,
         AppServices? services = null,
-        AppSettings? startupSettings = null)
+        AppSettings? startupSettings = null,
+        bool? requireInternalBetaForCloudSync = null)
     {
         var resolvedPaths = paths ?? services?.Paths
             ?? new AppPaths(AppRootConfiguration.ResolveRoot(AppContext.BaseDirectory));
@@ -41,6 +42,8 @@ internal static class DesktopApplicationBootstrap
                 : AccountServerEndpoints.IsDesktopFixture && services?.UseOfficialCloudSandbox != true
                     ? null : services?.OfficialCloudCacheRoot,
             UseOfficialCloudSandbox = AccountServerEndpoints.IsFullBetaBuild || services?.UseOfficialCloudSandbox == true,
+            RequireInternalBetaForCloudSync = requireInternalBetaForCloudSync
+                ?? (AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild),
             TtsCacheDirectory = services?.TtsCacheDirectory,
             RetrievalLog = message => Debug.WriteLine($"[RAG] {message}")
         });

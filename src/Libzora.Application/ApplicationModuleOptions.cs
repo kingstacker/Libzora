@@ -26,6 +26,7 @@ public sealed record ApplicationModuleOptions
     public string? OfficialCloudCacheRoot { get; init; }
     // Explicitly designated isolated app build only. Do not derive from a preference or entered endpoint.
     public bool UseOfficialCloudSandbox { get; init; }
+    public bool RequireInternalBetaForCloudSync { get; init; }
     public string? OfficialCloudQaCacheRoot { get; init; }
     public string? TtsCacheDirectory { get; init; }
     public Action<string>? RetrievalLog { get; init; }

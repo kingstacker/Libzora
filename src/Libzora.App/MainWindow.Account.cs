@@ -46,7 +46,7 @@ public partial class MainWindow
     private void RestartApplicationForAccountRegionChange()
     {
         AppRestartRequest.Request();
-        Close();
+        RequestApplicationQuit();
     }
 
     private Task<AppBackupExportResult> ExportOfficialCloudBackupAsync(
@@ -217,7 +217,7 @@ public partial class MainWindow
         if (previousOfficialScope != OfficialSyncScope(status))
         {
             ResetOfficialSyncOffer();
-            if (SettingsS3Expander.IsExpanded && SettingsS3Expander.IsEffectivelyVisible)
+            if (RequiresInternalBetaForCloudSync || SettingsS3Expander.IsExpanded && SettingsS3Expander.IsEffectivelyVisible)
                 _ = RefreshOfficialSyncOfferAsync();
         }
         RefreshAccountNavigationText();
@@ -244,10 +244,7 @@ public partial class MainWindow
     private void UpdateAccountSyncPresentation()
     {
         SyncProviderBox.SetValue(Avalonia.Controls.ToolTip.TipProperty,
-            SelectedOfficialSync ? ReadS3SyncSettingsFromControls().ProviderName
-                : _s3SyncService.AvailableProviders.Any(provider => provider.Provider == SyncProvider.ICloud)
-                ? "iCloud / S3 / WebDAV"
-                : "S3 / WebDAV");
+            string.Join(" / ", SyncProviderBox.Items.OfType<ComboBoxItem>().Select(item => item.Content)));
         var status = _syncAccountStatus;
         var regionChanged = status is { RequiresDataRestart: true } || status is not null && status.Region != _modules.DataRegion;
         if (regionChanged)

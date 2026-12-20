@@ -506,10 +506,11 @@ public partial class AccountCenterView : UserControl, IDisposable
         var registrationAvailable = IsRegistrationAvailable;
         SignInHeading.IsVisible = !Register;
         RegisterHeading.IsVisible = Register;
-        RegistrationNoticeBorder.IsVisible = !regionAvailable || (Register && !registrationAvailable);
-        RegistrationNoticeText.Text = UiText.Get(!regionAvailable
-            ? "中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"
-            : "注册暂未上线。当前版本无需注册即可免费使用全部功能。");
+        RegistrationNoticeBorder.IsVisible = !regionAvailable || Register;
+        RegistrationNoticeText.Text = !regionAvailable
+            ? UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。")
+            : registrationAvailable ? UiText.Get("国际区注册内测中。")
+            : UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         LoginIdentifierLabel.Text = UiText.Get(Register ? "用户名" : "用户名或邮箱");
@@ -544,6 +545,8 @@ public partial class AccountCenterView : UserControl, IDisposable
             if (!EnsureNetworkEnabledForAction()) return;
             if (_registration.Pending is { } pending)
                 await ConfirmRegistrationAsync(pending);
+            else if (!string.IsNullOrWhiteSpace(RegistrationCodeBox.Text))
+                await ResumeAndConfirmRegistrationAsync();
             else
                 await BeginRegistrationAsync();
             return;
@@ -728,25 +731,6 @@ public partial class AccountCenterView : UserControl, IDisposable
             ? new AccountChangeScope(user.Id, _status.Region, _status.ServerUrl, _status.SessionGeneration)
             : null;
 
-    private async void OnSignOutClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null) return;
-        CancelAccountRefresh();
-        CancelMembershipLoad();
-        SetBusy(true);
-        try
-        {
-            var revoked = await _accounts.SignOutAsync(_lifetime.Token, revokeRemote: IsNetworkEnabled);
-            Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(UiText.Get(revoked ? "已退出登录。" : "已在本机退出；服务器暂时不可用，远端会话将在到期后失效。"), !revoked);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            SetAccountStatus(UiText.Localize(exception.Message), isError: true);
-        }
-        finally { SetBusy(false); }
-    }
 
 }
 

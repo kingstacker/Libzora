@@ -18,6 +18,14 @@ internal sealed partial class BetaAccessJsonContext : JsonSerializerContext;
 
 public sealed partial class AccountService
 {
+    internal bool RequireInternalBetaForCloudSync { get; }
+    internal const string InternalBetaSyncRequirement = "iCloud 和官方云同步仅向内测账号开放。";
+
+    internal async Task<bool> HasInternalBetaCloudSyncAccessAsync(AccountChangeScope scope, CancellationToken token) =>
+        FullBeta && OfficialCloudProductConfigured && OfficialCloudUsesSandbox
+        && scope.Region == AccountRegion.International && scope.ServerUrl == OfficialCloudProductOrigin
+        && (await GetBetaAccessAsync(scope, token)).BetaState == "internal";
+
     // Never derive a grant from the local clock, plan or an old server's 404.
     public async Task<BetaAccess> GetBetaAccessAsync(AccountChangeScope scope, CancellationToken token)
     {

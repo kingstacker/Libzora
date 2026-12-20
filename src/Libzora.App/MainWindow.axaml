@@ -2766,7 +2766,7 @@
 
             <!-- One settings destination; inactive categories and collapsed forms leave the focus tree. -->
             <Grid x:Name="SettingsPage" Classes="settingsPage" Grid.Column="1" Margin="30,36,30,18" IsVisible="False">
-                <Grid RowDefinitions="Auto,Auto,*,Auto" MaxWidth="1120" HorizontalAlignment="Left" Width="{Binding Bounds.Width, ElementName=SettingsPage}">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
                     <StackPanel Spacing="0" Margin="8,0,20,0">
                         <StackPanel MinHeight="48" Spacing="3">
                         <TextBlock Text="{DynamicResource Ui.Auto.DF3D58C7D84B85F2}" Classes="pageTitle" TextWrapping="Wrap"
@@ -2837,7 +2837,6 @@
                         <Button x:Name="SettingsAboutButton" Content="{DynamicResource Ui.Settings.Category.About}" Classes="settingsCategory" Tag="About" Click="SettingsCategoryButton_Click" />
                     </WrapPanel>
                     <ScrollViewer x:Name="SettingsScrollViewer" Classes="settingsScroll" Grid.Row="2"
-                                  HorizontalAlignment="Left" Width="{Binding Bounds.Width, ElementName=SettingsPage}" MaxWidth="740"
                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="0,0,12,20">
                         <StackPanel Spacing="16">
                             <StackPanel Spacing="0" x:Name="SettingsGeneralSection" IsVisible="False">
@@ -3293,7 +3292,6 @@
                                     <Border x:Name="SettingsSyncSection" Padding="0">
                                         <StackPanel x:Name="SyncSettingsForm" Spacing="14">
                                             <TextBlock x:Name="S3CustomSettingsHelpText" Text="{DynamicResource Ui.Auto.C93D480F9C6D096F}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <ToggleSwitch x:Name="S3SyncEnabledCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.26A77111AC6A6A14}" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncEnabledHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.26A77111AC6A6A14}" />
                                             <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncProviderHint}">
                                                 <TextBlock Text="{DynamicResource Sync.ProviderLabel}" FontSize="14" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="SyncProviderBox" Grid.Column="1" SelectedIndex="0" MinWidth="160" HorizontalAlignment="Left"
@@ -3302,6 +3300,7 @@
                                                     <ComboBoxItem Content="WebDAV" Tag="WebDav" />
                                                 </ComboBox>
                                             </Grid>
+                                            <TextBlock x:Name="DesktopCloudSyncRestrictionText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
                                             <TextBlock x:Name="SyncMembershipNoticeText" IsVisible="False" Margin="160,0,0,0"
                                                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource MutedInkBrush}" />
                                             <Border x:Name="S3ConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0">
@@ -3344,20 +3343,22 @@
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
-                                            <TextBlock x:Name="OfficialSyncNoticeText" IsVisible="False" Margin="160,0,0,0"
-                                                       Classes="muted" TextWrapping="Wrap"/>
+                                            <StackPanel x:Name="OfficialSyncStatusPanel" IsVisible="False" Spacing="8">
+                                                <TextBlock x:Name="OfficialSyncNoticeText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
+                                                <Button x:Name="OfficialSyncRecheckButton" Content="{DynamicResource Sync.ICloudRecheck}" Classes="quiet"
+                                                        HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource Sync.ICloudRecheck}" Click="OfficialSyncRecheckButton_Click" />
+                                            </StackPanel>
                                             <Border x:Name="ICloudConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0" IsVisible="False">
                                                 <StackPanel Spacing="9">
                                                     <TextBlock x:Name="ICloudReadinessTitleText" Text="iCloud" FontSize="15" FontWeight="SemiBold" />
                                                     <TextBlock x:Name="ICloudReadinessDetailText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{DynamicResource Ui.Auto.EA79B0A1077DDF9E}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                     <Button x:Name="ICloudRecheckButton" Content="{DynamicResource Sync.ICloudRecheck}" Classes="quiet"
                                                             HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource Sync.ICloudRecheck}" Click="ICloudRecheckButton_Click" />
-                                                    <TextBlock Text="{DynamicResource Sync.ICloudHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{DynamicResource Sync.ICloudStorageHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="ICloudHelpText" Text="{DynamicResource Sync.ICloudHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                 </StackPanel>
                                             </Border>
-                                            <StackPanel Spacing="0">
+                                            <StackPanel x:Name="S3SyncTogglesPanel" Spacing="0">
+                                                <ToggleSwitch x:Name="S3SyncEnabledCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.26A77111AC6A6A14}" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncEnabledHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.26A77111AC6A6A14}" />
                                                 <ToggleSwitch x:Name="S3AutomaticSyncCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Sync.AutomaticLabel}" ToolTip.Tip="{DynamicResource Ui.Auto.1744BAADE68F9732}" AutomationProperties.Name="{DynamicResource Sync.AutomaticLabel}" />
                                                 <ToggleSwitch x:Name="S3DownloadBookFilesCheck" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Sync.DownloadBookFilesOnSyncHelp}" Classes="settingsToggle" Content="{DynamicResource Sync.DownloadFilesLabel}" AutomationProperties.Name="{DynamicResource Sync.DownloadFilesLabel}" />
                                             </StackPanel>

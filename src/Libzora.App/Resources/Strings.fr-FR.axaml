@@ -3969,4 +3969,13 @@ Installer maintenant ?</x:String>
     <x:String x:Key="Ui.Auto.06B3B9F156F0AA80">Downloading cloud books…</x:String>
     <x:String x:Key="Ui.Auto.53329945F0CF3335">Reading cloud data…</x:String>
     <x:String x:Key="Ui.Auto.F1D8A16B6A1F4BA1">Backup complete.</x:String>
+    <x:String x:Key="Sync.OfficialCloudLabel">Official cloud sync</x:String>
+    <x:String x:Key="Ui.Auto.EC09C1EA6F28EB40">Compte fermé et session déconnectée.</x:String>
+    <x:String x:Key="Ui.Auto.2FF7AD9C8350B1C6">Closing the account prevents further sign-in and signs out all devices. Account and entitlement records are retained. Your local library and personal storage are unaffected.</x:String>
+    <x:String x:Key="Ui.Auto.435550CC6DC1E0EA">Sign out of this account? Your local library will be kept and sync will pause.</x:String>
+    <x:String x:Key="Ui.Auto.5B99CBEFF0268955">Sign out device “{0}”? Sync will pause on that device and its local library will be kept.</x:String>
+    <x:String x:Key="Ui.Auto.3FC58C166E2A6892">Sign in first.</x:String>
+    <x:String x:Key="Ui.Auto.4ABB194686C605AA">This account does not currently have access to iCloud sync.</x:String>
+    <x:String x:Key="Ui.Auto.8F7AE600F3EB0450">International registration is in closed beta.</x:String>
+    <x:String x:Key="Ui.Auto.D6EDDC3793E8B525">iCloud and official cloud sync are available to internal beta accounts.</x:String>
 </ResourceDictionary>

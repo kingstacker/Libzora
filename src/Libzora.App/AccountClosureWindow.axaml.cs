@@ -19,15 +19,16 @@ public partial class AccountClosureWindow : Window
         _requiresPassword = requiresPassword;
         var copy = AccountRemovalText.For(reviewDays);
         var deleting = reviewDays > 0;
-        _phrase = deleting ? copy.DeleteToken : copy.DisableToken;
+        _phrase = deleting ? copy.DeleteToken : UiText.IsChinese ? UiText.Get("注销账号") : "CLOSE";
         InitializeComponent();
         ClosureTargetText.Text = target;
         ClosureTargetText.IsVisible = !string.IsNullOrEmpty(target);
-        Title = deleting ? copy.DeleteTitle : copy.DisableTitle;
+        Title = deleting ? copy.DeleteTitle : UiText.Get("注销账号");
         ClosureQuestionText.Text = Title;
         ClosureConfirmButton.Content = Title;
         ClosureSummaryText.IsVisible = !deleting;
-        ClosureWarningText.Text = deleting ? copy.DeleteWarning : copy.DisableWarning;
+        ClosureWarningText.Text = deleting ? copy.DeleteWarning
+            : UiText.Get("注销后无法再登录，所有设备将退出。账号及权益记录将保留，本地书库和自备存储不受影响。");
         ClosureTypeHintText.Text = string.Format(copy.ConfirmHint, _phrase)
             + (!requiresPassword || (deleting && appleLinked) ? " " + copy.AppleRequired : "");
         if (!requiresPassword)

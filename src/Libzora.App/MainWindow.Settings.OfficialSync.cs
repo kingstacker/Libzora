@@ -9,17 +9,27 @@ public partial class MainWindow
     private OfficialCloudStorageStatus? _officialSyncOffer;
     private AccountChangeScope? _officialSyncOfferScope;
     private bool _officialSyncActiveDevice;
+    private AccountChangeScope? _internalBetaSyncScope;
 
     private static AccountChangeScope? OfficialSyncScope(AccountStatus? status) =>
         status is { Region: AccountRegion.International, RequiresDataRestart: false, User: { } user }
         && status.ExpiresAt > DateTimeOffset.UtcNow
             ? new(user.Id, status.Region, status.ServerUrl, status.SessionGeneration) : null;
 
-    // A published-but-disabled service is not an advertised new option. An
-    // already saved international choice is shown paused so it can be disabled.
+    private bool RequiresInternalBetaForCloudSync => _modules.Accounts.Service.RequireInternalBetaForCloudSync;
+
+    private bool IsDesktopCloudSyncAllowed(SyncProvider provider) =>
+        !RequiresInternalBetaForCloudSync || provider is not (SyncProvider.ICloud or SyncProvider.OfficialCloud)
+        || _internalBetaSyncScope is { } scope && scope == OfficialSyncScope(_syncAccountStatus);
+
+    private bool IsSelectedDesktopCloudSyncRestricted => !IsDesktopCloudSyncAllowed(SelectedSyncProvider);
+
+    // An internal account can see the Beta option before obtaining quota.
     private bool ShouldShowOfficialSync =>
-        _modules.DataRegion == AccountRegion.International && _syncAccountStatus?.Region != AccountRegion.China
-        && (_officialSyncOffer?.SyncOffered == true
+        IsDesktopCloudSyncAllowed(SyncProvider.OfficialCloud)
+        && _modules.DataRegion == AccountRegion.International && _syncAccountStatus?.Region != AccountRegion.China
+        && (_modules.Accounts.Service.OfficialCloudUsesSandbox
+            || _officialSyncOffer?.SyncOffered == true
             || _s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud);
 
     private bool CanUseSelectedOfficialCloud =>
@@ -35,21 +45,42 @@ public partial class MainWindow
         _officialSyncOfferScope = null;
         _officialSyncOffer = null;
         _officialSyncActiveDevice = false;
-        EnsureSyncProviderItems();
-        UpdateOfficialSyncNotice();
+        _internalBetaSyncScope = null;
+        UpdateCloudSyncAvailability();
     }
 
     private async Task RefreshOfficialSyncOfferAsync()
     {
+        var hasOfficialProvider = _s3SyncService.AvailableProviders.Any(p => p.Provider == SyncProvider.OfficialCloud);
         if (_officialSyncRequest is not null || !_appSettings.NetworkEnabled
-            || !_s3SyncService.AvailableProviders.Any(p => p.Provider == SyncProvider.OfficialCloud)
+            || (!hasOfficialProvider && !RequiresInternalBetaForCloudSync)
             || OfficialSyncScope(_syncAccountStatus) is not { } scope)
             return;
-        using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, GetAccountNetworkPermit());
         _officialSyncRequest = refresh;
         try
         {
-            var offer = await _modules.Accounts.Service.GetOfficialCloudStorageAsync(scope, refresh.Token);
+            var accounts = _modules.Accounts.Service;
+            var allowed = !RequiresInternalBetaForCloudSync;
+            if (RequiresInternalBetaForCloudSync)
+            {
+                try { allowed = await accounts.HasInternalBetaCloudSyncAccessAsync(scope, refresh.Token); }
+                catch (OperationCanceledException) when (!refresh.IsCancellationRequested) { }
+                catch (Exception error) when (error is InvalidOperationException or IOException or HttpRequestException or System.Text.Json.JsonException) { }
+            }
+
+            if (refresh.IsCancellationRequested || scope != OfficialSyncScope(_syncAccountStatus)) return;
+            _internalBetaSyncScope = allowed && RequiresInternalBetaForCloudSync ? scope : null;
+            if (!allowed || !hasOfficialProvider)
+            {
+                _officialSyncOffer = null;
+                _officialSyncOfferScope = null;
+                _officialSyncActiveDevice = false;
+                UpdateCloudSyncAvailability();
+                return;
+            }
+
+            var offer = await accounts.GetOfficialCloudStorageAsync(scope, refresh.Token);
             var active = false;
             if (offer.SyncAvailable)
             {
@@ -66,20 +97,55 @@ public partial class MainWindow
             _officialSyncOfferScope = scope;
             _officialSyncOffer = offer;
             _officialSyncActiveDevice = active;
-            EnsureSyncProviderItems();
+            UpdateCloudSyncAvailability();
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested) { }
+        finally
+        {
+            if (ReferenceEquals(_officialSyncRequest, refresh)) _officialSyncRequest = null;
+            if (!_lifetimeCancellation.IsCancellationRequested) UpdateOfficialSyncNotice();
+        }
+    }
+
+    private void UpdateCloudSyncAvailability()
+    {
+        var previous = SelectedProviderDescriptor;
+        EnsureSyncProviderItems();
+        if (previous is not null && !IsDesktopCloudSyncAllowed(previous.Provider))
+            PopulateS3SyncControls();
+        else
+        {
             UpdateSyncProviderControls();
             UpdateS3SettingsDraftState();
         }
-        catch (OperationCanceledException) when (refresh.IsCancellationRequested) { }
-        finally { if (ReferenceEquals(_officialSyncRequest, refresh)) _officialSyncRequest = null; }
+
+        if (!IsDesktopCloudSyncAllowed(_s3SyncStoredSettings.Settings.Provider))
+        {
+            _s3LocalChangeSyncTimer.Stop();
+            _s3SyncCancellation?.Cancel();
+        }
+        else if (RequiresInternalBetaForCloudSync && IsAutomaticS3SyncReady())
+            ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+    }
+
+    private async void OfficialSyncRecheckButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (SelectedSyncProvider == SyncProvider.OfficialCloud)
+            await RefreshOfficialSyncOfferAsync();
     }
 
     private void UpdateOfficialSyncNotice()
     {
         var visible = SelectedSyncProvider == SyncProvider.OfficialCloud && ShouldShowOfficialSync;
+        OfficialSyncStatusPanel.IsVisible = visible;
         OfficialSyncNoticeText.IsVisible = visible;
-        OfficialSyncNoticeText.Text = !visible ? "" : CanUseSelectedOfficialCloud && _officialSyncOffer is { } quota
+        OfficialSyncRecheckButton.IsVisible = visible && !CanUseSelectedOfficialCloud;
+        OfficialSyncRecheckButton.IsEnabled = _appSettings.NetworkEnabled && _officialSyncRequest is null && !_s3SyncBusy && !_s3SettingsSaving;
+        OfficialSyncNoticeText.Text = !visible ? ""
+            : OfficialSyncScope(_syncAccountStatus) is null ? UiText.Get("请先登录。")
+            : CanUseSelectedOfficialCloud && _officialSyncOffer is { } quota
             ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(quota.QuotaBytes), ByteSizeFormat.Format(quota.RemainingBytes))
+            : !_appSettings.NetworkEnabled ? UiText.Get("请先开启“允许网络功能”。")
             : UiText.Get(_officialSyncOffer?.State switch
             {
                 OfficialCloudStorageState.NotEnrolled => "未开通官方云会员",

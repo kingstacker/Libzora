@@ -132,6 +132,11 @@ import Foundation
         let metered = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: wire(60), measuredSinceMs: wire(-20),
             putRequests: 12, getRequests: 34, headRequests: 5, listRequests: 6, deleteRequests: 7,
             downloadBytes: 9_000_000_000_000, downloadUnlimited: true)
+        precondition(metered.totalRequests == 64)
+        let largeUsage = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: wire(60), measuredSinceMs: wire(-20),
+            putRequests: .max, getRequests: .max, headRequests: .max, listRequests: .max, deleteRequests: .max,
+            downloadBytes: 0, downloadUnlimited: true)
+        precondition(largeUsage.totalRequests.formatted(.number.locale(en)) == "46,116,860,184,273,879,035")
         let meteredCloud = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
             expiresAtMs: wire(60), sessionExpiresAtMs: wire(100), usage: metered)
         precondition(meteredCloud.periodUsage(at: checked, checkedAt: checked) == metered)

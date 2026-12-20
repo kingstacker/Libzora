@@ -36,6 +36,11 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         let putRequests, getRequests, headRequests, listRequests, deleteRequests, downloadBytes: Int64
         let downloadUnlimited: Bool
         var incompleteDownloads: Int64? = nil
+
+        var totalRequests: Decimal {
+            Decimal(putRequests) + Decimal(getRequests) + Decimal(headRequests)
+                + Decimal(listRequests) + Decimal(deleteRequests)
+        }
     }
 
     let usage: PeriodUsage?

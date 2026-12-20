@@ -13,8 +13,8 @@ struct NativeCloudPeriodUsageRows: View {
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
             }
             row(L("下载流量"), value: NativeOfficialCloudStorage.formatBytes(usage.downloadBytes, locale: NativeLocalization.locale), id: "downloadBytes")
-            let totalRequests = usage.putRequests + usage.getRequests + usage.headRequests + usage.listRequests + usage.deleteRequests
-            row(L("请求次数"), value: count(totalRequests), id: "totalRequests")
+            let totalRequests = usage.totalRequests.formatted(.number.locale(NativeLocalization.locale))
+            row(L("请求次数"), value: totalRequests, id: "totalRequests")
             Text(usage.periodEndMs.map { L("本期：{0} 至 {1}", date(usage.periodStartMs), date($0)) }
                 ?? L("本期：{0} 起 · 长期有效", date(usage.periodStartMs)))
                 .font(NativeTheme.font(12, relativeTo: .caption))
@@ -46,13 +46,6 @@ struct NativeCloudPeriodUsageRows: View {
     private func number(_ value: String) -> some View {
         Text(value).font(NativeTheme.font(14, relativeTo: .subheadline).weight(.medium))
             .foregroundStyle(NativeTheme.ink).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-    }
-    private func count(_ value: Int64) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = NativeLocalization.locale
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
     private func date(_ milliseconds: Int64) -> String {
         let formatter = DateFormatter()

@@ -472,7 +472,6 @@ public partial class AccountCenterView : UserControl, IDisposable
         AccountCardActions.HorizontalAlignment = narrowCard ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         CloseAccountButton.HorizontalAlignment = narrowCard ? HorizontalAlignment.Left : HorizontalAlignment.Right;
 
-        DeleteAccountButton.HorizontalAlignment = CloseAccountButton.HorizontalAlignment;
         var narrowFields = width < 580;
         ProfileFieldsGrid.ColumnDefinitions = new ColumnDefinitions(narrowFields ? "*" : "*,*");
         Grid.SetRow(ProfileEmailFieldPanel, narrowFields ? 1 : 0);

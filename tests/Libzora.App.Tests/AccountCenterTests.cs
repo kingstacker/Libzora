@@ -520,7 +520,7 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
-    public Task AccountRemovalShowsReviewAndSignedOutStatusWithoutClosingAccount() => Run(async () =>
+    public Task AccountCenterOmitsDeleteAccountButtonEvenWhenServerAllowsDeletion() => Run(async () =>
     {
         await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         using var handler = new MembershipHttpHandler { AllowDeletion = true };
@@ -528,27 +528,13 @@ public sealed partial class SettingsTests
         using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
         await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Email!, MembershipHttpHandler.Password);
         var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
-        Button Control(string name) => page.FindControl<Button>(name)!;
         try
         {
             MountAccountCenter(scope, page);
-            await Until(() => Control("DeleteAccountButton").IsVisible && Control("DeleteAccountButton").IsEffectivelyEnabled);
-            Control("DeleteAccountButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Any());
-            var dialog = scope.Window.OwnedWindows.OfType<AccountClosureWindow>().Single();
-            Assert.Contains(handler.User.Username, dialog.FindControl<TextBlock>("ClosureTargetText")!.Text);
-            dialog.FindControl<TextBox>("ClosurePasswordBox")!.Text = MembershipHttpHandler.Password;
-            dialog.FindControl<TextBox>("ClosureConfirmationBox")!.Text = AccountRemovalText.For(7).DeleteToken;
-            var confirm = dialog.FindControl<Button>("ClosureConfirmButton")!;
-            await Until(() => confirm.IsEnabled);
-            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => Control("DeletionStatusButton").IsVisible);
-            Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
-            Assert.False(handler.AccountClosed);
-            Assert.DoesNotContain("close", handler.RequestedActions);
-            Control("DeletionStatusButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => !Control("DeletionStatusButton").IsVisible);
-            Assert.Contains("deletion-status", handler.RequestedActions);
+            await Until(() => page.FindControl<Button>("CloseAccountButton")!.IsVisible
+                && page.FindControl<Button>("CloseAccountButton")!.IsEffectivelyEnabled);
+            Assert.Null(page.FindControl<Button>("DeleteAccountButton"));
+            Assert.Single(page.FindControl<Grid>("CloseAccountRow")!.Children);
         }
         finally { UnmountAccountCenter(scope, page); }
     });

@@ -164,9 +164,10 @@ class IOSAccountActionsTests(unittest.TestCase):
         body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]
         self.assertLess(body.index('accessibilityIdentifier("sync.enable")'), body.index('iCloudReadinessSection'))
         filters = (NATIVE / "NativeLibraryFilters.swift").read_text(encoding="utf-8")
-        self.assertIn('NavigationStack {', filters)
+        self.assertIn('NavigationView {', filters)
         self.assertIn('.navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)', filters)
-        self.assertIn('NativeMinimalBackButtonTitle()', filters)
+        self.assertIn('NativeInteractivePopEnabler()', filters)
+        self.assertEqual(filters.count('Image(systemName: "chevron.left")'), 2)
         self.assertNotIn('.nativePageBar(', filters)
 
     def test_profile_header_matches_account_page_and_unified_plan_names(self):

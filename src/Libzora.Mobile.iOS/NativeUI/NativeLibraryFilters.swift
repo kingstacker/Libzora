@@ -56,17 +56,10 @@ struct NativeLibraryFilterSheet: View {
     var body: some View {
         let _ = uiLocale
 
-        Group {
-            if #available(iOS 16.0, *) {
-                NavigationStack {
-                    sheetContent
-                }
-            } else {
-                NavigationView {
-                    sheetContent
-                }.navigationViewStyle(.stack)
-            }
+        NavigationView {
+            sheetContent
         }
+        .navigationViewStyle(.stack)
         .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
     }
 
@@ -118,7 +111,6 @@ struct NativeLibraryFilterSheet: View {
             }
         }
         .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
-        .background(NativeMinimalBackButtonTitle().frame(width: 0, height: 0))
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
         .modifier(NativeTransparentNavigationBar())
@@ -240,36 +232,6 @@ private struct NativeTransparentNavigationBar: ViewModifier {
     }
 }
 
-/// Keeps the system back button icon-only on pushed value sheets without
-/// replacing the native bar button or disrupting swipe-back alignment.
-private struct NativeMinimalBackButtonTitle: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.apply() }
-
-    final class Controller: UIViewController {
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            apply()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            apply()
-        }
-
-        func apply() {
-            var current: UIViewController? = self
-            while let controller = current {
-                if controller.parent is UINavigationController {
-                    controller.navigationItem.backButtonDisplayMode = .minimal
-                    return
-                }
-                current = controller.parent
-            }
-        }
-    }
-}
-
 /// Uses the system glass material where available, with a solid fallback on older iOS.
 private struct NativeFilterGlass<S: Shape>: ViewModifier {
     let shape: S
@@ -342,9 +304,15 @@ private struct NativeLibraryFilterValuePage: View {
             }
         }
         .background(NativeAmbientBackground())
+        .background(NativeInteractivePopEnabler().frame(width: 0, height: 0))
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
+        .navigationBarBackButtonHidden(true)
         .modifier(NativeTransparentNavigationBar())
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel(L("返回"))
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     searching.toggle()

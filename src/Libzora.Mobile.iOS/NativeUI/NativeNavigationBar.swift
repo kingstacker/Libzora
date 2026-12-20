@@ -257,15 +257,37 @@ private final class NativeInteractivePopDelegate: NSObject, UIGestureRecognizerD
         self.navigationController = navigationController
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard !(gestureRecognizer is UIScreenEdgePanGestureRecognizer) else { return true }
+        var view = touch.view
+        while let current = view {
+            if current is UISlider || current is UISwitch { return false }
+            view = current.superview
+        }
+        return true
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let navigation = navigationController else { return false }
-        return navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil
+        guard let navigation = navigationController,
+              navigation.viewControllers.count > 1,
+              navigation.transitionCoordinator == nil else { return false }
+        if !(gestureRecognizer is UIScreenEdgePanGestureRecognizer),
+           let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: navigation.view)
+            guard velocity.x > 0, abs(velocity.x) > abs(velocity.y) else { return false }
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer is UIScreenEdgePanGestureRecognizer
     }
 }
 
 /// Re-enables the leading-edge swipe-back gesture when the enclosing
-/// `UINavigationController` hides its shared navigation bar.
-private struct NativeInteractivePopEnabler: UIViewControllerRepresentable {
+/// `UINavigationController` hides its shared navigation bar or back button.
+struct NativeInteractivePopEnabler: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> EnablerController { EnablerController() }
     func updateUIViewController(_ uiViewController: EnablerController, context: Context) {
         uiViewController.install()
@@ -282,9 +304,13 @@ private struct NativeInteractivePopEnabler: UIViewControllerRepresentable {
             install()
         }
 
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            install()
+        }
+
         func install() {
-            guard let navigation = navigationController,
-                  let gesture = navigation.interactivePopGestureRecognizer else { return }
+            guard let navigation = navigationController else { return }
             let delegate: NativeInteractivePopDelegate
             if let existing = objc_getAssociatedObject(navigation, &interactivePopDelegateKey) as? NativeInteractivePopDelegate {
                 delegate = existing
@@ -292,10 +318,18 @@ private struct NativeInteractivePopEnabler: UIViewControllerRepresentable {
                 delegate = NativeInteractivePopDelegate(navigationController: navigation)
                 objc_setAssociatedObject(navigation, &interactivePopDelegateKey, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             }
-            if gesture.delegate !== delegate {
-                gesture.delegate = delegate
+            if let edge = navigation.interactivePopGestureRecognizer {
+                if edge.delegate !== delegate {
+                    edge.delegate = delegate
+                }
+                edge.isEnabled = true
             }
-            gesture.isEnabled = true
+            if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
+                if content.delegate !== delegate {
+                    content.delegate = delegate
+                }
+                content.isEnabled = true
+            }
         }
     }
 }

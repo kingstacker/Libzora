@@ -13,22 +13,14 @@ struct NativeCloudPeriodUsageRows: View {
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
             }
             row(L("下载流量"), value: NativeOfficialCloudStorage.formatBytes(usage.downloadBytes, locale: NativeLocalization.locale), id: "downloadBytes")
-            row(L("PUT 请求"), value: count(usage.putRequests), id: "putRequests")
-            row(L("GET 请求"), value: count(usage.getRequests), id: "getRequests")
-            row(L("HEAD 请求"), value: count(usage.headRequests), id: "headRequests")
-            row(L("LIST 请求"), value: count(usage.listRequests), id: "listRequests")
-            row(L("DELETE 请求"), value: count(usage.deleteRequests), id: "deleteRequests")
+            let totalRequests = usage.putRequests + usage.getRequests + usage.headRequests + usage.listRequests + usage.deleteRequests
+            row(L("请求次数"), value: count(totalRequests), id: "totalRequests")
             Text(usage.periodEndMs.map { L("本期：{0} 至 {1}", date(usage.periodStartMs), date($0)) }
                 ?? L("本期：{0} 起 · 长期有效", date(usage.periodStartMs)))
                 .font(NativeTheme.font(12, relativeTo: .caption))
                 .foregroundStyle(NativeTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("membership.cloudUsage.period")
-            Text(L("统计自 {0} · 下载不限总流量", date(usage.measuredSinceMs)))
-                .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(NativeTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("membership.cloudUsage.unlimited")
         }
     }
 

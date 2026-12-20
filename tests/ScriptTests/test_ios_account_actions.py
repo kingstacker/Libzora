@@ -131,6 +131,12 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('account.officialCloud.paidUsage', header)
         self.assertIn('NativeAccountCloudQuotaRow(', body)
         self.assertIn('retainedUsedBytes(', body)
+        quota_section = (NATIVE / "NativeOfficialCloudStorageSection.swift").read_text(encoding="utf-8")
+        usage_rows = (NATIVE / "NativeCloudPeriodUsageRows.swift").read_text(encoding="utf-8")
+        self.assertNotIn('总额度 {0}', quota_section)
+        self.assertNotIn('统计自 {0}', usage_rows)
+        self.assertIn('row(L("请求次数"), value: count(totalRequests), id: "totalRequests")', usage_rows)
+        self.assertNotIn('PUT 请求', usage_rows)
 
     def test_cloud_subscription_section_shows_loading_before_unavailable(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")

@@ -112,17 +112,6 @@ struct NativeAccountCloudQuotaRow: View {
             : NativeOfficialCloudStorage.formatBytes(summary.remainingBytes, locale: locale)
     }
 
-    private var footerMeta: String {
-        var parts = [L("总额度 {0}", NativeOfficialCloudStorage.formatBytes(summary.quotaBytes, locale: locale))]
-        if summary.pendingBytes > 0 {
-            parts.append(L("上传预留 {0}", NativeOfficialCloudStorage.formatBytes(summary.pendingBytes, locale: locale)))
-        }
-        if let trialExpiresAt {
-            parts.append(L("官方云试用有效至 {0}", NativeOfficialCloudStorage.formatExpiry(trialExpiresAt, locale: locale)))
-        }
-        return parts.joined(separator: " · ")
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if textSize.isAccessibilitySize {
@@ -164,11 +153,6 @@ struct NativeAccountCloudQuotaRow: View {
             .frame(height: 8)
             .accessibilityHidden(true)
 
-            Text(footerMeta)
-                .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(NativeTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("membership.cloudQuota.total")
             if let usage {
                 NativeCloudPeriodUsageRows(usage: usage)
             } else {

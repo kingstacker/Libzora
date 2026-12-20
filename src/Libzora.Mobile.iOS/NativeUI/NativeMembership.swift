@@ -89,15 +89,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         if let scope = cloudScope { membershipReads.refresh(scope) }
     }
 
-    private func cloudTrial(at now: Date = Date()) -> NativeOfficialCloudStorage.TrialPresentation {
-        guard cloudScope != nil else { return .notOffered }
-        let eligible = claimableTrialScope == cloudScope
-        let activeMembership = currentPlan == .trial
-        guard let cloudObservation else { return eligible || activeMembership ? .unavailable : .notOffered }
-        return cloudObservation.value.trial(at: now, checkedAt: cloudObservation.receivedAt,
-                                            eligible: eligible, activeMembership: activeMembership, accountPresentation: true)
-    }
-
     private static var refreshTimeoutNanoseconds: UInt64 { 10_000_000_000 }
 
     // A display hint only. Entitlement enforcement remains in the account service.
@@ -147,17 +138,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
               verifiedMember?.trialClaimed != true, let scope = store.account?.scope, scope.region == 1
         else { return nil }
         return scope
-    }
-
-    private var trialStatus: String {
-        guard let member = verifiedMember else { return L("当前暂未开放试用领取。") }
-        if currentPlan == .trial { return member.planExpiryText }
-        if let end = member.claimedTrialEnd, currentPlan != .lifetime {
-            if end <= Date() { return L("试用已到期。") }
-            if member.proExpiresAt == nil, member.plan == "trial" { return L("会员信息暂不可用") }
-        }
-        if member.plan == "trial" { return L("当前账号保留历史期限权益。") }
-        return L("当前暂未开放试用领取。")
     }
 
     private func headerBadge(at now: Date) -> (text: String, accent: Color)? {
@@ -463,13 +443,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         // NavigationView also supports the app's iOS 15 minimum. With a single
         // optional selection the link clears its own tag when the user goes back.
         NavigationLink(tag: plan, selection: $selectedPlan) {
-            if plan == .trial {
-                TimelineView(.explicit(cloudRedrawDates)) { _ in
-                    planDetail(plan, cloudTrial: cloudTrial())
-                }
-            } else {
-                planDetail(plan, cloudTrial: .notOffered)
-            }
+            planDetail(plan)
         } label: { EmptyView() }.hidden()
     }
 
@@ -478,9 +452,9 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         let account: NativeMembershipReadKey
     }
 
-    private func planDetail(_ plan: NativeMembershipPlan, cloudTrial: NativeOfficialCloudStorage.TrialPresentation) -> some View {
+    private func planDetail(_ plan: NativeMembershipPlan) -> some View {
         let lifetimeScope = plan == .lifetime && store.syncPurchaseEnabled && !signingOut ? store.account?.scope : nil
-        return NativeMembershipPlanDetail(plan: plan, includesCloudTrial: cloudTrial.capacity != nil) {
+        return NativeMembershipPlanDetail(plan: plan) {
             if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
                 let authorized = !signingOut && fullBeta
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)
@@ -508,18 +482,10 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     }
                 }
             }
-            if plan == .trial {
-                cloudTrialDetail(cloudTrial)
+            if plan == .trial, claimableTrialScope != nil || !trialError.isEmpty {
                 Section {
                     if let scope = claimableTrialScope, let days = displayedDays {
-                        Text(L("本次实际试用期限：{0} 天", days))
-                            .accessibilityIdentifier("membership.trial.actualTerm")
                         claimButton(scope, days: days)
-                    } else {
-                        Text(trialStatus)
-                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .accessibilityIdentifier("membership.trial.status")
                     }
                     if !trialError.isEmpty {
                         Text(trialError)
@@ -553,33 +519,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         .modifier(NativeDetailCatalogEntry(key: lifetimeScope) { scope in
             await store.syncPurchase.load(expected: scope)
         })
-    }
-
-    @ViewBuilder private func cloudTrialDetail(_ trial: NativeOfficialCloudStorage.TrialPresentation) -> some View {
-        if let quota = trial.capacity {
-            let amount = NativeOfficialCloudStorage.formatBytes(quota, locale: NativeLocalization.locale)
-            Section {
-                Text(L("国际版试用含 {0} 官方云空间，无需付费。", amount))
-                    .accessibilityIdentifier("membership.trial.officialCloud")
-                if case .active(_, let expiresAt) = trial {
-                    Text(L("官方云试用有效至 {0}",
-                           NativeOfficialCloudStorage.formatExpiry(expiresAt, locale: NativeLocalization.locale)))
-                        .accessibilityIdentifier("membership.trial.officialCloudExpiry")
-                }
-            } header: {
-                Text(L("官方云同步试用"))
-            } footer: {
-                Text(L("试用到期不会自动收费。试用空间不与付费空间叠加；到期后须有有效的官方云权益才能上传或访问官方云文件。"))
-            }
-        } else if trial == .unavailable {
-            Section(L("官方云同步试用")) {
-                Text(L("当前无法确认官方云试用可用。"))
-                    .font(NativeTheme.font(13, relativeTo: .subheadline))
-                    .foregroundStyle(NativeTheme.secondary)
-                    .accessibilityIdentifier("membership.trial.officialCloudUnavailable")
-                Button(L("刷新")) { requestMembershipRead() }
-            }
-        }
     }
 
     private func claimButton(_ scope: NativeAccountScope, days: Int) -> some View {

@@ -1055,5 +1055,7 @@
   "已超出配额（{0}）": "Over quota ({0})",
   "当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。": "This uses the Apple sandbox and will not charge you. During Beta testing, both 5 GB and 20 GB plans include 500 MB of test storage. Subscriptions are tied to the current Libzora account, and cloud space follows the server-verified entitlement.",
   "试用已到期": "Trial Expired",
-  "永久有效": "No expiration"
+  "永久有效": "No expiration",
+  "更多阅读伙伴": "More reading companions",
+  "试用期内包含 Pro 功能": "Includes Pro features during the trial"
 }

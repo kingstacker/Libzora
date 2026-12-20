@@ -163,6 +163,24 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('永久买断', models)
         self.assertIn('case "trial": return region + " · " + membership.planExpiryText', settings)
 
+    def test_storekit_spinners_inline_and_trial_plan_details_match_500mb_cloud(self):
+        storekit = (NATIVE / "NativeStoreKit.swift").read_text(encoding="utf-8")
+        cloud = (NATIVE / "NativeCloudStoreKit.swift").read_text(encoding="utf-8")
+        details = (NATIVE / "NativeAccountPlanDetails.swift").read_text(encoding="utf-8")
+        membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
+        self.assertNotIn('if purchase.busy { ProgressView() }', storekit)
+        self.assertNotIn('if purchase.busy { ProgressView() }', cloud)
+        self.assertIn('purchase.activeAction == .buy', storekit)
+        self.assertIn('purchase.activeAction == .restore', storekit)
+        self.assertIn('purchase.activeAction == .subscribe(found.id)', cloud)
+        self.assertIn('purchase.activeAction == .restore', cloud)
+        self.assertIn('benefit(L("更多阅读伙伴"), id: "memberCompanions")', details)
+        self.assertNotIn('小猫', details)
+        self.assertIn('NativeOfficialCloudStorage.trialOfferBytes', details)
+        self.assertIn('benefit(L("试用期内包含 Pro 功能"), id: "trialIncludesPro")', details)
+        self.assertNotIn('官方云同步试用', membership)
+        self.assertNotIn('membership.trial.status', membership)
+
     def test_pushed_pages_use_in_page_navigation_bar(self):
         nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")
         self.assertIn('struct NativePageBarModifier: ViewModifier', nav)

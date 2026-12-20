@@ -5,9 +5,15 @@ import UIKit
 /// Separate only the Cloud subscription flow; Pro continues to own its own receipt type and UI.
 @MainActor
 final class NativeCloudPurchase: ObservableObject {
+    enum ActiveAction: Equatable {
+        case subscribe(String)
+        case restore
+    }
+
     @Published private(set) var offer: NativeCloudStoreKitOffer?
     @Published private(set) var products: [Product] = []
     @Published private(set) var busy = false
+    @Published private(set) var activeAction: ActiveAction?
     @Published private(set) var loadingScope: NativeAccountScope?
     @Published private(set) var loadedScope: NativeAccountScope?
     @Published private(set) var result: NativeStoreKitOutcome?
@@ -88,6 +94,7 @@ final class NativeCloudPurchase: ObservableObject {
         restoreScope = nil
         billingRetryScope = nil
         busy = false
+        activeAction = nil
         guard let next else { return }
         listener = Task { [weak self] in
             for await update in StoreKit.Transaction.updates {
@@ -277,6 +284,7 @@ final class NativeCloudPurchase: ObservableObject {
             return
         }
         busy = true
+        activeAction = productId.map(ActiveAction.subscribe) ?? .restore
         loadingID = UUID()
         loadingTask?.cancel()
         loadingTask = nil
@@ -289,7 +297,12 @@ final class NativeCloudPurchase: ObservableObject {
             if productId == nil { restoreResult = outcome }
             else { result = outcome }
         }
-        defer { if scope == expected { busy = false } }
+        defer {
+            if scope == expected {
+                busy = false
+                activeAction = nil
+            }
+        }
         do {
             guard try await configuration(expected) == offer else {
                 if current(expected) { self.offer = nil; products = []; catalog.reset(); loadedScope = expected; publish(.unavailable) }
@@ -609,15 +622,33 @@ struct NativeCloudStoreKitSection: View {
                 case .ready:
                     if let found = foundProduct {
                         if !needsSubscriptionManagement {
-                            Button(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice)) {
+                            Button {
                                 Task { await purchase.perform(productId: found.id, expected: scope) }
+                            } label: {
+                                HStack {
+                                    Text(L("{0} · {1}/年", product.displayName(locale: uiLocale), found.displayPrice))
+                                    Spacer(minLength: 8)
+                                    if purchase.activeAction == .subscribe(found.id) {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                }
                             }
                             .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope) || purchase.result == .pending)
                             .accessibilityIdentifier("membership.cloud.subscribe." + found.id)
                         }
-                        Button(L("恢复购买")) { Task { await purchase.perform(productId: nil, expected: scope) } }
-                            .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
-                            .accessibilityIdentifier("membership.cloud.restore")
+                        Button {
+                            Task { await purchase.perform(productId: nil, expected: scope) }
+                        } label: {
+                            HStack {
+                                Text(L("恢复购买"))
+                                Spacer(minLength: 8)
+                                if purchase.activeAction == .restore {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(purchase.busy || purchase.isLoadingCatalog(for: scope))
+                        .accessibilityIdentifier("membership.cloud.restore")
                     }
                 case .loading:
                     if !needsSubscriptionManagement, !purchase.busy {
@@ -639,7 +670,6 @@ struct NativeCloudStoreKitSection: View {
                     }
                 }
             }
-            if purchase.busy { ProgressView() }
             if !upgradePending, let message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("membership.cloud.purchaseStatus")

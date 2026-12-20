@@ -97,6 +97,10 @@ public sealed class SyncBuyoutSession : IDisposable
 
     private async Task<DateTimeOffset?> AuthorizeCoreAsync(bool allowRetainedRead)
     {
+        var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
+        if (_accounts.RequireInternalBetaForCloudSync && _feature is (DeviceFeature.ICloud or DeviceFeature.OfficialR2Sync)
+            && !await _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token))
+            throw new DeviceFeatureRequiredException(AccountService.InternalBetaSyncRequirement);
         var status = await _membership.RefreshAsync(Token);
         if (!status.IsCurrentDeviceActive || !Allows(status.Membership, status))
             throw new DeviceFeatureRequiredException(Requirement);
@@ -104,7 +108,6 @@ public sealed class SyncBuyoutSession : IDisposable
         // arming their expiry timers before this operation can reach storage.
         Token.ThrowIfCancellationRequested();
         if (_feature != DeviceFeature.OfficialR2Sync) return status.Membership.EntitlementExpiresAt;
-        var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
         var grant = await _accounts.GetOfficialCloudStorageAsync(scope, Token);
         if (allowRetainedRead && grant.Retention is { } retained && retained.MayRead(_accounts.Clock.GetUtcNow()))
         {

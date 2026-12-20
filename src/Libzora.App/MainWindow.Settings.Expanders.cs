@@ -88,8 +88,11 @@ public partial class MainWindow
         // Provider enum 2 is retired, so an item's index is not its wire value.
         // Populate before controls load their saved provider, not during the
         // later auto-save setup (which would reset a restored iCloud choice).
-        var providers = _s3SyncService.AvailableProviders.Where(provider => provider.Provider != SyncProvider.OfficialCloud
-            || ShouldShowOfficialSync).ToArray();
+        var providers = _s3SyncService.AvailableProviders
+            .Where(provider => IsDesktopCloudSyncAllowed(provider.Provider)
+                && (provider.Provider != SyncProvider.OfficialCloud || ShouldShowOfficialSync))
+            .OrderBy(provider => provider.Provider != SyncProvider.OfficialCloud)
+            .ToArray();
         if (SyncProviderBox.Items.OfType<ComboBoxItem>().Select(item => item.Tag).SequenceEqual(providers)) return;
         var selectedId = (SyncProviderBox.SelectedItem as ComboBoxItem)?.Tag is SyncProviderDescriptor selected
             ? selected.Id : _s3SyncStoredSettings.Settings.EffectiveProviderId;
@@ -99,9 +102,16 @@ public partial class MainWindow
         {
             SyncProviderBox.Items.Clear();
             foreach (var provider in providers)
-                SyncProviderBox.Items.Add(new ComboBoxItem { Content = provider.DisplayName, Tag = provider });
+            {
+                var item = new ComboBoxItem { Content = provider.DisplayName, Tag = provider };
+                if (provider.Provider == SyncProvider.OfficialCloud)
+                    item.Bind(ContentControl.ContentProperty, this.GetResourceObservable("Sync.OfficialCloudLabel"));
+                SyncProviderBox.Items.Add(item);
+            }
             SyncProviderBox.SelectedItem = SyncProviderBox.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is SyncProviderDescriptor provider && provider.Id == selectedId);
+                .FirstOrDefault(item => item.Tag is SyncProviderDescriptor provider && provider.Id == selectedId)
+                ?? SyncProviderBox.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                    item.Tag is SyncProviderDescriptor provider && provider.Id == _s3SyncStoredSettings.Settings.EffectiveProviderId);
         }
         finally { _suppressS3SettingsDraftTracking = wasSuppressing; }
     }
@@ -134,7 +144,7 @@ public partial class MainWindow
         {
             if (!_suppressS3SettingsDraftTracking
                 && (SelectedSyncProvider == SyncProvider.ICloud || ICloudConnectionPanel.IsVisible || SelectedOfficialSync
-                    || OfficialSyncNoticeText.IsVisible))
+                    || OfficialSyncNoticeText.IsVisible || DesktopCloudSyncRestrictionText.IsVisible))
             {
                 // Previewing another provider must never enable it.
                 _suppressS3SettingsDraftTracking = true;
@@ -166,13 +176,19 @@ public partial class MainWindow
         var webDav = provider == SyncProvider.WebDav;
         var iCloud = provider == SyncProvider.ICloud;
         var officialQa = SelectedOfficialSync;
+        var restricted = IsSelectedDesktopCloudSyncRestricted;
+        DesktopCloudSyncRestrictionText.Text = UiText.Get(AccountService.InternalBetaSyncRequirement);
+        SetProviderVisibility(DesktopCloudSyncRestrictionText, restricted);
         SetProviderVisibility(S3ConnectionPanel, s3);
         SetProviderVisibility(WebDavConnectionPanel, webDav);
-        SetProviderVisibility(ICloudConnectionPanel, iCloud && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud));
+        SetProviderVisibility(ICloudConnectionPanel, iCloud && !restricted
+            && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud));
+        SetProviderVisibility(S3SyncTogglesPanel, !restricted);
+        SetProviderVisibility(S3DownloadBookFilesHelpText, !restricted);
         SetProviderVisibility(S3RegionRow, s3);
         SetProviderVisibility(S3PrefixRow, !iCloud && !officialQa);
         SetProviderVisibility(S3TimeoutRow, !iCloud && !officialQa);
-        SetProviderVisibility(S3SyncIntervalRow, !iCloud);
+        SetProviderVisibility(S3SyncIntervalRow, !iCloud && !officialQa);
         SetProviderVisibility(S3CustomSettingsHelpText, !iCloud && !officialQa);
         SetProviderVisibility(S3PathStyleCheck, s3);
         SetProviderVisibility(S3SkipTlsVerifyCheck, !iCloud && !officialQa);
@@ -183,8 +199,8 @@ public partial class MainWindow
             SettingsSearchBox_TextChanged(null, new TextChangedEventArgs(TextBox.TextChangedEvent));
         UpdateAccountSyncPresentation();
         UpdateOfficialSyncNotice();
-        if (iCloud && IsLoaded) _ = RefreshICloudReadinessAsync();
-        else if (!iCloud) { _iCloudReadinessCancellation?.Cancel(); _iCloudReadinessVersion++; }
+        if (iCloud && !restricted && IsLoaded) _ = RefreshICloudReadinessAsync();
+        else { _iCloudReadinessCancellation?.Cancel(); _iCloudReadinessVersion++; }
 
         static void SetProviderVisibility(Control control, bool visible)
         {
@@ -261,6 +277,12 @@ public partial class MainWindow
 
     private void UpdateS3SettingsDraftState()
     {
+        if (IsSelectedDesktopCloudSyncRestricted)
+        {
+            _s3SettingsDirty = (S3EncryptionKeyBox.Text ?? "") != _s3SyncStoredSettings.Settings.EncryptionKey;
+            UpdateS3SettingsActions();
+            return;
+        }
         var saved = S3SyncSettings.Normalize(_s3SyncStoredSettings.Settings);
         // The form safely disables both switches without a key. Compare with
         // that same displayed baseline, not an inert automatic-sync default.
@@ -289,8 +311,10 @@ public partial class MainWindow
     private void UpdateS3SettingsActions()
     {
         if (SettingsS3ActionBar is null) return;
+        var restricted = IsSelectedDesktopCloudSyncRestricted;
         SettingsS3ActionBar.IsVisible = _activeSettingsCategory.Equals("Data", StringComparison.OrdinalIgnoreCase)
-            && SettingsS3Expander.IsExpanded;
+            && SettingsS3Expander.IsExpanded && (!restricted || _s3SettingsDirty || _s3SettingsSaving);
+        S3DetailsButton.IsVisible = !restricted;
         var saved = _s3SyncStoredSettings.Settings;
         var requiresProviderConfirmation = saved.IsConfigured && !saved.HasChosenCustomProvider;
         var draftStatus = _s3SettingsSaving ? T("正在保存同步设置…")
@@ -305,15 +329,15 @@ public partial class MainWindow
         var official = SelectedSyncProvider == SyncProvider.OfficialCloud;
         var officialReadOnly = official && !CanUseSelectedOfficialCloud;
         var canDisableOfficial = officialReadOnly && saved.Provider == SyncProvider.OfficialCloud && saved.Enabled;
-        S3TestConnectionButton.IsVisible = !iCloud;
+        S3TestConnectionButton.IsVisible = !iCloud && !restricted;
         S3SaveSettingsButton.IsVisible = !iCloud || S3EncryptionKeyBox.Text != saved.EncryptionKey;
         S3DiscardSettingsButton.IsVisible = !iCloud || _s3SettingsDirty;
-        S3SyncNowButton.IsVisible = !iCloud || (saved.Provider == SyncProvider.ICloud && saved.Enabled);
+        S3SyncNowButton.IsVisible = !restricted && (!iCloud || (saved.Provider == SyncProvider.ICloud && saved.Enabled));
         S3DraftStatusText.IsVisible = !iCloud || _s3SettingsSaving || S3SaveSettingsButton.IsVisible;
         S3SyncNowButton.Classes.Set("quiet", true);
         S3SaveSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving
             && (_s3SettingsDirty || requiresProviderConfirmation)
-            && (!officialReadOnly || canDisableOfficial && S3SyncEnabledCheck.IsChecked != true);
+            && (restricted && _s3SettingsDirty || !officialReadOnly || canDisableOfficial && S3SyncEnabledCheck.IsChecked != true);
         S3DiscardSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && _s3SettingsDirty;
         S3SyncEnabledCheck.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving
             && (!officialReadOnly || canDisableOfficial && S3SyncEnabledCheck.IsChecked == true);
@@ -323,7 +347,7 @@ public partial class MainWindow
         S3SyncNowButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving && !_s3SettingsDirty && !officialReadOnly
             && saved.IsConfigured && saved.HasChosenCustomProvider
             && _s3SyncService.AvailableProviders.Any(provider => provider.Provider == saved.Provider);
-        UpdateICloudReadinessControls();
+        if (!restricted) UpdateICloudReadinessControls();
     }
 
     private void S3DiscardSettingsButton_Click(object? sender, RoutedEventArgs e)

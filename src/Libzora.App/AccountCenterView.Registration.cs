@@ -132,9 +132,6 @@ public partial class AccountCenterView
         {
             RegistrationCountdownText.Text = "";
         }
-        RegistrationResumeButton.IsVisible = Register && !_resetMode && pending is null && IsRegistrationAvailable;
-        RegistrationResumeButton.IsEnabled = !_busy;
-        RegistrationResumeButton.Content = $"{UiText.Get("继续")} → {UiText.Get("输入验证码")}";
         if (Register && !_resetMode)
         {
             LoginIdentifierPanel.IsVisible = LoginPasswordPanel.IsVisible = ConfirmPasswordPanel.IsVisible = !_registration.IsResumed;
@@ -149,9 +146,27 @@ public partial class AccountCenterView
         }
     }
 
-    private async void OnRegistrationResumeClick(object? sender, RoutedEventArgs e)
+    private async Task ResumeAndConfirmRegistrationAsync()
     {
         if (_busy || !Register || _resetMode || !IsRegistrationAvailable || _accounts is null || _status is null) return;
+        var code = (RegistrationCodeBox.Text ?? "").Trim();
+        if (!AccountRegistrationProgress.IsCode(code))
+        {
+            SetAccountStatus(UiText.Get("请输入邮件中的验证码。"), isError: true);
+            RegistrationCodeBox.Focus();
+            return;
+        }
+
+        // Email plus the original code explicitly resumes the saved request.
+        // Edited credentials must start a fresh request, never reuse an older password.
+        if (!string.IsNullOrEmpty(UsernameBox.Text) || !string.IsNullOrEmpty(PasswordBox.Text)
+            || !string.IsNullOrEmpty(ConfirmPasswordBox.Text))
+        {
+            SetAccountStatus(UiText.Get("可修改注册信息后重新发送验证码。"), isError: true);
+            return;
+        }
+
+        AccountRegistrationPending? resumed = null;
         SetBusy(true);
         try
         {
@@ -164,13 +179,15 @@ public partial class AccountCenterView
             }
             ClearPasswords();
             BeginRegistrationVerification(pending, ComputeRegistrationCredentialsDigest(), resumed: true);
-            SetAccountStatus(UiText.Get("请输入邮件中的验证码。"));
+            SetRegistrationCodeText(code);
+            resumed = pending;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         { SetAccountStatus(UiText.Localize(error.Message), isError: true); }
         finally { SetBusy(false); }
-        if (!_lifetime.IsCancellationRequested && _registration.IsResumed) RegistrationCodeBox.Focus();
+        if (resumed is not null && !_lifetime.IsCancellationRequested)
+            await ConfirmRegistrationAsync(resumed);
     }
 
     private void OnRegistrationBackClick(object? sender, RoutedEventArgs e)

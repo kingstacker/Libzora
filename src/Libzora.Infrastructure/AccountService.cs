@@ -45,7 +45,8 @@ public sealed partial class AccountService : IDisposable
         AccountRegion? dataRegion = null, Func<AccountRegion, string>? defaultServerUrl = null,
         bool enforceRegionalAvailability = true, bool officialCloudSandboxQa = false,
         bool officialCloudProduct = false, bool officialCloudProductSandbox = false,
-        bool requireProductionAccounts = false, bool requireAppleStoreKitSandbox = false)
+        bool requireProductionAccounts = false, bool requireAppleStoreKitSandbox = false,
+        bool requireInternalBetaForCloudSync = false)
     {
         ArgumentNullException.ThrowIfNull(paths);
         _paths = paths;
@@ -81,6 +82,7 @@ public sealed partial class AccountService : IDisposable
         _officialCloudProduct = officialCloudProduct && dataRegion == AccountRegion.International
             && !officialCloudSandboxQa;
         _officialCloudProductSandbox = _officialCloudProduct && officialCloudProductSandbox;
+        RequireInternalBetaForCloudSync = requireInternalBetaForCloudSync;
 #if DEBUG
         _officialCloudSandboxQa = officialCloudSandboxQa && OperatingSystem.IsMacOS()
             && Environment.GetEnvironmentVariable("LIBZORA_ENABLE_OFFICIAL_CLOUD_QA") == "1"

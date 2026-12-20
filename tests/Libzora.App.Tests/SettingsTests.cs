@@ -833,7 +833,21 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         scope.Window.Width = width;
         scope.Window.Height = height;
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
+        var account = new AccountCenterView();
+        MountAccountCenter(scope, account);
+        await Render();
+        var accountPage = account.FindControl<Grid>("AccountPageLayout")!;
+        var accountLeft = accountPage.TranslatePoint(default, scope.Window)!.Value.X;
+        var accountWidth = accountPage.Bounds.Width;
+        UnmountAccountCenter(scope, account);
+
         scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        await Render();
+        var settingsPage = scope.Get<Grid>("SettingsPage");
+        var scroller = scope.Get<ScrollViewer>("SettingsScrollViewer");
+        Assert.Equal(accountLeft, settingsPage.TranslatePoint(default, scope.Window)!.Value.X, 0);
+        Assert.Equal(accountWidth, settingsPage.Bounds.Width, 0);
+        Assert.Equal(settingsPage.Bounds.Width, scroller.Bounds.Width, 0);
         Assert.Null(scope.Window.FindControl<Control>("SystemChildren"));
         var categories = new[] { "General", "Library", "Reading", "Kindle", "Data", "Advanced", "Plugins", "About" };
         Assert.Equal(categories, scope.Get<WrapPanel>("SettingsCategoryButtons").Children
@@ -854,6 +868,11 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         var button = scope.Get<Button>("S3SaveSettingsButton");
         Assert.True(button.IsEffectivelyVisible);
         AssertWithinWindow(button, scope.Window);
+        var search = scope.Get<TextBox>("SettingsSearchBox");
+        var actionBar = scope.Get<Border>("SettingsS3ActionBar");
+        Assert.Equal(search.TranslatePoint(default, scope.Window)!.Value.X,
+            actionBar.TranslatePoint(default, scope.Window)!.Value.X, 0);
+        Assert.Equal(search.Bounds.Width, actionBar.Bounds.Width, 0);
         var initialPosition = button.TranslatePoint(default, scope.Window)!.Value;
         Capture(scope.Window, $"{language}-{width}-s3");
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
@@ -958,7 +977,7 @@ public sealed partial class SettingsTests(SettingsUiSession session)
             IReaderHostFactory? readerHostFactory = null, ISyncService? syncService = null,
             SyncProviderRegistry? syncProviders = null, S3SyncSettings? initialSyncSettings = null,
             IAppleSignInProvider? appleSignInProvider = null, AccountRegion initialAccountRegion = AccountRegion.China,
-            bool officialCloud = false)
+            bool officialCloud = false, bool officialCloudSandbox = false, bool requireInternalBetaForCloudSync = false)
         {
             ((Libzora.App)Application.Current!).ApplyLanguage("zh-CN");
             var directory = Path.Combine(Path.GetTempPath(), "libzora-settings-tests", Guid.NewGuid().ToString("N"));
@@ -987,12 +1006,14 @@ public sealed partial class SettingsTests(SettingsUiSession session)
                 : new AppServices(new TestSecretProtector(), _ => null,
                     FormatReaderHostFactory: readerHostFactory, SyncService: syncService, SyncProviders: syncProviders,
                     AppleSignInProvider: appleSignInProvider,
-                    OfficialCloudCacheRoot: officialCloud ? Path.Combine(directory, "private-cloud-cache") : null);
+                    OfficialCloudCacheRoot: officialCloud ? Path.Combine(directory, "private-cloud-cache") : null,
+                    UseOfficialCloudSandbox: officialCloudSandbox);
             var window = library is not null
                 ? new MainWindow(paths, library, formatConverter: formatConverter,
                     startupSettings: initial, services: services) { Width = 1294, Height = 818 }
                 : new MainWindow(DesktopApplicationBootstrap.Create(paths, library: null, formatConverter: formatConverter,
-                    services: services, startupSettings: initial), services) { Width = 1294, Height = 818 };
+                    services: services, startupSettings: initial, requireInternalBetaForCloudSync: requireInternalBetaForCloudSync),
+                    services) { Width = 1294, Height = 818 };
             var scope = new TestWindow(window, paths, directory);
             if (library is null)
                 await scope.Field<IBookLibraryService>("_library").InitializeAsync();

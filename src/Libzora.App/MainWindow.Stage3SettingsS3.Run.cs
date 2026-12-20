@@ -85,6 +85,11 @@ public partial class MainWindow
                 _lastS3SyncAt = null;
             }
             _s3SyncStoredSettings = current;
+            if (!IsDesktopCloudSyncAllowed(current.Settings.Provider))
+            {
+                if (!silent) SetS3SyncStatus(() => T(AccountService.InternalBetaSyncRequirement), silent: false);
+                return false;
+            }
             if (silent) _localSyncChanges.AutomaticStarted(DateTimeOffset.UtcNow);
             if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.ICloud)
             {

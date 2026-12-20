@@ -87,12 +87,13 @@ public sealed partial class AccountService
         }
     }
 
-    internal async Task MemberActionAsync(string action, CancellationToken token)
+    internal async Task MemberActionAsync(string action, CancellationToken token, AccountChangeScope? expectedScope = null)
     {
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
+            RequireAccountScope(expectedScope);
             if (_session is null) throw new InvalidOperationException("请先登录当前区域的账号。");
             using var request = Request(HttpMethod.Post, _serverUrl, action, _session.Token);
             using var response = await SendAsync(request, token);

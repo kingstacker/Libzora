@@ -317,12 +317,18 @@ public partial class AccountCenterView
     private async void OnKickDeviceClick(object? sender, RoutedEventArgs e)
     {
         if (_busy || _membershipLoading || _membership is null || sender is not Button { Tag: Guid device }) return;
+        if (!EnsureNetworkEnabledForAction() || CurrentAccountScope() is not { } scope) return;
+        var target = _memberStatus?.Devices.FirstOrDefault(item => item.DeviceId == device && item.State == "active");
+        if (target is null) return;
+        var title = UiText.Get(device == _memberStatus?.CurrentDeviceId ? "退出此设备" : "退出设备");
+        if (!await ConfirmAccountActionAsync(scope, title,
+            UiText.Get("确定退出设备“{0}”吗？该设备的同步将暂停，本地书库会保留。", target.Name))) return;
         if (!EnsureNetworkEnabledForAction()) return;
         CancelMembershipLoad();
         SetBusy(true);
         try
         {
-            await _membership.KickAsync(device, _lifetime.Token);
+            await _membership.KickAsync(device, _lifetime.Token, scope);
             Present(await _accounts!.GetStatusAsync(cancellationToken: _lifetime.Token));
             await LoadMembershipAsync(sectionOnly: false);
         }

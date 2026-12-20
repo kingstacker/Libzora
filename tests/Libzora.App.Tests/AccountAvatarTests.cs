@@ -113,6 +113,12 @@ public sealed partial class SettingsTests
             Assert.Equal(12, grid.Children.Count);
             var expectedIds = new[] { "pine", "camphor", "maple", "willow", "ginkgo", "cypress", "sakura", "bamboo", "palm", "plum", "birch", "baobab" };
             Assert.Equal(expectedIds, grid.Children.OfType<Button>().Select(b => (string)b.Tag!));
+            foreach (var option in grid.Children.OfType<Button>())
+            {
+                Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(option.BorderBrush).Color.A);
+                var thumbnail = Assert.IsType<Border>(Assert.IsType<StackPanel>(option.Content).Children[0]);
+                Assert.Equal(new Thickness(0), thumbnail.BorderThickness);
+            }
             var resetButton = FindByName<Button>(panel, "AvatarResetButton");
             Assert.False(resetButton.IsEnabled);
 
@@ -145,6 +151,17 @@ public sealed partial class SettingsTests
             Assert.True(artwork.IsVisible);
             Assert.Equal("ginkgo", artwork.AvatarId);
             Assert.Equal(requestsBeforeSelect, handler1.RequestedActions);
+            trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => page.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            foreach (var option in grid.Children.OfType<Button>())
+            {
+                var selected = (string)option.Tag! == "ginkgo";
+                Assert.Equal(selected, option.Classes.Contains("selected"));
+                Assert.Equal(selected, Assert.IsAssignableFrom<ISolidColorBrush>(option.BorderBrush).Color.A > 0);
+            }
+            panel.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            await Until(() => page.AvatarPickerFlyout?.IsOpen == false);
 
             var border = Get<Border>("AvatarBorder");
             var artOrigin = artwork.TranslatePoint(default, border)!.Value;

@@ -177,6 +177,8 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('feedback.qqGroup', feedback)
         self.assertNotIn('QQ 交流群', feedback)
         self.assertNotIn('1109898894', feedback)
+        self.assertNotIn('本机仅保留近 72 小时', feedback)
+        self.assertNotIn('不会自动上传', feedback)
 
         terms = (ROOT / "website/terms.html").read_text(encoding="utf-8")
         for lang in ("zh-CN", "en-US", "zh-Hant"):

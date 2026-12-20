@@ -41,8 +41,6 @@ struct NativeFeedbackPage: View {
                 .accessibilityIdentifier("feedback.clearDiagnostics")
             } header: {
                 Text(L("诊断日志"))
-            } footer: {
-                Text(L("本机仅保留近 72 小时内最多 128 条错误记录，包含相对时间、出错环节、错误类别和耗时范围，不含账号、书名或正文。导出时附应用构建号和 iOS 主版本。可先查看再分享，不会自动上传。"))
             }
             .disabled(clearing)
         }

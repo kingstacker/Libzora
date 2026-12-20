@@ -29,6 +29,14 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     static let trialOfferBytes: Int64 = 500_000_000
     static let internationalRegion = 1
 
+    struct PeriodUsage: Decodable, Equatable {
+        let periodStartMs, periodEndMs, measuredSinceMs: Int64
+        let putRequests, getRequests, headRequests, listRequests, deleteRequests, downloadBytes: Int64
+        let downloadUnlimited: Bool
+        var incompleteDownloads: Int64? = nil
+    }
+
+    let usage: PeriodUsage?
     let state: State
     let quotaBytes: Int64
     let remainingBytes: Int64
@@ -112,7 +120,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
          plan: String? = nil, trialEnabled: Bool? = nil, syncOffered: Bool? = nil, syncUntil: Int64? = nil,
          usedBytes: Int64? = nil, pendingBytes: Int64? = nil, subscriptionSource: String? = nil,
          trialOfferQuotaBytes: Int64? = nil, paidPlanQuotas: [String: Int64]? = nil, pendingUpgradeExpiresAtMs: Int64? = nil,
-         subscriptionInBillingRetry: Bool? = nil) {
+         subscriptionInBillingRetry: Bool? = nil, usage: PeriodUsage? = nil) {
+        self.usage = usage
         self.state = state
         self.quotaBytes = quotaBytes
         self.remainingBytes = remainingBytes
@@ -194,6 +203,19 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         case .unavailable: return .unavailable
         case .notApplicable: return .notApplicable
         }
+    }
+
+    func periodUsage(at now: Date, checkedAt: Date) -> PeriodUsage? {
+        let skewMs = now.addingTimeInterval(300).timeIntervalSince1970 * 1000
+        guard case .capacity = display(at: now, checkedAt: checkedAt, accountPresentation: true),
+              let usage, usage.periodStartMs > 0, usage.periodStartMs < usage.periodEndMs,
+              Double(usage.periodStartMs) <= skewMs,
+              usage.periodEndMs == expiresAtMs, usage.measuredSinceMs >= usage.periodStartMs,
+              usage.measuredSinceMs <= usage.periodEndMs, Double(usage.measuredSinceMs) <= skewMs,
+              usage.putRequests >= 0, usage.getRequests >= 0, usage.headRequests >= 0,
+              usage.listRequests >= 0, usage.deleteRequests >= 0, usage.downloadBytes >= 0,
+              usage.downloadUnlimited, (usage.incompleteDownloads ?? 0) >= 0 else { return nil }
+        return usage
     }
 
     enum PaidPlan: String {

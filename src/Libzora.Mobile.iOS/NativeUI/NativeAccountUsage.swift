@@ -8,7 +8,7 @@ enum NativeMembershipLoadState: Equatable {
     case timedOut
 }
 
-/// Identity and actions; only a verified paid usage snapshot joins the account card.
+/// Account identity and actions. Cloud usage belongs in its own section.
 struct NativeAccountHeader: View {
     @Environment(\.locale) private var uiLocale
     @Environment(\.dynamicTypeSize) private var textSize
@@ -17,7 +17,6 @@ struct NativeAccountHeader: View {
     let busy: Bool
     let signingOut: Bool
     let accountStatus: String
-    let cloudUsage: NativeOfficialCloudStorage.PaidUsage?
     var membershipBadge: (text: String, accent: Color)? = nil
     var membershipExpiry: String? = nil
     let refresh: () -> Void
@@ -26,23 +25,7 @@ struct NativeAccountHeader: View {
         let _ = uiLocale
 
         VStack(alignment: .leading, spacing: 12) {
-            if let cloudUsage {
-                if textSize.isAccessibilitySize || membershipBadge != nil {
-                    VStack(alignment: .leading, spacing: 12) {
-                        identityRow.frame(maxWidth: .infinity, alignment: .leading)
-                        NativeAccountPaidCloudUsage(usage: cloudUsage)
-                            .frame(maxWidth: .infinity, alignment: textSize.isAccessibilitySize ? .trailing : .leading)
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 12) {
-                        identityRow
-                        Spacer(minLength: 0)
-                        NativeAccountPaidCloudUsage(usage: cloudUsage).layoutPriority(1)
-                    }
-                }
-            } else {
-                identityRow.frame(maxWidth: .infinity, alignment: .leading)
-            }
+            identityRow.frame(maxWidth: .infinity, alignment: .leading)
             NativeTheme.divider.frame(height: 1)
             HStack(spacing: 14) {
                 Button {
@@ -131,59 +114,6 @@ struct NativeAccountHeader: View {
             .truncationMode(.tail)
             .accessibilityIdentifier("account.username")
     }
-}
-
-/// Decorative scale, real bytes, and one descriptive VoiceOver stop.
-private struct NativeAccountPaidCloudUsage: View {
-    @Environment(\.locale) private var locale
-    @ScaledMetric(relativeTo: .caption) private var ringSize = 28.0
-    let usage: NativeOfficialCloudStorage.PaidUsage
-
-    private var used: String { L("已用 {0}", NativeOfficialCloudStorage.formatBytes(usage.usedBytes, locale: locale)) }
-    private var remaining: String {
-        usage.isOverQuota
-            ? L("已超出配额（{0}）", NativeOfficialCloudStorage.formatBytes(usage.quotaBytes, locale: locale))
-            : L("剩余 {0}", NativeOfficialCloudStorage.formatBytes(usage.remainingBytes, locale: locale))
-    }
-
-    private var spokenValue: String {
-        let parts = [used, remaining]
-        guard usage.pendingBytes > 0 else { return parts.joined(separator: " · ") }
-        return (parts + [L("上传预留 {0}", NativeOfficialCloudStorage.formatBytes(usage.pendingBytes, locale: locale))])
-            .joined(separator: " · ")
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(NativeTheme.secondary.opacity(0.25), lineWidth: 2.5)
-                if usage.reservedFraction > 0 {
-                    Circle().trim(from: usage.usedFraction, to: usage.usedFraction + usage.reservedFraction)
-                        .stroke(NativeTheme.secondary.opacity(0.62), style: StrokeStyle(lineWidth: 2.5, dash: [2, 2]))
-                        .rotationEffect(.degrees(-90))
-                }
-                if usage.usedFraction > 0 {
-                    Circle().trim(from: 0, to: usage.usedFraction)
-                        .stroke(NativeTheme.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-            }
-            .frame(width: ringSize, height: ringSize)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(used).foregroundStyle(NativeTheme.ink)
-                Text(remaining).foregroundStyle(usage.isOverQuota ? NativeTheme.warning : NativeTheme.secondary)
-            }
-            .font(NativeTheme.font(12, relativeTo: .caption))
-            .monospacedDigit()
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(L("官方云空间")))
-        .accessibilityValue(Text(spokenValue))
-        .accessibilityIdentifier("account.officialCloud.paidUsage")
-    }
-
 }
 
 /// One device row: platform avatar, name, current-device badge and sign-out action.

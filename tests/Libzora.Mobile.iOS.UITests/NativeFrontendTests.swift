@@ -1191,7 +1191,8 @@ final class NativeFrontendTests: XCTestCase {
         confirmPendingRegistration(outbox, baseline: baseline)
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
-        // Signed-in cards are navigation, not inline plan disclosures.
+        // The catalog starts collapsed; individual cards still navigate to their plan.
+        tapAccountElement(app.descendants(matching: .any)["membership.plans.disclosure"].firstMatch)
         let freePlan = app.descendants(matching: .any)["membership.plan.free"].firstMatch
         reveal(freePlan)
         XCTAssertTrue(freePlan.waitForExistence(timeout: 20))
@@ -1274,6 +1275,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.username"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["account.username"].label, username)
 
+        tapAccountElement(app.descendants(matching: .any)["membership.plans.disclosure"].firstMatch)
         let trial = app.descendants(matching: .any)["membership.plan.trial"].firstMatch
         reveal(trial)
         XCTAssertTrue(trial.waitForExistence(timeout: 15))

@@ -35,6 +35,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
 
     @State private var confirmationAlert: ConfirmationAlert?
     @State private var selectedPlan: NativeMembershipPlan?
+    @State private var membershipPlansExpanded = false
     @State private var trialError = ""
     @State private var exportingBeta = false
     @State private var cloudPresentationClock = Date.distantPast
@@ -193,18 +194,15 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             Section {
                 TimelineView(.explicit(cloudRedrawDates)) { context in
                     let headerNow = max(.now, context.date)
-                    let headerUsage = signingOut ? nil : cloudObservation.flatMap {
-                        $0.value.paidUsage(at: headerNow, checkedAt: $0.receivedAt, fullBeta: fullBeta,
-                                           accountPresentation: true)
-                    }
                     NativeAccountHeader(store: store, busy: busy, signingOut: signingOut,
-                                        accountStatus: accountStatus, cloudUsage: headerUsage,
+                                        accountStatus: accountStatus,
                                         membershipBadge: headerBadge(at: headerNow),
                                         membershipExpiry: headerExpiry(at: headerNow),
                                         refresh: { requestMembershipRead(); perform { await refresh() } }, signOut: onSignOut)
                 }
             }
             Section {
+                DisclosureGroup(L("会员方案"), isExpanded: $membershipPlansExpanded) {
                 TimelineView(.explicit(cloudRedrawDates)) { context in
                     NativeMembershipCards(currentPlan: confirmedCurrentPlan(at: max(.now, context.date)), cloudPlans: officialCloudPlans,
                         activeCloudProduct: activeCloudProduct(at: max(.now, context.date)),
@@ -227,11 +225,36 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                         ForEach(officialCloudPlans) { planLink($0) }
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                .listRowBackground(Color.clear)
+                .padding(.top, 10)
+                }
+                .font(NativeTheme.font())
+                .accessibilityIdentifier("membership.plans.disclosure")
                 .listRowSeparator(.hidden)
-            } header: {
-                Text(L("会员方案"))
+            }
+            // Space and membership-period usage always remain visible below the collapsed catalog.
+            if let scope = cloudScope, let observation = cloudObservation,
+               (!fullBeta || observation.value.betaState == "internal") {
+                let activeQuota = observation.value.activeQuotaSummary(
+                    at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true)
+                let retention = observation.value.retention(at: presentationTime)
+                if let activeQuota {
+                    let trialExpiry: Date? = {
+                        if case .active(_, let expiresAt) = observation.value.trial(
+                            at: presentationTime, checkedAt: observation.receivedAt,
+                            eligible: false, activeMembership: currentPlan == .trial, accountPresentation: true) {
+                            return expiresAt
+                        }
+                        return nil
+                    }()
+                    Section(L("官方云空间")) {
+                        NativeAccountCloudQuotaRow(summary: activeQuota, trialExpiresAt: trialExpiry,
+                            usage: observation.value.periodUsage(at: presentationTime, checkedAt: observation.receivedAt))
+                    }
+                } else if let retention {
+                    Section(L("官方云空间")) {
+                        retentionAccess(retention, scope: scope, usedBytes: observation.value.retainedUsedBytes(at: presentationTime))
+                    }
+                }
             }
             if fullBeta, !paidCatalogAvailable, let value = cloudObservation?.value, let scope = cloudScope,
                value.betaDisplay(at: presentationTime) != .internalAccount,
@@ -304,32 +327,6 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 }
             }
             middleSections()
-            // Place the unified cloud quota section right before Delete Account:
-            // active plans show visual used/remaining storage; expired retention
-            // shows used storage, paused-sync details, deadline, and backup export.
-            if let scope = cloudScope, let observation = cloudObservation,
-               (!fullBeta || observation.value.betaState == "internal") {
-                let activeQuota = observation.value.activeQuotaSummary(
-                    at: presentationTime, checkedAt: observation.receivedAt, accountPresentation: true)
-                let retention = observation.value.retention(at: presentationTime)
-                if let activeQuota {
-                    let trialExpiry: Date? = {
-                        if case .active(_, let expiresAt) = observation.value.trial(
-                            at: presentationTime, checkedAt: observation.receivedAt,
-                            eligible: false, activeMembership: currentPlan == .trial, accountPresentation: true) {
-                            return expiresAt
-                        }
-                        return nil
-                    }()
-                    Section(L("官方云额度")) {
-                        NativeAccountCloudQuotaRow(summary: activeQuota, trialExpiresAt: trialExpiry)
-                    }
-                } else if let retention {
-                    Section(L("官方云额度")) {
-                        retentionAccess(retention, scope: scope, usedBytes: observation.value.retainedUsedBytes(at: presentationTime))
-                    }
-                }
-            }
         }
         .disabled(signingOut)
         .task(id: nextCloudChange) {
@@ -345,6 +342,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             }
         }
         .onChange(of: membershipReadKey.identity?.scope) { _ in
+            membershipPlansExpanded = false
             selectedPlan = nil
             confirmationAlert = nil
             trialQuote = nil

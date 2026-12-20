@@ -129,6 +129,21 @@ import Foundation
         precondition(Model.formatBytes(1_250_000_000, locale: de) == "1,25\u{00A0}GB")
         precondition(Model.formatBytes(15_500_000, locale: en) == "15.5\u{00A0}MB")
         precondition(Model.formatBytes(0, locale: en) == "0\u{00A0}B")
+        let metered = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: wire(60), measuredSinceMs: wire(-20),
+            putRequests: 12, getRequests: 34, headRequests: 5, listRequests: 6, deleteRequests: 7,
+            downloadBytes: 9_000_000_000_000, downloadUnlimited: true)
+        let meteredCloud = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
+            expiresAtMs: wire(60), sessionExpiresAtMs: wire(100), usage: metered)
+        precondition(meteredCloud.periodUsage(at: checked, checkedAt: checked) == metered)
+        precondition(meteredCloud.periodUsage(at: time(60), checkedAt: checked) == nil)
+        precondition(meteredCloud.periodUsage(at: time(-1), checkedAt: checked) == nil)
+        precondition(value.periodUsage(at: checked, checkedAt: checked) == nil)
+        precondition(meteredCloud.periodUsage(at: time(100), checkedAt: checked) == nil)
+        let otherPeriod = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
+            expiresAtMs: wire(50), sessionExpiresAtMs: wire(100), usage: metered)
+        precondition(otherPeriod.periodUsage(at: checked, checkedAt: checked) == nil)
+        print("Cloud period usage: scoped expiry, old-server absence, freshness and unlimited download bytes passed")
+
         let oldDTO = """
         {"state":"notEnrolled","quotaBytes":0,"remainingBytes":0,"sessionExpiresAtMs":\(wire(100))}
         """

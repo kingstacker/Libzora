@@ -102,7 +102,7 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('case .kick: return L("踢出设备？")', membership)
         self.assertIn('return retained ? L("导出官方云备份？") : L("导出公测云端备份？")', membership)
 
-    def test_retention_section_is_placed_immediately_before_delete_account(self):
+    def test_cloud_space_is_below_collapsed_membership_plans(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         form = account.split('private var signedInForm: some View {', 1)[1].split('.textInputAutocapitalization', 1)[0]
         self.assertIn('emailVerificationSection', form)
@@ -113,7 +113,13 @@ class IOSAccountActionsTests(unittest.TestCase):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]
         self.assertLess(body.index('Section(devicesSectionHeader)'), body.index('middleSections()'))
-        self.assertLess(body.index('middleSections()'), body.index('Section(L("官方云额度"))'))
+        self.assertIn('@State private var membershipPlansExpanded = false', membership)
+        self.assertIn('DisclosureGroup(L("会员方案"), isExpanded: $membershipPlansExpanded)', body)
+        self.assertLess(body.index('membership.plans.disclosure'), body.index('Section(L("官方云空间"))'))
+        self.assertLess(body.index('Section(L("官方云空间"))'), body.index('Section(devicesSectionHeader)'))
+        header = (NATIVE / "NativeAccountUsage.swift").read_text(encoding="utf-8")
+        self.assertNotIn('NativeAccountPaidCloudUsage', header)
+        self.assertNotIn('account.officialCloud.paidUsage', header)
         self.assertIn('NativeAccountCloudQuotaRow(', body)
         self.assertIn('retainedUsedBytes(', body)
 

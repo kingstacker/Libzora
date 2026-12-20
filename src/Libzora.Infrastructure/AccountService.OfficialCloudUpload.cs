@@ -33,6 +33,8 @@ public sealed partial class AccountService
                 throw new SyncAuthExpiredException("Official cloud upload account changed or expired.");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session!.Token);
             request.Headers.Add("X-Libzora-Region", "international");
+            if (method == HttpMethod.Get && route.StartsWith("object?key=", StringComparison.Ordinal))
+                request.Headers.Add("X-Libzora-Download-Metering", "1");
             if (retentionExport)
             {
                 if (!(method == HttpMethod.Get || method == HttpMethod.Head) || content is not null

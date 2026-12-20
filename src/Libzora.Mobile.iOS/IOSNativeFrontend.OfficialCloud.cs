@@ -111,8 +111,16 @@ internal sealed partial class IOSNativeFrontend
             _ => "unavailable"
         };
         var available = storage.State == OfficialCloudStorageState.Available;
+        var usage = !forSync && available && storage.Usage is { } measured ? Data(
+            ("periodStartMs", measured.PeriodStart.ToUnixTimeMilliseconds()),
+            ("periodEndMs", measured.PeriodEnd.ToUnixTimeMilliseconds()),
+            ("measuredSinceMs", measured.MeasuredSince.ToUnixTimeMilliseconds()),
+            ("putRequests", measured.PutRequests), ("getRequests", measured.GetRequests),
+            ("headRequests", measured.HeadRequests), ("listRequests", measured.ListRequests),
+            ("deleteRequests", measured.DeleteRequests), ("downloadBytes", measured.DownloadBytes),
+            ("downloadUnlimited", measured.DownloadUnlimited), ("incompleteDownloads", measured.IncompleteDownloads)) : null;
         var hasUsage = available || storage.Retention is not null;
-        return Data(("state", state), ("quotaBytes", available ? storage.QuotaBytes : 0L),
+        return Data(("state", state), ("usage", usage), ("quotaBytes", available ? storage.QuotaBytes : 0L),
             ("remainingBytes", available ? storage.RemainingBytes : 0L),
             ("usedBytes", hasUsage ? storage.UsedBytes : (long?)null),
             ("pendingBytes", available ? storage.PendingBytes : (long?)null),

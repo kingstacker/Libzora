@@ -96,8 +96,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     static func displayedTrialDays(_ advertised: Int?, fullBeta: Bool, access: Self?, at now: Date) -> Int? {
         if !fullBeta && advertised == nil { return 7 }
         guard let advertised, (1...30).contains(advertised) else { return nil }
-        if fullBeta {
-            guard let access, access.trialDays == advertised else { return nil }
+        if fullBeta, let access, access.betaState != nil {
+            guard access.trialDays == advertised else { return nil }
             switch access.betaDisplay(at: now) {
             case .internalAccount, .unclaimed: break
             default: return nil

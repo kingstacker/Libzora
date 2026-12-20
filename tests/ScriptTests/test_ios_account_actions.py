@@ -106,10 +106,15 @@ class IOSAccountActionsTests(unittest.TestCase):
     def test_cloud_space_is_below_always_visible_membership_plans(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         form = account.split('private var signedInForm: some View {', 1)[1].split('.textInputAutocapitalization', 1)[0]
-        self.assertIn('emailVerificationSection', form)
         self.assertIn('accountSecuritySection', form)
-        self.assertIn('appleLinkSection', form)
-        self.assertLess(form.index('appleLinkSection'), form.index('closeAccountSection'))
+        self.assertLess(form.index('accountSecuritySection'), form.index('closeAccountSection'))
+        security = account.split('@ViewBuilder private var accountSecuritySection: some View {', 1)[1].split(
+            '@ViewBuilder private func appleLinkRows', 1)[0]
+        self.assertIn('emailRows(for: user)', security)
+        self.assertIn('appleLinkRows(for: user)', security)
+        deletion = account.split('@ViewBuilder private var closeAccountSection: some View {', 1)[1]
+        self.assertIn('centeredActionLabel(', deletion)
+        self.assertIn('Color(uiColor: .systemRed)', deletion)
 
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         body = membership.split('var body: some View {', 1)[1].split('.disabled(signingOut)', 1)[0]

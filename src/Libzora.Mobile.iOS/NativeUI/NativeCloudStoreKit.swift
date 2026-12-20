@@ -646,10 +646,6 @@ struct NativeCloudStoreKitSection: View {
             }
         } header: {
             Text(L("官方云订阅"))
-        } footer: {
-            if checkoutAuthorized, purchase.offer?.scope == scope {
-                Text(L("当前使用 Apple 沙盒测试，不实际收费。内测期间 5 GB 与 20 GB 均提供 500 MB 测试空间；订阅绑定当前 Libzora 账号，云空间以后台核验结果为准。"))
-            }
         }
         .task(id: checkoutAuthorized ? scope : nil) {
             if checkoutAuthorized { await purchase.load(scope) }

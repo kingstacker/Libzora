@@ -195,9 +195,7 @@ struct NativeAccountPage: View {
                     onSignOut: { confirmSignOut = true },
                     onRefreshAccount: { Task { await loadRemovalOptions() } },
                     signingOut: signingOut, accountStatus: status) {
-                    emailVerificationSection
                     accountSecuritySection
-                    if NativeAppleSignInCoordinator.available || account.user?.appleLinked == true { appleLinkSection }
                 }
                 closeAccountSection
             }
@@ -252,48 +250,56 @@ struct NativeAccountPage: View {
 
     /// The registered email can only be verified while signed in; recovery and
     /// verification use the server's code policy and expiry.
-    @ViewBuilder private var emailVerificationSection: some View {
-        if let user = store.account?.user, user.emailVerified != true {
-            Section {
-                if user.email == nil {
-                    Text(L("此账号未设置注册邮箱，无法验证或找回密码。"))
-                        .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-                        .accessibilityIdentifier("account.email.missing")
-                } else {
-                    if emailCodeSent {
-                        accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
-                            .textContentType(.oneTimeCode)
-                            .disabled(emailBusy || signingOut)
-                        Button { verifyEmail() } label: {
-                            centeredActionLabel(emailBusy ? L("正在验证邮箱…") : L("确认验证"),
-                                                tint: emailBusy || signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                        }.disabled(emailBusy || signingOut).accessibilityIdentifier("account.email.verify")
-                    }
-                    Button { sendEmailCode() } label: {
-                        HStack {
-                            Text(mailActionTitle(emailCodeSent ? L("重新发送验证码") : L("发送验证码"), until: verificationResendAt))
-                                .foregroundStyle(emailBusy || signingOut || verificationResendAt > registrationNow
-                                                 ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }.disabled(emailBusy || signingOut || verificationResendAt > registrationNow)
-                     .accessibilityIdentifier("account.email.send")
+    @ViewBuilder private func emailRows(for user: AccountUser) -> some View {
+        if user.emailVerified == true {
+            NativeSettingsRow(
+                title: L("注册邮箱"),
+                value: user.email ?? L("已验证"),
+                chevron: false,
+                detailColor: NativeTheme.secondary,
+                verticalPadding: 4
+            )
+        } else if user.email == nil {
+            NativeSettingsRow(
+                title: L("注册邮箱"),
+                value: L("未设置"),
+                chevron: false,
+                detailColor: NativeTheme.warning,
+                verticalPadding: 4
+            )
+            .accessibilityIdentifier("account.email.missing")
+        } else {
+            NativeSettingsRow(
+                title: L("注册邮箱"),
+                value: L("未验证"),
+                chevron: false,
+                detailColor: NativeTheme.warning,
+                verticalPadding: 4
+            )
+            if emailCodeSent {
+                accountField(L("邮箱验证码"), text: $emailCode, identifier: "account.email.code")
+                    .textContentType(.oneTimeCode)
+                    .disabled(emailBusy || signingOut)
+                Button { verifyEmail() } label: {
+                    centeredActionLabel(emailBusy ? L("正在验证邮箱…") : L("确认验证"),
+                                        tint: emailBusy || signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                }.disabled(emailBusy || signingOut).accessibilityIdentifier("account.email.verify")
+            }
+            Button { sendEmailCode() } label: {
+                HStack {
+                    Text(mailActionTitle(emailCodeSent ? L("重新发送验证码") : L("发送验证码"), until: verificationResendAt))
+                        .foregroundStyle(emailBusy || signingOut || verificationResendAt > registrationNow
+                                         ? NativeTheme.muted : Color(uiColor: .systemBlue))
+                    Spacer()
                 }
-                if !emailStatus.isEmpty {
-                    Text(emailStatus)
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(emailStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
-                        .accessibilityIdentifier("account.email.status")
-                }
-            } header: {
-                Text(L("邮箱验证"))
-            } footer: {
-                if user.email != nil {
-                    Text(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
-                }
+                .contentShape(Rectangle())
+            }.disabled(emailBusy || signingOut || verificationResendAt > registrationNow)
+             .accessibilityIdentifier("account.email.send")
+            if !emailStatus.isEmpty {
+                Text(emailStatus)
+                    .font(NativeTheme.font(12, relativeTo: .caption))
+                    .foregroundStyle(emailStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
+                    .accessibilityIdentifier("account.email.status")
             }
         }
     }
@@ -400,76 +406,66 @@ struct NativeAccountPage: View {
                 .buttonStyle(.plain)
                 .disabled(signingOut)
                 .accessibilityIdentifier("account.password.open")
+
+                emailRows(for: user)
+
+                if NativeAppleSignInCoordinator.available || user.appleLinked == true {
+                    appleLinkRows(for: user)
+                }
             } header: {
                 Text(L("账号资料与安全"))
             } footer: {
                 if !user.passwordConfigured {
                     accountFooterText(L("当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。"))
+                } else if user.emailVerified != true, user.email != nil {
+                    accountFooterText(emailCodeSent ? L("验证码已发送至注册邮箱，有效期以邮件为准。") : L("注册邮箱尚未验证。验证后可找回密码。"))
                 }
             }
         }
     }
 
-    @ViewBuilder private var appleLinkSection: some View {
-        Section {
-            if let user = store.account?.user {
-                if user.appleLinked == true {
-                    HStack {
-                        Text(L("Apple ID"))
-                            .font(NativeTheme.font())
-                        Spacer()
-                        Text(L("已绑定"))
-                            .font(NativeTheme.font(13))
-                            .foregroundStyle(NativeTheme.secondary)
-                    }
-                    .accessibilityIdentifier("account.apple.linked")
-                    Button(role: .destructive) {
-                        if !user.passwordConfigured {
-                            appleStatus = L("请先设置登录密码后再解绑 Apple ID，以免无法登录。")
-                            appleStatusIsError = true
-                        } else {
-                            appleStatus = ""; appleStatusIsError = false
-                            appleLinkSheetMode = .unbind
-                        }
-                    } label: {
-                        HStack {
-                            Text(L("解绑 Apple ID"))
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .disabled(signingOut)
-                    .accessibilityIdentifier("account.apple.unbind")
+    @ViewBuilder private func appleLinkRows(for user: AccountUser) -> some View {
+        if user.appleLinked == true {
+            Button {
+                if !user.passwordConfigured {
+                    appleStatus = L("请先设置登录密码后再解绑 Apple ID，以免无法登录。")
+                    appleStatusIsError = true
                 } else {
-                    Button {
-                        appleStatus = ""; appleStatusIsError = false
-                        appleLinkSheetMode = .bind
-                    } label: {
-                        HStack {
-                            Text(L("绑定 Apple ID"))
-                                .foregroundStyle(signingOut ? NativeTheme.muted : Color(uiColor: .systemBlue))
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .disabled(signingOut)
-                    .accessibilityIdentifier("account.apple.bind")
+                    appleStatus = ""; appleStatusIsError = false
+                    appleLinkSheetMode = .unbind
                 }
-                if !appleStatus.isEmpty {
-                    Text(appleStatus)
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(appleStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
-                        .accessibilityIdentifier("account.apple.status")
-                }
+            } label: {
+                NativeSettingsRow(
+                    title: L("Apple ID"),
+                    value: L("已绑定"),
+                    detailColor: NativeTheme.secondary,
+                    verticalPadding: 4
+                )
             }
-        } header: {
-            Text(L("Apple 登录"))
-        } footer: {
-            if store.account?.user?.appleLinked == true {
-                accountFooterText(L("已绑定 Apple ID，可在支持的设备上直接使用 Apple ID 登录此账号。"))
-            } else {
-                accountFooterText(L("绑定后可直接使用 Apple ID 登录当前账号。"))
+            .buttonStyle(.plain)
+            .disabled(signingOut)
+            .accessibilityIdentifier("account.apple.unbind")
+        } else {
+            Button {
+                appleStatus = ""; appleStatusIsError = false
+                appleLinkSheetMode = .bind
+            } label: {
+                NativeSettingsRow(
+                    title: L("Apple ID"),
+                    value: L("未绑定"),
+                    detailColor: NativeTheme.secondary,
+                    verticalPadding: 4
+                )
             }
+            .buttonStyle(.plain)
+            .disabled(signingOut)
+            .accessibilityIdentifier("account.apple.bind")
+        }
+        if !appleStatus.isEmpty {
+            Text(appleStatus)
+                .font(NativeTheme.font(12, relativeTo: .caption))
+                .foregroundStyle(appleStatusIsError ? Color(uiColor: .systemRed) : NativeTheme.secondary)
+                .accessibilityIdentifier("account.apple.status")
         }
     }
 
@@ -569,9 +565,15 @@ struct NativeAccountPage: View {
         if let removal, let scope = removalScope, scope == store.account?.scope,
            removal.serverDisabled != true {
             Section {
-                Button(L("注销账号"), role: .destructive) {
+                Button(role: .destructive) {
                     guard removal.reviewDays > 0, scope == store.account?.scope else { return }
                     showingCloseAccount = true
+                } label: {
+                    centeredActionLabel(
+                        L("注销账号"),
+                        tint: (signingOut || removal.reviewDays <= 0) ? NativeTheme.muted : Color(uiColor: .systemRed),
+                        weight: .regular
+                    )
                 }
                 .disabled(signingOut || removal.reviewDays <= 0)
                 .accessibilityIdentifier("account.deletion.open")

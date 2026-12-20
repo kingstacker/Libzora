@@ -48,7 +48,7 @@ import Foundation
         precondition(days(12, true, pending, checked) == 12)
         precondition(days(12, true, pending, time(100)) == nil)
         precondition(days(14, true, pending, checked) == nil)
-        precondition(days(14, true, nil, checked) == nil)
+        precondition(days(14, true, nil, checked) == 14)
         precondition(pending.syncDeadline(at: checked, checkedAt: checked) == nil)
         let betaJSON = """
         {"state":"available","quotaBytes":500000000,"remainingBytes":210000000,

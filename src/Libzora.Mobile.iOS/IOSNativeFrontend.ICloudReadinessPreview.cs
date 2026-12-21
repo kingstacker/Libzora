@@ -31,16 +31,31 @@ internal sealed partial class IOSNativeFrontend
         var memberMode = arguments.FirstOrDefault(value => value.StartsWith("--libzora-test-cloud-sync=", StringComparison.Ordinal))
             ?.Split('=', 2)[1];
         var fakeICloud = arguments.Contains("--libzora-test-icloud-readiness");
-        if (!fakeICloud && memberMode is not ("free" or "paid" or "paid-no-key" or "signed-out" or "paused" or "new-account")) return false;
+        if (!fakeICloud && memberMode is not ("free" or "paid" or "paid-no-key" or "signed-out" or "paused" or "new-account" or "cloud-enabled")) return false;
+        var cloud = memberMode == "cloud-enabled";
+        if (cloud && !_previewSyncResumed) { _previewSyncEnabled = true; _previewSyncProvider = SyncProvider.OfficialCloud; _previewSyncResumed = true; }
         var paused = memberMode == "paused" && !_previewSyncResumed;
         var paid = memberMode is "paid" or "paid-no-key" or "paused" or "new-account";
-        var hasKey = memberMode is "paid" or "paused" or "new-account" || _previewBackupKeySaved;
+        var hasKey = cloud || memberMode is "paid" or "paused" or "new-account" || _previewBackupKeySaved;
         var generation = memberMode is not null ? 50L : 0L;
         if (memberMode is not null && command == "settings.account.get")
         {
             result = new AccountStatus("https://account.example.invalid",
                 memberMode == "signed-out" ? null : _syncPreviewUser, DateTimeOffset.UtcNow.AddHours(1))
-                { SessionGeneration = generation };
+                { SessionGeneration = generation, Region = AccountRegion.International };
+            return true;
+        }
+        if (cloud && command == "settings.sync.official")
+        {
+            var until = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
+            result = Data(("state", "available"), ("quotaBytes", 500_000_000L), ("remainingBytes", 500_000_000L),
+                ("usedBytes", 0L), ("pendingBytes", 0L), ("plan", "cloud"), ("syncOffered", true),
+                ("expiresAtMs", until), ("sessionExpiresAtMs", until), ("syncUntil", until));
+            return true;
+        }
+        if (cloud && command == "settings.sync.reset.info")
+        {
+            result = Data(("supported", false), ("syncGeneration", 0L));
             return true;
         }
         if (command == "settings.sync.get")
@@ -49,12 +64,12 @@ internal sealed partial class IOSNativeFrontend
             {
                 Provider = fakeICloud || paused ? SyncProvider.ICloud : _previewSyncProvider, Prefix = "preview",
                 ProviderChosenByUser = paused || _previewSyncResumed,
-                AutomaticSyncEnabled = paid, Enabled = _previewSyncEnabled
+                AutomaticSyncEnabled = paid || cloud, Enabled = _previewSyncEnabled
             })), ("suspended", paused), ("summary", paused ? UiText.Get("同步已暂停，原配置已保留。请手动恢复同步。")
                 : memberMode == "new-account" && !_previewSyncEnabled ? UiText.Get("尚未启用同步")
-                : paid ? "" : memberMode == "free" ? UiText.Get("需要试用会员或永久会员。")
+                : paid || cloud ? "" : memberMode == "free" ? UiText.Get("需要试用会员或永久会员。")
                     : SyncAccessMessage(SyncBuyoutSession.SignIn)),
-                ("hasKey", hasKey), ("enabled", _previewSyncEnabled), ("sessionGeneration", generation),
+                ("hasKey", hasKey), ("enabled", _previewSyncEnabled), ("officialCandidate", cloud), ("sessionGeneration", generation),
                 ("access", paid ? Data(("syncUntil", 0L)) : null), ("providers", new[]
             {
                 Data(("provider", 0), ("providerId", "s3"), ("displayName", "S3")),
@@ -82,14 +97,14 @@ internal sealed partial class IOSNativeFrontend
             result = Data();
             return true;
         }
-        if (paid && hasKey && command is ("settings.sync.access" or "settings.sync.test" or "settings.sync.run" or "settings.sync.save"))
+        if ((paid || cloud) && hasKey && command is ("settings.sync.access" or "settings.sync.test" or "settings.sync.run" or "settings.sync.save"))
         {
             if (command == "settings.sync.run")
             {
                 var saved = new S3SyncSettings { Enabled = _previewSyncEnabled, Provider = _previewSyncProvider };
                 if (args.TryGetProperty("settings", out _) || !IOSNativeRequestPolicy.MayRunSavedSync(saved, OptionalText(args, "providerId")))
                     throw new InvalidOperationException("Manual preview run requires an enabled saved connection.");
-                result = Data(("message", UiText.Get("同步完成，当前已是最新。")));
+                result = Data(("message", UiText.Get("同步完成，当前已是最新。")), ("success", true));
                 return true;
             }
             var payload = args.GetProperty("settings");

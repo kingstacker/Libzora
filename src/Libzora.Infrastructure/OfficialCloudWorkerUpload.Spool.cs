@@ -58,7 +58,10 @@ internal sealed partial class OfficialCloudWorkerUpload
         foreach (var directory in Directory.EnumerateDirectories(_spool).Take(512))
         {
             token.ThrowIfCancellationRequested();
-            if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out var id)) continue;
+            if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out var id)
+                || !File.Exists(Path.Combine(directory, ManifestFile))) continue;
+            // An operation being staged has no published manifest yet. Do not
+            // briefly steal its lease between directory creation and OpenLease.
             try
             {
                 using var lease = OpenLease(directory);

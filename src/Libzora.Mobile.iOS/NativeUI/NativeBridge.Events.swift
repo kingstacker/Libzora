@@ -17,11 +17,14 @@ struct NativeEvent: Decodable {
     let txtImport: TxtReview?
     let busy: Bool?
     let progress: Double?
+    let completedFiles: Int?
+    let totalFiles: Int?
     let completedBytes: Int64?
     let totalBytes: Int64?
     let indeterminate: Bool?
     let channel: String?
     let sessionId: String?
+    let providerId: String?
     let text: String?
     let reasoning: String?
     let status: String?

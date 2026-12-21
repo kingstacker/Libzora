@@ -48,7 +48,10 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         _display = product ? "Official cloud" : "Official cloud QA";
         _settings = settings;
         _backoff = backoff;
-        _upload = new(accounts, cache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler);
+        var uploadCache = product && settings.OfficialCloudGeneration > 0
+            ? Path.Combine(cache, "generation-" + settings.OfficialCloudGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)) : cache;
+        _upload = new(accounts, uploadCache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler,
+            syncGeneration: product ? settings.OfficialCloudGeneration : null);
         _hasOfflineDownload = downloadHandler is not null;
         _download = new HttpClient(downloadHandler ?? new HttpClientHandler
         {
@@ -102,6 +105,9 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         if (_product && Volatile.Read(ref _productDeadline) <= now.UtcTicks)
         {
             // Runtime defense for every new object-store session, not a UI grant.
+            var reset = await _accounts.GetOfficialCloudResetInfoAsync(live, token);
+            if (reset.SyncGeneration != _settings.OfficialCloudGeneration)
+                throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
             var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
             var expires = storage.NeverExpires ? status.ExpiresAt : storage.ExpiresAt;
             if (!storage.SyncAvailable || expires is not { } validUntil || validUntil <= _accounts.Clock.GetUtcNow())
@@ -114,7 +120,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private async Task<HttpResponseMessage> FetchAsync(AccountChangeScope scope, HttpMethod method, string route,
         CancellationToken token) =>
         await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, method, route, null, token,
-            retentionExport: _exportOnly is not null, retainedExportId: _exportLease?.ExportId);
+            retentionExport: _exportOnly is not null, retainedExportId: _exportLease?.ExportId,
+            syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
 
     internal async Task VerifyReadyAsync(CancellationToken token)
     {
@@ -245,7 +252,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             var known = await HeadAsync(scope, key, token);
             if (known is null) return;
             using var response = await _accounts.SendOfficialCloudUploadControlAsync(
-                scope, _controlOrigin, HttpMethod.Delete, ObjectRoute(key), null, token, ifMatch: known.ETag);
+                scope, _controlOrigin, HttpMethod.Delete, ObjectRoute(key), null, token, ifMatch: known.ETag,
+                syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
             {
                 _observedVersions.TryRemove(key, out _);

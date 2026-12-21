@@ -188,7 +188,16 @@ public sealed partial class S3SyncService : ISyncService
         // check so synchronization remains compatible.
         var existingKeys = await TryListBlobKeysAsync(client, settings, cancellationToken);
 
-        var uploaded = 0;
+        var processed = 0;
+        var progressGate = new object();
+        var fileProgress = progress as IProgress<S3SyncFileProgress>;
+
+        void ReportFile(S3SyncFileStage stage, string fileName, long bytes)
+        {
+            lock (progressGate)
+                fileProgress?.Report(new(stage, processed, objects.Count, fileName, bytes));
+        }
+
         await Parallel.ForEachAsync(
             objects,
             new ParallelOptions
@@ -200,7 +209,8 @@ public sealed partial class S3SyncService : ISyncService
             {
                 try
                 {
-                    await UploadObjectIfMissingAsync(client, settings, item, existingKeys, token);
+                    await UploadObjectIfMissingAsync(client, settings, item, existingKeys,
+                        fileProgress is null ? null : ReportFile, token);
                 }
                 catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                 {
@@ -212,9 +222,14 @@ public sealed partial class S3SyncService : ISyncService
                     unconfirmed.Add(item.Hash);
                     invalid.Add(UiText.Get("本地文件“{0}”校验失败：{1}", Path.GetFileName(item.Path), UiText.Localize(exception.Message)));
                 }
-                var count = Interlocked.Increment(ref uploaded);
-                if (count == objects.Count || count % 10 == 0)
-                    progress?.Report(UiText.Get("已处理 {0}/{1} 个同步对象…", count, objects.Count));
+                lock (progressGate)
+                {
+                    processed++;
+                    if (fileProgress is not null)
+                        fileProgress.Report(new(S3SyncFileStage.Checked, processed, objects.Count));
+                    else if (processed == objects.Count || processed % 10 == 0)
+                        progress?.Report(UiText.Get("已处理 {0}/{1} 个同步对象…", processed, objects.Count));
+                }
             });
 
         // Covers are optional. A missing local body is also harmless if its
@@ -258,8 +273,11 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSettings settings,
         LocalSyncObject item,
         ConcurrentDictionary<string, byte>? existingKeys,
+        Action<S3SyncFileStage, string, long>? report,
         CancellationToken cancellationToken)
     {
+        var fileName = Path.GetFileName(item.Path);
+        report?.Invoke(S3SyncFileStage.CheckingCloud, fileName, 0);
         if (await BlobExistsAsync(client, settings, item.Hash, existingKeys, cancellationToken)) return;
         var key = BlobKey(settings, item.Hash);
 
@@ -267,6 +285,7 @@ public sealed partial class S3SyncService : ISyncService
         // the sharing mode also prevents a concurrent edit or removal.
         await using var input = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
             128 * 1024, useAsync: true);
+        report?.Invoke(S3SyncFileStage.Verifying, fileName, 0);
         var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
         if (!string.Equals(actualHash, item.Hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(UiText.Get("本地文件内容与 SHA-256 校验值不匹配，已跳过上传。"));
@@ -277,6 +296,7 @@ public sealed partial class S3SyncService : ISyncService
         {
             if (settings.EncryptionKey.Length == 0)
             {
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, input.Length);
                 await client.PutAsync(key, input, item.ContentType, cancellationToken, actualHash);
             }
             else
@@ -284,6 +304,7 @@ public sealed partial class S3SyncService : ISyncService
                 temporaryEncryptedPath = Path.Combine(
                     Path.GetTempPath(),
                     $"libzora-sync-{Guid.NewGuid():N}.bin");
+                report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0);
                 await EncryptStreamToPathAsync(
                     input,
                     temporaryEncryptedPath,
@@ -291,6 +312,7 @@ public sealed partial class S3SyncService : ISyncService
                     cancellationToken);
                 await using var encrypted = new FileStream(temporaryEncryptedPath, FileMode.Open,
                     FileAccess.Read, FileShare.Read, 128 * 1024, useAsync: true);
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length);
                 await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
             }
             existingKeys?.TryAdd(key, 0);

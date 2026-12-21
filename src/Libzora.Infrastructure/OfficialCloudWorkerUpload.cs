@@ -20,11 +20,14 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     private readonly HttpClient _worker;
     private readonly string _spool;
     private readonly TimeProvider _clock;
+    private readonly long? _syncGeneration;
 
     internal OfficialCloudWorkerUpload(AccountService accounts, string appPrivateBackupExcludedCache,
-        bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null)
+        bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null, long? syncGeneration = null)
     {
         if (!explicitEnable) throw new InvalidOperationException("Official cloud uploads are disabled.");
+        if (syncGeneration < 0) throw new InvalidOperationException("Invalid cloud generation.");
+        _syncGeneration = syncGeneration;
         _accounts = accounts;
         _clock = accounts.Clock;
         _spool = Path.Combine(Path.GetFullPath(appPrivateBackupExcludedCache), "official-cloud-uploads-v1");

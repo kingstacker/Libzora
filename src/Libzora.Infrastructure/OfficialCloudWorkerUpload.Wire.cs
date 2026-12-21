@@ -12,7 +12,8 @@ internal sealed partial class OfficialCloudWorkerUpload
     private async Task<HttpResponseMessage> ControlAsync(AccountChangeScope scope,
         HttpMethod method, string route, HttpContent? content, CancellationToken token)
     {
-        try { return await _accounts.SendOfficialCloudUploadControlAsync(scope, _accountOrigin, method, route, content, token); }
+        try { return await _accounts.SendOfficialCloudUploadControlAsync(scope, _accountOrigin, method, route, content, token,
+            syncGeneration: _syncGeneration); }
         catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
         { throw new TransientUploadException(); }
     }
@@ -90,6 +91,8 @@ internal sealed partial class OfficialCloudWorkerUpload
     {
         if (response.IsSuccessStatusCode) return;
         var code = response.Headers.TryGetValues("X-Libzora-Error", out var values) ? values.FirstOrDefault() : null;
+        if (code == "cloud_sync_generation_mismatch")
+            throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
         var retry = response.Headers.RetryAfter;
         TimeSpan? delay = retry?.Delta ?? (retry?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
         if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;

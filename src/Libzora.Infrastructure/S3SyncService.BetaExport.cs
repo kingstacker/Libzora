@@ -35,11 +35,12 @@ public sealed partial class S3SyncService
             {
                 Provider = SyncProvider.OfficialCloud, ProviderChosenByUser = true, Enabled = false,
                 AccountRegion = scope.Region, AccountUserId = scope.AccountId, AccountServerUrl = scope.ServerUrl,
-                EncryptionKey = stored.EncryptionKey, DownloadBookFilesOnSync = true
+                EncryptionKey = stored.EncryptionKey, DownloadBookFilesOnSync = true,
+                OfficialCloudGeneration = stored.OfficialCloudGeneration
             });
             var window = await accounts.ReadCloudExportWindowAsync(scope, token);
             var lease = window.RetentionOnly
-                ? await accounts.BeginRetainedCloudExportAsync(scope, window, token)
+                ? await accounts.BeginRetainedCloudExportAsync(scope, window, token, settings.OfficialCloudGeneration)
                 : null;
             var scratch = Directory.CreateTempSubdirectory("libzora-cloud-export-");
             // Keep the user's existing destination intact until a valid encrypted archive

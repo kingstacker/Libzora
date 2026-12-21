@@ -17,9 +17,12 @@ public static class SyncScheduleTarget
             && a.Provider switch
             {
                 SyncProvider.S3 => a.Endpoint == b.Endpoint && a.Bucket == b.Bucket
-                    && a.Region == b.Region && a.AccessKey == b.AccessKey,
-                SyncProvider.WebDav => a.WebDavEndpoint == b.WebDavEndpoint && a.WebDavUsername == b.WebDavUsername,
+                    && a.Region == b.Region && a.AccessKey == b.AccessKey && a.SecretKey == b.SecretKey,
+                SyncProvider.WebDav => a.WebDavEndpoint == b.WebDavEndpoint && a.WebDavUsername == b.WebDavUsername
+                    && a.WebDavPassword == b.WebDavPassword,
                 SyncProvider.ICloud => a.ICloudAccountIdentity == b.ICloudAccountIdentity,
+                SyncProvider.OfficialCloud => a.OfficialCloudGeneration == b.OfficialCloudGeneration
+                    && EqualOptions(a.ProviderOptions, b.ProviderOptions),
                 SyncProvider.Custom => EqualOptions(a.ProviderOptions, b.ProviderOptions),
                 _ => false
             };

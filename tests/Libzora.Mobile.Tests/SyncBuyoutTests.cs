@@ -854,11 +854,14 @@ public sealed partial class SyncBuyoutTests : IDisposable
         public Task<bool> ExistsAsync(string key, CancellationToken token) => Task.FromResult(false);
         public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0) => throw new NotSupportedException();
         public int Uploads { get; private set; }
-        public Task PutAsync(string key, Stream data, string contentType, CancellationToken token, string? knownSha256 = null)
+        public TaskCompletionSource UploadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource? HoldUpload { get; set; }
+        public async Task PutAsync(string key, Stream data, string contentType, CancellationToken token, string? knownSha256 = null)
         {
             token.ThrowIfCancellationRequested();
+            UploadStarted.TrySetResult();
+            if (HoldUpload is { } hold) await hold.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
             Uploads++;
-            return Task.CompletedTask;
         }
         public Task DeleteAsync(string key, CancellationToken token) => throw new NotSupportedException();
         public void Dispose() { }

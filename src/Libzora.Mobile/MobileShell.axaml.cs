@@ -130,6 +130,7 @@ public partial class MobileShell : UserControl
     public Action<string>? NativeToast { get; set; }
     public Action? NativeRestartRequired { get; set; }
     public Action? NativeLibraryChanged { get; set; }
+    public Action<Guid, string, double?>? NativeBookTransferProgress { get; set; }
     private bool _deviceChecksStarted;
 
     // The iOS shell mounts behind its welcome screen. A Loaded or foreground

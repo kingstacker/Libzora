@@ -112,6 +112,8 @@ public sealed partial class S3SyncService : ISyncService
         CancellationToken cancellationToken)
     {
         var objects = new List<LocalSyncObject>();
+        var objectIndexByHash = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var bookIdsByHash = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var missing = new ConcurrentBag<string>();
         var invalid = new ConcurrentBag<string>();
@@ -139,9 +141,18 @@ public sealed partial class S3SyncService : ISyncService
                 missing.Add(path ?? relativePath);
                 continue;
             }
+            if (!bookIdsByHash.TryGetValue(file.Sha256, out var ids))
+                bookIdsByHash[file.Sha256] = ids = [];
+            ids.Add(file.BookId);
             if (seen.Add(file.Sha256))
+            {
+                objectIndexByHash[file.Sha256] = objects.Count;
                 objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream"));
+            }
         }
+        foreach (var (hash, index) in objectIndexByHash)
+            if (bookIdsByHash.TryGetValue(hash, out var ids) && ids.Count > 0)
+                objects[index] = objects[index] with { BookIds = ids.ToArray() };
 
         foreach (var book in snapshot.Books.Concat(snapshot.ReadingMaterialBooks))
         {
@@ -201,10 +212,22 @@ public sealed partial class S3SyncService : ISyncService
         var progressGate = new object();
         var fileProgress = progress as IProgress<S3SyncFileProgress>;
 
-        void ReportFile(S3SyncFileStage stage, string fileName, long bytes)
+        void ReportFile(S3SyncFileStage stage, string fileName, long bytes, Guid[]? bookIds = null,
+            long completedBytes = 0, long totalBytes = 0)
         {
             lock (progressGate)
-                fileProgress?.Report(new(stage, processed, objects.Count, fileName, bytes));
+            {
+                if (fileProgress is null) return;
+                if (bookIds is { Length: > 0 } && totalBytes > 0)
+                {
+                    foreach (var bookId in bookIds)
+                        fileProgress.Report(new(stage, processed, objects.Count, fileName, bytes, bookId, completedBytes, totalBytes));
+                }
+                else
+                {
+                    fileProgress.Report(new(stage, processed, objects.Count, fileName, bytes));
+                }
+            }
         }
 
         await Parallel.ForEachAsync(
@@ -284,11 +307,11 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSettings settings,
         LocalSyncObject item,
         ConcurrentDictionary<string, byte>? existingKeys,
-        Action<S3SyncFileStage, string, long>? report,
+        Action<S3SyncFileStage, string, long, Guid[]?, long, long>? report,
         CancellationToken cancellationToken)
     {
         var fileName = Path.GetFileName(item.Path);
-        report?.Invoke(S3SyncFileStage.CheckingCloud, fileName, 0);
+        report?.Invoke(S3SyncFileStage.CheckingCloud, fileName, 0, null, 0, 0);
         foreach (var candidate in BlobKeys(settings, item.Hash))
             if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
                 : await client.ExistsAsync(candidate, cancellationToken)) return candidate;
@@ -298,7 +321,7 @@ public sealed partial class S3SyncService : ISyncService
         // the sharing mode also prevents a concurrent edit or removal.
         await using var input = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
             128 * 1024, useAsync: true);
-        report?.Invoke(S3SyncFileStage.Verifying, fileName, 0);
+        report?.Invoke(S3SyncFileStage.Verifying, fileName, 0, null, 0, 0);
         var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
         if (!string.Equals(actualHash, item.Hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(UiText.Get("本地文件内容与 SHA-256 校验值不匹配，已跳过上传。"));
@@ -309,15 +332,30 @@ public sealed partial class S3SyncService : ISyncService
         {
             if (settings.EncryptionKey.Length == 0)
             {
-                report?.Invoke(S3SyncFileStage.Uploading, fileName, input.Length);
-                await client.PutAsync(key, input, item.ContentType, cancellationToken, actualHash);
+                var totalBytes = Math.Max(1, input.Length);
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, input.Length, item.BookIds, 0, totalBytes);
+                if (report is not null && item.BookIds is { Length: > 0 } && settings.Provider != SyncProvider.OfficialCloud)
+                {
+                    await using var tracked = new SyncProgressReadStream(input, totalBytes,
+                        (sent, total) => report(S3SyncFileStage.Uploading, fileName, input.Length, item.BookIds, sent, total));
+                    await client.PutAsync(key, tracked, item.ContentType, cancellationToken, actualHash);
+                }
+                else
+                {
+                    using var byteScope = report is not null && item.BookIds is { Length: > 0 }
+                        ? SyncByteProgressScope.Enter((sent, total) => report(S3SyncFileStage.Uploading, fileName, input.Length, item.BookIds, sent, Math.Max(1, total)))
+                        : null;
+                    await client.PutAsync(key, input, item.ContentType, cancellationToken, actualHash);
+                }
+                report?.Invoke(S3SyncFileStage.Checked, fileName, input.Length, item.BookIds, totalBytes, totalBytes);
             }
             else
             {
                 temporaryEncryptedPath = Path.Combine(
                     Path.GetTempPath(),
                     $"libzora-sync-{Guid.NewGuid():N}.bin");
-                report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0);
+                var plainTotal = Math.Max(1, input.Length);
+                report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0, item.BookIds, 0, plainTotal);
                 await EncryptStreamToPathAsync(
                     input,
                     temporaryEncryptedPath,
@@ -325,8 +363,30 @@ public sealed partial class S3SyncService : ISyncService
                     cancellationToken);
                 await using var encrypted = new FileStream(temporaryEncryptedPath, FileMode.Open,
                     FileAccess.Read, FileShare.Read, 128 * 1024, useAsync: true);
-                report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length);
-                await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
+                var encryptedTotal = Math.Max(1, encrypted.Length);
+                var encryptHead = Math.Max(1, encryptedTotal / 20);
+                report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length, item.BookIds, encryptHead, encryptedTotal);
+                void ReportEncryptedBytes(long sent, long total)
+                {
+                    var effectiveTotal = Math.Max(1, total);
+                    var clamped = Math.Clamp(sent, 0, effectiveTotal);
+                    // Reserve the first 5% for local encryption and map network upload across 5%..99%.
+                    var scaled = encryptHead + (long)((effectiveTotal - encryptHead) * ((double)clamped / effectiveTotal));
+                    report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length, item.BookIds, Math.Min(scaled, effectiveTotal), effectiveTotal);
+                }
+                if (report is not null && item.BookIds is { Length: > 0 } && settings.Provider != SyncProvider.OfficialCloud)
+                {
+                    await using var tracked = new SyncProgressReadStream(encrypted, encryptedTotal, ReportEncryptedBytes);
+                    await client.PutAsync(key, tracked, item.ContentType, cancellationToken);
+                }
+                else
+                {
+                    using var byteScope = report is not null && item.BookIds is { Length: > 0 }
+                        ? SyncByteProgressScope.Enter(ReportEncryptedBytes)
+                        : null;
+                    await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
+                }
+                report?.Invoke(S3SyncFileStage.Checked, fileName, encrypted.Length, item.BookIds, encryptedTotal, encryptedTotal);
             }
             existingKeys?.TryAdd(key, 0);
             return key;

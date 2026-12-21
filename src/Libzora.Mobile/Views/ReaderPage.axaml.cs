@@ -345,8 +345,33 @@ public partial class ReaderPage : UserControl
         var stored = await _modules.Sync.Service.LoadSettingsAsync(token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;
         LoadingDetailText.Text = UiText.Get("正在从云端下载…");
-        var progress = new Progress<string>(message => LoadingDetailText.Text = UiText.Localize(message));
-        return await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
-            stored.DeviceId, stored.Settings, file, progress, token);
+        var progress = new BookDownloadProgress(
+            message => Dispatcher.UIThread.Post(() => LoadingDetailText.Text = UiText.Localize(message)),
+            ratio => _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", ratio));
+        try
+        {
+            var downloaded = await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
+                stored.DeviceId, stored.Settings, file, progress, token);
+            if (!string.IsNullOrWhiteSpace(downloaded))
+                _shell.NativeLibraryChanged?.Invoke();
+            return downloaded;
+        }
+        finally
+        {
+            _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", null);
+        }
+    }
+
+    private sealed class BookDownloadProgress(Action<string> onMessage, Action<double> onRatio)
+        : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string value) => onMessage(value);
+
+        public void Report(S3SyncFileProgress value)
+        {
+            if (value.TotalBytes <= 0) return;
+            var ratio = Math.Clamp((double)value.CompletedBytes / value.TotalBytes, 0d, 1d);
+            onRatio(ratio);
+        }
     }
 }

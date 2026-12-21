@@ -151,23 +151,44 @@ public partial class MainWindow
         if (!settings.IsConfigured || !settings.HasChosenCustomProvider || !_appSettings.NetworkEnabled)
             return null;
 
-        var progress = new Progress<string>(message =>
+        var progress = new DesktopSyncProgress(
+            message =>
+            {
+                void Apply() => SetTaskStatus(UiText.Localize(message));
+                if (Dispatcher.UIThread.CheckAccess())
+                    Apply();
+                else
+                    Dispatcher.UIThread.Post(Apply);
+            },
+            fileProgress =>
+            {
+                if (fileProgress.BookId is not { } bookId || fileProgress.TotalBytes <= 0) return;
+                var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
+                void Apply() => UpdateBookSyncTransferProgress(bookId, ratio, isDownload: true);
+                if (Dispatcher.UIThread.CheckAccess())
+                    Apply();
+                else
+                    Dispatcher.UIThread.Post(Apply);
+            });
+        try
         {
-            void Apply() => SetTaskStatus(UiText.Localize(message));
+            var downloadedPath = await _s3SyncService.EnsureBookFileDownloadedAsync(
+                _s3SyncStoredSettings.DeviceId,
+                settings,
+                file,
+                progress,
+                cancellationToken);
+            if (File.Exists(downloadedPath))
+                await RefreshBookSyncStatusesAsync(cancellationToken);
+            return downloadedPath;
+        }
+        finally
+        {
             if (Dispatcher.UIThread.CheckAccess())
-                Apply();
+                UpdateBookSyncTransferProgress(file.BookId, null, isDownload: true);
             else
-                Dispatcher.UIThread.Post(Apply);
-        });
-        var downloadedPath = await _s3SyncService.EnsureBookFileDownloadedAsync(
-            _s3SyncStoredSettings.DeviceId,
-            settings,
-            file,
-            progress,
-            cancellationToken);
-        if (File.Exists(downloadedPath))
-            await RefreshBookSyncStatusesAsync(cancellationToken);
-        return downloadedPath;
+                Dispatcher.UIThread.Post(() => UpdateBookSyncTransferProgress(file.BookId, null, isDownload: true));
+        }
     }
 
     private async void BookSyncStatusIcon_Tapped(object? sender, TappedEventArgs e)

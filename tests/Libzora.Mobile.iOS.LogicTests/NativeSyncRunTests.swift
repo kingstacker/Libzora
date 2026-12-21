@@ -15,6 +15,9 @@ struct NativeEvent {
     var message: String?
     var totalFiles: Int?
     var completedFiles: Int?
+    var bookId: String?
+    var direction: String?
+    var progress: Double?
 }
 func L(_ value: String) -> String { value }
 
@@ -26,6 +29,7 @@ func L(_ value: String) -> String { value }
     }
     var restartRequired = false
     var syncRun: NativeSyncRun?
+    var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
     var syncRefreshTask: Task<Void, Never>?
     var replies = "{\"message\":\"同步完成，当前已是最新。\",\"success\":true}"
     var requestError = false
@@ -121,6 +125,21 @@ func L(_ value: String) -> String { value }
         noConsent.preferences.onboardingAccepted = false
         await noConsent.refreshWithSync()
         expect(noConsent.requests == 0 && noConsent.toasts.isEmpty, "pull must not bypass onboarding")
-        print("Native sync run tests passed (9 scenarios)")
+
+        let bookProgress = NativeStore()
+        let bookA = "11111111-1111-1111-1111-111111111111"
+        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA.uppercased(), direction: "upload", progress: 0.42))
+        expect(bookProgress.transferProgress(for: bookA)?.progress == 0.42, "upload progress must normalize book ID case")
+        expect(bookProgress.transferProgress(for: bookA)?.badgeStatus == 0, "upload progress maps to upload badge")
+        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "download", progress: 1.5))
+        expect(bookProgress.transferProgress(for: bookA)?.progress == 1.0, "progress must clamp to 1.0")
+        expect(bookProgress.transferProgress(for: bookA)?.badgeStatus == 2, "download progress maps to download badge")
+        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "download", progress: nil))
+        expect(bookProgress.transferProgress(for: bookA) == nil, "nil progress must clear transfer overlay")
+        bookProgress.applySyncRun(NativeEvent(account: bookProgress.account, providerId: "official-cloud", sessionId: "run1", busy: true, message: "syncing"))
+        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "upload", progress: 0.75))
+        bookProgress.applySyncRun(NativeEvent(account: bookProgress.account, providerId: "official-cloud", sessionId: "run1", busy: false, status: "success", message: "done"))
+        expect(bookProgress.bookTransferProgress.isEmpty, "finishing sync run must clear per-book transfer progress")
+        print("Native sync run tests passed (10 scenarios)")
     }
 }

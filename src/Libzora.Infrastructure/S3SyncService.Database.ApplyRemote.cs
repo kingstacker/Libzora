@@ -285,7 +285,7 @@ public sealed partial class S3SyncService
         progress?.Report(settings.DownloadBookFilesOnSync
             ? UiText.Get("正在准备书籍文件…")
             : UiText.Get("正在登记书籍文件元数据…"));
-        var fileDownloadRequests = new List<(string Hash, string AbsolutePath, string FileName)>();
+        var fileDownloadRequests = new List<(string Hash, string AbsolutePath, string FileName, Guid BookId, long Size)>();
         foreach (var remoteFile in remoteFiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -344,7 +344,7 @@ public sealed partial class S3SyncService
             plannedRelativePaths.Add(prepared.RelativePath);
 
             if (settings.DownloadBookFilesOnSync)
-                fileDownloadRequests.Add((remoteFile.Sha256, absolutePath, remoteFile.FileName));
+                fileDownloadRequests.Add((remoteFile.Sha256, absolutePath, remoteFile.FileName, localBookId, remoteFile.Size));
         }
 
         // Path planning above is cheap and order-sensitive; the network part is
@@ -353,6 +353,8 @@ public sealed partial class S3SyncService
         if (fileDownloadRequests.Count > 0)
         {
             var warningLock = new object();
+            var downloadFileProgress = progress as IProgress<S3SyncFileProgress>;
+            var completedDownloads = 0;
             await Parallel.ForEachAsync(
                 fileDownloadRequests,
                 new ParallelOptions
@@ -370,8 +372,37 @@ public sealed partial class S3SyncService
                                 request.Hash,
                                 request.AbsolutePath,
                                 progress,
-                                token))
-                            Interlocked.Increment(ref filesDownloaded);
+                                token,
+                                downloadFileProgress is null ? null : (received, total) =>
+                                {
+                                    var effectiveTotal = total > 0 ? total : Math.Max(1, request.Size);
+                                    downloadFileProgress.Report(new(
+                                        S3SyncFileStage.Downloading,
+                                        Volatile.Read(ref completedDownloads),
+                                        fileDownloadRequests.Count,
+                                        request.FileName,
+                                        effectiveTotal,
+                                        request.BookId,
+                                        Math.Min(received, effectiveTotal),
+                                        effectiveTotal));
+                                }))
+                        {
+                            var doneCount = Interlocked.Increment(ref filesDownloaded);
+                            var doneProgress = Interlocked.Increment(ref completedDownloads);
+                            if (downloadFileProgress is not null)
+                            {
+                                var finalBytes = Math.Max(1, request.Size);
+                                downloadFileProgress.Report(new(
+                                    S3SyncFileStage.Downloaded,
+                                    doneProgress,
+                                    fileDownloadRequests.Count,
+                                    request.FileName,
+                                    finalBytes,
+                                    request.BookId,
+                                    finalBytes,
+                                    finalBytes));
+                            }
+                        }
                     }
                     catch (SyncObjectNotFoundException)
                     {

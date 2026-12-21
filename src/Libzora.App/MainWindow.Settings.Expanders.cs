@@ -297,6 +297,7 @@ public partial class MainWindow
             {
                 Provider = saved.Provider, Enabled = saved.Enabled, AccountRegion = saved.AccountRegion,
                 AccountUserId = saved.AccountUserId, AccountServerUrl = saved.AccountServerUrl,
+                OfficialCloudGeneration = saved.OfficialCloudGeneration,
                 ProviderChosenByUser = saved.ProviderChosenByUser, AutomaticSyncEnabled = saved.AutomaticSyncEnabled,
                 DownloadBookFilesOnSync = saved.DownloadBookFilesOnSync, IntervalMinutes = saved.IntervalMinutes,
                 ConcurrentRequests = 2, EncryptionKey = saved.EncryptionKey

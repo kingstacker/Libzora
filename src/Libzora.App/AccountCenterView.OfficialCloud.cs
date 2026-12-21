@@ -107,7 +107,9 @@ public partial class AccountCenterView
         _officialCloudExpiry?.Stop();
         var now = DateTimeOffset.UtcNow;
         var state = _officialCloudStorage?.State;
-        if (state == OfficialCloudStorageState.Available && _officialCloudStorage?.ExpiresAt <= now)
+        if (state == OfficialCloudStorageState.Available
+            && _officialCloudStorage is { NeverExpires: false, ExpiresAt: { } planExpiryCheck }
+            && planExpiryCheck <= now)
             state = OfficialCloudStorageState.Expired;
 
         var visible = _officialCloudActive && _officialCloudScope is not null && _status?.ExpiresAt > now

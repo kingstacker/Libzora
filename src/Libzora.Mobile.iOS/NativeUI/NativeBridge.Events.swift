@@ -33,6 +33,7 @@ struct NativeEvent: Decodable {
     let china: Bool?
     let international: Bool?
     let bookId: String?
+    let direction: String?
     let tab: Int?
     let account: AccountStatus?
     let appleUserIdentifier: String?

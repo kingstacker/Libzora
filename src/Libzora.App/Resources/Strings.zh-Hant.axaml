@@ -3447,7 +3447,7 @@
     <x:String x:Key="Ui.Auto.37F85E4AD0624FFB">正在下載 {0} · {1}</x:String>
     <x:String x:Key="Ui.Auto.83039E70826EB570">正在從 Kindle 匯出書籍：《{0}》（{1}/{2}）…</x:String>
     <x:String x:Key="Ui.Auto.FA78E5A04C81A48B">正在寫入 Kindle 批注</x:String>
-    <x:String x:Key="Ui.Auto.97A04EB0F2D081FC">正在準備同步任務…</x:String>
+    <x:String x:Key="Ui.Auto.97A04EB0F2D081FC">正在準備同步工作…</x:String>
     <x:String x:Key="Ui.Auto.4DB5854FAD34D84A">正在準備同步內容</x:String>
     <x:String x:Key="Ui.Auto.B580FA89FEAD92DB">正在準備遷移資料目錄…</x:String>
     <x:String x:Key="Ui.Auto.2B09F0C15EEFD46D">正在分析電腦書庫與 Kindle 的書籍、書簽、劃線與批注差異…</x:String>

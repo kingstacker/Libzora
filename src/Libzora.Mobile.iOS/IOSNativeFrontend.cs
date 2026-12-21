@@ -103,6 +103,7 @@ internal sealed partial class IOSNativeFrontend
                 checkAccountsOnActivation = false;
                 _ = shell.CheckDevicesIfDueAsync();
                 _ = RefreshMemberPerksAsync(force: false);
+                shell.RequestAutoSync(MobileShell.AutoSyncGap.OnResume);
             }
         }));
         _observers.Add(UIApplication.Notifications.ObserveWillResignActive((_, _) =>
@@ -122,6 +123,7 @@ internal sealed partial class IOSNativeFrontend
         {
             checkAccountsOnActivation = true;
             PauseReaderSurfaceRendering(_reader);
+            shell.RequestBackgroundPendingSync();
         }));
 
         shell.Modules.Library.Books.DataChanged += (_, _) => _widgetSnapshots.Schedule();
@@ -148,6 +150,7 @@ internal sealed partial class IOSNativeFrontend
         try
         {
             await reader.PauseAsync();
+            if (!_readerCacheForeground) _shell.RequestBackgroundPendingSync();
         }
         finally
         {

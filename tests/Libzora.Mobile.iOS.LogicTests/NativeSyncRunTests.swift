@@ -60,7 +60,7 @@ func L(_ value: String) -> String { value }
         success.startSync(providerID: "official-cloud", scope: scope)
         await settle(success)
         expect(success.syncRun?.message == "", "successful outcome must not persist in the footer")
-        expect(success.toasts.count == 1 && success.refreshes == 1, "no-change outcome needs one capsule and refresh")
+        expect(success.toasts.isEmpty && success.refreshes == 1, "settings sync finishes silently and refreshes library")
 
         let paused = NativeStore()
         paused.replies = "{\"message\":\"paused\",\"paused\":true}"
@@ -80,19 +80,19 @@ func L(_ value: String) -> String { value }
         automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "uploading", totalFiles: 4, completedFiles: 2))
         expect(automatic.syncRun?.completedFiles == 2, "automatic progress must use the app run")
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "auto", busy: false, status: "success", message: "done"))
-        expect(automatic.syncRun?.message == "" && automatic.toasts == ["done"], "automatic success is transient")
+        expect(automatic.syncRun?.message == "" && automatic.toasts.isEmpty, "automatic success stays silent")
         automatic.syncRun = NativeSyncRun(id: "new", scope: scope, providerID: "official-cloud", message: "working")
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "old", busy: false, status: "success", message: "stale"))
-        expect(automatic.syncRun?.id == "new" && automatic.toasts == ["done"], "old outcomes must not replace a newer run")
+        expect(automatic.syncRun?.id == "new" && automatic.toasts.isEmpty, "old outcomes must not replace a newer run")
         automatic.syncRun?.running = false
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "old", busy: false, status: "error", message: "stale"))
-        expect(automatic.syncRun?.id == "new" && automatic.toasts == ["done"], "old outcomes must not replace a completed newer run")
+        expect(automatic.syncRun?.id == "new" && automatic.toasts.isEmpty, "old outcomes must not replace a completed newer run")
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "executing", busy: true, message: "working"))
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "new", busy: false, status: "success", message: "stale"))
-        expect(automatic.syncRun?.id == "executing" && automatic.toasts == ["done"], "engine ownership must supersede a queued UI run and reject its late end")
+        expect(automatic.syncRun?.id == "executing" && automatic.toasts.isEmpty, "engine ownership must supersede a queued UI run and reject its late end")
         automatic.syncRun = nil
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "old", busy: false, status: "success", message: "stale"))
-        expect(automatic.syncRun == nil && automatic.toasts == ["done"], "discarded runs must not resurrect after reset")
+        expect(automatic.syncRun == nil && automatic.toasts.isEmpty, "discarded runs must not resurrect after reset")
 
         let pull = NativeStore()
         pull.requestDelay = 100_000_000

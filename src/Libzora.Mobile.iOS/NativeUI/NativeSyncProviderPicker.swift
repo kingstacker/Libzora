@@ -82,6 +82,72 @@ enum NativeSyncDraftStore {
     }
 }
 
+/// Session-scoped presentation cache for the Sync Settings page so revisiting
+/// does not re-probe the server or flash a loading spinner. Actual transfers
+/// and saves still re-verify live rights on the bridge and server.
+struct NativeSyncSettingsCache {
+    let scope: NativeAccountScope
+    let syncAccessRevision: Int
+    let accountDevicesRevision: Int
+    let snapshot: SyncFormSnapshot
+    let official: NativeOfficialCloudStorageObservation?
+    let officialAccess: NativeSyncAccess?
+    let officialFailed: Bool
+
+    func matches(scope: NativeAccountScope?, syncAccessRevision: Int, accountDevicesRevision: Int, at now: Date = .now) -> Bool {
+        guard let scope, self.scope == scope,
+              self.syncAccessRevision == syncAccessRevision,
+              self.accountDevicesRevision == accountDevicesRevision else { return false }
+        if let access = snapshot.access, !access.active(at: now) { return false }
+        if let officialAccess, !officialAccess.active(at: now) { return false }
+        return true
+    }
+
+    @MainActor
+    static func initialForm(from value: SyncFormSnapshot, scope: NativeAccountScope?,
+                            personalProviders: [NativeSyncProviderOption],
+                            requiresDataRestart: Bool, accountRegion: Int?,
+                            internationalAvailable: Bool) -> SyncForm {
+        var initial = value.settings
+        if let scope {
+            let preferred = NativeSyncDraftStore.preferredProviderID(for: scope)
+            let cachedDraft = NativeSyncDraftStore.draft(for: scope)
+            let canPreferOfficial = preferred == NativeSyncProviderKind.officialCloud.bridgeID
+                && value.officialCandidate == true
+                && !requiresDataRestart
+                && accountRegion == NativeOfficialCloudStorage.internationalRegion
+                && internationalAvailable
+            if canPreferOfficial {
+                initial.provider = NativeSyncProviderKind.officialCloud.rawValue
+                initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID
+                initial.enabled = value.enabled && value.settings.selectedProviderID == NativeSyncProviderKind.officialCloud.bridgeID
+            } else if let preferred, preferred != initial.selectedProviderID,
+                      let choice = personalProviders.first(where: { $0.id == preferred }) {
+                initial.provider = choice.provider
+                initial.providerId = choice.id
+                initial.enabled = value.enabled && value.settings.selectedProviderID == choice.id
+            }
+            if let cachedDraft, !initial.enabled {
+                NativeSyncDraftStore.apply(cachedDraft, to: &initial)
+            }
+        }
+        return initial
+    }
+
+    static func sessionOfficialDeadline(for snapshot: NativeOfficialCloudStorage, at now: Date) -> Int64? {
+        guard snapshot.syncOffered == true, snapshot.state == .available,
+              let syncUntil = snapshot.syncUntil, syncUntil > 0,
+              let sessionExpiresAtMs = snapshot.sessionExpiresAtMs,
+              let plan = snapshot.plan, ["trial", "cloud", "cloud_plus"].contains(plan) else { return nil }
+        var end = min(syncUntil, sessionExpiresAtMs)
+        if snapshot.neverExpires != true {
+            guard let expiresAtMs = snapshot.expiresAtMs else { return nil }
+            end = min(end, expiresAtMs)
+        }
+        return Double(end) > now.timeIntervalSince1970 * 1000 ? end : nil
+    }
+}
+
 struct NativeSyncProviderOptionPage: View {
     let providers: [NativeSyncProviderOption]
     @Binding var selectedID: String

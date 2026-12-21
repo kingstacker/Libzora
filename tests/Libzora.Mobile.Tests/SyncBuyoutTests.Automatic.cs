@@ -149,6 +149,30 @@ public sealed partial class SyncBuyoutTests
             return true;
         }, default);
 
+    [Fact]
+    public Task BackgroundPendingSyncFlushesDirtyWritesAndSkipsWhenClean() =>
+        _session.Session.Dispatch(async () =>
+        {
+            var (services, preferences) = AutomaticHost();
+            using var modules = MobileComposition.Create(services);
+            var shell = new MobileShell(modules, services, preferences);
+            await SaveAutomaticConnectionAsync(modules);
+            _store.Finish.TrySetResult();
+
+            // Clean state must stay quiet on backgrounding.
+            shell.RequestBackgroundPendingSync();
+            await DrainAutomaticAsync();
+            Assert.Equal(0, _store.Opens);
+
+            // Pending local writes flush immediately on backgrounding.
+            typeof(MobileSync).GetMethod("MarkReaderChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(shell.Sync, null);
+            shell.RequestBackgroundPendingSync();
+            await DrainAutomaticAsync();
+            Assert.Equal(1, _store.Opens);
+            return true;
+        }, default);
+
     private (MobileServices Services, MobilePreferencesStore Preferences) AutomaticHost()
     {
         var services = _host with { UsesNativeRoot = true, NetworkAccess = new MobileNetworkAccess(true) };

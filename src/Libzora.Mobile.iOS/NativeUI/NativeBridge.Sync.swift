@@ -25,11 +25,10 @@ extension NativeStore {
                 current.running = false
                 current.paused = result.paused == true
                 let message = result.message + (result.warning.map { " " + $0 } ?? "")
-                // Successful outcomes are transient capsules, not a permanent
-                // footer that reappears every time settings is opened.
+                // Only pull-to-refresh shows a completion capsule; settings runs
+                // finish silently on success and keep pauses/errors in the footer.
                 current.message = result.success == true ? "" : message
                 syncRun = current
-                if !current.paused { showToast(message, success: result.success == true) }
                 try? await refreshLibrary()
             } catch {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
@@ -92,9 +91,6 @@ extension NativeStore {
         run.paused = event.status == "paused"
         run.message = event.status == "success" || event.status == "skipped" ? "" : event.message ?? ""
         syncRun = run
-        if !run.paused, let message = event.message, !message.isEmpty {
-            showToast(message, success: event.status == "success")
-        }
     }
 
     func applySyncProgress(_ event: NativeEvent) {

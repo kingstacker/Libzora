@@ -57,6 +57,29 @@ class IOSSyncRefreshTests(unittest.TestCase):
         self.assertIn("CancellationTokenSource.CreateLinkedTokenSource(accountToken, permit)", queue)
         self.assertIn("Sync.ResetAutomaticRequests()", queue)
 
+    def test_only_pull_to_refresh_shows_sync_completion_capsule(self):
+        bridge_sync = (NATIVE / "NativeBridge.Sync.swift").read_text(encoding="utf-8")
+        start_sync = bridge_sync.split("func startSync(", 1)[1].split("@MainActor func refreshWithSync()", 1)[0]
+        apply_run = bridge_sync.split("func applySyncRun(", 1)[1].split("func applySyncProgress(", 1)[0]
+        pull_refresh = bridge_sync.split("private func performSyncRefresh()", 1)[1].split("func applySyncRun(", 1)[0]
+        self.assertNotIn("showToast(", start_sync)
+        self.assertNotIn("showToast(", apply_run)
+        self.assertIn("showToast(", pull_refresh)
+
+    def test_ios_lifecycle_flushes_pending_sync_on_background_and_resumes_on_foreground(self):
+        frontend = (ROOT / "src/Libzora.Mobile.iOS/IOSNativeFrontend.cs").read_text(encoding="utf-8")
+        self.assertIn("shell.RequestAutoSync(MobileShell.AutoSyncGap.OnResume);", frontend)
+        self.assertIn("shell.RequestBackgroundPendingSync();", frontend)
+        self.assertIn("_shell.RequestBackgroundPendingSync();", frontend)
+
+    def test_sync_settings_reuses_session_cache_across_revisits(self):
+        source = (NATIVE / "NativeSyncSettings.swift").read_text(encoding="utf-8")
+        picker = (NATIVE / "NativeSyncProviderPicker.swift").read_text(encoding="utf-8")
+        bridge = (NATIVE / "NativeBridge.swift").read_text(encoding="utf-8")
+        self.assertIn("struct NativeSyncSettingsCache", picker)
+        self.assertIn("store.syncSettingsCache = NativeSyncSettingsCache(", source)
+        self.assertIn("var syncSettingsCache: NativeSyncSettingsCache?", bridge)
+
 
 if __name__ == "__main__":
     unittest.main()

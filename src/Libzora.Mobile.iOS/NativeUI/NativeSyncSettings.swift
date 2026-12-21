@@ -14,6 +14,51 @@ struct NativeSyncSettings: View {
     private var managed: Bool { form.providerKind?.usesManagedSwitch == true }
     private var currentScope: NativeAccountScope? { selectedOfficial ? officialScope : verifiedScope }
 
+    init(store: NativeStore) {
+        self.store = store
+        guard let scope = store.account?.scope,
+              let cached = store.syncSettingsCache,
+              cached.matches(scope: scope, syncAccessRevision: store.syncAccessRevision,
+                             accountDevicesRevision: store.accountDevicesRevision),
+              !cached.officialFailed else { return }
+        let value = cached.snapshot
+        let personal = value.providers ?? []
+        let access = value.access?.active() == true ? value.access : nil
+        let allowed = access != nil && store.account?.requiresDataRestart == false
+        var initial = NativeSyncSettingsCache.initialForm(
+            from: value, scope: scope, personalProviders: personal,
+            requiresDataRestart: store.account?.requiresDataRestart == true,
+            accountRegion: store.account?.region,
+            internationalAvailable: store.isAccountAvailable(for: scope.region))
+        if cached.official?.value.syncOffered != true && initial.providerKind == .officialCloud {
+            initial = value.settings
+        } else if !allowed && !value.enabled && !value.settings.providerChosenByUser
+                    && initial == value.settings && cached.officialAccess?.active() == true {
+            initial.provider = NativeSyncProviderKind.officialCloud.rawValue
+            initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID
+            initial.enabled = false
+        }
+        _form = State(initialValue: initial)
+        _personalProviders = State(initialValue: personal)
+        _savedForm = State(initialValue: value.settings)
+        _formLoaded = State(initialValue: true)
+        _hasLocalKey = State(initialValue: value.hasKey)
+        _savedEnabled = State(initialValue: value.enabled)
+        _suspended = State(initialValue: value.suspended == true)
+        _sessionGeneration = State(initialValue: value.sessionGeneration)
+        _hasAuthorizedDraft = State(initialValue: allowed)
+        _verifiedScope = State(initialValue: allowed ? scope : nil)
+        _verifiedAccess = State(initialValue: allowed ? access : nil)
+        _draftScope = State(initialValue: scope)
+        _accessMessage = State(initialValue: allowed ? "" : value.summary)
+        _summary = State(initialValue: value.summary)
+        _official = State(initialValue: cached.official)
+        _officialScope = State(initialValue: cached.officialAccess?.active() == true ? scope : nil)
+        _officialAccess = State(initialValue: cached.officialAccess)
+        _officialFailed = State(initialValue: cached.officialFailed)
+        _loading = State(initialValue: false)
+    }
+
     private var isInternational: Bool {
         guard let account = store.account else { return false }
         return !account.requiresDataRestart && account.region == NativeOfficialCloudStorage.internationalRegion
@@ -270,6 +315,7 @@ struct NativeSyncSettings: View {
                     NativeCloudSyncResetSheet(store: store, isPresented: $showingCloudReset, scope: scope) {
                         form.enabled = false; savedEnabled = false; hasLocalKey = false; status = ""
                         hasAuthorizedDraft = false
+                        store.syncSettingsCache = nil
                         reloadAccess(checkCloud: true)
                     }
                 }
@@ -295,21 +341,25 @@ struct NativeSyncSettings: View {
                     returningFromProviderPicker = false
                     return
                 }
-                if formLoaded && verifiedScope == nil { reloadAccess() }
+                if formLoaded && verifiedScope == nil && officialScope == nil { reloadAccess() }
             }
             .onChange(of: showingBackup) { showing in
                 if !showing && formLoaded { reloadAccess() }
             }
-            .onChange(of: store.accountDevicesRevision) { _ in reloadAccess() }
+            .onChange(of: store.accountDevicesRevision) { _ in
+                store.syncSettingsCache = nil
+                reloadAccess(checkCloud: true)
+            }
             .onChange(of: store.syncAccessRevision) { _ in
+                store.syncSettingsCache = nil
                 officialScope = nil
                 verifiedScope = nil
-                reloadAccessOrDefer()
+                reloadAccessOrDefer(checkCloud: true)
             }
             .onChange(of: busy) { isBusy in
                 if !isBusy && pendingAccessRefresh {
                     pendingAccessRefresh = false
-                    reloadAccess()
+                    reloadAccess(checkCloud: store.syncSettingsCache == nil)
                 }
             }
             .onChange(of: store.syncRun?.running) { running in
@@ -317,7 +367,7 @@ struct NativeSyncSettings: View {
             }
             .onChange(of: form.selectedProviderID) { _ in refreshICloudReadiness() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                if !busy && verifiedScope == nil { reloadAccess() }
+                if !busy && verifiedScope == nil && officialScope == nil { reloadAccess() }
             }
             .onDisappear {
                 if pickingProvider {
@@ -331,7 +381,7 @@ struct NativeSyncSettings: View {
                 returningFromProviderPicker = false
                 actionTask?.cancel(); readinessTask?.cancel(); readinessRevision += 1
                 iCloudChecking = false; iCloudCheckedScope = nil
-                accessRevision += 1; verifiedScope = nil; officialScope = nil; official = nil; officialAccess = nil
+                accessRevision += 1
             }
     }
 
@@ -526,13 +576,14 @@ struct NativeSyncSettings: View {
         }
     }
 
-    private func reloadAccessOrDefer() {
+    private func reloadAccessOrDefer(checkCloud: Bool = false) {
         if busy { pendingAccessRefresh = true }
-        else { reloadAccess() }
+        else { reloadAccess(checkCloud: checkCloud) }
     }
 
     private func reloadAccess(checkCloud: Bool = false) {
         guard !busy else { return }
+        if checkCloud { store.syncSettingsCache = nil }
         actionTask?.cancel()
         actionTask = Task { await load(checkCloud: checkCloud) }
     }
@@ -541,11 +592,16 @@ struct NativeSyncSettings: View {
         accessRevision += 1
         let revision = accessRevision
         let incomingScope = store.account?.scope
+        let cached = !checkCloud ? store.syncSettingsCache.flatMap {
+            $0.matches(scope: incomingScope, syncAccessRevision: store.syncAccessRevision,
+                       accountDevicesRevision: store.accountDevicesRevision) && !$0.officialFailed ? $0 : nil
+        } : nil
         let sameScopeRefresh = formLoaded && incomingScope != nil && incomingScope == draftScope
+        let hasValidCachedOfficial = cached != nil && (cached?.snapshot.officialCandidate != true || cached?.official != nil)
         // No checked grant is not the same as a disabled connection. Retain
         // the saved draft and show a neutral loading state until the check ends.
-        if !sameScopeRefresh || (selectedOfficial && officialAccess?.active() != true) { loading = true }
-        if !sameScopeRefresh {
+        if !hasValidCachedOfficial && (!sameScopeRefresh || (selectedOfficial && officialAccess?.active() != true)) { loading = true }
+        if !sameScopeRefresh && cached == nil {
             official = nil
             officialScope = nil
             officialAccess = nil
@@ -560,7 +616,7 @@ struct NativeSyncSettings: View {
         }
         defer { if accessRevision == revision { loading = false } }
         do {
-            try await store.reloadAccount()
+            if cached == nil { try await store.reloadAccount() }
             let scope = store.account?.scope
             let value: SyncFormSnapshot = try await store.request("settings.sync.get")
             guard !Task.isCancelled, accessRevision == revision, store.account?.scope == scope,
@@ -577,31 +633,12 @@ struct NativeSyncSettings: View {
             let allowed = scope != nil && access != nil && store.account?.requiresDataRestart == false
             let keepLiveForm = sameScopeRefresh && ((allowed && hasAuthorizedDraft) || (selectedOfficial && officialAccess?.active() == true))
             if !keepLiveForm {
-                var initial = value.settings
                 connectionDrafts.removeAll()
-                if let scope {
-                    let preferred = NativeSyncDraftStore.preferredProviderID(for: scope)
-                    let cachedDraft = NativeSyncDraftStore.draft(for: scope)
-                    let canPreferOfficial = preferred == NativeSyncProviderKind.officialCloud.bridgeID
-                        && value.officialCandidate == true
-                        && store.account?.requiresDataRestart == false
-                        && store.account?.region == NativeOfficialCloudStorage.internationalRegion
-                        && store.isAccountAvailable(for: scope.region)
-                    if canPreferOfficial {
-                        initial.provider = NativeSyncProviderKind.officialCloud.rawValue
-                        initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID
-                        initial.enabled = value.enabled && value.settings.selectedProviderID == NativeSyncProviderKind.officialCloud.bridgeID
-                    } else if let preferred, preferred != initial.selectedProviderID,
-                              let choice = personalProviders.first(where: { $0.id == preferred }) {
-                        initial.provider = choice.provider
-                        initial.providerId = choice.id
-                        initial.enabled = value.enabled && value.settings.selectedProviderID == choice.id
-                    }
-                    if let cachedDraft, !initial.enabled {
-                        NativeSyncDraftStore.apply(cachedDraft, to: &initial)
-                    }
-                }
-                form = initial
+                form = NativeSyncSettingsCache.initialForm(
+                    from: value, scope: scope, personalProviders: personalProviders,
+                    requiresDataRestart: store.account?.requiresDataRestart == true,
+                    accountRegion: store.account?.region,
+                    internationalAvailable: scope.map { store.isAccountAvailable(for: $0.region) } == true)
             }
             formLoaded = true
             hasAuthorizedDraft = allowed
@@ -625,6 +662,28 @@ struct NativeSyncSettings: View {
                     form = value.settings
                     if allowed { refreshICloudReadiness() }
                 }
+                if let scope {
+                    store.syncSettingsCache = NativeSyncSettingsCache(
+                        scope: scope, syncAccessRevision: store.syncAccessRevision,
+                        accountDevicesRevision: store.accountDevicesRevision,
+                        snapshot: value, official: nil, officialAccess: nil, officialFailed: false)
+                }
+                return
+            }
+            if let cached, cached.scope == scope, let cachedOfficial = cached.official, !checkCloud {
+                official = cachedOfficial
+                officialFailed = cached.officialFailed
+                officialAccess = cached.officialAccess
+                officialScope = cached.officialAccess?.active() == true ? scope : nil
+                if cachedOfficial.value.syncOffered != true && form.providerKind == .officialCloud {
+                    form = value.settings
+                    if allowed { refreshICloudReadiness() }
+                }
+                store.syncSettingsCache = NativeSyncSettingsCache(
+                    scope: scope, syncAccessRevision: store.syncAccessRevision,
+                    accountDevicesRevision: store.accountDevicesRevision,
+                    snapshot: value, official: cachedOfficial, officialAccess: cached.officialAccess,
+                    officialFailed: cached.officialFailed)
                 return
             }
             guard checkCloud || store.canRefreshAutomatically else { officialFailed = true; return }
@@ -634,14 +693,16 @@ struct NativeSyncSettings: View {
                 let snapshot: NativeOfficialCloudStorage = try await store.request("settings.sync.official", scope.bridgeArguments)
                 guard !Task.isCancelled, accessRevision == revision, scope == store.account?.scope, isInternational else { return }
                 let now = Date()
-                official = .init(value: snapshot, receivedAt: now)
+                let observation = NativeOfficialCloudStorageObservation(value: snapshot, receivedAt: now)
+                official = observation
                 officialFailed = snapshot.state == .unavailable
                 if snapshot.syncOffered != true && form.providerKind == .officialCloud {
                     form = value.settings
                     if allowed { refreshICloudReadiness() }
                 }
-                if let deadline = snapshot.syncDeadline(at: now, checkedAt: now) {
-                    officialAccess = NativeSyncAccess(syncUntil: deadline)
+                let nextOfficialAccess = NativeSyncSettingsCache.sessionOfficialDeadline(for: snapshot, at: now).map { NativeSyncAccess(syncUntil: $0) }
+                if let nextOfficialAccess {
+                    officialAccess = nextOfficialAccess
                     officialScope = scope
                     // A cloud-only account cannot use the default iCloud editor.
                     // Preview its eligible option without enabling or saving it.
@@ -653,6 +714,11 @@ struct NativeSyncSettings: View {
                     officialAccess = nil
                     officialScope = nil
                 }
+                store.syncSettingsCache = NativeSyncSettingsCache(
+                    scope: scope, syncAccessRevision: store.syncAccessRevision,
+                    accountDevicesRevision: store.accountDevicesRevision,
+                    snapshot: value, official: observation, officialAccess: nextOfficialAccess,
+                    officialFailed: officialFailed)
             } catch {
                 if !Task.isCancelled && accessRevision == revision { officialFailed = true }
             }
@@ -751,7 +817,8 @@ struct NativeSyncSettings: View {
                         NativeSyncDraftStore.saveCommittedProvider((managedDraft ?? form).selectedProviderID, for: scope)
                         status = L("已保存")
                         hasAuthorizedDraft = false
-                        await load(checkCloud: managedDraft?.providerKind == .officialCloud)
+                        let needsCloudCheck = managedDraft?.providerKind == .officialCloud && officialAccess?.active() != true
+                        await load(checkCloud: needsCloudCheck)
                         if requiresKeySetup {
                             status = ""
                             showingBackup = true

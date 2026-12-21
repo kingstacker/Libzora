@@ -286,6 +286,7 @@ final class NativeStore: ObservableObject {
             accountRevision += 1
             if oldValue?.scope != account?.scope || account?.requiresDataRestart == true {
                 syncRun = nil
+                syncSettingsCache = nil
                 syncRefreshTask?.cancel()
             }
             if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
@@ -349,6 +350,7 @@ final class NativeStore: ObservableObject {
         restorePendingReaderIfNeeded()
     }
     @Published var syncRun: NativeSyncRun?
+    var syncSettingsCache: NativeSyncSettingsCache?
     @Published var requestedTab: Int?
     static let lastReaderKey = "libzora.reader.lastBookId"
     var pendingReaderRestore: String?
@@ -552,6 +554,7 @@ final class NativeStore: ObservableObject {
             }
         case "restart":
             syncRun = nil
+            syncSettingsCache = nil
             memberPerksUnlocked = false
             restartRequired = true
             dismissLaunchBrandCover()
@@ -559,8 +562,12 @@ final class NativeStore: ObservableObject {
         case "accountChanged":
             if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
         case "memberPerks": memberPerksUnlocked = event.enabled ?? false
-        case "syncAccessChanged": syncAccessRevision += 1
-        case "accountDevicesChanged": accountDevicesRevision += 1
+        case "syncAccessChanged":
+            syncSettingsCache = nil
+            syncAccessRevision += 1
+        case "accountDevicesChanged":
+            syncSettingsCache = nil
+            accountDevicesRevision += 1
         case "appleCredential":
             if let identifier = event.appleUserIdentifier, let updated = event.account {
                 rememberAppleCredentialIdentifier(identifier, for: updated)

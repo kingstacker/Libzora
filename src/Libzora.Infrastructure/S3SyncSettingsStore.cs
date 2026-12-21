@@ -98,6 +98,7 @@ public sealed partial class S3SyncSettingsStore
                 AccountRegion = persisted.AccountRegion,
                 AccountServerUrl = persisted.AccountServerUrl ?? string.Empty,
                 AccountUserId = persisted.AccountUserId,
+                OfficialCloudGeneration = persisted.OfficialCloudGeneration,
                 EncryptionKey = Unprotect(persisted.ProtectedEncryptionKey),
                 CustomProviderId = persisted.CustomProviderId ?? string.Empty,
                 ProviderOptions = persisted.ProviderOptions,
@@ -193,6 +194,7 @@ public sealed partial class S3SyncSettingsStore
             AccountRegion = normalized.AccountRegion,
             AccountServerUrl = normalized.AccountServerUrl,
             AccountUserId = normalized.AccountUserId,
+            OfficialCloudGeneration = normalized.OfficialCloudGeneration,
             ProtectedEncryptionKey = Protect(normalized.EncryptionKey),
             CustomProviderId = string.IsNullOrEmpty(normalized.CustomProviderId) ? null : normalized.CustomProviderId,
             ProviderOptions = normalized.ProviderOptions is { Count: > 0 }
@@ -269,6 +271,7 @@ public sealed partial class S3SyncSettingsStore
         public AccountRegion AccountRegion { get; set; }
         public string? AccountServerUrl { get; set; }
         public Guid AccountUserId { get; set; }
+        public long OfficialCloudGeneration { get; set; }
         public string? ActivationBinding { get; set; }
         public bool LibrarySyncConfirmed { get; set; }
         public string? ProtectedEncryptionKey { get; set; }

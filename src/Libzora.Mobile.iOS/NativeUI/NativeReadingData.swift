@@ -173,6 +173,8 @@ struct NativeMaterials: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("materials.content")
         }.refreshable {
             openedEntryId = nil
+            await store.refreshWithSync()
+            guard !Task.isCancelled else { return }
             _ = await load()
         }
             .background(NativeAmbientBackground()).navigationBarHidden(true)
@@ -384,7 +386,11 @@ struct NativeReadingDashboard: View {
             .frame(width: width)
             .accessibilityElement(children: .contain).accessibilityIdentifier("dashboard.content")
             .frame(maxWidth: .infinity)
-            }.refreshable { await load() }
+            }.refreshable {
+                await store.refreshWithSync()
+                guard !Task.isCancelled else { return }
+                await load()
+            }
                 .background(NativeAmbientBackground()).navigationBarHidden(true)
                 .overlay(alignment: .top) { NativeStatusBarGlass() }
                 .task(id: "\(period):\(store.uiLanguage):\(store.readerCloseRevision):\(store.closingReader):\(store.readerBook == nil)") { await load() }

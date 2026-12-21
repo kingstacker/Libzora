@@ -95,6 +95,35 @@ public sealed class PreferenceBatchTests
     }
 
     [Fact]
+    public void OfficialTargetIsStableButRejectsAccountKeyAndCloudResetChanges()
+    {
+        var settings = new S3SyncSettings
+        {
+            Provider = SyncProvider.OfficialCloud, AccountRegion = AccountRegion.International,
+            AccountUserId = Guid.NewGuid(), AccountServerUrl = "https://account.example.invalid",
+            EncryptionKey = "fixture-key", OfficialCloudGeneration = 2
+        };
+        var stored = new Libzora.Infrastructure.S3SyncStoredSettings("fixture-device", settings);
+        Assert.True(SyncScheduleTarget.Same(stored, stored with { Settings = settings with { IntervalMinutes = 4 } }));
+        foreach (var other in new[] { settings with { AccountUserId = Guid.NewGuid() },
+            settings with { AccountRegion = AccountRegion.China }, settings with { EncryptionKey = "other-key" },
+            settings with { OfficialCloudGeneration = 3 }, settings with { AccountServerUrl = "https://other.example.invalid" } })
+            Assert.False(SyncScheduleTarget.Same(stored, stored with { Settings = other }));
+    }
+
+    [Theory]
+    [InlineData(SyncProvider.S3)]
+    [InlineData(SyncProvider.WebDav)]
+    public void AQueuedTargetDoesNotAdoptChangedCredentials(SyncProvider provider)
+    {
+        var settings = new S3SyncSettings { Provider = provider };
+        var stored = new Libzora.Infrastructure.S3SyncStoredSettings("fixture", settings);
+        var other = provider == SyncProvider.S3 ? settings with { SecretKey = "changed" }
+            : settings with { WebDavPassword = "changed" };
+        Assert.False(SyncScheduleTarget.Same(stored, stored with { Settings = other }));
+    }
+
+    [Fact]
     public void TargetIncludesDeviceAccountRegionAndProviderRoot()
     {
         var settings = new S3SyncSettings { Provider = SyncProvider.WebDav, Prefix = "one", AccountUserId = Guid.NewGuid() };

@@ -284,7 +284,10 @@ final class NativeStore: ObservableObject {
     @Published var account: AccountStatus? {
         didSet {
             accountRevision += 1
-            if oldValue?.scope != account?.scope || account?.requiresDataRestart == true { syncRun = nil }
+            if oldValue?.scope != account?.scope || account?.requiresDataRestart == true {
+                syncRun = nil
+                syncRefreshTask?.cancel()
+            }
             if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
             syncPurchase.bind(self)
             cloudPurchase.bind(self)
@@ -314,6 +317,7 @@ final class NativeStore: ObservableObject {
     @Published var syncAccessRevision = 0
     @Published var memberPerksUnlocked = false
     var accountRefreshTask: Task<Void, Never>?
+    var syncRefreshTask: Task<Void, Never>?
     var pendingAppleWrite: (scope: NativeAccountScope, id: String)?
     var pendingAppleRevocation = false
     var appleCredentialCheckTask: Task<Void, Never>?
@@ -535,6 +539,7 @@ final class NativeStore: ObservableObject {
                 busyTotalBytes = nil
             }
             launchBrandOverlay?.isHidden = dataBusy
+        case "syncRun": applySyncRun(event)
         case "syncProgress": applySyncProgress(event)
         case "aiText":
             if let id = event.sessionId {

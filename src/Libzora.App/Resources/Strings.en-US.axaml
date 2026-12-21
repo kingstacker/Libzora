@@ -1,4 +1,13 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.43CB63109E98E40E">Cloud sync has been reset. Set a new key and confirm sync again.</x:String>
+    <x:String x:Key="Ui.Auto.246F46ACC7C58B7B">Cloud sync status has changed. Check it again.</x:String>
+    <x:String x:Key="Ui.Auto.F3195F814406B725">Sync is in progress. Try resetting again after it finishes.</x:String>
+    <x:String x:Key="Ui.Auto.A0FFEB576CA0F87E">This service does not support resetting cloud sync data yet.</x:String>
+    <x:String x:Key="Ui.Auto.E5B5732E07ED98D4">Could not check the cloud reset status. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.205166D5337E1C78">Could not confirm the reset result. Retry the same request.</x:String>
+    <x:String x:Key="Ui.Auto.F1A9491F56385D38">Turn off the other sync connection and choose official cloud sync first.</x:String>
+    <x:String x:Key="Ui.Auto.E681876A84CEE9C5">Verify your account and confirm the cloud data reset.</x:String>
+    <x:String x:Key="Ui.Auto.8C7F54A8E35236E2">Sign in to the original international account and try again.</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">Some cloud files are missing. No backup was created.</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">No cloud snapshots are available to export.</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">Beta storage is read-only. Export a backup before the deadline.</x:String>

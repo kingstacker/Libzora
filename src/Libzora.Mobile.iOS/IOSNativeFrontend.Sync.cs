@@ -37,6 +37,8 @@ internal sealed partial class IOSNativeFrontend
         if (command == "settings.sync.get")
             return await ReadSyncPageAsync(service, args, token);
 
+        if (command is "settings.sync.reset.info" or "settings.sync.reset")
+            return await DispatchCloudResetAsync(command, args, service, token);
         var expected = ExpectedAccountScope(args);
         // Network-backed, scoped presentation only. The ordinary settings page
         // stays local and never treats Pro or a cached quota as a transfer grant.
@@ -77,6 +79,8 @@ internal sealed partial class IOSNativeFrontend
                 await service.TestConnectionUsingLocalKeyAsync(settings, token);
                 return Data(("message", UiText.Get("连接成功")));
             case "settings.sync.save":
+                if (await PrepareCloudGenerationOnSaveAsync(service, expected, current, settings, token))
+                    return Data(("requiresKeySetup", true), ("resumesAutomaticServices", false));
                 var saved = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
                 return Data(("resumesAutomaticServices", saved.Enabled && saved.AutomaticSyncEnabled));
             case "settings.sync.run":
@@ -117,8 +121,16 @@ internal sealed partial class IOSNativeFrontend
         try
         {
             var syncToken = background.Token;
-            var progress = Guid.TryParse(runId, out _) ? new NativeSyncProgress(runId!) : null;
-            progress?.Report(UiText.Get("正在准备同步任务…"));
+            var account = await _shell.Modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: syncToken);
+            syncToken.ThrowIfCancellationRequested();
+            if (!IOSNativeRequestPolicy.MayPullSavedSync(active.Settings, account))
+                throw new InvalidOperationException(SyncAccessMessage(SyncBuyoutSession.WrongAccount));
+            // Publish ownership on the engine's first progress, after the shared
+            // transfer gate. A queued manual/pull run must not steal progress
+            // from the automatic transfer currently executing ahead of it.
+            var progress = Guid.TryParse(runId, out _) ? new NativeAutomaticSyncProgress(runId!, () =>
+                Publish(Data(("type", "syncRun"), ("sessionId", runId), ("providerId", active.Settings.EffectiveProviderId),
+                    ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…"))))) : null;
             await _shell.Modules.Library.Books.InitializeAsync(syncToken);
             await _shell.EnsureReaderDataAsync();
             var result = await _shell.Sync.RunAsync(active, progress,

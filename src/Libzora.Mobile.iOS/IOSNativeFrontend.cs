@@ -76,6 +76,7 @@ internal sealed partial class IOSNativeFrontend
         shell.NativeConfirmation = ConfirmAsync;
         shell.NativeRestartRequired = () => Publish(Data(("type", "restart")));
         shell.NativeLibraryChanged = () => Publish(Data(("type", "libraryChanged")));
+        shell.NativeAutomaticSync = RunNativeAutomaticSyncAsync;
         shell.Preferences.Changed += (_, _) =>
             Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         shell.Modules.Accounts.Service.StatusChanged += (_, status) =>

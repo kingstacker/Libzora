@@ -24,6 +24,7 @@ struct NativeEvent: Decodable {
     let indeterminate: Bool?
     let channel: String?
     let sessionId: String?
+    let providerId: String?
     let text: String?
     let reasoning: String?
     let status: String?

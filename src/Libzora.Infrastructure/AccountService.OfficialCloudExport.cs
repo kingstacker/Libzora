@@ -25,7 +25,7 @@ public sealed partial class AccountService
     private sealed record ExportIntent(Guid Request, bool Acknowledged);
 
     internal async Task<RetainedCloudExportLease> BeginRetainedCloudExportAsync(AccountChangeScope scope,
-        CloudExportWindow window, CancellationToken token)
+        CloudExportWindow window, CancellationToken token, long syncGeneration = 0)
     {
         var origin = new Uri(OfficialCloudProductOrigin + "/");
         if (!OfficialCloudProductConfigured || !window.RetentionOnly || window.EndsAt <= _clock.GetUtcNow())
@@ -37,7 +37,8 @@ public sealed partial class AccountService
             // This per-epoch cache stores only resumable request IDs, never a
             // quota, authority, bearer token, archive or subscription evidence.
             // The server merges cross-device resumes and enforces the cap.
-            var identity = $"{scope.AccountId:N}\n{scope.Region}\n{scope.ServerUrl}\n{window.EndsAt.ToUnixTimeMilliseconds()}";
+            var identity = $"{scope.AccountId:N}\n{scope.Region}\n{scope.ServerUrl}\n{window.EndsAt.ToUnixTimeMilliseconds()}"
+                + (syncGeneration > 0 ? $"\n{syncGeneration}" : "");
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
             var folder = Path.Combine(_paths.Root, "official-cloud-export-intents");
             Directory.CreateDirectory(folder);
@@ -52,7 +53,7 @@ public sealed partial class AccountService
             using var content = JsonContent.Create(new RetainedCloudExportRequest(intent.Request, ResumeExisting: true),
                 RetainedCloudExportJsonContext.Default.RetainedCloudExportRequest);
             using var reply = await SendOfficialCloudUploadControlAsync(scope, origin, HttpMethod.Post,
-                "retention/export", content, token);
+                "retention/export", content, token, syncGeneration: syncGeneration);
             var error = TryGetHeaderErrorCode(reply);
             if (reply.StatusCode == HttpStatusCode.Conflict &&
                 error is "cloud_export_limit" or "cloud_export_stale_request")

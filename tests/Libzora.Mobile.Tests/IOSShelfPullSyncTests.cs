@@ -10,6 +10,7 @@ public sealed class IOSShelfPullSyncTests
     [InlineData(SyncProvider.ICloud)]
     [InlineData(SyncProvider.S3)]
     [InlineData(SyncProvider.WebDav)]
+    [InlineData(SyncProvider.OfficialCloud)]
     public void ExplicitPullRequiresConfiguredEnabledProfileOwnedByTheCurrentAccount(SyncProvider provider)
     {
         var user = new AccountUser(Guid.NewGuid(), "fixture");

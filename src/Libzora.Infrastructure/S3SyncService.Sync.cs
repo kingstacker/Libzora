@@ -30,6 +30,7 @@ public sealed partial class S3SyncService : ISyncService
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {
+            progress?.Report(UiText.Get("正在准备同步任务…"));
             ResetEncryptionSession();
             _encryptionSession = normalized.EncryptionKey.Length == 0
                 ? null
@@ -221,23 +222,22 @@ public sealed partial class S3SyncService : ISyncService
             finalSnapshot.BlobNamingSalts = _blobNamingSession?.Salts is { Count: > 0 } salts ? salts.ToArray() : null;
             PreserveForwardCompatibleData(finalSnapshot, state.LastUploadedSnapshot, remoteSnapshots);
 
+            // Persist the object namespace before any upload. A canceled transfer or
+            // failed snapshot publish must reuse the names and upload checkpoints.
+            if (finalSnapshot.BlobNamingSalts is { Length: > 0 } pending
+                && !pending.SequenceEqual(state.PendingBlobNamingSalts ?? state.LastUploadedSnapshot?.BlobNamingSalts ?? []))
+            {
+                state.PendingBlobNamingSalts = pending;
+                await SaveStateAsync(state, cancellationToken);
+            }
+
             // Publish exactly this captured view after all its objects exist.
             // Writes after capture remain outside the saved local baseline.
             progress?.Report(UiText.Get("正在上传本地书籍文件…"));
             var (uploadWarning, deferSnapshot) = await UploadLocalObjectsAsync(
                 client, normalized, finalSnapshot, state, remoteOnlyFileHashes, progress, cancellationToken);
-
-            // Keep the last published view, incremental watermark and cleanup
-            // baseline together. Retry the whole captured change set next time.
             if (deferSnapshot)
             {
-                // Otherwise a failed first publish would create a fresh salt and
-                // orphan the successfully uploaded subset on every retry.
-                if (finalSnapshot.BlobNamingSalts is { Length: > 0 } pending
-                    && !pending.SequenceEqual(state.PendingBlobNamingSalts ?? state.LastUploadedSnapshot?.BlobNamingSalts ?? []))
-                {
-                    state.PendingBlobNamingSalts = pending;
-                }
                 await SaveStateAsync(state, cancellationToken);
                 return BuildResult(null);
             }

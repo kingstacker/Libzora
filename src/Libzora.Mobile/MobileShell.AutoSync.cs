@@ -1,0 +1,179 @@
+using Avalonia.Threading;
+using Libzora.ApplicationServices;
+using Libzora.Core;
+using Libzora.Infrastructure;
+using Libzora.Mobile.Views;
+
+namespace Libzora.Mobile;
+
+/// <summary>Coalesces durable local writes without dropping changes made during a transfer.</summary>
+public partial class MobileShell
+{
+    private static readonly TimeSpan LocalSyncDebounce = TimeSpan.FromMilliseconds(500);
+    private readonly object _automaticRequestsLock = new();
+    private CancellationTokenSource _automaticAccountStop = new();
+    private (Guid? User, AccountRegion Region, string Server, long Generation, bool Restart)? _automaticAccount;
+    private bool _automaticWorkRunning;
+    private bool _automaticRequestPending;
+    private bool _automaticChangesOnly;
+    private TimeSpan _automaticMinimumGap;
+    private DateTimeOffset _automaticDueAt;
+    private long _automaticNotificationVersion;
+
+    /// <summary>The native host retains progress/background lifetime, but must use RunAutomaticAsync.</summary>
+    public Func<S3SyncStoredSettings, MobileSync.AutomaticRequest, CancellationToken,
+        MobileDataCoordinator.OperationLease, Task<(bool Started, S3SyncResult? Result)>>? NativeAutomaticSync { get; set; }
+
+    private void OnLocalSyncDataChanged(object? sender, LocalDataChangedEventArgs change)
+    {
+        if (change.Kind is LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout) return;
+        Sync.MarkReaderChanged();
+        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounce: true);
+    }
+
+    private void OnAutomaticSyncAccountChanged(object? sender, AccountStatus status)
+    {
+        CancellationTokenSource? previous = null;
+        var scope = (status.User?.Id, status.Region, status.ServerUrl, status.SessionGeneration, status.RequiresDataRestart);
+        lock (_automaticRequestsLock)
+        {
+            if (_automaticAccount is { } old && old != scope)
+            {
+                previous = _automaticAccountStop;
+                _automaticAccountStop = new();
+                _automaticRequestPending = false;
+                Sync.ResetAutomaticRequests();
+            }
+            _automaticAccount = scope;
+        }
+        // Notifications may run under the account gate. Never invoke provider
+        // cancellation callbacks synchronously while that gate is held.
+        if (previous is not null) _ = previous.CancelAsync();
+    }
+
+    /// <summary>Lifecycle requests stay quiet; local changes bypass only that routine interval.</summary>
+    public void RequestAutoSync(TimeSpan minimumGap) => RequestAutoSync(minimumGap, changesOnly: false, debounce: false);
+
+    public void RequestReaderExitSync() => RequestAutoSync(AutoSyncGap.AfterReading, changesOnly: true, debounce: false);
+
+    private void RequestAutoSync(TimeSpan minimumGap, bool changesOnly, bool debounce)
+    {
+        if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
+        if (changesOnly && !Sync.HasPendingChanges) return;
+        if (!Sync.HasPendingChanges && DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
+        // Keep the dirty version while deferring radio work in the reader. The
+        // reader's exit/resume notification will flush it after saving completes.
+        if (VisibleReaderPage is { IsPowerSavingActive: true }) return;
+        MobileDataCoordinator.OperationLease? operation;
+        CancellationToken accountToken;
+        long notificationVersion;
+        lock (_automaticRequestsLock)
+        {
+            notificationVersion = ++_automaticNotificationVersion;
+            _automaticMinimumGap = _automaticRequestPending
+                ? TimeSpan.FromTicks(Math.Min(_automaticMinimumGap.Ticks, minimumGap.Ticks)) : minimumGap;
+            _automaticChangesOnly = !_automaticRequestPending ? changesOnly : _automaticChangesOnly && changesOnly;
+            _automaticRequestPending = true;
+            _automaticDueAt = debounce ? DateTimeOffset.UtcNow + LocalSyncDebounce : DateTimeOffset.UtcNow;
+            if (_automaticWorkRunning) return;
+            operation = MobileDataCoordinator.TryBeginOperation();
+            if (operation is null) { _automaticRequestPending = false; return; }
+            _automaticWorkRunning = true;
+            accountToken = _automaticAccountStop.Token;
+        }
+        _ = RunAutomaticRequestsAsync(operation, accountToken, _services.NetworkPermit, notificationVersion);
+    }
+
+    private async Task RunAutomaticRequestsAsync(MobileDataCoordinator.OperationLease operation,
+        CancellationToken accountToken, CancellationToken permit, long notificationVersion)
+    {
+        using var stopped = CancellationTokenSource.CreateLinkedTokenSource(accountToken, permit);
+        var token = stopped.Token;
+        try
+        {
+            // Capture the saved target before the debounce. A new provider or
+            // login must never inherit a queued notification from the old one.
+            var account = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: token);
+            OnAutomaticSyncAccountChanged(null, account);
+            token.ThrowIfCancellationRequested();
+            var service = _modules.Sync.Service;
+            var target = _services.RequireSyncBuyout && service is S3SyncService nativeService
+                ? await nativeService.LoadLocalConnectionProfileAsync(token)
+                : await service.LoadSettingsAsync(token);
+            if (target.Suspended || target.Settings is not { Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true }) return;
+            await _modules.Library.Books.InitializeAsync(token);
+            await EnsureReaderDataAsync();
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked
+                    || VisibleReaderPage is { IsPowerSavingActive: true }) return;
+                TimeSpan delay;
+                lock (_automaticRequestsLock) delay = _automaticDueAt - DateTimeOffset.UtcNow;
+                if (delay > TimeSpan.Zero) { await Task.Delay(delay, token); continue; }
+                MobileSync.AutomaticRequest? request;
+                lock (_automaticRequestsLock)
+                {
+                    if (!_automaticRequestPending) return;
+                    request = Sync.CaptureRequest(_automaticMinimumGap, _automaticChangesOnly);
+                    _automaticRequestPending = false;
+                }
+                if (request is null) continue;
+                var current = _services.RequireSyncBuyout && service is S3SyncService native
+                    ? await native.LoadLocalConnectionProfileAsync(token)
+                    : await service.LoadSettingsAsync(token);
+                if (current.Suspended || current.Settings is not { Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true }
+                    || !SyncScheduleTarget.Same(target, current)) return;
+                var (started, result) = NativeAutomaticSync is { } nativeRun
+                    ? await nativeRun(current, request.Value, token, operation)
+                    : await Sync.RunAutomaticAsync(current, request.Value, token, operation);
+                token.ThrowIfCancellationRequested();
+                if (started)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(async () =>
+                    {
+                        if (token.IsCancellationRequested || _modules.IsDisposed) return;
+                        // Native completion feedback is emitted by the shared
+                        // host callback; background work never confirms deletions.
+                        if (result is null && NativeAutomaticSync is null)
+                            ShowToast("同步发现待确认的删除，请到 S3 同步页处理");
+                        if (result is not null && (result.Changed || Preferences.Current.ShowBookSyncStatus))
+                            NativeLibraryChanged?.Invoke();
+                        if (result is { Changed: true } && CurrentPage is LibraryPage library)
+                            await library.ReloadAsync();
+                    });
+                }
+                // DataChanged during the awaited transfer sets pending again.
+                // Its version was not acknowledged by that pass, so the next
+                // iteration uploads it even just after a successful sync.
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Keep the dirty version on outages/partial results. A future local
+            // write, foreground entry or explicit pull retries durable imports.
+        }
+        finally
+        {
+            bool pending;
+            bool changesOnly;
+            TimeSpan gap;
+            bool newNotification;
+            lock (_automaticRequestsLock)
+            {
+                newNotification = notificationVersion != _automaticNotificationVersion;
+                _automaticWorkRunning = false;
+                pending = _automaticRequestPending;
+                changesOnly = _automaticChangesOnly;
+                gap = _automaticMinimumGap;
+                _automaticRequestPending = false;
+            }
+            operation.Dispose();
+            // Retry only a genuinely newer notification, including imports
+            // during a failed pass. Never spin on unavailable saved settings or
+            // replay an old notification into a newly permitted account.
+            if (pending && newNotification)
+                RequestAutoSync(gap, changesOnly, debounce: true);
+        }
+    }
+}

@@ -29,11 +29,27 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     static let trialOfferBytes: Int64 = 500_000_000
     static let internationalRegion = 1
 
+    struct PeriodUsage: Decodable, Equatable {
+        let periodStartMs: Int64
+        let periodEndMs: Int64?
+        let measuredSinceMs: Int64
+        let putRequests, getRequests, headRequests, listRequests, deleteRequests, downloadBytes: Int64
+        let downloadUnlimited: Bool
+        var incompleteDownloads: Int64? = nil
+
+        var totalRequests: Decimal {
+            Decimal(putRequests) + Decimal(getRequests) + Decimal(headRequests)
+                + Decimal(listRequests) + Decimal(deleteRequests)
+        }
+    }
+
+    let usage: PeriodUsage?
     let state: State
     let quotaBytes: Int64
     let remainingBytes: Int64
     let usedBytes: Int64?
     let pendingBytes: Int64?
+    let neverExpires: Bool?
     /// Only explicit evidence for the effective quota, never derived from plan, size or retention.
     let subscriptionSource: String?
     let subscriptionAutoRenew: Bool?
@@ -85,8 +101,8 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     static func displayedTrialDays(_ advertised: Int?, fullBeta: Bool, access: Self?, at now: Date) -> Int? {
         if !fullBeta && advertised == nil { return 7 }
         guard let advertised, (1...30).contains(advertised) else { return nil }
-        if fullBeta {
-            guard let access, access.trialDays == advertised else { return nil }
+        if fullBeta, let access, access.betaState != nil {
+            guard access.trialDays == advertised else { return nil }
             switch access.betaDisplay(at: now) {
             case .internalAccount, .unclaimed: break
             default: return nil
@@ -112,12 +128,14 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
          plan: String? = nil, trialEnabled: Bool? = nil, syncOffered: Bool? = nil, syncUntil: Int64? = nil,
          usedBytes: Int64? = nil, pendingBytes: Int64? = nil, subscriptionSource: String? = nil,
          trialOfferQuotaBytes: Int64? = nil, paidPlanQuotas: [String: Int64]? = nil, pendingUpgradeExpiresAtMs: Int64? = nil,
-         subscriptionInBillingRetry: Bool? = nil) {
+         subscriptionInBillingRetry: Bool? = nil, usage: PeriodUsage? = nil, neverExpires: Bool? = nil) {
+        self.usage = usage
         self.state = state
         self.quotaBytes = quotaBytes
         self.remainingBytes = remainingBytes
         self.usedBytes = usedBytes
         self.pendingBytes = pendingBytes
+        self.neverExpires = neverExpires
         self.subscriptionSource = subscriptionSource
         self.subscriptionAutoRenew = nil
         self.subscriptionInGracePeriod = nil
@@ -146,11 +164,15 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     /// zero/lifetime deadline or a quota-only reply as a cloud storage grant.
     func syncDeadline(at now: Date, checkedAt: Date) -> Int64? {
         guard syncOffered == true, let syncUntil, syncUntil > 0,
-              let sessionExpiresAtMs, let expiresAtMs,
+              let sessionExpiresAtMs,
               case .capacity = display(at: now, checkedAt: checkedAt),
               let plan, ["trial", "cloud", "cloud_plus"].contains(plan) else { return nil }
-        let end = min(syncUntil, sessionExpiresAtMs, expiresAtMs,
+        var end = min(syncUntil, sessionExpiresAtMs,
                       Int64(checkedAt.addingTimeInterval(Self.freshness).timeIntervalSince1970 * 1000))
+        if neverExpires != true {
+            guard let expiresAtMs else { return nil }
+            end = min(end, expiresAtMs)
+        }
         return Double(end) > now.timeIntervalSince1970 * 1000 ? end : nil
     }
 
@@ -184,8 +206,9 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
 
         switch state {
         case .available:
+            let nonExpiring = neverExpires == true && expiresAtMs == nil
             guard quotaBytes > 0, (0...quotaBytes).contains(remainingBytes),
-                  Self.date(expiresAtMs) != nil, Self.date(sessionExpiresAtMs) != nil
+                  (nonExpiring || Self.date(expiresAtMs) != nil), Self.date(sessionExpiresAtMs) != nil
             else { return .unavailable }
             return .capacity(total: quotaBytes, remaining: remainingBytes)
         case .notEnrolled: return .notEnrolled
@@ -194,6 +217,25 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         case .unavailable: return .unavailable
         case .notApplicable: return .notApplicable
         }
+    }
+
+    func periodUsage(at now: Date, checkedAt: Date) -> PeriodUsage? {
+        let skewMs = now.addingTimeInterval(300).timeIntervalSince1970 * 1000
+        let nonExpiring = neverExpires == true && expiresAtMs == nil
+        guard case .capacity = display(at: now, checkedAt: checkedAt, accountPresentation: true),
+              let usage, usage.periodStartMs > 0,
+              Double(usage.periodStartMs) <= skewMs,
+              usage.measuredSinceMs >= usage.periodStartMs,
+              Double(usage.measuredSinceMs) <= skewMs,
+              usage.putRequests >= 0, usage.getRequests >= 0, usage.headRequests >= 0,
+              usage.listRequests >= 0, usage.deleteRequests >= 0, usage.downloadBytes >= 0,
+              usage.downloadUnlimited, (usage.incompleteDownloads ?? 0) >= 0 else { return nil }
+        if nonExpiring {
+            return usage.periodEndMs == nil ? usage : nil
+        }
+        guard let end = usage.periodEndMs, usage.periodStartMs < end, end == expiresAtMs,
+              usage.measuredSinceMs <= end else { return nil }
+        return usage
     }
 
     enum PaidPlan: String {

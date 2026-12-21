@@ -20,7 +20,7 @@ public sealed partial class AccountService
 
     internal async Task<HttpResponseMessage> SendOfficialCloudUploadControlAsync(
         AccountChangeScope scope, Uri accountOrigin, HttpMethod method, string route, HttpContent? content, CancellationToken token, string? ifMatch = null,
-        bool retentionExport = false, Guid? retainedExportId = null)
+        bool retentionExport = false, Guid? retainedExportId = null, long? syncGeneration = null)
     {
         if (retainedExportId is not null && (!retentionExport || retainedExportId == Guid.Empty))
             throw new InvalidOperationException("Invalid export authorization.");
@@ -33,6 +33,8 @@ public sealed partial class AccountService
                 throw new SyncAuthExpiredException("Official cloud upload account changed or expired.");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session!.Token);
             request.Headers.Add("X-Libzora-Region", "international");
+            if (method == HttpMethod.Get && route.StartsWith("object?key=", StringComparison.Ordinal))
+                request.Headers.Add("X-Libzora-Download-Metering", "1");
             if (retentionExport)
             {
                 if (!(method == HttpMethod.Get || method == HttpMethod.Head) || content is not null
@@ -41,6 +43,11 @@ public sealed partial class AccountService
                     throw new InvalidOperationException("Invalid read-only cloud operation.");
                 request.Headers.Add("X-Libzora-Retention-Export", "1");
                 if (retainedExportId is { } id) request.Headers.Add("X-Libzora-Retention-Export-Id", id.ToString("D"));
+            }
+            if (syncGeneration is { } generation)
+            {
+                if (generation < 0) throw new InvalidOperationException("Invalid cloud generation.");
+                request.Headers.Add("X-Libzora-Sync-Generation", generation.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             if (ifMatch is not null) request.Headers.IfMatch.ParseAdd(ifMatch);
         }

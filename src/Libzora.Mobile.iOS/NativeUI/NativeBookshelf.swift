@@ -506,23 +506,14 @@ struct NativeLibraryPage: View {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        var syncFeedback: (text: String, success: Bool)?
-        if userInitiated && store.preferences.onboardingAccepted {
-            do {
-                let outcome: NativeShelfSyncOutcome = try await store.request("library.sync")
-                if let message = outcome.message {
-                    syncFeedback = (message + (outcome.warning.map { " " + $0 } ?? ""), outcome.success == true)
-                }
-            } catch {
-                if !Task.isCancelled { syncFeedback = (error.localizedDescription, false) }
-            }
+        if userInitiated {
+            await store.refreshWithSync()
+            return
         }
         guard !Task.isCancelled else { return }
         do {
+            // Initial load/retry is strictly local; only pull-to-refresh syncs.
             try await store.refreshLibrary(timeoutNanoseconds: 30_000_000_000)
-            if let syncFeedback {
-                store.showToast(syncFeedback.text, success: syncFeedback.success)
-            }
         }
         catch {
             if !Task.isCancelled {
@@ -533,12 +524,6 @@ struct NativeLibraryPage: View {
             }
         }
     }
-}
-
-private struct NativeShelfSyncOutcome: Decodable {
-    let message: String?
-    let warning: String?
-    let success: Bool?
 }
 
 private struct NativeLibraryFilterRequest: Equatable {

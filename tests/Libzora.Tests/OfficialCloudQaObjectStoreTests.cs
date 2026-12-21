@@ -33,6 +33,19 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
         Assert.Equal(accepted, OfficialCloudQaProviderFactory.IsSandboxAccountEndpoint(region, new(address)));
 
     [Fact]
+    public void MeteredReadUrisRemainPinnedAndRejectRedirectAndRegionSwivels()
+    {
+        var ticket = "eyJpZCI6IjEyMyJ9." + new string('A', 43);
+        var good = new Uri("https://uploads-beta.example.invalid/v1/objects?ticket=" + ticket);
+        Assert.Equal(good, OfficialCloudQaObjectStore.PinnedDownloadUri(good));
+        foreach (var wrong in new[] { good.AbsoluteUri + "&target=https://example.invalid",
+            good.AbsoluteUri + "#fragment", good.AbsoluteUri.Replace("uploads-beta.example.invalid", "uploads.libzora.org"),
+            good.AbsoluteUri.Replace("https://", "http://"), good.AbsoluteUri.Replace("/v1/objects", "/v1/parts"),
+            good.AbsoluteUri.Replace("uploads-beta.example.invalid", "uploads-beta.example.invalid:8443") })
+            Assert.Throws<InvalidDataException>(() => OfficialCloudQaObjectStore.PinnedDownloadUri(new Uri(wrong)));
+    }
+
+    [Fact]
     public void ReadsAcceptRealSdkPresigningWithSyntheticCredentials()
     {
         var url = SignedUrl();

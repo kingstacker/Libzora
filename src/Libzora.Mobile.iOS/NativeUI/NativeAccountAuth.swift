@@ -44,7 +44,10 @@ struct NativeAccountAuthView: View {
     private var region: Int { store.account?.region ?? NativeAccountRegionPolicy.internationalRegion }
     private var accountAvailable: Bool { store.account != nil && store.isAccountAvailable(for: region) }
     private var registrationAvailable: Bool { store.isRegistrationAvailable(for: region) }
-    private var displayStatus: String { status.isEmpty ? loadError : status }
+    private var displayStatus: String {
+        guard !busy else { return "" }
+        return status.isEmpty ? loadError : status
+    }
 
     var body: some View {
         ScrollView {
@@ -364,10 +367,14 @@ struct NativeAccountAuthView: View {
 
     private var primaryButton: some View {
         Button { submit() } label: {
-            HStack(spacing: 9) {
-                if busy { ProgressView().tint(NativeTheme.page) }
-                Text(primaryTitle)
-                    .font(NativeAccountActionTypography.font())
+            Group {
+                if busy {
+                    ProgressView().tint(NativeTheme.page)
+                        .accessibilityIdentifier("account.submit.loading")
+                } else {
+                    Text(primaryTitle)
+                        .font(NativeAccountActionTypography.font())
+                }
             }
             .foregroundStyle(NativeTheme.page)
             .frame(maxWidth: .infinity)
@@ -378,7 +385,8 @@ struct NativeAccountAuthView: View {
         }
         .buttonStyle(NativeAccountPressStyle())
         .disabled(!primaryEnabled)
-        .opacity(primaryEnabled ? 1 : 0.5)
+        .opacity(primaryEnabled || busy ? 1 : 0.5)
+        .accessibilityLabel(primaryTitle)
         .accessibilityIdentifier(primaryIdentifier)
     }
 
@@ -618,7 +626,7 @@ struct NativeAccountAuthView: View {
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else { status = L("请输入有效的用户名或邮箱。"); return }
         guard !password.isEmpty else { status = L("密码需为 8–128 位，且不能全部为空格。"); return }
-        busy = true; status = L("正在登录…")
+        busy = true; status = ""
         actionTask = Task {
             defer { busy = false; password = "" }
             do {
@@ -729,7 +737,7 @@ struct NativeAccountAuthView: View {
             return
         }
         let scope: [String: Any] = ["region": region, "serverUrl": activeServerUrl, "expectedSessionGeneration": store.account?.sessionGeneration ?? 0]
-        busy = true; status = L("正在通过 Apple 登录…")
+        busy = true; status = ""
         actionTask = Task {
             defer { busy = false }
             do {

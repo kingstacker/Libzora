@@ -91,11 +91,9 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
     @Environment(\.locale) private var uiLocale
     let plan: NativeMembershipPlan
     let actions: Actions
-    let includesCloudTrial: Bool
 
-    init(plan: NativeMembershipPlan, includesCloudTrial: Bool = false, @ViewBuilder actions: () -> Actions) {
+    init(plan: NativeMembershipPlan, @ViewBuilder actions: () -> Actions) {
         self.plan = plan
-        self.includesCloudTrial = plan == .trial && includesCloudTrial
         self.actions = actions()
     }
 
@@ -150,6 +148,12 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                     benefit(L("USB Kindle 批注双向同步"), id: "kindleNotes")
                     benefit(L("插件扩展"), id: "plugins")
                 }
+            } else if plan == .trial {
+                Section(L("方案权益")) {
+                    benefit(L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes(NativeOfficialCloudStorage.trialOfferBytes, locale: uiLocale)), id: "officialCloudStorage")
+                    benefit(L("使用 Libzora 官方云进行多端同步"), id: "officialCloudSync")
+                    benefit(L("试用期内包含 Pro 功能"), id: "trialIncludesPro")
+                }
             } else {
                 Section {
                     benefit(L("包含全部免费版权益"), id: "free")
@@ -157,38 +161,26 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                     benefit(L("同步跨端书籍与阅读进度"), id: "booksAndProgress")
                     benefit(L("同步跨端书签与批注"), id: "bookmarksAndAnnotations")
                     benefit(L("自定义朗读语音"), id: "customSpeech")
-                    benefit(L("更多阅读伙伴：梅、兰、竹、菊、小猫、小狗、小狐狸"), id: "memberCompanions")
+                    benefit(L("更多阅读伙伴"), id: "memberCompanions")
                     benefit(L("炫彩模式"), id: "colorful")
                 } header: {
                     Text(L("方案权益"))
                 } footer: {
-                    Text(includesCloudTrial
-                         ? L("也可使用自备 iCloud、S3 或 WebDAV 同步；自备存储及第三方语音服务费用不包含在试用中。")
-                         : L("同步使用自己的 iCloud、S3 或 WebDAV。会员不包含存储空间或第三方语音服务费用。"))
+                    Text(L("同步使用自己的 iCloud、S3 或 WebDAV。会员不包含存储空间或第三方语音服务费用。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(NativeTheme.secondary)
                 }
-                if plan == .lifetime {
-                    Section {
-                        Text(L("联网验证后，本地会员功能最多可离线使用 30 天。到期联网刷新权益，无需重新购买。本地书库和免费阅读不受影响。"))
-                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .accessibilityIdentifier("membership.lifetime.offlinePolicy")
-                    }
-                } else if plan == .trial {
-                    Section {
-                        Text(L("试用期内享有永久会员功能。到期后恢复免费版，不会自动收费；本地书库、自备存储的数据和设置不受影响。"))
-                            .font(NativeTheme.font(13, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.secondary)
-                    }
+                Section {
+                    Text(L("联网验证后，本地会员功能最多可离线使用 30 天。到期联网刷新权益，无需重新购买。本地书库和免费阅读不受影响。"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("membership.lifetime.offlinePolicy")
                 }
             }
 
             actions
         }
-        .navigationTitle(L("会员权益"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
+        .nativePageBar(title: L("会员权益"))
         .modifier(NativeHideTabBar())
     }
 

@@ -96,10 +96,11 @@ struct NativeOfficialCloudStorageSection: View {
     }
 }
 
-/// Visual active quota summary for the Account page's "官方云额度" section.
+/// Visual active quota summary for the Account page's "官方云空间" section.
 struct NativeAccountCloudQuotaRow: View {
     let summary: NativeOfficialCloudStorage.QuotaSummary
     var trialExpiresAt: Date? = nil
+    var usage: NativeOfficialCloudStorage.PeriodUsage? = nil
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var locale: Locale { NativeLocalization.locale }
@@ -109,17 +110,6 @@ struct NativeAccountCloudQuotaRow: View {
         summary.isOverQuota
             ? L("已超出配额（{0}）", NativeOfficialCloudStorage.formatBytes(summary.quotaBytes, locale: locale))
             : NativeOfficialCloudStorage.formatBytes(summary.remainingBytes, locale: locale)
-    }
-
-    private var footerMeta: String {
-        var parts = [L("总额度 {0}", NativeOfficialCloudStorage.formatBytes(summary.quotaBytes, locale: locale))]
-        if summary.pendingBytes > 0 {
-            parts.append(L("上传预留 {0}", NativeOfficialCloudStorage.formatBytes(summary.pendingBytes, locale: locale)))
-        }
-        if let trialExpiresAt {
-            parts.append(L("官方云试用有效至 {0}", NativeOfficialCloudStorage.formatExpiry(trialExpiresAt, locale: locale)))
-        }
-        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -163,11 +153,14 @@ struct NativeAccountCloudQuotaRow: View {
             .frame(height: 8)
             .accessibilityHidden(true)
 
-            Text(footerMeta)
-                .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(NativeTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("membership.cloudQuota.total")
+            if let usage {
+                NativeCloudPeriodUsageRows(usage: usage)
+            } else {
+                Text(L("本期使用统计暂不可用。"))
+                    .font(NativeTheme.font(12, relativeTo: .caption))
+                    .foregroundStyle(NativeTheme.secondary)
+                    .accessibilityIdentifier("membership.cloudUsage.unavailable")
+            }
         }
         .padding(.vertical, 4)
     }
@@ -187,7 +180,7 @@ struct NativeAccountCloudQuotaRow: View {
     }
 }
 
-/// Compact used-space header row shown inside "官方云额度" after expiration.
+/// Compact used-space header row shown inside "官方云空间" after expiration.
 struct NativeRetainedCloudUsedRow: View {
     let usedBytes: Int64
     @Environment(\.dynamicTypeSize) private var textSize

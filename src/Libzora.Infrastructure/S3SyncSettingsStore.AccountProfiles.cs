@@ -99,6 +99,23 @@ public sealed partial class S3SyncSettingsStore
         return stored;
     }
 
+    internal async Task SaveCloudResetProfileAsync(string deviceId, S3SyncSettings settings, CancellationToken token)
+    {
+        if (settings.Provider != SyncProvider.OfficialCloud || settings.Enabled || settings.OfficialCloudGeneration <= 0)
+            throw new InvalidOperationException("Invalid reset profile.");
+        if (_accounts is null)
+        {
+            await SaveFileAsync(deviceId, settings, token, librarySyncConfirmed: false);
+            return;
+        }
+        var account = await _accounts.GetStatusAsync(cancellationToken: token);
+        if (!account.IsLoggedIn || account.RequiresDataRestart || account.Region != _dataRegion || !Owns(settings, account))
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+        var store = ProfileStore(account);
+        Directory.CreateDirectory(Path.GetDirectoryName(store.SettingsPath)!);
+        await store.SaveFileAsync(deviceId, settings, token, librarySyncConfirmed: false);
+    }
+
     private async Task SaveAccountProfileAsync(string deviceId, S3SyncSettings settings, CancellationToken token)
     {
         var account = await _accounts!.GetStatusAsync(cancellationToken: token);

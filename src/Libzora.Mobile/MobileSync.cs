@@ -13,15 +13,30 @@ public sealed class MobileSync(ApplicationModules modules)
     // Process-wide: the background job builds its own modules for the same files.
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private bool _deletionTrackingReady;
+    // Includes book imports/metadata as well as reader records. The historic
+    // reader-exit request now also denotes a change-only automatic request.
     private long _readerVersion;
     private long _acknowledgedReaderVersion;
     private long _completedRounds;
+    private long _requestEpoch;
     private long _lastAttemptVersion = -1;
     private DateTimeOffset _lastAttemptAt = DateTimeOffset.MinValue;
 
     internal void MarkReaderChanged() => Interlocked.Increment(ref _readerVersion);
 
-    internal readonly record struct AutomaticRequest(long CompletedRounds, TimeSpan MinimumGap, bool ReaderExit);
+    internal bool HasPendingChanges => Interlocked.Read(ref _readerVersion) != Interlocked.Read(ref _acknowledgedReaderVersion);
+
+    // Drop notifications from an old login, not the library itself. A later
+    // explicit enable/manual run still scans all durable data in the engine.
+    internal void ResetAutomaticRequests()
+    {
+        Interlocked.Increment(ref _requestEpoch);
+        Interlocked.Exchange(ref _acknowledgedReaderVersion, Interlocked.Read(ref _readerVersion));
+        _lastAttemptVersion = -1;
+        LastRunAt = DateTimeOffset.MinValue;
+    }
+
+    public readonly record struct AutomaticRequest(long CompletedRounds, TimeSpan MinimumGap, bool ReaderExit);
 
     internal AutomaticRequest? CaptureRequest(TimeSpan minimumGap, bool readerExit)
     {
@@ -56,10 +71,10 @@ public sealed class MobileSync(ApplicationModules modules)
         MobileDataCoordinator.OperationLease operation) =>
         (await RunCoreAsync(stored, progress, confirmDeletion, cancellationToken, operation, null)).Result;
 
-    internal Task<(bool Started, S3SyncResult? Result)> RunAutomaticAsync(
+    public Task<(bool Started, S3SyncResult? Result)> RunAutomaticAsync(
         S3SyncStoredSettings stored, AutomaticRequest request, CancellationToken token,
-        MobileDataCoordinator.OperationLease operation) =>
-        RunCoreAsync(stored, null, (_, _) => Task.FromResult(false), token, operation, request);
+        MobileDataCoordinator.OperationLease operation, IProgress<string>? progress = null) =>
+        RunCoreAsync(stored, progress, (_, _) => Task.FromResult(false), token, operation, request);
 
     private async Task<(bool Started, S3SyncResult? Result)> RunCoreAsync(
         S3SyncStoredSettings stored,
@@ -71,6 +86,7 @@ public sealed class MobileSync(ApplicationModules modules)
     {
         ArgumentNullException.ThrowIfNull(operation);
         if (!operation.IsActive) throw new ObjectDisposedException(nameof(operation));
+        var requestEpoch = Interlocked.Read(ref _requestEpoch);
         // An operation queued behind a deletion prompt must not run as a later login.
         using var session = modules.Accounts.Membership.RequireSyncBuyout
             ? await modules.Accounts.Membership.TrackSyncAsync(stored.Settings.Provider, cancellationToken)
@@ -96,9 +112,14 @@ public sealed class MobileSync(ApplicationModules modules)
                     (request.CompletedRounds != Interlocked.Read(ref _completedRounds)
                         || DateTimeOffset.UtcNow - _lastAttemptAt < TimeSpan.FromSeconds(2)))
                     return (false, null);
-                if (DateTimeOffset.UtcNow - LastRunAt < request.MinimumGap) return (false, null);
+                // A new import or reader write is never a routine lifecycle
+                // event: do not lose its final upload to the resume rate gap.
+                if (!HasPendingChanges && DateTimeOffset.UtcNow - LastRunAt < request.MinimumGap) return (false, null);
             }
-            _lastAttemptVersion = Interlocked.Read(ref _readerVersion);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (requestEpoch != Interlocked.Read(ref _requestEpoch)) return (false, null);
+            var attemptedVersion = Interlocked.Read(ref _readerVersion);
+            _lastAttemptVersion = attemptedVersion;
             started = true;
             // The gated engine initializes tracking itself after verification.
             if (!_deletionTrackingReady && session is null)
@@ -111,9 +132,11 @@ public sealed class MobileSync(ApplicationModules modules)
                 (options, token) => sync.SyncAsync(stored.DeviceId, stored.Settings, progress, token, options),
                 confirmDeletion,
                 cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (requestEpoch != Interlocked.Read(ref _requestEpoch)) throw new OperationCanceledException(cancellationToken);
             LastRunAt = DateTimeOffset.UtcNow;
             if (result is { IsPartial: false })
-                Interlocked.Exchange(ref _acknowledgedReaderVersion, _lastAttemptVersion);
+                Interlocked.Exchange(ref _acknowledgedReaderVersion, attemptedVersion);
             return (true, result);
         }
         finally

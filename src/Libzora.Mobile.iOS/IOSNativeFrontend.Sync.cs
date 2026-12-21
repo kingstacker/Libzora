@@ -37,6 +37,8 @@ internal sealed partial class IOSNativeFrontend
         if (command == "settings.sync.get")
             return await ReadSyncPageAsync(service, args, token);
 
+        if (command is "settings.sync.reset.info" or "settings.sync.reset")
+            return await DispatchCloudResetAsync(command, args, service, token);
         var expected = ExpectedAccountScope(args);
         // Network-backed, scoped presentation only. The ordinary settings page
         // stays local and never treats Pro or a cached quota as a transfer grant.
@@ -77,6 +79,8 @@ internal sealed partial class IOSNativeFrontend
                 await service.TestConnectionUsingLocalKeyAsync(settings, token);
                 return Data(("message", UiText.Get("连接成功")));
             case "settings.sync.save":
+                if (await PrepareCloudGenerationOnSaveAsync(service, expected, current, settings, token))
+                    return Data(("requiresKeySetup", true), ("resumesAutomaticServices", false));
                 var saved = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
                 return Data(("resumesAutomaticServices", saved.Enabled && saved.AutomaticSyncEnabled));
             case "settings.sync.run":
@@ -88,15 +92,7 @@ internal sealed partial class IOSNativeFrontend
                 var active = await service.LoadSettingsAsync(token);
                 if (!IOSNativeRequestPolicy.MayRunSavedSync(active.Settings, selected))
                     throw new InvalidOperationException(UiText.Get("请先保存并启用当前同步方式。"));
-                await modules.Library.Books.InitializeAsync(token);
-                await _shell.EnsureReaderDataAsync();
-                var result = await _shell.Sync.RunAsync(active,
-                    new Progress<string>(message => Publish(Data(("type", "status"), ("channel", "sync"), ("message", UiText.Localize(message))))),
-                    (exception, _) => ConfirmAsync(UiText.Get("确认同步删除"), UiText.Get("{0}\n\n继续后，这些删除会同步到其他设备。", UiText.Localize(exception.Message)), UiText.Get("同步这些删除")), token, operation);
-                return Data(("message", result is null ? UiText.Get("已取消，未同步删除。") : result.IsPartial
-                    ? UiText.Get("同步未完成：新增 {0} 本书，下载 {1} 个文件；请重试。", result.BooksAdded, result.FilesDownloaded)
-                    : result.Changed ? UiText.Get("同步完成：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注。", result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied)
-                    : UiText.Get("同步完成，当前已是最新。")), ("warning", result?.Warning is { } warning ? UiText.Localize(warning) : null));
+                return await RunNativeSyncAsync(active, OptionalText(args, "syncRunId"), token, operation);
             case "settings.sync.import":
                 await syncScope.AuthorizeAsync();
                 var importDraft = settings with { EncryptionKey = string.Empty };
@@ -116,6 +112,75 @@ internal sealed partial class IOSNativeFrontend
             default: throw new InvalidOperationException(UiText.Get("未知设置操作：{0}", command));
         }
         return Data();
+    }
+
+    private async Task<object> RunNativeSyncAsync(S3SyncStoredSettings active, string? runId,
+        CancellationToken token, MobileDataCoordinator.OperationLease operation)
+    {
+        using var background = new IOSBackgroundWork.SyncLease(token);
+        try
+        {
+            var syncToken = background.Token;
+            var account = await _shell.Modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: syncToken);
+            syncToken.ThrowIfCancellationRequested();
+            if (!IOSNativeRequestPolicy.MayPullSavedSync(active.Settings, account))
+                throw new InvalidOperationException(SyncAccessMessage(SyncBuyoutSession.WrongAccount));
+            // Publish ownership on the engine's first progress, after the shared
+            // transfer gate. A queued manual/pull run must not steal progress
+            // from the automatic transfer currently executing ahead of it.
+            var progress = Guid.TryParse(runId, out _) ? new NativeAutomaticSyncProgress(runId!, () =>
+                Publish(Data(("type", "syncRun"), ("sessionId", runId), ("providerId", active.Settings.EffectiveProviderId),
+                    ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…"))))) : null;
+            await _shell.Modules.Library.Books.InitializeAsync(syncToken);
+            await _shell.EnsureReaderDataAsync();
+            var result = await _shell.Sync.RunAsync(active, progress,
+                (exception, cancellationToken) => ConfirmAsync(UiText.Get("确认同步删除"),
+                    UiText.Get("{0}\n\n继续后，这些删除会同步到其他设备。", UiText.Localize(exception.Message)),
+                    UiText.Get("同步这些删除"), cancellationToken),
+                syncToken, operation);
+            return Data(("message", result is null ? UiText.Get("已取消，未同步删除。") : result.IsPartial
+                ? UiText.Get("同步未完成：新增 {0} 本书，下载 {1} 个文件；请重试。", result.BooksAdded, result.FilesDownloaded)
+                : result.Changed ? UiText.Get("同步完成：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注。", result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied)
+                : UiText.Get("同步完成，当前已是最新。")),
+                ("warning", result?.Warning is { } warning ? UiText.Localize(warning) : null),
+                ("success", result is { IsPartial: false }));
+        }
+        catch (OperationCanceledException) when (background.Expired && !token.IsCancellationRequested)
+        {
+            return Data(("message", UiText.Get("后台同步已暂停。点按“继续同步”可接着处理。")), ("paused", true));
+        }
+        catch (SyncQuotaExceededException) when (active.Settings.Provider == SyncProvider.OfficialCloud)
+        {
+            throw new InvalidOperationException(UiText.Get("官方云空间不足或订阅已到期。请检查云空间后重试。"));
+        }
+        catch (SyncRateLimitedException exception) when (active.Settings.Provider == SyncProvider.OfficialCloud)
+        {
+            var seconds = Math.Max(1, (int)Math.Min(int.MaxValue, Math.Ceiling(exception.RetryAfter?.TotalSeconds ?? 30)));
+            throw new InvalidOperationException(UiText.Get("官方云同步暂时繁忙，请在 {0} 秒后重试。", seconds));
+        }
+    }
+
+    private sealed class NativeSyncProgress(string runId) : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string message) => Send(message, null, null);
+
+        public void Report(S3SyncFileProgress progress)
+        {
+            var message = progress.Stage switch
+            {
+                S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
+                S3SyncFileStage.Verifying => UiText.Get("正在校验 {0}…", progress.FileName),
+                S3SyncFileStage.Encrypting => UiText.Get("正在加密 {0}…", progress.FileName),
+                S3SyncFileStage.Uploading => UiText.Get("正在上传 {0}（{1:F1} MB）…", progress.FileName, progress.Bytes / 1_000_000d),
+                _ => ""
+            };
+            Send(message, progress.Completed, progress.Total);
+        }
+
+        private void Send(string message, int? completed, int? total) =>
+            Publish(Data(("type", "syncProgress"), ("sessionId", runId),
+                ("message", UiText.Localize(message)),
+                ("completedFiles", completed), ("totalFiles", total)));
     }
 
     private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>
@@ -163,7 +228,7 @@ internal sealed partial class IOSNativeFrontend
             : !account.IsLoggedIn ? SyncAccessMessage(SyncBuyoutSession.SignIn)
             : verified is null ? UiText.Get("需要试用会员或永久会员。")
             : !owner ? SyncAccessMessage(SyncBuyoutSession.WrongAccount)
-            : await Task.Run(() => SyncSummaryAsync(stored, token), token);
+            : await Task.Run(() => SyncSummaryAsync(service, stored, token), token);
         // Reading the local profile and sync baseline can suspend. Never
         // bridge a previous session's credentials if scope changed meanwhile.
         var latest = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
@@ -226,13 +291,14 @@ internal sealed partial class IOSNativeFrontend
         ("bucket", value.Bucket), ("region", value.Region), ("pathStyle", value.PathStyle),
         ("skipTlsVerify", value.SkipTlsVerify), ("prefix", value.Prefix));
 
-    private async Task<string> SyncSummaryAsync(S3SyncStoredSettings stored, CancellationToken token)
+    private static async Task<string> SyncSummaryAsync(S3SyncService service, S3SyncStoredSettings stored, CancellationToken token)
     {
         if (stored.Suspended) return UiText.Get("同步已暂停，原配置已保留。请手动恢复同步。");
         if (!stored.Settings.ProviderChosenByUser) return UiText.Get("尚未启用同步");
         if (stored.Settings.Provider == SyncProvider.ICloud && !stored.Settings.Enabled) return "";
         if (!stored.Settings.IsConfigured) return UiText.Get("选择同步方式并保存后可与其他设备同步");
-        var status = await _shell.Modules.Sync.Service.GetStatusAsync(stored.DeviceId, stored.Settings, token);
+        var status = await service.TryGetStatusAsync(stored.DeviceId, stored.Settings, token);
+        if (status is null) return "";
         return status.LastSyncAt is { } last
             ? UiText.Get("上次同步 {0:yyyy/MM/dd HH:mm} · {1} 本", last.LocalDateTime, status.SnapshotBookCount)
                 + (status.PendingFileDownloadCount > 0 ? UiText.Get(" · {0} 个文件待下载", status.PendingFileDownloadCount) : "")

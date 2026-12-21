@@ -23,6 +23,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     private readonly SemaphoreSlim _capabilityGate = new(1, 1);
     private sealed record Capability(AccountChangeScope Scope, long MaxBytes, DateTimeOffset ExpiresAt);
     private Capability? _capability;
+    private readonly long? _syncGeneration;
 
     internal void UseVerifiedCapability(AccountChangeScope scope, long maxBytes, DateTimeOffset expires)
     {
@@ -33,9 +34,11 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     internal OfficialCloudWorkerUpload(AccountService accounts, string appPrivateBackupExcludedCache,
         bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null,
-        OfficialCloudHttpPool? httpPool = null)
+        OfficialCloudHttpPool? httpPool = null, long? syncGeneration = null)
     {
         if (!explicitEnable) throw new InvalidOperationException("Official cloud uploads are disabled.");
+        if (syncGeneration < 0) throw new InvalidOperationException("Invalid cloud generation.");
+        _syncGeneration = syncGeneration;
         _accounts = accounts;
         _clock = accounts.Clock;
         _spool = Path.Combine(Path.GetFullPath(appPrivateBackupExcludedCache), "official-cloud-uploads-v1");

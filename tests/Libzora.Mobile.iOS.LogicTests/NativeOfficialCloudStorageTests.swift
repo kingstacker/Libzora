@@ -48,7 +48,7 @@ import Foundation
         precondition(days(12, true, pending, checked) == 12)
         precondition(days(12, true, pending, time(100)) == nil)
         precondition(days(14, true, pending, checked) == nil)
-        precondition(days(14, true, nil, checked) == nil)
+        precondition(days(14, true, nil, checked) == 14)
         precondition(pending.syncDeadline(at: checked, checkedAt: checked) == nil)
         let betaJSON = """
         {"state":"available","quotaBytes":500000000,"remainingBytes":210000000,
@@ -129,6 +129,38 @@ import Foundation
         precondition(Model.formatBytes(1_250_000_000, locale: de) == "1,25\u{00A0}GB")
         precondition(Model.formatBytes(15_500_000, locale: en) == "15.5\u{00A0}MB")
         precondition(Model.formatBytes(0, locale: en) == "0\u{00A0}B")
+        let metered = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: wire(60), measuredSinceMs: wire(-20),
+            putRequests: 12, getRequests: 34, headRequests: 5, listRequests: 6, deleteRequests: 7,
+            downloadBytes: 9_000_000_000_000, downloadUnlimited: true)
+        precondition(metered.totalRequests == 64)
+        let largeUsage = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: wire(60), measuredSinceMs: wire(-20),
+            putRequests: .max, getRequests: .max, headRequests: .max, listRequests: .max, deleteRequests: .max,
+            downloadBytes: 0, downloadUnlimited: true)
+        precondition(largeUsage.totalRequests.formatted(.number.locale(en)) == "46,116,860,184,273,879,035")
+        let meteredCloud = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
+            expiresAtMs: wire(60), sessionExpiresAtMs: wire(100), usage: metered)
+        precondition(meteredCloud.periodUsage(at: checked, checkedAt: checked) == metered)
+        precondition(meteredCloud.periodUsage(at: time(60), checkedAt: checked) == nil)
+        precondition(meteredCloud.periodUsage(at: time(-1), checkedAt: checked) == nil)
+        precondition(value.periodUsage(at: checked, checkedAt: checked) == nil)
+        precondition(meteredCloud.periodUsage(at: time(100), checkedAt: checked) == nil)
+        let otherPeriod = Model(state: .available, quotaBytes: 5_000_000_000, remainingBytes: 2_000_000_000,
+            expiresAtMs: wire(50), sessionExpiresAtMs: wire(100), usage: metered)
+        precondition(otherPeriod.periodUsage(at: checked, checkedAt: checked) == nil)
+        let nonExpiringUsage = Model.PeriodUsage(periodStartMs: wire(-86_400), periodEndMs: nil, measuredSinceMs: wire(-20),
+            putRequests: 2, getRequests: 3, headRequests: 1, listRequests: 1, deleteRequests: 0,
+            downloadBytes: 4096, downloadUnlimited: true)
+        let nonExpiringCloud = Model(state: .available, quotaBytes: 500_000_000, remainingBytes: 499_000_000,
+            expiresAtMs: nil, sessionExpiresAtMs: wire(100), plan: "cloud", syncOffered: true, syncUntil: wire(100),
+            usage: nonExpiringUsage, neverExpires: true)
+        precondition(nonExpiringCloud.display(at: checked, checkedAt: checked) == .capacity(total: 500_000_000, remaining: 499_000_000))
+        precondition(nonExpiringCloud.periodUsage(at: checked, checkedAt: checked) == nonExpiringUsage)
+        precondition(nonExpiringCloud.syncDeadline(at: checked, checkedAt: checked) == wire(100))
+        let missingExpiryWithoutFlag = Model(state: .available, quotaBytes: 500_000_000, remainingBytes: 499_000_000,
+            expiresAtMs: nil, sessionExpiresAtMs: wire(100), plan: "cloud")
+        precondition(missingExpiryWithoutFlag.display(at: checked, checkedAt: checked) == .unavailable)
+        print("Cloud period usage: scoped expiry, non-expiring cloud, old-server absence, freshness and unlimited download bytes passed")
+
         let oldDTO = """
         {"state":"notEnrolled","quotaBytes":0,"remainingBytes":0,"sessionExpiresAtMs":\(wire(100))}
         """

@@ -308,5 +308,12 @@
   "正在整理书籍文件…": "Preparing book files…",
   "正在打包书籍文件…": "Packaging book files…",
   "正在写入加密备份文件…": "Writing encrypted backup…",
-  "备份已完成。": "Backup complete."
+  "备份已完成。": "Backup complete.",
+  "后台同步已暂停。点按“继续同步”可接着处理。": "Background sync paused. Tap Resume Sync to continue.",
+  "官方云空间不足或订阅已到期。请检查云空间后重试。": "Official cloud storage is full or your subscription has expired. Check your cloud storage and try again.",
+  "官方云同步暂时繁忙，请在 {0} 秒后重试。": "Official cloud sync is busy. Try again in {0} seconds.",
+  "正在检查云端是否已有 {0}…": "Checking whether {0} is already in the cloud…",
+  "正在校验 {0}…": "Verifying {0}…",
+  "正在加密 {0}…": "Encrypting {0}…",
+  "正在上传 {0}（{1:F1} MB）…": "Uploading {0} ({1:F1} MB)…"
 }

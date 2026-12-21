@@ -70,6 +70,9 @@ public sealed record S3SyncSettings
     public AccountRegion AccountRegion { get; init; }
     public string AccountServerUrl { get; init; } = string.Empty;
     public Guid AccountUserId { get; init; }
+    // Device-local accepted cloud generation. A reset on another device must
+    // stop old sync rather than silently adopt a new empty cloud library.
+    public long OfficialCloudGeneration { get; init; }
     /// <summary>
     /// Stable string identifier for extensible providers when <see cref="Provider"/>
     /// is <see cref="SyncProvider.Custom"/> (e.g. <c>"onedrive"</c>, <c>"official-cloud"</c>).
@@ -231,6 +234,12 @@ public sealed record S3SyncSettings
             ? uri.AbsoluteUri.TrimEnd('/') : endpoint;
     }
 }
+
+public enum S3SyncFileStage { Checked, CheckingCloud, Verifying, Encrypting, Uploading }
+
+/// <summary>Progress through local file checks and uploads, including files already in the cloud.</summary>
+public sealed record S3SyncFileProgress(
+    S3SyncFileStage Stage, int Completed, int Total, string? FileName = null, long Bytes = 0);
 
 public sealed record S3SyncResult(
     int DeviceCount,

@@ -716,11 +716,15 @@ final class NativeAccountSecurityTests: XCTestCase {
         XCTAssertTrue(wait { confirmLogout.isHittable })
         confirmLogout.tap()
         XCTAssertTrue(wait { !avatar.exists })
+        XCTAssertTrue(app.buttons["account.submit"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["account.status"].exists)
+        XCTAssertFalse(app.buttons["account.deletion.status"].exists)
     }
 
     func testMembershipCardsOpenSeparatePlans() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["account.officialCloud.paidUsage"].firstMatch.exists)
         let free = app.descendants(matching: .any)["membership.plan.free"].firstMatch
         XCTAssertTrue(free.waitForExistence(timeout: 15))
         XCTAssertTrue(wait { free.value as? String == "当前方案" })
@@ -763,7 +767,7 @@ final class NativeAccountSecurityTests: XCTestCase {
         XCTAssertTrue(app.buttons["account.password.open"].exists)
     }
 
-    func testDeletionRequiresSeparateConfirmationAndKeepsStatusAfterSignOut() {
+    func testDeletionRequiresSeparateConfirmationWithoutStatusEntryAfterSignOut() {
         app.terminate()
         app.launchArguments.append("--libzora-test-account-deletion")
         app.launch()
@@ -786,19 +790,16 @@ final class NativeAccountSecurityTests: XCTestCase {
         let message = app.staticTexts["account.deletion.progress.message"]
         XCTAssertTrue(message.waitForExistence(timeout: 15), "Accepted request should open its progress directly")
         XCTAssertEqual(message.label, "删除申请已提交，等待人工审核。")
-        app.buttons["account.deletion.progress.done"].tap()
-
-        let receipt = app.buttons["account.deletion.status"]
-        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["account.deletion.open"].exists)
-        receipt.tap()
+        let refresh = app.buttons["account.deletion.progress.refresh"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 10))
+        refresh.tap()
         XCTAssertTrue(wait { message.exists && message.label == "账号已删除。" })
-        XCTAssertFalse(app.buttons["account.deletion.progress.refresh"].exists)
+        XCTAssertFalse(refresh.exists)
         app.buttons["account.deletion.progress.done"].tap()
 
-        XCTAssertTrue(receipt.waitForExistence(timeout: 10), "Login-page entry remains after terminal receipt is consumed")
-        receipt.tap()
-        XCTAssertTrue(wait { message.exists && message.label.contains("这台设备没有可查询的注销申请") })
+        XCTAssertTrue(app.buttons["account.submit"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["account.deletion.open"].exists)
+        XCTAssertFalse(app.buttons["account.deletion.status"].exists)
     }
 
     func testSecuritySheetsRejectSwipeDismissDuringSubmittedMutations() {

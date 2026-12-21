@@ -6,6 +6,12 @@ output="$(mktemp -d "${TMPDIR:-/tmp}/libzora-ios-logic.XXXXXX")"
 trap 'rm -rf "$output"' EXIT
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeBridge.Sync.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeSyncRunTests.swift" \
+  -o "$output/native-sync-run-tests"
+"$output/native-sync-run-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeCaptchaNavigationPolicy.swift" \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeCaptchaNavigationTests.swift" \
   -o "$output/native-captcha-navigation-tests"

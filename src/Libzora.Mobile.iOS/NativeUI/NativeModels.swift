@@ -59,7 +59,13 @@ struct ReflectionCitation: Decodable, Identifiable, Equatable {
     let updatedAt: String
     let displayText: String
 }
-struct MessageResult: Decodable { let message: String; let warning: String?; var retryAfterSeconds: Int? = nil }
+struct MessageResult: Decodable {
+    let message: String
+    let warning: String?
+    var retryAfterSeconds: Int? = nil
+    var paused: Bool? = nil
+    var success: Bool? = nil
+}
 struct TextResult: Decodable { let text: String }
 struct AiSource: Decodable, Identifiable, Equatable {
     let id: String
@@ -154,12 +160,21 @@ struct AccountMembership: Decodable {
     var plan: String { plan(at: .now) }
     func plan(at now: Date) -> String {
         if tier == "lifetime" { return "lifetime" }
+        if tier == "pro", hasLifetimeFeatures, (featureExpiresAtDate.map { $0 > now } ?? true) { return "pro" }
         if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > now { return "trial" }
         return "free"
     }
-    var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("永久买断") : "Free" }
+    var planName: String {
+        switch plan {
+        case "pro": return "Pro"
+        case "trial": return L("免费试用")
+        case "lifetime": return L("永久会员")
+        default: return L("免费版")
+        }
+    }
     var planSummary: String {
-        if plan == "lifetime" { return L("永久买断") }
+        if plan == "lifetime" { return L("永久会员") }
+        if plan == "pro" { return "Pro" }
         if plan == "trial" {
             if let expiry = featureExpiresAtDate {
                 let remaining = expiry.timeIntervalSinceNow
@@ -179,10 +194,14 @@ struct AccountMembership: Decodable {
               end > start else { return nil }
         return Self.date(featureExpiresAt).map { min($0, end) } ?? end
     }
-    var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
+    var isTrialExpired: Bool { plan != "lifetime" && plan != "pro" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
     var planExpiryText: String {
+        if plan == "pro" {
+            if let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
+            return L("长期有效")
+        }
         if plan == "trial", let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
-        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用订阅已到期") : L("永久免费")
+        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用已到期") : L("永久免费")
     }
     private static func date(_ text: String?) -> Date? {
         guard let text else { return nil }

@@ -121,7 +121,8 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
             httpPool: _httpPool);
 
     public string BuildStorageIdentity(S3SyncSettings settings) =>
-        ProviderId + "|" + _server + "|" + settings.AccountUserId.ToString("N") + "|" + Prefix;
+        ProviderId + "|" + _server + "|" + settings.AccountUserId.ToString("N") + "|" + Prefix
+        + (settings.OfficialCloudGeneration > 0 ? "|generation:" + settings.OfficialCloudGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
 
     public bool IsSameRemoteDirectory(S3SyncSettings left, S3SyncSettings right) =>
         left.AccountUserId != Guid.Empty && left.AccountUserId == right.AccountUserId

@@ -26,4 +26,40 @@ internal sealed class IOSBackgroundWork : IMobileBackgroundWork
             finally { End(); }
         }
     }
+
+    /// <summary>Keep a user-initiated transfer alive while the app moves to the background.</summary>
+    internal sealed class SyncLease : IDisposable
+    {
+        private readonly CancellationTokenSource _lifetime;
+        private nint _task = UIApplication.BackgroundTaskInvalid;
+
+        internal SyncLease(CancellationToken token)
+        {
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _task = UIApplication.SharedApplication.BeginBackgroundTask("Sync library", Expire);
+        }
+
+        internal CancellationToken Token => _lifetime.Token;
+        internal bool Expired { get; private set; }
+
+        private void Expire()
+        {
+            Expired = true;
+            try { _lifetime.Cancel(); }
+            finally { End(); }
+        }
+
+        private void End()
+        {
+            var task = Interlocked.Exchange(ref _task, UIApplication.BackgroundTaskInvalid);
+            if (task != UIApplication.BackgroundTaskInvalid)
+                UIApplication.SharedApplication.EndBackgroundTask(task);
+        }
+
+        public void Dispose()
+        {
+            End();
+            _lifetime.Dispose();
+        }
+    }
 }

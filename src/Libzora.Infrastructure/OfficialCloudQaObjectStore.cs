@@ -54,13 +54,21 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         AccountChangeScope? owner = null;
         long max = 0;
         DateTimeOffset end = default;
-        if (verifiedCloud is not null && (!product || exportOnly is not null || !verifiedCloud.SyncAvailable
-            || !accounts.TryGetCloudTransportProof(verifiedCloud, out owner, out max, out end)
-            || owner.AccountId != settings.AccountUserId || owner.Region != settings.AccountRegion
-            || owner.ServerUrl != settings.AccountServerUrl || owner.ServerUrl != _controlOrigin.AbsoluteUri.TrimEnd('/')
-            || end <= accounts.Clock.GetUtcNow()))
-            throw new SyncAuthExpiredException("Official cloud capability is not verified for this connection.");
-        _upload = new(accounts, cache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler, httpPool: httpPool);
+        if (verifiedCloud is not null)
+        {
+            if (product && verifiedCloud.SyncGeneration != settings.OfficialCloudGeneration)
+                throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
+            if (!product || exportOnly is not null || !verifiedCloud.SyncAvailable
+                || !accounts.TryGetCloudTransportProof(verifiedCloud, out owner, out max, out end)
+                || owner.AccountId != settings.AccountUserId || owner.Region != settings.AccountRegion
+                || owner.ServerUrl != settings.AccountServerUrl || owner.ServerUrl != _controlOrigin.AbsoluteUri.TrimEnd('/')
+                || end <= accounts.Clock.GetUtcNow())
+                throw new SyncAuthExpiredException("Official cloud capability is not verified for this connection.");
+        }
+        var uploadCache = product && settings.OfficialCloudGeneration > 0
+            ? Path.Combine(cache, "generation-" + settings.OfficialCloudGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)) : cache;
+        _upload = new(accounts, uploadCache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler,
+            httpPool: httpPool, syncGeneration: product ? settings.OfficialCloudGeneration : null);
         _hasOfflineDownload = downloadHandler is not null;
         _download = downloadHandler is null ? (httpPool ?? OfficialCloudHttpPool.For(accounts)).Download()
             : OfficialCloudHttpPool.Isolated(downloadHandler);
@@ -93,7 +101,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             || string.IsNullOrWhiteSpace(_settings.EncryptionKey)))
             throw new InvalidOperationException("Enable the official cloud connection explicitly before writing.");
         var now = _accounts.Clock.GetUtcNow();
-        var live = ValidateAccount(await _accounts.GetStatusAsync(cancellationToken: token), _settings,
+        var status = await _accounts.GetStatusAsync(cancellationToken: token);
+        var live = ValidateAccount(status, _settings,
             _controlOrigin.AbsoluteUri.TrimEnd('/'), now);
         var saved = Interlocked.CompareExchange(ref _scope, live, null);
         if (saved is not null && saved != live) throw new SyncAuthExpiredException("Official cloud session changed during sync.");
@@ -125,6 +134,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                 {
                     // Runtime defense, scoped to this run; no UI DTO can seed it.
                     var storage = await _accounts.GetOfficialCloudStorageAsync(live, token);
+                    if (storage.SyncGeneration != _settings.OfficialCloudGeneration)
+                        throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
                     if (!storage.SyncAvailable || !_accounts.TryGetCloudTransportProof(storage, out var owner, out var max, out var expires)
                         || owner != live || expires <= _accounts.Clock.GetUtcNow())
                         throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
@@ -140,7 +151,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private async Task<HttpResponseMessage> FetchAsync(AccountChangeScope scope, HttpMethod method, string route,
         CancellationToken token) =>
         await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, method, route, null, token,
-            retentionExport: _exportOnly is not null, retainedExportId: _exportLease?.ExportId);
+            retentionExport: _exportOnly is not null, retainedExportId: _exportLease?.ExportId,
+            syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
 
     internal async Task VerifyReadyAsync(CancellationToken token)
     {
@@ -278,7 +290,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             var known = await HeadAsync(scope, key, token);
             if (known is null) return;
             using var response = await _accounts.SendOfficialCloudUploadControlAsync(
-                scope, _controlOrigin, HttpMethod.Delete, ObjectRoute(key), null, token, ifMatch: known.ETag);
+                scope, _controlOrigin, HttpMethod.Delete, ObjectRoute(key), null, token, ifMatch: known.ETag,
+                syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
             {
                 _observedVersions.TryRemove(key, out _);

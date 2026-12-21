@@ -1,6 +1,15 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
+    <x:String x:Key="Ui.Auto.43CB63109E98E40E">Cloud sync has been reset. Set a new key and confirm sync again.</x:String>
+    <x:String x:Key="Ui.Auto.246F46ACC7C58B7B">Cloud sync status has changed. Check it again.</x:String>
+    <x:String x:Key="Ui.Auto.F3195F814406B725">Sync is in progress. Try resetting again after it finishes.</x:String>
+    <x:String x:Key="Ui.Auto.A0FFEB576CA0F87E">This service does not support resetting cloud sync data yet.</x:String>
+    <x:String x:Key="Ui.Auto.E5B5732E07ED98D4">Could not check the cloud reset status. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.205166D5337E1C78">Could not confirm the reset result. Retry the same request.</x:String>
+    <x:String x:Key="Ui.Auto.F1A9491F56385D38">Turn off the other sync connection and choose official cloud sync first.</x:String>
+    <x:String x:Key="Ui.Auto.E681876A84CEE9C5">Verify your account and confirm the cloud data reset.</x:String>
+    <x:String x:Key="Ui.Auto.8C7F54A8E35236E2">Sign in to the original international account and try again.</x:String>
     <x:String x:Key="Ui.Auto.7579D761B08F2CBC">Mancano file nel cloud. Backup non creato.</x:String>
     <x:String x:Key="Ui.Auto.0E8A2ED22FECDF59">Nessuna istantanea nel cloud da esportare.</x:String>
     <x:String x:Key="Ui.Auto.C211A1943CC799DF">Lo spazio della beta è in sola lettura. Esporta un backup entro la scadenza.</x:String>
@@ -1958,7 +1967,7 @@ Estratti del libro:
     <x:String x:Key="Ui.Auto.F7CFED2DB31563A4">L'oggetto di sincronizzazione è crittografato. Inserisci la stessa chiave di crittografia usata sugli altri dispositivi.</x:String>
     <x:String x:Key="Ui.Auto.FF91E8BCEE1273B2">Un'attività di backup è in corso. Attendi che finisca prima di sincronizzare con S3.</x:String>
     <x:String x:Key="Sync.ProviderLabel">Metodo</x:String>
-    <x:String x:Key="Sync.ICloudHelp">Use the same Apple Account, Libzora account, region, and sync key on each device. Turning on sync starts the first sync immediately.</x:String>
+    <x:String x:Key="Sync.ICloudHelp">Use the same Apple Account, Libzora account and region, and sync key on each device.</x:String>
     <x:String x:Key="Sync.ICloudStorageHelp">I dati usano il tuo spazio iCloud. Gli aggiornamenti potrebbero richiedere qualche istante sugli altri dispositivi.</x:String>
     <x:String x:Key="Sync.ICloudDrive">iCloud Drive</x:String>
     <x:String x:Key="Ui.Auto.376CDA5048497BA1">Verifica di iCloud…</x:String>

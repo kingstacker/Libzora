@@ -64,9 +64,12 @@ public sealed partial class S3SyncService : ISyncService
             await AssignTombstoneVersionsAsync(local, deviceId, cancellationToken);
 
             progress?.Report(UiText.Get("正在连接 {0}…", normalized.ProviderName));
-            using var client = CreateStore(normalized);
+            using var client = CreateStore(normalized, session);
             var snapshotObjects = await ListSnapshotObjectsAsync(client, normalized, cancellationToken);
             var snapshotKeys = snapshotObjects.Select(item => item.Key).ToList();
+            // A removed remote baseline (including a remotely wiped library) invalidates local presence hints.
+            if (normalized.Provider == SyncProvider.OfficialCloud && !snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId)))
+                state.KnownUploadedBlobKeys.Clear();
 
             // Validate remote encryption before uploading any local bytes.
             progress?.Report(UiText.Get("正在读取其他设备的同步快照…"));
@@ -232,8 +235,12 @@ public sealed partial class S3SyncService : ISyncService
             // Writes after capture remain outside the saved local baseline.
             progress?.Report(UiText.Get("正在上传本地书籍文件…"));
             var (uploadWarning, deferSnapshot) = await UploadLocalObjectsAsync(
-                client, normalized, finalSnapshot, remoteOnlyFileHashes, progress, cancellationToken);
-            if (deferSnapshot) return BuildResult(null);
+                client, normalized, finalSnapshot, state, remoteOnlyFileHashes, progress, cancellationToken);
+            if (deferSnapshot)
+            {
+                await SaveStateAsync(state, cancellationToken);
+                return BuildResult(null);
+            }
 
             var contentHash = SnapshotContentHash(finalSnapshot);
             var ownSnapshotPresent = snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId));

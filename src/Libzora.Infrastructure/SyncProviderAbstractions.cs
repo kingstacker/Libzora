@@ -50,13 +50,15 @@ public static class SyncProviderIds
 /// </param>
 /// <param name="MaxConcurrentRequests">Optional provider-side concurrency cap.</param>
 /// <param name="MaxObjectBytes">Optional per-object size limit; reserved.</param>
+/// <param name="MaxConcurrentDownloads">Optional read concurrency independent of the write cap; null keeps the shared limit.</param>
 public sealed record SyncProviderCapabilities(
     bool SupportsRangeRead = true,
     bool SupportsAtomicReplace = true,
     bool ReliableListing = true,
     bool ReliableLastModified = true,
     int? MaxConcurrentRequests = null,
-    long? MaxObjectBytes = null);
+    long? MaxObjectBytes = null,
+    int? MaxConcurrentDownloads = null);
 
 /// <summary>
 /// Declarative UI hints exposed by each provider so desktop and mobile settings

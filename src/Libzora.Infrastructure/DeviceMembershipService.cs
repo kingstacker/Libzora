@@ -14,6 +14,25 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
 
     public async Task<DeviceFeatureStatus> RefreshAsync(CancellationToken token = default, AccountChangeScope? expectedScope = null)
     {
+        var initial = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!initial.IsLoggedIn) throw new DeviceFeatureRequiredException("请先登录当前区域的会员账号后使用多端同步。");
+        var scope = new AccountChangeScope(initial.User?.Id ?? Guid.Empty, initial.Region, initial.ServerUrl, initial.SessionGeneration);
+        if (expectedScope is not null && (expectedScope.AccountId != scope.AccountId || expectedScope.Region != scope.Region
+            || expectedScope.ServerUrl != scope.ServerUrl || expectedScope.SessionGeneration is { } generation && generation != scope.SessionGeneration))
+            throw new InvalidOperationException(UiText.Get("请求已取消。"));
+        var result = await accounts.DeviceReads.RunAsync(scope, ct => RefreshCoreAsync(scope, ct), token);
+        var current = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!current.IsLoggedIn || current.User?.Id != scope.AccountId || current.Region != scope.Region
+            || current.ServerUrl != scope.ServerUrl || current.SessionGeneration != scope.SessionGeneration)
+            throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
+        // Publish after the caller's final scope check. Observers may cancel this
+        // caller on a verified downgrade; it must still receive that decision.
+        accounts.NotifyMembershipChecked(initial, result);
+        return result;
+    }
+
+    private async Task<DeviceFeatureStatus> RefreshCoreAsync(AccountChangeScope expectedScope, CancellationToken token)
+    {
         var device = await accounts.GetDeviceAsync(token);
         var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "devices/" + device.DeviceId,
             AccountJsonContext.Default.DeviceFeatureStatus, null, token, expectedScope: expectedScope);
@@ -21,7 +40,6 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
         await CheckInvitationAsync(reply.Scope, reply.Value, token);
         CheckCloudSubscription(reply.Scope, reply.Value);
         if (reply.ServerDate is { } date) Times.Add(reply.Value, new(date));
-        accounts.NotifyMembershipChecked(reply.Scope, reply.Value);
         return reply.Value;
     }
 
@@ -66,9 +84,7 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
 
     public async Task KickAsync(Guid device, CancellationToken token = default, AccountChangeScope? expectedScope = null)
     {
-        await accounts.MemberActionAsync("devices/" + device + "/kick", token, expectedScope);
-        var current = await accounts.GetDeviceAsync(token);
-        if (current.DeviceId == device) await accounts.GetStatusAsync(validateSession: true, cancellationToken: token);
+        await accounts.KickDeviceAsync(device, token, expectedScope);
     }
 
     // Source-compatible retirement stubs: no catalog, orders or payment request reaches the activation server.

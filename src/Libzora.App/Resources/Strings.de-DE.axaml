@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">Cloud sync has been reset. Set a new key and confirm sync again.</x:String>
     <x:String x:Key="Ui.Auto.246F46ACC7C58B7B">Cloud sync status has changed. Check it again.</x:String>
     <x:String x:Key="Ui.Auto.F3195F814406B725">Sync is in progress. Try resetting again after it finishes.</x:String>

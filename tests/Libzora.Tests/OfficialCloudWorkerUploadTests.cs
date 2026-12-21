@@ -11,7 +11,7 @@ using Libzora.TestFixtures;
 
 namespace Libzora.Tests;
 
-public sealed class OfficialCloudWorkerUploadTests : IDisposable
+public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
 {
     private const string Api = "api.libzora.org";
     private const string Edge = "uploads.libzora.org";
@@ -47,6 +47,8 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
 
         await transfer.CommitAsync(scope, id, SnapshotKey, createOnly: true, ifMatch: null, default);
         Assert.Equal(1, fake.CompleteCalls);
+        Assert.Equal(1, fake.CapabilityCalls);
+        Assert.Equal(0, fake.StatusCalls);
         Assert.Single(fake.WorkerParts);
         Assert.Equal(SHA256.HashData(original), fake.PartDigests[1]);
         Assert.False(File.Exists(Path.Combine(spool, "resume.json")));
@@ -277,7 +279,7 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
         public ConcurrentQueue<int> WorkerParts { get; } = new();
         private int _active, _peak;
         public int PeakWorkerCalls => _peak;
-        public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests;
+        public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests, StatusCalls, HeadCalls;
         public List<Guid> Operations { get; } = [];
         private long _bytes;
         private bool _ready;
@@ -316,9 +318,11 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
                         uploadHost = Fault == "enabled-wrong-host" ? "uploads.legacy.example.invalid" : Edge,
                         maxObjectBytes = 1_000_000_000, quotaBytes = 500_000_000, usedBytes = 0, pendingBytes = 0,
                         plan = "cloud", hasHistory = true, expiresAt = DateTimeOffset.UtcNow.AddHours(1) });
-                case "/api/cloud-sync/object": return new(HttpStatusCode.NotFound);
+                case "/api/cloud-sync/objects": return Reply(new { objects = Array.Empty<object>(), nextCursor = (string?)null });
+                case "/api/cloud-sync/object": HeadCalls++; return new(HttpStatusCode.NotFound);
                 case "/api/cloud-sync/uploads/init":
                     InitCalls++;
+                    if (Fault == "create-conflict") return new(HttpStatusCode.PreconditionFailed);
                     using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
                     {
                         Assert.Equal(4, doc.RootElement.EnumerateObject().Count());
@@ -328,6 +332,7 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
                     }
                     return Status();
                 case "/api/cloud-sync/uploads/status":
+                    StatusCalls++;
                     Assert.Equal("?uploadId=" + _upload.ToString("D"), request.RequestUri.Query);
                     if (Fault is "expired" or "retired" or "missing")
                     {
@@ -355,8 +360,16 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
                     }
                 case "/api/cloud-sync/uploads/complete":
                     CompleteCalls++;
+                    if (Fault == "complete-not-ready")
+                    {
+                        Fault = null;
+                        var notReady = new HttpResponseMessage(HttpStatusCode.Conflict);
+                        notReady.Headers.Add("X-Libzora-Error", "cloud_upload_not_ready");
+                        return notReady;
+                    }
                     Assert.Equal((int)Math.Ceiling(_bytes / (double)OfficialCloudWorkerUpload.PartBytes), PartDigests.Count);
                     _ready = true;
+                    if (Fault == "lost-complete") { Fault = null; throw new HttpRequestException("Synthetic lost acknowledgement."); }
                     var response = new HttpResponseMessage(HttpStatusCode.NoContent);
                     response.Headers.ETag = new($"\"{_etag:N}\"");
                     return response;
@@ -429,6 +442,7 @@ public sealed class OfficialCloudWorkerUploadTests : IDisposable
                 Assert.Equal(Convert.ToHexString(PartDigests[part]).ToLowerInvariant(),
                     Assert.Single(request.Headers.GetValues("X-Libzora-Part-SHA256")));
                 if (part == 1) FirstAck.TrySetResult();
+                if (Fault == "lost-part") { Fault = null; throw new HttpRequestException("Synthetic lost part acknowledgement."); }
                 return new(HttpStatusCode.NoContent);
             }
             finally { Interlocked.Decrement(ref _active); }

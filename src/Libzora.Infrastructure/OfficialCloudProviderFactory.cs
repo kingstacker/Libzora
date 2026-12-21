@@ -17,6 +17,7 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
     private readonly Func<HttpMessageHandler>? _offlineDownload;
     private readonly Func<HttpMessageHandler>? _offlineWorker;
     private readonly OfficialCloudQaBackoff _backoff = new();
+    private readonly OfficialCloudHttpPool _httpPool;
 
     public OfficialCloudProviderFactory(AccountService accounts, string privateBackupExcludedCache)
         : this(accounts, privateBackupExcludedCache, null, null) { }
@@ -28,6 +29,7 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
         if (!accounts.OfficialCloudProductConfigured || !Path.IsPathFullyQualified(privateBackupExcludedCache))
             throw new InvalidOperationException("Official cloud is not configured for this application.");
         _accounts = accounts;
+        _httpPool = OfficialCloudHttpPool.For(accounts);
         _server = accounts.OfficialCloudProductOrigin;
         _sandbox = accounts.OfficialCloudUsesSandbox;
         _offlineDownload = offlineDownload;
@@ -38,7 +40,8 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
 
     public SyncProviderDescriptor Descriptor { get; } = new(SyncProvider.OfficialCloud, ProviderId, DisplayLabel,
         new(SupportsRangeRead: true, SupportsAtomicReplace: true, ReliableListing: true,
-            ReliableLastModified: true, MaxConcurrentRequests: 2, MaxObjectBytes: OfficialCloudWorkerUpload.MaxObjectBytes),
+            ReliableLastModified: true, MaxConcurrentRequests: 2, MaxObjectBytes: OfficialCloudWorkerUpload.MaxObjectBytes,
+            MaxConcurrentDownloads: 6),
         new(SupportsProfileImportExport: false));
 
     public S3SyncSettings Normalize(S3SyncSettings settings) => TransferSettings(settings);
@@ -112,9 +115,10 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
     public ISyncObjectStore Create(S3SyncSettings settings) => MakeStore(BindAccount(settings));
 
     internal OfficialCloudQaObjectStore MakeStore(S3SyncSettings settings, AccountChangeScope? exportOnly = null,
-        RetainedCloudExportLease? exportLease = null) =>
+        RetainedCloudExportLease? exportLease = null, OfficialCloudStorageStatus? verifiedCloud = null) =>
         new(_accounts, settings, _cache, _backoff, _offlineDownload?.Invoke(), _offlineWorker?.Invoke(),
-            sandbox: _sandbox, product: true, exportOnly: exportOnly, exportLease: exportLease);
+            sandbox: _sandbox, product: true, exportOnly: exportOnly, exportLease: exportLease, verifiedCloud: verifiedCloud,
+            httpPool: _httpPool);
 
     public string BuildStorageIdentity(S3SyncSettings settings) =>
         ProviderId + "|" + _server + "|" + settings.AccountUserId.ToString("N") + "|" + Prefix

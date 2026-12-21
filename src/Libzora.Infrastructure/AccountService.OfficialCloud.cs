@@ -25,7 +25,34 @@ public sealed partial class AccountService
     public Task<OfficialCloudStorageStatus> GetOfficialCloudStorageAsync(CancellationToken token = default) =>
         GetOfficialCloudStorageAsync(expectedScope: null, token);
 
+    private readonly InFlightQuery<AccountChangeScope, OfficialCloudStorageStatus> _cloudReads = new();
+    private sealed record CloudTransportProof(AccountChangeScope Scope, long MaxBytes, DateTimeOffset ExpiresAt);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<OfficialCloudStorageStatus, CloudTransportProof> _cloudProofs = new();
+
+    internal bool TryGetCloudTransportProof(OfficialCloudStorageStatus status, out AccountChangeScope scope,
+        out long maxBytes, out DateTimeOffset expires)
+    {
+        if (_cloudProofs.TryGetValue(status, out var proof))
+        { scope = proof.Scope; maxBytes = proof.MaxBytes; expires = proof.ExpiresAt; return true; }
+        scope = null!; maxBytes = 0; expires = default; return false;
+    }
+
     public async Task<OfficialCloudStorageStatus> GetOfficialCloudStorageAsync(AccountChangeScope? expectedScope, CancellationToken token)
+    {
+        if (_appleStoreKitSandbox) return CloudNotApplicable;
+        var initial = await GetStatusAsync(cancellationToken: token);
+        var scope = new AccountChangeScope(initial.User?.Id ?? Guid.Empty, initial.Region, initial.ServerUrl, initial.SessionGeneration);
+        if (!initial.IsLoggedIn || expectedScope is not null && (scope.AccountId != expectedScope.AccountId
+            || scope.Region != expectedScope.Region || scope.ServerUrl != expectedScope.ServerUrl
+            || expectedScope.SessionGeneration is { } generation && generation != scope.SessionGeneration)) return CloudNotApplicable;
+        var result = await _cloudReads.RunAsync(scope, ct => ReadOfficialCloudStorageAsync(scope, ct), token);
+        var current = await GetStatusAsync(cancellationToken: token);
+        return current.IsLoggedIn && current.User?.Id == scope.AccountId && current.Region == scope.Region
+            && current.ServerUrl == scope.ServerUrl && current.SessionGeneration == scope.SessionGeneration
+            ? result : CloudNotApplicable;
+    }
+
+    private async Task<OfficialCloudStorageStatus> ReadOfficialCloudStorageAsync(AccountChangeScope? expectedScope, CancellationToken token)
     {
         if (_appleStoreKitSandbox) return CloudNotApplicable;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -34,6 +61,7 @@ public sealed partial class AccountService
         try
         {
             AccountChangeScope scope;
+            DateTimeOffset sessionExpiresAt;
             HttpRequestMessage request;
             await _gate.WaitAsync(ct);
             try
@@ -45,6 +73,7 @@ public sealed partial class AccountService
                     || (expectedScope is not null && !MatchesAccountScope(expectedScope)))
                     return CloudNotApplicable;
                 scope = new(session.User.Id, _region, _serverUrl, _sessionGeneration);
+                sessionExpiresAt = session.ExpiresAt;
 
                 if (_officialCloudProduct && scope.ServerUrl != OfficialCloudProductOrigin) return CloudNotApplicable;
                 var endpoint = AccountValidation.ServerUri(_serverUrl);
@@ -69,10 +98,15 @@ public sealed partial class AccountService
                 else if (!response.IsSuccessStatusCode)
                     result = CloudUnavailable;
                 else
-                    result = ReadOfficialCloudStatus(
-                        await ReadAsync(response, OfficialCloudStorageJsonContext.Default.OfficialCloudStorageReply,
-                            ct, maximumBytes: 4096), _clock.GetUtcNow(),
+                {
+                    var wire = await ReadAsync(response, OfficialCloudStorageJsonContext.Default.OfficialCloudStorageReply,
+                        ct, maximumBytes: 4096);
+                    result = ReadOfficialCloudStatus(wire, _clock.GetUtcNow(),
                         _officialCloudProduct && scope.ServerUrl == OfficialCloudProductOrigin, _officialCloudProductSandbox);
+                    var proofEnd = result.NeverExpires ? sessionExpiresAt : result.ExpiresAt;
+                    if (result.SyncAvailable && proofEnd is { } end && wire.MaxObjectBytes is { } max)
+                        _cloudProofs.Add(result, new(scope, max, end));
+                }
 
                 await _gate.WaitAsync(ct);
                 try
@@ -96,10 +130,11 @@ public sealed partial class AccountService
     private static OfficialCloudStorageStatus ReadOfficialCloudStatus(OfficialCloudStorageReply reply, DateTimeOffset now,
         bool allowProduct, bool sandbox)
     {
+        var syncGeneration = reply.Version == 1 && reply.SyncGeneration is >= 0 ? reply.SyncGeneration.Value : 0L;
         if (reply is not { Version: 1, QuotaBytes: >= 0, UsedBytes: >= 0, PendingBytes: >= 0, HasHistory: not null })
-            return CloudUnavailable;
+            return syncGeneration > 0 ? CloudUnavailable with { SyncGeneration = syncGeneration } : CloudUnavailable;
 
-        var legacy = ReadQuota(reply, now, allowProduct, sandbox);
+        var legacy = ReadQuota(reply, now, allowProduct, sandbox) with { SyncGeneration = syncGeneration };
         if (reply.CloudDataStatus is null && reply.MembershipType is null && reply.MembershipExpiresAt is null
             && reply.RetentionDays is null && reply.RetentionExpiresAt is null && reply.DeletedAt is null
             && reply.DeletionScheduledAt is null) return legacy; // Pre-retention server.
@@ -256,7 +291,8 @@ public sealed partial class AccountService
             SubscriptionSource: subscriptionSource, TrialOfferQuotaBytes: trialOffer, PaidPlanQuotas: configuredQuotas,
             PendingUpgradeExpiresAt: pendingUpgradeUntil, SubscriptionAutoRenew: subscriptionAutoRenew,
             SubscriptionInGracePeriod: subscriptionInGracePeriod,
-            Usage: ReadCloudPeriodUsage(reply.Usage, expiry, neverExpires, now), NeverExpires: neverExpires);
+            Usage: ReadCloudPeriodUsage(reply.Usage, expiry, neverExpires, now), NeverExpires: neverExpires,
+            MaxObjectBytes: offered ? reply.MaxObjectBytes : null);
     }
 }
 
@@ -271,7 +307,8 @@ internal sealed record OfficialCloudStorageReply(
     long? TrialOfferQuotaBytes = null, Dictionary<string, long>? PaidPlanQuotas = null,
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
-    JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null);
+    JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null,
+    long? SyncGeneration = null);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 

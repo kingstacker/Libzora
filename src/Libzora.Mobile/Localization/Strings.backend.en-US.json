@@ -1,4 +1,6 @@
 {
+  "官方云上传已达到本周期安全上限，请等待冷却结束后重试。": "Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.",
+  "官方云下载已达到本周期安全上限，请等待冷却结束后重试。": "Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.",
   "AI 助手隐私授权": "AI Assistant Privacy",
   "打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → 隐私授权”撤销授权。": "Opening the assistant does not send book text. When you ask a question, your question, conversation context and selected or relevant book excerpts are sent to your chosen AI provider to generate a reply. AI translation and lookup send the text to process. Fees may apply. Revoke access in Profile → Privacy Permissions.",
   "听书隐私授权": "Read Aloud Privacy",

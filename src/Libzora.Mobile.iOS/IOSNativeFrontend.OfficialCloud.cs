@@ -58,21 +58,54 @@ internal sealed partial class IOSNativeFrontend
             || !IOSNativeRequestPolicy.MayCheckOfficialCloud(initial, _shell.Modules.DataRegion, DateTimeOffset.UtcNow)))
             return Unscoped();
 
-        var storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
+        Libzora.Infrastructure.BetaAccess? beta = null;
+        OfficialCloudStorageStatus storage;
         DateTimeOffset? syncUntil = null;
-        if (forSync && storage.SyncOffered && storage.SyncAvailable
-            && (storage.NeverExpires ? initial.ExpiresAt : storage.ExpiresAt) is { } until)
+        if (forSync)
         {
             using var scope = await _shell.Modules.Accounts.Membership.TrackSyncAsync(SyncProvider.OfficialCloud, token);
             scope.RequireScope(expected);
             var profile = await ((Libzora.Infrastructure.S3SyncService)_shell.Modules.Sync.Service)
                 .LoadLocalConnectionProfileAsync(scope.Token);
             scope.RequireOwner(profile.Settings with { AccountRegion = _shell.Modules.DataRegion });
-            var device = await _shell.Modules.Accounts.Membership.RefreshAsync(scope.Token);
-            scope.Token.ThrowIfCancellationRequested();
-            if (device.IsCurrentDeviceActive && device.Membership.AccountId == expected.AccountId
-                && device.Membership.Region == expected.Region)
-                syncUntil = until;
+            var storageTask = accounts.GetOfficialCloudStorageAsync(expected, scope.Token);
+            var deviceTask = _shell.Modules.Accounts.Membership.RefreshAsync(scope.Token, expected);
+            try
+            {
+                try { await Task.WhenAll(storageTask, deviceTask); }
+                catch when (storageTask.IsCompletedSuccessfully && !storageTask.Result.SyncAvailable && !scope.Token.IsCancellationRequested) { }
+                storage = await storageTask;
+                if (storage.SyncOffered && storage.SyncAvailable
+                    && (storage.NeverExpires ? initial.ExpiresAt : storage.ExpiresAt) is { } until)
+                {
+                    var device = await deviceTask;
+                    scope.Token.ThrowIfCancellationRequested();
+                    if (device.IsCurrentDeviceActive && device.Membership.AccountId == expected.AccountId
+                        && device.Membership.Region == expected.Region) syncUntil = until;
+                }
+            }
+            finally { ObserveFaultedTask(storageTask); ObserveFaultedTask(deviceTask); }
+        }
+        else if (AccountServerEndpoints.IsFullBetaBuild)
+        {
+            var betaTask = accounts.GetBetaAccessAsync(expected, token);
+            var storageTask = accounts.GetOfficialCloudStorageAsync(expected, token);
+            try
+            {
+                beta = await betaTask;
+                storage = beta.BetaState == "expired"
+                    ? new OfficialCloudStorageStatus(OfficialCloudStorageState.Expired)
+                    : await storageTask;
+            }
+            finally
+            {
+                ObserveFaultedTask(betaTask);
+                ObserveFaultedTask(storageTask);
+            }
+        }
+        else
+        {
+            storage = await accounts.GetOfficialCloudStorageAsync(expected, token);
         }
         var current = await accounts.GetStatusAsync(cancellationToken: token);
         if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();

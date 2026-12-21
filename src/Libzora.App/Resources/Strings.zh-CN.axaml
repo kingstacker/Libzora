@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Ui.Auto.AEF38BB3BC958832">官方云上传已达到本周期安全上限，请等待冷却结束后重试。</x:String>
+    <x:String x:Key="Ui.Auto.586A8C55E4050670">官方云下载已达到本周期安全上限，请等待冷却结束后重试。</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">云端同步已重置，请设置新密钥并重新确认同步。</x:String>
     <x:String x:Key="Ui.Auto.246F46ACC7C58B7B">云端同步状态已变化，请重新检查。</x:String>
     <x:String x:Key="Ui.Auto.F3195F814406B725">同步正在进行，请稍后重试重置。</x:String>

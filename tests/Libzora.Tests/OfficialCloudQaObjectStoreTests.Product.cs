@@ -83,7 +83,14 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         Assert.Equal("", factoryA.Normalize(a).WebDavPassword);
         Assert.False(factoryA.Normalize(a).SkipTlsVerify);
 
+        var capabilities = remote.CapabilityRequests;
         Assert.False((await engineA.SyncAsync(deviceA, a)).IsPartial);
+        Assert.Equal(capabilities + 1, remote.CapabilityRequests);
+        Assert.Equal(0, remote.UploadStatusRequests);
+        var blobListings = remote.BlobListingRequests;
+        for (var idle = 0; idle < 3; idle++) Assert.False((await engineA.SyncAsync(deviceA, a)).IsPartial);
+        Assert.Equal(blobListings, remote.BlobListingRequests);
+        Assert.Equal(capabilities + 4, remote.CapabilityRequests);
         if (AccountServerEndpoints.IsFullBetaBuild)
         {
             // A newly signed-in device has not merged or downloaded any of this user's books.

@@ -80,18 +80,21 @@ public partial class MainWindow
                 return;
             }
 
-            var offer = await accounts.GetOfficialCloudStorageAsync(scope, refresh.Token);
-            var active = false;
-            if (offer.SyncAvailable)
+            async Task<bool> ReadActiveDeviceAsync()
             {
                 try
                 {
-                    var device = await _modules.Accounts.Membership.RefreshAsync(refresh.Token);
-                    active = device.Membership.AccountId == scope.AccountId
+                    var device = await _modules.Accounts.Membership.RefreshAsync(refresh.Token, scope);
+                    return device.Membership.AccountId == scope.AccountId
                         && device.Membership.Region == scope.Region && device.IsCurrentDeviceActive;
                 }
-                catch (Exception error) when (error is InvalidOperationException or IOException or HttpRequestException) { }
+                catch (Exception error) when (error is InvalidOperationException or IOException or HttpRequestException) { return false; }
             }
+            var offerTask = accounts.GetOfficialCloudStorageAsync(scope, refresh.Token);
+            var activeTask = ReadActiveDeviceAsync();
+            await Task.WhenAll(offerTask, activeTask);
+            var offer = await offerTask;
+            var active = offer.SyncAvailable && await activeTask;
 
             if (refresh.IsCancellationRequested || scope != OfficialSyncScope(_syncAccountStatus)) return;
             _officialSyncOfferScope = scope;

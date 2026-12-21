@@ -357,7 +357,7 @@ public sealed partial class S3SyncService
                 fileDownloadRequests,
                 new ParallelOptions
                 {
-                    MaxDegreeOfParallelism = Math.Max(1, settings.ConcurrentRequests),
+                    MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                     CancellationToken = cancellationToken
                 },
                 async (request, token) =>
@@ -449,7 +449,7 @@ public sealed partial class S3SyncService
                 coverRequests,
                 new ParallelOptions
                 {
-                    MaxDegreeOfParallelism = Math.Max(1, settings.ConcurrentRequests),
+                    MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                     CancellationToken = cancellationToken
                 },
                 async (entry, token) =>

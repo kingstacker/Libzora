@@ -27,6 +27,13 @@ public sealed partial class S3SyncService : ISyncService
         IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
         CancellationToken cancellationToken)
     {
+        // Official cloud bills listing/control traffic. Audit at most daily, but
+        // an explicit terminal purge always runs immediately. This is maintenance,
+        // never an authorization or a reason to infer a remote deletion.
+        if (settings.Provider == SyncProvider.OfficialCloud && state.LastRemoteCleanupAt is { } last
+            && DateTimeOffset.UtcNow >= last && DateTimeOffset.UtcNow - last < TimeSpan.FromDays(1)
+            && (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0) return null;
+
         // Unknown data may reference blobs or encode deletion semantics we do
         // not understand. Leave retention/compaction to a reader that does.
         if (HasForwardCompatibleData(localSnapshot)
@@ -113,6 +120,14 @@ public sealed partial class S3SyncService : ISyncService
                 : UiText.Get("已清理部分远端快照，但对象清理失败：{0}", string.Join("; ", cleanupErrors.Distinct()));
         }
 
+        // Persist invalidation before deleting, including an uncertain/partially
+        // acknowledged batch, so a later retry can never skip a removed blob.
+        var purgeCandidates = CollectReclaimCandidateBlobKeys(settings, await ReadPendingTerminalPurgesAsync(cancellationToken),
+            blobObjects, referencedBlobKeys);
+        var orphanCutoff = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
+        await ForgetUploadedBlobKeysAsync(state, purgeCandidates.Concat(blobObjects.Where(blob =>
+            !referencedBlobKeys.Contains(blob.Key) && blob.LastModified <= orphanCutoff).Select(blob => blob.Key)), cancellationToken);
+
         var immediatelyDeletedKeys = await ReclaimTerminallyPurgedBlobsAsync(
             client, settings, blobObjects, referencedBlobKeys, cleanupErrors, cancellationToken);
 
@@ -149,6 +164,12 @@ public sealed partial class S3SyncService : ISyncService
             }
         }
 
+        if (cleanupErrors.Count == 0 && settings.Provider == SyncProvider.OfficialCloud)
+        {
+            state.KnownUploadedBlobKeys.IntersectWith(blobObjects.Select(blob => blob.Key));
+            state.LastRemoteCleanupAt = DateTimeOffset.UtcNow;
+            await SaveStateAsync(state, cancellationToken);
+        }
         return cleanupErrors.Count == 0
             ? null
             : UiText.Get("远端清理未完成：{0}", string.Join("; ", cleanupErrors.Distinct()));
@@ -254,6 +275,7 @@ public sealed partial class S3SyncService : ISyncService
 
             try
             {
+                await ForgetUploadedBlobKeysAsync(state, keysToDelete, cancellationToken);
                 await revStore.DeleteBatchIfRevisionAsync(keysToDelete, after.Revision, cancellationToken);
                 if (pendingPurges.Count > 0)
                     await MarkTerminalPurgesReclaimedAsync(settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
@@ -270,6 +292,13 @@ public sealed partial class S3SyncService : ISyncService
         }
 
         return null;
+    }
+
+    private async Task ForgetUploadedBlobKeysAsync(S3SyncState state, IEnumerable<string> keys, CancellationToken token)
+    {
+        var changed = false;
+        foreach (var key in keys) changed |= state.KnownUploadedBlobKeys.Remove(key);
+        if (changed) await SaveStateAsync(state, token);
     }
 
     private static (List<SyncObjectMetadata> DeviceObjects, List<SyncObjectMetadata> BlobObjects) PartitionRevisionedObjects(

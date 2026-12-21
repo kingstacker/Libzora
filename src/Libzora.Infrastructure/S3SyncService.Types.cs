@@ -30,5 +30,5 @@ public sealed partial class S3SyncService : ISyncService
     private static bool IsSha256(string? value) =>
         value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private sealed record LocalSyncObject(string Hash, string Path, string ContentType);
+    private sealed record LocalSyncObject(string Hash, string Path, string ContentType, Guid[]? BookIds = null);
 }

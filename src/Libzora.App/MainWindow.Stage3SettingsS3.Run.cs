@@ -129,25 +129,44 @@ public partial class MainWindow
 
             UpdateS3SyncIndicator(S3SyncIndicatorState.Syncing);
             SetS3SyncStatus(() => T("正在同步到 {0}…", settings.ProviderName), silent);
-            var progress = new Progress<string>(message =>
-            {
-                if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
-                    return;
-
-                void ApplyProgressOnUiThread()
+            var progress = new DesktopSyncProgress(
+                message =>
                 {
-                    if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
-                        SetS3SyncStatus(() => UiText.Localize(message), silent);
-                }
+                    if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                        return;
 
-                // S3 progress can be reported by an SDK worker thread. Both
-                // localization (it resolves Avalonia resources) and the
-                // status controls must therefore run on the UI thread.
-                if (Dispatcher.UIThread.CheckAccess())
-                    ApplyProgressOnUiThread();
-                else
-                    Dispatcher.UIThread.Post(ApplyProgressOnUiThread);
-            });
+                    void ApplyProgressOnUiThread()
+                    {
+                        if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
+                            SetS3SyncStatus(() => UiText.Localize(message), silent);
+                    }
+
+                    // S3 progress can be reported by an SDK worker thread. Both
+                    // localization (it resolves Avalonia resources) and the
+                    // status controls must therefore run on the UI thread.
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyProgressOnUiThread();
+                    else
+                        Dispatcher.UIThread.Post(ApplyProgressOnUiThread);
+                },
+                fileProgress =>
+                {
+                    if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                        return;
+                    if (fileProgress.BookId is not { } bookId || fileProgress.TotalBytes <= 0)
+                        return;
+                    var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
+                    var isDownload = fileProgress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded;
+                    void ApplyBookProgress()
+                    {
+                        if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
+                            UpdateBookSyncTransferProgress(bookId, ratio, isDownload);
+                    }
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyBookProgress();
+                    else
+                        Dispatcher.UIThread.Post(ApplyBookProgress);
+                });
             refreshAfterFailure = true;
             var result = await SyncDeletionCoordinator.RunAsync(
                 (options, syncToken) => _s3SyncService.SyncAsync(
@@ -263,6 +282,7 @@ public partial class MainWindow
             // Cover delayed WAL/checkpoint notifications from our own sync.
             // Real service DataChanged events still advance the pending version.
             _lastInProcessDataChangeUtc = DateTime.UtcNow;
+            ClearAllBookSyncTransferProgress();
             _s3SyncBusy = false;
             _s3SyncCancellation = null;
             _s3SyncCompletion?.TrySetResult(succeeded);
@@ -318,6 +338,34 @@ public partial class MainWindow
         PopulateSettingsControlsCore(_s3SettingsDirty, preserveEmail);
         ApplyReaderAiSettingsToControls();
         _s3RemoteSettingsChanged = false;
+    }
+
+    private void UpdateBookSyncTransferProgress(Guid bookId, double? progress, bool isDownload)
+    {
+        foreach (var card in ViewModel.Books)
+            if (card.Book.Id == bookId) card.SetSyncTransferProgress(progress, isDownload);
+        foreach (var shelfItem in ViewModel.ShelfBooks)
+        {
+            if (shelfItem.Book.Id == bookId)
+                shelfItem.SetSyncTransferProgress(progress, isDownload);
+            else if (shelfItem.IsSeriesStack && shelfItem.SeriesMembers.Any(m => m.Book.Id == bookId))
+                shelfItem.NotifySeriesTransferProgressChanged();
+        }
+    }
+
+    private void ClearAllBookSyncTransferProgress()
+    {
+        foreach (var card in ViewModel.Books)
+            if (card.HasSyncTransferProgress) card.SetSyncTransferProgress(null);
+        foreach (var shelfItem in ViewModel.ShelfBooks)
+            if (shelfItem.HasSyncTransferProgress) shelfItem.SetSyncTransferProgress(null);
+    }
+
+    private sealed class DesktopSyncProgress(Action<string> onMessage, Action<S3SyncFileProgress> onFile)
+        : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string value) => onMessage(value);
+        public void Report(S3SyncFileProgress value) => onFile(value);
     }
 
     // Basic settings auto-save (WinUI reference MainWindow.Productivity.cs):

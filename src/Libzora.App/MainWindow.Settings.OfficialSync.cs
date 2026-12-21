@@ -33,8 +33,9 @@ public partial class MainWindow
             || _s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud);
 
     private bool CanUseSelectedOfficialCloud =>
-        _officialSyncActiveDevice && _officialSyncOffer is { SyncAvailable: true, ExpiresAt: { } expiry }
-        && expiry > DateTimeOffset.UtcNow
+        _officialSyncActiveDevice
+        && _officialSyncOffer is { SyncAvailable: true } offer
+        && (offer.NeverExpires || offer.ExpiresAt > DateTimeOffset.UtcNow)
         && _officialSyncOfferScope is { } scope && scope == OfficialSyncScope(_syncAccountStatus);
 
     private void ResetOfficialSyncOffer()
@@ -58,6 +59,7 @@ public partial class MainWindow
             return;
         using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, GetAccountNetworkPermit());
         _officialSyncRequest = refresh;
+        UpdateOfficialSyncNotice();
         try
         {
             var accounts = _modules.Accounts.Service;
@@ -128,7 +130,10 @@ public partial class MainWindow
             _s3SyncCancellation?.Cancel();
         }
         else if (RequiresInternalBetaForCloudSync && IsAutomaticS3SyncReady())
-            ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+        {
+            if (_lastS3SyncAt is null) _ = RunLifecycleS3SyncAsync();
+            else ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+        }
     }
 
     private async void OfficialSyncRecheckButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -149,6 +154,7 @@ public partial class MainWindow
             : CanUseSelectedOfficialCloud && _officialSyncOffer is { } quota
             ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(quota.QuotaBytes), ByteSizeFormat.Format(quota.RemainingBytes))
             : !_appSettings.NetworkEnabled ? UiText.Get("请先开启“允许网络功能”。")
+            : _officialSyncRequest is not null ? UiText.Get("正在读取官方云空间…")
             : UiText.Get(_officialSyncOffer?.State switch
             {
                 OfficialCloudStorageState.NotEnrolled => "未开通官方云会员",

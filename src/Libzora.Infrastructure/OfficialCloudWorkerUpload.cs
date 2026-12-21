@@ -89,9 +89,24 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();
                     if (state.State == "completing" && missing.Length > 0)
                         throw InvalidWire();
+                    var partProgress = new long[state.PartCount];
+                    foreach (var donePart in state.CompletedParts!)
+                    {
+                        var partOffset = checked((long)(donePart - 1) * PartBytes);
+                        partProgress[donePart - 1] = Math.Min(PartBytes, manifest.Bytes - partOffset);
+                    }
+                    void ReportPartProgress(int partNumber, long partSent)
+                    {
+                        Volatile.Write(ref partProgress[partNumber - 1], partSent);
+                        long totalSent = 0;
+                        for (var i = 0; i < partProgress.Length; i++)
+                            totalSent += Volatile.Read(ref partProgress[i]);
+                        SyncByteProgressScope.Report(Math.Min(totalSent, manifest.Bytes), manifest.Bytes);
+                    }
+                    ReportPartProgress(1, Volatile.Read(ref partProgress[0]));
                     await Parallel.ForEachAsync(missing, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
                         (number, partToken) => UploadPartAsync(scope, state.UploadId, manifest.Bytes, file,
-                            number, hashes.Parts[number - 1], partToken));
+                            number, hashes.Parts[number - 1], sent => ReportPartProgress(number, sent), partToken));
 
                     // Every missing part has an authenticated 204 receipt. The control
                     // plane still verifies completeness and the published strong ETag.
@@ -116,7 +131,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     }
 
     private async ValueTask UploadPartAsync(AccountChangeScope scope, Guid uploadId, long bytes, FileStream file,
-        int number, byte[] expectedPartHash, CancellationToken token)
+        int number, byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
     {
         var offset = checked((long)(number - 1) * PartBytes);
         var count = (int)Math.Min(PartBytes, bytes - offset);
@@ -134,14 +149,22 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 try
                 {
                     await WorkerSlots.WaitAsync(token);
-                    try { await TransferPartAsync(scope, uploadId, number, offset, buffer, count, expectedPartHash, token); }
+                    try
+                    {
+                        onPartBytesSent(0);
+                        await TransferPartAsync(scope, uploadId, number, offset, buffer, count, expectedPartHash, onPartBytesSent, token);
+                    }
                     finally { WorkerSlots.Release(); }
                     return;
                 }
                 catch (TransientUploadException) when (attempt == 0 && !token.IsCancellationRequested)
                 {
                     var progress = await StatusAsync(scope, uploadId, bytes, token);
-                    if (progress.CompletedParts!.Contains(number)) return;
+                    if (progress.CompletedParts!.Contains(number))
+                    {
+                        onPartBytesSent(count);
+                        return;
+                    }
                     if (progress.State != "pending") throw InvalidWire();
                     await Task.Delay(TimeSpan.FromMilliseconds(300), token);
                 }
@@ -155,7 +178,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     }
 
     private async Task TransferPartAsync(AccountChangeScope scope, Guid uploadId, int number, long offset, byte[] buffer, int count,
-        byte[] expectedPartHash, CancellationToken token)
+        byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
     {
         using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
             EncodeControl(new CloudWorkerPartRequest(uploadId, number), CloudWorkerJson.Default.CloudWorkerPartRequest), token);
@@ -169,7 +192,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         // VPS headers, redirect Location, account auth, cookies or regional metadata.
         using var request = new HttpRequestMessage(HttpMethod.Put, _workerRoute)
         {
-            Content = new ByteArrayContent(buffer, 0, count)
+            Content = new ProgressByteSliceContent(buffer, count, onPartBytesSent)
         };
         request.Content.Headers.ContentLength = count;
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");

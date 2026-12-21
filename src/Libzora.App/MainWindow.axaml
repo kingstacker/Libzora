@@ -117,6 +117,18 @@
                             <TranslateTransform Y="-2" />
                         </Path.RenderTransform>
                     </Path>
+                    <Ellipse Width="19"
+                             Height="19"
+                             Stroke="{DynamicResource InkBrush}"
+                             StrokeThickness="1"
+                             Opacity="0.32"
+                             IsVisible="{Binding HasSyncTransferProgress}"
+                             IsHitTestVisible="False" />
+                    <Path Data="{Binding SyncTransferPieGeometry}"
+                          Fill="{DynamicResource InkBrush}"
+                          Opacity="0.36"
+                          IsVisible="{Binding HasSyncTransferProgress}"
+                          IsHitTestVisible="False" />
                 </Grid>
             </Border>
         </DataTemplate>

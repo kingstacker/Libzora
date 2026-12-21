@@ -126,6 +126,7 @@ struct NativeBookShelf: View {
                                  width: coverWidth, muted: mutedText, galleryMode: galleryMode,
                                  showRating: store.preferences.showBookRating,
                                  showSyncStatus: store.preferences.showBookSyncStatus,
+                                 transferProgress: store.transferProgress(forBookIDs: volumes.map(\.id)),
                                  enabled: !store.openingReader,
                                  selectionMode: selectionMode,
                                  selectedVolumeCount: selectedCount,
@@ -169,7 +170,9 @@ struct NativeBookShelf: View {
                 if store.preferences.listView {
                     HStack(spacing: 12) {
                         BookRow(book: book, showRating: store.preferences.showBookRating,
-                                showSyncStatus: store.preferences.showBookSyncStatus, muted: mutedText,
+                                showSyncStatus: store.preferences.showBookSyncStatus,
+                                transferProgress: store.transferProgress(for: book.id),
+                                muted: mutedText,
                                 coverFrameKey: key, hideCover: flightLifted)
                             .opacity(previewLifted ? 0 : 1)
                         if selectionMode {
@@ -181,6 +184,7 @@ struct NativeBookShelf: View {
                     NativeBookTile(book: book, width: coverWidth, muted: mutedText, galleryMode: galleryMode,
                                    showRating: store.preferences.showBookRating,
                                    showSyncStatus: store.preferences.showBookSyncStatus,
+                                   transferProgress: store.transferProgress(for: book.id),
                                    coverFrameKey: key, hideCover: flightLifted)
                         .opacity(previewLifted ? 0 : 1)
                         .overlay(alignment: .topTrailing) {
@@ -428,12 +432,16 @@ struct NativeBookTile: View {
     var galleryMode = false
     var showRating = false
     var showSyncStatus = false
+    var transferProgress: NativeBookTransferProgress? = nil
     var previewing = false
     var coverFrameKey: String? = nil
     var hideCover = false
     var body: some View {
         let _ = uiLocale
         let _ = uiFont
+        let effectiveSyncStatus = transferProgress?.badgeStatus ?? book.syncStatus
+        let shouldShowSyncBadge = showSyncStatus && effectiveSyncStatus != nil
+            && (transferProgress != nil || NativeBookSyncBadge.isPending(effectiveSyncStatus))
 
         VStack(alignment: .leading, spacing: 0) {
             BookCover(book: book, width: width)
@@ -444,8 +452,9 @@ struct NativeBookTile: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) {
-                        NativeBookSyncBadge(status: status).padding(5).accessibilityHidden(true)
+                    if shouldShowSyncBadge, let status = effectiveSyncStatus {
+                        NativeBookSyncBadge(status: status, transferProgress: transferProgress?.progress)
+                            .padding(5).accessibilityHidden(true)
                     }
                 }
                 .opacity(hideCover ? 0 : 1)
@@ -459,7 +468,7 @@ struct NativeBookTile: View {
             .accessibilityElement(children: previewing ? .contain : .ignore)
             .accessibilityLabel(book.title
                 + (showRating ? book.onlineRating.map { L("，评分 {0}", NativeBookRatingBadge.text($0)) } ?? "" : "")
-                + (showSyncStatus && NativeBookSyncBadge.isPending(book.syncStatus) ? NativeBookSyncBadge.description(book.syncStatus).map { "，\($0)" } ?? "" : ""))
+                + (shouldShowSyncBadge ? NativeBookSyncBadge.description(effectiveSyncStatus, transferProgress: transferProgress?.progress).map { "，\($0)" } ?? "" : ""))
     }
 
     /// Only the menu preview exposes separate title/author elements; the
@@ -524,30 +533,76 @@ struct NativeBookRatingBadge: View {
     }
 }
 
+struct NativeSyncPieSlice: Shape {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let clamped = min(1, max(0, progress))
+        guard clamped > 0 else { return Path() }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        var path = Path()
+        path.move(to: center)
+        path.addArc(center: center, radius: radius,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(-90 + clamped * 360),
+                    clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct NativeBookSyncBadge: View {
     @Environment(\.locale) private var uiLocale
     let status: Int
+    var transferProgress: Double? = nil
 
     /// Settled books stay quiet: only unsynced or cloud-only books need a badge.
     static func isPending(_ status: Int?) -> Bool { status == 0 || status == 2 }
 
-    static func description(_ status: Int?) -> String? {
+    static func symbolName(for status: Int) -> String {
+        status == 0 ? "icloud.and.arrow.up" : status == 2 ? "icloud.and.arrow.down" : "checkmark.icloud"
+    }
+
+    static func description(_ status: Int?, transferProgress: Double? = nil) -> String? {
+        let base: String?
         switch status {
-        case 0: return L("未同步")
-        case 1, 3: return L("已同步")
-        case 2: return L("已同步到云端，尚未下载")
-        default: return nil
+        case 0: base = L("未同步")
+        case 1, 3: base = L("已同步")
+        case 2: base = L("已同步到云端，尚未下载")
+        default: base = nil
         }
+        guard let base else { return nil }
+        if let progress = transferProgress, progress.isFinite {
+            let percent = Int((min(1, max(0, progress)) * 100).rounded())
+            return "\(base) \(percent)%"
+        }
+        return base
     }
 
     var body: some View {
         let _ = uiLocale
 
-        let symbol = status == 0 ? "icloud.and.arrow.up" : status == 2 ? "icloud.and.arrow.down" : "checkmark.icloud"
-        Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+        Image(systemName: Self.symbolName(for: status)).font(.system(size: 11, weight: .medium))
             .foregroundStyle(NativeTheme.ink).padding(5)
             .background(.regularMaterial, in: Circle())
-            .accessibilityLabel(Self.description(status) ?? L("同步状态未知"))
+            .overlay {
+                if let progress = transferProgress {
+                    ZStack {
+                        Circle().strokeBorder(NativeTheme.ink.opacity(0.28), lineWidth: 1)
+                        NativeSyncPieSlice(progress: progress)
+                            .fill(NativeTheme.ink.opacity(0.42))
+                            .clipShape(Circle())
+                    }
+                    .animation(.linear(duration: 0.12), value: progress)
+                }
+            }
+            .accessibilityLabel(Self.description(status, transferProgress: transferProgress) ?? L("同步状态未知"))
     }
 }
 
@@ -556,12 +611,16 @@ struct BookRow: View {
     let book: LibraryBook
     var showRating = false
     var showSyncStatus = false
+    var transferProgress: NativeBookTransferProgress? = nil
     var muted = NativeTheme.muted
     var previewing = false
     var coverFrameKey: String? = nil
     var hideCover = false
     var body: some View {
         let _ = uiFont
+        let effectiveSyncStatus = transferProgress?.badgeStatus ?? book.syncStatus
+        let shouldShowSyncBadge = showSyncStatus && effectiveSyncStatus != nil
+            && (transferProgress != nil || NativeBookSyncBadge.isPending(effectiveSyncStatus))
         HStack(spacing: 16) {
             BookCover(book: book, width: 46, height: 66)
                 .trackBookOpenFrame(key: coverFrameKey)
@@ -572,7 +631,9 @@ struct BookRow: View {
                     previewMetadata(Text(book.authors).font(NativeTheme.font(12.5, relativeTo: .caption)).lineLimit(1), "book.preview.author")
                     Spacer(minLength: 0)
                     if showRating, let rating = book.onlineRating { NativeBookRatingBadge(rating: rating) }
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) { NativeBookSyncBadge(status: status) }
+                    if shouldShowSyncBadge, let status = effectiveSyncStatus {
+                        NativeBookSyncBadge(status: status, transferProgress: transferProgress?.progress)
+                    }
                     Text("\(book.progress, specifier: "%.0f")%").font(NativeTheme.font(12, relativeTo: .caption))
                 }.foregroundStyle(muted)
             }

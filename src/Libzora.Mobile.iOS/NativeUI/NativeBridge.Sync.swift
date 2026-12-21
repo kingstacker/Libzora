@@ -1,5 +1,13 @@
 import Foundation
 
+struct NativeBookTransferProgress: Equatable {
+    let direction: String
+    let progress: Double
+
+    var isDownload: Bool { direction == "download" }
+    var badgeStatus: Int { isDownload ? 2 : 0 }
+}
+
 struct NativeSyncRun {
     var id = UUID().uuidString
     let scope: NativeAccountScope
@@ -29,12 +37,14 @@ extension NativeStore {
                 // finish silently on success and keep pauses/errors in the footer.
                 current.message = result.success == true ? "" : message
                 syncRun = current
+                bookTransferProgress.removeAll()
                 try? await refreshLibrary()
             } catch {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
                 current.running = false
                 current.message = L("同步失败") + " · " + error.localizedDescription
                 syncRun = current
+                bookTransferProgress.removeAll()
                 try? await refreshLibrary()
             }
         }
@@ -91,6 +101,7 @@ extension NativeStore {
         run.paused = event.status == "paused"
         run.message = event.status == "success" || event.status == "skipped" ? "" : event.message ?? ""
         syncRun = run
+        bookTransferProgress.removeAll()
     }
 
     func applySyncProgress(_ event: NativeEvent) {
@@ -100,5 +111,31 @@ extension NativeStore {
         run.totalFiles = event.totalFiles
         run.completedFiles = event.completedFiles ?? 0
         syncRun = run
+    }
+
+    func applyBookSyncProgress(_ event: NativeEvent) {
+        guard let rawId = event.bookId, !rawId.isEmpty else { return }
+        let key = rawId.lowercased()
+        if let value = event.progress, value.isFinite {
+            let clamped = min(1, max(0, value))
+            let direction = event.direction == "download" ? "download" : "upload"
+            let next = NativeBookTransferProgress(direction: direction, progress: clamped)
+            if bookTransferProgress[key] != next {
+                bookTransferProgress[key] = next
+            }
+        } else {
+            bookTransferProgress.removeValue(forKey: key)
+        }
+    }
+
+    func transferProgress(for bookId: String) -> NativeBookTransferProgress? {
+        bookTransferProgress[bookId.lowercased()]
+    }
+
+    func transferProgress(forBookIDs ids: [String]) -> NativeBookTransferProgress? {
+        for id in ids {
+            if let active = bookTransferProgress[id.lowercased()] { return active }
+        }
+        return nil
     }
 }

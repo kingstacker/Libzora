@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Libzora.Core;
@@ -248,17 +250,104 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool SyncStatusVisibility => _isSyncStatusVisible;
-    public bool SyncNotSyncedVisibility => EffectiveSyncStatus == BookSyncStatus.NotSynced;
-    // A local copy that is already part of the remote baseline is simply
-    // synced from the user's perspective; the separate enum value is kept
-    // internally for service/test compatibility.
-    public bool SyncSyncedVisibility => EffectiveSyncStatus is BookSyncStatus.Synced or BookSyncStatus.Downloaded;
-    public bool SyncNotDownloadedVisibility => EffectiveSyncStatus == BookSyncStatus.NotDownloaded;
+    public bool SyncStatusVisibility => _isSyncStatusVisible
+        && (HasSyncTransferProgress || EffectiveSyncStatus is BookSyncStatus.NotSynced or BookSyncStatus.NotDownloaded);
+    public bool SyncNotSyncedVisibility => HasSyncTransferProgress
+        ? !EffectiveSyncTransferIsDownload
+        : EffectiveSyncStatus == BookSyncStatus.NotSynced;
+    // Settled books stay quiet: once synced or downloaded locally, hide the icon.
+    public bool SyncSyncedVisibility => false;
+    public bool SyncNotDownloadedVisibility => HasSyncTransferProgress
+        ? EffectiveSyncTransferIsDownload
+        : EffectiveSyncStatus == BookSyncStatus.NotDownloaded;
+
+    private double? _syncTransferProgress;
+    private bool _syncTransferIsDownload;
+    private Geometry? _syncTransferPieGeometry;
+
+    public double? EffectiveSyncTransferProgress
+    {
+        get
+        {
+            if (!IsSeriesStack) return _syncTransferProgress;
+            foreach (var member in _seriesMembers)
+                if (member._syncTransferProgress is { } active) return active;
+            return _syncTransferProgress;
+        }
+    }
+
+    public bool EffectiveSyncTransferIsDownload
+    {
+        get
+        {
+            if (!IsSeriesStack) return _syncTransferIsDownload;
+            foreach (var member in _seriesMembers)
+                if (member._syncTransferProgress is not null) return member._syncTransferIsDownload;
+            return _syncTransferIsDownload;
+        }
+    }
+
+    public bool HasSyncTransferProgress => EffectiveSyncTransferProgress is not null;
+
+    public Geometry? SyncTransferPieGeometry
+    {
+        get
+        {
+            if (EffectiveSyncTransferProgress is not { } progress) return null;
+            if (!IsSeriesStack && _syncTransferPieGeometry is not null) return _syncTransferPieGeometry;
+            return BuildPieGeometry(progress);
+        }
+    }
+
+    public void SetSyncTransferProgress(double? progress, bool isDownload = false)
+    {
+        double? normalized = progress is { } raw && double.IsFinite(raw) ? Math.Clamp(raw, 0d, 1d) : null;
+        var nextDownload = normalized is not null && isDownload;
+        if (_syncTransferProgress == normalized && _syncTransferIsDownload == nextDownload) return;
+        _syncTransferProgress = normalized;
+        _syncTransferIsDownload = nextDownload;
+        _syncTransferPieGeometry = normalized is { } p ? BuildPieGeometry(p) : null;
+        NotifySyncStatusChanged();
+    }
+
+    internal void NotifySeriesTransferProgressChanged() => NotifySyncStatusChanged();
+
+    private static Geometry? BuildPieGeometry(double progress)
+    {
+        var clamped = Math.Clamp(progress, 0d, 1d);
+        if (clamped <= 0d) return null;
+        const double cx = 10d;
+        const double cy = 10d;
+        const double r = 9.5d;
+        if (clamped >= 0.999d)
+            return new EllipseGeometry(new Rect(cx - r, cy - r, r * 2d, r * 2d));
+        var angleRad = (-90d + clamped * 360d) * Math.PI / 180d;
+        var endX = cx + r * Math.Cos(angleRad);
+        var endY = cy + r * Math.Sin(angleRad);
+        var isLargeArc = clamped > 0.5d;
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(new Point(cx, cy), isFilled: true);
+            ctx.LineTo(new Point(cx, cy - r));
+            ctx.ArcTo(new Point(endX, endY), new Size(r, r), 0d, isLargeArc, SweepDirection.Clockwise);
+            ctx.EndFigure(isClosed: true);
+        }
+        return geometry;
+    }
+
     public string SyncStatusLabel
     {
         get
         {
+            if (EffectiveSyncTransferProgress is { } active)
+            {
+                var percent = (int)Math.Round(active * 100d);
+                var label = EffectiveSyncTransferIsDownload
+                    ? UiText.Get("已同步到云端，尚未下载；点击图标下载")
+                    : UiText.Get("未同步；点击图标上传");
+                return $"{label} ({percent}%)";
+            }
             if (IsSeriesStack)
             {
                 var total = _seriesMembers.Count;
@@ -310,11 +399,15 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
 
     private void NotifySyncStatusChanged()
     {
+        OnPropertyChanged(nameof(SyncStatusVisibility));
         OnPropertyChanged(nameof(SyncStatusLabel));
         OnPropertyChanged(nameof(SyncStatusOpacity));
         OnPropertyChanged(nameof(SyncNotSyncedVisibility));
         OnPropertyChanged(nameof(SyncSyncedVisibility));
         OnPropertyChanged(nameof(SyncNotDownloadedVisibility));
+        OnPropertyChanged(nameof(HasSyncTransferProgress));
+        OnPropertyChanged(nameof(EffectiveSyncTransferProgress));
+        OnPropertyChanged(nameof(SyncTransferPieGeometry));
         OnPropertyChanged(nameof(SeriesSummaryLabel));
     }
 

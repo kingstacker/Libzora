@@ -383,7 +383,8 @@ public sealed partial class S3SyncService
         string hash,
         string targetPath,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long, long>? onDownloadProgress = null)
     {
         if (!IsSha256(hash))
             throw new InvalidDataException("同步文件缺少有效的 SHA-256 校验值。");
@@ -401,7 +402,7 @@ public sealed partial class S3SyncService
         }
 
         var staged = await DownloadBlobToStagingAsync(
-            client, settings, hash, targetPath, cancellationToken);
+            client, settings, hash, targetPath, cancellationToken, onDownloadProgress);
         try
         {
             PublishStagedSyncBlob(staged.Path, targetPath);
@@ -424,7 +425,8 @@ public sealed partial class S3SyncService
         S3SyncSettings settings,
         string hash,
         string targetPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long, long>? onDownloadProgress = null)
     {
         if (!IsSha256(hash))
             throw new InvalidDataException("同步文件缺少有效的 SHA-256 校验值。");
@@ -471,7 +473,38 @@ public sealed partial class S3SyncService
                 1024 * 128,
                 useAsync: true))
             {
-                await response.ResponseStream.CopyToAsync(output, cancellationToken);
+                if (onDownloadProgress is null)
+                {
+                    await response.ResponseStream.CopyToAsync(output, cancellationToken);
+                }
+                else
+                {
+                    var totalBytes = response.TotalLength ?? 0;
+                    var received = partialLength;
+                    onDownloadProgress(received, totalBytes);
+                    var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
+                    try
+                    {
+                        long lastReportTicks = Environment.TickCount64;
+                        int read;
+                        while ((read = await response.ResponseStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)) > 0)
+                        {
+                            await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                            received += read;
+                            var now = Environment.TickCount64;
+                            if (now - lastReportTicks >= 80 || (totalBytes > 0 && received >= totalBytes))
+                            {
+                                lastReportTicks = now;
+                                onDownloadProgress(received, totalBytes);
+                            }
+                        }
+                        onDownloadProgress(received, totalBytes > 0 ? totalBytes : received);
+                    }
+                    finally
+                    {
+                        System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+                    }
+                }
                 await output.FlushAsync(cancellationToken);
             }
 

@@ -1,0 +1,154 @@
+using System.Collections.Concurrent;
+using System.Text;
+using Libzora.Core;
+using Libzora.Infrastructure;
+using Xunit;
+
+namespace Libzora.Tests;
+
+public sealed class S3SyncTransferProgressTests
+{
+    [Fact]
+    public async Task UploadAndDownloadReportPerBookByteProgress()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"libzora-sync-progress-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var pathsA = new AppPaths(Path.Combine(root, "device-a"));
+            var pathsB = new AppPaths(Path.Combine(root, "device-b"));
+            pathsA.EnsureDirectories();
+            pathsB.EnsureDirectories();
+
+            var store = new MemorySyncObjectStore();
+
+            var libraryA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+            await libraryA.InitializeAsync();
+            await new ReaderDataService(pathsA).InitializeAsync();
+            var samplePath = Path.Combine(root, "sample.txt");
+            var body = new StringBuilder(260_000);
+            body.AppendLine("第一章 测试章节");
+            for (var i = 0; i < 4000; i++)
+                body.AppendLine("这是一段用于验证上传与下载字节进度百分比圆饼图覆盖的测试文本内容。");
+            await File.WriteAllTextAsync(samplePath, body.ToString(), Encoding.UTF8);
+            var import = await libraryA.ImportAsync([samplePath]);
+            var bookId = Assert.Single(import.Items, i => i.Succeeded).BookId!.Value;
+            var book = (await libraryA.GetBookAsync(bookId))!;
+
+            var syncA = new S3SyncService(pathsA, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var settings = new S3SyncSettings
+            {
+                Provider = SyncProvider.S3,
+                Enabled = true,
+                ProviderChosenByUser = true,
+                AccessKey = "k",
+                SecretKey = "s",
+                Bucket = "b",
+                Region = "us-east-1",
+                Prefix = "libzora",
+                EncryptionKey = "test-progress-key"
+            };
+            var storedA = await syncA.LoadSettingsAsync();
+
+            var uploadEvents = new ConcurrentQueue<S3SyncFileProgress>();
+            var uploadResult = await syncA.SyncAsync(storedA.DeviceId, settings, new CaptureProgress(uploadEvents));
+            Assert.False(uploadResult.IsPartial);
+
+            var bookUploadProgress = uploadEvents
+                .Where(e => e.BookId == bookId && e.TotalBytes > 0 && e.Stage is S3SyncFileStage.Uploading or S3SyncFileStage.Checked)
+                .ToArray();
+            Assert.NotEmpty(bookUploadProgress);
+            Assert.Contains(bookUploadProgress, e => e.CompletedBytes >= e.TotalBytes);
+
+            var statusesAfterUpload = await syncA.GetBookSyncStatusesAsync(storedA.DeviceId, settings, [book]);
+            Assert.Equal(BookSyncStatus.Synced, statusesAfterUpload[bookId]);
+
+            // Device B pulls metadata only, then downloads on demand and observes byte-level download progress.
+            var libraryB = new SqliteBookLibraryService(pathsB, new BookMetadataService());
+            await libraryB.InitializeAsync();
+            await new ReaderDataService(pathsB).InitializeAsync();
+            var syncB = new S3SyncService(pathsB, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var storedB = await syncB.LoadSettingsAsync();
+            await syncB.SyncAsync(storedB.DeviceId, settings with { DownloadBookFilesOnSync = false });
+
+            var remoteBook = Assert.Single((await libraryB.SearchPageAsync(pageIndex: 0, pageSize: 20)).Books);
+            var remoteFile = Assert.Single(remoteBook.Files);
+            var downloadEvents = new ConcurrentQueue<S3SyncFileProgress>();
+            var localPath = await syncB.EnsureBookFileDownloadedAsync(
+                storedB.DeviceId, settings, remoteFile, new CaptureProgress(downloadEvents));
+            Assert.True(File.Exists(localPath));
+
+            var bookDownloadProgress = downloadEvents
+                .Where(e => e.BookId == remoteBook.Id && e.TotalBytes > 0 && e.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
+                .ToArray();
+            Assert.NotEmpty(bookDownloadProgress);
+            Assert.Contains(bookDownloadProgress, e => e.Stage == S3SyncFileStage.Downloaded && e.CompletedBytes == e.TotalBytes);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class CaptureProgress(ConcurrentQueue<S3SyncFileProgress> events) : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string value) { }
+        public void Report(S3SyncFileProgress value) => events.Enqueue(value);
+    }
+
+    private sealed class AllowAllFeatureAccess : IDeviceFeatureAccess
+    {
+        public static readonly AllowAllFeatureAccess Instance = new();
+        public Task EnsureFeatureAsync(DeviceFeature feature, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class PassthroughSecretProtector : ISecretProtector
+    {
+        public byte[] Protect(byte[] plaintext) => plaintext.ToArray();
+        public byte[] Unprotect(byte[] ciphertext) => ciphertext.ToArray();
+    }
+
+    private sealed class MemorySyncObjectStore : ISyncObjectStore
+    {
+        private readonly ConcurrentDictionary<string, (byte[] Bytes, DateTimeOffset Modified)> _objects = new(StringComparer.Ordinal);
+
+        public Task TestWriteAsync(string prefix, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(_objects.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray());
+
+        public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<SyncObjectMetadata>>(_objects
+                .Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(kv => new SyncObjectMetadata(kv.Key, kv.Value.Modified, kv.Value.Bytes.Length))
+                .ToArray());
+
+        public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult(_objects.ContainsKey(key));
+
+        public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken cancellationToken, long rangeStart = 0)
+        {
+            if (!_objects.TryGetValue(key, out var entry))
+                throw new SyncObjectNotFoundException($"Missing key: {key}");
+            var start = rangeStart > 0 ? (int)Math.Min(rangeStart, entry.Bytes.Length) : 0;
+            var length = entry.Bytes.Length - start;
+            var stream = new MemoryStream(entry.Bytes, start, length, writable: false);
+            return Task.FromResult(new SyncObjectRead(stream, length, stream, rangeStart > 0, entry.Bytes.Length));
+        }
+
+        public async Task PutAsync(string key, Stream input, string contentType, CancellationToken cancellationToken, string? knownSha256 = null)
+        {
+            using var ms = new MemoryStream();
+            await input.CopyToAsync(ms, cancellationToken);
+            _objects[key] = (ms.ToArray(), DateTimeOffset.UtcNow);
+        }
+
+        public Task DeleteAsync(string key, CancellationToken cancellationToken)
+        {
+            _objects.TryRemove(key, out _);
+            return Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+}

@@ -64,6 +64,7 @@ struct NativeBookSeriesTile: View {
     let galleryMode: Bool
     let showRating: Bool
     let showSyncStatus: Bool
+    var transferProgress: NativeBookTransferProgress? = nil
     let enabled: Bool
     var selectionMode = false
     var selectedVolumeCount = 0
@@ -91,8 +92,10 @@ struct NativeBookSeriesTile: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if showSyncStatus, let status = front.syncStatus, NativeBookSyncBadge.isPending(status) {
-                        NativeBookSyncBadge(status: status).padding(5)
+                    let effectiveStatus = transferProgress?.badgeStatus ?? front.syncStatus
+                    if showSyncStatus, let status = effectiveStatus,
+                       transferProgress != nil || NativeBookSyncBadge.isPending(status) {
+                        NativeBookSyncBadge(status: status, transferProgress: transferProgress?.progress).padding(5)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -367,6 +370,7 @@ struct NativeBookSeriesOverlay: View {
                                     NativeBookTile(book: book, width: coverWidth,
                                                    showRating: store.preferences.showBookRating,
                                                    showSyncStatus: store.preferences.showBookSyncStatus,
+                                                   transferProgress: store.transferProgress(for: book.id),
                                                    coverFrameKey: volumeKey,
                                                    hideCover: store.isBookCoverHidden(forKey: volumeKey))
                                         .frame(width: coverWidth)

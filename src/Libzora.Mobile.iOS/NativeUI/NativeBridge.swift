@@ -350,6 +350,7 @@ final class NativeStore: ObservableObject {
         restorePendingReaderIfNeeded()
     }
     @Published var syncRun: NativeSyncRun?
+    @Published var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
     var syncSettingsCache: NativeSyncSettingsCache?
     @Published var requestedTab: Int?
     static let lastReaderKey = "libzora.reader.lastBookId"
@@ -543,6 +544,7 @@ final class NativeStore: ObservableObject {
             launchBrandOverlay?.isHidden = dataBusy
         case "syncRun": applySyncRun(event)
         case "syncProgress": applySyncProgress(event)
+        case "bookSyncProgress": applyBookSyncProgress(event)
         case "aiText":
             if let id = event.sessionId {
                 session.receiveAiStream(
@@ -554,13 +556,17 @@ final class NativeStore: ObservableObject {
             }
         case "restart":
             syncRun = nil
+            bookTransferProgress.removeAll()
             syncSettingsCache = nil
             memberPerksUnlocked = false
             restartRequired = true
             dismissLaunchBrandCover()
         case "toast": showToast(event.message ?? "", success: event.status == "success")
         case "accountChanged":
-            if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) { account = updated }
+            if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) {
+                if updated.scope != account?.scope { bookTransferProgress.removeAll() }
+                account = updated
+            }
         case "memberPerks": memberPerksUnlocked = event.enabled ?? false
         case "syncAccessChanged":
             syncSettingsCache = nil

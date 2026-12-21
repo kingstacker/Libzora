@@ -166,12 +166,20 @@ internal sealed partial class IOSNativeFrontend
 
         public void Report(S3SyncFileProgress progress)
         {
+            if (progress.BookId is { } bookId && progress.TotalBytes > 0)
+            {
+                var direction = progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded ? "download" : "upload";
+                var ratio = Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d);
+                Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
+                    ("direction", direction), ("progress", ratio)));
+            }
             var message = progress.Stage switch
             {
                 S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
                 S3SyncFileStage.Verifying => UiText.Get("正在校验 {0}…", progress.FileName),
                 S3SyncFileStage.Encrypting => UiText.Get("正在加密 {0}…", progress.FileName),
                 S3SyncFileStage.Uploading => UiText.Get("正在上传 {0}（{1:F1} MB）…", progress.FileName, progress.Bytes / 1_000_000d),
+                S3SyncFileStage.Downloading => UiText.Get("正在下载《{0}》…", progress.FileName),
                 _ => ""
             };
             Send(message, progress.Completed, progress.Total);

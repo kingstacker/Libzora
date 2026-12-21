@@ -76,4 +76,89 @@ public sealed partial class SettingsTests
         Assert.DoesNotContain(scope.Get<ComboBox>("SyncProviderBox").Items.OfType<ComboBoxItem>(), item =>
             item.Tag is SyncProviderDescriptor { Provider: SyncProvider.OfficialCloud });
     });
+
+    [Fact]
+    public Task OfficialCloudAllowsNeverExpiresGrantAndPreservesSyncGeneration() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International,
+            officialCloud: true, officialCloudSandbox: true);
+        var now = DateTimeOffset.UtcNow;
+        var user = new AccountUser(Guid.NewGuid(), "never_expires_reader");
+        var account = new AccountStatus(OfficialCloudQaProviderFactory.SandboxEndpoint, user, now.AddHours(1))
+            { SessionGeneration = 5 };
+        scope.Set("_syncAccountStatus", account);
+        scope.Set("_officialSyncActiveDevice", true);
+        scope.Set("_officialSyncOfferScope", new AccountChangeScope(user.Id, account.Region, account.ServerUrl, 5));
+        scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
+            1_000_000_000, 100_000_000, 0, ExpiresAt: null, Plan: "cloud", SyncOffered: true, NeverExpires: true, SyncGeneration: 4));
+        scope.Call("EnsureSyncProviderItems");
+        var picker = scope.Get<ComboBox>("SyncProviderBox");
+        picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item =>
+            item.Tag is SyncProviderDescriptor { Provider: SyncProvider.OfficialCloud });
+        scope.Call("UpdateSyncProviderControls");
+        scope.Call("UpdateS3SettingsDraftState");
+
+        Assert.True(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
+        var draft = scope.Call<S3SyncSettings>("ReadOfficialSyncSettings");
+        Assert.Equal(4L, draft.OfficialCloudGeneration);
+
+        var saved = await scope.Sync.LoadSettingsAsync();
+        scope.Set("_s3SyncStoredSettings", saved with
+        {
+            Settings = new S3SyncSettings
+            {
+                Provider = SyncProvider.OfficialCloud,
+                AccountRegion = AccountRegion.International,
+                OfficialCloudGeneration = 7,
+                Enabled = true,
+                ProviderChosenByUser = true,
+                EncryptionKey = "fixture-generation-key"
+            }
+        });
+        scope.Call("PopulateS3SyncControls", (object?)null);
+        var preserved = scope.Call<S3SyncSettings>("ReadOfficialSyncSettings");
+        Assert.Equal(7L, preserved.OfficialCloudGeneration);
+    });
+
+    [Fact]
+    public Task BookCardSyncIconHidesWhenSyncedAndOverlaysPieDuringTransfer() => Run(() =>
+    {
+        var book = new Book { Id = Guid.NewGuid(), Title = "Pie Test Book", Authors = "Author" };
+        using var card = new BookCardViewModel(book, Path.GetTempPath());
+        card.SetSyncStatusVisible(true);
+
+        card.SetSyncStatus(BookSyncStatus.NotSynced);
+        Assert.True(card.SyncStatusVisibility);
+        Assert.True(card.SyncNotSyncedVisibility);
+        Assert.False(card.SyncNotDownloadedVisibility);
+        Assert.False(card.HasSyncTransferProgress);
+        Assert.Null(card.SyncTransferPieGeometry);
+
+        card.SetSyncTransferProgress(0.45, isDownload: false);
+        Assert.True(card.SyncStatusVisibility);
+        Assert.True(card.HasSyncTransferProgress);
+        Assert.True(card.SyncNotSyncedVisibility);
+        Assert.NotNull(card.SyncTransferPieGeometry);
+
+        card.SetSyncTransferProgress(null);
+        card.SetSyncStatus(BookSyncStatus.Synced);
+        Assert.False(card.SyncStatusVisibility);
+        Assert.False(card.SyncSyncedVisibility);
+
+        card.SetSyncStatus(BookSyncStatus.NotDownloaded);
+        Assert.True(card.SyncStatusVisibility);
+        Assert.True(card.SyncNotDownloadedVisibility);
+        Assert.False(card.SyncNotSyncedVisibility);
+
+        card.SetSyncTransferProgress(0.7, isDownload: true);
+        Assert.True(card.SyncStatusVisibility);
+        Assert.True(card.HasSyncTransferProgress);
+        Assert.True(card.SyncNotDownloadedVisibility);
+        Assert.NotNull(card.SyncTransferPieGeometry);
+
+        card.SetSyncTransferProgress(null);
+        card.SetSyncStatus(BookSyncStatus.Downloaded);
+        Assert.False(card.SyncStatusVisibility);
+        return Task.CompletedTask;
+    });
 }

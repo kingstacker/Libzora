@@ -480,14 +480,34 @@ public sealed partial class S3SyncService : ISyncService
             }
             if (needsDownload && retainedScope is not null)
                 await InitializeRetainedBookNamesAsync(client, normalized, state, cancellationToken);
+            var fileProgress = progress as IProgress<S3SyncFileProgress>;
+            var downloadFileName = Path.GetFileName(file.RelativePath);
             var staged = needsDownload
                 ? await DownloadBlobToStagingAsync(
                     client,
                     normalized,
                     file.Sha256,
                     targetPath,
-                    cancellationToken)
+                    cancellationToken,
+                    fileProgress is null ? null : (received, total) =>
+                    {
+                        var effectiveTotal = total > 0 ? total : Math.Max(1, file.Size);
+                        fileProgress.Report(new(
+                            S3SyncFileStage.Downloading,
+                            0,
+                            1,
+                            downloadFileName,
+                            effectiveTotal,
+                            file.BookId,
+                            Math.Min(received, effectiveTotal),
+                            effectiveTotal));
+                    })
                 : null;
+            if (staged is not null && fileProgress is not null)
+            {
+                var finalBytes = Math.Max(1, file.Size);
+                fileProgress.Report(new(S3SyncFileStage.Downloaded, 1, 1, downloadFileName, finalBytes, file.BookId, finalBytes, finalBytes));
+            }
             try
             {
                 // Network I/O must not hold the library writer lease. Recheck

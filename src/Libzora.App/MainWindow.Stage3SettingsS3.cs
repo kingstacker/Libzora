@@ -167,6 +167,7 @@ public partial class MainWindow
             AccountRegion = _modules.DataRegion,
             AccountServerUrl = sameProvider ? saved.AccountServerUrl : "",
             AccountUserId = sameProvider ? saved.AccountUserId : Guid.Empty,
+            OfficialCloudGeneration = sameProvider ? saved.OfficialCloudGeneration : (_officialSyncOffer?.SyncGeneration ?? 0),
             ProviderChosenByUser = sameProvider && saved.ProviderChosenByUser,
             Enabled = S3SyncEnabledCheck.IsChecked == true,
             AutomaticSyncEnabled = S3AutomaticSyncCheck.IsChecked == true,
@@ -245,6 +246,35 @@ public partial class MainWindow
         {
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
             settings = await BindSyncRegionAsync(settings, linkedCancellation.Token);
+            if (settings.Provider == SyncProvider.OfficialCloud && settings.Enabled && _officialSyncOffer is { } offer)
+            {
+                if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud
+                    && _s3SyncStoredSettings.Settings.OfficialCloudGeneration != offer.SyncGeneration)
+                {
+                    if (OfficialSyncScope(_syncAccountStatus) is { } scope && _s3SyncService is S3SyncService officialSync)
+                    {
+                        var confirmedReset = await ConfirmAsync(
+                            T("云端同步"),
+                            T("云端同步已重置，请设置新密钥并重新确认同步。"),
+                            T("继续"));
+                        if (!confirmedReset)
+                        {
+                            SetLocalizedStatusText(S3SyncStatusText, null);
+                            return false;
+                        }
+                        await officialSync.PrepareOfficialCloudAfterResetAsync(scope, offer.SyncGeneration, linkedCancellation.Token);
+                        _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(linkedCancellation.Token);
+                        RefreshS3SyncIndicatorFromSettings();
+                        PopulateS3SyncControls();
+                        SetLocalizedStatusText(S3SyncStatusText, () => T("云端同步已重置，请设置新密钥并重新确认同步。"));
+                        return false;
+                    }
+                }
+                else if (_s3SyncStoredSettings.Settings.Provider != SyncProvider.OfficialCloud)
+                {
+                    settings = settings with { OfficialCloudGeneration = offer.SyncGeneration };
+                }
+            }
             if (settings.Provider == SyncProvider.ICloud && settings.Enabled)
             {
                 var readiness = await _s3SyncService.CheckProviderReadinessAsync(settings, linkedCancellation.Token);

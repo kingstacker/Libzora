@@ -637,6 +637,7 @@ public partial class MainWindow
         {
             _ = Dispatcher.UIThread.InvokeAsync(() => RunLifecycleS3SyncAsync());
         }
+        UpdateOfficialCloudChangeListener();
         await initialDeviceRefresh;
 
         // Startup layout can raise harmless change events. Equality checks in

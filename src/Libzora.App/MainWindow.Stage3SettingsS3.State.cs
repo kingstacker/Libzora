@@ -234,8 +234,11 @@ public partial class MainWindow
                 return;
             }
             var now = DateTimeOffset.UtcNow;
+            var effectiveIntervalMinutes = settings.Provider == SyncProvider.OfficialCloud
+                ? Math.Min(settings.IntervalMinutes, 5)
+                : settings.IntervalMinutes;
             if (_localSyncChanges.Delay(now) > TimeSpan.Zero ||
-                !AutomaticSyncCoordinator.IsDue(false, _lastS3SyncAt, now, settings.IntervalMinutes))
+                !AutomaticSyncCoordinator.IsDue(false, _lastS3SyncAt, now, effectiveIntervalMinutes))
                 return;
             await RunS3SyncAsync(silent: true);
         }

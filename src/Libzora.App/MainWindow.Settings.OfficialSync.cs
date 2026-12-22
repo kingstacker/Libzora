@@ -10,6 +10,8 @@ public partial class MainWindow
     private AccountChangeScope? _officialSyncOfferScope;
     private bool _officialSyncActiveDevice;
     private AccountChangeScope? _internalBetaSyncScope;
+    private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private bool _pendingRemoteSyncAfterReader;
 
     private static AccountChangeScope? OfficialSyncScope(AccountStatus? status) =>
         status is { Region: AccountRegion.International, RequiresDataRestart: false, User: { } user }
@@ -48,6 +50,7 @@ public partial class MainWindow
         _officialSyncActiveDevice = false;
         _internalBetaSyncScope = null;
         UpdateCloudSyncAvailability();
+        UpdateOfficialCloudChangeListener();
     }
 
     private async Task RefreshOfficialSyncOfferAsync()
@@ -134,6 +137,49 @@ public partial class MainWindow
             if (_lastS3SyncAt is null) _ = RunLifecycleS3SyncAsync();
             else ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
         }
+        UpdateOfficialCloudChangeListener();
+    }
+
+    private void UpdateOfficialCloudChangeListener()
+    {
+        if (_lifetimeCancellation.IsCancellationRequested)
+        {
+            _officialCloudChangeListener?.Configure(false, null, null);
+            return;
+        }
+        var settings = _s3SyncStoredSettings.Settings;
+        var scope = OfficialSyncScope(_syncAccountStatus);
+        var active = IsAutomaticS3SyncReady()
+            && settings.Provider == SyncProvider.OfficialCloud
+            && scope is not null
+            && OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service);
+        if (!active)
+        {
+            _officialCloudChangeListener?.Configure(false, null, null);
+            return;
+        }
+        if (_officialCloudChangeListener is null)
+        {
+            var listener = new OfficialCloudChangeListener(_modules.Accounts.Service, OnOfficialCloudRemoteChange);
+            _officialCloudChangeListener = listener;
+            _lifetimeCancellation.Token.Register(listener.Dispose);
+        }
+        _officialCloudChangeListener.Configure(true, scope, _s3SyncStoredSettings.DeviceId);
+    }
+
+    private void OnOfficialCloudRemoteChange(OfficialCloudChangeSignal signal)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_lifetimeCancellation.IsCancellationRequested || !IsAutomaticS3SyncReady()) return;
+            if (_readerDocument is not null || _readerIsPdf || _bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+            {
+                _pendingRemoteSyncAfterReader = true;
+                return;
+            }
+            _pendingRemoteSyncAfterReader = false;
+            _ = RunLifecycleS3SyncAsync();
+        });
     }
 
     private async void OfficialSyncRecheckButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

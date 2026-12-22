@@ -28,23 +28,7 @@ public sealed partial class AccountService
             throw error;
         }
 
-        if (Volatile.Read(ref _betaRouteVerified) == 0)
-        {
-            using var probe = new HttpRequestMessage(HttpMethod.Get,
-                AccountServerEndpoints.AppleStoreKitSandboxServerUrl + "/api/accounts/full-beta");
-            probe.Headers.Add("X-Libzora-Region", "international");
-            probe.Headers.Add(BetaHeader, "1");
-            using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
-            if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
-            {
-                var error = new HttpRequestException("Beta service unavailable.");
-                SoftwareLog.ErrorWithoutMessage("account.beta.probe", error,
-                    ("status", (int)result.StatusCode),
-                    ("marker", IsBetaResponse(result)));
-                throw error;
-            }
-            Volatile.Write(ref _betaRouteVerified, 1);
-        }
+        await EnsureBetaRouteVerifiedAsync(token);
 
         // The CAPTCHA retry copies headers from the first attempt.
         request.Headers.Remove(BetaHeader);
@@ -59,5 +43,24 @@ public sealed partial class AccountService
             ("status", statusCode),
             ("reason", "missing_marker"));
         throw markerError;
+    }
+
+    private async Task EnsureBetaRouteVerifiedAsync(CancellationToken token)
+    {
+        if (Volatile.Read(ref _betaRouteVerified) != 0) return;
+        using var probe = new HttpRequestMessage(HttpMethod.Get,
+            AccountServerEndpoints.AppleStoreKitSandboxServerUrl + "/api/accounts/full-beta");
+        probe.Headers.Add("X-Libzora-Region", "international");
+        probe.Headers.Add(BetaHeader, "1");
+        using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
+        if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
+        {
+            var error = new HttpRequestException("Beta service unavailable.");
+            SoftwareLog.ErrorWithoutMessage("account.beta.probe", error,
+                ("status", (int)result.StatusCode),
+                ("marker", IsBetaResponse(result)));
+            throw error;
+        }
+        Volatile.Write(ref _betaRouteVerified, 1);
     }
 }

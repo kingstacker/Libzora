@@ -112,6 +112,7 @@ public partial class MainWindow
             RefreshAccountNetworkPermit();
             _accountCenterView?.NotifyNetworkSettingsChanged();
             if (networkEnabled && RequiresInternalBetaForCloudSync) _ = RefreshOfficialSyncOfferAsync();
+            UpdateOfficialCloudChangeListener();
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
             Environment.SetEnvironmentVariable("LIBZORA_CALIBRE_CONVERT",

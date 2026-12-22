@@ -33,7 +33,7 @@ public partial class MobileShell : UserControl
     public static class AutoSyncGap
     {
         public static readonly TimeSpan OnStart = TimeSpan.Zero;
-        public static readonly TimeSpan OnResume = TimeSpan.FromMinutes(2);
+        public static readonly TimeSpan OnResume = TimeSpan.FromSeconds(30);
         public static readonly TimeSpan AfterReading = TimeSpan.Zero;
     }
 
@@ -144,6 +144,7 @@ public partial class MobileShell : UserControl
         if (_deviceChecksStarted) _ = CheckDevicesIfDueAsync();
         else StartDeviceChecks();
         RequestAutoSync(AutoSyncGap.OnStart);
+        SetRealtimeSyncForeground(true);
     }
 
     public void StartDeviceChecks()

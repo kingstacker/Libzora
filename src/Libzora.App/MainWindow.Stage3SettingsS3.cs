@@ -315,6 +315,7 @@ public partial class MainWindow
             else UpdateS3SettingsDraftState();
             if (IsAutomaticS3SyncReady()) ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
             else _s3LocalChangeSyncTimer.Stop();
+            UpdateOfficialCloudChangeListener();
             if (showStatus) SetLocalizedStatusText(S3SyncStatusText, () => T("云端同步设置已保存。"));
             return true;
         }

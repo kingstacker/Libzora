@@ -24,13 +24,13 @@ public sealed partial class AppDataMigrationService
         }
 
         var requiredLibraries = copiedDatabases
-            .Where(path => Path.GetFileName(path) is "libzora.db" or "kkindle.db")
+            .Where(path => Path.GetFileName(path) == "libzora.db")
             .ToArray();
         if (requiredLibraries.Length == 0)
             throw new InvalidDataException("迁移数据中缺少书库数据库。");
 
-        var activeDatabase = InstallationDataCompatibility.ResolveDatabase(Path.Combine(
-            root, activeDataRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        var activeDatabase = Path.Combine(
+            root, activeDataRelativePath.Replace('/', Path.DirectorySeparatorChar), "libzora.db");
         if (!File.Exists(activeDatabase))
             throw new InvalidDataException("迁移后的主书库数据库缺失。");
 
@@ -58,13 +58,13 @@ public sealed partial class AppDataMigrationService
 
     private static IEnumerable<string> FindLibraryDatabases(string root)
     {
-        var active = InstallationDataCompatibility.ResolveDatabase(Path.Combine(root, "data"));
+        var active = Path.Combine(root, "data", "libzora.db");
         if (File.Exists(active)) yield return active;
         var regions = Path.Combine(root, "regions");
         if (!Directory.Exists(regions)) yield break;
         foreach (var region in Directory.EnumerateDirectories(regions))
         {
-            var database = InstallationDataCompatibility.ResolveDatabase(Path.Combine(region, "data"));
+            var database = Path.Combine(region, "data", "libzora.db");
             if (File.Exists(database)) yield return database;
         }
     }

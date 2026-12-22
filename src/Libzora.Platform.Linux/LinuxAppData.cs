@@ -1,5 +1,3 @@
-using Libzora.Infrastructure;
-
 namespace Libzora.Platform.Linux;
 
 public static class LinuxAppData
@@ -11,8 +9,7 @@ public static class LinuxAppData
         var dataHome = !string.IsNullOrWhiteSpace(xdgDataHome) && Path.IsPathRooted(xdgDataHome)
             ? xdgDataHome
             : Path.Combine(home, ".local", "share");
-        return InstallationDataCompatibility.ResolveRoot(
-            Path.Combine(dataHome, "Libzora"), Path.Combine(dataHome, "Kkindle"));
+        return Path.Combine(dataHome, "Libzora");
     }
 
     public static string ResolveConfigurationDirectory()
@@ -22,9 +19,7 @@ public static class LinuxAppData
         var configHome = !string.IsNullOrWhiteSpace(xdgConfigHome) && Path.IsPathRooted(xdgConfigHome)
             ? xdgConfigHome
             : Path.Combine(home, ".config");
-        var current = Path.Combine(configHome, "Libzora");
-        AppRootConfiguration.EnsureConfigurationMigrated(Path.Combine(configHome, "Kkindle"), current);
-        return current;
+        return Path.Combine(configHome, "Libzora");
     }
 
     private static string ResolveHome()

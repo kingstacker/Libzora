@@ -49,9 +49,7 @@ internal static class IOSMobileHost
         var dataHome = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         // Reuse the existing phone sandbox library + Keychain namespace without
         // migrating its login, membership cache, sync profile or reading data.
-        var root = AccountServerEndpoints.IsFullBetaBuild ? Path.Combine(dataHome, DataFolder)
-            : InstallationDataCompatibility.ResolveRoot(
-                Path.Combine(dataHome, DataFolder), Path.Combine(dataHome, "Kkindle"));
+        var root = Path.Combine(dataHome, DataFolder);
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
         var ttsCacheDirectory = Path.Combine(CacheDirectory, DataFolder, "tts");

@@ -69,16 +69,14 @@ public sealed class MobileOnboardingUpgradeTests : IDisposable
     }
 
     [Fact]
-    public void LegacyMobileRootAndUnselectedRegionRetainWelcomeAndReaderPreferences()
+    public void ExistingMobileRootAndUnselectedRegionRetainWelcomeAndReaderPreferences()
     {
-        var oldRoot = Path.Combine(_root, "Kkindle");
-        Directory.CreateDirectory(oldRoot);
-        File.WriteAllText(Path.Combine(oldRoot, "mobile-preferences.json"), "{\"ReaderFontScale\":1.4,\"UiLanguage\":\"en-US\"}");
+        var root = Path.Combine(_root, "Libzora");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "mobile-preferences.json"), "{\"ReaderFontScale\":1.4,\"UiLanguage\":\"en-US\"}");
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var resolved = InstallationDataCompatibility.ResolveRoot(Path.Combine(_root, "Libzora"), oldRoot);
-            Assert.Equal(oldRoot, resolved);
-            var installation = new AppPaths(resolved);
+            var installation = new AppPaths(root);
             Assert.Equal(AccountRegion.China, AccountRegionPaths.ReadActiveRegion(installation));
             var store = new MobilePreferencesStore(installation);
             store.Load();
@@ -86,7 +84,6 @@ public sealed class MobileOnboardingUpgradeTests : IDisposable
             Assert.Equal(1.4, store.Current.ReaderFontScale);
             Assert.Equal("en-US", store.Current.UiLanguage);
         }
-        Assert.False(Directory.Exists(Path.Combine(_root, "Libzora")));
     }
 
     [Fact]

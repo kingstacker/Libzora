@@ -10,15 +10,12 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
 {
     private readonly string _root = TestHelpers.CreateTempDirectory();
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task UnselectedLegacyInstallationRetainsBooksMetadataFilesAndWelcome(bool oldBrand)
+    [Fact]
+    public async Task UnselectedInstallationRetainsBooksMetadataFilesAndWelcome()
     {
-        var oldRoot = Path.Combine(_root, oldBrand ? "Kkindle" : "Libzora");
-        Directory.CreateDirectory(Path.Combine(oldRoot, "data"));
-        if (oldBrand) File.WriteAllBytes(Path.Combine(oldRoot, "data", "kkindle.db"), []);
-        var original = new AppPaths(oldRoot);
+        var installationRoot = Path.Combine(_root, "Libzora");
+        Directory.CreateDirectory(Path.Combine(installationRoot, "data"));
+        var original = new AppPaths(installationRoot);
         var library = new SqliteBookLibraryService(original, new BookMetadataService());
         await library.InitializeAsync();
         var book = await ImportBook(library);
@@ -31,13 +28,12 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var resolved = InstallationDataCompatibility.ResolveRoot(Path.Combine(_root, "Libzora"), Path.Combine(_root, "Kkindle"));
-            var installation = new AppPaths(resolved);
+            var installation = new AppPaths(installationRoot);
             var region = AccountRegionPaths.ReadActiveRegion(installation);
             Assert.Equal(AccountRegion.China, region);
             var paths = AccountRegionPaths.ForRegion(installation, region);
             Assert.Equal(original.Database, paths.Database);
-            Assert.Equal(oldBrand ? "kkindle.db" : "libzora.db", Path.GetFileName(paths.Database));
+            Assert.Equal("libzora.db", Path.GetFileName(paths.Database));
             var restored = Assert.Single(await new SqliteBookLibraryService(paths, new BookMetadataService()).SearchAsync());
             Assert.Equal(book.Id, restored.Id);
             Assert.Equal("Upgrade fixture", restored.Title);
@@ -55,7 +51,7 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
             Assert.False(File.Exists(Path.Combine(installation.Data, "account-session.json")));
         }
         Assert.Equal(settingsBefore, await File.ReadAllBytesAsync(original.Settings));
-        Assert.False(Directory.Exists(Path.Combine(oldRoot, "regions", "international")));
+        Assert.False(Directory.Exists(Path.Combine(installationRoot, "regions", "international")));
     }
 
     [Theory]
@@ -119,16 +115,13 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyDatabaseWalAndRelocationRemainStartableWithoutRenamingOrOverwriting()
+    public async Task DatabaseWalAndRelocationRemainStartableWithoutOverwriting()
     {
-        var source = Path.Combine(_root, "Kkindle");
-        Directory.CreateDirectory(Path.Combine(source, "data"));
-        var database = Path.Combine(source, "data", "kkindle.db");
-        File.WriteAllBytes(database, []);
+        var source = Path.Combine(_root, "Libzora");
         var paths = new AppPaths(source);
         var library = new SqliteBookLibraryService(paths, new BookMetadataService());
         await library.InitializeAsync();
-        await using var writer = new SqliteConnection($"Data Source={database};Pooling=False");
+        await using var writer = new SqliteConnection($"Data Source={paths.Database};Pooling=False");
         await writer.OpenAsync();
         using (var command = writer.CreateCommand())
         {
@@ -137,38 +130,29 @@ public sealed class UpgradeDataCompatibilityTests : IDisposable
         }
         var book = await ImportBook(library);
         await new AppSettingsStore(paths).SaveAsync(new AppSettings { OnboardingCompleted = true });
-        Assert.True(File.Exists(database + "-wal"));
-        var upgraded = new AppPaths(InstallationDataCompatibility.ResolveRoot(Path.Combine(_root, "Libzora"), source));
-        Assert.Equal(book.Id, Assert.Single(await new SqliteBookLibraryService(upgraded, new BookMetadataService()).SearchAsync()).Id);
-        Assert.False(File.Exists(Path.Combine(source, "data", "libzora.db")));
+        Assert.True(File.Exists(paths.Database + "-wal"));
 
         var config = Path.Combine(_root, "configuration");
         var target = Path.Combine(_root, "relocated");
-        var result = await new AppDataMigrationService(upgraded, config).MigrateAsync(target);
+        var result = await new AppDataMigrationService(paths, config).MigrateAsync(target);
         Assert.Equal(1, result.BookCount);
         var relocated = new AppPaths(AppRootConfiguration.ResolveRoot(config));
-        Assert.Equal("kkindle.db", Path.GetFileName(relocated.Database));
+        Assert.Equal("libzora.db", Path.GetFileName(relocated.Database));
         Assert.Equal(book.Id, Assert.Single(await new SqliteBookLibraryService(relocated, new BookMetadataService()).SearchAsync()).Id);
         Assert.True(new AppSettingsStore(relocated).LoadSynchronously().OnboardingCompleted);
-        Assert.True(File.Exists(database));
+        Assert.True(File.Exists(paths.Database));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new AppDataMigrationService(relocated, config).MigrateAsync(target));
         Assert.Equal(book.Id, Assert.Single(await new SqliteBookLibraryService(relocated, new BookMetadataService()).SearchAsync()).Id);
     }
 
     [Fact]
-    public void ExistingCurrentRootsAndDatabasesNeverGetReplacedByOldBrandData()
+    public void DatabasePathAlwaysUsesLibzoraDb()
     {
         var current = Path.Combine(_root, "Libzora");
-        var legacy = Path.Combine(_root, "Kkindle");
-        Directory.CreateDirectory(Path.Combine(legacy, "data"));
-        File.WriteAllText(Path.Combine(legacy, "data", "kkindle.db"), "old fixture");
-        Directory.CreateDirectory(Path.Combine(current, "regions", "international", "data"));
-        File.WriteAllText(Path.Combine(current, "regions", "international", "data", "libzora.db"), "new fixture");
-        Assert.Equal(current, InstallationDataCompatibility.ResolveRoot(current, legacy));
-        File.WriteAllText(Path.Combine(legacy, "data", "libzora.db"), "current fixture");
-        Assert.Equal("libzora.db", Path.GetFileName(new AppPaths(legacy).Database));
-        Assert.Equal("old fixture", File.ReadAllText(Path.Combine(legacy, "data", "kkindle.db")));
+        Directory.CreateDirectory(Path.Combine(current, "data"));
+        Assert.Equal("libzora.db", Path.GetFileName(new AppPaths(current).Database));
+        Assert.False(InstallationDataCompatibility.HasPersistedData(current));
     }
 
     [Fact]

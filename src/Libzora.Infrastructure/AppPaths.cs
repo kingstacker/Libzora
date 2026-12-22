@@ -26,7 +26,7 @@ public sealed class AppPaths
         // Plugins and their private data are per installation as well.
         Plugins = Path.Combine(Root, "plugins");
         PluginData = Path.Combine(Root, "plugin-data");
-        Database = InstallationDataCompatibility.ResolveDatabase(Data);
+        Database = Path.Combine(Data, "libzora.db");
         Settings = Path.Combine(Data, "app-settings.json");
     }
 

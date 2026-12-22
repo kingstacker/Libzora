@@ -16,9 +16,7 @@ public static class MacOSAppData
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(home))
             throw new InvalidOperationException("The current macOS user has no home directory.");
-        var support = Path.Combine(home, "Library", "Application Support");
-        return InstallationDataCompatibility.ResolveRoot(
-            Path.Combine(support, "Libzora"), Path.Combine(support, "Kkindle"));
+        return Path.Combine(home, "Library", "Application Support", "Libzora");
     }
 
     /// <summary>

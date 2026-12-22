@@ -103,9 +103,9 @@ public sealed partial class KindleAnnotationSyncService
 
     private static Guid? OwnedBookmarkId(string id)
     {
-        var start = id.StartsWith("libzora.bookmark.", StringComparison.Ordinal) ? "libzora.bookmark.".Length
-            : id.StartsWith("kkindle.bookmark.", StringComparison.Ordinal) ? "kkindle.bookmark.".Length : 0;
-        return start > 0 && Guid.TryParseExact(id.AsSpan(start), "N", out var guid) ? guid : null;
+        const string prefix = "libzora.bookmark.";
+        return id.StartsWith(prefix, StringComparison.Ordinal)
+            && Guid.TryParseExact(id.AsSpan(prefix.Length), "N", out var guid) ? guid : null;
     }
 
     private static int BuildBookmarkMutations(BookContext context, JsonObject bookData, string bookId,

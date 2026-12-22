@@ -65,13 +65,15 @@ internal sealed partial class OfficialCloudWorkerUpload
         return status.MaxObjectBytes.Value;
     }
 
-    private async Task<CloudWorkerStatus> StatusAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token)
+    private async Task<CloudWorkerStatus> StatusAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token,
+        bool useServerTime = true)
     {
         using var response = await ControlAsync(scope, HttpMethod.Get, "uploads/status?uploadId=" + id.ToString("D"), null, token);
-        return await ReadStatusAsync(response, bytes, id, token);
+        return await ReadStatusAsync(response, bytes, id, token, useServerTime);
     }
 
-    private async Task<CloudWorkerStatus> ReadStatusAsync(HttpResponseMessage response, long bytes, Guid? expectedId, CancellationToken token)
+    private async Task<CloudWorkerStatus> ReadStatusAsync(HttpResponseMessage response, long bytes, Guid? expectedId, CancellationToken token,
+        bool useServerTime = true)
     {
         if (expectedId is not null && response.StatusCode == HttpStatusCode.NotFound)
             throw new CloudUploadTerminatedException();
@@ -85,7 +87,11 @@ internal sealed partial class OfficialCloudWorkerUpload
             || received.Length > count || received.Distinct().Count() != received.Length || received.Any(x => x < 1 || x > count)
             || status.State is not ("pending" or "completing" or "ready" or "retired") || status.State == "ready" && received.Length != count)
             throw InvalidWire();
-        if (status.State == "retired" || status.State != "ready" && status.CompleteBy <= _clock.GetUtcNow())
+        // Abort may discard a checkpoint only on server-confirmed expiry.
+        // A missing Date header cannot prove expiry, and a fast local clock
+        // must never orphan an upload that is still live on the server.
+        var now = useServerTime ? response.Headers.Date : _clock.GetUtcNow();
+        if (status.State == "retired" || status.State != "ready" && status.CompleteBy <= now)
             throw new CloudUploadTerminatedException();
         return status;
     }

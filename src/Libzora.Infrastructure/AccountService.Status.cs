@@ -14,6 +14,7 @@ public sealed partial class AccountService
             && (snapshot.ExpiresAt is null || snapshot.ExpiresAt > _clock.GetUtcNow())) return snapshot;
         AccountChangeScope scope;
         string sessionToken;
+        RegionalAccountConnection? expectedConnection;
         HttpRequestMessage request;
         await _gate.WaitAsync(cancellationToken);
         try
@@ -23,6 +24,7 @@ public sealed partial class AccountService
                 || _session is not { } session) return Status();
             scope = new AccountChangeScope(session.User.Id, _region, _serverUrl, _sessionGeneration);
             sessionToken = session.Token;
+            expectedConnection = _connections.GetValueOrDefault(_region);
             request = Request(HttpMethod.Get, _serverUrl, "session", sessionToken);
         }
         finally { _gate.Release(); }
@@ -48,7 +50,7 @@ public sealed partial class AccountService
                 else await SetAsync(scope.ServerUrl, new AccountSessionResponse
                 {
                     User = info!.User!, Token = sessionToken, ExpiresAt = info.ExpiresAt, Region = scope.Region
-                }, cancellationToken);
+                }, cancellationToken, newAuthentication: false, expectedConnection: expectedConnection);
                 return Status();
             }
             finally { _gate.Release(); }

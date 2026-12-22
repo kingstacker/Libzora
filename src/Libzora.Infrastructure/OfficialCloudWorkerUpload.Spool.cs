@@ -55,7 +55,8 @@ internal sealed partial class OfficialCloudWorkerUpload
     {
         if (!Directory.Exists(_spool)) return null;
         RejectLink(_spool);
-        foreach (var directory in Directory.EnumerateDirectories(_spool).Take(512))
+        foreach (var directory in Directory.EnumerateDirectories(_spool)
+            .Where(candidate => File.Exists(Path.Combine(candidate, ManifestFile))))
         {
             token.ThrowIfCancellationRequested();
             if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out var id)
@@ -73,7 +74,7 @@ internal sealed partial class OfficialCloudWorkerUpload
         return null;
     }
 
-    internal async Task AbortAsync(AccountChangeScope scope, Guid id, string key, bool createOnly, string? ifMatch,
+    internal async Task<Guid?> AbortAsync(AccountChangeScope scope, Guid id, string key, bool createOnly, string? ifMatch,
         CancellationToken token)
     {
         ValidateArguments(id, key, createOnly, ifMatch);
@@ -85,6 +86,22 @@ internal sealed partial class OfficialCloudWorkerUpload
         var state = await ReadManifestAsync(directory, scope, id, key, createOnly, ifMatch, token);
         if (state.UploadId is { } uploadId)
         {
+            // A frozen completion can keep rejecting abort after its deadline.
+            // Verify the account-bound terminal state before discarding only our
+            // local checkpoint; the server retains the object and cleanup debt.
+            Guid? published = null;
+            var terminal = false;
+            try
+            {
+                terminal = (await StatusAsync(scope, uploadId, state.Bytes, token, useServerTime: true)).State == "ready";
+                if (terminal) published = uploadId;
+            }
+            catch (CloudUploadTerminatedException) { terminal = true; }
+            if (terminal)
+            {
+                DiscardContents(directory);
+                return published;
+            }
             using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/abort",
                 EncodeControl(new CloudWorkerId(uploadId), CloudWorkerJson.Default.CloudWorkerId), token);
             var code = response.Headers.TryGetValues("X-Libzora-Error", out var errors) ? errors.FirstOrDefault() : null;
@@ -94,8 +111,14 @@ internal sealed partial class OfficialCloudWorkerUpload
                 RequireStatus(response);
                 if (response.StatusCode != System.Net.HttpStatusCode.NoContent) throw InvalidWire();
             }
+            if (code == "cloud_upload_completed")
+            {
+                DiscardContents(directory);
+                return uploadId;
+            }
         }
         DiscardContents(directory);
+        return null;
     }
 
     private string OperationDirectory(Guid id) => Path.Combine(_spool, id.ToString("N"));

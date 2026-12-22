@@ -272,8 +272,9 @@ public sealed partial class AccountService : IDisposable
     {
         var connection = ResolveConnection(region, _connections.GetValueOrDefault(region));
         var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [region] = connection };
-        var saved = await _store.SaveAsync(region, updated, cancellationToken);
-        if (_region != region)
+        var saved = await _store.SaveAsync(region, updated, cancellationToken, newAuthentication: false, updateConnection: false);
+        connection = ResolveConnection(region, saved.GetValueOrDefault(region));
+        if (_region != region || _session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id)
         {
             LocalGrantEnding?.Invoke(null, null);
             _pendingRegistration = null;
@@ -350,7 +351,7 @@ public sealed partial class AccountService : IDisposable
             EnsureSuccess(response, AccountErrorContext.Login);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region);
-            await SetAsync(endpoint, session, cancellationToken);
+            await SetAsync(endpoint, session, cancellationToken, newAuthentication: true);
             return Status();
         }
         finally { _gate.Release(); }
@@ -365,6 +366,7 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(token);
+            await RefreshMutationConnectionAsync(token);
             var session = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
             token.ThrowIfCancellationRequested();
@@ -385,6 +387,7 @@ public sealed partial class AccountService : IDisposable
                     throw new ArgumentException("Apple 验证请求已过期或无效，请重试。");
                 currentPassword = "";
             }
+            var mutationConnection = _connections.GetValueOrDefault(_region);
             using var request = Request(HttpMethod.Post, _serverUrl, "profile", session.Token);
             request.Content = JsonContent.Create(new AccountProfileUpdate
             {
@@ -398,7 +401,22 @@ public sealed partial class AccountService : IDisposable
             var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
             if (user.Id != session.User.Id || user.Username != username || user.Email != session.User.Email)
                 throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = user, Token = session.Token, ExpiresAt = session.ExpiresAt }, CancellationToken.None);
+            await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = user, Token = session.Token, ExpiresAt = session.ExpiresAt }, CancellationToken.None, newAuthentication: false);
+            if (_session is { } canonical && canonical.User != user
+                && _connections.GetValueOrDefault(_region)?.AuthenticationRevision == mutationConnection?.AuthenticationRevision)
+            {
+                // Another writer changed the content revision during the POST.
+                // Resolve once from the authoritative server, not from a stale local profile.
+                var expected = _connections.GetValueOrDefault(_region);
+                using var reconcile = Request(HttpMethod.Get, _serverUrl, "session", canonical.Token);
+                using var reply = await SendAsync(reconcile, CancellationToken.None);
+                await EnsureAccountChangeSuccessAsync(reply, CancellationToken.None);
+                var info = await ReadAsync(reply, AccountJsonContext.Default.AccountSessionInfo, CancellationToken.None);
+                if (info.Region != _region || info.User?.Id != session.User.Id || !AccountValidation.IsUsername(info.User.Username)
+                    || info.ExpiresAt <= _clock.GetUtcNow()) throw new InvalidOperationException("账号服务返回了无效的账号资料。");
+                await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = info.User,
+                    Token = canonical.Token, ExpiresAt = info.ExpiresAt }, CancellationToken.None, expectedConnection: expected);
+            }
             return Status();
         }
         finally { _gate.Release(); }
@@ -412,6 +430,7 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(token);
+            await RefreshMutationConnectionAsync(token);
             var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
             token.ThrowIfCancellationRequested();
@@ -466,6 +485,7 @@ public sealed partial class AccountService : IDisposable
         try
         {
             await LoadAsync(token);
+            await RefreshMutationConnectionAsync(token);
             var session = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
             token.ThrowIfCancellationRequested();
@@ -523,8 +543,8 @@ public sealed partial class AccountService : IDisposable
     {
         if (_localClearPending)
         {
-            try { _connections = await _store.SaveAsync(_region, _connections, token); _localClearPending = false; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException) { }
+            try { _connections = await _store.SaveAsync(_region, _connections, token, newAuthentication: false); _localClearPending = false; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException) { }
         }
         if (!_loaded)
         {
@@ -552,6 +572,23 @@ public sealed partial class AccountService : IDisposable
             _serverUrl = connection.ServerUrl;
         }
         _ = Status();
+    }
+
+    private async Task RefreshMutationConnectionAsync(CancellationToken token)
+    {
+        // Coordinate the content revision before sending a mutation. Do not
+        // adopt another login or region's bearer token merely to finish an old form.
+        var (_, persisted) = await _store.LoadAsync(token);
+        var previous = _connections.GetValueOrDefault(_region);
+        var latest = persisted.GetValueOrDefault(_region);
+        if (previous?.Session is { } current && latest?.Session is { } saved
+            && current.Token == saved.Token && current.User.Id == saved.User.Id
+            && previous.ServerUrl == latest.ServerUrl && previous.AuthenticationRevision == latest.AuthenticationRevision)
+        {
+            _connections[_region] = latest;
+            _session = latest.Session;
+            _serverUrl = latest.ServerUrl;
+        }
     }
 
     private string DefaultEndpoint(AccountRegion region) => _productionAccounts
@@ -582,14 +619,15 @@ public sealed partial class AccountService : IDisposable
             ?? AccountServerEndpoints.IsLegacyDevelopmentDefault(region, connection.ServerUrl);
         // A stored token is always bound to its stored server, even if a release
         // or environment override changes the configured default endpoint.
-        if (connection.Session is null && followsDefault) return new(DefaultEndpoint(region), null, true);
-        return new(connection.ServerUrl, connection.Session, followsDefault, connection.ProtectedSession);
+        if (connection.Session is null && followsDefault)
+            return new(DefaultEndpoint(region), null, true, revision: connection.Revision, authenticationRevision: connection.AuthenticationRevision);
+        return new(connection.ServerUrl, connection.Session, followsDefault, connection.ProtectedSession, connection.Revision, connection.AuthenticationRevision);
     }
 
     private async Task SetAsync(string server, AccountSessionResponse? session, CancellationToken token,
-        bool expiredNaturally = false)
+        bool expiredNaturally = false, bool newAuthentication = false, RegionalAccountConnection? expectedConnection = null)
     {
-        var previous = _connections.GetValueOrDefault(_region);
+        var previous = expectedConnection ?? _connections.GetValueOrDefault(_region);
         var followsDefault = previous is not null && string.Equals(previous.ServerUrl, server, StringComparison.Ordinal)
             ? previous.UsesDefaultServerUrl == true
             : string.Equals(DefaultEndpoint(_region), server, StringComparison.Ordinal);
@@ -602,7 +640,7 @@ public sealed partial class AccountService : IDisposable
                 LocalGrantEnding?.Invoke(Status(), LocalPerksSessionBinding());
             else
                 LocalGrantEnding?.Invoke(null, null);
-            var cleared = new RegionalAccountConnection(server, null, followsDefault, protectedSession: null);
+            var cleared = new RegionalAccountConnection(server, null, followsDefault, protectedSession: null, previous?.Revision, previous?.AuthenticationRevision);
             var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = cleared };
             if (_session is not null || _serverUrl != server)
                 AdvanceAccountSession();
@@ -611,19 +649,19 @@ public sealed partial class AccountService : IDisposable
             _session = null;
             ForgetRegistration();
             _pendingPasswordReset = null;
-            _store.MarkCleared(_region);
+            _localClearPending = true;
             NotifyStatusChanged();
             Exception? persistFailure = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 try
                 {
-                    _connections = await _store.SaveAsync(_region, _connections, CancellationToken.None);
+                    _connections = await _store.SaveAsync(_region, _connections, CancellationToken.None, newAuthentication: false, expectedConnection: previous);
                     _localClearPending = false;
                     persistFailure = null;
                     break;
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
                 {
                     persistFailure = error;
                 }
@@ -633,17 +671,18 @@ public sealed partial class AccountService : IDisposable
                 _localClearPending = true;
                 const string message = "本机当前登录已停用，但清除本地会话文件失败，请检查存储空间后重试。";
                 DeviceInvalidated?.Invoke(this, new(message));
-                throw new InvalidOperationException(message, persistFailure);
+                throw new InvalidOperationException(message, persistFailure.InnerException is AggregateException aggregate ? aggregate : persistFailure);
             }
             return;
         }
 
-        var connection = new RegionalAccountConnection(server, session, followsDefault, protectedSession: null);
+        var connection = new RegionalAccountConnection(server, session, followsDefault, protectedSession: null, previous?.Revision, previous?.AuthenticationRevision);
         var next = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
-        var saved = await _store.SaveAsync(_region, next, token);
+        var saved = await _store.SaveAsync(_region, next, token, newAuthentication: newAuthentication, expectedConnection: previous);
+        connection = ResolveConnection(_region, saved.GetValueOrDefault(_region));
         _localClearPending = false;
-        if (_session?.User.Id != session.User.Id || _serverUrl != server) LocalGrantEnding?.Invoke(null, null);
-        if (_session?.Token != session.Token || _session?.User.Id != session.User.Id || _serverUrl != server)
+        if (_session?.User.Id != connection.Session?.User.Id || _serverUrl != connection.ServerUrl) LocalGrantEnding?.Invoke(null, null);
+        if (_session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id || _serverUrl != connection.ServerUrl)
             AdvanceAccountSession();
         _connections = saved;
         _serverUrl = connection.ServerUrl;

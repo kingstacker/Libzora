@@ -20,6 +20,9 @@ public partial class MobileShell
     private TimeSpan _automaticMinimumGap;
     private DateTimeOffset _automaticDueAt;
     private long _automaticNotificationVersion;
+    private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private volatile bool _realtimeForeground;
+    private long _realtimeConfigRevision;
 
     /// <summary>The native host retains progress/background lifetime, but must use RunAutomaticAsync.</summary>
     public Func<S3SyncStoredSettings, MobileSync.AutomaticRequest, CancellationToken,
@@ -50,6 +53,71 @@ public partial class MobileShell
         // Notifications may run under the account gate. Never invoke provider
         // cancellation callbacks synchronously while that gate is held.
         if (previous is not null) _ = previous.CancelAsync();
+        RefreshRealtimeSyncListener();
+    }
+
+    public void SetRealtimeSyncForeground(bool foreground)
+    {
+        _realtimeForeground = foreground;
+        if (!foreground)
+        {
+            Interlocked.Increment(ref _realtimeConfigRevision);
+            _officialCloudChangeListener?.Configure(false, null, null);
+            return;
+        }
+        RefreshRealtimeSyncListener();
+    }
+
+    public void RefreshRealtimeSyncListener()
+    {
+        var revision = Interlocked.Increment(ref _realtimeConfigRevision);
+        if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked
+            || !OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service))
+        {
+            _officialCloudChangeListener?.Configure(false, null, null);
+            return;
+        }
+        _ = RefreshRealtimeSyncListenerCoreAsync(revision);
+    }
+
+    private async Task RefreshRealtimeSyncListenerCoreAsync(long revision)
+    {
+        try
+        {
+            var token = _services.NetworkPermit;
+            if (token.IsCancellationRequested || _modules.IsDisposed) return;
+            var account = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: token);
+            if (revision != Interlocked.Read(ref _realtimeConfigRevision) || !_realtimeForeground || _modules.IsDisposed)
+                return;
+            if (account is not { IsLoggedIn: true, Region: AccountRegion.International, RequiresDataRestart: false, User: { } user }
+                || account.ExpiresAt <= DateTimeOffset.UtcNow
+                || _modules.DataRegion != AccountRegion.International)
+            {
+                _officialCloudChangeListener?.Configure(false, null, null);
+                return;
+            }
+            var service = _modules.Sync.Service;
+            var target = _services.RequireSyncBuyout && service is S3SyncService nativeService
+                ? await nativeService.LoadLocalConnectionProfileAsync(token)
+                : await service.LoadSettingsAsync(token);
+            if (revision != Interlocked.Read(ref _realtimeConfigRevision) || !_realtimeForeground || _modules.IsDisposed)
+                return;
+            var active = !target.Suspended
+                && target.Settings is { Provider: SyncProvider.OfficialCloud, Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true };
+            if (!active)
+            {
+                _officialCloudChangeListener?.Configure(false, null, null);
+                return;
+            }
+            var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+            var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
+                _modules.Accounts.Service,
+                _ => RequestAutoSync(TimeSpan.Zero));
+            listener.Configure(true, scope, target.DeviceId);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+        }
     }
 
     /// <summary>Lifecycle requests stay quiet; local changes bypass only that routine interval.</summary>

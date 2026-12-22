@@ -78,4 +78,48 @@ public sealed partial class AccountService
 
     internal static Task<T> ReadOfficialCloudUploadControlAsync<T>(HttpResponseMessage reply, JsonTypeInfo<T> metadata, CancellationToken token) =>
         ReadAsync(reply, metadata, token, maximumBytes: 16 * 1024);
+
+    internal async Task<HttpResponseMessage> OpenOfficialCloudEventsAsync(
+        AccountChangeScope scope, Uri accountOrigin, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(accountOrigin, "api/cloud-sync/events"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (!CanSendOfficialCloudUpload(scope, accountOrigin))
+                throw new SyncAuthExpiredException("Official cloud events account changed or expired.");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session!.Token);
+            request.Headers.Add("X-Libzora-Region", "international");
+        }
+        finally { _gate.Release(); }
+
+        if (FullBeta)
+        {
+            await EnsureBetaRouteVerifiedAsync(token);
+            request.Headers.Remove(BetaHeader);
+            request.Headers.Add(BetaHeader, "1");
+        }
+
+        // Use a dedicated infinite-timeout streaming client when AccountService owns its HTTP handler.
+        using var streamClient = _ownsHttp ? OfficialCloudHttpPool.For(this).Events() : null;
+        var client = streamClient ?? _http;
+        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        try
+        {
+            if (FullBeta && !IsBetaResponse(response))
+            {
+                Volatile.Write(ref _betaRouteVerified, 0);
+                throw new HttpRequestException("Unexpected Beta response.");
+            }
+            await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
 }

@@ -108,6 +108,7 @@ internal sealed partial class IOSNativeFrontend
                 _ = RefreshMemberPerksAsync(force: false);
                 shell.RequestAutoSync(MobileShell.AutoSyncGap.OnResume);
             }
+            shell.SetRealtimeSyncForeground(true);
         }));
         _observers.Add(UIApplication.Notifications.ObserveWillResignActive((_, _) =>
         {
@@ -125,6 +126,7 @@ internal sealed partial class IOSNativeFrontend
         _observers.Add(UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
         {
             checkAccountsOnActivation = true;
+            shell.SetRealtimeSyncForeground(false);
             PauseReaderSurfaceRendering(_reader);
             shell.RequestBackgroundPendingSync();
         }));

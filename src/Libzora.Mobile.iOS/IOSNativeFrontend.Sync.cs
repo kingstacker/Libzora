@@ -82,6 +82,7 @@ internal sealed partial class IOSNativeFrontend
                 if (await PrepareCloudGenerationOnSaveAsync(service, expected, current, settings, token))
                     return Data(("requiresKeySetup", true), ("resumesAutomaticServices", false));
                 var saved = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
+                _shell.RefreshRealtimeSyncListener();
                 return Data(("resumesAutomaticServices", saved.Enabled && saved.AutomaticSyncEnabled));
             case "settings.sync.run":
                 // Run never writes settings, enables sync or consumes fields

@@ -99,7 +99,7 @@ public sealed partial class AccountService
             EnsureAppleSuccess(response, AccountErrorContext.Login);
             var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region);
-            await SetAsync(endpoint, session, cancellationToken);
+            await SetAsync(endpoint, session, cancellationToken, newAuthentication: true);
             return Status();
         }
         finally { _gate.Release(); }
@@ -128,6 +128,7 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(cancellationToken);
+            await RefreshMutationConnectionAsync(cancellationToken);
             var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
             cancellationToken.ThrowIfCancellationRequested();
@@ -164,6 +165,7 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(cancellationToken);
+            await RefreshMutationConnectionAsync(cancellationToken);
             var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
             cancellationToken.ThrowIfCancellationRequested();

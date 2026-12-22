@@ -215,16 +215,30 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
     }
 
-    private async Task<RemoteObject?> HeadAsync(AccountChangeScope scope, string key, CancellationToken token)
+    private async Task<RemoteObject?> HeadAsync(AccountChangeScope scope, string key, CancellationToken token,
+        bool refreshAfterOwnAbort = false, string? priorVersion = null, Guid? publishedUpload = null)
     {
         ValidateKey(key);
         using var reply = await FetchAsync(scope, HttpMethod.Head, ObjectRoute(key), token);
-        if (reply.StatusCode == HttpStatusCode.NotFound) return null;
+        if (reply.StatusCode == HttpStatusCode.NotFound)
+        {
+            if (refreshAfterOwnAbort && priorVersion is not null)
+                throw new IOException("An official cloud object version changed. Refresh and retry sync.");
+            return null;
+        }
         OfficialCloudWorkerUpload.RequireStatus(reply);
         if (reply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
         var info = Metadata(reply);
         if (reply.Content.Headers.ContentLength != info.Bytes) throw InvalidWire();
-        ObserveVersion(key, info.ETag);
+        if (refreshAfterOwnAbort)
+        {
+            // Accept only the original version or the exact old upload we proved
+            // was published. A different writer's version needs a new merge run.
+            if (info.ETag != priorVersion && (publishedUpload is not { } own || info.ETag != $"\"{own:N}\""))
+                throw new IOException("An official cloud object version changed. Refresh and retry sync.");
+            _observedVersions[key] = info.ETag;
+        }
+        else ObserveVersion(key, info.ETag);
         return info;
     }
 
@@ -248,7 +262,12 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             // snapshot ciphertext or advance a new baseline on an old upload.
             if (!blob && operation is { } old)
             {
-                await _upload.AbortAsync(scope, old, key, remote is null, remote?.ETag, token);
+                var published = await _upload.AbortAsync(scope, old, key, remote is null, remote?.ETag, token);
+                // The old upload may have published after the first HEAD.
+                // Re-read its strong version before staging the current snapshot;
+                // only this reconciled mutable retry may replace the observation.
+                remote = await HeadAsync(scope, key, token, refreshAfterOwnAbort: true, priorVersion: remote?.ETag,
+                    publishedUpload: published);
                 operation = null;
             }
             if (operation is null)

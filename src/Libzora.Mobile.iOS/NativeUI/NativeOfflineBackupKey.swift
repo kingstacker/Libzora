@@ -135,7 +135,8 @@ struct NativeOfflineBackupKey: View {
                     args["encryptionKeyConfirmed"] = true
                 }
                 try await store.command("settings.sync.local", args)
-                self.key = ""; confirmation = ""; editingKey = false; status = L("已保存")
+                self.key = ""; confirmation = ""; editingKey = false; status = ""
+                store.showToast(L("已保存"), success: true)
                 await load()
             } catch { status = error.localizedDescription }
         }

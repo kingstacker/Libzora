@@ -49,6 +49,11 @@ enum NativeSyncProviderKind: Int {
         savedEnabled && draftEnabled && draftMatchesSaved
     }
 
+    static func shouldKeepLiveForm(refreshForm: Bool, sameScopeRefresh: Bool, allowed: Bool,
+                                   hasAuthorizedDraft: Bool, selectedOfficial: Bool, officialActive: Bool) -> Bool {
+        !refreshForm && sameScopeRefresh && ((allowed && hasAuthorizedDraft) || (selectedOfficial && officialActive))
+    }
+
     var connectionFields: [String] {
         switch self {
         case .s3: return ["prefix", "endpoint", "bucket", "region", "accessKey", "secretKey", "pathStyle", "skipTlsVerify"]

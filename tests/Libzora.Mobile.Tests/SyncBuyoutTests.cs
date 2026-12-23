@@ -719,6 +719,52 @@ public sealed partial class SyncBuyoutTests : IDisposable
     }
 
     [Fact]
+    public async Task ChangingLocalKeyAfterPriorSyncAllowsSwitchingTargetWhileBlockingSameTargetKeyMix()
+    {
+        await Login();
+        var paths = AccountRegionPaths.ForRegion(_root, Region);
+        await new SqliteBookLibraryService(paths, new BookMetadataService()).InitializeAsync();
+        await new ReaderDataService(paths).InitializeAsync();
+        var backup = await _sync.LocalBackupStateAsync(default);
+        var oldKey = _settings.EncryptionKey;
+        await _sync.SaveLocalBackupAsync(backup.Generation, oldKey, default);
+        var initial = await _sync.LoadLocalConnectionProfileAsync(default);
+        var saved = await _sync.SaveConnectionUsingLocalKeyAsync(initial.DeviceId, _settings, default);
+        Assert.True(saved.Enabled);
+
+        // Perform a real sync so the original remote directory has an uploaded snapshot.
+        await _sync.SyncAsync(initial.DeviceId, saved);
+
+        // Disable sync, then change the local backup/sync key. This must not be deadlocked
+        // by the dormant target's prior snapshot.
+        await _sync.SaveLocalBackupAsync(backup.Generation, null, default);
+        var replacement = Guid.NewGuid().ToString("N");
+        await _sync.SaveLocalBackupAsync(backup.Generation, replacement, default);
+        Assert.Equal(replacement, (await _sync.LoadLocalConnectionProfileAsync(default)).Settings.EncryptionKey);
+
+        // Re-enabling the SAME remote directory with the replacement key must still be blocked.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sync.SaveConnectionUsingLocalKeyAsync(initial.DeviceId, _settings, default));
+
+        // Restoring the original key still allows re-enabling the original remote directory.
+        await _sync.SaveLocalBackupAsync(backup.Generation, oldKey, default);
+        var resumed = await _sync.SaveConnectionUsingLocalKeyAsync(initial.DeviceId, _settings, default);
+        Assert.True(resumed.Enabled);
+        Assert.Equal(oldKey, resumed.EncryptionKey);
+
+        // Disabling again, changing the key, and switching to a NEW target/prefix must succeed.
+        await _sync.SaveLocalBackupAsync(backup.Generation, null, default);
+        await _sync.SaveLocalBackupAsync(backup.Generation, replacement, default);
+        var switched = await _sync.SaveConnectionUsingLocalKeyAsync(
+            initial.DeviceId,
+            _settings with { Prefix = "libzora-switched" },
+            default);
+        Assert.True(switched.Enabled);
+        Assert.Equal("libzora-switched", switched.Prefix);
+        Assert.Equal(replacement, switched.EncryptionKey);
+    }
+
+    [Fact]
     public async Task ReloadedProviderOptionsAndProtectedValuesCompareByContent()
     {
         await Login();

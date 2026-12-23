@@ -85,7 +85,6 @@ struct NativeSyncSettings: View {
     @State private var formLoaded = false
     @State private var hasLocalKey = false
     @State private var showingBackup = false
-    @State private var showingCloudReset = false
     private struct SaveOutcome: Decodable { let requiresKeySetup: Bool? }
     @State private var savedEnabled = false
     @State private var suspended = false
@@ -285,13 +284,6 @@ struct NativeSyncSettings: View {
                     }
                 }
             }
-            if isInternational && (selectedOfficial || savedForm?.providerKind == .officialCloud) {
-                Section {
-                    Button(L("忘记同步密钥？重置云端数据"), role: .destructive) { showingCloudReset = true }
-                        .disabled(store.syncRun?.running == true)
-                        .accessibilityIdentifier("sync.reset.open")
-                }
-            }
             if let run = currentRun, accountBlocked || form.providerKind == nil {
                 Section {
                     syncRunDetails(run)
@@ -304,16 +296,6 @@ struct NativeSyncSettings: View {
                 NavigationLink(isActive: $showingBackup) {
                     NativeBackupPage(store: store)
                 } label: { EmptyView() }.hidden()
-            }
-            .sheet(isPresented: $showingCloudReset) {
-                if let scope = draftScope, scope == store.account?.scope {
-                    NativeCloudSyncResetSheet(store: store, isPresented: $showingCloudReset, scope: scope) {
-                        form.enabled = false; savedEnabled = false; hasLocalKey = false; status = ""
-                        hasAuthorizedDraft = false
-                        store.syncSettingsCache = nil
-                        reloadAccess(checkCloud: true)
-                    }
-                }
             }
             .nativePageBar(title: L("同步"))
             .task(id: store.account?.scope) { await load() }

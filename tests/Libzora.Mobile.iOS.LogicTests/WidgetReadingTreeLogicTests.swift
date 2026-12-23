@@ -167,6 +167,56 @@ struct WidgetReadingTreeLogicTests {
         } catch {
             check(reloads == 3 + ReadingCompanion.allCases.filter(\.isMemberRole).count, "Failed writes don't reload")
         }
+
+        // Custom companion renaming: normalization, per-companion persistence, fallback, and reload hygiene.
+        check(ReadingCompanion.normalizeCustomName(nil) == nil, "Nil custom name resolves to default")
+        check(ReadingCompanion.normalizeCustomName("   \n\t  ") == nil, "Whitespace-only custom name resolves to default")
+        check(ReadingCompanion.normalizeCustomName("  小\t橘\n猫  ") == "小 橘 猫", "Newlines and tabs collapse cleanly")
+        check(ReadingCompanion.normalizeCustomName("12345678901234567890") == "1234567890123456",
+              "Custom names cap cleanly at 16 characters")
+        check(ReadingCompanion.loadCustomNames(from: nil).isEmpty, "Missing App Group returns no custom names")
+        check(ReadingCompanion.loadCustomNames(from: root).isEmpty, "No custom names before renaming")
+
+        var nameReloads = 0
+        let savedCat = try ReadingCompanion.cat.saveCustomName("  咪咪  ", in: root) { nameReloads += 1 }
+        check(savedCat == "咪咪" && nameReloads == 1, "Renaming kitten persists and reloads widget timeline")
+        check(ReadingCompanion.cat.customName(from: root) == "咪咪", "Kitten custom name round-trips")
+        check(ReadingCompanion.dog.customName(from: root) == nil, "Renaming kitten does not rename puppy")
+        check(ReadingCompanion.cat.displayName(customName: savedCat, language: .zhCN) == "咪咪",
+              "Custom name overrides default picker/widget name")
+        check(ReadingCompanion.dog.displayName(customName: nil, language: .enUS) == "Puppy",
+              "Unrenamed companion keeps localized default")
+
+        _ = try ReadingCompanion.cat.saveCustomName("咪咪", in: root) { nameReloads += 1 }
+        check(nameReloads == 1, "Saving unchanged custom name skips redundant widget reload")
+
+        let savedTree = try ReadingCompanion.tree.saveCustomName("云杉", in: root) { nameReloads += 1 }
+        check(savedTree == "云杉" && nameReloads == 2, "Renaming tree persists independently of kitten")
+        check(ReadingCompanion.loadCustomNames(from: root) == [.cat: "咪咪", .tree: "云杉"],
+              "Multiple companions retain distinct custom names")
+
+        let clearedCat = try ReadingCompanion.cat.saveCustomName("   ", in: root) { nameReloads += 1 }
+        check(clearedCat == nil && nameReloads == 3, "Blank input resets companion to default name")
+        check(ReadingCompanion.cat.customName(from: root) == nil && ReadingCompanion.tree.customName(from: root) == "云杉",
+              "Resetting one companion preserves others")
+
+        _ = try ReadingCompanion.tree.saveCustomName(nil, in: root) { nameReloads += 1 }
+        check(nameReloads == 4 && ReadingCompanion.loadCustomNames(from: root).isEmpty,
+              "Clearing final custom name removes custom names file cleanly")
+        check(!manager.fileExists(atPath: root.appendingPathComponent("companion-names.json").path),
+              "Empty custom-names map does not leave an empty file behind")
+
+        let namesUrl = root.appendingPathComponent("companion-names.json")
+        try Data("{bad json".utf8).write(to: namesUrl)
+        check(ReadingCompanion.loadCustomNames(from: root).isEmpty, "Malformed custom-names JSON fails closed")
+        try manager.removeItem(at: namesUrl)
+
+        do {
+            _ = try ReadingCompanion.cat.saveCustomName("小花", in: nil) { nameReloads += 1 }
+            check(false, "Expected nil root to throw on rename")
+        } catch {
+            check(nameReloads == 4, "Failed custom-name write never reloads widget")
+        }
     }
 
     static func main() throws {

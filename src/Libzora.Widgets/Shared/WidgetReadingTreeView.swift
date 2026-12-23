@@ -18,7 +18,7 @@ struct KkReadingTreeWidgetView: View {
             profile: entry.hasData ? profile : KkReadingTreeProfile(
                 totalSeconds: 0, todaySeconds: 0, streakDays: 0, booksFinished: 0, annotationCount: 0,
                 atmosphere: .resolve(for: entry.date)),
-            character: entry.companion, language: lang,
+            character: entry.companion, customName: entry.companionCustomName, language: lang,
             medium: family == .systemMedium, hasData: entry.hasData)
             .lzWidgetURL(URL(string: "libzora://dashboard"))
         #else

@@ -198,6 +198,7 @@ public partial class MainWindow
         RefreshAccountNavigationText();
         UpdateAccountSyncPresentation();
         UpdateS3SettingsActions();
+        RefreshReadingCompanionSettingsUi();
         if (_backgroundTasks is not null)
         {
             _backgroundTasks.RefreshLocalizedText();

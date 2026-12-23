@@ -34,7 +34,7 @@ public static class MemberEntitlements
     public static int? TrialRenewalReminder(DateTimeOffset expiry, DateTimeOffset now)
     {
         var days = TrialRemainingDays(expiry, now);
-        return days is 1 or 2 ? days : null;
+        return days is >= 1 and <= 3 ? days : null;
     }
 
     public static string TrialRenewalMessage(DateTimeOffset expiry, DateTimeOffset now)

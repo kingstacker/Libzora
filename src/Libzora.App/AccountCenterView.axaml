@@ -326,8 +326,6 @@
                   VerticalAlignment="Center" IsVisible="False" Click="OnRestartAppClick"
                   AutomationProperties.Name="{DynamicResource Ui.Account.RestartNow}" />
         </Grid>
-        <Button Name="DeletionStatusButton" IsVisible="False" Margin="8,0,8,12"
-                Click="OnDeletionStatusClick" />
         <Border Name="AccountCard" Classes="accountSection" Padding="8,14" IsVisible="False">
           <StackPanel Name="AccountPanel" IsVisible="False">
             <Grid Name="AccountIdentityGrid" ColumnDefinitions="44,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="10">
@@ -352,12 +350,18 @@
                   <TextBlock Text="{DynamicResource Ui.Account.SignedIn}" FontSize="12" Foreground="{DynamicResource SuccessBrush}" />
                   <TextBlock Text="·" Classes="accountMuted" />
                   <TextBlock Name="AccountRegionText" Classes="accountMuted" />
+                  <TextBlock Name="EmailVerifiedDot" Text="·" Classes="accountMuted" IsVisible="False" />
+                  <TextBlock Name="EmailVerifiedText" Text="{DynamicResource Ui.Account.EmailVerifiedBadge}" Classes="accountMuted" IsVisible="False" />
                 </StackPanel>
-                <Border Name="TierBadgeBorder" Classes="accountTierBadge free" Padding="8,3" Margin="0,2,0,0"
-                        HorizontalAlignment="Left" ToolTip.Tip="{Binding Text, ElementName=MembershipHintText}">
-                  <TextBlock Name="MembershipSummary" Classes="accountTierName free" FontSize="12" FontWeight="SemiBold"
-                             TextTrimming="CharacterEllipsis" />
-                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                  <Border Name="TierBadgeBorder" Classes="accountTierBadge free" Padding="8,3"
+                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                          ToolTip.Tip="{Binding Text, ElementName=MembershipHintText}">
+                    <TextBlock Name="MembershipSummary" Classes="accountTierName free" FontSize="12" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                  </Border>
+                  <TextBlock Name="MembershipExpiryText" Classes="accountMuted" VerticalAlignment="Center" IsVisible="False" />
+                </StackPanel>
               </StackPanel>
               <StackPanel Name="AccountCardActions" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="10"
                           HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -494,16 +498,87 @@
             </StackPanel>
           </Border>
         </StackPanel>
+        <Border Name="ExpiryNoticeBorder" Classes="accountNoticeBanner" Margin="8,0,8,12" IsVisible="False">
+          <Grid ColumnDefinitions="20,*" ColumnSpacing="12">
+            <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
+                  Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
+            <TextBlock Name="ExpiryNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+          </Grid>
+        </Border>
+        <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
+            <StackPanel Name="OfficialCloudQuotaPanel" Spacing="10" Margin="8,0" IsVisible="False">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="2" HorizontalAlignment="Left">
+                  <TextBlock Text="{DynamicResource Ui.Account.CloudUsed}" Classes="accountMuted" />
+                  <TextBlock Name="OfficialCloudUsedText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Right">
+                  <TextBlock Text="{DynamicResource Ui.Account.CloudRemaining}" Classes="accountMuted" HorizontalAlignment="Right" />
+                  <TextBlock Name="OfficialCloudRemainingText" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+              <Border Name="OfficialCloudQuotaTrack" Height="8" CornerRadius="4" ClipToBounds="True"
+                      Background="{DynamicResource SoftHoverBrush}">
+                <Grid Name="OfficialCloudQuotaBarGrid" ColumnDefinitions="0*,0*,1*">
+                  <Border Name="OfficialCloudUsedBar" Grid.Column="0" CornerRadius="4"
+                          Background="{DynamicResource InkBrush}" IsVisible="False" />
+                  <Border Name="OfficialCloudReservedBar" Grid.Column="1"
+                          Background="{DynamicResource MutedInkBrush}" Opacity="0.4" IsVisible="False" />
+                </Grid>
+              </Border>
+              <StackPanel Name="OfficialCloudUsagePanel" Spacing="7" IsVisible="False">
+                <Border Height="1" Background="{DynamicResource HairlineBrush}" Margin="0,2,0,2" />
+                <TextBlock Name="OfficialCloudIncompleteDownloadsText"
+                           Text="{DynamicResource Ui.Account.CloudIncompleteDownloads}"
+                           Classes="accountMuted" IsVisible="False" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock Text="{DynamicResource Ui.Account.CloudDownloadTraffic}" FontSize="13"
+                             Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                  <TextBlock Name="OfficialCloudDownloadBytesText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock Text="{DynamicResource Ui.Account.CloudRequestCount}" FontSize="13"
+                             Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                  <TextBlock Name="OfficialCloudTotalRequestsText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <TextBlock Name="OfficialCloudUsagePeriodText" Classes="accountMuted" />
+              </StackPanel>
+              <TextBlock Name="OfficialCloudUsageUnavailableText"
+                         Text="{DynamicResource Ui.Account.CloudUsageUnavailable}"
+                         Classes="accountMuted" IsVisible="False" />
+            </StackPanel>
+            <StackPanel Name="OfficialCloudRetentionPanel" Spacing="6" Margin="8,0" IsVisible="False">
+              <Grid Name="OfficialCloudRetainedUsedRow" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource Ui.Account.CloudUsedSpace}" FontSize="13"
+                           Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                <TextBlock Name="OfficialCloudRetainedUsedText" Grid.Column="1" FontSize="14" FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Name="OfficialCloudRetentionText" FontSize="13" TextWrapping="Wrap" />
+              <TextBlock Name="OfficialCloudRetentionDeadlineText" Classes="accountMuted" IsVisible="False" />
+            </StackPanel>
+            <Grid Name="OfficialCloudStateRow" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="8,0" IsVisible="False">
+              <TextBlock Name="OfficialCloudStateText" Classes="accountMuted" VerticalAlignment="Center" />
+              <Button Name="OfficialCloudRetryButton" Grid.Column="1" Content="{DynamicResource Ui.Account.Retry}"
+                      Classes="accountInlineRetry" VerticalAlignment="Center" IsVisible="False"
+                      Click="OnOfficialCloudRetryClick" AutomationProperties.Name="{DynamicResource Ui.Account.Retry}" />
+            </Grid>
+            <TextBlock Name="OfficialCloudBetaStatusText" Margin="8,0" Classes="accountMuted" IsVisible="False" />
+            <StackPanel Name="OfficialCloudActionsPanel" Orientation="Horizontal" Spacing="8" Margin="8,4,8,0" IsVisible="False">
+              <Button Name="OfficialCloudBetaTrialButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaTrialClaimClick" />
+              <Button Name="OfficialCloudBetaExportButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaCloudExportClick" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <StackPanel Name="MembershipPanel" IsVisible="False" Spacing="0">
           <ProgressBar Name="MembershipLoadingBar" Height="2" IsIndeterminate="True" IsVisible="False"
                        Foreground="{DynamicResource InkBrush}" Background="Transparent" />
-          <Border Name="ExpiryNoticeBorder" Classes="accountNoticeBanner" Margin="8,0,8,12" IsVisible="False">
-            <Grid ColumnDefinitions="20,*" ColumnSpacing="12">
-              <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
-                    Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
-              <TextBlock Name="ExpiryNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
-            </Grid>
-          </Border>
           <Border Name="DevicesCard" Classes="accountSection expanderSection">
             <Grid>
               <TextBlock Name="DevicesTitleText" Text="{DynamicResource Ui.Account.SignedInDevices}" IsVisible="False" />
@@ -535,20 +610,6 @@
             </Grid>
           </Border>
         </StackPanel>
-        <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
-          <StackPanel Spacing="4">
-            <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
-            <TextBlock Name="OfficialCloudCapacityText" Margin="8,0" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <TextBlock Name="OfficialCloudStateText" Margin="8,0" Classes="accountMuted" />
-            <TextBlock Name="OfficialCloudBetaStatusText" Margin="8,2,8,0" Classes="accountMuted" IsVisible="False" />
-            <StackPanel Name="OfficialCloudActionsPanel" Orientation="Horizontal" Spacing="8" Margin="8,8,8,0" IsVisible="False">
-              <Button Name="OfficialCloudBetaTrialButton" Classes="accountInlineRetry" IsVisible="False"
-                      Click="OnBetaTrialClaimClick" />
-              <Button Name="OfficialCloudBetaExportButton" Classes="accountInlineRetry" IsVisible="False"
-                      Click="OnBetaCloudExportClick" />
-            </StackPanel>
-          </StackPanel>
-        </Border>
         <Border Name="AccountSettingsCard" Classes="accountSection" Padding="0,14,0,4" IsVisible="False">
           <StackPanel Spacing="0">
             <TextBlock Text="{DynamicResource Ui.Account.ProfileSecurity}" Classes="accountGroupHeading" />

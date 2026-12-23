@@ -249,11 +249,13 @@ public sealed partial class SettingsTests
         try
         {
             MountAccountCenter(scope, page);
-            await Until(() => Get<TextBlock>("MembershipSummary").Text == UiText.Get("官方云会员 · 自备存储同步已解锁")
+            await Until(() => Get<TextBlock>("MembershipSummary").Text == UiText.Get("官方云会员")
                 && Get<Button>("OfficialCloudBetaTrialButton").IsVisible);
 
             Assert.False(Get<Border>("ExpiryNoticeBorder").IsVisible);
-            Assert.Equal(UiText.Get("14 天免费试用，不自动续费。此处仅统计官方云空间。"), Get<TextBlock>("OfficialCloudStateText").Text);
+            Assert.True(Get<StackPanel>("OfficialCloudQuotaPanel").IsVisible);
+            Assert.Equal("50 MB", Get<TextBlock>("OfficialCloudUsedText").Text);
+            Assert.Equal("450 MB", Get<TextBlock>("OfficialCloudRemainingText").Text);
             Assert.Equal(UiText.Get("领取 {0} 天免费试用", 14), Get<Button>("OfficialCloudBetaTrialButton").Content);
             Assert.False(Get<Button>("OfficialCloudBetaExportButton").IsVisible);
             await page.RefreshAsync();

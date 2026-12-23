@@ -47,6 +47,8 @@ public partial class MainWindow
                 await Task.WhenAll(RefreshICloudReadinessAsync(), RefreshOfficialSyncOfferAsync());
             else if (ReferenceEquals(sender, SettingsStorageUsageExpander))
                 await RefreshStorageUsageAsync();
+            else if (ReferenceEquals(sender, ReadingCompanionExpander))
+                await RefreshReadingCompanionStatsAsync();
             else if (ReferenceEquals(sender, SettingsMcpExpander))
             {
                 RefreshMcpExecutableStatus();

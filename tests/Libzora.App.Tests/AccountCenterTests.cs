@@ -279,7 +279,7 @@ public sealed partial class SettingsTests
         {
             MountAccountCenter(scope, dialog);
             await Until(() => Get<StackPanel>("DeviceListPanel").Children.Count == 2 && Get<StackPanel>("MembershipPanel").IsEnabled);
-            Assert.Contains("Free", Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal(UiText.Get("免费版"), Get<TextBlock>("MembershipSummary").Text);
             Assert.Equal("2 / 6 台", Get<TextBlock>("DeviceCountText").Text);
             Get<Expander>("DevicesExpander").IsExpanded = true;
             await Render();
@@ -372,7 +372,7 @@ public sealed partial class SettingsTests
             AssertNoRetiredAccountControls(page);
             AssertAccountHasNoOfficialCloudControls(page);
             Assert.Single(Get<StackPanel>("AccountCardActions").Children);
-            Assert.Equal(UiText.Get("试用中 · 自备存储同步已解锁"), Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal(UiText.Get("免费试用"), Get<TextBlock>("MembershipSummary").Text);
             Assert.Contains("trial", Get<Border>("TierBadgeBorder").Classes);
             Assert.Contains("trial", Get<TextBlock>("MembershipSummary").Classes);
             var devicesExpander = Get<Expander>("DevicesExpander");
@@ -412,6 +412,8 @@ public sealed partial class SettingsTests
 
     [Theory]
     [InlineData("trial", 2, "trial", "zh-CN")]
+    [InlineData("trial", 3, "trial", "zh-CN")]
+    [InlineData("trial", 4, "trial", "zh-CN")]
     [InlineData("trial", 7, "trial", "zh-CN")]
     [InlineData("pro", 30, "trial", "zh-CN")]
     [InlineData("trial", -1, "free", "zh-CN")]
@@ -419,6 +421,8 @@ public sealed partial class SettingsTests
     [InlineData("lifetime", -1, "lifetime", "zh-CN")]
     [InlineData("pro", 45, "trial", "zh-CN")]
     [InlineData("trial", 1, "trial", "en-US")]
+    [InlineData("trial", 3, "trial", "en-US")]
+    [InlineData("trial", 4, "trial", "en-US")]
     [InlineData("trial", 7, "trial", "en-US")]
     [InlineData("pro", 30, "trial", "en-US")]
     [InlineData("trial", -1, "free", "en-US")]
@@ -459,12 +463,12 @@ public sealed partial class SettingsTests
             Assert.Contains(expectedTier, page.FindControl<TextBlock>("MembershipSummary")!.Classes);
             var expectedSummary = UiText.Get(expectedTier switch
             {
-                "trial" => "试用中 · 自备存储同步已解锁",
-                "lifetime" => "永久买断 · 自备存储同步已解锁",
-                _ => "Free · 畅享本地阅读"
+                "trial" => "免费试用",
+                "lifetime" => "永久会员",
+                _ => "免费版"
             });
             Assert.Equal(expectedSummary, page.FindControl<TextBlock>("MembershipSummary")!.Text);
-            var expectsNotice = expectedTier == "free" || expectedTier == "trial" && expiryDays <= 2;
+            var expectsNotice = expectedTier == "free" || expectedTier == "trial" && expiryDays <= 3;
             Assert.Equal(expectsNotice, page.FindControl<Border>("ExpiryNoticeBorder")!.IsVisible);
             if (expectsNotice)
             {
@@ -504,7 +508,7 @@ public sealed partial class SettingsTests
             Assert.True(refresh.IsVisible);
             Assert.True(refresh.IsEnabled);
             Assert.Null(refresh.Tag);
-            Assert.Equal(UiText.Get("Free · 畅享本地阅读"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
+            Assert.Equal(UiText.Get("免费版"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
             Assert.Contains("free", page.FindControl<Border>("TierBadgeBorder")!.Classes);
             var checks = handler.DeviceStatusChecks;
             refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -512,7 +516,7 @@ public sealed partial class SettingsTests
             Assert.False(handler.LifetimeFeatures);
             handler.LifetimeFeatures = true;
             await page.RefreshAsync();
-            Assert.Equal(UiText.Get("永久买断 · 自备存储同步已解锁"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
+            Assert.Equal(UiText.Get("永久会员"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
             Assert.Contains("lifetime", page.FindControl<Border>("TierBadgeBorder")!.Classes);
             Assert.True(refresh.IsEnabled);
             AssertNoRetiredAccountRequests(handler);
@@ -655,7 +659,7 @@ public sealed partial class SettingsTests
             MountAccountCenter(scope, dialog);
             await Until(() => dialog.FindControl<StackPanel>("DeviceListPanel")!.Children.Count == 2 && dialog.FindControl<StackPanel>("MembershipPanel")!.IsEnabled);
             AssertAccountHasNoOfficialCloudControls(dialog);
-            Assert.Equal(UiText.Get("试用中 · 自备存储同步已解锁"), dialog.FindControl<TextBlock>("MembershipSummary")!.Text);
+            Assert.Equal(UiText.Get("免费试用"), dialog.FindControl<TextBlock>("MembershipSummary")!.Text);
             Assert.Contains("trial", dialog.FindControl<Border>("TierBadgeBorder")!.Classes);
             Assert.Contains("trial", dialog.FindControl<TextBlock>("MembershipSummary")!.Classes);
             AssertNoRetiredAccountControls(dialog);
@@ -735,7 +739,7 @@ public sealed partial class SettingsTests
             refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => handler.DeviceStatusChecks > checks && page.FindControl<StackPanel>("MembershipPanel")!.IsEnabled);
             Assert.False(handler.LifetimeFeatures);
-            Assert.Equal(UiText.Get("Free · 畅享本地阅读"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
+            Assert.Equal(UiText.Get("免费版"), page.FindControl<TextBlock>("MembershipSummary")!.Text);
             Assert.Contains("free", page.FindControl<Border>("TierBadgeBorder")!.Classes);
             Assert.Contains("free", page.FindControl<TextBlock>("MembershipSummary")!.Classes);
             AssertNoRetiredAccountControls(page);
@@ -916,9 +920,9 @@ public sealed partial class SettingsTests
             Assert.Contains(tier, Get<TextBlock>("MembershipSummary").Classes);
             Assert.Equal(UiText.Get(tier switch
             {
-                "trial" => "试用中 · 自备存储同步已解锁",
-                "lifetime" => "永久买断 · 自备存储同步已解锁",
-                _ => "Free · 畅享本地阅读"
+                "trial" => "免费试用",
+                "lifetime" => "永久会员",
+                _ => "免费版"
             }), Get<TextBlock>("MembershipSummary").Text);
         }
         finally { UnmountAccountCenter(scope, page); }
@@ -1015,7 +1019,7 @@ public sealed partial class SettingsTests
             Assert.Single(Get<StackPanel>("AccountCardActions").Children);
             Assert.Contains("free", Get<Border>("TierBadgeBorder").Classes);
             Assert.Contains("free", Get<TextBlock>("MembershipSummary").Classes);
-            Assert.Equal(UiText.Get("Free · 畅享本地阅读"), Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal(UiText.Get("免费版"), Get<TextBlock>("MembershipSummary").Text);
             Assert.Single(Get<Grid>("CloseAccountRow").Children);
 
             await Render();

@@ -12,20 +12,44 @@ namespace Libzora.Ui.Tests;
 public sealed partial class SettingsTests
 {
     [Theory]
-    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "500 MB", "375 MB")]
-    [InlineData("trial", 500_000_000, 499_500_000, 0, "500 MB", "500 KB")]
-    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "5 GB", "3.5 GB")]
-    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "20 GB", "13.5 GB")]
+    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "100 MB", "375 MB")]
+    [InlineData("trial", 500_000_000, 499_500_000, 0, "499.5 MB", "500 KB")]
+    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "1.25 GB", "3.5 GB")]
+    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "5 GB", "13.5 GB")]
     public Task AccountLoginShowsOfficialCloudQuotaAndRefreshRemovesUnavailableValues(
-        string plan, long quota, long used, long pending, string expectedQuota, string expectedRemaining) => Run(async () =>
+        string plan, long quota, long used, long pending, string expectedUsed, string expectedRemaining) => Run(async () =>
     {
         await using var window = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true });
+        var now = DateTimeOffset.UtcNow;
+        var periodStart = now.AddDays(-2);
+        var periodEnd = now.AddDays(7);
         using var handler = new AccountHttpHandler
         {
             OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = JsonContent.Create(new { version = 1, plan, quotaBytes = quota, usedBytes = used, pendingBytes = pending,
-                    expiresAt = DateTimeOffset.UtcNow.AddDays(7), hasHistory = true })
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan,
+                    quotaBytes = quota,
+                    usedBytes = used,
+                    pendingBytes = pending,
+                    expiresAt = periodEnd,
+                    hasHistory = true,
+                    usage = new
+                    {
+                        periodStart,
+                        periodEnd,
+                        measuredSince = periodStart,
+                        putRequests = 12L,
+                        getRequests = 34L,
+                        headRequests = 5L,
+                        listRequests = 3L,
+                        deleteRequests = 1L,
+                        downloadBytes = 12_500_000L,
+                        downloadUnlimited = true
+                    }
+                })
             })
         };
         using var client = new HttpClient(handler);
@@ -43,20 +67,25 @@ public sealed partial class SettingsTests
             Get<TextBox>("UsernameBox").Text = "offline_fixture_reader";
             Get<TextBox>("PasswordBox").Text = AccountHttpHandler.TestPassword;
             Get<Button>("SubmitButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var detail = Get<TextBlock>("OfficialCloudCapacityText");
-            await Until(() => detail.IsVisible && !string.IsNullOrWhiteSpace(detail.Text));
+            var quotaPanel = Get<StackPanel>("OfficialCloudQuotaPanel");
+            await Until(() => quotaPanel.IsVisible && !string.IsNullOrWhiteSpace(Get<TextBlock>("OfficialCloudUsedText").Text));
             Assert.True(Get<Border>("OfficialCloudStorageCard").IsVisible);
-            Assert.Equal(UiText.Get("总容量 {0} · 剩余 {1}", expectedQuota, expectedRemaining), detail.Text);
-            var state = Get<TextBlock>("OfficialCloudStateText");
-            Assert.Equal(plan == "trial", state.IsVisible);
-            Assert.Equal(plan == "trial" ? UiText.Get("7 天免费试用，不自动续费。此处仅统计官方云空间。") : "", state.Text);
+            Assert.Equal(expectedUsed, Get<TextBlock>("OfficialCloudUsedText").Text);
+            Assert.Equal(expectedRemaining, Get<TextBlock>("OfficialCloudRemainingText").Text);
+            Assert.True(Get<StackPanel>("OfficialCloudUsagePanel").IsVisible);
+            Assert.False(Get<TextBlock>("OfficialCloudUsageUnavailableText").IsVisible);
+            Assert.Equal("12.5 MB", Get<TextBlock>("OfficialCloudDownloadBytesText").Text);
+            Assert.Equal("55", Get<TextBlock>("OfficialCloudTotalRequestsText").Text);
+            Assert.False(Get<Grid>("OfficialCloudStateRow").IsVisible);
 
             handler.OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             await Until(() => Get<Button>("MembershipRefreshButton").IsEnabled);
             Get<Button>("MembershipRefreshButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var state = Get<TextBlock>("OfficialCloudStateText");
             await Until(() => state.Text == UiText.Get("暂时无法读取官方云空间"));
-            Assert.False(detail.IsVisible);
-            Assert.Equal("", detail.Text);
+            Assert.False(quotaPanel.IsVisible);
+            Assert.Equal("", Get<TextBlock>("OfficialCloudUsedText").Text);
+            Assert.True(Get<Button>("OfficialCloudRetryButton").IsVisible);
 
             if (plan == "trial")
             {
@@ -69,25 +98,109 @@ public sealed partial class SettingsTests
                 await Until(() => Get<Button>("MembershipRefreshButton").IsEnabled);
                 Get<Button>("MembershipRefreshButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(() => state.Text == UiText.Get("官方云暂未开放"));
-                Assert.False(detail.IsVisible);
-                Assert.Equal("", detail.Text);
+                Assert.False(quotaPanel.IsVisible);
+                Assert.False(Get<Button>("OfficialCloudRetryButton").IsVisible);
             }
 
             handler.OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = JsonContent.Create(new { version = 1, plan = (string?)null,
-                    quotaBytes = 0, usedBytes = 0, pendingBytes = 0, expiresAt = (DateTimeOffset?)null, hasHistory = false })
+                Content = JsonContent.Create(new
+                {
+                    version = 1,
+                    plan = (string?)null,
+                    quotaBytes = 0,
+                    usedBytes = 0,
+                    pendingBytes = 0,
+                    expiresAt = (DateTimeOffset?)null,
+                    hasHistory = false
+                })
             });
             await Until(() => Get<Button>("MembershipRefreshButton").IsEnabled);
             Get<Button>("MembershipRefreshButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(() => state.Text == UiText.Get("未开通官方云会员"));
-            Assert.False(detail.IsVisible);
-            Assert.Equal("", detail.Text);
+            await Until(() => state.Text == UiText.Get("当前账号尚未开通官方云空间。"));
+            Assert.False(quotaPanel.IsVisible);
+            Assert.Equal("", Get<TextBlock>("OfficialCloudUsedText").Text);
 
             await Until(() => Get<Button>("SignOutButton").IsEnabled);
             Get<Button>("SignOutButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => !Get<Border>("OfficialCloudStorageCard").IsVisible);
-            Assert.Equal("", detail.Text);
+            Assert.Equal("", Get<TextBlock>("OfficialCloudUsedText").Text);
+        }
+        finally { UnmountAccountCenter(window, page); }
+    });
+
+    [Fact]
+    public Task OfficialCloudQuotaHandlesOverQuotaMissingUsageAndNonExpiringPeriod() => Run(async () =>
+    {
+        await using var window = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true });
+        var now = DateTimeOffset.UtcNow;
+        var periodStart = now.AddDays(-5);
+        var replyIndex = 0;
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) =>
+            {
+                object payload = replyIndex == 0
+                    ? new
+                    {
+                        version = 1,
+                        plan = "cloud",
+                        quotaBytes = 5_000_000_000L,
+                        usedBytes = 5_500_000_000L,
+                        pendingBytes = 0L,
+                        expiresAt = (DateTimeOffset?)null,
+                        neverExpires = true,
+                        hasHistory = true,
+                        usage = new
+                        {
+                            periodStart,
+                            periodEnd = (DateTimeOffset?)null,
+                            measuredSince = periodStart,
+                            putRequests = long.MaxValue - 10,
+                            getRequests = 100L,
+                            headRequests = 0L,
+                            listRequests = 0L,
+                            deleteRequests = 0L,
+                            downloadBytes = 0L,
+                            downloadUnlimited = true
+                        }
+                    }
+                    : new
+                    {
+                        version = 1,
+                        plan = "cloud_plus",
+                        quotaBytes = 20_000_000_000L,
+                        usedBytes = 1_000_000_000L,
+                        pendingBytes = 0L,
+                        expiresAt = now.AddDays(30),
+                        hasHistory = true
+                    };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(payload) });
+            }
+        };
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(window.Paths, new AccountTestProtector(), client);
+        await accounts.SelectRegionAsync(AccountRegion.International);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var page = new AccountCenterView(accounts);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+
+        try
+        {
+            MountAccountCenter(window, page);
+            await Until(() => Get<StackPanel>("OfficialCloudQuotaPanel").IsVisible
+                && Get<TextBlock>("OfficialCloudRemainingText").Text == UiText.Get("已超出配额（{0}）", "5 GB"));
+            Assert.Equal("Cloud 5 GB", Get<TextBlock>("MembershipSummary").Text);
+            Assert.Equal(UiText.Get("长期有效"), Get<TextBlock>("MembershipExpiryText").Text);
+            Assert.Contains("长期有效", Get<TextBlock>("OfficialCloudUsagePeriodText").Text);
+            Assert.False(string.IsNullOrWhiteSpace(Get<TextBlock>("OfficialCloudTotalRequestsText").Text));
+
+            replyIndex = 1;
+            await Until(() => Get<Button>("MembershipRefreshButton").IsEnabled);
+            Get<Button>("MembershipRefreshButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Get<TextBlock>("OfficialCloudUsageUnavailableText").IsVisible);
+            Assert.Equal("Cloud Plus 20 GB", Get<TextBlock>("MembershipSummary").Text);
+            Assert.False(Get<StackPanel>("OfficialCloudUsagePanel").IsVisible);
         }
         finally { UnmountAccountCenter(window, page); }
     });
@@ -139,9 +252,16 @@ public sealed partial class SettingsTests
                 await reply.Task; // Deliberately ignore cancel so scope checking is exercised.
                 return new(HttpStatusCode.OK)
                 {
-                    Content = JsonContent.Create(new { version = 1, plan = "cloud",
-                        quotaBytes = 5_000_000_000L, usedBytes = 0, pendingBytes = 0,
-                        expiresAt = DateTimeOffset.UtcNow.AddDays(1), hasHistory = true })
+                    Content = JsonContent.Create(new
+                    {
+                        version = 1,
+                        plan = "cloud",
+                        quotaBytes = 5_000_000_000L,
+                        usedBytes = 0,
+                        pendingBytes = 0,
+                        expiresAt = DateTimeOffset.UtcNow.AddDays(1),
+                        hasHistory = true
+                    })
                 };
             }
         };
@@ -151,20 +271,20 @@ public sealed partial class SettingsTests
         await accounts.SignInAsync(AccountService.DefaultServerUrl, "offline_fixture_reader", AccountHttpHandler.TestPassword);
         var page = new AccountCenterView(accounts);
         var card = page.FindControl<Border>("OfficialCloudStorageCard")!;
-        var detail = page.FindControl<TextBlock>("OfficialCloudCapacityText")!;
+        var quotaPanel = page.FindControl<StackPanel>("OfficialCloudQuotaPanel")!;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
             MountAccountCenter(window, page);
             await entered.Task.WaitAsync(deadline.Token);
             Assert.True(card.IsVisible);
-            Assert.False(detail.IsVisible);
+            Assert.False(quotaPanel.IsVisible);
             await accounts.SignOutAsync(deadline.Token);
             await Until(() => !card.IsVisible);
             reply.TrySetResult();
             await page.RefreshAsync();
             Assert.False(card.IsVisible);
-            Assert.Equal("", detail.Text);
+            Assert.Equal("", page.FindControl<TextBlock>("OfficialCloudUsedText")!.Text);
         }
         finally
         {

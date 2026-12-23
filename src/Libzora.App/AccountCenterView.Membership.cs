@@ -122,37 +122,101 @@ public partial class AccountCenterView
 
     private void PresentMembership(DeviceFeatureStatus status)
     {
-        var member = status.Membership;
+        PresentHeaderMembership();
+        PresentDevices(status);
+        PresentMembershipState();
+        PresentOfficialCloudStorage();
+    }
+
+    private void PresentHeaderMembership()
+    {
+        if (MembershipSummary is null || MembershipExpiryText is null || ExpiryNoticeBorder is null) return;
         var now = DateTimeOffset.UtcNow;
-        var isCloudSubscription = DeviceMembershipService.VerifiedCloudSubscription(status, now, _status)
+        var activeCloud = _officialCloudStorage is { State: OfficialCloudStorageState.Available } cloud
+            && (cloud.NeverExpires || cloud.ExpiresAt is { } cloudUntil && cloudUntil > now)
+            ? cloud : null;
+        var activeCloudPlan = activeCloud?.Plan is "cloud" or "cloud_plus" ? activeCloud.Plan : null;
+
+        if (_memberStatus is not { } status)
+        {
+            ExpiryNoticeBorder.IsVisible = false;
+            ExpiryNoticeText.Text = "";
+            if (activeCloudPlan is not null)
+            {
+                SetMembershipAppearance("lifetime");
+                MembershipSummary.Text = FormatOfficialCloudPlanTitle(activeCloudPlan);
+                MembershipHintText.Text = UiText.Get("官方云会员有效期内可使用多端同步功能。");
+                SetMembershipExpiryText(activeCloud!.NeverExpires
+                    ? UiText.Get("长期有效")
+                    : activeCloud.ExpiresAt is { } end ? UiText.Get("有效至 {0:yyyy/MM/dd}", end.LocalDateTime) : "");
+                return;
+            }
+            SetMembershipExpiryText("");
+            return;
+        }
+
+        var member = status.Membership;
+        var isCloudSubscription = activeCloudPlan is not null
+            || DeviceMembershipService.VerifiedCloudSubscription(status, now, _status)
             || (member.Tier == "pro" && member.ProExpiresAt is null
                 && member.CloudProExpiresAt is { } cloudEnd && cloudEnd > now);
         var tier = AccountVisuals.Tier(member);
         var expired = !isCloudSubscription && tier == "free" && member.FeatureExpiresAt is { } expiry && expiry <= now;
         var expiring = !isCloudSubscription && tier == "trial" && member.FeatureExpiresAt is { } reminderAt
             && MemberEntitlements.TrialRenewalReminder(reminderAt, now) is not null;
+
         SetMembershipAppearance(isCloudSubscription ? "lifetime" : tier);
-        MembershipSummary.Text = UiText.Get(isCloudSubscription
-            ? "官方云会员 · 自备存储同步已解锁"
-            : tier switch
-            {
-                "trial" => "试用中 · 自备存储同步已解锁",
-                "lifetime" => "永久买断 · 自备存储同步已解锁",
-                _ => "Free · 畅享本地阅读"
-            });
+        MembershipSummary.Text = activeCloudPlan is not null
+            ? FormatOfficialCloudPlanTitle(activeCloudPlan)
+            : UiText.Get(isCloudSubscription
+                ? "官方云会员"
+                : tier switch
+                {
+                    "trial" => "免费试用",
+                    "lifetime" => "永久会员",
+                    _ => "免费版"
+                });
         MembershipHintText.Text = UiText.Get(isCloudSubscription
             ? "官方云会员有效期内可使用多端同步功能。"
             : tier is "trial" or "lifetime"
                 ? "使用自己的 S3 / WebDAV，在多端同步书籍、阅读进度、书签和批注。"
                 : "本地阅读、USB Kindle 同步、插件与自配 AI 接口永久免费。Free 不含多端同步。");
+
+        string expiryLabel = "";
+        if (activeCloudPlan is not null)
+        {
+            expiryLabel = activeCloud!.NeverExpires
+                ? UiText.Get("长期有效")
+                : activeCloud.ExpiresAt is { } activeEnd ? UiText.Get("有效至 {0:yyyy/MM/dd}", activeEnd.LocalDateTime) : "";
+        }
+        else if (isCloudSubscription && member.CloudProExpiresAt is { } memberCloudEnd && memberCloudEnd > now)
+        {
+            expiryLabel = UiText.Get("有效至 {0:yyyy/MM/dd}", memberCloudEnd.LocalDateTime);
+        }
+        else if (tier == "trial" && member.FeatureExpiresAt is { } trialEnd && trialEnd > now)
+        {
+            expiryLabel = UiText.Get("有效至 {0:yyyy/MM/dd}", trialEnd.LocalDateTime);
+        }
+        SetMembershipExpiryText(expiryLabel);
+
         ExpiryNoticeBorder.IsVisible = expired || expiring;
         ExpiryNoticeText.Text = expired
             ? MemberEntitlements.TrialExpiryMessage(member.FeatureExpiresAt!.Value, now)
             : expiring ? MemberEntitlements.TrialRenewalMessage(member.FeatureExpiresAt!.Value, now) : "";
-        PresentDevices(status);
-        PresentMembershipState();
-        PresentOfficialCloudStorage();
     }
+
+    private void SetMembershipExpiryText(string text)
+    {
+        MembershipExpiryText.Text = text;
+        MembershipExpiryText.IsVisible = !string.IsNullOrEmpty(text);
+    }
+
+    private static string FormatOfficialCloudPlanTitle(string plan) => plan switch
+    {
+        "cloud" => $"Cloud {ByteSizeFormat.Format(5_000_000_000)}",
+        "cloud_plus" => $"Cloud Plus {ByteSizeFormat.Format(20_000_000_000)}",
+        _ => UiText.Get("官方云会员")
+    };
 
     private void PresentMembershipState()
     {
@@ -176,16 +240,27 @@ public partial class AccountCenterView
         }
         else
         {
-            SetMembershipAppearance("free");
-            MembershipHintText.Text = "";
-            MembershipSummary.Text = _membership is null
-                ? UiText.Get("账户已登录")
-                : _membershipState switch
-                {
-                    MembershipLoadState.TimedOut => UiText.Get("会员信息读取超时"),
-                    MembershipLoadState.Unavailable => UiText.Get("会员信息暂不可用"),
-                    _ => UiText.Get("正在读取会员信息…")
-                };
+            var now = DateTimeOffset.UtcNow;
+            var hasActiveCloudPlan = _officialCloudStorage is { State: OfficialCloudStorageState.Available, Plan: "cloud" or "cloud_plus" } active
+                && (active.NeverExpires || active.ExpiresAt is { } until && until > now);
+            if (hasActiveCloudPlan)
+            {
+                PresentHeaderMembership();
+            }
+            else
+            {
+                SetMembershipAppearance("free");
+                SetMembershipExpiryText("");
+                MembershipHintText.Text = "";
+                MembershipSummary.Text = _membership is null
+                    ? UiText.Get("账户已登录")
+                    : _membershipState switch
+                    {
+                        MembershipLoadState.TimedOut => UiText.Get("会员信息读取超时"),
+                        MembershipLoadState.Unavailable => UiText.Get("会员信息暂不可用"),
+                        _ => UiText.Get("正在读取会员信息…")
+                    };
+            }
 
             DevicesExpander.Header = DevicesTitleText.Text;
             DevicesExpander.Tag = _membershipState switch
@@ -283,13 +358,14 @@ public partial class AccountCenterView
         AccountPageSubtitle.Text = UiText.Get(!IsRegionAccountAvailable
             ? "中国区账号功能暂未上线，当前版本全部本地功能免费使用。"
             : IsRegistrationAvailable
-                ? "管理账号、设备与自备存储同步权益"
+                ? "管理账号、设备与同步权益"
                 : "账号注册暂未上线，当前版本全部功能免费使用。");
     }
 
     private void PublishAccountState()
     {
-        if (_status is { } status) AccountStateChanged?.Invoke(this, new(status, _memberStatus?.Membership));
+        if (_status is { } status)
+            AccountStateChanged?.Invoke(this, new(status, _memberStatus?.Membership, _memberStatus, _officialCloudStorage));
     }
 
     private static string LastActivity(DateTimeOffset seen)

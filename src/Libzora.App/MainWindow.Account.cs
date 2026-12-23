@@ -15,6 +15,8 @@ public partial class MainWindow
     private CancellationTokenSource? _accountNetworkPermit;
     private AccountStatus? _syncAccountStatus;
     private AccountMembership? _accountNavigationMembership;
+    private DeviceFeatureStatus? _accountNavigationDeviceStatus;
+    private OfficialCloudStorageStatus? _accountNavigationCloudStatus;
     private int _accountSummaryRevision;
 
     private AppleCredentialIdentifierStore AppleCredentials =>
@@ -72,7 +74,8 @@ public partial class MainWindow
                 isNetworkEnabled: () => _appSettings.NetworkEnabled,
                 restartApplication: RestartApplicationForAccountRegionChange,
                 exportBetaCloud: ExportOfficialCloudBackupAsync);
-            _accountCenterView.AccountStateChanged += (_, state) => PresentAccountSummary(state.Account, state.Membership);
+            _accountCenterView.AccountStateChanged += (_, state) =>
+                PresentAccountSummary(state.Account, state.Membership, state.DeviceStatus, state.OfficialCloud);
             // Signing in changes account/feature state, never the user's storage provider.
             AccountCenterHost.Content = _accountCenterView;
         }
@@ -188,7 +191,7 @@ public partial class MainWindow
                     var permit = GetAccountNetworkPermit();
                     var membership = await _modules.Accounts.Membership.RefreshAsync(permit);
                     if (revision == _accountSummaryRevision && !permit.IsCancellationRequested)
-                        PresentAccountSummary(status, membership.Membership);
+                        PresentAccountSummary(status, membership.Membership, membership, _accountNavigationCloudStatus);
                 }
                 catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -205,13 +208,29 @@ public partial class MainWindow
         }
     }
 
-    private void PresentAccountSummary(AccountStatus status, AccountMembership? membership)
+    private void PresentAccountSummary(AccountStatus status, AccountMembership? membership) =>
+        PresentAccountSummary(status, membership, null, null);
+
+    private void PresentAccountSummary(
+        AccountStatus status,
+        AccountMembership? membership,
+        DeviceFeatureStatus? deviceStatus,
+        OfficialCloudStorageStatus? officialCloud)
     {
         ++_accountSummaryRevision;
-        if (_syncAccountStatus?.User?.Id != status.User?.Id || _syncAccountStatus?.Region != status.Region || !status.IsLoggedIn)
+        if (_syncAccountStatus?.User?.Id != status.User?.Id || _syncAccountStatus?.Region != status.Region
+            || _syncAccountStatus?.SessionGeneration != status.SessionGeneration || !status.IsLoggedIn)
+        {
             _accountNavigationMembership = null;
+            _accountNavigationDeviceStatus = null;
+            _accountNavigationCloudStatus = null;
+        }
         if (membership is not null && membership.AccountId == status.User?.Id && membership.Region == status.Region)
             _accountNavigationMembership = membership;
+        if (deviceStatus is not null && deviceStatus.Membership.AccountId == status.User?.Id && deviceStatus.Membership.Region == status.Region)
+            _accountNavigationDeviceStatus = deviceStatus;
+        if (officialCloud is not null)
+            _accountNavigationCloudStatus = officialCloud;
         var previousOfficialScope = OfficialSyncScope(_syncAccountStatus);
         _syncAccountStatus = status;
         if (previousOfficialScope != OfficialSyncScope(status))
@@ -223,6 +242,7 @@ public partial class MainWindow
         RefreshAccountNavigationText();
         UpdateAccountSyncPresentation();
         UpdateS3SettingsDraftState();
+        SyncMacCompanionPerks();
     }
 
     private void RefreshAccountNavigationText()

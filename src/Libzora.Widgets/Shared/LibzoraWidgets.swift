@@ -8,13 +8,11 @@ struct KkProvider: TimelineProvider {
 
     private func configured(_ entry: KkEntry) -> KkEntry {
         var result = entry
-        #if os(iOS)
         if showsCompanion {
             let companion = ReadingCompanion.allowed(from: KkSnapshotStore.rootURL, at: entry.date)
             result.companion = companion
             result.companionCustomName = companion.customName(from: KkSnapshotStore.rootURL)
         }
-        #endif
         return result
     }
 
@@ -34,12 +32,10 @@ struct KkProvider: TimelineProvider {
         let midnightRollover = tomorrow?.addingTimeInterval(2) ?? twentyMinutes
         let next = min(twentyMinutes, midnightRollover)
         var entries = [entry]
-        #if os(iOS)
         if showsCompanion, entry.companion != .tree,
            let expiry = ReadingCompanion.perksDeadline(from: KkSnapshotStore.rootURL), expiry > now {
             entries.append(self.entry(at: expiry))
         }
-        #endif
         completion(Timeline(entries: entries, policy: .after(next)))
     }
 
@@ -103,22 +99,13 @@ struct KkReadingTreeWidget: Widget {
         StaticConfiguration(kind: kind, provider: KkProvider(showsCompanion: true)) { entry in
             KkReadingTreeWidgetView(entry: entry)
                 .environment(\.kkUseSystemFont, entry.snapshot?.useSystemFont ?? false)
-                #if os(iOS)
                 .dynamicTypeSize(.small ... .large)
                 .containerBackground(for: .widget) {
                     KkCompanionBackdrop(season: KkTreeSeason.resolve(for: entry.date))
                 }
-                #else
-                .lzWidgetBackground()
-                #endif
         }
-        #if os(iOS)
         .configurationDisplayName(WidgetLocalization.companionTitle(lang))
         .description(WidgetLocalization.companionDescription(lang))
-        #else
-        .configurationDisplayName(WidgetLocalization.treeTitle(lang))
-        .description(WidgetLocalization.treeDescription(lang))
-        #endif
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }

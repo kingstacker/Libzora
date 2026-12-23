@@ -185,6 +185,49 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return overlays.Count > 0 ? overlays : null;
     }
 
+    private IReadOnlyList<TypesetAnnotationOverlay>? PreviewAnnotationOverlaysFor(
+        LayoutPage page,
+        ChapterContent? content,
+        ChapterLayout layout)
+    {
+        if (_previewAnnotations.Count == 0
+            || content is null
+            || string.IsNullOrEmpty(content.BodyText)
+            || string.IsNullOrWhiteSpace(content.ChapterPath))
+        {
+            return null;
+        }
+
+        var overlays = new List<TypesetAnnotationOverlay>();
+        foreach (var annotation in _previewAnnotations)
+        {
+            if (annotation is null
+                || string.IsNullOrWhiteSpace(annotation.ChapterPath)
+                || string.IsNullOrWhiteSpace(annotation.SelectedText)
+                || !AnnotationMatchesChapter(content.ChapterPath, annotation.ChapterPath)
+                || !TryResolveAnnotationRange(content.BodyText, annotation, out var start, out var end)
+                || end <= start)
+            {
+                continue;
+            }
+
+            var bands = layout.GetOverlayRects(page.Index, start, end - start);
+            if (bands.Count == 0)
+            {
+                continue;
+            }
+
+            overlays.Add(new TypesetAnnotationOverlay
+            {
+                Bands = bands,
+                Style = annotation.UnderlineStyle,
+                Color = ParseAnnotationColor(annotation.Color, annotation.UnderlineStyle == "marker"),
+            });
+        }
+
+        return overlays.Count > 0 ? overlays : null;
+    }
+
     private SKColor ParseAnnotationColor(string? value, bool isMarker)
     {
         if (value is { Length: 7 }

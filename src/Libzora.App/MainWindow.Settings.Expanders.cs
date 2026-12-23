@@ -142,6 +142,8 @@ public partial class MainWindow
         foreach (var control in numbers) control.ValueChanged += (_, _) => S3SettingsFieldChanged();
         SyncProviderBox.SelectionChanged += (_, _) =>
         {
+            if (!_suppressS3SettingsDraftTracking)
+                _s3SyncProviderSelectedByUser = true;
             if (!_suppressS3SettingsDraftTracking
                 && (SelectedSyncProvider == SyncProvider.ICloud || ICloudConnectionPanel.IsVisible || SelectedOfficialSync
                     || OfficialSyncNoticeText.IsVisible || DesktopCloudSyncRestrictionText.IsVisible))
@@ -303,9 +305,19 @@ public partial class MainWindow
                 ConcurrentRequests = 2, EncryptionKey = saved.EncryptionKey
             };
         }
+        var normalizedSaved = S3SyncSettings.Normalize(_s3SyncStoredSettings.Settings);
+        var freshOfficialPreview = draft.Provider == SyncProvider.OfficialCloud
+            && saved.Provider != SyncProvider.OfficialCloud
+            && !draft.Enabled
+            && IsFreshSyncProfile(normalizedSaved);
         _s3SettingsDirty = draft.Provider == SyncProvider.ICloud && saved.Provider != SyncProvider.ICloud && !draft.Enabled
             ? draft.EncryptionKey != saved.EncryptionKey
-            : draft != saved;
+            : freshOfficialPreview
+                ? draft.EncryptionKey != saved.EncryptionKey
+                    || draft.AutomaticSyncEnabled != saved.AutomaticSyncEnabled
+                    || draft.DownloadBookFilesOnSync != saved.DownloadBookFilesOnSync
+                    || draft.IntervalMinutes != saved.IntervalMinutes
+                : draft != saved;
         UpdateS3SettingsActions();
     }
 

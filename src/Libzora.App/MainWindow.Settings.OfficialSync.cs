@@ -12,6 +12,10 @@ public partial class MainWindow
     private AccountChangeScope? _internalBetaSyncScope;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
     private bool _pendingRemoteSyncAfterReader;
+    private bool _s3SyncProviderSelectedByUser;
+
+    private static bool IsFreshSyncProfile(S3SyncSettings settings) =>
+        settings == new S3SyncSettings { EncryptionKey = settings.EncryptionKey, AccountRegion = settings.AccountRegion };
 
     private static AccountChangeScope? OfficialSyncScope(AccountStatus? status) =>
         status is { Region: AccountRegion.International, RequiresDataRestart: false, User: { } user }
@@ -49,6 +53,7 @@ public partial class MainWindow
         _officialSyncOffer = null;
         _officialSyncActiveDevice = false;
         _internalBetaSyncScope = null;
+        _s3SyncProviderSelectedByUser = false;
         UpdateCloudSyncAvailability();
         UpdateOfficialCloudChangeListener();
     }
@@ -119,7 +124,10 @@ public partial class MainWindow
     {
         var previous = SelectedProviderDescriptor;
         EnsureSyncProviderItems();
-        if (previous is not null && !IsDesktopCloudSyncAllowed(previous.Provider))
+        var saved = S3SyncSettings.Normalize(_s3SyncStoredSettings.Settings);
+        if ((previous is not null && !IsDesktopCloudSyncAllowed(previous.Provider))
+            || (previous?.Provider == SyncProvider.OfficialCloud && !ShouldShowOfficialSync)
+            || (!_s3SyncProviderSelectedByUser && !_s3SettingsDirty && IsFreshSyncProfile(saved)))
             PopulateS3SyncControls();
         else
         {

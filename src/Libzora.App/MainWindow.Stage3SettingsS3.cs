@@ -79,14 +79,22 @@ public partial class MainWindow
         _suppressS3SettingsDraftTracking = true;
         try
         {
+            if (settingsOverride is null) _s3SyncProviderSelectedByUser = false;
             EnsureSyncProviderItems();
-            // A fresh Apple profile can start with the switch alone. Never
-            // substitute a saved or partly configured private connection.
-            var previewICloud = settingsOverride is null
-                && settings == new S3SyncSettings { EncryptionKey = settings.EncryptionKey, AccountRegion = settings.AccountRegion }
+            // A fresh profile with no prior sync choice defaults to Official
+            // Cloud when offered, otherwise iCloud on Apple. Never substitute
+            // a saved or partly configured connection.
+            var isFresh = settingsOverride is null && IsFreshSyncProfile(settings);
+            var previewOfficial = isFresh
+                && ShouldShowOfficialSync
+                && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.OfficialCloud);
+            var previewICloud = isFresh
+                && !previewOfficial
                 && IsDesktopCloudSyncAllowed(SyncProvider.ICloud)
                 && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud);
-            var selected = previewICloud ? SyncProvider.ICloud : settings.Provider;
+            var selected = previewOfficial ? SyncProvider.OfficialCloud
+                : previewICloud ? SyncProvider.ICloud
+                : settings.Provider;
             SyncProviderBox.SelectedItem = SyncProviderBox.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => item.Tag is SyncProviderDescriptor provider && provider.Provider == selected
                     && (selected != SyncProvider.Custom || provider.Id == settings.EffectiveProviderId));

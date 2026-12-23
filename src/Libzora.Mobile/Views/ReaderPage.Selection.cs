@@ -116,7 +116,7 @@ public partial class ReaderPage
     private void ShowSelection(ReaderSelection selection)
     {
         var chapterPath = CurrentChapterPath;
-        var overlaps = _annotations.Any(item => item.ChapterPath == chapterPath
+        var overlaps = _annotations.Any(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
             && selection.Start < item.EndOffset && selection.End > item.StartOffset);
         _selection = selection;
         if (_usesNativeFrontend)
@@ -239,7 +239,7 @@ public partial class ReaderPage
             ++_annotationRefreshRevision;
             _annotations.RemoveAll(item => item.Id == annotation.Id);
             _annotations.Add(annotation);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            ApplyHostAnnotations();
             if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
             ClearSelection();
         }
@@ -306,7 +306,7 @@ public partial class ReaderPage
             if (_disposed || revision != _annotationRefreshRevision) return;
             _annotations.Clear();
             _annotations.AddRange(annotations);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            ApplyHostAnnotations();
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Exception)
@@ -329,7 +329,7 @@ public partial class ReaderPage
             await _modules.Reader.Data.DeleteAnnotationAsync(annotation.Id, _lifetime.Token);
             ++_annotationRefreshRevision;
             _annotations.RemoveAll(item => item.Id == annotation.Id);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            ApplyHostAnnotations();
             if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !propagateFailure)
@@ -338,6 +338,42 @@ public partial class ReaderPage
         catch (Exception exception) when (!propagateFailure)
         {
             _shell.ShowToast(UiText.Get("删除失败：{0}", UiText.Localize(exception.Message)));
+        }
+    }
+
+    internal static bool ChapterPathsMatch(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        var a = left.Trim().Replace('\\', '/').TrimStart('/');
+        var b = right.Trim().Replace('\\', '/').TrimStart('/');
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static IReadOnlyList<ReaderAnnotation> FilterAnnotationsForChapter(
+        IEnumerable<ReaderAnnotation> annotations,
+        string? chapterPath,
+        bool isPdf)
+    {
+        if (isPdf) return annotations.ToList();
+        if (string.IsNullOrWhiteSpace(chapterPath)) return [];
+        return annotations
+            .Where(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
+                && !string.IsNullOrWhiteSpace(item.SelectedText))
+            .ToList();
+    }
+
+    private void ApplyHostAnnotations(IReaderAnnotationHost? host = null)
+    {
+        host ??= _readerHost as IReaderAnnotationHost;
+        if (host is null) return;
+        var isPdf = _isPdf || host is IPdfAnnotationsHost;
+        host.SetAnnotations(FilterAnnotationsForChapter(_annotations, CurrentChapterPath, isPdf));
+        if (!isPdf && host is NativeReaderHost epubHost)
+        {
+            epubHost.SetPreviewAnnotations(_annotations
+                .Where(item => !string.IsNullOrWhiteSpace(item.ChapterPath)
+                    && !string.IsNullOrWhiteSpace(item.SelectedText))
+                .ToList());
         }
     }
 }

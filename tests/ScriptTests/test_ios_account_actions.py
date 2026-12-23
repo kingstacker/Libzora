@@ -159,6 +159,9 @@ class IOSAccountActionsTests(unittest.TestCase):
         picker = (NATIVE / "NativeSyncProviderPicker.swift").read_text(encoding="utf-8")
         self.assertIn('NativeSyncDraftStore.preferredProviderID(for: scope)', picker)
         self.assertIn('"\(keyPrefix)\(scope.region).\(scope.accountId)"', picker)
+        self.assertIn('let defaultToOfficial = preferred == nil', picker)
+        self.assertIn('!value.settings.providerChosenByUser', picker)
+        self.assertIn('!value.settings.hasSavedPersonalConfiguration', picker)
         self.assertNotIn('secretKey', picker)
         self.assertNotIn('webDavPassword', picker)
         body = sync.split('if !accountBlocked && form.providerKind != nil {', 1)[1].split('.disabled(busy || loading)', 1)[0]

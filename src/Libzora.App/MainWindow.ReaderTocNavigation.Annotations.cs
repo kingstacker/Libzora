@@ -49,6 +49,13 @@ public partial class MainWindow
                 .Where(item => string.Equals(item.ChapterPath, chapterPath, StringComparison.OrdinalIgnoreCase))
                 .Where(item => !string.IsNullOrWhiteSpace(item.SelectedText))
                 .ToList());
+            if (host is NativeReaderHost epubHost)
+            {
+                epubHost.SetPreviewAnnotations(nativeAnnotations
+                    .Where(item => !string.IsNullOrWhiteSpace(item.ChapterPath)
+                        && !string.IsNullOrWhiteSpace(item.SelectedText))
+                    .ToList());
+            }
             return;
         }
 

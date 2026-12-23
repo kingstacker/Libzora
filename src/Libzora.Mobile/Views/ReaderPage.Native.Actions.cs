@@ -38,7 +38,7 @@ public partial class ReaderPage
         if (_readerHost is IReaderTouchSelectionHost { BlocksMarkup: true })
             throw new InvalidOperationException(UiText.Get("跨页 PDF 选区暂不支持划线和笔记。"));
         var annotation = NewAnnotation(selection);
-        if (_annotations.Any(item => item.ChapterPath == annotation.ChapterPath
+        if (_annotations.Any(item => ChapterPathsMatch(item.ChapterPath, annotation.ChapterPath)
             && annotation.StartOffset < item.EndOffset && annotation.EndOffset > item.StartOffset))
             throw new InvalidOperationException(UiText.Get("所选文字已有批注，请点击已有划线进行编辑。"));
         annotation.Note = note ?? string.Empty;

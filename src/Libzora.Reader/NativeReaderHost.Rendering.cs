@@ -100,25 +100,25 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } previousChapter)
         {
             var topCursor = ContinuousPreviousChapterStartY;
-            PaintScrollPreviewPages(canvas, previousChapter.Layout, topCursor - contentTop, visibleHeight, pageHeight);
+            PaintScrollPreviewPages(canvas, previousChapter.Content, previousChapter.Layout, topCursor - contentTop, visibleHeight, pageHeight);
             foreach (var leading in _scrollLeadingChapterPreviews)
             {
                 topCursor -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
                 var origin = topCursor - contentTop;
                 if (origin + leading.Layout.Pages.Count * pageHeight <= 0) break;
-                PaintScrollPreviewPages(canvas, leading.Layout, origin, visibleHeight, pageHeight);
+                PaintScrollPreviewPages(canvas, leading.Content, leading.Layout, origin, visibleHeight, pageHeight);
             }
         }
         if (HasNextContinuousPreview && _scrollNextChapterLayout is { } nextChapter)
         {
             var bottomCursor = ContinuousNextChapterStartY;
-            PaintScrollPreviewPages(canvas, nextChapter, bottomCursor - contentTop, visibleHeight, pageHeight);
+            PaintScrollPreviewPages(canvas, _scrollNextChapterPreview?.Content, nextChapter, bottomCursor - contentTop, visibleHeight, pageHeight);
             bottomCursor += ComputeContinuousContentHeight(nextChapter) + ContinuousChapterGap;
             foreach (var trailing in _scrollTrailingChapterPreviews)
             {
                 var origin = bottomCursor - contentTop;
                 if (origin >= visibleHeight) break;
-                PaintScrollPreviewPages(canvas, trailing.Layout, origin, visibleHeight, pageHeight);
+                PaintScrollPreviewPages(canvas, trailing.Content, trailing.Layout, origin, visibleHeight, pageHeight);
                 bottomCursor += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
             }
         }
@@ -126,6 +126,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     private void PaintScrollPreviewPages(
         SKCanvas canvas,
+        ChapterContent? content,
         ChapterLayout layout,
         double origin,
         double visibleHeight,
@@ -139,7 +140,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             var y = origin + p * pageHeight;
             if (y >= visibleHeight) break;
-            PaintLayoutPage(canvas, layout.Pages[p], 0f, (float)y, includeTextOverlays: false);
+            var previewPage = layout.Pages[p];
+            PaintLayoutPage(
+                canvas,
+                previewPage,
+                0f,
+                (float)y,
+                includeTextOverlays: false,
+                previewAnnotationOverlays: PreviewAnnotationOverlaysFor(previewPage, content, layout));
         }
     }
 
@@ -208,13 +216,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         PaintLayoutPage(canvas, _layout.Pages[pageIndex], offsetX, offsetY, includeTextOverlays: true);
     }
 
-    private void PaintLayoutPage(SKCanvas canvas, LayoutPage page, float offsetX, float offsetY, bool includeTextOverlays)
+    private void PaintLayoutPage(
+        SKCanvas canvas,
+        LayoutPage page,
+        float offsetX,
+        float offsetY,
+        bool includeTextOverlays,
+        IReadOnlyList<TypesetAnnotationOverlay>? previewAnnotationOverlays = null)
     {
         using var imagePins = PinImages(page.Images.Select(image => image.Path));
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
         var selectionBands = includeTextOverlays ? SelectionBandsFor(page) : null;
-        var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : null;
+        var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : previewAnnotationOverlays;
         var searchBands = includeTextOverlays ? SearchBandsFor(page) : null;
         var focusedSearchBands = includeTextOverlays ? FocusedSearchBandsFor(page) : null;
         var highlightBands = includeTextOverlays ? SpeechBandsFor(page) : null;

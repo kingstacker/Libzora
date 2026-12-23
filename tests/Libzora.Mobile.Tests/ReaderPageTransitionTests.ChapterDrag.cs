@@ -294,4 +294,90 @@ public sealed partial class ReaderPageTransitionTests
         Assert.Empty(fragments(target));
         return true;
     }, CancellationToken.None);
+
+    [Fact]
+    public Task NativeChapterDragPreviewPaintsIncomingChapterAnnotationsSynchronously() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([4, 4, 4], flow: 1,
+            configureHost: host => host.PaginatedChapterPreloadEnabled = true);
+        await WaitUntil(() => CachedPaginatedLayout(f.Host, f.Chapters[1]) is not null);
+        var ch1Rel = Path.GetRelativePath(f.Root, f.Chapters[1]).Replace('\\', '/');
+        var ch0Rel = Path.GetRelativePath(f.Root, f.Chapters[0]).Replace('\\', '/');
+        var ch1Text = new XhtmlChapterLoader().Load(f.Chapters[1]).BodyText;
+        var ch0Text = new XhtmlChapterLoader().Load(f.Chapters[0]).BodyText;
+        var quoteStart = ch1Text.TakeWhile(char.IsWhiteSpace).Count();
+        var quoteLen = Math.Min(24, ch1Text.Length - quoteStart);
+        Assert.True(quoteLen > 5);
+        var ch0Start = ch0Text.TakeWhile(char.IsWhiteSpace).Count();
+        var ch0Len = Math.Min(16, ch0Text.Length - ch0Start);
+        var ch1Mark = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            ChapterPath = ch1Rel,
+            StartOffset = quoteStart,
+            EndOffset = quoteStart + quoteLen,
+            SelectedText = ch1Text.Substring(quoteStart, quoteLen),
+            UnderlineStyle = "marker",
+            Color = "#FFD54F"
+        };
+        var ch0Mark = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            ChapterPath = ch0Rel,
+            StartOffset = ch0Start,
+            EndOffset = ch0Start + ch0Len,
+            SelectedText = ch0Text.Substring(ch0Start, ch0Len),
+            UnderlineStyle = "marker",
+            Color = "#64B5F6"
+        };
+
+        var annotations = GetField<List<ReaderAnnotation>>(f.Reader, "_annotations");
+        annotations.Add(ch0Mark);
+        annotations.Add(ch1Mark);
+        f.Reader.GetType().GetMethod("ApplyHostAnnotations", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(f.Reader, [f.Host]);
+
+        f.Host.SeekToBoundary(true);
+        await Render();
+
+        // Start dragging into chapter 1 WITHOUT releasing (intermediate swipe state).
+        f.Window.MouseDown(new Point(340, 400), MouseButton.Left);
+        await Task.Delay(30);
+        f.Window.MouseMove(new Point(160, 400));
+        await Render();
+        Assert.True(f.Host.IsChapterDragPreviewCurrent(1));
+
+        var dragBitmap = GetField<Avalonia.Media.Imaging.WriteableBitmap?>(f.Host, "_chapterDragBitmap");
+        Assert.NotNull(dragBitmap);
+        var yellowPixels = 0;
+        var bluePixels = 0;
+        using (var frame = dragBitmap!.Lock())
+        {
+            var bytes = new byte[frame.RowBytes * frame.Size.Height];
+            System.Runtime.InteropServices.Marshal.Copy(frame.Address, bytes, 0, bytes.Length);
+            for (var y = 0; y < frame.Size.Height; y++)
+            {
+                var rowOffset = y * frame.RowBytes;
+                for (var x = 0; x < frame.Size.Width; x++)
+                {
+                    var b = bytes[rowOffset + x * 4 + 0];
+                    var g = bytes[rowOffset + x * 4 + 1];
+                    var r = bytes[rowOffset + x * 4 + 2];
+                    var a = bytes[rowOffset + x * 4 + 3];
+                    if (a < 20) continue;
+                    if (r > b + 30 && g > b + 20) yellowPixels++;
+                    if (b > r + 30 && g > r + 10) bluePixels++;
+                }
+            }
+        }
+        Assert.True(yellowPixels > 100, $"Expected incoming chapter yellow highlight during drag preview, found {yellowPixels} pixels.");
+        Assert.Equal(0, bluePixels);
+
+        f.Window.MouseUp(new Point(160, 400), MouseButton.Left);
+        await WaitUntil(() => !f.Reader.FindControl<Image>("TransitionSnapshot")!.IsVisible
+            && !GetField<bool>(f.Reader, "_turning")
+            && GetField<Task?>(f.Reader, "_activeTransitionTask") is null);
+        Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
+        return true;
+    }, CancellationToken.None);
 }

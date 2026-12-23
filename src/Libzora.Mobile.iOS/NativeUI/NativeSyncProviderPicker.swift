@@ -112,11 +112,19 @@ struct NativeSyncSettingsCache {
         if let scope {
             let preferred = NativeSyncDraftStore.preferredProviderID(for: scope)
             let cachedDraft = NativeSyncDraftStore.draft(for: scope)
-            let canPreferOfficial = preferred == NativeSyncProviderKind.officialCloud.bridgeID
-                && value.officialCandidate == true
+            let officialEligible = value.officialCandidate == true
                 && !requiresDataRestart
                 && accountRegion == NativeOfficialCloudStorage.internationalRegion
                 && internationalAvailable
+            // Default to Official Cloud only before the user has ever configured
+            // or explicitly selected a sync provider; never auto-enable it.
+            let defaultToOfficial = preferred == nil
+                && !value.enabled
+                && !value.settings.providerChosenByUser
+                && !value.settings.hasSavedPersonalConfiguration
+                && officialEligible
+            let canPreferOfficial = (preferred == NativeSyncProviderKind.officialCloud.bridgeID || defaultToOfficial)
+                && officialEligible
             if canPreferOfficial {
                 initial.provider = NativeSyncProviderKind.officialCloud.rawValue
                 initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID

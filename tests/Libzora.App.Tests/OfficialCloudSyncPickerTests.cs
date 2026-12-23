@@ -161,4 +161,54 @@ public sealed partial class SettingsTests
         Assert.False(card.SyncStatusVisibility);
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public Task FreshProfileDefaultsToOfficialCloudWhenOfferedWithoutOverridingUserChoice() => Run(async () =>
+    {
+        var registry = SyncProviderRegistry.CreateDefault().Register(new ReadinessFactory());
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International,
+            syncProviders: registry, officialCloud: true, officialCloudSandbox: true, requireInternalBetaForCloudSync: true);
+        var picker = scope.Get<ComboBox>("SyncProviderBox");
+        SyncProvider Selected() => Assert.IsType<SyncProviderDescriptor>(
+            Assert.IsType<ComboBoxItem>(picker.SelectedItem).Tag).Provider;
+
+        // Before official cloud is offered, untouched profile falls back to S3 (iCloud is gated by beta).
+        Assert.Equal(SyncProvider.S3, Selected());
+        Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
+        Assert.False(scope.Field<bool>("_s3SettingsDirty"));
+
+        // Once official cloud becomes offered for an untouched profile, default to Official Cloud without enabling or saving.
+        var account = new AccountStatus(OfficialCloudQaProviderFactory.SandboxEndpoint,
+            new AccountUser(Guid.NewGuid(), "fresh_default_reader"), DateTimeOffset.UtcNow.AddHours(1)) { SessionGeneration = 2 };
+        scope.Call("PresentAccountSummary", account, null);
+        scope.Set("_internalBetaSyncScope", new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 2));
+        scope.Call("UpdateCloudSyncAvailability");
+        Assert.Equal(SyncProvider.OfficialCloud, Selected());
+        Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
+        Assert.False(scope.Field<bool>("_s3SettingsDirty"));
+        Assert.NotEqual(SyncProvider.OfficialCloud, (await scope.Sync.LoadSettingsAsync()).Settings.Provider);
+
+        // If the user explicitly picks another provider in the UI, later availability refreshes keep their choice.
+        picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item =>
+            item.Tag is SyncProviderDescriptor { Provider: SyncProvider.WebDav });
+        Assert.Equal(SyncProvider.WebDav, Selected());
+        scope.Call("UpdateCloudSyncAvailability");
+        Assert.Equal(SyncProvider.WebDav, Selected());
+
+        // If the user has a saved provider choice, repopulating always respects it.
+        var stored = await scope.Sync.LoadSettingsAsync();
+        var chosenICloud = new S3SyncSettings
+        {
+            Provider = SyncProvider.ICloud,
+            ProviderChosenByUser = true,
+            AccountRegion = AccountRegion.International,
+            Enabled = false
+        };
+        await scope.Sync.SaveSettingsAsync(stored.DeviceId, chosenICloud);
+        scope.Set("_s3SyncStoredSettings", await scope.Sync.LoadSettingsAsync());
+        scope.Call("PopulateS3SyncControls", (object?)null);
+        Assert.Equal(SyncProvider.ICloud, Selected());
+        scope.Call("UpdateCloudSyncAvailability");
+        Assert.Equal(SyncProvider.ICloud, Selected());
+    });
 }

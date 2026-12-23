@@ -32,11 +32,6 @@ struct NativeSyncSettings: View {
             internationalAvailable: store.isAccountAvailable(for: scope.region))
         if cached.official?.value.syncOffered != true && initial.providerKind == .officialCloud {
             initial = value.settings
-        } else if !allowed && !value.enabled && !value.settings.providerChosenByUser
-                    && initial == value.settings && cached.officialAccess?.active() == true {
-            initial.provider = NativeSyncProviderKind.officialCloud.rawValue
-            initial.providerId = NativeSyncProviderKind.officialCloud.bridgeID
-            initial.enabled = false
         }
         _form = State(initialValue: initial)
         _personalProviders = State(initialValue: personal)
@@ -704,15 +699,17 @@ struct NativeSyncSettings: View {
                 if let nextOfficialAccess {
                     officialAccess = nextOfficialAccess
                     officialScope = scope
-                    // A cloud-only account cannot use the default iCloud editor.
-                    // Preview its eligible option without enabling or saving it.
-                    if !allowed && !value.enabled && !value.settings.providerChosenByUser
-                        && form == value.settings && !busy {
-                        chooseProvider(NativeSyncProviderKind.officialCloud.bridgeID)
-                    }
                 } else {
                     officialAccess = nil
                     officialScope = nil
+                }
+                if snapshot.syncOffered == true && !value.enabled && !value.settings.providerChosenByUser
+                    && !value.settings.hasSavedPersonalConfiguration
+                    && NativeSyncDraftStore.preferredProviderID(for: scope) == nil
+                    && form == value.settings && !busy {
+                    form.provider = NativeSyncProviderKind.officialCloud.rawValue
+                    form.providerId = NativeSyncProviderKind.officialCloud.bridgeID
+                    form.enabled = false
                 }
                 store.syncSettingsCache = NativeSyncSettingsCache(
                     scope: scope, syncAccessRevision: store.syncAccessRevision,

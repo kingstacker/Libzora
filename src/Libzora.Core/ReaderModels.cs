@@ -18,8 +18,50 @@ public sealed class ReaderAnnotation
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
-    public string DisplayQuote => string.IsNullOrWhiteSpace(SelectedText) ? UiText.Get("未命名批注") : SelectedText;
+    public string DisplayQuote => FormatDisplayQuote(SelectedText);
     public string DisplayNote => string.IsNullOrWhiteSpace(Note) ? UiText.Get("仅划线") : Note;
+
+    /// <summary>
+    /// Formats a stored quote for card/list display by trimming per-line HTML
+    /// source indentation and collapsing internal runs of tabs/spaces without
+    /// altering raw <see cref="SelectedText"/> used for body offset matching.
+    /// </summary>
+    public static string FormatDisplayQuote(string? selectedText)
+    {
+        if (string.IsNullOrWhiteSpace(selectedText))
+            return UiText.Get("未命名批注");
+
+        var lines = selectedText.ReplaceLineEndings("\n").Split('\n');
+        var formatted = new List<string>(lines.Length);
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0) continue;
+
+            var sb = new System.Text.StringBuilder(trimmed.Length);
+            var inHorizontalSpace = false;
+            foreach (var ch in trimmed)
+            {
+                if (ch is ' ' or '\t' or '\f' or '\u00A0')
+                {
+                    if (!inHorizontalSpace)
+                    {
+                        sb.Append(' ');
+                        inHorizontalSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                    inHorizontalSpace = false;
+                }
+            }
+            if (sb.Length > 0)
+                formatted.Add(sb.ToString());
+        }
+
+        return formatted.Count == 0 ? UiText.Get("未命名批注") : string.Join('\n', formatted);
+    }
 }
 
 /// <summary>

@@ -238,6 +238,11 @@ public sealed partial class S3SyncService : ISyncService
 
     // Null means disable only. A key edit must never implicitly disable an
     // enabled connection or overwrite a concurrently changed provider profile.
+    // When the dormant provider already has an uploaded snapshot under its old
+    // key, keep that dormant profile's old key intact and write the replacement
+    // key to the local backup store only: switching to another provider/prefix
+    // or restoring a backup with the new key works, while re-enabling the same
+    // remote directory still trips CheckKeyChangeAsync.
     public async Task SaveLocalBackupAsync(long generation, string? key, CancellationToken token)
     {
         await _syncGate.WaitAsync(token);
@@ -252,14 +257,26 @@ public sealed partial class S3SyncService : ISyncService
                 AccountRegion = account.Region, Enabled = false,
                 EncryptionKey = key ?? current.Settings.EncryptionKey
             };
-            if (!_settingsStore.IsAccountScoped || (account.IsLoggedIn && updated.AccountUserId == account.User!.Id
-                && updated.AccountServerUrl == account.ServerUrl))
+            var committedKey = await _settingsStore.LoadCommittedProfileKeyAsync(token) ?? current.Settings.EncryptionKey;
+            var preserveDormantProviderKey = key is not null
+                && !ReferenceEquals(_settingsStore, _localBackupStore)
+                && committedKey != key
+                && await HasUploadedSnapshotForAsync(current.DeviceId, current.Settings, token);
+            if (!preserveDormantProviderKey
+                && (!_settingsStore.IsAccountScoped || (account.IsLoggedIn && updated.AccountUserId == account.User!.Id
+                    && updated.AccountServerUrl == account.ServerUrl)))
                 await PersistSettingsAsync(current.DeviceId, current, updated, token);
             if (key is not null)
                 await _localBackupStore.SaveAsync(current.DeviceId,
                     new S3SyncSettings { AccountRegion = account.Region, EncryptionKey = key }, token);
         }
         finally { _syncGate.Release(); }
+    }
+
+    private async Task<bool> HasUploadedSnapshotForAsync(string deviceId, S3SyncSettings settings, CancellationToken cancellationToken)
+    {
+        var state = await LoadStateAsync(NormalizeDeviceId(deviceId), BuildStorageIdentity(settings), cancellationToken);
+        return state.LastUploadedSnapshot is not null;
     }
 
     private async Task<AccountStatus> CheckLocalAccountAsync(CancellationToken token)
@@ -275,11 +292,11 @@ public sealed partial class S3SyncService : ISyncService
     private async Task CheckKeyChangeAsync(string deviceId, S3SyncStoredSettings current,
         S3SyncSettings normalized, CancellationToken cancellationToken)
     {
-        if (current.Settings.EncryptionKey != normalized.EncryptionKey
+        var committedKey = await _settingsStore.LoadCommittedProfileKeyAsync(cancellationToken) ?? current.Settings.EncryptionKey;
+        if (committedKey != normalized.EncryptionKey
             && SameRemoteDirectory(current.Settings, normalized))
         {
-            var state = await LoadStateAsync(NormalizeDeviceId(deviceId), BuildStorageIdentity(current.Settings), cancellationToken);
-            if (state.LastUploadedSnapshot is not null)
+            if (await HasUploadedSnapshotForAsync(deviceId, current.Settings, cancellationToken))
                 throw new InvalidOperationException(current.Settings.Provider switch
                 {
                     SyncProvider.ICloud => UiText.Get("当前 iCloud 同步空间使用原密钥，不能直接更换。"),

@@ -7,6 +7,7 @@ struct KkEntry: TimelineEntry {
     let hasData: Bool
     let isPlaceholder: Bool
     var companion: ReadingCompanion = .tree
+    var companionCustomName: String? = nil
 
     init(date: Date, snapshot: KkSnapshot?, hasData: Bool, isPlaceholder: Bool = false) {
         self.date = date

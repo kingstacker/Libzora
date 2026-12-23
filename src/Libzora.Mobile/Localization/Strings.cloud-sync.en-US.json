@@ -3,6 +3,8 @@
   "正在检查同步状态…": "Checking sync status…",
   "同步发现待确认的删除，请到同步页处理。": "Sync found deletions that need your confirmation. Open Sync to review them.",
   "忘记同步密钥？重置云端数据": "Forgot your sync key? Reset cloud data",
+  "更改同步密钥": "Change sync key",
+  "更改密钥不会修改云端已有数据的密钥；若忘记官方云密钥，请先重置云端数据。": "Changing this key does not re-encrypt existing cloud data. If you forgot your official cloud key, reset cloud data first.",
   "重置云端同步数据": "Reset cloud sync data",
   "云端书籍、批注和阅读数据将被永久删除，无法恢复。本机已下载的书籍和本地阅读数据不会删除。": "Cloud books, annotations, and reading data will be permanently deleted and cannot be recovered. Downloaded books and reading data on this device will be kept.",
   "请先检查其他设备是否保留副本。仅存在云端、尚未下载的数据，重置后无法找回。": "Check your other devices for copies first. Data stored only in the cloud, with no downloaded copy, cannot be recovered after the reset.",

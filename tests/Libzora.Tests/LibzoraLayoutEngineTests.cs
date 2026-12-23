@@ -981,6 +981,51 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.False(TypesetText.IsProhibitedAtLineEnd("（字"));
         Assert.True(TypesetText.ShouldKeepTogether("2026", "年"));
         Assert.True(TypesetText.ShouldKeepTogether("第", "12"));
+        Assert.True(TypesetText.ShouldKeepTogether("2007", "～"));
+        Assert.False(TypesetText.ShouldKeepTogether("，", "2007"));
+        Assert.False(TypesetText.ShouldKeepTogether("。", "2007"));
+        Assert.False(TypesetText.ShouldKeepTogether("～", "2011"));
+    }
+
+    [Fact]
+    public void Horizontal_NumericRangeAfterCommaDoesNotLeaveLargeUnjustifiedGap()
+    {
+        using var engine = CreateEngine();
+        var path = WriteChapter(
+            "<p>当年明月，副研究员，明史学会会员，青年历史学者，心灵历史开创者，担任国内多家电视台文史类节目主讲人，畅销书作家，所著作品《明朝那些事儿》，为三十年来最畅销之史学读本，多次获得“新浪图书风云榜”最佳图书、当当网“终身五星级最佳图书”、“卓越亚马逊畅销书大奖”等荣誉，位列全国十大畅销书之一，2007～2011年度系列畅销书第一名，该系列作品已被译为日、韩、英等多国文字出版发行。</p>");
+
+        var content = new XhtmlChapterLoader().Load(path);
+        var options = new TypesetLayoutOptions
+        {
+            WritingMode = TypesetWritingMode.HorizontalTb,
+            ViewportWidth = 390f,
+            ViewportHeight = 760f,
+            BaseFontSize = 21f,
+            LineHeight = 1.6f,
+            InsetHorizontal = 24f,
+            InsetVertical = 24f,
+            AlignLeft = false,
+            ParagraphIndent = false,
+            HangingPunctuation = true
+        };
+
+        var layout = engine.Compose(content, options);
+        var page = Assert.Single(layout.Pages);
+        var lines = page.Runs
+            .GroupBy(r => MathF.Round(r.OriginY, 1))
+            .OrderBy(g => g.Key)
+            .Select(g => (MinX: g.Min(r => MeasureRunInk(engine.Fonts, r).Left), MaxX: g.Max(r => MeasureRunInk(engine.Fonts, r).Right)))
+            .ToList();
+        Assert.True(lines.Count >= 6);
+        var contentRight = options.ViewportWidth - options.InsetHorizontal;
+        // Every non-final line of the justified paragraph must fill near the right margin
+        // instead of bailing out with a multi-character hole before "2007～2011".
+        for (var i = 0; i < lines.Count - 1; i++)
+        {
+            Assert.True(
+                contentRight - lines[i].MaxX < options.BaseFontSize * 2.2f,
+                $"Line {i} ended too early at X={lines[i].MaxX:F1} vs contentRight={contentRight:F1}");
+        }
     }
 
     [Fact]

@@ -20,6 +20,9 @@ struct NativeCompanionSettings: View {
     static var language: WidgetLanguage { WidgetLocalization.resolve([NativeLocalization.language]) }
 
     @State private var selection: ReadingCompanion = .tree
+    @State private var customNames: [ReadingCompanion: String] = [:]
+    @State private var renaming = false
+    @State private var renameDraft = ""
     @State private var failed = false
     @State private var snapshot: KkSnapshot?
 
@@ -41,9 +44,22 @@ struct NativeCompanionSettings: View {
                     KkReadingTreeCanvas(profile: growth, companion: effectiveSelection)
                         .frame(width: 106, height: 106)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title(effectiveSelection))
-                            .font(NativeTheme.font(17, relativeTo: .headline).weight(.semibold))
-                            .foregroundStyle(NativeTheme.ink)
+                        HStack(spacing: 6) {
+                            Text(title(effectiveSelection))
+                                .font(NativeTheme.font(17, relativeTo: .headline).weight(.semibold))
+                                .foregroundStyle(NativeTheme.ink)
+                                .lineLimit(1)
+                            Button { beginRename() } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(NativeTheme.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("重命名"))
+                            .accessibilityIdentifier("profile.companion.rename")
+                        }
                         Text(growth.companionTitle(effectiveSelection, Self.language))
                             .font(NativeTheme.font(13, relativeTo: .subheadline))
                             .foregroundStyle(NativeTheme.secondary)
@@ -53,7 +69,7 @@ struct NativeCompanionSettings: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("profile.companion.preview")
             }
 
@@ -67,6 +83,7 @@ struct NativeCompanionSettings: View {
                             Text(title(role))
                                 .font(NativeTheme.font())
                                 .foregroundStyle(NativeTheme.ink)
+                                .lineLimit(1)
                             Spacer(minLength: 8)
                             if !store.memberPerksUnlocked && role.isMemberRole {
                                 Image(systemName: "lock")
@@ -94,7 +111,18 @@ struct NativeCompanionSettings: View {
         }
         .onAppear {
             selection = ReadingCompanion.load(from: Self.root)
+            customNames = ReadingCompanion.loadCustomNames(from: Self.root)
             snapshot = Self.root == nil ? nil : KkSnapshotStore.load()
+        }
+        .alert(L("重命名阅读伙伴"), isPresented: $renaming) {
+            TextField(defaultTitle(effectiveSelection), text: $renameDraft)
+            Button(L("保存")) { saveRename(renameDraft) }
+            if customNames[effectiveSelection] != nil {
+                Button(L("恢复默认")) { saveRename(nil) }
+            }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(L("留空可恢复默认名称"))
         }
         .alert(L("操作失败"), isPresented: $failed) {
             Button(L("好"), role: .cancel) {}
@@ -102,8 +130,30 @@ struct NativeCompanionSettings: View {
         .nativePageBar(title: WidgetLocalization.companionTitle(Self.language))
     }
 
-    private func title(_ role: ReadingCompanion) -> String {
+    private func defaultTitle(_ role: ReadingCompanion) -> String {
         WidgetLocalization.companionPickerName(role, Self.language)
+    }
+
+    private func title(_ role: ReadingCompanion) -> String {
+        role.displayName(customNames: customNames, language: Self.language)
+    }
+
+    private func beginRename() {
+        renameDraft = customNames[effectiveSelection] ?? ""
+        renaming = true
+    }
+
+    private func saveRename(_ raw: String?) {
+        let role = effectiveSelection
+        do {
+            let saved = try role.saveCustomName(raw, in: Self.root) {
+                WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
+            }
+            customNames[role] = saved
+            UISelectionFeedbackGenerator().selectionChanged()
+        } catch {
+            failed = true
+        }
     }
 
     private func icon(_ role: ReadingCompanion) -> some View {

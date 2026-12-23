@@ -1063,5 +1063,7 @@
   "同步失败": "Sync failed",
   "继续同步": "Resume Sync",
   "同步进度": "Sync progress",
-  "已处理 %lld / %lld 个文件": "%lld of %lld files processed"
+  "已处理 %lld / %lld 个文件": "%lld of %lld files processed",
+  "重命名阅读伙伴": "Rename Reading Companion",
+  "留空可恢复默认名称": "Leave blank to restore the default name."
 }

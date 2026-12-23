@@ -137,11 +137,87 @@ enum ReadingCompanion: String, CaseIterable {
     }
     func effective(member: Bool) -> ReadingCompanion { member || !isMemberRole ? self : .tree }
     private static let file = "companion.txt"
+    private static let namesFile = "companion-names.json"
+    static let maxCustomNameLength = 16
 
     static func load(from root: URL?) -> ReadingCompanion {
         guard let url = root?.appendingPathComponent(file),
               let value = try? String(contentsOf: url, encoding: .utf8) else { return .tree }
         return ReadingCompanion(rawValue: value) ?? .tree
+    }
+
+    static func normalizeCustomName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var collapsed = ""
+        var inSpace = false
+        for scalar in raw.unicodeScalars {
+            if CharacterSet.newlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar)
+                || CharacterSet.whitespaces.contains(scalar) {
+                if !collapsed.isEmpty && !inSpace {
+                    collapsed.append(" ")
+                    inSpace = true
+                }
+            } else {
+                collapsed.unicodeScalars.append(scalar)
+                inSpace = false
+            }
+        }
+        let trimmed = collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let limited = String(trimmed.prefix(maxCustomNameLength))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return limited.isEmpty ? nil : limited
+    }
+
+    static func loadCustomNames(from root: URL?) -> [ReadingCompanion: String] {
+        guard let url = root?.appendingPathComponent(namesFile),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        var result: [ReadingCompanion: String] = [:]
+        for (key, value) in decoded {
+            guard let role = ReadingCompanion(rawValue: key),
+                  let normalized = normalizeCustomName(value) else { continue }
+            result[role] = normalized
+        }
+        return result
+    }
+
+    func customName(from root: URL?) -> String? {
+        Self.loadCustomNames(from: root)[self]
+    }
+
+    func displayName(customName: String?, language: WidgetLanguage) -> String {
+        Self.normalizeCustomName(customName) ?? WidgetLocalization.companionPickerName(self, language)
+    }
+
+    func displayName(customNames: [ReadingCompanion: String], language: WidgetLanguage) -> String {
+        displayName(customName: customNames[self], language: language)
+    }
+
+    /// Persists or clears a device-local custom name for this companion.
+    /// Returns the normalized stored name (nil when reset to default).
+    @discardableResult
+    func saveCustomName(_ raw: String?, in root: URL?, reload: () -> Void) throws -> String? {
+        guard let root else { throw CocoaError(.fileNoSuchFile) }
+        let normalized = Self.normalizeCustomName(raw)
+        var names = Self.loadCustomNames(from: root)
+        if names[self] == normalized { return normalized }
+        names[self] = normalized
+        let url = root.appendingPathComponent(Self.namesFile)
+        if names.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch CocoaError.fileNoSuchFile {
+            }
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let payload = Dictionary(uniqueKeysWithValues: names.map { ($0.key.rawValue, $0.value) })
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(payload).write(to: url, options: .atomic)
+        }
+        reload()
+        return normalized
     }
 
     /// Shared entitlement contains only a deadline, never account data.

@@ -1319,7 +1319,9 @@ final class NativeFrontendTests: XCTestCase {
         save.tap()
         app.alerts.buttons["使用此密钥"].tap()
         XCTAssertTrue(waitUntil { state.label == "同步密钥已设置。" })
-        XCTAssertFalse(save.isEnabled)
+        let change = app.buttons["backup.local.change"]
+        XCTAssertTrue(change.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertFalse(app.switches["profile.network"].exists)
         app.terminate()
@@ -1330,7 +1332,8 @@ final class NativeFrontendTests: XCTestCase {
         reveal(backup); backup.tap()
         XCTAssertTrue(state.waitForExistence(timeout: 10))
         XCTAssertEqual(state.label, "同步密钥已设置。")
-        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(change.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.exists)
     }
 
     /// The synthetic preview has no Libzora login; it must not contact a cloud provider.

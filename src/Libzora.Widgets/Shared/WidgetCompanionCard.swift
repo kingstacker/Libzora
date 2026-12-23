@@ -34,13 +34,14 @@ struct KkCompanionBackdrop: View {
 struct KkCompanionCard: View {
     let profile: KkReadingTreeProfile
     let character: ReadingCompanion
+    var customName: String? = nil
     let language: WidgetLanguage
     let medium: Bool
     let hasData: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var name: String {
-        WidgetLocalization.companionPickerName(character, language)
+        character.displayName(customName: customName, language: language)
     }
 
     private var stage: String {

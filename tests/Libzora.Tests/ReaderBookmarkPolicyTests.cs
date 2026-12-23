@@ -35,4 +35,16 @@ public sealed class ReaderBookmarkPolicyTests
             "pdf:12", 0, 0,
             "pdf:page:12", 0, 0, 4));
     }
+
+    [Fact]
+    public void AnnotationDisplayQuoteTrimsPerLineIndentationAndPreservesRawSelectedText()
+    {
+        const string raw = "Public Domain Dedication. For full license information, see the Uncopyright at the end of this ebook.\n\n\t\t\tStandard   Ebooks\tis  \n\u3000\u3000第三段正文";
+        var annotation = new ReaderAnnotation { SelectedText = raw };
+
+        Assert.Equal(raw, annotation.SelectedText);
+        Assert.Equal(
+            "Public Domain Dedication. For full license information, see the Uncopyright at the end of this ebook.\nStandard Ebooks is\n第三段正文",
+            annotation.DisplayQuote);
+    }
 }

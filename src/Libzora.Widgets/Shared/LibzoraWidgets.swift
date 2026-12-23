@@ -9,7 +9,11 @@ struct KkProvider: TimelineProvider {
     private func configured(_ entry: KkEntry) -> KkEntry {
         var result = entry
         #if os(iOS)
-        if showsCompanion { result.companion = ReadingCompanion.allowed(from: KkSnapshotStore.rootURL, at: entry.date) }
+        if showsCompanion {
+            let companion = ReadingCompanion.allowed(from: KkSnapshotStore.rootURL, at: entry.date)
+            result.companion = companion
+            result.companionCustomName = companion.customName(from: KkSnapshotStore.rootURL)
+        }
         #endif
         return result
     }

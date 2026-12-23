@@ -59,6 +59,23 @@ public sealed partial class S3SyncSettingsStore
         settings.AccountRegion == account.Region && settings.AccountUserId == account.User?.Id
         && settings.AccountServerUrl == account.ServerUrl;
 
+    /// <summary>
+    /// Returns the encryption key last committed to the active account's persisted
+    /// sync profile without overlaying the device-local backup key, or null when no
+    /// owned account-scoped profile exists.
+    /// </summary>
+    internal async Task<string?> LoadCommittedProfileKeyAsync(CancellationToken token)
+    {
+        if (_accounts is null) return null;
+        var account = await _accounts.GetStatusAsync(cancellationToken: token);
+        if (!account.IsLoggedIn || account.RequiresDataRestart || account.Region != _dataRegion)
+            return null;
+        var store = ProfileStore(account);
+        var exists = File.Exists(store.SettingsPath);
+        var stored = await (exists ? store : LegacyStore()).LoadAsync(token, initializeIfMissing: false);
+        return Owns(stored.Settings, account) ? stored.Settings.EncryptionKey : null;
+    }
+
     private async Task<S3SyncStoredSettings> LoadAccountProfileAsync(CancellationToken token, bool initializeIfMissing)
     {
         var account = await _accounts!.GetStatusAsync(cancellationToken: token);

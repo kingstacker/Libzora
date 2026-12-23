@@ -188,28 +188,32 @@ public sealed class DeviceMembershipTests
 
     [Theory]
     [InlineData(40, null)]
-    [InlineData(30, 30)]
-    [InlineData(29, 30)]
-    [InlineData(8, 30)]
-    [InlineData(7, 7)]
-    [InlineData(6, 7)]
-    [InlineData(2, 7)]
+    [InlineData(30, null)]
+    [InlineData(29, null)]
+    [InlineData(12, null)]
+    [InlineData(8, null)]
+    [InlineData(7, null)]
+    [InlineData(6, null)]
+    [InlineData(3, null)]
+    [InlineData(2.001, null)]
+    [InlineData(2, 2)]
+    [InlineData(1.001, 2)]
     [InlineData(1, 1)]
     [InlineData(0.5, 1)]
     [InlineData(0, null)]
     [InlineData(-1, null)]
-    public void TrialRenewalReminderUsesThirtySevenAndOneDayThresholds(double days, int? expected)
+    public void TrialRenewalReminderUsesOnlyTwoAndOneDayThresholds(double days, int? expected)
     {
         var now = new DateTimeOffset(2026, 11, 11, 8, 0, 0, TimeSpan.Zero);
         Assert.Equal(expected, MemberEntitlements.TrialRenewalReminder(now.AddDays(days), now));
     }
 
     [Fact]
-    public async Task TrialRenewalRemindersArriveAtThirtySevenAndOneDaysOncePerExpiry()
+    public async Task TrialRenewalRemindersArriveAtTwoAndOneDaysOncePerExpiry()
     {
         using var scope = await AccountScope.CreateAsync();
         scope.Handler.LifetimeFeatures = false;
-        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(40);
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(12);
         var notices = new List<AccountMembershipExpiringEventArgs>();
         void Listen(AccountDeviceMonitor monitor) => monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
         void Advance(TimeSpan delta) { scope.Clock.Advance(delta); scope.Handler.Now = scope.Clock.UtcNow; }
@@ -217,40 +221,81 @@ public sealed class DeviceMembershipTests
         using var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
         Listen(monitor);
         Assert.True(await monitor.CheckIfDueAsync());
-        Assert.Empty(notices);
+        Assert.Empty(notices); // The screenshot's 12-day warning must never be shown.
+        Advance(TimeSpan.FromDays(9));
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Empty(notices); // Three days is still too early.
 
-        Advance(TimeSpan.FromDays(11));
+        Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         var first = Assert.Single(notices);
-        Assert.Equal(29, first.DaysRemaining);
-        Assert.Contains("剩余 29 天", first.Message);
-
-        // A restart inside the same 30-day threshold stays quiet.
-        Advance(TimeSpan.FromDays(1));
+        Assert.Equal(2, first.DaysRemaining);
+        Assert.Contains("剩余 2 天", first.Message);
         using (var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
         {
             Listen(restarted);
-            Assert.True(await restarted.CheckIfDueAsync());
+            Assert.False(await restarted.CheckIfDueAsync());
         }
         Assert.Single(notices);
-        // Session/profile renewal is an explicit account read, no longer a side effect of device monitoring.
-        await scope.Accounts.GetStatusAsync(validateSession: true);
 
-        Advance(TimeSpan.FromDays(22));
+        // The next day receives its own reminder, not a repeated 2-day notice.
+        await scope.Accounts.GetStatusAsync(validateSession: true);
+        Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         Assert.Equal(2, notices.Count);
-        Assert.Equal(6, notices[^1].DaysRemaining);
-
-        Advance(TimeSpan.FromDays(5.5));
-        Assert.True(await monitor.CheckIfDueAsync());
-        Assert.Equal(3, notices.Count);
         Assert.Equal(1, notices[^1].DaysRemaining);
+        using (var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
+        {
+            Listen(restarted);
+            Assert.False(await restarted.CheckIfDueAsync());
+        }
+        Assert.Equal(2, notices.Count);
 
         // A buyout stops reminders; the old limited expiry remains history.
         scope.Handler.LifetimeFeatures = true;
         Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
-        Assert.Equal(3, notices.Count);
+        Assert.Equal(2, notices.Count);
+    }
+
+    [Fact]
+    public async Task NewlyReachedReminderThresholdDoesNotWaitForDailyHeartbeat()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(2.1);
+        var notices = new List<AccountMembershipExpiringEventArgs>();
+        using var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
+        monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Empty(notices);
+        scope.Clock.Advance(TimeSpan.FromHours(3)); scope.Handler.Now = scope.Clock.UtcNow;
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Equal(2, Assert.Single(notices).DaysRemaining);
+        Assert.False(await monitor.CheckIfDueAsync());
+        scope.Clock.Advance(TimeSpan.FromHours(23.5)); scope.Handler.Now = scope.Clock.UtcNow;
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Equal(new[] { 2, 1 }, notices.Select(notice => notice.DaysRemaining).ToArray());
+        Assert.False(await monitor.CheckIfDueAsync());
+    }
+
+    [Fact]
+    public async Task FirstVisitWithinOneDayDoesNotBackfillTheMissedTwoDayReminder()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddHours(12);
+        var notices = new List<AccountMembershipExpiringEventArgs>();
+        using (var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
+        {
+            monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
+            Assert.True(await monitor.CheckIfDueAsync());
+        }
+        Assert.Equal(1, Assert.Single(notices).DaysRemaining);
+        using var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
+        restarted.MembershipExpiring += (_, notice) => notices.Add(notice);
+        Assert.False(await restarted.CheckIfDueAsync());
+        Assert.Single(notices);
     }
 
     [Fact]

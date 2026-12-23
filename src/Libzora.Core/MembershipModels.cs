@@ -33,12 +33,8 @@ public static class MemberEntitlements
     /// <summary>The most urgent expiry reminder for a time-limited feature subscription.</summary>
     public static int? TrialRenewalReminder(DateTimeOffset expiry, DateTimeOffset now)
     {
-        var remaining = expiry.ToUniversalTime() - now.ToUniversalTime();
-        if (remaining <= TimeSpan.Zero) return null;
-        if (remaining <= TimeSpan.FromDays(1)) return 1;
-        if (remaining <= TimeSpan.FromDays(7)) return 7;
-        if (remaining <= TimeSpan.FromDays(30)) return 30;
-        return null;
+        var days = TrialRemainingDays(expiry, now);
+        return days is 1 or 2 ? days : null;
     }
 
     public static string TrialRenewalMessage(DateTimeOffset expiry, DateTimeOffset now)

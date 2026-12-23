@@ -84,6 +84,27 @@ internal sealed partial class OfficialCloudWorkerUpload
         var directory = OperationDirectory(id);
         using var lease = OpenLease(directory);
         var state = await ReadManifestAsync(directory, scope, id, key, createOnly, ifMatch, token);
+        if (state.UploadId is null)
+        {
+            // Init may already have reserved the mutable key even if its response
+            // or the local ID publication was lost. Recover the same operation;
+            // an unverified response must never discard the only recovery handle.
+            try
+            {
+                var recovered = await RecoverInitializationAsync(scope, directory, state, key, createOnly, ifMatch, token);
+                state = state with { UploadId = recovered.UploadId };
+                if (recovered.State == "ready")
+                {
+                    DiscardContents(directory);
+                    return recovered.UploadId;
+                }
+            }
+            catch (CloudUploadTerminatedException)
+            {
+                DiscardContents(directory);
+                return null;
+            }
+        }
         if (state.UploadId is { } uploadId)
         {
             // A frozen completion can keep rejecting abort after its deadline.
@@ -119,6 +140,17 @@ internal sealed partial class OfficialCloudWorkerUpload
         }
         DiscardContents(directory);
         return null;
+    }
+
+    private async Task<CloudWorkerStatus> RecoverInitializationAsync(AccountChangeScope scope, string directory,
+        CloudWorkerResume manifest, string key, bool createOnly, string? ifMatch, CancellationToken token)
+    {
+        using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
+            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch),
+                CloudWorkerJson.Default.CloudWorkerInit), token);
+        var status = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
+        await SaveManifestAsync(directory, manifest with { UploadId = status.UploadId }, token);
+        return status;
     }
 
     private string OperationDirectory(Guid id) => Path.Combine(_spool, id.ToString("N"));

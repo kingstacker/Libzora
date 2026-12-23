@@ -344,6 +344,18 @@ struct NativeLibraryLogicTests {
         check(!NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: true, draftMatchesSaved: false), "Manual sync cannot use unsaved edits")
         check(!NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: false, draftMatchesSaved: true), "Manual sync is not shown when the user switches off")
         check(NativeSyncProviderKind.canRun(savedEnabled: true, draftEnabled: true, draftMatchesSaved: true), "Manual sync is shown only for the unchanged active provider")
+        check(!NativeSyncProviderKind.shouldKeepLiveForm(
+            refreshForm: true, sameScopeRefresh: true, allowed: true, hasAuthorizedDraft: false,
+            selectedOfficial: true, officialActive: true),
+            "Saving an official cloud toggle must reload the persisted enabled form state")
+        check(NativeSyncProviderKind.shouldKeepLiveForm(
+            refreshForm: false, sameScopeRefresh: true, allowed: true, hasAuthorizedDraft: false,
+            selectedOfficial: true, officialActive: true),
+            "Background refresh on the same scope keeps the live official form intact")
+        check(!NativeSyncProviderKind.shouldKeepLiveForm(
+            refreshForm: false, sameScopeRefresh: false, allowed: true, hasAuthorizedDraft: true,
+            selectedOfficial: true, officialActive: true),
+            "Initial load or account scope change always replaces the form from persisted settings")
 
         // Batch book selection policy.
         let toggled = NativeLibraryBatchPolicy.toggle("b1", in: [])

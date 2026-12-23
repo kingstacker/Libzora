@@ -565,7 +565,7 @@ struct NativeSyncSettings: View {
         actionTask = Task { await load(checkCloud: checkCloud) }
     }
 
-    private func load(checkCloud: Bool = false) async {
+    private func load(checkCloud: Bool = false, refreshForm: Bool = false) async {
         accessRevision += 1
         let revision = accessRevision
         let incomingScope = store.account?.scope
@@ -608,7 +608,13 @@ struct NativeSyncSettings: View {
             savedForm = value.settings
             let access = value.access?.active() == true ? value.access : nil
             let allowed = scope != nil && access != nil && store.account?.requiresDataRestart == false
-            let keepLiveForm = sameScopeRefresh && ((allowed && hasAuthorizedDraft) || (selectedOfficial && officialAccess?.active() == true))
+            let keepLiveForm = NativeSyncProviderKind.shouldKeepLiveForm(
+                refreshForm: refreshForm,
+                sameScopeRefresh: sameScopeRefresh,
+                allowed: allowed,
+                hasAuthorizedDraft: hasAuthorizedDraft,
+                selectedOfficial: selectedOfficial,
+                officialActive: officialAccess?.active() == true)
             if !keepLiveForm {
                 connectionDrafts.removeAll()
                 form = NativeSyncSettingsCache.initialForm(
@@ -767,9 +773,11 @@ struct NativeSyncSettings: View {
                     guard savedEnabled, let generation, generation == store.account?.sessionGeneration else { return }
                     try await store.command("settings.sync.local", ["expectedSessionGeneration": generation])
                     guard !Task.isCancelled else { return }
+                    let refreshCurrentForm = savedForm?.selectedProviderID == form.selectedProviderID
                     form.enabled = false
-                    await load()
-                    status = L("已保存")
+                    status = ""
+                    await load(refreshForm: refreshCurrentForm)
+                    store.showToast(L("已保存"), success: true)
                     return
                 }
                 guard let scope, scope == store.account?.scope, !Task.isCancelled else { return }
@@ -794,10 +802,10 @@ struct NativeSyncSettings: View {
                     guard !Task.isCancelled, scope == store.account?.scope else { return }
                     if operation == "save" {
                         NativeSyncDraftStore.saveCommittedProvider((managedDraft ?? form).selectedProviderID, for: scope)
-                        status = L("已保存")
+                        status = ""
                         hasAuthorizedDraft = false
                         let needsCloudCheck = managedDraft?.providerKind == .officialCloud && officialAccess?.active() != true
-                        await load(checkCloud: needsCloudCheck)
+                        await load(checkCloud: needsCloudCheck, refreshForm: true)
                         if requiresKeySetup {
                             status = ""
                             showingBackup = true
@@ -808,7 +816,10 @@ struct NativeSyncSettings: View {
                                   managed, managedDraft?.selectedProviderID == form.selectedProviderID, canRun else { return }
                             status = ""
                             store.startSync(providerID: form.selectedProviderID, scope: scope)
-                        } else if store.preferences.showBookSyncStatus { try await store.refreshLibrary() }
+                        } else {
+                            store.showToast(L("已保存"), success: true)
+                            if store.preferences.showBookSyncStatus { try await store.refreshLibrary() }
+                        }
                     }
                 }
             } catch {

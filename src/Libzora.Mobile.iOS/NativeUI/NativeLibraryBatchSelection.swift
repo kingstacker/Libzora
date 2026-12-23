@@ -142,6 +142,7 @@ private struct NativeLibraryBatchBarSurface: ViewModifier {
 struct NativeSeriesVolumeTile: View {
     let book: LibraryBook
     let coverWidth: CGFloat
+    var galleryMode = false
     @ObservedObject var store: NativeStore
     @ObservedObject var selection: NativeLibrarySelectionState
     let lifted: Bool
@@ -159,6 +160,7 @@ struct NativeSeriesVolumeTile: View {
             }
         } label: {
             NativeBookTile(book: book, width: coverWidth,
+                           galleryMode: galleryMode,
                            showRating: store.preferences.showBookRating,
                            showSyncStatus: store.preferences.showBookSyncStatus,
                            transferProgress: store.transferProgress(for: book.id),

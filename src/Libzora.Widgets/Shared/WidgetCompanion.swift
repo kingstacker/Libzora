@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import ImageIO
 
@@ -574,4 +573,3 @@ struct CompanionPortrait {
     }
 
 }
-#endif

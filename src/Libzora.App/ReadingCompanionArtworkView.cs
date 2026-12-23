@@ -1,0 +1,242 @@
+using System.Collections.Concurrent;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
+using Avalonia.Platform;
+
+namespace Libzora;
+
+/// <summary>
+/// Renders Reading Companion artwork in the macOS settings picker:
+/// animal companions reuse the shared widget PNG illustrations, while tree and
+/// Four-Gentlemen botanicals render crisp vector bookplates.
+/// </summary>
+public sealed class ReadingCompanionArtworkView : Control
+{
+    public static readonly StyledProperty<string?> CompanionIdProperty =
+        AvaloniaProperty.Register<ReadingCompanionArtworkView, string?>(nameof(CompanionId));
+
+    private static readonly ConcurrentDictionary<string, Bitmap?> AnimalBitmapCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<Color, ImmutableSolidColorBrush> BrushCache = new();
+    private static readonly ConcurrentDictionary<(Color Color, double Thickness), ImmutablePen> PenCache = new();
+    private static readonly ConcurrentDictionary<string, Geometry> GeometryCache = new(StringComparer.Ordinal);
+
+    static ReadingCompanionArtworkView()
+    {
+        AffectsRender<ReadingCompanionArtworkView>(CompanionIdProperty);
+    }
+
+    public string? CompanionId
+    {
+        get => GetValue(CompanionIdProperty);
+        set => SetValue(CompanionIdProperty, value);
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        var role = ReadingCompanionCatalog.Parse(CompanionId);
+        var side = Math.Min(Bounds.Width, Bounds.Height);
+        var offsetX = (Bounds.Width - side) * 0.5;
+        var offsetY = (Bounds.Height - side) * 0.5;
+
+        if (role.IsAnimal())
+        {
+            var bitmap = LoadAnimalBitmap(role.RawValue());
+            if (bitmap is not null)
+            {
+                var inset = side * 0.04;
+                var target = new Rect(offsetX + inset, offsetY + inset, side - inset * 2, side - inset * 2);
+                context.DrawImage(bitmap, target);
+                return;
+            }
+        }
+
+        var scale = side / 64.0;
+        var transform = Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(offsetX, offsetY);
+        using (context.PushTransform(transform))
+        {
+            switch (role)
+            {
+                case ReadingCompanionRole.Plum: DrawPlum(context); break;
+                case ReadingCompanionRole.Orchid: DrawOrchid(context); break;
+                case ReadingCompanionRole.Bamboo: DrawBamboo(context); break;
+                case ReadingCompanionRole.Chrysanthemum: DrawChrysanthemum(context); break;
+                default: DrawTree(context); break;
+            }
+        }
+    }
+
+    private static Bitmap? LoadAnimalBitmap(string id) =>
+        AnimalBitmapCache.GetOrAdd(id, static key =>
+        {
+            try
+            {
+                var uri = new Uri($"avares://Libzora.App/Assets/ReadingCompanions/{key}.png");
+                if (!AssetLoader.Exists(uri)) return null;
+                using var stream = AssetLoader.Open(uri);
+                return new Bitmap(stream);
+            }
+            catch
+            {
+                return null;
+            }
+        });
+
+    private static void DrawGround(DrawingContext ctx)
+    {
+        ctx.DrawEllipse(Brush(Color.FromArgb(46, 0x9A, 0x84, 0x65)), null, new Point(32, 55.5), 18, 2.5);
+        ctx.DrawGeometry(null, Pen(Color.FromArgb(110, 0x86, 0x7E, 0x64), 0.9),
+            Geo("ground", "M 16,55.5 Q 32,53.8 48,55.5"));
+    }
+
+    private static void DrawTree(DrawingContext ctx)
+    {
+        DrawGround(ctx);
+        var trunk = Color.FromRgb(0x52, 0x3D, 0x2F);
+        var leafDark = Color.FromRgb(0x4E, 0x6E, 0x45);
+        var leafMid = Color.FromRgb(0x6D, 0x8F, 0x58);
+        var leafLight = Color.FromRgb(0x8D, 0xAA, 0x6A);
+        var fruit = Color.FromRgb(0xCA, 0x58, 0x3A);
+
+        ctx.DrawGeometry(Brush(trunk), null, Geo("tree-trunk",
+            "M 29.5,55.2 Q 30.8,44 30.5,33 L 33.5,33 Q 33.2,44 34.5,55.2 Z"));
+        ctx.DrawGeometry(null, Pen(trunk, 2.0), Geo("tree-boughs",
+            "M 32,37 Q 25,31 20,27 M 32,35 Q 39,29 44,25 M 32,32 L 32,20"));
+
+        ctx.DrawEllipse(Brush(leafDark), null, new Point(22, 27), 10.5, 9.0);
+        ctx.DrawEllipse(Brush(leafDark), null, new Point(42, 26), 10.0, 8.8);
+        ctx.DrawEllipse(Brush(leafMid), null, new Point(32, 20), 12.5, 11.0);
+        ctx.DrawEllipse(Brush(leafLight), null, new Point(28, 17), 7.5, 6.2);
+        ctx.DrawEllipse(Brush(leafLight), null, new Point(39, 22), 6.2, 5.2);
+
+        ctx.DrawEllipse(Brush(fruit), null, new Point(22, 28), 2.1, 2.1);
+        ctx.DrawEllipse(Brush(fruit), null, new Point(36, 17), 2.0, 2.0);
+        ctx.DrawEllipse(Brush(fruit), null, new Point(42, 27), 2.1, 2.1);
+    }
+
+    private static void DrawPlum(DrawingContext ctx)
+    {
+        DrawGround(ctx);
+        var wood = Color.FromRgb(0x50, 0x39, 0x2C);
+        var petal = Color.FromRgb(0xD8, 0x79, 0x72);
+        var petalHi = Color.FromRgb(0xE8, 0x9C, 0x94);
+        var center = Color.FromRgb(0xB8, 0x5A, 0x55);
+
+        ctx.DrawGeometry(null, Pen(wood, 3.0), Geo("plum-trunk", "M 30,55.5 C 35,43 34,27 46,12"));
+        ctx.DrawGeometry(null, Pen(wood, 2.1), Geo("plum-b1", "M 33,44 Q 24,42 20,36"));
+        ctx.DrawGeometry(null, Pen(wood, 1.8), Geo("plum-b2", "M 35,34 Q 44,31 49,26"));
+        ctx.DrawGeometry(null, Pen(wood, 1.6), Geo("plum-b3", "M 38,24 Q 32,20 31,15"));
+
+        DrawPlumFlower(ctx, 24, 38, 5.2, petal, petalHi, center);
+        DrawPlumFlower(ctx, 41, 26, 6.8, petal, petalHi, center);
+        DrawPlumFlower(ctx, 32, 16, 4.4, petal, petalHi, center);
+        ctx.DrawEllipse(Brush(petal), null, new Point(46, 12), 2.2, 2.2);
+        ctx.DrawEllipse(Brush(petal), null, new Point(49, 26), 2.3, 2.3);
+    }
+
+    private static void DrawPlumFlower(DrawingContext ctx, double cx, double cy, double r, Color petal, Color hi, Color center)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var angle = -Math.PI / 2 + i * 2 * Math.PI / 5;
+            var px = cx + Math.Cos(angle) * r * 0.56;
+            var py = cy + Math.Sin(angle) * r * 0.56;
+            ctx.DrawEllipse(Brush(i % 2 == 0 ? petal : hi), null, new Point(px, py), r * 0.46, r * 0.46);
+        }
+        ctx.DrawEllipse(Brush(center), null, new Point(cx, cy), r * 0.28, r * 0.28);
+    }
+
+    private static void DrawOrchid(DrawingContext ctx)
+    {
+        DrawGround(ctx);
+        var green = Color.FromRgb(0x54, 0x67, 0x37);
+        var sage = Color.FromRgb(0x74, 0x8D, 0x50);
+        var blush = Color.FromRgb(0xDF, 0xB4, 0xB3);
+        var throat = Color.FromRgb(0xA9, 0x49, 0x66);
+
+        ctx.DrawGeometry(null, Pen(green, 2.4), Geo("orc-l1", "M 32,55.5 Q 24,33 12,38"));
+        ctx.DrawGeometry(null, Pen(sage, 2.3), Geo("orc-l2", "M 32,55.5 Q 34,25 16,24"));
+        ctx.DrawGeometry(null, Pen(sage, 2.3), Geo("orc-l3", "M 32,55.5 Q 40,34 51,38"));
+        ctx.DrawGeometry(null, Pen(green, 2.4), Geo("orc-l4", "M 32,55.5 Q 45,39 54,49"));
+        ctx.DrawGeometry(null, Pen(green, 1.5), Geo("orc-spike", "M 32,55.5 C 30,38 33,24 42,13"));
+
+        DrawOrchidBlossom(ctx, 42, 14, 5.8, blush, throat);
+        DrawOrchidBlossom(ctx, 40, 24, 4.8, blush, throat);
+    }
+
+    private static void DrawOrchidBlossom(DrawingContext ctx, double cx, double cy, double r, Color blush, Color throat)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var angle = -Math.PI / 2 + i * 2 * Math.PI / 5;
+            var px = cx + Math.Cos(angle) * r * 0.65;
+            var py = cy + Math.Sin(angle) * r * 0.65;
+            ctx.DrawEllipse(Brush(blush), null, new Point(px, py), r * 0.45, r * 0.30);
+        }
+        ctx.DrawEllipse(Brush(throat), null, new Point(cx, cy + r * 0.12), r * 0.32, r * 0.28);
+    }
+
+    private static void DrawBamboo(DrawingContext ctx)
+    {
+        DrawGround(ctx);
+        var stalk = Color.FromRgb(0x87, 0x98, 0x52);
+        var node = Color.FromRgb(0x54, 0x67, 0x37);
+        var leaf = Color.FromRgb(0x69, 0x82, 0x47);
+
+        ctx.DrawGeometry(null, Pen(stalk, 3.2), Geo("bam-1", "M 29,55.5 L 33,12"));
+        ctx.DrawGeometry(null, Pen(Color.FromRgb(0x74, 0x8D, 0x50), 2.3), Geo("bam-2", "M 38,55.5 L 42,20"));
+        ctx.DrawGeometry(null, Pen(Color.FromRgb(0x74, 0x8D, 0x50), 2.0), Geo("bam-3", "M 23,55.5 L 20,27"));
+
+        foreach (var y in new[] { 45.0, 35.0, 25.0, 17.0 })
+            ctx.DrawLine(Pen(node, 1.2), new Point(28.0 + (55 - y) * 0.09, y), new Point(32.5 + (55 - y) * 0.09, y));
+
+        ctx.DrawGeometry(Brush(leaf), null, Geo("bam-lf1", "M 31,26 Q 42,20 50,24 Q 40,29 31,26 Z"));
+        ctx.DrawGeometry(Brush(leaf), null, Geo("bam-lf2", "M 31,26 Q 43,27 48,34 Q 38,32 31,26 Z"));
+        ctx.DrawGeometry(Brush(node), null, Geo("bam-lf3", "M 32,18 Q 20,12 13,17 Q 22,22 32,18 Z"));
+        ctx.DrawGeometry(Brush(leaf), null, Geo("bam-lf4", "M 30,36 Q 19,31 14,37 Q 22,40 30,36 Z"));
+    }
+
+    private static void DrawChrysanthemum(DrawingContext ctx)
+    {
+        DrawGround(ctx);
+        var green = Color.FromRgb(0x54, 0x67, 0x37);
+        var sage = Color.FromRgb(0x74, 0x8D, 0x50);
+        var goldOuter = Color.FromRgb(0xDF, 0xA9, 0x49);
+        var goldInner = Color.FromRgb(0xEE, 0xC4, 0x6B);
+        var goldCore = Color.FromRgb(0xC9, 0x8A, 0x2E);
+
+        ctx.DrawGeometry(null, Pen(green, 2.3), Geo("mum-stem", "M 32,55.5 Q 30,41 32,24"));
+        ctx.DrawGeometry(Brush(green), null, Geo("mum-lf1", "M 31,47 Q 21,41 16,46 Q 23,51 31,47 Z"));
+        ctx.DrawGeometry(Brush(sage), null, Geo("mum-lf2", "M 31,42 Q 41,36 47,41 Q 40,46 31,42 Z"));
+
+        for (var i = 0; i < 14; i++)
+        {
+            var angle = i * 2 * Math.PI / 14;
+            var x2 = 32 + Math.Cos(angle) * 13.0;
+            var y2 = 23 + Math.Sin(angle) * 13.0;
+            ctx.DrawLine(Pen(goldOuter, 2.6), new Point(32, 23), new Point(x2, y2));
+        }
+        for (var i = 0; i < 10; i++)
+        {
+            var angle = (i + 0.5) * 2 * Math.PI / 10;
+            var x2 = 32 + Math.Cos(angle) * 8.5;
+            var y2 = 23 + Math.Sin(angle) * 8.5;
+            ctx.DrawLine(Pen(goldInner, 2.2), new Point(32, 23), new Point(x2, y2));
+        }
+        ctx.DrawEllipse(Brush(goldCore), null, new Point(32, 23), 3.6, 3.6);
+    }
+
+    private static ImmutableSolidColorBrush Brush(Color color) =>
+        BrushCache.GetOrAdd(color, static c => new ImmutableSolidColorBrush(c));
+
+    private static ImmutablePen Pen(Color color, double thickness) =>
+        PenCache.GetOrAdd((color, thickness), static key => new ImmutablePen(
+            new ImmutableSolidColorBrush(key.Color), key.Thickness,
+            lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round));
+
+    private static Geometry Geo(string key, string data) =>
+        GeometryCache.GetOrAdd(key, _ => Geometry.Parse(data));
+}

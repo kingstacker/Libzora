@@ -55,7 +55,8 @@ public partial class MainWindow
         ["目录", "directory", "folder", "存储路径", "数据路径"],
         ["诊断", "diagnostics", "日志", "log export"],
         ["高级", "advanced", "mcp", "集成", "integration"],
-        ["账户", "account", "账号", "登录"]
+        ["账户", "account", "账号", "登录"],
+        ["阅读伙伴", "小组件", "companion", "widget", "小树苗"]
     ];
 
     private static readonly Lazy<IReadOnlyDictionary<string, string[]>> SettingsLocalizedSearchTerms =
@@ -89,6 +90,8 @@ public partial class MainWindow
         // by hand) should show its new version and pages without restarting.
         RefreshPluginContributions();
         ShowSettingsSection(_activeSettingsCategory);
+        InitializeReadingCompanionSettings();
+        _ = RefreshReadingCompanionStatsAsync();
         await RefreshICloudReadinessAsync();
     }
 

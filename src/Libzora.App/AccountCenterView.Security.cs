@@ -236,33 +236,7 @@ public partial class AccountCenterView
 
     private void PresentRemovalActions(AccountStatus status)
     {
-        var copy = AccountRemovalText.For(0);
         CloseAccountButton.Content = UiText.Get("注销账号");
-        DeletionStatusButton.Content = copy.CheckStatus;
-        DeletionStatusButton.IsVisible = _accounts?.HasDeletionReceipt(status) == true;
-    }
-
-    private async void OnDeletionStatusClick(object? sender, RoutedEventArgs e)
-    {
-        if (_busy || _accounts is null || _status is not { } status) return;
-        if (!EnsureNetworkEnabledForAction()) return;
-        var scope = CurrentAccountScope();
-        SetBusy(true);
-        try
-        {
-            var results = await _accounts.CheckDeletionStatusAsync(status.Region, status.ServerUrl,
-                status.SessionGeneration, _lifetime.Token);
-            if (scope is not null && _appleCredentials is not null && results.Any(item => item != "unknown"))
-                await _appleCredentials.ForgetAsync(scope, _lifetime.Token);
-            Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(string.Join("\n", results.Select(AccountRemovalText.For(0).Describe)));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            SetAccountStatus(AccountRemovalText.For(0).Unknown, isError: true);
-        }
-        finally { SetBusy(false); }
     }
 
     private async void OnCloseAccountClick(object? sender, RoutedEventArgs e)

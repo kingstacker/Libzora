@@ -50,6 +50,7 @@ public partial class AccountCenterView
         var previous = _officialCloudLoad;
         _officialCloudLoad = null;
         previous?.Cancel();
+        if (_memberStatus is not null) PresentHeaderMembership();
         PresentOfficialCloudStorage();
     }
 
@@ -92,13 +93,23 @@ public partial class AccountCenterView
             if (load.IsCancellationRequested || _officialCloudScope != scope) return;
             _officialCloudStorage = result;
             _betaAccess = await betaTask;
+            PresentHeaderMembership();
             PresentOfficialCloudStorage();
+            PublishAccountState();
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested) { }
         finally
         {
             if (ReferenceEquals(_officialCloudLoad, load)) _officialCloudLoad = null;
         }
+    }
+
+    private void OnOfficialCloudRetryClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _officialCloudActionBusy || _accounts is null || _status is not { } status) return;
+        if (!EnsureNetworkEnabledForAction()) return;
+        ClearOfficialCloudStorage();
+        RefreshOfficialCloudStorage(status);
     }
 
     private void PresentOfficialCloudStorage()
@@ -114,19 +125,15 @@ public partial class AccountCenterView
 
         var visible = _officialCloudActive && _officialCloudScope is not null && _status?.ExpiresAt > now
             && state != OfficialCloudStorageState.NotApplicable;
-        var showCapacity = visible && state == OfficialCloudStorageState.Available;
-        var showTrial = showCapacity && _officialCloudStorage?.Plan == "trial";
-        var trialDays = _betaAccess?.TrialDays ?? _memberStatus?.Membership.TrialDays;
+        var showCapacity = visible && state == OfficialCloudStorageState.Available && _officialCloudStorage is { QuotaBytes: > 0 };
+        var retention = visible && !showCapacity ? _officialCloudStorage?.Retention : null;
+        var showRetention = retention is not null;
 
         var effectiveBetaState = ResolveEffectiveBetaState(_betaAccess, now);
         var betaStatusText = "";
-        if (visible && IsFullBetaUi && _betaAccess is { } beta)
+        if (visible && !showRetention && IsFullBetaUi && _betaAccess is { } beta)
         {
-            if (effectiveBetaState == "active" && beta.BetaExpiresAt is { } betaEnd)
-                betaStatusText = UiText.Get("公测有效期至 {0:yyyy/MM/dd}。", betaEnd.LocalDateTime);
-            else if (effectiveBetaState == "unclaimed")
-                betaStatusText = UiText.Get("公测免费试用尚未领取。");
-            else if (effectiveBetaState == "read_only" && beta.BetaExportUntil is { } exportUntil && exportUntil > now)
+            if (effectiveBetaState == "read_only" && beta.BetaExportUntil is { } exportUntil && exportUntil > now)
                 betaStatusText = UiText.Get("公测云空间已只读，请于 {0:yyyy/MM/dd} 前导出加密备份。", exportUntil.LocalDateTime);
             else if (effectiveBetaState == "expired")
                 betaStatusText = UiText.Get("公测已结束，本地书库仍可使用。");
@@ -140,27 +147,124 @@ public partial class AccountCenterView
             && memberTrialDays == offerDays
                 ? offerDays
                 : null;
+        var retentionCanExport = retention?.MayRead(now) == true;
         var canExportCloud = visible && _exportBetaCloud is not null
-            && ((IsFullBetaUi && _betaAccess?.MayExport(now) == true)
-                || _officialCloudStorage?.Retention?.MayRead(now) == true);
+            && ((IsFullBetaUi && _betaAccess?.MayExport(now) == true) || retentionCanExport);
 
         OfficialCloudStorageCard.IsVisible = visible;
-        OfficialCloudCapacityText.IsVisible = showCapacity;
-        OfficialCloudCapacityText.Text = showCapacity && _officialCloudStorage is { } storage
-            ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(storage.QuotaBytes), ByteSizeFormat.Format(storage.RemainingBytes)) : "";
-        OfficialCloudStateText.IsVisible = visible && (!showCapacity || showTrial);
-        OfficialCloudStateText.Text = showTrial
-            ? (trialDays is { } days and not 7
-                ? UiText.Get("{0} 天免费试用，不自动续费。此处仅统计官方云空间。", days)
-                : UiText.Get("7 天免费试用，不自动续费。此处仅统计官方云空间。"))
-            : !visible || showCapacity ? "" : UiText.Get(state switch
+        OfficialCloudQuotaPanel.IsVisible = showCapacity;
+        if (showCapacity && _officialCloudStorage is { } storage)
+        {
+            var quota = storage.QuotaBytes;
+            var used = Math.Max(0, storage.UsedBytes);
+            var pending = Math.Max(0, storage.PendingBytes);
+            var overQuota = used > quota;
+            var usedFraction = quota > 0 ? Math.Clamp(used / (double)quota, 0d, 1d) : 0d;
+            var reservedFraction = quota > 0 && !overQuota
+                ? Math.Clamp(pending / (double)quota, 0d, Math.Max(0d, 1d - usedFraction))
+                : 0d;
+            var freeFraction = Math.Max(0d, 1d - usedFraction - reservedFraction);
+            var metricBrushKey = overQuota ? "WarningBrush" : "InkBrush";
+            var metricBrush = AppAppearanceResources.GetBrush(metricBrushKey);
+
+            OfficialCloudUsedText.Text = ByteSizeFormat.Format(used);
+            OfficialCloudUsedText.Foreground = metricBrush;
+            OfficialCloudRemainingText.Text = overQuota
+                ? UiText.Get("已超出配额（{0}）", ByteSizeFormat.Format(quota))
+                : ByteSizeFormat.Format(storage.RemainingBytes);
+            OfficialCloudRemainingText.Foreground = metricBrush;
+
+            OfficialCloudQuotaBarGrid.ColumnDefinitions = new ColumnDefinitions
             {
-                OfficialCloudStorageState.NotEnrolled => "未开通官方云会员",
-                OfficialCloudStorageState.Expired => "官方云会员已失效",
-                OfficialCloudStorageState.Disabled => "官方云暂未开放",
-                OfficialCloudStorageState.Unavailable => "暂时无法读取官方云空间",
-                _ => "正在读取官方云空间…"
-            });
+                new ColumnDefinition(usedFraction, GridUnitType.Star),
+                new ColumnDefinition(reservedFraction, GridUnitType.Star),
+                new ColumnDefinition(freeFraction > 0 || (usedFraction <= 0 && reservedFraction <= 0) ? Math.Max(freeFraction, 0.0001) : 0, GridUnitType.Star)
+            };
+            OfficialCloudUsedBar.IsVisible = usedFraction > 0;
+            OfficialCloudUsedBar.Background = metricBrush;
+            OfficialCloudReservedBar.IsVisible = reservedFraction > 0;
+
+            if (storage.Usage is { } usage)
+            {
+                OfficialCloudUsagePanel.IsVisible = true;
+                OfficialCloudUsageUnavailableText.IsVisible = false;
+                OfficialCloudIncompleteDownloadsText.IsVisible = usage.IncompleteDownloads > 0;
+                OfficialCloudDownloadBytesText.Text = ByteSizeFormat.Format(usage.DownloadBytes);
+                decimal totalRequests = (decimal)usage.PutRequests + usage.GetRequests + usage.HeadRequests
+                    + usage.ListRequests + usage.DeleteRequests;
+                OfficialCloudTotalRequestsText.Text = totalRequests.ToString("N0", UiText.CurrentCulture);
+                var startText = usage.PeriodStart.LocalDateTime.ToString("yyyy/MM/dd", UiText.CurrentCulture);
+                OfficialCloudUsagePeriodText.Text = usage.PeriodEnd is { } periodEnd
+                    ? UiText.Get("本期：{0} 至 {1}", startText, periodEnd.LocalDateTime.ToString("yyyy/MM/dd", UiText.CurrentCulture))
+                    : UiText.Get("本期：{0} 起 · 长期有效", startText);
+            }
+            else
+            {
+                OfficialCloudUsagePanel.IsVisible = false;
+                OfficialCloudUsageUnavailableText.IsVisible = true;
+                OfficialCloudIncompleteDownloadsText.IsVisible = false;
+                OfficialCloudDownloadBytesText.Text = "";
+                OfficialCloudTotalRequestsText.Text = "";
+                OfficialCloudUsagePeriodText.Text = "";
+            }
+        }
+        else
+        {
+            OfficialCloudUsedText.Text = "";
+            OfficialCloudRemainingText.Text = "";
+            OfficialCloudUsagePanel.IsVisible = false;
+            OfficialCloudUsageUnavailableText.IsVisible = false;
+            OfficialCloudDownloadBytesText.Text = "";
+            OfficialCloudTotalRequestsText.Text = "";
+            OfficialCloudUsagePeriodText.Text = "";
+        }
+
+        OfficialCloudRetentionPanel.IsVisible = showRetention;
+        if (showRetention && retention is not null && _officialCloudStorage is { } retainedStorage)
+        {
+            OfficialCloudRetainedUsedRow.IsVisible = retainedStorage.UsedBytes >= 0;
+            OfficialCloudRetainedUsedText.Text = ByteSizeFormat.Format(Math.Max(0, retainedStorage.UsedBytes));
+            if (retention.CloudDataStatus == "deleted")
+            {
+                OfficialCloudRetentionText.Text = UiText.Get("原官方云数据已删除，续订不能恢复。本地书库不受影响。");
+                OfficialCloudRetentionDeadlineText.IsVisible = false;
+                OfficialCloudRetentionDeadlineText.Text = "";
+            }
+            else if (retention.MayRead(now))
+            {
+                OfficialCloudRetentionText.Text = UiText.Get("官方云同步已暂停。保留期内可下载书籍或导出备份，续订后恢复同步。");
+                OfficialCloudRetentionDeadlineText.Text = UiText.Get("云端备份导出截止 {0:yyyy/MM/dd HH:mm}",
+                    retention.RetentionExpiresAt.LocalDateTime);
+                OfficialCloudRetentionDeadlineText.IsVisible = true;
+            }
+            else
+            {
+                OfficialCloudRetentionText.Text = UiText.Get("官方云保留期已结束，下载和导出已关闭。本地书库不受影响。");
+                OfficialCloudRetentionDeadlineText.IsVisible = false;
+                OfficialCloudRetentionDeadlineText.Text = "";
+            }
+        }
+        else
+        {
+            OfficialCloudRetainedUsedText.Text = "";
+            OfficialCloudRetentionText.Text = "";
+            OfficialCloudRetentionDeadlineText.IsVisible = false;
+            OfficialCloudRetentionDeadlineText.Text = "";
+        }
+
+        var showStateRow = visible && !showCapacity && !showRetention;
+        OfficialCloudStateRow.IsVisible = showStateRow;
+        OfficialCloudStateText.Text = !showStateRow ? "" : UiText.Get(state switch
+        {
+            OfficialCloudStorageState.NotEnrolled => "当前账号尚未开通官方云空间。",
+            OfficialCloudStorageState.Expired => "官方云空间权益已失效。",
+            OfficialCloudStorageState.Disabled => "官方云暂未开放",
+            OfficialCloudStorageState.Unavailable => "暂时无法读取官方云空间",
+            _ => "正在读取官方云空间…"
+        });
+        var showRetry = showStateRow && state == OfficialCloudStorageState.Unavailable;
+        OfficialCloudRetryButton.IsVisible = showRetry;
+        OfficialCloudRetryButton.IsEnabled = showRetry && !_busy && !_officialCloudActionBusy;
 
         OfficialCloudBetaStatusText.IsVisible = !string.IsNullOrEmpty(betaStatusText);
         OfficialCloudBetaStatusText.Text = betaStatusText;
@@ -178,7 +282,7 @@ public partial class AccountCenterView
         OfficialCloudBetaExportButton.IsVisible = canExportCloud;
         if (canExportCloud)
         {
-            var exportLabel = UiText.Get("导出云端加密备份");
+            var exportLabel = UiText.Get(retentionCanExport ? "导出官方云备份" : "导出云端加密备份");
             OfficialCloudBetaExportButton.Content = exportLabel;
             AutomationProperties.SetName(OfficialCloudBetaExportButton, exportLabel);
         }
@@ -189,6 +293,8 @@ public partial class AccountCenterView
         {
             var next = state == OfficialCloudStorageState.Available && _officialCloudStorage?.ExpiresAt is { } planExpiry && planExpiry < sessionExpiry
                 ? planExpiry : sessionExpiry;
+            if (retention is { RetentionExpiresAt: var retentionEnd } && retentionEnd > now && retentionEnd < next)
+                next = retentionEnd;
             if (IsFullBetaUi && _betaAccess is { } currentBeta)
             {
                 if (currentBeta.BetaExpiresAt is { } betaExpires && betaExpires > now && betaExpires < next)
@@ -198,7 +304,7 @@ public partial class AccountCenterView
             }
             // Recheck after system clock changes and keep native timer intervals bounded.
             _officialCloudExpiry ??= new DispatcherTimer(TimeSpan.FromMinutes(1), DispatcherPriority.Background,
-                (_, _) => PresentOfficialCloudStorage());
+                (_, _) => { PresentHeaderMembership(); PresentOfficialCloudStorage(); });
             _officialCloudExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp((next - now).TotalMilliseconds, 50, 60_000));
             _officialCloudExpiry.Start();
         }

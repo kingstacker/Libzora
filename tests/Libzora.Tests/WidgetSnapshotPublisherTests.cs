@@ -82,4 +82,33 @@ public sealed class WidgetSnapshotPublisherTests : IDisposable
             WidgetSnapshotPublisher.AppGroupIdentifier,
             WidgetSnapshotPublisher.ResolveMacAppGroupIdentifier(null));
     }
+
+    [Fact]
+    public void ResolveFolderNameSeparatesBetaAndProductionWidgets()
+    {
+        Assert.Equal(WidgetSnapshotPublisher.FolderName, WidgetSnapshotPublisher.ResolveFolderName(false));
+        Assert.Equal(WidgetSnapshotPublisher.BetaFolderName, WidgetSnapshotPublisher.ResolveFolderName(true));
+    }
+
+    [Fact]
+    public void CompanionSelectionAndPerksDeadlineRoundTripAndCleanUp()
+    {
+        var sharedRoot = Path.Combine(_root, "shared");
+        Assert.Equal("tree", WidgetSnapshotPublisher.ReadCompanionSelection(sharedRoot));
+
+        WidgetSnapshotPublisher.WriteCompanionSelection(sharedRoot, "fox");
+        Assert.Equal("fox", WidgetSnapshotPublisher.ReadCompanionSelection(sharedRoot));
+        Assert.Equal("fox", File.ReadAllText(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionFileName)));
+
+        var deadline = new DateTimeOffset(2027, 1, 15, 12, 0, 0, TimeSpan.Zero);
+        Assert.True(WidgetSnapshotPublisher.WriteCompanionPerksDeadline(sharedRoot, deadline));
+        Assert.False(WidgetSnapshotPublisher.WriteCompanionPerksDeadline(sharedRoot, deadline));
+        Assert.Equal(
+            deadline.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            File.ReadAllText(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionPerksFileName)));
+
+        Assert.True(WidgetSnapshotPublisher.WriteCompanionPerksDeadline(sharedRoot, null));
+        Assert.False(WidgetSnapshotPublisher.WriteCompanionPerksDeadline(sharedRoot, null));
+        Assert.False(File.Exists(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionPerksFileName)));
+    }
 }

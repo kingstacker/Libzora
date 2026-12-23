@@ -48,6 +48,9 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\Icons\*" />
     <AvaloniaResource Include="Assets\Images\*" />
+    <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\cat.png" Link="Assets\ReadingCompanions\cat.png" />
+    <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\dog.png" Link="Assets\ReadingCompanions\dog.png" />
+    <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\fox.png" Link="Assets\ReadingCompanions\fox.png" />
     <!-- The reader CSS injects @font-face with a file:// URL so WebView2 can
          use the bundled font, mirroring the WinUI reference's
          ApplyReaderAppearanceAsync; copy it to the output for that reason. -->

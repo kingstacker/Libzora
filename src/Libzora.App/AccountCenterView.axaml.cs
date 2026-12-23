@@ -338,6 +338,9 @@ public partial class AccountCenterView : UserControl, IDisposable
         MembershipPanel.IsVisible = status.IsLoggedIn && _membership is not null;
         UsernameText.Text = status.User?.Username;
         AccountRegionText.Text = UiText.Get(AccountRegions.DisplayName(status.Region));
+        var emailVerified = status.IsLoggedIn && status.User?.EmailVerified == true;
+        EmailVerifiedDot.IsVisible = emailVerified;
+        EmailVerifiedText.IsVisible = emailVerified;
         ProfileUsernameBox.Text = status.User?.Username ?? "";
         ProfileEmailBox.Text = status.User?.Email ?? "";
         SyncAvatarForAccount(status);
@@ -356,8 +359,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         var appleSupported = _appleSignIn?.IsSupported == true;
 
         CurrentPasswordPanel.IsVisible = hasPassword;
-        PasswordExpander.Header = UiText.Get(hasPassword ? "修改密码" : "设置登录密码");
-        PasswordSaveButton.Content = UiText.Get(hasPassword ? "修改密码" : "设置登录密码");
+        PasswordExpander.Header = UiText.Get(hasPassword ? "修改登录密码" : "设置登录密码");
+        PasswordSaveButton.Content = UiText.Get(hasPassword ? "修改登录密码" : "设置登录密码");
         PasswordChangeHintText.Text = UiText.Get(hasPassword
             ? "修改成功后，其他设备会退出登录，本机保持登录。"
             : "设置密码后可使用用户名或邮箱登录，并可安全解绑 Apple ID。");
@@ -733,4 +736,8 @@ public partial class AccountCenterView : UserControl, IDisposable
 
 }
 
-internal sealed record AccountStateChangedEventArgs(AccountStatus Account, AccountMembership? Membership);
+internal sealed record AccountStateChangedEventArgs(
+    AccountStatus Account,
+    AccountMembership? Membership,
+    DeviceFeatureStatus? DeviceStatus = null,
+    OfficialCloudStorageStatus? OfficialCloud = null);

@@ -9,6 +9,7 @@ native_output="$2"
 short_version="${3:-1.1.3}"
 build_version="${4:-1}"
 app_group="${5:-group.com.kingstacker.libzora}"
+policy="${6:-production}"
 source_dir="${0:A:h}/Shared"
 font_dir="${0:A:h}/../Libzora.App/Assets/Fonts"
 appex="$native_output/LibzoraWidgets.appex"
@@ -71,6 +72,11 @@ chmod 0755 "$appex/LibzoraWidgets"
 chmod 0755 "$native_output/libLibzoraWidgetBridge.dylib"
 mkdir -p "$appex/Fonts"
 cp "$font_dir/KingHwaOldSong-v3.0.ttf" "$font_dir/KingHwaOldSong-LICENSE.txt" "$appex/Fonts/"
+mkdir -p "$appex/ReadingCompanions"
+for asset in cat dog fox; do
+  cp "${0:A:h}/CompanionAssets/$asset.png" "$appex/ReadingCompanions/"
+done
+cp "${0:A:h}/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"
 
 cat > "$appex/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -96,4 +102,7 @@ cat > "$appex/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+if [[ "$policy" == full-beta ]]; then
+  plutil -insert LibzoraAccountDeployment -string full-beta "$appex/Info.plist"
+fi
 plutil -lint "$appex/Info.plist" >/dev/null

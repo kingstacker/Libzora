@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import WidgetKit
 
@@ -144,4 +143,3 @@ struct KkCompanionCard: View {
         return parts.joined(separator: ", ")
     }
 }
-#endif

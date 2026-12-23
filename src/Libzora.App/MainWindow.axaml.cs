@@ -300,6 +300,7 @@ public partial class MainWindow : Window
         InitializeKindleEmailClipboardSupport();
         ApplyMainAppearance();
         InitializeWidgetSnapshots();
+        InitializeReadingCompanionSettings();
         InitializeReaderAppearance();
         InitializeReaderToolbarAutoHide();
         InitializeReaderSelectionToolTips();

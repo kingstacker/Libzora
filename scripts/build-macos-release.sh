@@ -112,7 +112,7 @@ widget_app_group="$(
 # executable so the managed app can request an immediate timeline reload.
 widget_build="$work_root/widgets"
 zsh "$repo_root/src/Libzora.Widgets/build-macos-widgets.sh" "x86_64 arm64" \
-  "$widget_build" "$short_version" "$build_version" "$widget_app_group"
+  "$widget_build" "$short_version" "$build_version" "$widget_app_group" "$account_deployment"
 mkdir -p "$app_root/Contents/PlugIns"
 cp -a "$widget_build/LibzoraWidgets.appex" "$app_root/Contents/PlugIns/"
 

@@ -51,8 +51,8 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
             var expiryDue = hasExpiry && activeExpiry <= now;
             var reminderDue = hasExpiry && MemberEntitlements.TrialRenewalReminder(activeExpiry, now) is { } dueThreshold
                 && (!checks.TryGetValue("trial-expiring:" + dueThreshold + ":" + key, out var remindedExpiry) || remindedExpiry != activeExpiry);
-            // A newly reached 2/1-day reminder is due independently of the daily
-            // device heartbeat; otherwise a recent check can suppress the 1-day notice.
+            // A newly reached 3/2/1-day reminder is due independently of the daily
+            // device heartbeat; otherwise a recent check can suppress the next notice.
             if (!expiryDue && !reminderDue && checks.TryGetValue(key, out var previous)
                 && previous <= now && now-previous < TimeSpan.FromDays(1)) return false;
             // Connection failures don't erase a valid local session or record a successful check.
@@ -88,9 +88,9 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
                         var reminderKey = "trial-expiring:" + threshold + ":" + key;
                         if (!checks.TryGetValue(reminderKey, out var notified) || notified != nextExpiry)
                         {
-                            // Persist only the current 2/1-day threshold for this expiry.
+                            // Persist only the current 3/2/1-day threshold for this expiry.
                             // Reopening does not repeat it, and a first visit within one
-                            // day never backfills the missed 2-day notice.
+                            // day never backfills missed earlier notices.
                             checks[reminderKey] = nextExpiry;
                             expiring = new(nextExpiry, Math.Max(1, (int)Math.Ceiling((nextExpiry - now).TotalDays)),
                                 MemberEntitlements.TrialRenewalMessage(nextExpiry, now));

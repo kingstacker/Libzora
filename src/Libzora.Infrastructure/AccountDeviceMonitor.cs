@@ -49,7 +49,12 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
             var hasExpiry = checks.TryGetValue(activeExpiryKey, out var activeExpiry)
                 || checks.TryGetValue("plus-active-expiry:" + key, out activeExpiry);
             var expiryDue = hasExpiry && activeExpiry <= now;
-            if (!expiryDue && checks.TryGetValue(key, out var previous) && previous <= now && now-previous < TimeSpan.FromDays(1)) return false;
+            var reminderDue = hasExpiry && MemberEntitlements.TrialRenewalReminder(activeExpiry, now) is { } dueThreshold
+                && (!checks.TryGetValue("trial-expiring:" + dueThreshold + ":" + key, out var remindedExpiry) || remindedExpiry != activeExpiry);
+            // A newly reached 2/1-day reminder is due independently of the daily
+            // device heartbeat; otherwise a recent check can suppress the 1-day notice.
+            if (!expiryDue && !reminderDue && checks.TryGetValue(key, out var previous)
+                && previous <= now && now-previous < TimeSpan.FromDays(1)) return false;
             // Connection failures don't erase a valid local session or record a successful check.
             var expected = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             DeviceFeatureStatus? verified;
@@ -83,9 +88,9 @@ public sealed class AccountDeviceMonitor(AccountService accounts, AppPaths paths
                         var reminderKey = "trial-expiring:" + threshold + ":" + key;
                         if (!checks.TryGetValue(reminderKey, out var notified) || notified != nextExpiry)
                         {
-                            // Remember this threshold only: a user who first opens the app
-                            // at 6 days gets the 7-day notice without a burst of 30/7/1,
-                            // and later 1-day notices still arrive on their own check.
+                            // Persist only the current 2/1-day threshold for this expiry.
+                            // Reopening does not repeat it, and a first visit within one
+                            // day never backfills the missed 2-day notice.
                             checks[reminderKey] = nextExpiry;
                             expiring = new(nextExpiry, Math.Max(1, (int)Math.Ceiling((nextExpiry - now).TotalDays)),
                                 MemberEntitlements.TrialRenewalMessage(nextExpiry, now));

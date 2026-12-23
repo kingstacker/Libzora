@@ -251,6 +251,13 @@ extension SyncForm {
         return kind
     }
 
+    var hasSavedPersonalConfiguration: Bool {
+        !endpoint.isEmpty || !accessKey.isEmpty || !secretKey.isEmpty
+            || !webDavEndpoint.isEmpty || !webDavUsername.isEmpty || !webDavPassword.isEmpty
+            || !bucket.isEmpty || (!prefix.isEmpty && prefix != "libzora")
+            || pathStyle || skipTlsVerify
+    }
+
     /// Never bridge dormant provider secrets when operating another connection.
     func connectionArguments() throws -> [String: Any] {
         guard let all = try requestObject(self) as? [String: Any] else { throw CocoaError(.coderInvalidValue) }

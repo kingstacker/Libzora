@@ -89,6 +89,7 @@ public partial class ReaderPage
                 {
                     epub.LayoutCompleted -= OnReaderLayoutCompleted;
                     epub.SetAnnotations([]);
+                    epub.SetPreviewAnnotations([]);
                 }
                 _readerHost.Dispose();
                 _readerHost = null;

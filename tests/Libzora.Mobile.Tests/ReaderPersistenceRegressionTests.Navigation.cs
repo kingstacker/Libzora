@@ -206,6 +206,73 @@ public sealed partial class ReaderPersistenceRegressionTests
         Assert.Equal(0, resolve.Invoke(null, [legacy, lower]));
     }
 
+    [Fact]
+    public Task EpubChapterAnnotationsStayScopedToTheLoadedChapterAcrossNavigation() => session.Session.Dispatch(async () =>
+    {
+        using var state = await ReaderState.CreateAsync();
+        var ch0 = Path.Combine(state.Root, "body.xhtml");
+        var ch1 = Path.Combine(state.Root, "notes.xhtml");
+        await File.WriteAllTextAsync(ch0, "<html><body><p>第一章正文内容，包含足够长的文字用于验证当前章节的划线不会串到其他章节。</p></body></html>");
+        await File.WriteAllTextAsync(ch1, "<html><body><p>第二章完全不同的正文内容，长度同样足够覆盖第一章的偏移位置，绝不应出现乱划线。</p></body></html>");
+        await LoadChapter(state.Host, ch0);
+
+        var ch0Body = Assert.IsType<string>(state.Host.BodyText);
+        const string quote0 = "包含足够长的文字用于验证";
+        var start0 = ch0Body.IndexOf(quote0, StringComparison.Ordinal);
+        Assert.True(start0 >= 0);
+
+        var ch0Mark = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            BookId = state.File.BookId,
+            BookFileId = state.File.Id,
+            ChapterPath = "body.xhtml",
+            StartOffset = start0,
+            EndOffset = start0 + quote0.Length,
+            SelectedText = quote0,
+            UnderlineStyle = "marker",
+            Color = "#FFD54F"
+        };
+        var ch1Mark = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            BookId = state.File.BookId,
+            BookFileId = state.File.Id,
+            ChapterPath = "notes.xhtml",
+            StartOffset = 3,
+            EndOffset = 15,
+            SelectedText = "完全不同的正文内容，长度",
+            UnderlineStyle = "solid",
+            Color = "#000000"
+        };
+        var annotations = (List<ReaderAnnotation>)Field("_annotations").GetValue(state.Reader)!;
+        annotations.Add(ch0Mark);
+        annotations.Add(ch1Mark);
+
+        typeof(ReaderPage).GetMethod("ApplyHostAnnotations", PrivateInstance)!.Invoke(state.Reader, [state.Host]);
+        var hostAnnotationsField = typeof(NativeReaderHost).GetField("_annotations", PrivateInstance)!;
+        var activeCh0 = (List<ReaderAnnotation>)hostAnnotationsField.GetValue(state.Host)!;
+        Assert.Single(activeCh0);
+        Assert.Equal(ch0Mark.Id, activeCh0[0].Id);
+        Assert.True(state.Host.TryGetAnnotationRange(ch0Mark, out _, out _));
+        Assert.False(state.Host.TryGetAnnotationRange(ch1Mark, out _, out _));
+
+        Assert.True(await (Task<bool>)typeof(ReaderPage).GetMethod("NavigateToChapterAsync", PrivateInstance)!
+            .Invoke(state.Reader, [state.Host, 1, new Uri(ch1), null, true])!);
+        var activeCh1 = (List<ReaderAnnotation>)hostAnnotationsField.GetValue(state.Host)!;
+        Assert.Single(activeCh1);
+        Assert.Equal(ch1Mark.Id, activeCh1[0].Id);
+        Assert.True(state.Host.TryGetAnnotationRange(ch1Mark, out _, out _));
+        Assert.False(state.Host.TryGetAnnotationRange(ch0Mark, out _, out _));
+        Assert.Empty(state.Host.GetAnnotationBounds(ch0Mark));
+
+        var filterMethod = typeof(ReaderPage).GetMethod("FilterAnnotationsForChapter", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var pdfFiltered = (IReadOnlyList<ReaderAnnotation>)filterMethod.Invoke(null, [new[] { ch0Mark, ch1Mark }, "pdf:page:1", true])!;
+        Assert.Equal(2, pdfFiltered.Count);
+        var matchMethod = typeof(ReaderPage).GetMethod("ChapterPathsMatch", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.True((bool)matchMethod.Invoke(null, [@"OEBPS\Text\part0003.html", "/oebps/text/part0003.html"])!);
+    }, CancellationToken.None);
+
     private static async Task LoadChapter(NativeReaderHost host, string path)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

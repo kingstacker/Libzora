@@ -192,7 +192,7 @@ public partial class ReaderPage
 
         _bookmarks.AddRange(await bookmarksTask);
         await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
-        host.SetAnnotations(_annotations.ToList());
+        ApplyHostAnnotations(host);
         host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
         _syncedMarkerScrollOrigin = _epubPosition;
         UpdateEpubLabels();
@@ -268,7 +268,7 @@ public partial class ReaderPage
         if (_pdfPageCount <= 0) throw new InvalidOperationException("这个 PDF 没有可显示的页面。");
         _bookmarks.AddRange(await bookmarksTask);
         await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
-        host.SetAnnotations(_annotations.ToList());
+        ApplyHostAnnotations(host);
         // Sync global PdfZoom chip with this book's remembered zoom before applying.
         var bookZoom = _shell.Preferences.Current.GetEffectivePdfZoom(_bookFile!.Id);
         if (Math.Abs(_shell.Preferences.Current.PdfZoom - bookZoom) > 0.01)
@@ -384,6 +384,7 @@ public partial class ReaderPage
         if (chapter != previous) ClearFootnoteTablePreviewCache();
         _chapterIndex = chapter;
         SyncScrollNextChapterPath(host, chapter);
+        ApplyHostAnnotations(host);
         var navigated = false;
         try
         {
@@ -401,6 +402,7 @@ public partial class ReaderPage
             {
                 _chapterIndex = previous;
                 SyncScrollNextChapterPath(host, previous);
+                ApplyHostAnnotations(host);
                 SetNavigationFragmentsFor(host, new Uri(_epubDocument!.Chapters[previous]));
                 var restored = host.GetScrollState();
                 ApplyScrollUpdate(_layout.FlowMode == 0 ? restored.Position : 0,
@@ -529,6 +531,7 @@ public partial class ReaderPage
                 if (_readerHost is NativeReaderHost host)
                 {
                     SyncScrollNextChapterPath(host, _chapterIndex);
+                    ApplyHostAnnotations(host);
                     if (host.Source is { } source)
                         SetNavigationFragmentsFor(host, source);
                 }

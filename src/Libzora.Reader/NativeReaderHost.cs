@@ -178,6 +178,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private bool _suppressScrollBarSync;
 
     private readonly List<ReaderAnnotation> _annotations = new();
+    private readonly List<ReaderAnnotation> _previewAnnotations = new();
     private int _annotationsVersion;
     private Guid? _hoveredAnnotationId;
     private List<(ReaderAnnotation Annotation, IReadOnlyList<SKRect> Bands)>? _annotationHoverBands;

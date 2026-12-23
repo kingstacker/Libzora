@@ -60,11 +60,14 @@ public sealed partial class NativeReaderHost
             var canvas = surface.Canvas;
             canvas.Clear(SKColors.Transparent);
             canvas.Scale((float)scale);
-            // Never paint outgoing selection, highlights or resume markers
-            // against another chapter's text offsets.
-            PaintLayoutPage(canvas, layout.Pages[index], 0, 0, includeTextOverlays: false);
+            // Never paint outgoing selection, search or resume markers against
+            // another chapter's text offsets, but do paint annotations that
+            // belong to the incoming chapter so highlights stay synced with text.
+            PaintLayoutPage(canvas, layout.Pages[index], 0, 0, includeTextOverlays: false,
+                previewAnnotationOverlays: PreviewAnnotationOverlaysFor(layout.Pages[index], entry.Content, layout));
             if (IsSpread && index + 1 < layout.Pages.Count)
-                PaintLayoutPage(canvas, layout.Pages[index + 1], (float)Bounds.Width / 2, 0, includeTextOverlays: false);
+                PaintLayoutPage(canvas, layout.Pages[index + 1], (float)Bounds.Width / 2, 0, includeTextOverlays: false,
+                    previewAnnotationOverlays: PreviewAnnotationOverlaysFor(layout.Pages[index + 1], entry.Content, layout));
             canvas.Flush();
             _chapterDragIdentity = identity;
             _chapterDragBitmap = bitmap;

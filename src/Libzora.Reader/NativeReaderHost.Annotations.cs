@@ -38,6 +38,23 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     /// <summary>
+    /// Supplies chapter-scoped annotations for neighboring chapter previews
+    /// (cross-chapter swipe drags and continuous-scroll runways) so highlights
+    /// render synchronously with incoming chapter text before handoff commits.
+    /// </summary>
+    public void SetPreviewAnnotations(IReadOnlyList<ReaderAnnotation> annotations)
+    {
+        if (_previewAnnotations.Count == 0 && annotations.Count == 0) return;
+        _previewAnnotations.Clear();
+        _previewAnnotations.AddRange(annotations);
+        if (IsScroll || _chapterDragBitmap is not null)
+        {
+            MarkReaderPixelsDirty();
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>
     /// Returns the visible body bounds of an annotation in control coordinates.
     /// The reader uses the same overlay geometry for painting and hit testing,
     /// so the editor popup can stay anchored to the mark in every presentation
@@ -89,7 +106,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var content = _content;
         if (content is null
             || string.IsNullOrEmpty(content.BodyText)
-            || annotation is null)
+            || annotation is null
+            || !AnnotationMatchesChapter(content.ChapterPath, annotation.ChapterPath))
         {
             return false;
         }
@@ -270,6 +288,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         return false;
+    }
+
+    private static bool AnnotationMatchesChapter(string? loadedChapterPath, string? annotationChapterPath)
+    {
+        if (string.IsNullOrWhiteSpace(loadedChapterPath) || string.IsNullOrWhiteSpace(annotationChapterPath))
+        {
+            return true;
+        }
+
+        var loaded = loadedChapterPath.Trim().Replace('\\', '/').TrimStart('/');
+        var target = annotationChapterPath.Trim().Replace('\\', '/').TrimStart('/');
+        return string.Equals(loaded, target, StringComparison.OrdinalIgnoreCase)
+            || loaded.EndsWith("/" + target, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string AnnotationSignature(ReaderAnnotation annotation) =>

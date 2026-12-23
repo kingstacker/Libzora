@@ -411,12 +411,14 @@ public sealed partial class SettingsTests
     });
 
     [Theory]
+    [InlineData("trial", 2, "trial", "zh-CN")]
     [InlineData("trial", 7, "trial", "zh-CN")]
     [InlineData("pro", 30, "trial", "zh-CN")]
     [InlineData("trial", -1, "free", "zh-CN")]
     [InlineData("pro", -1, "free", "zh-CN")]
     [InlineData("lifetime", -1, "lifetime", "zh-CN")]
     [InlineData("pro", 45, "trial", "zh-CN")]
+    [InlineData("trial", 1, "trial", "en-US")]
     [InlineData("trial", 7, "trial", "en-US")]
     [InlineData("pro", 30, "trial", "en-US")]
     [InlineData("trial", -1, "free", "en-US")]
@@ -462,7 +464,7 @@ public sealed partial class SettingsTests
                 _ => "Free · 畅享本地阅读"
             });
             Assert.Equal(expectedSummary, page.FindControl<TextBlock>("MembershipSummary")!.Text);
-            var expectsNotice = expectedTier == "free" || expectedTier == "trial" && expiryDays <= 30;
+            var expectsNotice = expectedTier == "free" || expectedTier == "trial" && expiryDays <= 2;
             Assert.Equal(expectsNotice, page.FindControl<Border>("ExpiryNoticeBorder")!.IsVisible);
             if (expectsNotice)
             {

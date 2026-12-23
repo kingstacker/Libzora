@@ -105,7 +105,7 @@ struct NativeLibraryLogicTests {
             safeArea: safe, bottomBarInset: 80)
         check(bottomTabs.maxY == 732, "A real bottom tab bar remains protected")
         for height in [CGFloat(160), 220, 320, 600, 1000] {
-            for metadata in [CGFloat(62), 124] {
+            for metadata in [CGFloat(0), 62, 124] {
                 let panel = NativeAdaptiveLayout.seriesPanel(in: CGSize(width: 600, height: height),
                     preferredCoverWidth: 220, headerHeight: 44, metadataHeight: metadata)
                 check(panel.height <= height - 32, "Series preview fits short/resized windows")
@@ -114,6 +114,12 @@ struct NativeLibraryLogicTests {
                       "Series panel rows fit the actual panel height")
             }
         }
+        let gallerySeries = NativeAdaptiveLayout.seriesPanel(in: CGSize(width: 600, height: 800),
+            preferredCoverWidth: 110, headerHeight: 44, metadataHeight: 0)
+        let standardSeries = NativeAdaptiveLayout.seriesPanel(in: CGSize(width: 600, height: 800),
+            preferredCoverWidth: 110, headerHeight: 44, metadataHeight: 62)
+        check(gallerySeries.coverWidth == standardSeries.coverWidth && gallerySeries.height < standardSeries.height,
+              "Gallery series panel omits metadata height without shrinking covers")
         check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 1000, isPdf: false, isTablet: true) == 420,
               "Tablet typography sheets expose more controls")
         check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: false, isTablet: false) == 336,
@@ -227,12 +233,15 @@ struct NativeLibraryLogicTests {
     static func main() {
         testAdaptiveLayout()
         testReadingFormats()
-        for cardHeight: CGFloat in [183, 205, 248] {
+        for cardHeight: CGFloat in [145, 183, 205, 248] {
             let cover = CGRect(x: 14.5, y: 320.25, width: 100, height: 145)
             let touch = CGRect(x: 18, y: 326, width: 100, height: cardHeight)
             let frame = NativeSeriesPresentationPolicy.volumePreviewFrame(card: touch, cover: cover, width: 100)
             let pivot = NativeSeriesPresentationPolicy.volumePreviewAnchorY(frame: frame)
             check(frame.origin == cover.origin && frame.height == cardHeight, "Freeze the scrolled volume, not the transformed button")
+            if cardHeight == 145 {
+                check(abs(pivot - 0.5) < 0.001, "Gallery-mode volume previews scale around the exact cover centre")
+            }
             for zoom: CGFloat in [1, 1.05, 1.1, 1.12] {
                 let top = frame.minY - frame.height * pivot * (zoom - 1)
                 check(abs(top + cover.height * zoom / 2 - cover.midY) < 0.001,

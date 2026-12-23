@@ -271,6 +271,8 @@ struct NativeBookSeriesOverlay: View {
     let close: () -> Void
     let preview: (LibraryBook, CGRect, CGFloat) -> Void
 
+    private var galleryMode: Bool { store.preferences.galleryMode && !store.preferences.listView }
+
     var body: some View {
         GeometryReader { safeArea in
             overlay(in: safeArea.frame(in: .global))
@@ -292,7 +294,7 @@ struct NativeBookSeriesOverlay: View {
             let metrics = NativeAdaptiveLayout.seriesPanel(
                 in: CGSize(width: proxy.size.width, height: min(proxy.size.height, bounds.height + 32)),
                 preferredCoverWidth: NativeBookShelf.coverWidth(pageWidth: proxy.size.width),
-                headerHeight: scaledHeaderHeight, metadataHeight: metadataHeight)
+                headerHeight: scaledHeaderHeight, metadataHeight: galleryMode ? 0 : metadataHeight)
             let panelWidth = metrics.width
             let coverWidth = metrics.coverWidth
             let headerHeight = metrics.headerHeight
@@ -356,6 +358,7 @@ struct NativeBookSeriesOverlay: View {
                                 NativeSeriesVolumeTile(
                                     book: book,
                                     coverWidth: coverWidth,
+                                    galleryMode: galleryMode,
                                     store: store,
                                     selection: selection,
                                     lifted: previewCenter.request?.source == .seriesVolume && previewCenter.request?.id == book.id,
@@ -368,6 +371,7 @@ struct NativeBookSeriesOverlay: View {
                                 let volumeKey = "seriesVolume:\(book.id)"
                                 Button { open(book) } label: {
                                     NativeBookTile(book: book, width: coverWidth,
+                                                   galleryMode: galleryMode,
                                                    showRating: store.preferences.showBookRating,
                                                    showSyncStatus: store.preferences.showBookSyncStatus,
                                                    transferProgress: store.transferProgress(for: book.id),

@@ -271,7 +271,7 @@ final class NativeShelfBookDestinations: ObservableObject {
             series: series,
             source: source,
             isListRow: isListRow,
-            galleryMode: !isListRow && source != .seriesVolume && store.preferences.galleryMode,
+            galleryMode: !isListRow && store.preferences.galleryMode,
             sourceFrame: sourceFrame,
             coverWidth: width,
             muted: store.isColorfulModeActive && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,

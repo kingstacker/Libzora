@@ -86,8 +86,12 @@ public sealed partial class AccountService
         try
         {
             await LoadAsync(token);
+            await RefreshMutationConnectionAsync(token);
             var current = _session ?? throw new InvalidOperationException("请先登录当前区域的账号。");
             RequireAccountScope(expectedScope);
+            token.ThrowIfCancellationRequested();
+            token = CancellationToken.None; // Persist the result even if the code view closes after submission.
+            var mutationConnection = _connections.GetValueOrDefault(_region);
             using var request = Request(HttpMethod.Post, _serverUrl, "email/verify", current.Token);
             request.Content = JsonContent.Create(new AccountEmailVerificationConfirm { Code = code },
                 AccountJsonContext.Default.AccountEmailVerificationConfirm);
@@ -96,10 +100,10 @@ public sealed partial class AccountService
             var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
             if (user.Id != current.User.Id || !AccountValidation.IsUsername(user.Username) || !user.EmailVerified)
                 throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse
+            await PersistVerifiedUserAsync(new AccountSessionResponse
             {
                 Region = _region, User = user, Token = current.Token, ExpiresAt = current.ExpiresAt
-            }, token);
+            }, mutationConnection);
             return Status();
         }
         finally { _gate.Release(); }

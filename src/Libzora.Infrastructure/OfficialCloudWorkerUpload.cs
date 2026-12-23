@@ -77,13 +77,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 if (manifest.UploadId is { } uploadId)
                     state = await StatusAsync(scope, uploadId, manifest.Bytes, token);
                 else
-                {
-                    using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
-                        EncodeControl(new CloudWorkerInit(operationId, key, manifest.Bytes, createOnly, ifMatch),
-                            CloudWorkerJson.Default.CloudWorkerInit), token);
-                    state = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
-                    await SaveManifestAsync(directory, manifest with { UploadId = state.UploadId }, token);
-                }
+                    state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, token);
                 if (state.State != "ready")
                 {
                     var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();

@@ -272,7 +272,8 @@ public sealed partial class AccountService : IDisposable
     {
         var connection = ResolveConnection(region, _connections.GetValueOrDefault(region));
         var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [region] = connection };
-        var saved = await _store.SaveAsync(region, updated, cancellationToken, newAuthentication: false, updateConnection: false);
+        var saved = await _store.SaveAsync(region, updated, cancellationToken, newAuthentication: false, updateConnection: false,
+            selectRegion: true);
         connection = ResolveConnection(region, saved.GetValueOrDefault(region));
         if (_region != region || _session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id)
         {
@@ -401,22 +402,8 @@ public sealed partial class AccountService : IDisposable
             var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
             if (user.Id != session.User.Id || user.Username != username || user.Email != session.User.Email)
                 throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = user, Token = session.Token, ExpiresAt = session.ExpiresAt }, CancellationToken.None, newAuthentication: false);
-            if (_session is { } canonical && canonical.User != user
-                && _connections.GetValueOrDefault(_region)?.AuthenticationRevision == mutationConnection?.AuthenticationRevision)
-            {
-                // Another writer changed the content revision during the POST.
-                // Resolve once from the authoritative server, not from a stale local profile.
-                var expected = _connections.GetValueOrDefault(_region);
-                using var reconcile = Request(HttpMethod.Get, _serverUrl, "session", canonical.Token);
-                using var reply = await SendAsync(reconcile, CancellationToken.None);
-                await EnsureAccountChangeSuccessAsync(reply, CancellationToken.None);
-                var info = await ReadAsync(reply, AccountJsonContext.Default.AccountSessionInfo, CancellationToken.None);
-                if (info.Region != _region || info.User?.Id != session.User.Id || !AccountValidation.IsUsername(info.User.Username)
-                    || info.ExpiresAt <= _clock.GetUtcNow()) throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-                await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = info.User,
-                    Token = canonical.Token, ExpiresAt = info.ExpiresAt }, CancellationToken.None, expectedConnection: expected);
-            }
+            await PersistVerifiedUserAsync(new AccountSessionResponse { Region = _region, User = user,
+                Token = session.Token, ExpiresAt = session.ExpiresAt }, mutationConnection);
             return Status();
         }
         finally { _gate.Release(); }

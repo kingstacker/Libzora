@@ -8,7 +8,7 @@ using Libzora.Infrastructure;
 
 namespace Libzora.Tests;
 
-public sealed class AccountSessionPersistenceTests : IDisposable
+public sealed partial class AccountSessionPersistenceTests : IDisposable
 {
     private readonly AppPaths _paths = new(TestHelpers.CreateTempDirectory());
     private readonly Protector _protector = new();

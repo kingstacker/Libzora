@@ -42,7 +42,8 @@ internal sealed class RegionalAccountConnection(
     bool? usesDefaultServerUrl = null,
     string? protectedSession = null,
     string? revision = null,
-    string? authenticationRevision = null)
+    string? authenticationRevision = null,
+    bool secretUnavailable = false)
 {
     public string ServerUrl { get; } = serverUrl;
     public AccountSessionResponse? Session { get; } = session;
@@ -51,6 +52,7 @@ internal sealed class RegionalAccountConnection(
     public string? ProtectedSession { get; } = protectedSession;
     public string? Revision { get; } = revision;
     public string? AuthenticationRevision { get; } = authenticationRevision;
+    public bool SecretUnavailable { get; } = secretUnavailable;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -77,17 +79,39 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
         var path = Marker(region);
         var value = revision ?? "";
         ClearedInProcess[path] = value;
-        File.Delete(path + ".reauthenticated");
-        using var marker = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-        marker.Write(System.Text.Encoding.UTF8.GetBytes(value));
-        marker.Flush(true); // Failure must be reported unless writing the session tombstone succeeds.
+        var acknowledged = path + ".reauthenticated";
+        if (File.Exists(acknowledged) && new FileInfo(acknowledged).Length <= 128
+            && File.ReadAllText(acknowledged) == value) File.Delete(acknowledged);
+        WriteMarker(path, value); // Failure must be reported unless the session tombstone succeeds.
     }
+
+    private static void WriteMarker(string path, string value)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var marker = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                marker.Write(System.Text.Encoding.UTF8.GetBytes(value));
+                marker.Flush(true);
+            }
+            SettingsFile.Publish(temporary, path);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private string FallbackMarker(AccountRegion region, string? revision) => Marker(region) + ".revoked-"
+        + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(revision ?? "")));
 
     private bool IsCleared(AccountRegion region, string? revision)
     {
         var path = Marker(region);
-        if (ClearedInProcess.TryGetValue(path, out var cleared) && (cleared.Length == 0 || cleared == revision))
+        // An unversioned revocation matches only an unversioned authentication,
+        // never a new authenticated epoch created by an explicit login.
+        if (ClearedInProcess.TryGetValue(path, out var cleared) && cleared == (revision ?? ""))
             return true;
+        var fallback = FallbackMarker(region, revision);
+        if (File.Exists(fallback) || Directory.Exists(fallback)) return true;
         try
         {
             if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
@@ -103,7 +127,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             if (marker.Length > 128) return true;
             using var reader = new StreamReader(marker);
             var stored = reader.ReadToEnd();
-            return stored.Length == 0 || stored == revision;
+            return stored == (revision ?? "");
         }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
@@ -155,6 +179,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             }
             catch (ArgumentException) { continue; }
             AccountSessionResponse? session = null;
+            var secretUnavailable = false;
             string? preservedCiphertext = null;
             byte[]? clear = null;
             try
@@ -178,13 +203,18 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
                     // Legacy unprotected-endpoint records cannot prove endpoint ownership.
                 }
             }
-            catch (Exception exception) when (exception is CryptographicException or FormatException or JsonException or ArgumentException or SecretStoreUnavailableException)
+            catch (SecretStoreUnavailableException)
+            {
+                secretUnavailable = true;
+            }
+            catch (Exception exception) when (exception is CryptographicException or FormatException or JsonException or ArgumentException)
             {
                 session = null;
                 preservedCiphertext = null;
             }
             finally { if (clear is not null) CryptographicOperations.ZeroMemory(clear); }
-            connections[item.Region] = new(server, session, item.UsesDefaultServerUrl, preservedCiphertext, item.Revision, item.AuthenticationRevision);
+            connections[item.Region] = new(server, session, item.UsesDefaultServerUrl, preservedCiphertext, item.Revision,
+                item.AuthenticationRevision, secretUnavailable);
         }
         return connections;
     }
@@ -195,12 +225,33 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
         CancellationToken token,
         bool newAuthentication = true,
         bool updateConnection = true,
-        RegionalAccountConnection? expectedConnection = null)
+        RegionalAccountConnection? expectedConnection = null,
+        bool selectRegion = false)
     {
-        // Fence this exact prior login in memory even when storage preparation or the OS lease fails.
-        if (updateConnection && connections.TryGetValue(activeRegion, out var clearingRequest) && clearingRequest.Session is null)
-            ClearedInProcess[Marker(activeRegion)] = expectedConnection?.AuthenticationRevision
-                ?? clearingRequest.AuthenticationRevision ?? expectedConnection?.Revision ?? clearingRequest.Revision ?? "";
+        var clearing = updateConnection && connections.TryGetValue(activeRegion, out var requested) && requested.Session is null;
+        var priorRevision = expectedConnection?.AuthenticationRevision ?? connections.GetValueOrDefault(activeRegion)?.AuthenticationRevision
+            ?? expectedConnection?.Revision ?? connections.GetValueOrDefault(activeRegion)?.Revision;
+        if (clearing) ClearedInProcess[Marker(activeRegion)] = priorRevision ?? "";
+        try
+        {
+            return await SaveLockedAsync(activeRegion, connections, token, newAuthentication, updateConnection, expectedConnection, selectRegion);
+        }
+        catch (Exception error) when (clearing && error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // Directory preparation and OS-lease failure must still revoke the exact
+            // prior authentication across restarts. A separate scoped marker cannot
+            // overwrite a newer login's marker/acknowledgement without the writer lock.
+            try { WriteMarker(FallbackMarker(activeRegion, priorRevision), priorRevision ?? ""); }
+            catch (Exception markerError) when (markerError is IOException or UnauthorizedAccessException)
+            { throw new IOException("Could not persist the session revocation.", new AggregateException(markerError, error)); }
+            throw;
+        }
+    }
+
+    private async Task<Dictionary<AccountRegion, RegionalAccountConnection>> SaveLockedAsync(AccountRegion activeRegion,
+        IReadOnlyDictionary<AccountRegion, RegionalAccountConnection> connections, CancellationToken token,
+        bool newAuthentication, bool updateConnection, RegionalAccountConnection? expectedConnection, bool selectRegion)
+    {
         paths.EnsureDirectories();
         using var lease = await SettingsWriteLock.AcquireAsync(paths, token);
         using var processLease = await AcquireProcessLockAsync(token);
@@ -219,6 +270,8 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             }
             throw;
         }
+        var selected = selectRegion || settings.ActiveRegion is not { } active || !Enum.IsDefined(active)
+            ? activeRegion : active;
         var saved = ReadConnections(settings);
         var values = new Dictionary<AccountRegion, PersistedRegionalAccount>();
         foreach (var item in settings.Connections ?? [])
@@ -229,6 +282,8 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             var latest = saved.GetValueOrDefault(activeRegion);
             // A cached ciphertext is never a fresh authentication, even for direct store callers.
             var authenticating = newAuthentication && requested.Session is not null && requested.ProtectedSession is null;
+            if (latest is { SecretUnavailable: true } && !authenticating && (!updateConnection || requested.Session is not null))
+                throw new SecretStoreUnavailableException("The device keystore is temporarily unavailable.");
             var sameRevision = latest?.Revision == requested.Revision && latest?.ServerUrl == requested.ServerUrl;
             var samePriorToken = latest?.Session is { } current && expectedConnection?.Session is { } expected
                 && current.Token == expected.Token && current.User.Id == expected.User.Id
@@ -285,7 +340,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
                 };
             }
 
-            try { await PublishAsync(new() { ActiveRegion = activeRegion, Connections = values.Values.Cast<PersistedRegionalAccount?>().ToList() }, token); }
+            try { await PublishAsync(new() { ActiveRegion = selected, Connections = values.Values.Cast<PersistedRegionalAccount?>().ToList() }, token); }
             catch (Exception error) when (markerFailure is not null && error is IOException or UnauthorizedAccessException)
             { throw new IOException("Could not persist the session revocation.", new AggregateException(markerFailure, error)); }
             if (authenticating && canUpdate)
@@ -308,7 +363,7 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
             }
         }
         else
-            await PublishAsync(new() { ActiveRegion = activeRegion, Connections = values.Values.Cast<PersistedRegionalAccount?>().ToList() }, token);
+            await PublishAsync(new() { ActiveRegion = selected, Connections = values.Values.Cast<PersistedRegionalAccount?>().ToList() }, token);
         return saved;
     }
 

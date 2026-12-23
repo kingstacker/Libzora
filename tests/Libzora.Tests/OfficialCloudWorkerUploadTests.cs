@@ -444,6 +444,8 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public bool AdvertiseWorker { get; init; } = true;
         public string? Fault { get; set; }
         public bool PauseSecond { get; set; }
+        public bool PreservePendingInitialization { get; init; }
+        private Guid? _pendingOperation;
         public TaskCompletionSource FirstAck { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource SecondReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentDictionary<int, byte[]> PartDigests { get; } = new();
@@ -507,6 +509,14 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                 case "/api/cloud-sync/uploads/init":
                     InitCalls++;
                     if (Fault == "create-conflict") return new(HttpStatusCode.PreconditionFailed);
+                    if (Fault is "init-throttle" or "init-failure" or "init-unauthorized")
+                    {
+                        var failure = new HttpResponseMessage(Fault == "init-throttle" ? HttpStatusCode.TooManyRequests
+                            : Fault == "init-failure" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Unauthorized);
+                        if (Fault == "init-throttle") failure.Headers.RetryAfter = new(TimeSpan.FromSeconds(42));
+                        return failure;
+                    }
+                    if (Fault == "init-malformed") return Reply(new { transport = "worker" });
                     using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
                     {
                         LastCreateOnly = doc.RootElement.GetProperty("createOnly").GetBoolean();
@@ -514,9 +524,36 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         LastIfMatch = doc.RootElement.TryGetProperty("ifMatch", out var condition) && condition.ValueKind == JsonValueKind.String
                             ? condition.GetString() : null;
                         if (!LastCreateOnly) Assert.Equal($"\"{_etag:N}\"", LastIfMatch);
-                        Operations.Add(doc.RootElement.GetProperty("operationId").GetGuid());
+                        var operation = doc.RootElement.GetProperty("operationId").GetGuid();
+                        Operations.Add(operation);
+                        if (PreservePendingInitialization && _pendingOperation is { } previous && previous != operation && !_ready)
+                        {
+                            var busy = new HttpResponseMessage(HttpStatusCode.Conflict);
+                            busy.Headers.Add("X-Libzora-Error", "cloud_object_busy");
+                            busy.Headers.RetryAfter = new(TimeSpan.FromSeconds(2));
+                            return busy;
+                        }
+                        if (_pendingOperation != operation) _ready = false;
+                        _pendingOperation = operation;
                         _bytes = doc.RootElement.GetProperty("bytes").GetInt64();
-                        _ready = false;
+                    }
+                    if (Fault == "lost-init") { Fault = null; throw new HttpRequestException("Synthetic lost initialization reply."); }
+                    if (Fault == "init-ready")
+                    {
+                        _ready = true;
+                        Fault = "status_ready";
+                        var published = Status();
+                        Fault = null;
+                        return published;
+                    }
+                    if (Fault == "init-expired")
+                    {
+                        _pendingOperation = null;
+                        Fault = null;
+                        return Reply(new { uploadId = _upload, transport = "worker", partBytes = OfficialCloudWorkerUpload.PartBytes,
+                            partCount = OfficialCloudWorkerUpload.PartCount(_bytes), bytes = _bytes, state = "pending",
+                            expiresAt = DateTimeOffset.UtcNow.AddMinutes(-1), completeBy = DateTimeOffset.UtcNow.AddMinutes(-1),
+                            completedParts = Array.Empty<int>() });
                     }
                     return Status();
                 case "/api/cloud-sync/uploads/status":
@@ -607,6 +644,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         completed.Headers.Add("X-Libzora-Error", "cloud_upload_completed");
                         return completed;
                     }
+                    if (PreservePendingInitialization) _pendingOperation = null;
                     return new(HttpStatusCode.NoContent);
                 default:
                     throw new InvalidOperationException("Unexpected synthetic VPS route.");

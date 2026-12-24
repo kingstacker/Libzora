@@ -30,7 +30,8 @@ public sealed partial class SettingsTests
         Assert.True(Option("tree").IsEnabled);
         Assert.False(Option("cat").IsEnabled);
         Assert.False(Option("plum").IsEnabled);
-        Assert.Equal(UiText.Get("小树苗"), scope.Get<TextBlock>("ReadingCompanionPreviewName").Text);
+        Assert.Null(scope.Window.FindControl<Border>("ReadingCompanionPreviewBorder"));
+        Assert.StartsWith(UiText.Get("小树苗"), expander.Tag?.ToString());
 
         // Grant verified member perks via PresentAccountSummary.
         var userId = Guid.NewGuid();
@@ -73,7 +74,7 @@ public sealed partial class SettingsTests
         var reloadsBeforePick = reloads;
         Option("cat").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal("cat", WidgetSnapshotPublisher.ReadCompanionSelection(sharedRoot));
-        Assert.Equal(UiText.Get("小猫"), scope.Get<TextBlock>("ReadingCompanionPreviewName").Text);
+        Assert.StartsWith(UiText.Get("小猫"), expander.Tag?.ToString());
         Assert.Equal(reloadsBeforePick + 1, reloads);
 
         // Signing out removes companion-perks.txt and falls back to Seedling while keeping companion.txt.
@@ -81,6 +82,6 @@ public sealed partial class SettingsTests
         scope.Call("PresentAccountSummary", signedOut, null);
         Assert.False(File.Exists(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionPerksFileName)));
         Assert.False(Option("cat").IsEnabled);
-        Assert.Equal(UiText.Get("小树苗"), scope.Get<TextBlock>("ReadingCompanionPreviewName").Text);
+        Assert.StartsWith(UiText.Get("小树苗"), expander.Tag?.ToString());
     });
 }

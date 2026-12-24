@@ -150,11 +150,7 @@ public partial class MainWindow
 
         ReadingCompanionExpander.Header = T("阅读伙伴");
         ReadingCompanionExpander.Tag = $"{effective.PickerName()} · {stage.StageTitle}";
-        ReadingCompanionPreviewArtwork.CompanionId = effective.RawValue();
-        ReadingCompanionPreviewName.Text = effective.PickerName();
-        ReadingCompanionPreviewStage.Text = stage.StageTitle;
-        ReadingCompanionPreviewHint.Text = stage.NextHint;
-        ReadingCompanionDescriptionText.Text = T("所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。");
+        ToolTip.SetTip(ReadingCompanionExpander, T("所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。"));
 
         var inkBrush = AppAppearanceResources.GetBrush("InkBrush");
         var mutedBrush = AppAppearanceResources.GetBrush("MutedInkBrush");

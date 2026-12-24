@@ -42,12 +42,14 @@ public sealed partial class SettingsTests
         Assert.True(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsEnabled);
         Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);
         Assert.False(scope.Get<ToggleSwitch>("S3DownloadBookFilesCheck").IsChecked);
-        Assert.Contains("375 MB", scope.Get<TextBlock>("OfficialSyncNoticeText").Text);
+        Assert.False(scope.Get<StackPanel>("OfficialSyncStatusPanel").IsVisible);
+        Assert.False(scope.Get<TextBlock>("OfficialSyncNoticeText").IsVisible);
+        Assert.Equal("", scope.Get<TextBlock>("OfficialSyncNoticeText").Text);
 
         scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
             500_000_000, 499_500_000, 0, now.AddMinutes(20), "trial", SyncOffered: true));
         scope.Call("UpdateOfficialSyncNotice");
-        Assert.Contains("500 KB", scope.Get<TextBlock>("OfficialSyncNoticeText").Text);
+        Assert.False(scope.Get<TextBlock>("OfficialSyncNoticeText").IsVisible);
 
         scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
             500_000_000, 100_000_000, 25_000_000, now.AddMinutes(20), "trial", SyncOffered: true));

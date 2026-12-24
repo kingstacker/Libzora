@@ -13,7 +13,7 @@ public sealed class SyncModule
             if (options.OfficialCloudQaCacheRoot is { } legacyCache)
                 providers.Register(new OfficialCloudQaProviderFactory(accounts, legacyCache));
             else if (options.OfficialCloudCacheRoot is { } cache)
-                providers.Register(new OfficialCloudProviderFactory(accounts, cache));
+                providers.Register(new OfficialCloudProviderFactory(accounts, cache, options.OfficialCloudBackgroundUploader));
         }
         Service = options.SyncService ?? new S3SyncService(
             options.Paths,

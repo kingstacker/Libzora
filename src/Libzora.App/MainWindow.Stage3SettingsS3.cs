@@ -119,7 +119,6 @@ public partial class MainWindow
             S3EncryptionKeyConfirmBox.Text = string.Empty;
             S3TimeoutBox.Value = settings.TimeoutSeconds;
             S3ConcurrencyBox.Value = settings.ConcurrentRequests;
-            S3SyncDeviceText.Text = T("当前设备 ID：{0}", _s3SyncStoredSettings.DeviceId[..Math.Min(12, _s3SyncStoredSettings.DeviceId.Length)]);
             UpdateSyncProviderControls();
         }
         finally

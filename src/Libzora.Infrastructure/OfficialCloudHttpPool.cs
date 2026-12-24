@@ -15,8 +15,8 @@ internal sealed class OfficialCloudHttpPool(AccountService accounts) : IDisposab
     internal HttpClient Download() => Client(_download);
     internal HttpClient Worker() => Client(_worker);
     internal HttpClient Events() => new(_events, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
-    internal static HttpClient Isolated(HttpMessageHandler handler) => new(handler) { Timeout = TimeSpan.FromMinutes(6) };
-    private static HttpClient Client(HttpMessageHandler handler) => new(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(6) };
+    internal static HttpClient Isolated(HttpMessageHandler handler) => new(handler) { Timeout = TimeSpan.FromMinutes(15) };
+    private static HttpClient Client(HttpMessageHandler handler) => new(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(15) };
 
     internal static SocketsHttpHandler CreateHandler(AccountService accounts) => new()
     {

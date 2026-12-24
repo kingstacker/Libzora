@@ -251,10 +251,11 @@ public sealed partial class SettingsTests
             AssertWithinWindow(control, scope.Window);
         }
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
-        scope.Get<TextBox>("S3EncryptionKeyBox").BringIntoView();
+        var keyBox = scope.Get<TextBox>("S3EncryptionKeyBox");
+        keyBox.BringIntoView();
         await Render();
-        Assert.True(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
-        var help = scope.Get<TextBlock>("S3EncryptionKeyHelpText").Text ?? "";
+        Assert.True(keyBox.IsEffectivelyVisible);
+        var help = ToolTip.GetTip(keyBox)?.ToString() ?? "";
         Assert.Contains(language == "en-US" ? "cloud sync and data backups require a sync key" : "云同步与数据备份都必须设置同步密钥", help);
         Assert.DoesNotContain("Plus", help);
     });

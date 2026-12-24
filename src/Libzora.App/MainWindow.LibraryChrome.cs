@@ -205,7 +205,6 @@ public partial class MainWindow
             RefreshBackgroundTaskStatus();
             RefreshBackgroundTaskRows();
         }
-        S3SyncDeviceText.Text = T("当前设备 ID：{0}", _s3SyncStoredSettings.DeviceId[..Math.Min(12, _s3SyncStoredSettings.DeviceId.Length)]);
         RefreshOnboardingLocalizedChoices();
         UpdateSidebarWidth();
         if (_filterControlsReady)

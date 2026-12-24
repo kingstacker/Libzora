@@ -14,11 +14,19 @@ internal sealed class DeviceIdentityStore(AppPaths paths, ISecretProtector prote
         {
             using var lease = await SettingsWriteLock.AcquireAsync(paths, token);
             var path = Path.Combine(paths.Data, "device-identity.bin");
+            var persistence = protector as IDeviceIdentityPersistence;
             if (_identity is null && File.Exists(path))
-                _identity = await ReadIdentityAsync(path, token);
+            {
+                var existing = await ReadIdentityAsync(path, token);
+                TryBackfillPersistence(persistence, existing);
+                _identity = existing;
+            }
             else if (_identity is null)
             {
-                var identity = Guid.NewGuid();
+                var persisted = persistence?.TryReadDeviceId();
+                var identity = persisted is { } known && known != Guid.Empty ? known : Guid.NewGuid();
+                if (persistence is not null && (persisted is null || persisted == Guid.Empty))
+                    persistence.SaveDeviceId(identity);
                 var plain = identity.ToByteArray();
                 byte[] encrypted;
                 try { encrypted = protector.Protect(plain); }
@@ -37,7 +45,9 @@ internal sealed class DeviceIdentityStore(AppPaths paths, ISecretProtector prote
                     {
                         // Another process published first. Read its complete protected identity,
                         // never replace it or silently reset an invalid/unreadable winner.
-                        _identity = await ReadIdentityAsync(path, token);
+                        var winner = await ReadIdentityAsync(path, token);
+                        TryBackfillPersistence(persistence, winner);
+                        _identity = winner;
                     }
                 }
                 finally { File.Delete(temporary); }
@@ -45,7 +55,41 @@ internal sealed class DeviceIdentityStore(AppPaths paths, ISecretProtector prote
         }
         var platform = OperatingSystem.IsIOS() ? "iOS" : OperatingSystem.IsAndroid() ? "Android"
             : OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
-        return new() { DeviceId = _identity.Value, DeviceName = platform + " · " + _identity.Value.ToString("N")[..8], Platform = platform };
+        return new()
+        {
+            DeviceId = _identity.Value,
+            DeviceName = FormatDefaultDeviceName(platform, _identity.Value, Environment.OSVersion.Version),
+            Platform = platform
+        };
+    }
+
+    internal static string FormatDefaultDeviceName(string platform, Guid id, Version? osVersion)
+    {
+        var tag = id.ToString("N")[..4];
+        var label = platform switch
+        {
+            "macOS" when osVersion is { Major: > 0 } => $"macOS {osVersion.Major}",
+            "iOS" when osVersion is { Major: > 0 } => $"iOS {osVersion.Major}",
+            "iPadOS" when osVersion is { Major: > 0 } => $"iPadOS {osVersion.Major}",
+            "Windows" when osVersion is { Major: 10, Build: >= 22000 } => "Windows 11",
+            "Windows" when osVersion is { Major: > 0 } => $"Windows {osVersion.Major}",
+            _ => platform
+        };
+        return $"{label} · {tag}";
+    }
+
+    private static void TryBackfillPersistence(IDeviceIdentityPersistence? persistence, Guid identity)
+    {
+        if (persistence is null || identity == Guid.Empty) return;
+        try
+        {
+            if (persistence.TryReadDeviceId() is null)
+                persistence.SaveDeviceId(identity);
+        }
+        catch (SecretStoreUnavailableException)
+        {
+            // Backfill is best-effort when a valid local device-identity.bin already exists.
+        }
     }
 
     private async Task<Guid> ReadIdentityAsync(string path, CancellationToken token)

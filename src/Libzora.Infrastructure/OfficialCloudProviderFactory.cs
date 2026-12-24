@@ -16,14 +16,17 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
     private readonly bool _sandbox;
     private readonly Func<HttpMessageHandler>? _offlineDownload;
     private readonly Func<HttpMessageHandler>? _offlineWorker;
+    private readonly IOfficialCloudBackgroundUploader? _backgroundUploader;
     private readonly OfficialCloudQaBackoff _backoff = new();
     private readonly OfficialCloudHttpPool _httpPool;
 
-    public OfficialCloudProviderFactory(AccountService accounts, string privateBackupExcludedCache)
-        : this(accounts, privateBackupExcludedCache, null, null) { }
+    public OfficialCloudProviderFactory(AccountService accounts, string privateBackupExcludedCache,
+        IOfficialCloudBackgroundUploader? backgroundUploader = null)
+        : this(accounts, privateBackupExcludedCache, null, null, backgroundUploader) { }
 
     internal OfficialCloudProviderFactory(AccountService accounts, string privateBackupExcludedCache,
-        Func<HttpMessageHandler>? offlineDownload, Func<HttpMessageHandler>? offlineWorker)
+        Func<HttpMessageHandler>? offlineDownload, Func<HttpMessageHandler>? offlineWorker,
+        IOfficialCloudBackgroundUploader? backgroundUploader = null)
     {
         ArgumentNullException.ThrowIfNull(accounts);
         if (!accounts.OfficialCloudProductConfigured || !Path.IsPathFullyQualified(privateBackupExcludedCache))
@@ -34,6 +37,7 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
         _sandbox = accounts.OfficialCloudUsesSandbox;
         _offlineDownload = offlineDownload;
         _offlineWorker = offlineWorker;
+        _backgroundUploader = backgroundUploader;
         // A separate cache partition even if a host supply mistake reuses a path.
         _cache = Path.Combine(privateBackupExcludedCache, _sandbox ? "sandbox" : "production");
     }
@@ -118,7 +122,7 @@ public sealed class OfficialCloudProviderFactory : ISyncProviderFactory, ISyncPr
         RetainedCloudExportLease? exportLease = null, OfficialCloudStorageStatus? verifiedCloud = null) =>
         new(_accounts, settings, _cache, _backoff, _offlineDownload?.Invoke(), _offlineWorker?.Invoke(),
             sandbox: _sandbox, product: true, exportOnly: exportOnly, exportLease: exportLease, verifiedCloud: verifiedCloud,
-            httpPool: _httpPool);
+            httpPool: _httpPool, backgroundUploader: _backgroundUploader);
 
     public string BuildStorageIdentity(S3SyncSettings settings) =>
         ProviderId + "|" + _server + "|" + settings.AccountUserId.ToString("N") + "|" + Prefix

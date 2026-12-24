@@ -25,6 +25,21 @@ public interface ISecretProtector
 }
 
 /// <summary>
+/// Optional platform-backed persistence for the local installation device ID
+/// (for example, a non-synchronizing, device-only iOS Keychain item) so
+/// reinstalling the app on the same device reuses the existing device identity
+/// instead of occupying an extra device slot.
+/// </summary>
+public interface IDeviceIdentityPersistence
+{
+    /// <summary>Reads the persisted device ID, or <c>null</c> when none is stored yet.</summary>
+    Guid? TryReadDeviceId();
+
+    /// <summary>Persists <paramref name="deviceId"/> in the platform's device-only store.</summary>
+    void SaveDeviceId(Guid deviceId);
+}
+
+/// <summary>
 /// The operating-system secret store (macOS Keychain) is temporarily
 /// unreachable: locked, access denied or the prompt was cancelled. Unlike a
 /// <see cref="System.Security.Cryptography.CryptographicException"/>, the

@@ -86,6 +86,7 @@ public sealed record MobileServices(
     public bool UsesNativeRoot { get; init; }
     // Supplied by the signed host build, never loaded from portable settings.
     public string? OfficialCloudCacheRoot { get; init; }
+    public IOfficialCloudBackgroundUploader? OfficialCloudBackgroundUploader { get; init; }
     public bool UseOfficialCloudSandbox { get; init; }
     public MobileNetworkAccess? NetworkAccess { get; init; }
     public CancellationToken NetworkPermit => UsesNativeRoot

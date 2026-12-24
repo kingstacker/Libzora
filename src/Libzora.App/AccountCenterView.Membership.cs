@@ -309,29 +309,38 @@ public partial class AccountCenterView
         {
             var device = activeDevices[index];
             var current = device.DeviceId == status.CurrentDeviceId;
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("36,*,Auto,Auto"), ColumnSpacing = 12 };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("36,*,Auto"), ColumnSpacing = 12 };
             var icon = new ShapePath { Data = AccountVisuals.DeviceIcon(device.Platform), Width = 18, Height = 18, Classes = { "accountDeviceIcon" } };
             icon.Classes.Set("current", current);
             var avatar = new Border { Width = 36, Height = 36, Child = icon, Classes = { "accountDeviceAvatar" } };
             avatar.Classes.Set("current", current);
             row.Children.Add(avatar);
             var description = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-            var name = new TextBlock { Text = device.Name, FontSize = 13, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis };
+            var titleRow = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                ColumnSpacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            var name = new TextBlock { Text = device.Name, FontSize = 13, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             ToolTip.SetTip(name, device.Name);
-            description.Children.Add(name);
+            titleRow.Children.Add(name);
             if (current)
             {
-                var badge = new TextBlock { Text = UiText.Get("当前设备"), FontSize = 10 };
+                var badge = new TextBlock { Text = UiText.Get("当前设备"), FontSize = 10, FontWeight = FontWeight.Medium };
                 badge.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SuccessBrush"));
                 var badgeBorder = new Border
                 {
-                    Child = badge, Padding = new Thickness(6, 2),
+                    Child = badge,
+                    Padding = new Thickness(6, 1.5),
+                    CornerRadius = new CornerRadius(3),
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 badgeBorder.Bind(Border.BackgroundProperty, this.GetResourceObservable("AccountSuccessTintBrush"));
-                Grid.SetColumn(badgeBorder, 2);
-                row.Children.Add(badgeBorder);
+                Grid.SetColumn(badgeBorder, 1);
+                titleRow.Children.Add(badgeBorder);
             }
+            description.Children.Add(titleRow);
             var activity = new TextBlock { Text = UiText.Get("{0} · 最近活跃 {1}", device.Platform, LastActivity(device.LastSeenAt)), Classes = { "accountMuted" }, FontSize = 11 };
             ToolTip.SetTip(activity, device.LastSeenAt.LocalDateTime.ToString("yyyy/MM/dd HH:mm:ss", UiText.CurrentCulture));
             description.Children.Add(activity);
@@ -344,7 +353,7 @@ public partial class AccountCenterView
             };
             Avalonia.Automation.AutomationProperties.SetName(button, UiText.Get("退出设备 {0}", device.Name));
             button.Click += OnKickDeviceClick;
-            Grid.SetColumn(button, 3);
+            Grid.SetColumn(button, 2);
             row.Children.Add(button);
             var wrapper = new Border { Child = row, Classes = { "flatRow", "accountDeviceRow" } };
             if (index == activeDevices.Count - 1) wrapper.Classes.Add("last");

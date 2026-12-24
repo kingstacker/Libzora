@@ -32,7 +32,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         OfficialCloudQaBackoff backoff, HttpMessageHandler? downloadHandler = null, HttpMessageHandler? workerHandler = null,
         bool sandbox = true, bool product = false, AccountChangeScope? exportOnly = null,
         RetainedCloudExportLease? exportLease = null, OfficialCloudStorageStatus? verifiedCloud = null,
-        OfficialCloudHttpPool? httpPool = null)
+        OfficialCloudHttpPool? httpPool = null, IOfficialCloudBackgroundUploader? backgroundUploader = null)
     {
         if (exportLease is not null && exportOnly is null)
             throw new InvalidOperationException("Cloud export authorization is read-only.");
@@ -68,7 +68,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         var uploadCache = product && settings.OfficialCloudGeneration > 0
             ? Path.Combine(cache, "generation-" + settings.OfficialCloudGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)) : cache;
         _upload = new(accounts, uploadCache, explicitEnable: true, sandbox: sandbox, offlineWorker: workerHandler,
-            httpPool: httpPool, syncGeneration: product ? settings.OfficialCloudGeneration : null);
+            httpPool: httpPool, syncGeneration: product ? settings.OfficialCloudGeneration : null,
+            backgroundUploader: workerHandler is null ? backgroundUploader : null);
         _hasOfflineDownload = downloadHandler is not null;
         _download = downloadHandler is null ? (httpPool ?? OfficialCloudHttpPool.For(accounts)).Download()
             : OfficialCloudHttpPool.Isolated(downloadHandler);

@@ -15,7 +15,7 @@ internal sealed partial class OfficialCloudWorkerUpload
         try { return await _accounts.SendOfficialCloudUploadControlAsync(scope, _accountOrigin, method, route, content, token,
             syncGeneration: _syncGeneration); }
         catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
-        { throw new TransientUploadException(); }
+        { throw TransportFailure(error, "control"); }
     }
 
     private static HttpContent EncodeControl<T>(T value, JsonTypeInfo<T> type)
@@ -123,6 +123,7 @@ internal sealed partial class OfficialCloudWorkerUpload
     internal static void RequireStatus(HttpResponseMessage response)
     {
         if (response.IsSuccessStatusCode) return;
+        SoftwareLog.ErrorWithoutMessage("sync.official.response", null, ("status", (int)response.StatusCode));
         var code = response.Headers.TryGetValues("X-Libzora-Error", out var values) ? values.FirstOrDefault() : null;
         if (code == "cloud_sync_generation_mismatch")
             throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
@@ -143,7 +144,7 @@ internal sealed partial class OfficialCloudWorkerUpload
         if (response.StatusCode == HttpStatusCode.PreconditionFailed) throw new CloudObjectAlreadyExistsException();
         if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
             || response.StatusCode == HttpStatusCode.Conflict && code is ("cloud_object_busy" or "cloud_upload_not_ready"))
-            throw new TransientUploadException();
+            throw ServiceFailure(response.StatusCode, code);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
             throw new SyncAuthExpiredException("Official cloud upload requires a current account.");
         if (response.StatusCode == HttpStatusCode.InsufficientStorage || code is "cloud_storage_quota" or "cloud_entitlement_required")

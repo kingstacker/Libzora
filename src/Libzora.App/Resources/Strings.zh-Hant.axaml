@@ -1,4 +1,17 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.KeyConfigured">同步金鑰已設定。</x:String>
+    <x:String x:Key="Sync.ChangeKey">更改同步金鑰</x:String>
+    <x:String x:Key="Sync.CancelKeyEdit">取消更改</x:String>
+    <x:String x:Key="Ui.Auto.775CE60B79B92CCE">更改金鑰前請先關閉同步。</x:String>
+    <x:String x:Key="Ui.Auto.58CDAC3C1605CB50">更改金鑰不會修改雲端既有資料的金鑰；若忘記官方雲端金鑰，請先重置雲端資料。</x:String>
+    <x:String x:Key="Ui.Auto.1A35CCF9AAC93124">官方雲端連線逾時，請檢查網路或代理設定後重試。</x:String>
+    <x:String x:Key="Ui.Auto.CEAC411A97F8C9DB">無法解析官方雲端伺服器位址，請檢查網路或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.57D2E623DE1176A1">無法連線至官方雲端伺服器，請檢查網路或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.D44C4AAE5BB1C20E">官方雲端安全連線失敗，請檢查系統時間或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.BCADA818DCB304DD">官方雲端連線中斷，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.6DB427314ED0394A">官方雲端服務尚未啟用，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.738FACEE94EE570F">雲端物件正在處理，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.541B4FCB2AB20395">官方雲端服務暫時無法使用（HTTP {0}），請稍後重試。</x:String>
     <x:String x:Key="Ui.Auto.AEF38BB3BC958832">官方雲端上傳已達到本週期安全上限，請等待冷卻結束後重試。</x:String>
     <x:String x:Key="Ui.Auto.586A8C55E4050670">官方雲端下載已達到本週期安全上限，請等待冷卻結束後重試。</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">雲端同步已重置，請設定新金鑰並重新確認同步。</x:String>

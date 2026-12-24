@@ -1,4 +1,17 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.KeyConfigured">Sync key is set.</x:String>
+    <x:String x:Key="Sync.ChangeKey">Change sync key</x:String>
+    <x:String x:Key="Sync.CancelKeyEdit">Cancel change</x:String>
+    <x:String x:Key="Ui.Auto.775CE60B79B92CCE">Turn off sync before changing the key.</x:String>
+    <x:String x:Key="Ui.Auto.58CDAC3C1605CB50">Changing the key does not change the key for existing cloud data. If you forget your official cloud key, reset the cloud data first.</x:String>
+    <x:String x:Key="Ui.Auto.1A35CCF9AAC93124">The official cloud connection timed out. Check your network or proxy settings and try again.</x:String>
+    <x:String x:Key="Ui.Auto.CEAC411A97F8C9DB">Cannot resolve the official cloud server address. Check your network or proxy settings.</x:String>
+    <x:String x:Key="Ui.Auto.57D2E623DE1176A1">Cannot connect to the official cloud server. Check your network or proxy settings.</x:String>
+    <x:String x:Key="Ui.Auto.D44C4AAE5BB1C20E">The secure official cloud connection failed. Check your system clock or proxy settings.</x:String>
+    <x:String x:Key="Ui.Auto.BCADA818DCB304DD">The official cloud connection was interrupted. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.6DB427314ED0394A">The official cloud service is not enabled yet. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.738FACEE94EE570F">The cloud object is being processed. Try again later.</x:String>
+    <x:String x:Key="Ui.Auto.541B4FCB2AB20395">The official cloud service is temporarily unavailable (HTTP {0}). Try again later.</x:String>
     <x:String x:Key="Ui.Auto.AEF38BB3BC958832">Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.586A8C55E4050670">Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">Cloud sync has been reset. Set a new key and confirm sync again.</x:String>

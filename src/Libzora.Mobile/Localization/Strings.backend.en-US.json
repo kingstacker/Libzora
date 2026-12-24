@@ -1,4 +1,12 @@
 {
+  "官方云连接超时，请检查网络或代理设置后重试。": "The official cloud connection timed out. Check your network or proxy settings and try again.",
+  "无法解析官方云服务器地址，请检查网络或代理设置。": "Cannot resolve the official cloud server address. Check your network or proxy settings.",
+  "无法连接官方云服务器，请检查网络或代理设置。": "Cannot connect to the official cloud server. Check your network or proxy settings.",
+  "官方云安全连接失败，请检查系统时间或代理设置。": "The secure official cloud connection failed. Check your system clock or proxy settings.",
+  "官方云连接中断，请稍后重试。": "The official cloud connection was interrupted. Try again later.",
+  "官方云服务尚未启用，请稍后重试。": "The official cloud service is not enabled yet. Try again later.",
+  "云端对象正在处理，请稍后重试。": "The cloud object is being processed. Try again later.",
+  "官方云服务暂不可用（HTTP {0}），请稍后重试。": "The official cloud service is temporarily unavailable (HTTP {0}). Try again later.",
   "官方云上传已达到本周期安全上限，请等待冷却结束后重试。": "Official cloud uploads have reached this period's safety limit. Try again after the cooldown ends.",
   "官方云下载已达到本周期安全上限，请等待冷却结束后重试。": "Official cloud downloads have reached this period's safety limit. Try again after the cooldown ends.",
   "AI 助手隐私授权": "AI Assistant Privacy",

@@ -78,7 +78,7 @@ public partial class MainWindow
             Enabled = enabled,
             AutomaticSyncEnabled = S3AutomaticSyncCheck.IsChecked == true,
             DownloadBookFilesOnSync = S3DownloadBookFilesCheck.IsChecked == true,
-            EncryptionKey = S3EncryptionKeyBox.Text ?? string.Empty,
+            EncryptionKey = ReadSyncEncryptionKey(),
             Prefix = !enabled && saved.Provider == SyncProvider.ICloud ? saved.Prefix : "libzora"
         });
     }

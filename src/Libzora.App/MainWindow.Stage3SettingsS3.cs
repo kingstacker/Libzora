@@ -115,8 +115,7 @@ public partial class MainWindow
                 ? settings.PersonalStoragePrefix : settings.Prefix;
             S3PathStyleCheck.IsChecked = settings.PathStyle;
             S3SkipTlsVerifyCheck.IsChecked = settings.SkipTlsVerify;
-            S3EncryptionKeyBox.Text = settings.EncryptionKey;
-            S3EncryptionKeyConfirmBox.Text = string.Empty;
+            PopulateSyncKeyControls(settings);
             S3TimeoutBox.Value = settings.TimeoutSeconds;
             S3ConcurrencyBox.Value = settings.ConcurrentRequests;
             S3SyncDeviceText.Text = T("当前设备 ID：{0}", _s3SyncStoredSettings.DeviceId[..Math.Min(12, _s3SyncStoredSettings.DeviceId.Length)]);
@@ -130,7 +129,7 @@ public partial class MainWindow
     }
 
     private S3SyncSettings ReadS3SyncSettingsFromControls() => IsSelectedDesktopCloudSyncRestricted
-        ? _s3SyncStoredSettings.Settings with { Enabled = false, EncryptionKey = S3EncryptionKeyBox.Text ?? "" }
+        ? _s3SyncStoredSettings.Settings with { Enabled = false, EncryptionKey = ReadSyncEncryptionKey() }
         : SelectedSyncProvider == SyncProvider.ICloud ? ReadICloudSettingsFromControls()
         : SelectedOfficialSync ? ReadOfficialSyncSettings()
         : S3SyncSettings.Normalize(new S3SyncSettings
@@ -153,7 +152,7 @@ public partial class MainWindow
         Prefix = S3PrefixBox.Text?.Trim() ?? string.Empty,
         PathStyle = S3PathStyleCheck.IsChecked == true,
         SkipTlsVerify = S3SkipTlsVerifyCheck.IsChecked == true,
-        EncryptionKey = S3EncryptionKeyBox.Text ?? string.Empty,
+        EncryptionKey = ReadSyncEncryptionKey(),
         AccountRegion = _modules.DataRegion,
         // Historical connection metadata is inert and is not rebound on login.
         AccountServerUrl = _s3SyncStoredSettings.Settings.AccountServerUrl,
@@ -182,7 +181,7 @@ public partial class MainWindow
             DownloadBookFilesOnSync = S3DownloadBookFilesCheck.IsChecked == true,
             IntervalMinutes = S3SyncIntervalBox.Value is { } interval ? (int)interval : 30,
             ConcurrentRequests = 2,
-            EncryptionKey = S3EncryptionKeyBox.Text ?? ""
+            EncryptionKey = ReadSyncEncryptionKey()
         });
     }
 
@@ -222,6 +221,20 @@ public partial class MainWindow
         }
 
         var storedEncryptionKey = S3SyncSettings.Normalize(_s3SyncStoredSettings.Settings).EncryptionKey;
+        if (_syncKeyEditing || settings.EncryptionKey != storedEncryptionKey)
+        {
+            if (!IsSelectedDesktopCloudSyncRestricted && _s3SyncStoredSettings.Settings.Enabled
+                && !string.IsNullOrWhiteSpace(storedEncryptionKey))
+            {
+                SetLocalizedStatusText(S3SyncStatusText, () => T("更改密钥前请先关闭同步。"));
+                return false;
+            }
+            if (!IsSyncKeyDraftConfirmed)
+            {
+                SetLocalizedStatusText(S3SyncStatusText, () => T("两次输入的加密密钥不一致，请重新输入。"));
+                return false;
+            }
+        }
         if (!string.Equals(settings.EncryptionKey, storedEncryptionKey, StringComparison.Ordinal))
         {
             var repeatedKey = S3EncryptionKeyConfirmBox.Text ?? string.Empty;

@@ -38,7 +38,9 @@ public sealed partial class SettingsTests
             UiText.Get("当前平台不支持此同步方式。"));
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
         await Render();
-        Assert.True(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
+        Assert.False(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal(initial.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         Assert.False(scope.Get<TextBox>("S3PrefixBox").IsEffectivelyVisible);
         Assert.False(scope.Get<Button>("S3TestConnectionButton").IsVisible);
         Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsVisible);

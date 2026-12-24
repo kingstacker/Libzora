@@ -3407,14 +3407,22 @@
                                                     <StackPanel Spacing="9">
                                                         <TextBlock Text="{DynamicResource Ui.Auto.1FF53DB62A2A3A4C}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <TextBlock Text="{DynamicResource Ui.Auto.99D7D216F6EF2268}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
-                                                        </Grid>
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
-                                                        </Grid>
+                                                        <TextBlock x:Name="S3EncryptionKeyStateText" Text="{DynamicResource Sync.KeyConfigured}" FontSize="14" />
+                                                        <Button x:Name="S3ChangeEncryptionKeyButton" Content="{DynamicResource Sync.ChangeKey}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.ChangeKey}" Click="S3ChangeEncryptionKeyButton_Click" />
+                                                        <StackPanel x:Name="S3EncryptionKeyEditorPanel" Spacing="9">
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
+                                                            </Grid>
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <Button x:Name="S3CancelEncryptionKeyButton" Content="{DynamicResource Sync.CancelKeyEdit}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.CancelKeyEdit}" Click="S3CancelEncryptionKeyButton_Click" />
+                                                        <TextBlock x:Name="S3EncryptionKeyEditHintText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="S3EncryptionKeyHelpText" Text="{DynamicResource Sync.EncryptionKeyHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <Grid x:Name="S3TimeoutRow" ColumnDefinitions="150,150" ColumnSpacing="10">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />

@@ -247,7 +247,7 @@ public partial class MainWindow
     private bool HasReadySyncEncryptionKey(out bool missingKey, out bool unconfirmedKey)
     {
         var savedKey = S3SyncSettings.Normalize(_s3SyncStoredSettings.Settings).EncryptionKey;
-        var key = S3EncryptionKeyBox.Text ?? string.Empty;
+        var key = ReadSyncEncryptionKey();
         var confirmation = S3EncryptionKeyConfirmBox.Text ?? string.Empty;
         missingKey = string.IsNullOrWhiteSpace(key);
         unconfirmedKey = !missingKey
@@ -261,7 +261,7 @@ public partial class MainWindow
         if (_suppressS3SettingsDraftTracking) return;
         // If the encryption key is cleared while sync switches are on, turn
         // them off immediately so sync cannot remain enabled without a key.
-        if (string.IsNullOrWhiteSpace(S3EncryptionKeyBox.Text)
+        if (string.IsNullOrWhiteSpace(ReadSyncEncryptionKey())
             && (S3SyncEnabledCheck.IsChecked == true || S3AutomaticSyncCheck.IsChecked == true))
         {
             var wasSuppressing = _suppressS3SettingsDraftTracking;
@@ -283,7 +283,7 @@ public partial class MainWindow
     {
         if (IsSelectedDesktopCloudSyncRestricted)
         {
-            _s3SettingsDirty = (S3EncryptionKeyBox.Text ?? "") != _s3SyncStoredSettings.Settings.EncryptionKey;
+            _s3SettingsDirty = ReadSyncEncryptionKey() != _s3SyncStoredSettings.Settings.EncryptionKey;
             UpdateS3SettingsActions();
             return;
         }
@@ -345,7 +345,7 @@ public partial class MainWindow
         var officialReadOnly = official && !CanUseSelectedOfficialCloud;
         var canDisableOfficial = officialReadOnly && saved.Provider == SyncProvider.OfficialCloud && saved.Enabled;
         S3TestConnectionButton.IsVisible = !iCloud && !restricted;
-        S3SaveSettingsButton.IsVisible = !iCloud || S3EncryptionKeyBox.Text != saved.EncryptionKey;
+        S3SaveSettingsButton.IsVisible = !iCloud || ReadSyncEncryptionKey() != saved.EncryptionKey;
         S3DiscardSettingsButton.IsVisible = !iCloud || _s3SettingsDirty;
         S3SyncNowButton.IsVisible = !restricted && (!iCloud || (saved.Provider == SyncProvider.ICloud && saved.Enabled));
         S3DraftStatusText.IsVisible = !iCloud || _s3SettingsSaving || S3SaveSettingsButton.IsVisible;
@@ -363,6 +363,9 @@ public partial class MainWindow
             && saved.IsConfigured && saved.HasChosenCustomProvider
             && _s3SyncService.AvailableProviders.Any(provider => provider.Provider == saved.Provider);
         if (!restricted) UpdateICloudReadinessControls();
+        if (_syncKeyEditing || ReadSyncEncryptionKey() != saved.EncryptionKey)
+            S3SaveSettingsButton.IsEnabled &= IsSyncKeyDraftConfirmed;
+        UpdateSyncKeyControls();
     }
 
     private void S3DiscardSettingsButton_Click(object? sender, RoutedEventArgs e)

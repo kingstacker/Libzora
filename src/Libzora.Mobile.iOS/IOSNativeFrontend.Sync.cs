@@ -163,7 +163,18 @@ internal sealed partial class IOSNativeFrontend
 
     private sealed class NativeSyncProgress(string runId) : IProgress<string>, IProgress<S3SyncFileProgress>
     {
-        public void Report(string message) => Send(message, null, null, null);
+        private readonly object _speedGate = new();
+        private readonly Queue<(long TickMs, long Bytes)> _speedWindow = new();
+        private string? _speedFile;
+        private long _speedTotal;
+        private long _lastCompletedBytes;
+        private double _smoothedBytesPerSecond;
+
+        public void Report(string message)
+        {
+            lock (_speedGate) ResetSpeed();
+            Send(message, null, null, null, null);
+        }
 
         public void Report(S3SyncFileProgress progress)
         {
@@ -176,6 +187,7 @@ internal sealed partial class IOSNativeFrontend
                 Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
                     ("direction", direction), ("progress", ratio)));
             }
+            var uploadBytesPerSecond = SampleUploadSpeed(progress);
             var message = progress.Stage switch
             {
                 S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
@@ -190,14 +202,79 @@ internal sealed partial class IOSNativeFrontend
                 _ => ""
             };
             Send(message, progress.Completed, progress.Total,
-                progress.Stage is S3SyncFileStage.Checked or S3SyncFileStage.Downloaded ? 0d : fileProgress);
+                progress.Stage is S3SyncFileStage.Checked or S3SyncFileStage.Downloaded ? 0d : fileProgress,
+                uploadBytesPerSecond);
         }
 
-        private void Send(string message, int? completed, int? total, double? fileProgress) =>
+        private long? SampleUploadSpeed(S3SyncFileProgress progress)
+        {
+            lock (_speedGate)
+            {
+                if (progress.Stage != S3SyncFileStage.Uploading || progress.TotalBytes <= 0 || progress.CompletedBytes <= 0)
+                {
+                    ResetSpeed();
+                    return null;
+                }
+                var now = Environment.TickCount64;
+                var completed = Math.Min(progress.CompletedBytes, progress.TotalBytes);
+                if (!string.Equals(_speedFile, progress.FileName, StringComparison.Ordinal)
+                    || _speedTotal != progress.TotalBytes
+                    || completed < _lastCompletedBytes)
+                {
+                    ResetSpeed();
+                    _speedFile = progress.FileName;
+                    _speedTotal = progress.TotalBytes;
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                    return null;
+                }
+                var delta = completed - _lastCompletedBytes;
+                if (delta > 4_000_000)
+                {
+                    // Treat large single-tick checkpoint jumps (e.g. resumed parts) as a new baseline.
+                    _speedWindow.Clear();
+                    _smoothedBytesPerSecond = 0;
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                    return null;
+                }
+                if (delta > 0)
+                {
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                }
+                while (_speedWindow.Count > 1 && now - _speedWindow.Peek().TickMs > 5_000)
+                    _speedWindow.Dequeue();
+                if (_speedWindow.Count < 2)
+                    return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
+                var oldest = _speedWindow.Peek();
+                var elapsedMs = now - oldest.TickMs;
+                if (elapsedMs < 400)
+                    return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
+                var windowBytes = completed - oldest.Bytes;
+                if (windowBytes <= 0)
+                    return elapsedMs > 3_000 ? 0L : (_smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null);
+                var instant = windowBytes * 1000d / elapsedMs;
+                _smoothedBytesPerSecond = _smoothedBytesPerSecond <= 0 ? instant : _smoothedBytesPerSecond * 0.6 + instant * 0.4;
+                return (long)Math.Round(_smoothedBytesPerSecond);
+            }
+        }
+
+        private void ResetSpeed()
+        {
+            _speedWindow.Clear();
+            _speedFile = null;
+            _speedTotal = 0;
+            _lastCompletedBytes = 0;
+            _smoothedBytesPerSecond = 0;
+        }
+
+        private void Send(string message, int? completed, int? total, double? fileProgress, long? uploadBytesPerSecond) =>
             Publish(Data(("type", "syncProgress"), ("sessionId", runId),
                 ("message", UiText.Localize(message)),
                 ("completedFiles", completed), ("totalFiles", total),
-                ("progress", fileProgress)));
+                ("progress", fileProgress),
+                ("uploadBytesPerSecond", uploadBytesPerSecond)));
     }
 
     private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>

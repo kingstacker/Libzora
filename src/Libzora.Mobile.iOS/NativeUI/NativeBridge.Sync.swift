@@ -18,6 +18,7 @@ struct NativeSyncRun {
     var completedFiles = 0
     var totalFiles: Int?
     var currentFileProgress: Double = 0
+    var uploadBytesPerSecond: Int64?
 }
 
 extension NativeStore {
@@ -115,6 +116,11 @@ extension NativeStore {
             run.currentFileProgress = min(1, max(0, value))
         } else {
             run.currentFileProgress = 0
+        }
+        if let speed = event.uploadBytesPerSecond, speed >= 0 {
+            run.uploadBytesPerSecond = speed
+        } else {
+            run.uploadBytesPerSecond = nil
         }
         syncRun = run
     }

@@ -18,6 +18,7 @@ struct NativeEvent {
     var bookId: String?
     var direction: String?
     var progress: Double?
+    var uploadBytesPerSecond: Int64?
 }
 func L(_ value: String) -> String { value }
 
@@ -81,8 +82,10 @@ func L(_ value: String) -> String { value }
 
         let automatic = NativeStore()
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "auto", busy: true, message: "working"))
-        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "uploading", totalFiles: 4, completedFiles: 2))
-        expect(automatic.syncRun?.completedFiles == 2, "automatic progress must use the app run")
+        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "uploading", totalFiles: 4, completedFiles: 2, progress: 0.4, uploadBytesPerSecond: 1_250_000))
+        expect(automatic.syncRun?.completedFiles == 2 && automatic.syncRun?.currentFileProgress == 0.4 && automatic.syncRun?.uploadBytesPerSecond == 1_250_000, "automatic progress must record file progress and upload speed")
+        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "checking", totalFiles: 4, completedFiles: 2))
+        expect(automatic.syncRun?.uploadBytesPerSecond == nil, "non-upload progress must clear upload speed")
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "auto", busy: false, status: "success", message: "done"))
         expect(automatic.syncRun?.message == "" && automatic.toasts.isEmpty, "automatic success stays silent")
         automatic.syncRun = NativeSyncRun(id: "new", scope: scope, providerID: "official-cloud", message: "working")

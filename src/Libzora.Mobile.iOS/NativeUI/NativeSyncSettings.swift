@@ -369,11 +369,23 @@ struct NativeSyncSettings: View {
                     let progressValue = min(Double(total), Double(run.completedFiles) + run.currentFileProgress)
                     ProgressView(value: progressValue, total: Double(total))
                         .accessibilityLabel(L("同步进度"))
-                    footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
-                                         Int64(run.completedFiles), Int64(total)))
+                    let countText = String(format: L("已处理 %lld / %lld 个文件"),
+                                           Int64(run.completedFiles), Int64(total))
+                    if let speedText = formattedUploadSpeed(run.uploadBytesPerSecond) {
+                        footerCaption("\(countText) · \(speedText)")
+                            .monospacedDigit()
+                            .accessibilityIdentifier("sync.progress")
+                    } else {
+                        footerCaption(countText)
+                    }
                 } else {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel(L("同步进度"))
+                    if let speedText = formattedUploadSpeed(run.uploadBytesPerSecond) {
+                        footerCaption(speedText)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("sync.progress")
+                    }
                 }
             }
             if !run.message.isEmpty {
@@ -382,6 +394,11 @@ struct NativeSyncSettings: View {
                     .accessibilityIdentifier("sync.status")
             }
         }
+    }
+
+    private func formattedUploadSpeed(_ bytesPerSecond: Int64?) -> String? {
+        guard let bytesPerSecond, bytesPerSecond >= 0 else { return nil }
+        return NativeOfficialCloudStorage.formatBytes(bytesPerSecond, locale: NativeLocalization.locale) + "/s"
     }
 
     @ViewBuilder private var personalConnectionSections: some View {

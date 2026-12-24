@@ -99,7 +99,16 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
                 CloudWorkerStatus state;
                 if (manifest.UploadId is { } uploadId)
+                {
                     state = await StatusAsync(scope, uploadId, manifest.Bytes, token);
+                    if (state.State == "pending" && state.CompletedParts!.Length == 0 && state.PartBytes > preferredPartBytes)
+                    {
+                        using var downgradeAbort = await ControlAsync(scope, HttpMethod.Post, "uploads/abort",
+                            EncodeControl(new CloudWorkerId(state.UploadId), CloudWorkerJson.Default.CloudWorkerId), token);
+                        if (downgradeAbort.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
+                            throw new CloudUploadTerminatedException();
+                    }
+                }
                 else
                     state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, preferredPartBytes, token);
                 if (state.State != "ready")

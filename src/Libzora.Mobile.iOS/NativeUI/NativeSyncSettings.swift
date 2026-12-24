@@ -366,7 +366,8 @@ struct NativeSyncSettings: View {
         VStack(alignment: .leading, spacing: 6) {
             if run.running {
                 if let total = run.totalFiles, total > 0 {
-                    ProgressView(value: Double(run.completedFiles), total: Double(total))
+                    let progressValue = min(Double(total), Double(run.completedFiles) + run.currentFileProgress)
+                    ProgressView(value: progressValue, total: Double(total))
                         .accessibilityLabel(L("同步进度"))
                     footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
                                          Int64(run.completedFiles), Int64(total)))

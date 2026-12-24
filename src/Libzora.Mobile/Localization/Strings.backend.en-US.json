@@ -315,5 +315,6 @@
   "正在检查云端是否已有 {0}…": "Checking whether {0} is already in the cloud…",
   "正在校验 {0}…": "Verifying {0}…",
   "正在加密 {0}…": "Encrypting {0}…",
-  "正在上传 {0}（{1:F1} MB）…": "Uploading {0} ({1:F1} MB)…"
+  "正在上传 {0}（{1:F1} MB）…": "Uploading {0} ({1:F1} MB)…",
+  "正在上传 {0}（{1:F1} / {2:F1} MB）…": "Uploading {0} ({1:F1} / {2:F1} MB)…"
 }

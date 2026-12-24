@@ -230,11 +230,14 @@ public sealed partial class S3SyncService : ISyncService
             }
         }
 
+        var uploadConcurrency = settings.Provider == SyncProvider.OfficialCloud && !OfficialCloudWorkerUpload.IsFastLinkRecent()
+            ? 1
+            : EffectiveConcurrency(settings);
         await Parallel.ForEachAsync(
             objects,
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = EffectiveConcurrency(settings),
+                MaxDegreeOfParallelism = uploadConcurrency,
                 CancellationToken = cancellationToken
             },
             async (item, token) =>

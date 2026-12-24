@@ -17,6 +17,7 @@ struct NativeSyncRun {
     var message: String
     var completedFiles = 0
     var totalFiles: Int?
+    var currentFileProgress: Double = 0
 }
 
 extension NativeStore {
@@ -110,6 +111,11 @@ extension NativeStore {
         run.message = message
         run.totalFiles = event.totalFiles
         run.completedFiles = event.completedFiles ?? 0
+        if let value = event.progress, value.isFinite {
+            run.currentFileProgress = min(1, max(0, value))
+        } else {
+            run.currentFileProgress = 0
+        }
         syncRun = run
     }
 

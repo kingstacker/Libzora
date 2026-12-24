@@ -40,6 +40,20 @@ internal sealed class IOSOfficialCloudBackgroundUploader : IOfficialCloudBackgro
         configuration.TimeoutIntervalForRequest = 90;
         configuration.TimeoutIntervalForResource = 15 * 60;
         _session = NSUrlSession.FromConfiguration(configuration, new SessionDelegate(this), null);
+        CancelOrphanedTasks();
+    }
+
+    private void CancelOrphanedTasks()
+    {
+        _session.GetAllTasks(tasks =>
+        {
+            if (tasks is null) return;
+            foreach (var existing in tasks)
+            {
+                if (!_pending.ContainsKey(existing.TaskIdentifier))
+                    existing.Cancel();
+            }
+        });
     }
 
     internal static void HandleEventsForBackgroundSession(string sessionIdentifier, Action completionHandler)
@@ -78,20 +92,29 @@ internal sealed class IOSOfficialCloudBackgroundUploader : IOfficialCloudBackgro
             TimeoutInterval = Math.Max(90, request.IdleTimeout.TotalSeconds)
         };
         // Reconstruct only the exact permitted outbound Worker headers.
+        // NSUrlSessionUploadTask derives Content-Length from fileUrl automatically.
         nativeRequest["Content-Type"] = "application/octet-stream";
-        nativeRequest["Content-Length"] = request.ContentLength.ToString(CultureInfo.InvariantCulture);
         nativeRequest["X-Libzora-Upload-Ticket"] = request.UploadTicket;
         nativeRequest["X-Libzora-Part-SHA256"] = request.PartSha256Hex;
 
+        var idleWindow = request.IdleTimeout > TimeSpan.Zero ? request.IdleTimeout : TimeSpan.FromSeconds(90);
+        var responseWindow = request.ResponseTimeout > TimeSpan.Zero ? request.ResponseTimeout : TimeSpan.FromMinutes(3);
         using var fileUrl = NSUrl.CreateFileUrl(request.CiphertextSlicePath, null);
-        var task = _session.CreateUploadTask(nativeRequest, fileUrl);
-        var pending = new PendingTransfer(onBytesSent);
+        using var task = _session.CreateUploadTask(nativeRequest, fileUrl);
+        using var watchdog = new CancellationTokenSource();
+        var pending = new PendingTransfer(request.ContentLength, onBytesSent, watchdog, idleWindow, responseWindow);
         if (!_pending.TryAdd(task.TaskIdentifier, pending))
         {
             task.Cancel();
             throw new HttpRequestException("Duplicate background upload task identifier.");
         }
 
+        watchdog.CancelAfter(idleWindow);
+        using var watchdogRegistration = watchdog.Token.Register(() =>
+        {
+            pending.MarkTimedOut();
+            task.Cancel();
+        });
         using var registration = cancellationToken.Register(() => task.Cancel());
         try
         {
@@ -107,7 +130,7 @@ internal sealed class IOSOfficialCloudBackgroundUploader : IOfficialCloudBackgro
     private void OnProgress(nuint taskId, long totalBytesSent)
     {
         if (_pending.TryGetValue(taskId, out var pending))
-            pending.OnBytesSent(totalBytesSent);
+            pending.ReportProgress(totalBytesSent);
     }
 
     private void OnCompleted(nuint taskId, NSUrlResponse? response, NSError? error)
@@ -115,7 +138,9 @@ internal sealed class IOSOfficialCloudBackgroundUploader : IOfficialCloudBackgro
         if (!_pending.TryRemove(taskId, out var pending)) return;
         if (error is not null)
         {
-            if (error.Domain == NSError.NSUrlErrorDomain && error.Code == (nint)(long)NSUrlError.Cancelled)
+            if (pending.TimedOut)
+                pending.Completion.TrySetException(new HttpRequestException("Official cloud background upload stalled."));
+            else if (error.Domain == NSError.NSUrlErrorDomain && error.Code == (nint)(long)NSUrlError.Cancelled)
                 pending.Completion.TrySetCanceled();
             else
                 pending.Completion.TrySetException(new HttpRequestException("Official cloud background upload failed."));
@@ -170,11 +195,37 @@ internal sealed class IOSOfficialCloudBackgroundUploader : IOfficialCloudBackgro
         return null;
     }
 
-    private sealed class PendingTransfer(Action<long> onBytesSent)
+    private sealed class PendingTransfer(
+        long expectedLength,
+        Action<long> onBytesSent,
+        CancellationTokenSource watchdog,
+        TimeSpan idleWindow,
+        TimeSpan responseWindow)
     {
-        public Action<long> OnBytesSent { get; } = onBytesSent;
+        private long _lastBytesSent;
+        private int _timedOut;
+
+        public bool TimedOut => Volatile.Read(ref _timedOut) != 0;
         public TaskCompletionSource<OfficialCloudBackgroundUploadResult> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void MarkTimedOut() => Interlocked.Exchange(ref _timedOut, 1);
+
+        public void ReportProgress(long totalBytesSent)
+        {
+            if (totalBytesSent > Volatile.Read(ref _lastBytesSent))
+            {
+                Volatile.Write(ref _lastBytesSent, totalBytesSent);
+                try
+                {
+                    watchdog.CancelAfter(totalBytesSent >= expectedLength ? responseWindow : idleWindow);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+            onBytesSent(totalBytesSent);
+        }
     }
 
     private sealed class SessionDelegate(IOSOfficialCloudBackgroundUploader owner) : NSUrlSessionDataDelegate

@@ -29,6 +29,7 @@ public static class MobileComposition
             FormatConverter = services.FormatConverter,
             SyncProviders = services.SyncProviders,
             OfficialCloudCacheRoot = services.OfficialCloudCacheRoot,
+            OfficialCloudBackgroundUploader = services.OfficialCloudBackgroundUploader,
             UseOfficialCloudSandbox = services.UseOfficialCloudSandbox,
             RequireSyncBuyout = services.RequireSyncBuyout,
             StartupSettings = settings,

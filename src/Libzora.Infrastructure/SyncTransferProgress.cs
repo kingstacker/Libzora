@@ -82,7 +82,12 @@ internal sealed class SyncProgressReadStream(Stream inner, long totalBytes, Acti
 /// Fixed-length HttpContent over a pooled byte slice that streams in chunks and
 /// reports bytes written while keeping exact Content-Length framing.
 /// </summary>
-internal sealed class ProgressByteSliceContent(byte[] buffer, int count, Action<long> onBytesWritten) : HttpContent
+internal sealed class ProgressByteSliceContent(
+    byte[] buffer,
+    int count,
+    Action<long> onBytesWritten,
+    Action? onActivity = null,
+    Action? onWriteCompleted = null) : HttpContent
 {
     private const int ChunkBytes = 64 * 1024;
     private const long MinReportIntervalMs = 80;
@@ -99,6 +104,7 @@ internal sealed class ProgressByteSliceContent(byte[] buffer, int count, Action<
             var chunk = Math.Min(ChunkBytes, count - offset);
             await stream.WriteAsync(buffer.AsMemory(offset, chunk), cancellationToken).ConfigureAwait(false);
             offset += chunk;
+            onActivity?.Invoke();
             var now = Environment.TickCount64;
             if (offset == count || now - lastReportTicks >= MinReportIntervalMs)
             {
@@ -106,6 +112,7 @@ internal sealed class ProgressByteSliceContent(byte[] buffer, int count, Action<
                 onBytesWritten(offset);
             }
         }
+        onWriteCompleted?.Invoke();
     }
 
     protected override bool TryComputeLength(out long length)

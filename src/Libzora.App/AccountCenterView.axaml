@@ -287,6 +287,27 @@
     <Style Selector="Path.accountDeviceIcon.current">
       <Setter Property="Stroke" Value="{DynamicResource SuccessBrush}" />
     </Style>
+    <Style Selector="Border.cloudQuotaTrack">
+      <Setter Property="Background" Value="{DynamicResource AccountTrackBrush}" />
+    </Style>
+    <Style Selector="Border.cloudQuotaUsedBar">
+      <Setter Property="Background" Value="{DynamicResource InkBrush}" />
+      <Setter Property="Opacity" Value="0.52" />
+    </Style>
+    <Style Selector="Border.cloudQuotaUsedBar.overQuota">
+      <Setter Property="Background" Value="{DynamicResource AccountWarningBrush}" />
+      <Setter Property="Opacity" Value="0.85" />
+    </Style>
+    <Style Selector="Border.cloudQuotaReservedBar">
+      <Setter Property="Background" Value="{DynamicResource InkBrush}" />
+      <Setter Property="Opacity" Value="0.22" />
+    </Style>
+    <Style Selector="TextBlock.cloudQuotaMetric">
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+    </Style>
+    <Style Selector="TextBlock.cloudQuotaMetric.overQuota">
+      <Setter Property="Foreground" Value="{DynamicResource AccountWarningBrush}" />
+    </Style>
   </UserControl.Styles>
   <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" RowDefinitions="Auto,*" RowSpacing="14">
     <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
@@ -508,48 +529,52 @@
         <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
           <StackPanel Spacing="8">
             <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
-            <StackPanel Name="OfficialCloudQuotaPanel" Spacing="10" Margin="8,0" IsVisible="False">
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                <StackPanel Spacing="2" HorizontalAlignment="Left">
-                  <TextBlock Text="{DynamicResource Ui.Account.CloudUsed}" Classes="accountMuted" />
-                  <TextBlock Name="OfficialCloudUsedText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <StackPanel Name="OfficialCloudQuotaPanel" Spacing="0" Margin="8,0" IsVisible="False">
+              <Grid Name="OfficialCloudQuotaContentGrid" ColumnDefinitions="*,Auto,300" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="24" RowSpacing="0">
+                <StackPanel Name="OfficialCloudStorageColumn" Grid.Row="0" Grid.Column="0" Spacing="10" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudUsed}" Classes="accountMuted" />
+                      <TextBlock Name="OfficialCloudUsedText" Classes="cloudQuotaMetric" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Right">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudRemaining}" Classes="accountMuted" HorizontalAlignment="Right" />
+                      <TextBlock Name="OfficialCloudRemainingText" Classes="cloudQuotaMetric" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Grid>
+                  <Border Name="OfficialCloudQuotaTrack" Classes="cloudQuotaTrack" Height="4" CornerRadius="0" ClipToBounds="True">
+                    <Grid Name="OfficialCloudQuotaBarGrid" ColumnDefinitions="0*,0*,1*">
+                      <Border Name="OfficialCloudUsedBar" Classes="cloudQuotaUsedBar" Grid.Column="0" CornerRadius="0" IsVisible="False" />
+                      <Border Name="OfficialCloudReservedBar" Classes="cloudQuotaReservedBar" Grid.Column="1" CornerRadius="0" IsVisible="False" />
+                    </Grid>
+                  </Border>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Right">
-                  <TextBlock Text="{DynamicResource Ui.Account.CloudRemaining}" Classes="accountMuted" HorizontalAlignment="Right" />
-                  <TextBlock Name="OfficialCloudRemainingText" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                <Border Name="OfficialCloudQuotaDivider" Grid.Row="0" Grid.Column="1" Width="1"
+                        Background="{DynamicResource HairlineBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+                <StackPanel Name="OfficialCloudUsageColumn" Grid.Row="0" Grid.Column="2" Spacing="7" VerticalAlignment="Center">
+                  <StackPanel Name="OfficialCloudUsagePanel" Spacing="7" IsVisible="False">
+                    <TextBlock Name="OfficialCloudIncompleteDownloadsText"
+                               Text="{DynamicResource Ui.Account.CloudIncompleteDownloads}"
+                               Classes="accountMuted" IsVisible="False" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudDownloadTraffic}" FontSize="13"
+                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                      <TextBlock Name="OfficialCloudDownloadBytesText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudRequestCount}" FontSize="13"
+                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                      <TextBlock Name="OfficialCloudTotalRequestsText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock Name="OfficialCloudUsagePeriodText" Classes="accountMuted" />
+                  </StackPanel>
+                  <TextBlock Name="OfficialCloudUsageUnavailableText"
+                             Text="{DynamicResource Ui.Account.CloudUsageUnavailable}"
+                             Classes="accountMuted" IsVisible="False" />
                 </StackPanel>
               </Grid>
-              <Border Name="OfficialCloudQuotaTrack" Height="8" CornerRadius="4" ClipToBounds="True"
-                      Background="{DynamicResource SoftHoverBrush}">
-                <Grid Name="OfficialCloudQuotaBarGrid" ColumnDefinitions="0*,0*,1*">
-                  <Border Name="OfficialCloudUsedBar" Grid.Column="0" CornerRadius="4"
-                          Background="{DynamicResource InkBrush}" IsVisible="False" />
-                  <Border Name="OfficialCloudReservedBar" Grid.Column="1"
-                          Background="{DynamicResource MutedInkBrush}" Opacity="0.4" IsVisible="False" />
-                </Grid>
-              </Border>
-              <StackPanel Name="OfficialCloudUsagePanel" Spacing="7" IsVisible="False">
-                <Border Height="1" Background="{DynamicResource HairlineBrush}" Margin="0,2,0,2" />
-                <TextBlock Name="OfficialCloudIncompleteDownloadsText"
-                           Text="{DynamicResource Ui.Account.CloudIncompleteDownloads}"
-                           Classes="accountMuted" IsVisible="False" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                  <TextBlock Text="{DynamicResource Ui.Account.CloudDownloadTraffic}" FontSize="13"
-                             Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
-                  <TextBlock Name="OfficialCloudDownloadBytesText" Grid.Column="1" FontSize="13" FontWeight="Medium"
-                             VerticalAlignment="Center" />
-                </Grid>
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                  <TextBlock Text="{DynamicResource Ui.Account.CloudRequestCount}" FontSize="13"
-                             Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
-                  <TextBlock Name="OfficialCloudTotalRequestsText" Grid.Column="1" FontSize="13" FontWeight="Medium"
-                             VerticalAlignment="Center" />
-                </Grid>
-                <TextBlock Name="OfficialCloudUsagePeriodText" Classes="accountMuted" />
-              </StackPanel>
-              <TextBlock Name="OfficialCloudUsageUnavailableText"
-                         Text="{DynamicResource Ui.Account.CloudUsageUnavailable}"
-                         Classes="accountMuted" IsVisible="False" />
             </StackPanel>
             <StackPanel Name="OfficialCloudRetentionPanel" Spacing="6" Margin="8,0" IsVisible="False">
               <Grid Name="OfficialCloudRetainedUsedRow" ColumnDefinitions="*,Auto" ColumnSpacing="12">

@@ -164,15 +164,12 @@ public partial class AccountCenterView
                 ? Math.Clamp(pending / (double)quota, 0d, Math.Max(0d, 1d - usedFraction))
                 : 0d;
             var freeFraction = Math.Max(0d, 1d - usedFraction - reservedFraction);
-            var metricBrushKey = overQuota ? "WarningBrush" : "InkBrush";
-            var metricBrush = AppAppearanceResources.GetBrush(metricBrushKey);
-
             OfficialCloudUsedText.Text = ByteSizeFormat.Format(used);
-            OfficialCloudUsedText.Foreground = metricBrush;
+            OfficialCloudUsedText.Classes.Set("overQuota", overQuota);
             OfficialCloudRemainingText.Text = overQuota
                 ? UiText.Get("已超出配额（{0}）", ByteSizeFormat.Format(quota))
                 : ByteSizeFormat.Format(storage.RemainingBytes);
-            OfficialCloudRemainingText.Foreground = metricBrush;
+            OfficialCloudRemainingText.Classes.Set("overQuota", overQuota);
 
             OfficialCloudQuotaBarGrid.ColumnDefinitions = new ColumnDefinitions
             {
@@ -181,7 +178,7 @@ public partial class AccountCenterView
                 new ColumnDefinition(freeFraction > 0 || (usedFraction <= 0 && reservedFraction <= 0) ? Math.Max(freeFraction, 0.0001) : 0, GridUnitType.Star)
             };
             OfficialCloudUsedBar.IsVisible = usedFraction > 0;
-            OfficialCloudUsedBar.Background = metricBrush;
+            OfficialCloudUsedBar.Classes.Set("overQuota", overQuota);
             OfficialCloudReservedBar.IsVisible = reservedFraction > 0;
 
             if (storage.Usage is { } usage)

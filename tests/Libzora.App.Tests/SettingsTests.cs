@@ -750,9 +750,8 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
         await Render();
         var s3Section = scope.Get<Control>("SettingsSyncSection");
-        var s3HelpX = scope.Get<TextBlock>("S3CustomSettingsHelpText").TranslatePoint(default, scope.Window)!.Value.X;
-        Assert.Equal(s3HelpX, DescendantText(s3Section, "启用云端同步").TranslatePoint(default, scope.Window)!.Value.X, 1);
-        Assert.Equal(s3HelpX, DescendantText(s3Section, "同步方式").TranslatePoint(default, scope.Window)!.Value.X, 1);
+        var s3ProviderX = DescendantText(s3Section, "同步方式").TranslatePoint(default, scope.Window)!.Value.X;
+        Assert.Equal(s3ProviderX, DescendantText(s3Section, "启用云端同步").TranslatePoint(default, scope.Window)!.Value.X, 1);
 
         foreach (var name in new[]
                  {

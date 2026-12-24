@@ -445,6 +445,9 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public string? Fault { get; set; }
         public bool PauseSecond { get; set; }
         public bool PreservePendingInitialization { get; init; }
+        public bool HonorRequestedPartBytes { get; init; }
+        public int? LastRequestedPartBytes { get; private set; }
+        private int _partBytes = OfficialCloudWorkerUpload.PartBytes;
         private Guid? _pendingOperation;
         public TaskCompletionSource FirstAck { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource SecondReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -520,7 +523,15 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                     using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
                     {
                         LastCreateOnly = doc.RootElement.GetProperty("createOnly").GetBoolean();
-                        Assert.Equal(LastCreateOnly ? 4 : 5, doc.RootElement.EnumerateObject().Count());
+                        var hasPartBytes = doc.RootElement.TryGetProperty("partBytes", out var requestedPartBytes)
+                            && requestedPartBytes.ValueKind == JsonValueKind.Number;
+                        Assert.Equal((LastCreateOnly ? 4 : 5) + (hasPartBytes ? 1 : 0), doc.RootElement.EnumerateObject().Count());
+                        if (hasPartBytes)
+                        {
+                            LastRequestedPartBytes = requestedPartBytes.GetInt32();
+                            if (HonorRequestedPartBytes && OfficialCloudWorkerUpload.IsValidPartBytes(LastRequestedPartBytes.Value))
+                                _partBytes = LastRequestedPartBytes.Value;
+                        }
                         LastIfMatch = doc.RootElement.TryGetProperty("ifMatch", out var condition) && condition.ValueKind == JsonValueKind.String
                             ? condition.GetString() : null;
                         if (!LastCreateOnly) Assert.Equal($"\"{_etag:N}\"", LastIfMatch);
@@ -603,8 +614,8 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                     {
                         Assert.Equal(_upload, doc.RootElement.GetProperty("uploadId").GetGuid());
                         var part = doc.RootElement.GetProperty("partNumber").GetInt32();
-                        var offset = (part - 1L) * OfficialCloudWorkerUpload.PartBytes;
-                        var bytes = Math.Min(OfficialCloudWorkerUpload.PartBytes, _bytes - offset);
+                        var offset = (part - 1L) * _partBytes;
+                        var bytes = Math.Min(_partBytes, _bytes - offset);
                         var headers = new Dictionary<string, string> { ["X-Libzora-Upload-Ticket"] = $"synthetic-edge-ticket.{part}",
                             ["Content-Length"] = bytes.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Content-Type"] = "application/octet-stream" };
                         if (Fault == "injected-header") headers["Cookie"] = "mock-denied";
@@ -620,7 +631,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         notReady.Headers.Add("X-Libzora-Error", "cloud_upload_not_ready");
                         return notReady;
                     }
-                    Assert.Equal((int)Math.Ceiling(_bytes / (double)OfficialCloudWorkerUpload.PartBytes), PartDigests.Count);
+                    Assert.Equal((int)Math.Ceiling(_bytes / (double)_partBytes), PartDigests.Count);
                     _ready = true;
                     if (Fault == "lost-complete") { Fault = null; throw new HttpRequestException("Synthetic lost acknowledgement."); }
                     var response = new HttpResponseMessage(HttpStatusCode.NoContent);
@@ -651,8 +662,8 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
             }
         }
 
-        private HttpResponseMessage Status() => Reply(new { uploadId = _upload, transport = "worker", partBytes = OfficialCloudWorkerUpload.PartBytes,
-            partCount = (int)Math.Ceiling(_bytes / (double)OfficialCloudWorkerUpload.PartBytes), bytes = _bytes,
+        private HttpResponseMessage Status() => Reply(new { uploadId = _upload, transport = "worker", partBytes = _partBytes,
+            partCount = (int)Math.Ceiling(_bytes / (double)_partBytes), bytes = _bytes,
             state = _ready || Fault == "status_ready" ? "ready" : Fault == "active_completing" ? "completing" : "pending",
             expiresAt = DateTimeOffset.UtcNow.AddHours(1), completeBy = DateTimeOffset.UtcNow.AddHours(2),
             completedParts = Fault is "status_ready" or "active_completing"
@@ -699,7 +710,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                 }
                 Assert.Equal("application/octet-stream", request.Content!.Headers.ContentType!.MediaType);
                 Assert.Empty(request.Content.Headers.ContentEncoding);
-                var expected = Math.Min(OfficialCloudWorkerUpload.PartBytes, _bytes - (part - 1L) * OfficialCloudWorkerUpload.PartBytes);
+                var expected = Math.Min(_partBytes, _bytes - (part - 1L) * _partBytes);
                 Assert.Equal(expected, request.Content.Headers.ContentLength);
                 using var bytes = await request.Content.ReadAsStreamAsync(token);
                 PartDigests[part] = await SHA256.HashDataAsync(bytes, token);

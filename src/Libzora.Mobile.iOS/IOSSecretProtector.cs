@@ -14,7 +14,7 @@ namespace Libzora.iOSHead;
 /// that base uses a named <see cref="Mutex"/>, which iOS does not guarantee, and
 /// the protected format never travels between devices anyway.
 /// </remarks>
-public sealed class IOSSecretProtector : ISecretProtector
+public sealed class IOSSecretProtector : ISecretProtector, IDeviceIdentityPersistence
 {
     private static readonly object Gate = new();
     private static readonly byte[] Header = [0x4C, 0x5A, 0x53, 0x01];
@@ -133,4 +133,42 @@ public sealed class IOSSecretProtector : ISecretProtector
         if (status != SecStatusCode.Success)
             throw new SecretStoreUnavailableException($"Unable to store the device Keychain key: {status}.");
     }
+
+    public Guid? TryReadDeviceId()
+    {
+        lock (Gate)
+        {
+            using var query = DeviceIdRecord();
+            using var data = SecKeyChain.QueryAsData(query, false, out var status);
+            if (status == SecStatusCode.ItemNotFound) return null;
+            if (status != SecStatusCode.Success || data is null)
+                throw new SecretStoreUnavailableException($"Unable to access the device Keychain: {status}.");
+            var bytes = data.ToArray();
+            if (bytes.Length != 16) return null;
+            var id = new Guid(bytes);
+            return id == Guid.Empty ? null : id;
+        }
+    }
+
+    public void SaveDeviceId(Guid deviceId)
+    {
+        if (deviceId == Guid.Empty) throw new ArgumentException("Device ID cannot be empty.", nameof(deviceId));
+        lock (Gate)
+        {
+            using var record = DeviceIdRecord();
+            record.Accessible = SecAccessible.AfterFirstUnlockThisDeviceOnly;
+            using var data = NSData.FromArray(deviceId.ToByteArray());
+            record.ValueData = data;
+            var status = SecKeyChain.Add(record);
+            if (status is SecStatusCode.Success or SecStatusCode.DuplicateItem) return;
+            throw new SecretStoreUnavailableException($"Unable to store the device identity in Keychain: {status}.");
+        }
+    }
+
+    private static SecRecord DeviceIdRecord() => new(SecKind.GenericPassword)
+    {
+        Service = NSBundle.MainBundle.BundleIdentifier ?? "com.kingstacker.libzora",
+        Account = AccountServerEndpoints.IsFullBetaBuild ? "storekit-qa-only-device-id-v1" : "device-identity-v1",
+        Synchronizable = false
+    };
 }

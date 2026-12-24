@@ -10,20 +10,38 @@ namespace Libzora.Infrastructure;
 /// Provider composition opts in; the transport uses environment-pinned endpoints and a live grant.</summary>
 internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 {
+    internal const int MinPartBytes = 8 * 1024 * 1024;
+    internal const int MediumPartBytes = 16 * 1024 * 1024;
     internal const int PartBytes = 32 * 1024 * 1024;
     internal const long MaxObjectBytes = 1_000_000_000;
+    internal const long FastLinkBytesPerSecond = 1_572_864; // 1.5 MiB/s
+    internal const int ThroughputSampleMinBytes = 4 * 1024 * 1024;
+    internal static readonly TimeSpan DefaultPartIdleTimeout = TimeSpan.FromSeconds(90);
+    internal static readonly TimeSpan DefaultPartResponseTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan FastLinkWindow = TimeSpan.FromMinutes(5);
     // Stricter than per-account within one process; other processes/devices are bounded at the server.
+    // SerialGate orders exclusive slow-link acquisitions so acquiring 2 WorkerSlots can never deadlock.
+    private static readonly SemaphoreSlim SerialGate = new(1, 1);
     private static readonly SemaphoreSlim WorkerSlots = new(2, 2);
+    private static long _lastFastUploadTicks = long.MinValue;
     private readonly AccountService _accounts;
     private readonly Uri _accountOrigin;
     private readonly Uri _workerRoute;
     private readonly HttpClient _worker;
+    private readonly IOfficialCloudBackgroundUploader? _backgroundUploader;
     private readonly string _spool;
     private readonly TimeProvider _clock;
+    private readonly TimeSpan _partIdleTimeout;
+    private readonly TimeSpan _partResponseTimeout;
     private readonly SemaphoreSlim _capabilityGate = new(1, 1);
     private sealed record Capability(AccountChangeScope Scope, long MaxBytes, DateTimeOffset ExpiresAt);
     private Capability? _capability;
     private readonly long? _syncGeneration;
+
+    internal static bool IsValidPartBytes(int value) => value is MinPartBytes or MediumPartBytes or PartBytes;
+
+    internal static int SelectPreferredPartBytes(long bytes) =>
+        bytes <= MinPartBytes ? MinPartBytes : IsFastLinkRecent() ? PartBytes : MinPartBytes;
 
     internal void UseVerifiedCapability(AccountChangeScope scope, long maxBytes, DateTimeOffset expires)
     {
@@ -34,13 +52,18 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     internal OfficialCloudWorkerUpload(AccountService accounts, string appPrivateBackupExcludedCache,
         bool explicitEnable = false, bool sandbox = false, HttpMessageHandler? offlineWorker = null,
-        OfficialCloudHttpPool? httpPool = null, long? syncGeneration = null)
+        OfficialCloudHttpPool? httpPool = null, long? syncGeneration = null,
+        TimeSpan? partIdleTimeout = null, TimeSpan? partResponseTimeout = null,
+        IOfficialCloudBackgroundUploader? backgroundUploader = null)
     {
         if (!explicitEnable) throw new InvalidOperationException("Official cloud uploads are disabled.");
         if (syncGeneration < 0) throw new InvalidOperationException("Invalid cloud generation.");
         _syncGeneration = syncGeneration;
         _accounts = accounts;
         _clock = accounts.Clock;
+        _partIdleTimeout = partIdleTimeout ?? DefaultPartIdleTimeout;
+        _partResponseTimeout = partResponseTimeout ?? DefaultPartResponseTimeout;
+        _backgroundUploader = backgroundUploader;
         _spool = Path.Combine(Path.GetFullPath(appPrivateBackupExcludedCache), "official-cloud-uploads-v1");
         _accountOrigin = new(OfficialCloudEndpoints.Control(sandbox) + "/");
         _workerRoute = new("https://" + OfficialCloudEndpoints.Worker(sandbox) + "/v1/parts");
@@ -65,7 +88,8 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         {
             using (var file = OpenCiphertext(directory))
             {
-                var hashes = await HashCiphertextAsync(file, manifest.Bytes, token);
+                var preferredPartBytes = SelectPreferredPartBytes(manifest.Bytes);
+                var hashes = await HashCiphertextAsync(file, manifest.Bytes, preferredPartBytes, token);
                 if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
                     throw InvalidPayload();
 
@@ -77,17 +101,24 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 if (manifest.UploadId is { } uploadId)
                     state = await StatusAsync(scope, uploadId, manifest.Bytes, token);
                 else
-                    state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, token);
+                    state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, preferredPartBytes, token);
                 if (state.State != "ready")
                 {
+                    var activePartBytes = state.PartBytes;
+                    if (activePartBytes != preferredPartBytes)
+                    {
+                        hashes = await HashCiphertextAsync(file, manifest.Bytes, activePartBytes, token);
+                        if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
+                            throw InvalidPayload();
+                    }
                     var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();
                     if (state.State == "completing" && missing.Length > 0)
                         throw InvalidWire();
                     var partProgress = new long[state.PartCount];
                     foreach (var donePart in state.CompletedParts!)
                     {
-                        var partOffset = checked((long)(donePart - 1) * PartBytes);
-                        partProgress[donePart - 1] = Math.Min(PartBytes, manifest.Bytes - partOffset);
+                        var partOffset = checked((long)(donePart - 1) * activePartBytes);
+                        partProgress[donePart - 1] = Math.Min(activePartBytes, manifest.Bytes - partOffset);
                     }
                     void ReportPartProgress(int partNumber, long partSent)
                     {
@@ -98,9 +129,22 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         SyncByteProgressScope.Report(Math.Min(totalSent, manifest.Bytes), manifest.Bytes);
                     }
                     ReportPartProgress(1, Volatile.Read(ref partProgress[0]));
-                    await Parallel.ForEachAsync(missing, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
-                        (number, partToken) => UploadPartAsync(scope, state.UploadId, manifest.Bytes, file,
-                            number, hashes.Parts[number - 1], sent => ReportPartProgress(number, sent), partToken));
+                    var remaining = missing.AsMemory();
+                    // On cold-start or slow links, send the lowest missing part sequentially first
+                    // so slow networks commit full-bandwidth checkpoints instead of stalling two parts.
+                    while (!remaining.IsEmpty && ShouldUseExclusiveSlot(manifest.Bytes, activePartBytes))
+                    {
+                        var next = remaining.Span[0];
+                        await UploadPartAsync(scope, state.UploadId, directory, manifest.Bytes, activePartBytes, file,
+                            next, hashes.Parts[next - 1], sent => ReportPartProgress(next, sent), token);
+                        remaining = remaining[1..];
+                    }
+                    if (!remaining.IsEmpty)
+                    {
+                        await Parallel.ForEachAsync(remaining.ToArray(), new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
+                            (number, partToken) => UploadPartAsync(scope, state.UploadId, directory, manifest.Bytes, activePartBytes, file,
+                                number, hashes.Parts[number - 1], sent => ReportPartProgress(number, sent), partToken));
+                    }
 
                     // Every missing part has an authenticated 204 receipt. The control
                     // plane still verifies completeness and the published strong ETag.
@@ -124,11 +168,11 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         }
     }
 
-    private async ValueTask UploadPartAsync(AccountChangeScope scope, Guid uploadId, long bytes, FileStream file,
+    private async ValueTask UploadPartAsync(AccountChangeScope scope, Guid uploadId, string directory, long bytes, int partBytes, FileStream file,
         int number, byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
     {
-        var offset = checked((long)(number - 1) * PartBytes);
-        var count = (int)Math.Min(PartBytes, bytes - offset);
+        var offset = checked((long)(number - 1) * partBytes);
+        var count = (int)Math.Min(partBytes, bytes - offset);
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(count);
         try
         {
@@ -142,17 +186,14 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
             {
                 try
                 {
-                    await WorkerSlots.WaitAsync(token);
-                    try
-                    {
-                        onPartBytesSent(0);
-                        await TransferPartAsync(scope, uploadId, number, offset, buffer, count, expectedPartHash, onPartBytesSent, token);
-                    }
-                    finally { WorkerSlots.Release(); }
+                    using var slot = await AcquireWorkerSlotAsync(bytes, partBytes, token);
+                    onPartBytesSent(0);
+                    await TransferPartAsync(scope, uploadId, directory, number, offset, buffer, count, expectedPartHash, onPartBytesSent, token);
                     return;
                 }
-                catch (TransientUploadException) when (attempt == 0 && !token.IsCancellationRequested)
+                catch (TransientUploadException) when (attempt < 2 && !token.IsCancellationRequested)
                 {
+                    MarkLinkSlow();
                     var progress = await StatusAsync(scope, uploadId, bytes, token);
                     if (progress.CompletedParts!.Contains(number))
                     {
@@ -160,7 +201,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         return;
                     }
                     if (progress.State != "pending") throw InvalidWire();
-                    await Task.Delay(TimeSpan.FromMilliseconds(300), token);
+                    await Task.Delay(TimeSpan.FromMilliseconds(attempt == 0 ? 300 : 1500), token);
                 }
             }
         }
@@ -171,7 +212,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         }
     }
 
-    private async Task TransferPartAsync(AccountChangeScope scope, Guid uploadId, int number, long offset, byte[] buffer, int count,
+    private async Task TransferPartAsync(AccountChangeScope scope, Guid uploadId, string directory, int number, long offset, byte[] buffer, int count,
         byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
     {
         using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
@@ -182,26 +223,169 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         var ticket = ValidateGrant(grant, number, offset, count);
         await _accounts.RequireOfficialCloudUploadScopeAsync(scope, _accountOrigin, token);
 
+        var partShaHex = Convert.ToHexString(expectedPartHash).ToLowerInvariant();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_backgroundUploader is { } backgroundUploader)
+        {
+            var slicePath = Path.Combine(directory, $"part-{number:D3}-{Guid.NewGuid():N}.bin");
+            try
+            {
+                await WriteCiphertextSliceAsync(slicePath, buffer, count, token);
+                var uploadRequest = new OfficialCloudBackgroundUploadRequest(
+                    _workerRoute, slicePath, count, ticket, partShaHex, _partIdleTimeout, _partResponseTimeout);
+                var result = await backgroundUploader.UploadSliceAsync(uploadRequest, onPartBytesSent, token);
+                using var synthetic = new HttpResponseMessage((HttpStatusCode)result.StatusCode);
+                if (!string.IsNullOrEmpty(result.ErrorCode))
+                    synthetic.Headers.TryAddWithoutValidation("X-Libzora-Error", result.ErrorCode);
+                if (result.RetryAfter is { } retryAfter && retryAfter >= TimeSpan.Zero)
+                    synthetic.Headers.RetryAfter = new(retryAfter);
+                RequireStatus(synthetic);
+                if (synthetic.StatusCode != HttpStatusCode.NoContent) throw InvalidWire();
+                RecordTransferThroughput(count, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                return;
+            }
+            catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
+            {
+                MarkLinkSlow();
+                throw new TransientUploadException();
+            }
+            finally
+            {
+                TryDeleteOwnFile(slicePath);
+            }
+        }
+
         // Reconstruct the only legal outbound headers; never forward arbitrary
         // VPS headers, redirect Location, account auth, cookies or regional metadata.
+        using var partTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var idleWindow = _partIdleTimeout;
+        var responseWindow = _partResponseTimeout;
+        partTimeout.CancelAfter(idleWindow);
+        void TouchIdle()
+        {
+            try { partTimeout.CancelAfter(idleWindow); }
+            catch (ObjectDisposedException) { }
+        }
+        void EnterResponseWait()
+        {
+            try { partTimeout.CancelAfter(responseWindow); }
+            catch (ObjectDisposedException) { }
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Put, _workerRoute)
         {
-            Content = new ProgressByteSliceContent(buffer, count, onPartBytesSent)
+            Content = new ProgressByteSliceContent(buffer, count, onPartBytesSent, TouchIdle, EnterResponseWait)
         };
         request.Content.Headers.ContentLength = count;
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Headers.Add("X-Libzora-Upload-Ticket", ticket);
         // Digest of ciphertext only. R2 verifies it on creation; a new scoped ticket
         // can recover an exact immutable single-part write whose receipt was lost.
-        request.Headers.Add("X-Libzora-Part-SHA256", Convert.ToHexString(expectedPartHash).ToLowerInvariant());
+        request.Headers.Add("X-Libzora-Part-SHA256", partShaHex);
         try
         {
-            using var response = await _worker.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await _worker.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, partTimeout.Token);
             RequireStatus(response);
             if (response.StatusCode != HttpStatusCode.NoContent) throw InvalidWire();
+            RecordTransferThroughput(count, System.Diagnostics.Stopwatch.GetElapsedTime(started));
         }
         catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
-        { throw new TransientUploadException(); }
+        {
+            MarkLinkSlow();
+            throw new TransientUploadException();
+        }
+    }
+
+    private static async Task WriteCiphertextSliceAsync(string slicePath, byte[] buffer, int count, CancellationToken token)
+    {
+        TryDeleteOwnFile(slicePath);
+        var options = new FileStreamOptions
+        {
+            Access = FileAccess.Write,
+            Mode = FileMode.CreateNew,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous
+        };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile;
+        await using var stream = new FileStream(slicePath, options);
+        await stream.WriteAsync(buffer.AsMemory(0, count), token);
+        await stream.FlushAsync(token);
+    }
+
+    internal static bool IsFastLinkRecent()
+    {
+        var last = Volatile.Read(ref _lastFastUploadTicks);
+        return last != long.MinValue && Environment.TickCount64 - last <= (long)FastLinkWindow.TotalMilliseconds;
+    }
+
+    internal static void ResetAdaptiveConcurrencyForTests() =>
+        Volatile.Write(ref _lastFastUploadTicks, long.MinValue);
+
+    private static bool ShouldUseExclusiveSlot(long fileBytes, int partBytes) =>
+        fileBytes > partBytes && !IsFastLinkRecent();
+
+    private static void MarkLinkSlow() =>
+        Volatile.Write(ref _lastFastUploadTicks, long.MinValue);
+
+    private static void RecordTransferThroughput(int bytes, TimeSpan elapsed)
+    {
+        if (bytes < ThroughputSampleMinBytes) return;
+        var seconds = Math.Max(elapsed.TotalSeconds, 0.001);
+        if (bytes / seconds >= FastLinkBytesPerSecond)
+            Volatile.Write(ref _lastFastUploadTicks, Environment.TickCount64);
+        else
+            MarkLinkSlow();
+    }
+
+    private static async Task<WorkerSlotLease> AcquireWorkerSlotAsync(long fileBytes, int partBytes, CancellationToken token)
+    {
+        if (!ShouldUseExclusiveSlot(fileBytes, partBytes))
+        {
+            await WorkerSlots.WaitAsync(token);
+            return new WorkerSlotLease(exclusive: false);
+        }
+
+        await SerialGate.WaitAsync(token);
+        var holdsSerial = true;
+        var acquiredSlots = 0;
+        try
+        {
+            // Re-check after waiting: an earlier part may have confirmed a fast link.
+            if (!ShouldUseExclusiveSlot(fileBytes, partBytes))
+            {
+                holdsSerial = false;
+                SerialGate.Release();
+                await WorkerSlots.WaitAsync(token);
+                return new WorkerSlotLease(exclusive: false);
+            }
+            await WorkerSlots.WaitAsync(token);
+            acquiredSlots = 1;
+            await WorkerSlots.WaitAsync(token);
+            acquiredSlots = 2;
+            return new WorkerSlotLease(exclusive: true);
+        }
+        catch
+        {
+            if (acquiredSlots > 0) WorkerSlots.Release(acquiredSlots);
+            if (holdsSerial) SerialGate.Release();
+            throw;
+        }
+    }
+
+    private readonly struct WorkerSlotLease(bool exclusive) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (exclusive)
+            {
+                WorkerSlots.Release(2);
+                SerialGate.Release();
+            }
+            else
+            {
+                WorkerSlots.Release();
+            }
+        }
     }
 
     private string ValidateGrant(CloudWorkerGrant grant, int number, long offset, int bytes)

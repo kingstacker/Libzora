@@ -12,10 +12,10 @@ namespace Libzora.Ui.Tests;
 public sealed partial class SettingsTests
 {
     [Theory]
-    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "100 MB", "375 MB")]
+    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "100 MB", "400 MB")]
     [InlineData("trial", 500_000_000, 499_500_000, 0, "499.5 MB", "500 KB")]
-    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "1.25 GB", "3.5 GB")]
-    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "5 GB", "13.5 GB")]
+    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "1.25 GB", "3.75 GB")]
+    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "5 GB", "15 GB")]
     public Task AccountLoginShowsOfficialCloudQuotaAndRefreshRemovesUnavailableValues(
         string plan, long quota, long used, long pending, string expectedUsed, string expectedRemaining) => Run(async () =>
     {
@@ -72,6 +72,7 @@ public sealed partial class SettingsTests
             Assert.True(Get<Border>("OfficialCloudStorageCard").IsVisible);
             Assert.Equal(expectedUsed, Get<TextBlock>("OfficialCloudUsedText").Text);
             Assert.Equal(expectedRemaining, Get<TextBlock>("OfficialCloudRemainingText").Text);
+            Assert.False(Get<Border>("OfficialCloudReservedBar").IsVisible);
             Assert.True(Get<StackPanel>("OfficialCloudUsagePanel").IsVisible);
             Assert.False(Get<TextBlock>("OfficialCloudUsageUnavailableText").IsVisible);
             Assert.Equal("12.5 MB", Get<TextBlock>("OfficialCloudDownloadBytesText").Text);

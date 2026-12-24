@@ -163,14 +163,16 @@ internal sealed partial class IOSNativeFrontend
 
     private sealed class NativeSyncProgress(string runId) : IProgress<string>, IProgress<S3SyncFileProgress>
     {
-        public void Report(string message) => Send(message, null, null);
+        public void Report(string message) => Send(message, null, null, null);
 
         public void Report(S3SyncFileProgress progress)
         {
-            if (progress.BookId is { } bookId && progress.TotalBytes > 0)
+            double? fileProgress = progress.TotalBytes > 0
+                ? Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d)
+                : null;
+            if (progress.BookId is { } bookId && fileProgress is { } ratio)
             {
                 var direction = progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded ? "download" : "upload";
-                var ratio = Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d);
                 Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
                     ("direction", direction), ("progress", ratio)));
             }
@@ -179,17 +181,23 @@ internal sealed partial class IOSNativeFrontend
                 S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
                 S3SyncFileStage.Verifying => UiText.Get("正在校验 {0}…", progress.FileName),
                 S3SyncFileStage.Encrypting => UiText.Get("正在加密 {0}…", progress.FileName),
+                S3SyncFileStage.Uploading when progress.TotalBytes > 0 && progress.CompletedBytes > 0 =>
+                    UiText.Get("正在上传 {0}（{1:F1} / {2:F1} MB）…", progress.FileName,
+                        Math.Min(progress.CompletedBytes, progress.TotalBytes) / 1_000_000d,
+                        progress.TotalBytes / 1_000_000d),
                 S3SyncFileStage.Uploading => UiText.Get("正在上传 {0}（{1:F1} MB）…", progress.FileName, progress.Bytes / 1_000_000d),
                 S3SyncFileStage.Downloading => UiText.Get("正在下载《{0}》…", progress.FileName),
                 _ => ""
             };
-            Send(message, progress.Completed, progress.Total);
+            Send(message, progress.Completed, progress.Total,
+                progress.Stage is S3SyncFileStage.Checked or S3SyncFileStage.Downloaded ? 0d : fileProgress);
         }
 
-        private void Send(string message, int? completed, int? total) =>
+        private void Send(string message, int? completed, int? total, double? fileProgress) =>
             Publish(Data(("type", "syncProgress"), ("sessionId", runId),
                 ("message", UiText.Localize(message)),
-                ("completedFiles", completed), ("totalFiles", total)));
+                ("completedFiles", completed), ("totalFiles", total),
+                ("progress", fileProgress)));
     }
 
     private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>

@@ -27,9 +27,23 @@ struct NativeCloudSyncResetSheet: View {
 
     private var passwordConfigured: Bool { store.account?.user?.passwordConfigured ?? true }
     private var appleLinked: Bool { store.account?.user?.appleLinked == true }
+    private var requiredConfirmation: String { L("重置云端同步") }
+    private var confirmationMatches: Bool {
+        confirmation.trimmingCharacters(in: .whitespacesAndNewlines) == requiredConfirmation
+    }
+    private var confirmationGuide: (spacer: String, remaining: String) {
+        if confirmationMatches { return ("", "") }
+        if confirmation.isEmpty { return ("", requiredConfirmation) }
+        if requiredConfirmation.hasPrefix(confirmation) {
+            return (confirmation, String(requiredConfirmation.dropFirst(confirmation.count)))
+        }
+        let matchedCount = zip(confirmation, requiredConfirmation).prefix { $0 == $1 }.count
+        let remaining = String(requiredConfirmation.dropFirst(matchedCount))
+        return remaining.isEmpty ? ("", "") : (confirmation + " ", remaining)
+    }
     private var canSubmit: Bool {
         !busy && !loading && foreground && scope == store.account?.scope && capability?.supported == true
-            && confirmation == "RESET CLOUD SYNC"
+            && confirmationMatches
             && (useApple ? appleLinked && NativeAppleSignInCoordinator.available
                 : NativeAccountSecurityPolicy.isPassword(currentPassword))
             && store.syncRun?.running != true
@@ -58,9 +72,27 @@ struct NativeCloudSyncResetSheet: View {
                         } else {
                             Text(L("重置需要通过 Apple 重新验证身份。"))
                         }
-                        TextField(L("请输入 RESET CLOUD SYNC 以确认"), text: $confirmation)
-                            .accessibilityIdentifier("sync.reset.confirmation")
-                    } header: { Text(L("安全验证")) }
+                        let guide = confirmationGuide
+                        ZStack(alignment: .leading) {
+                            if !guide.remaining.isEmpty {
+                                (Text(guide.spacer).foregroundColor(.clear)
+                                    + Text(guide.remaining).foregroundColor(Color(uiColor: .placeholderText)))
+                                    .lineLimit(1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                            TextField("", text: $confirmation)
+                                .accessibilityLabel(L("请输入 {0} 以确认", requiredConfirmation))
+                                .accessibilityIdentifier("sync.reset.confirmation")
+                        }
+                        .clipped()
+                    } header: {
+                        Text(L("安全验证"))
+                    } footer: {
+                        Text(L("请输入 {0} 以确认", requiredConfirmation))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                    }
                     Section {
                         Button(L("重置云端同步数据"), role: .destructive) { finalConfirmation = true }
                             .disabled(!canSubmit).accessibilityIdentifier("sync.reset.review")
@@ -130,7 +162,7 @@ struct NativeCloudSyncResetSheet: View {
                     args = scope.bridgeArguments
                     args["requestId"] = requestID
                     args["expectedGeneration"] = capability.syncGeneration
-                    args["confirmation"] = confirmation
+                    args["confirmation"] = confirmation.trimmingCharacters(in: .whitespacesAndNewlines)
                     args["cloudResetConfirmed"] = true
                     if useApple {
                         guard let credential = try await NativeAppleSignInCoordinator.authorize("cloud-reset", store: store,
@@ -145,6 +177,7 @@ struct NativeCloudSyncResetSheet: View {
                 let result: MessageResult = try await store.request("settings.sync.reset", args)
                 guard !Task.isCancelled, scope == store.account?.scope else { return }
                 store.syncRun = nil
+                store.syncHistory.removeAll()
                 clearSecrets()
                 isPresented = false
                 onReset()

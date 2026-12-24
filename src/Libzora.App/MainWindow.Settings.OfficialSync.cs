@@ -13,6 +13,7 @@ public partial class MainWindow
     private OfficialCloudChangeListener? _officialCloudChangeListener;
     private bool _pendingRemoteSyncAfterReader;
     private bool _s3SyncProviderSelectedByUser;
+    private bool _wasOfficialSyncSelected;
 
     private static bool IsFreshSyncProfile(S3SyncSettings settings) =>
         settings == new S3SyncSettings { EncryptionKey = settings.EncryptionKey, AccountRegion = settings.AccountRegion };
@@ -198,15 +199,15 @@ public partial class MainWindow
 
     private void UpdateOfficialSyncNotice()
     {
-        var visible = SelectedSyncProvider == SyncProvider.OfficialCloud && ShouldShowOfficialSync;
+        var visible = SelectedSyncProvider == SyncProvider.OfficialCloud
+            && ShouldShowOfficialSync
+            && !CanUseSelectedOfficialCloud;
         OfficialSyncStatusPanel.IsVisible = visible;
         OfficialSyncNoticeText.IsVisible = visible;
-        OfficialSyncRecheckButton.IsVisible = visible && !CanUseSelectedOfficialCloud;
+        OfficialSyncRecheckButton.IsVisible = visible;
         OfficialSyncRecheckButton.IsEnabled = _appSettings.NetworkEnabled && _officialSyncRequest is null && !_s3SyncBusy && !_s3SettingsSaving;
         OfficialSyncNoticeText.Text = !visible ? ""
             : OfficialSyncScope(_syncAccountStatus) is null ? UiText.Get("请先登录。")
-            : CanUseSelectedOfficialCloud && _officialSyncOffer is { } quota
-            ? UiText.Get("总容量 {0} · 剩余 {1}", ByteSizeFormat.Format(quota.QuotaBytes), ByteSizeFormat.Format(quota.RemainingBytes))
             : !_appSettings.NetworkEnabled ? UiText.Get("请先开启“允许网络功能”。")
             : _officialSyncRequest is not null ? UiText.Get("正在读取官方云空间…")
             : UiText.Get(_officialSyncOffer?.State switch

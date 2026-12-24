@@ -157,32 +157,26 @@ public partial class AccountCenterView
         {
             var quota = storage.QuotaBytes;
             var used = Math.Max(0, storage.UsedBytes);
-            var pending = Math.Max(0, storage.PendingBytes);
             var overQuota = used > quota;
+            var actualRemaining = Math.Max(0L, quota - used);
             var usedFraction = quota > 0 ? Math.Clamp(used / (double)quota, 0d, 1d) : 0d;
-            var reservedFraction = quota > 0 && !overQuota
-                ? Math.Clamp(pending / (double)quota, 0d, Math.Max(0d, 1d - usedFraction))
-                : 0d;
-            var freeFraction = Math.Max(0d, 1d - usedFraction - reservedFraction);
-            var metricBrushKey = overQuota ? "WarningBrush" : "InkBrush";
-            var metricBrush = AppAppearanceResources.GetBrush(metricBrushKey);
-
+            var freeFraction = Math.Max(0d, 1d - usedFraction);
             OfficialCloudUsedText.Text = ByteSizeFormat.Format(used);
-            OfficialCloudUsedText.Foreground = metricBrush;
+            OfficialCloudUsedText.Classes.Set("overQuota", overQuota);
             OfficialCloudRemainingText.Text = overQuota
                 ? UiText.Get("已超出配额（{0}）", ByteSizeFormat.Format(quota))
-                : ByteSizeFormat.Format(storage.RemainingBytes);
-            OfficialCloudRemainingText.Foreground = metricBrush;
+                : ByteSizeFormat.Format(actualRemaining);
+            OfficialCloudRemainingText.Classes.Set("overQuota", overQuota);
 
             OfficialCloudQuotaBarGrid.ColumnDefinitions = new ColumnDefinitions
             {
                 new ColumnDefinition(usedFraction, GridUnitType.Star),
-                new ColumnDefinition(reservedFraction, GridUnitType.Star),
-                new ColumnDefinition(freeFraction > 0 || (usedFraction <= 0 && reservedFraction <= 0) ? Math.Max(freeFraction, 0.0001) : 0, GridUnitType.Star)
+                new ColumnDefinition(0, GridUnitType.Star),
+                new ColumnDefinition(freeFraction > 0 || usedFraction <= 0 ? Math.Max(freeFraction, 0.0001) : 0, GridUnitType.Star)
             };
             OfficialCloudUsedBar.IsVisible = usedFraction > 0;
-            OfficialCloudUsedBar.Background = metricBrush;
-            OfficialCloudReservedBar.IsVisible = reservedFraction > 0;
+            OfficialCloudUsedBar.Classes.Set("overQuota", overQuota);
+            OfficialCloudReservedBar.IsVisible = false;
 
             if (storage.Usage is { } usage)
             {

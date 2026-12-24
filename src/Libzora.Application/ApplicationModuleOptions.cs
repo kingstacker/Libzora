@@ -24,6 +24,7 @@ public sealed record ApplicationModuleOptions
     public SyncProviderRegistry? SyncProviders { get; init; }
     // Installed first-party clients may compose a cache; presence is never an entitlement.
     public string? OfficialCloudCacheRoot { get; init; }
+    public IOfficialCloudBackgroundUploader? OfficialCloudBackgroundUploader { get; init; }
     // Explicitly designated isolated app build only. Do not derive from a preference or entered endpoint.
     public bool UseOfficialCloudSandbox { get; init; }
     public bool RequireInternalBetaForCloudSync { get; init; }

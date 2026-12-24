@@ -35,7 +35,7 @@ internal sealed partial class OfficialCloudWorkerUpload
             await encryptEnvelope(Path.Combine(directory, PayloadFile), lifetime.Token);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Path.Combine(directory, PayloadFile), PrivateFile);
             using var file = OpenCiphertext(directory);
-            var hashes = await HashCiphertextAsync(file, file.Length, lifetime.Token);
+            var hashes = await HashCiphertextAsync(file, file.Length, PartBytes, lifetime.Token);
             var entry = new CloudWorkerResume(1, id, Fingerprint(scope, key, createOnly, ifMatch),
                 Convert.ToHexString(hashes.Digest), file.Length, _clock.GetUtcNow(), null);
             await SaveManifestAsync(directory, entry, lifetime.Token);
@@ -91,7 +91,7 @@ internal sealed partial class OfficialCloudWorkerUpload
             // an unverified response must never discard the only recovery handle.
             try
             {
-                var recovered = await RecoverInitializationAsync(scope, directory, state, key, createOnly, ifMatch, token);
+                var recovered = await RecoverInitializationAsync(scope, directory, state, key, createOnly, ifMatch, null, token);
                 state = state with { UploadId = recovered.UploadId };
                 if (recovered.State == "ready")
                 {
@@ -143,10 +143,10 @@ internal sealed partial class OfficialCloudWorkerUpload
     }
 
     private async Task<CloudWorkerStatus> RecoverInitializationAsync(AccountChangeScope scope, string directory,
-        CloudWorkerResume manifest, string key, bool createOnly, string? ifMatch, CancellationToken token)
+        CloudWorkerResume manifest, string key, bool createOnly, string? ifMatch, int? preferredPartBytes, CancellationToken token)
     {
         using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
-            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch),
+            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch, preferredPartBytes),
                 CloudWorkerJson.Default.CloudWorkerInit), token);
         var status = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
         await SaveManifestAsync(directory, manifest with { UploadId = status.UploadId }, token);
@@ -243,10 +243,10 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     private sealed record CipherHashes(byte[] Digest, List<byte[]> Parts);
 
-    private static async Task<CipherHashes> HashCiphertextAsync(FileStream file, long expectedBytes, CancellationToken token)
+    private static async Task<CipherHashes> HashCiphertextAsync(FileStream file, long expectedBytes, int partBytes, CancellationToken token)
     {
         if (expectedBytes > MaxObjectBytes) throw new SyncObjectTooLargeException("Official cloud ciphertext exceeds the upload limit.", expectedBytes, MaxObjectBytes);
-        if (expectedBytes < 48 || file.Length != expectedBytes) throw InvalidPayload();
+        if (expectedBytes < 48 || file.Length != expectedBytes || !IsValidPartBytes(partBytes)) throw InvalidPayload();
         var header = new byte[13];
         await FillSliceAsync(file, header, 0, token);
         if (!header.AsSpan().SequenceEqual("LIBZORA-SYNC1"u8) && !header.AsSpan().SequenceEqual("LIBZORA-SYNC3"u8))
@@ -261,12 +261,12 @@ internal sealed partial class OfficialCloudWorkerUpload
             var offset = 0L;
             while (offset < expectedBytes)
             {
-                var size = (int)Math.Min(scratch.Length, Math.Min(expectedBytes - offset, PartBytes - offset % PartBytes));
+                var size = (int)Math.Min(scratch.Length, Math.Min(expectedBytes - offset, partBytes - offset % partBytes));
                 await FillSliceAsync(file, scratch.AsMemory(0, size), offset, token);
                 hash.AppendData(scratch, 0, size);
                 part.AppendData(scratch, 0, size);
                 offset += size;
-                if (offset % PartBytes == 0 || offset == expectedBytes) parts.Add(part.GetHashAndReset());
+                if (offset % partBytes == 0 || offset == expectedBytes) parts.Add(part.GetHashAndReset());
             }
             return new(hash.GetHashAndReset(), parts);
         }

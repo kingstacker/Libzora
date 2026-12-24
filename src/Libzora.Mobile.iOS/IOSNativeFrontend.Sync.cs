@@ -163,33 +163,149 @@ internal sealed partial class IOSNativeFrontend
 
     private sealed class NativeSyncProgress(string runId) : IProgress<string>, IProgress<S3SyncFileProgress>
     {
-        public void Report(string message) => Send(message, null, null);
+        private readonly object _speedGate = new();
+        private readonly Queue<(long TickMs, long Bytes)> _speedWindow = new();
+        private string? _speedFile;
+        private long _speedTotal;
+        private long _lastCompletedBytes;
+        private double _smoothedBytesPerSecond;
+        private string? _lastLoggedUploadFile;
+        private string? _lastLoggedDownloadFile;
+
+        public void Report(string message)
+        {
+            lock (_speedGate) ResetSpeed();
+            var localized = UiText.Localize(message);
+            Send(message, null, null, null, null, string.IsNullOrWhiteSpace(localized) ? null : localized);
+        }
 
         public void Report(S3SyncFileProgress progress)
         {
-            if (progress.BookId is { } bookId && progress.TotalBytes > 0)
+            double? fileProgress = progress.TotalBytes > 0
+                ? Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d)
+                : null;
+            if (progress.BookId is { } bookId && fileProgress is { } ratio)
             {
                 var direction = progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded ? "download" : "upload";
-                var ratio = Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d);
                 Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
                     ("direction", direction), ("progress", ratio)));
+            }
+            var uploadBytesPerSecond = SampleUploadSpeed(progress);
+            string? historyEntry = null;
+            if (!string.IsNullOrWhiteSpace(progress.FileName))
+            {
+                if (progress.Stage == S3SyncFileStage.Uploading && !string.Equals(_lastLoggedUploadFile, progress.FileName, StringComparison.Ordinal))
+                {
+                    _lastLoggedUploadFile = progress.FileName;
+                    var totalMb = (progress.TotalBytes > 0 ? progress.TotalBytes : progress.Bytes) / 1_000_000d;
+                    historyEntry = UiText.Get("开始上传 {0}（{1:F1} MB）", progress.FileName, totalMb);
+                }
+                else if (progress.Stage == S3SyncFileStage.Checked && progress.Bytes > 0)
+                {
+                    if (string.Equals(_lastLoggedUploadFile, progress.FileName, StringComparison.Ordinal))
+                        _lastLoggedUploadFile = null;
+                    historyEntry = UiText.Get("已上传 {0}（{1:F1} MB）", progress.FileName, progress.Bytes / 1_000_000d);
+                }
+                else if (progress.Stage == S3SyncFileStage.Downloading && !string.Equals(_lastLoggedDownloadFile, progress.FileName, StringComparison.Ordinal))
+                {
+                    _lastLoggedDownloadFile = progress.FileName;
+                    historyEntry = UiText.Get("正在下载《{0}》…", progress.FileName);
+                }
+                else if (progress.Stage == S3SyncFileStage.Downloaded)
+                {
+                    if (string.Equals(_lastLoggedDownloadFile, progress.FileName, StringComparison.Ordinal))
+                        _lastLoggedDownloadFile = null;
+                    historyEntry = UiText.Get("已下载《{0}》", progress.FileName);
+                }
             }
             var message = progress.Stage switch
             {
                 S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
                 S3SyncFileStage.Verifying => UiText.Get("正在校验 {0}…", progress.FileName),
                 S3SyncFileStage.Encrypting => UiText.Get("正在加密 {0}…", progress.FileName),
+                S3SyncFileStage.Uploading when progress.TotalBytes > 0 && progress.CompletedBytes > 0 =>
+                    UiText.Get("正在上传 {0}（{1:F1} / {2:F1} MB）…", progress.FileName,
+                        Math.Min(progress.CompletedBytes, progress.TotalBytes) / 1_000_000d,
+                        progress.TotalBytes / 1_000_000d),
                 S3SyncFileStage.Uploading => UiText.Get("正在上传 {0}（{1:F1} MB）…", progress.FileName, progress.Bytes / 1_000_000d),
                 S3SyncFileStage.Downloading => UiText.Get("正在下载《{0}》…", progress.FileName),
                 _ => ""
             };
-            Send(message, progress.Completed, progress.Total);
+            Send(message, progress.Completed, progress.Total,
+                progress.Stage is S3SyncFileStage.Checked or S3SyncFileStage.Downloaded ? 0d : fileProgress,
+                uploadBytesPerSecond, historyEntry);
         }
 
-        private void Send(string message, int? completed, int? total) =>
+        private long? SampleUploadSpeed(S3SyncFileProgress progress)
+        {
+            lock (_speedGate)
+            {
+                if (progress.Stage != S3SyncFileStage.Uploading || progress.TotalBytes <= 0 || progress.CompletedBytes <= 0)
+                {
+                    ResetSpeed();
+                    return null;
+                }
+                var now = Environment.TickCount64;
+                var completed = Math.Min(progress.CompletedBytes, progress.TotalBytes);
+                if (!string.Equals(_speedFile, progress.FileName, StringComparison.Ordinal)
+                    || _speedTotal != progress.TotalBytes
+                    || completed < _lastCompletedBytes)
+                {
+                    ResetSpeed();
+                    _speedFile = progress.FileName;
+                    _speedTotal = progress.TotalBytes;
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                    return null;
+                }
+                var delta = completed - _lastCompletedBytes;
+                if (delta > 4_000_000)
+                {
+                    // Treat large single-tick checkpoint jumps (e.g. resumed parts) as a new baseline.
+                    _speedWindow.Clear();
+                    _smoothedBytesPerSecond = 0;
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                    return null;
+                }
+                if (delta > 0)
+                {
+                    _lastCompletedBytes = completed;
+                    _speedWindow.Enqueue((now, completed));
+                }
+                while (_speedWindow.Count > 1 && now - _speedWindow.Peek().TickMs > 5_000)
+                    _speedWindow.Dequeue();
+                if (_speedWindow.Count < 2)
+                    return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
+                var oldest = _speedWindow.Peek();
+                var elapsedMs = now - oldest.TickMs;
+                if (elapsedMs < 400)
+                    return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
+                var windowBytes = completed - oldest.Bytes;
+                if (windowBytes <= 0)
+                    return elapsedMs > 3_000 ? 0L : (_smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null);
+                var instant = windowBytes * 1000d / elapsedMs;
+                _smoothedBytesPerSecond = _smoothedBytesPerSecond <= 0 ? instant : _smoothedBytesPerSecond * 0.6 + instant * 0.4;
+                return (long)Math.Round(_smoothedBytesPerSecond);
+            }
+        }
+
+        private void ResetSpeed()
+        {
+            _speedWindow.Clear();
+            _speedFile = null;
+            _speedTotal = 0;
+            _lastCompletedBytes = 0;
+            _smoothedBytesPerSecond = 0;
+        }
+
+        private void Send(string message, int? completed, int? total, double? fileProgress, long? uploadBytesPerSecond, string? historyEntry = null) =>
             Publish(Data(("type", "syncProgress"), ("sessionId", runId),
                 ("message", UiText.Localize(message)),
-                ("completedFiles", completed), ("totalFiles", total)));
+                ("completedFiles", completed), ("totalFiles", total),
+                ("progress", fileProgress),
+                ("uploadBytesPerSecond", uploadBytesPerSecond),
+                ("historyEntry", historyEntry is null ? null : UiText.Localize(historyEntry))));
     }
 
     private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>

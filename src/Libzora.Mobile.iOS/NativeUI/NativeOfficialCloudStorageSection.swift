@@ -106,10 +106,11 @@ struct NativeAccountCloudQuotaRow: View {
     private var locale: Locale { NativeLocalization.locale }
 
     private var usedText: String { NativeOfficialCloudStorage.formatBytes(summary.usedBytes, locale: locale) }
+    private var actualRemainingBytes: Int64 { max(0, summary.quotaBytes - summary.usedBytes) }
     private var remainingText: String {
         summary.isOverQuota
             ? L("已超出配额（{0}）", NativeOfficialCloudStorage.formatBytes(summary.quotaBytes, locale: locale))
-            : NativeOfficialCloudStorage.formatBytes(summary.remainingBytes, locale: locale)
+            : NativeOfficialCloudStorage.formatBytes(actualRemainingBytes, locale: locale)
     }
 
     var body: some View {
@@ -134,15 +135,9 @@ struct NativeAccountCloudQuotaRow: View {
             GeometryReader { geometry in
                 let width = max(0, geometry.size.width)
                 let usedWidth = width * summary.usedFraction
-                let reservedWidth = width * summary.reservedFraction
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(NativeTheme.secondary.opacity(0.16))
-                    if reservedWidth > 0 {
-                        Capsule()
-                            .fill(NativeTheme.secondary.opacity(0.45))
-                            .frame(width: min(width, usedWidth + reservedWidth))
-                    }
                     if usedWidth > 0 {
                         Capsule()
                             .fill(summary.isOverQuota ? NativeTheme.warning : NativeTheme.ink)

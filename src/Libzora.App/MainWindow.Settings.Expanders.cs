@@ -148,7 +148,7 @@ public partial class MainWindow
                 _s3SyncProviderSelectedByUser = true;
             if (!_suppressS3SettingsDraftTracking
                 && (SelectedSyncProvider == SyncProvider.ICloud || ICloudConnectionPanel.IsVisible || SelectedOfficialSync
-                    || OfficialSyncNoticeText.IsVisible || DesktopCloudSyncRestrictionText.IsVisible))
+                    || _wasOfficialSyncSelected || OfficialSyncNoticeText.IsVisible || DesktopCloudSyncRestrictionText.IsVisible))
             {
                 // Previewing another provider must never enable it.
                 _suppressS3SettingsDraftTracking = true;
@@ -180,6 +180,7 @@ public partial class MainWindow
         var webDav = provider == SyncProvider.WebDav;
         var iCloud = provider == SyncProvider.ICloud;
         var officialQa = SelectedOfficialSync;
+        _wasOfficialSyncSelected = officialQa;
         var restricted = IsSelectedDesktopCloudSyncRestricted;
         DesktopCloudSyncRestrictionText.Text = UiText.Get(AccountService.InternalBetaSyncRequirement);
         SetProviderVisibility(DesktopCloudSyncRestrictionText, restricted);
@@ -188,12 +189,10 @@ public partial class MainWindow
         SetProviderVisibility(ICloudConnectionPanel, iCloud && !restricted
             && _s3SyncService.AvailableProviders.Any(item => item.Provider == SyncProvider.ICloud));
         SetProviderVisibility(S3SyncTogglesPanel, !restricted);
-        SetProviderVisibility(S3DownloadBookFilesHelpText, !restricted);
         SetProviderVisibility(S3RegionRow, s3);
         SetProviderVisibility(S3PrefixRow, !iCloud && !officialQa);
         SetProviderVisibility(S3TimeoutRow, !iCloud && !officialQa);
         SetProviderVisibility(S3SyncIntervalRow, !iCloud && !officialQa);
-        SetProviderVisibility(S3CustomSettingsHelpText, !iCloud && !officialQa);
         SetProviderVisibility(S3PathStyleCheck, s3);
         SetProviderVisibility(S3SkipTlsVerifyCheck, !iCloud && !officialQa);
         SetProviderVisibility(S3ConcurrencyRow, !iCloud && !officialQa);

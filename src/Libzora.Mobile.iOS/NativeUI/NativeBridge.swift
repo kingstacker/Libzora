@@ -286,6 +286,7 @@ final class NativeStore: ObservableObject {
             accountRevision += 1
             if oldValue?.scope != account?.scope || account?.requiresDataRestart == true {
                 syncRun = nil
+                syncHistory.removeAll()
                 syncSettingsCache = nil
                 syncRefreshTask?.cancel()
             }
@@ -350,6 +351,7 @@ final class NativeStore: ObservableObject {
         restorePendingReaderIfNeeded()
     }
     @Published var syncRun: NativeSyncRun?
+    @Published var syncHistory: [NativeSyncHistoryEntry] = []
     @Published var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
     var syncSettingsCache: NativeSyncSettingsCache?
     @Published var requestedTab: Int?
@@ -556,6 +558,7 @@ final class NativeStore: ObservableObject {
             }
         case "restart":
             syncRun = nil
+            syncHistory.removeAll()
             bookTransferProgress.removeAll()
             syncSettingsCache = nil
             memberPerksUnlocked = false

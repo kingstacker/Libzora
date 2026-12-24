@@ -80,9 +80,10 @@ internal sealed partial class OfficialCloudWorkerUpload
         RequireStatus(response);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created)) throw InvalidWire();
         var status = await AccountService.ReadOfficialCloudUploadControlAsync(response, CloudWorkerJson.Default.CloudWorkerStatus, token);
-        var count = PartCount(bytes);
+        if (!IsValidPartBytes(status.PartBytes)) throw InvalidWire();
+        var count = PartCount(bytes, status.PartBytes);
         if (status.UploadId == Guid.Empty || expectedId is { } id && status.UploadId != id
-            || status.Transport != "worker" || status.PartBytes != PartBytes || status.PartCount != count || status.Bytes != bytes
+            || status.Transport != "worker" || status.PartCount != count || status.Bytes != bytes
             || status.ExpiresAt is null || status.CompleteBy is null || status.CompletedParts is not { } received
             || received.Length > count || received.Distinct().Count() != received.Length || received.Any(x => x < 1 || x > count)
             || status.State is not ("pending" or "completing" or "ready" or "retired") || status.State == "ready" && received.Length != count)
@@ -156,8 +157,8 @@ internal sealed partial class OfficialCloudWorkerUpload
     internal const string CloudUploadPeriodLimit = "官方云上传已达到本周期安全上限，请等待冷却结束后重试。";
     internal const string CloudDownloadPeriodLimit = "官方云下载已达到本周期安全上限，请等待冷却结束后重试。";
 
-    internal static int PartCount(long bytes) => bytes is > 0 and <= MaxObjectBytes
-        ? (int)((bytes + PartBytes - 1) / PartBytes) : throw InvalidPayload();
+    internal static int PartCount(long bytes, int partBytes = PartBytes) => bytes is > 0 and <= MaxObjectBytes && IsValidPartBytes(partBytes)
+        ? (int)((bytes + partBytes - 1) / partBytes) : throw InvalidPayload();
 
     internal static bool IsStrongObjectETag(string? value) => value is { Length: 34 } && value[0] == '"' && value[^1] == '"'
         && Guid.TryParseExact(value.AsSpan(1, 32), "N", out _);
@@ -177,7 +178,7 @@ internal sealed partial class OfficialCloudWorkerUpload
 // older account servers are rejected by the uploader, not by read-only quota.
 internal sealed record CloudWorkerCapability(int? Version, bool? UploadEnabled, string? UploadTransport, string? UploadHost,
     long? MaxObjectBytes, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? NeverExpires = null);
-internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch);
+internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch, int? PartBytes = null);
 internal sealed record CloudWorkerPartRequest(Guid UploadId, int PartNumber);
 internal sealed record CloudWorkerId(Guid UploadId);
 internal sealed record CloudWorkerStatus(Guid UploadId, string? Transport, int PartBytes, int PartCount, string? State,

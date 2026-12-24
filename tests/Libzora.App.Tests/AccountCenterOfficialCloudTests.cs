@@ -12,10 +12,10 @@ namespace Libzora.Ui.Tests;
 public sealed partial class SettingsTests
 {
     [Theory]
-    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "100 MB", "375 MB")]
+    [InlineData("trial", 500_000_000, 100_000_000, 25_000_000, "100 MB", "400 MB")]
     [InlineData("trial", 500_000_000, 499_500_000, 0, "499.5 MB", "500 KB")]
-    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "1.25 GB", "3.5 GB")]
-    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "5 GB", "13.5 GB")]
+    [InlineData("cloud", 5_000_000_000, 1_250_000_000, 250_000_000, "1.25 GB", "3.75 GB")]
+    [InlineData("cloud_plus", 20_000_000_000, 5_000_000_000, 1_500_000_000, "5 GB", "15 GB")]
     public Task AccountLoginShowsOfficialCloudQuotaAndRefreshRemovesUnavailableValues(
         string plan, long quota, long used, long pending, string expectedUsed, string expectedRemaining) => Run(async () =>
     {
@@ -72,6 +72,7 @@ public sealed partial class SettingsTests
             Assert.True(Get<Border>("OfficialCloudStorageCard").IsVisible);
             Assert.Equal(expectedUsed, Get<TextBlock>("OfficialCloudUsedText").Text);
             Assert.Equal(expectedRemaining, Get<TextBlock>("OfficialCloudRemainingText").Text);
+            Assert.False(Get<Border>("OfficialCloudReservedBar").IsVisible);
             Assert.True(Get<StackPanel>("OfficialCloudUsagePanel").IsVisible);
             Assert.False(Get<TextBlock>("OfficialCloudUsageUnavailableText").IsVisible);
             Assert.Equal("12.5 MB", Get<TextBlock>("OfficialCloudDownloadBytesText").Text);
@@ -291,5 +292,48 @@ public sealed partial class SettingsTests
             reply.TrySetResult();
             UnmountAccountCenter(window, page);
         }
+    });
+
+    [Fact]
+    public Task AccountPageUsesSlimStorageBarAndInlineCurrentDeviceBadge() => Run(async () =>
+    {
+        await using var window = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true });
+        using var handler = new MembershipHttpHandler();
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(window.Paths, new AccountTestProtector(), client, enforceRegionalAvailability: false);
+        var membership = new DeviceMembershipService(accounts);
+        await accounts.SelectRegionAsync(AccountRegion.International);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
+
+        var page = new AccountCenterView(accounts, membership);
+        try
+        {
+            MountAccountCenter(window, page);
+            var list = page.FindControl<StackPanel>("DeviceListPanel")!;
+            await Until(() => list.Children.Count > 0);
+
+            var track = page.FindControl<Border>("OfficialCloudQuotaTrack")!;
+            var usedBar = page.FindControl<Border>("OfficialCloudUsedBar")!;
+            var usageColumn = page.FindControl<StackPanel>("OfficialCloudUsageColumn")!;
+            Assert.Equal(4, track.Height);
+            Assert.Equal(new Avalonia.CornerRadius(0), track.CornerRadius);
+            Assert.Equal(new Avalonia.CornerRadius(0), usedBar.CornerRadius);
+            Assert.Contains("cloudQuotaTrack", track.Classes);
+            Assert.Contains("cloudQuotaUsedBar", usedBar.Classes);
+            Assert.Equal(2, Grid.GetColumn(usageColumn));
+            Assert.Equal(0, Grid.GetRow(usageColumn));
+
+            // Current device badge sits inline in the device title row next to the device name.
+            var firstWrapper = Assert.IsType<Border>(list.Children[0]);
+            var row = Assert.IsType<Grid>(firstWrapper.Child);
+            Assert.Equal(3, row.ColumnDefinitions.Count);
+            var description = Assert.IsType<StackPanel>(row.Children[1]);
+            var titleRow = Assert.IsType<Grid>(description.Children[0]);
+            Assert.Equal(2, titleRow.Children.Count);
+            var badgeBorder = Assert.IsType<Border>(titleRow.Children[1]);
+            var badgeText = Assert.IsType<TextBlock>(badgeBorder.Child);
+            Assert.Equal(UiText.Get("当前设备"), badgeText.Text);
+        }
+        finally { UnmountAccountCenter(window, page); }
     });
 }

@@ -520,6 +520,69 @@ public sealed class DeviceMembershipTests
     }
 
     [Fact]
+    public void DeviceIdentityFormatsReadableOsNameWithShortTag()
+    {
+        var id = new Guid("8dfbf9bc-1234-4567-89ab-cdef01234567");
+        Assert.Equal("macOS 26 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, new Version(26, 7, 2)));
+        Assert.Equal("iOS 18 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("iOS", id, new Version(18, 4, 0)));
+        Assert.Equal("iPadOS 18 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("iPadOS", id, new Version(18, 4, 0)));
+        Assert.Equal("Windows 11 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 22631)));
+        Assert.Equal("Windows 10 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 19045)));
+        Assert.Equal("Linux · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Linux", id, new Version(6, 8, 0)));
+        Assert.Equal("macOS · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, null));
+    }
+
+    [Fact]
+    public async Task DeviceIdentityReusesPlatformPersistenceAcrossReinstallAndBackfillsLegacyFile()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "ios-sim"));
+            var legacyProtector = new EncryptedProtector();
+            Guid legacyId;
+            using (var legacyAccount = new AccountService(paths, legacyProtector))
+                legacyId = (await legacyAccount.GetDeviceAsync()).DeviceId;
+
+            // Upgrading to a protector with Keychain persistence backfills the existing file's ID.
+            var persisted = new PersistingDeviceProtector(legacyProtector);
+            using (var upgraded = new AccountService(paths, persisted))
+                Assert.Equal(legacyId, (await upgraded.GetDeviceAsync()).DeviceId);
+            Assert.Equal(legacyId, persisted.StoredDeviceId);
+
+            // Deleting the sandbox file (simulating iOS uninstall + reinstall) reuses the persisted ID.
+            File.Delete(Path.Combine(paths.Data, "device-identity.bin"));
+            using (var reinstalled = new AccountService(paths, persisted))
+                Assert.Equal(legacyId, (await reinstalled.GetDeviceAsync()).DeviceId);
+            Assert.True(File.Exists(Path.Combine(paths.Data, "device-identity.bin")));
+
+            // When Keychain is temporarily locked and the local file is absent, refuse to mint a duplicate ID.
+            File.Delete(Path.Combine(paths.Data, "device-identity.bin"));
+            persisted.PersistenceUnavailable = true;
+            using (var locked = new AccountService(paths, persisted))
+                await Assert.ThrowsAsync<SecretStoreUnavailableException>(() => locked.GetDeviceAsync());
+            Assert.False(File.Exists(Path.Combine(paths.Data, "device-identity.bin")));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    private sealed class PersistingDeviceProtector(ISecretProtector inner) : ISecretProtector, IDeviceIdentityPersistence
+    {
+        public Guid? StoredDeviceId { get; private set; }
+        public bool PersistenceUnavailable { get; set; }
+        public byte[] Protect(byte[] value) => inner.Protect(value);
+        public byte[] Unprotect(byte[] value) => inner.Unprotect(value);
+        public Guid? TryReadDeviceId() => PersistenceUnavailable
+            ? throw new SecretStoreUnavailableException("Keychain locked")
+            : StoredDeviceId;
+        public void SaveDeviceId(Guid deviceId)
+        {
+            if (PersistenceUnavailable) throw new SecretStoreUnavailableException("Keychain locked");
+            StoredDeviceId ??= deviceId;
+        }
+    }
+
+    [Fact]
     public async Task EncryptedBackupNeverTransfersTheDeviceIdentitySessionOrMembershipCheckpoint()
     {
         using var source = await AccountScope.CreateAsync();

@@ -26,13 +26,14 @@ internal sealed partial class IOSNativeFrontend
                 ("requiresReconfiguration", current.Settings.Provider == SyncProvider.OfficialCloud
                     && current.Settings.OfficialCloudGeneration != info.SyncGeneration));
         }
-        if (!Flag(args, "cloudResetConfirmed"))
+        var confirmation = Text(args, "confirmation", "").Trim();
+        if (!Flag(args, "cloudResetConfirmed") || confirmation != UiText.Get("重置云端同步"))
             throw new InvalidOperationException(UiText.Get("请完成账号验证并确认重置云端数据。"));
         var request = new OfficialCloudResetRequest
         {
             RequestId = Guid.TryParse(Text(args, "requestId", ""), out var id) ? id : Guid.Empty,
             ExpectedGeneration = args.GetProperty("expectedGeneration").GetInt64(),
-            Confirmation = Text(args, "confirmation", ""), CurrentPassword = Text(args, "currentPassword", ""),
+            Confirmation = OfficialCloudResetRequest.ConfirmationToken, CurrentPassword = Text(args, "currentPassword", ""),
             AppleIdentityToken = OptionalText(args, "identityToken"), AppleNonce = OptionalText(args, "nonce"),
             AppleAuthorizationCode = OptionalText(args, "authorizationCode")
         };

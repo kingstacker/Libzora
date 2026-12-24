@@ -18,6 +18,8 @@ struct NativeEvent {
     var bookId: String?
     var direction: String?
     var progress: Double?
+    var uploadBytesPerSecond: Int64?
+    var historyEntry: String?
 }
 func L(_ value: String) -> String { value }
 
@@ -25,10 +27,11 @@ func L(_ value: String) -> String { value }
     struct Preferences { var onboardingAccepted = true }
     var preferences = Preferences()
     var account: AccountSnapshot? = AccountSnapshot(scope: NativeAccountScope(id: "one")) {
-        didSet { if oldValue?.scope != account?.scope { syncRun = nil; syncRefreshTask?.cancel() } }
+        didSet { if oldValue?.scope != account?.scope { syncRun = nil; syncHistory.removeAll(); syncRefreshTask?.cancel() } }
     }
     var restartRequired = false
     var syncRun: NativeSyncRun?
+    var syncHistory: [NativeSyncHistoryEntry] = []
     var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
     var syncRefreshTask: Task<Void, Never>?
     var replies = "{\"message\":\"同步完成，当前已是最新。\",\"success\":true}"
@@ -81,8 +84,11 @@ func L(_ value: String) -> String { value }
 
         let automatic = NativeStore()
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "auto", busy: true, message: "working"))
-        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "uploading", totalFiles: 4, completedFiles: 2))
-        expect(automatic.syncRun?.completedFiles == 2, "automatic progress must use the app run")
+        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "uploading", totalFiles: 4, completedFiles: 2, progress: 0.4, uploadBytesPerSecond: 1_250_000, historyEntry: "开始上传 book.epub（10.0 MB）"))
+        expect(automatic.syncRun?.completedFiles == 2 && automatic.syncRun?.currentFileProgress == 0.4 && automatic.syncRun?.uploadBytesPerSecond == 1_250_000, "automatic progress must record file progress and upload speed")
+        expect(automatic.syncHistory.last?.message == "开始上传 book.epub（10.0 MB）", "history entry must append to syncHistory")
+        automatic.applySyncProgress(NativeEvent(sessionId: "auto", message: "checking", totalFiles: 4, completedFiles: 2))
+        expect(automatic.syncRun?.uploadBytesPerSecond == nil, "non-upload progress must clear upload speed")
         automatic.applySyncRun(NativeEvent(account: automatic.account, providerId: "official-cloud", sessionId: "auto", busy: false, status: "success", message: "done"))
         expect(automatic.syncRun?.message == "" && automatic.toasts.isEmpty, "automatic success stays silent")
         automatic.syncRun = NativeSyncRun(id: "new", scope: scope, providerID: "official-cloud", message: "working")

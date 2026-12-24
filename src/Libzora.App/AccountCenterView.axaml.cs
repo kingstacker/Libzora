@@ -486,6 +486,19 @@ public partial class AccountCenterView : UserControl, IDisposable
         Grid.SetRow(ConfirmNewPasswordFieldPanel, narrowFields ? 1 : 0);
         Grid.SetColumn(ConfirmNewPasswordFieldPanel, narrowFields ? 0 : 1);
 
+        var narrowCloud = width < 700;
+        OfficialCloudQuotaContentGrid.ColumnDefinitions = new ColumnDefinitions(narrowCloud ? "*" : "*,Auto,300");
+        OfficialCloudQuotaContentGrid.ColumnSpacing = narrowCloud ? 0 : 24;
+        OfficialCloudQuotaContentGrid.RowSpacing = narrowCloud ? 10 : 0;
+        Grid.SetRow(OfficialCloudQuotaDivider, narrowCloud ? 1 : 0);
+        Grid.SetColumn(OfficialCloudQuotaDivider, narrowCloud ? 0 : 1);
+        OfficialCloudQuotaDivider.Width = narrowCloud ? double.NaN : 1;
+        OfficialCloudQuotaDivider.Height = narrowCloud ? 1 : double.NaN;
+        OfficialCloudQuotaDivider.HorizontalAlignment = narrowCloud ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        OfficialCloudQuotaDivider.VerticalAlignment = narrowCloud ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+        Grid.SetRow(OfficialCloudUsageColumn, narrowCloud ? 2 : 0);
+        Grid.SetColumn(OfficialCloudUsageColumn, narrowCloud ? 0 : 2);
+
         SignInPanel.Width = Math.Min(460, Math.Max(240, width - 76));
     }
 

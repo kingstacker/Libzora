@@ -84,10 +84,6 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
     public bool HandleOpenUrl(UIApplication application, NSUrl url, NSDictionary options) =>
         IOSNativeFrontend.HandleIncomingUrl(url);
 
-    [Export("application:handleEventsForBackgroundURLSession:completionHandler:")]
-    public void HandleEventsForBackgroundUrl(UIApplication application, string sessionIdentifier, Action completionHandler) =>
-        IOSOfficialCloudBackgroundUploader.HandleEventsForBackgroundSession(sessionIdentifier, completionHandler);
-
     private static void ConfigureRestoredNativeSession()
     {
         if (IOSNativeFrontend.IsAttached || Application.Current is not MobileApp { Shell: { } }) return;

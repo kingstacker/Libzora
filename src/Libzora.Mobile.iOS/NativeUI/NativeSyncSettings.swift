@@ -10,6 +10,7 @@ struct NativeSyncSettings: View {
     @State private var officialLoading = false
     @State private var officialFailed = false
     @State private var officialAccess: NativeSyncAccess?
+    @AppStorage("libzora.sync.showLog") private var showSyncLog = false
     private var selectedOfficial: Bool { form.providerKind == .officialCloud }
     private var managed: Bool { form.providerKind?.usesManagedSwitch == true }
     private var currentScope: NativeAccountScope? { selectedOfficial ? officialScope : verifiedScope }
@@ -213,6 +214,9 @@ struct NativeSyncSettings: View {
                             .tint(NativeTheme.systemSwitchTint)
                             .disabled(form.providerKind == .iCloud && transferBlocked)
                             .accessibilityIdentifier("sync.downloadFiles")
+                        Toggle(L("显示同步日志"), isOn: $showSyncLog)
+                            .tint(NativeTheme.systemSwitchTint)
+                            .accessibilityIdentifier("sync.showLog")
                     }
                     if savedEnabled && savedForm?.selectedProviderID != form.selectedProviderID {
                         Button(L("关闭同步")) { perform("disable") }.accessibilityIdentifier("sync.disable")
@@ -282,6 +286,9 @@ struct NativeSyncSettings: View {
                             }
                         }
                     }
+                }
+                if showSyncLog {
+                    NativeSyncHistorySection(entries: currentSyncHistory)
                 }
             }
             if let run = currentRun, accountBlocked || form.providerKind == nil {
@@ -362,6 +369,11 @@ struct NativeSyncSettings: View {
             }
     }
 
+    private var currentSyncHistory: [NativeSyncHistoryEntry] {
+        guard let scope = store.account?.scope else { return [] }
+        return store.syncHistory.filter { $0.scope == scope }
+    }
+
     private func syncRunDetails(_ run: NativeSyncRun) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if run.running {
@@ -369,11 +381,23 @@ struct NativeSyncSettings: View {
                     let progressValue = min(Double(total), Double(run.completedFiles) + run.currentFileProgress)
                     ProgressView(value: progressValue, total: Double(total))
                         .accessibilityLabel(L("同步进度"))
-                    footerCaption(String(format: L("已处理 %lld / %lld 个文件"),
-                                         Int64(run.completedFiles), Int64(total)))
+                    let countText = String(format: L("已处理 %lld / %lld 个文件"),
+                                           Int64(run.completedFiles), Int64(total))
+                    if let speedText = formattedUploadSpeed(run.uploadBytesPerSecond) {
+                        footerCaption("\(countText) · \(speedText)")
+                            .monospacedDigit()
+                            .accessibilityIdentifier("sync.progress")
+                    } else {
+                        footerCaption(countText)
+                    }
                 } else {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel(L("同步进度"))
+                    if let speedText = formattedUploadSpeed(run.uploadBytesPerSecond) {
+                        footerCaption(speedText)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("sync.progress")
+                    }
                 }
             }
             if !run.message.isEmpty {
@@ -382,6 +406,11 @@ struct NativeSyncSettings: View {
                     .accessibilityIdentifier("sync.status")
             }
         }
+    }
+
+    private func formattedUploadSpeed(_ bytesPerSecond: Int64?) -> String? {
+        guard let bytesPerSecond, bytesPerSecond >= 0 else { return nil }
+        return NativeOfficialCloudStorage.formatBytes(bytesPerSecond, locale: NativeLocalization.locale) + "/s"
     }
 
     @ViewBuilder private var personalConnectionSections: some View {

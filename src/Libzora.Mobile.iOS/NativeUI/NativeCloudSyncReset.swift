@@ -177,6 +177,7 @@ struct NativeCloudSyncResetSheet: View {
                 let result: MessageResult = try await store.request("settings.sync.reset", args)
                 guard !Task.isCancelled, scope == store.account?.scope else { return }
                 store.syncRun = nil
+                store.syncHistory.removeAll()
                 clearSecrets()
                 isPresented = false
                 onReset()

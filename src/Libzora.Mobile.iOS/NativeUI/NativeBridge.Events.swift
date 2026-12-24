@@ -22,6 +22,7 @@ struct NativeEvent: Decodable {
     let completedBytes: Int64?
     let totalBytes: Int64?
     let uploadBytesPerSecond: Int64?
+    let historyEntry: String?
     let indeterminate: Bool?
     let channel: String?
     let sessionId: String?

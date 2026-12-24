@@ -8,6 +8,22 @@ struct NativeBookTransferProgress: Equatable {
     var badgeStatus: Int { isDownload ? 2 : 0 }
 }
 
+struct NativeSyncHistoryEntry: Identifiable, Equatable {
+    let id: UUID
+    let scope: NativeAccountScope
+    let timestamp: Date
+    let message: String
+    let isError: Bool
+
+    init(id: UUID = UUID(), scope: NativeAccountScope, timestamp: Date = Date(), message: String, isError: Bool = false) {
+        self.id = id
+        self.scope = scope
+        self.timestamp = timestamp
+        self.message = message
+        self.isError = isError
+    }
+}
+
 struct NativeSyncRun {
     var id = UUID().uuidString
     let scope: NativeAccountScope
@@ -26,6 +42,7 @@ extension NativeStore {
         guard syncRun?.running != true, scope == account?.scope, !restartRequired else { return }
         let run = NativeSyncRun(scope: scope, providerID: providerID, message: L("正在同步…"))
         syncRun = run
+        appendSyncHistory(L("开始同步"), scope: scope)
         // The app owns this request so closing settings never cancels it.
         Task {
             let args = scope.bridgeArguments.merging(["providerId": providerID, "syncRunId": run.id]) { _, next in next }
@@ -39,6 +56,7 @@ extension NativeStore {
                 // finish silently on success and keep pauses/errors in the footer.
                 current.message = result.success == true ? "" : message
                 syncRun = current
+                appendSyncHistory(message, scope: scope, isError: result.success != true && result.paused != true)
                 bookTransferProgress.removeAll()
                 try? await refreshLibrary()
             } catch {
@@ -46,6 +64,7 @@ extension NativeStore {
                 current.running = false
                 current.message = L("同步失败") + " · " + error.localizedDescription
                 syncRun = current
+                appendSyncHistory(current.message, scope: scope, isError: true)
                 bookTransferProgress.removeAll()
                 try? await refreshLibrary()
             }
@@ -82,9 +101,14 @@ extension NativeStore {
         do { try await refreshLibrary() }
         catch { if failure == nil { failure = error.localizedDescription } }
         guard !Task.isCancelled, account?.scope == expectedScope else { return }
-        if let failure { showToast(failure) }
+        if let failure {
+            if let expectedScope { appendSyncHistory(L("同步失败") + " · " + failure, scope: expectedScope, isError: true) }
+            showToast(failure)
+        }
         else if let outcome, !outcome.message.isEmpty {
-            showToast(outcome.message + (outcome.warning.map { " " + $0 } ?? ""), success: outcome.success == true)
+            let text = outcome.message + (outcome.warning.map { " " + $0 } ?? "")
+            if let expectedScope { appendSyncHistory(text, scope: expectedScope, isError: outcome.success != true) }
+            showToast(text, success: outcome.success == true)
         }
     }
 
@@ -94,7 +118,9 @@ extension NativeStore {
         if event.busy == true {
             // A backend start is emitted only after acquiring the single
             // engine gate. It is authoritative even over a queued UI request.
-            syncRun = NativeSyncRun(id: id, scope: scope, providerID: providerID, message: event.message ?? "")
+            let startMessage = event.message ?? ""
+            syncRun = NativeSyncRun(id: id, scope: scope, providerID: providerID, message: startMessage)
+            appendSyncHistory(startMessage.isEmpty ? L("开始同步") : startMessage, scope: scope)
             return
         }
         // Ignore late outcomes from a run superseded by another request.
@@ -103,6 +129,9 @@ extension NativeStore {
         run.paused = event.status == "paused"
         run.message = event.status == "success" || event.status == "skipped" ? "" : event.message ?? ""
         syncRun = run
+        if event.status != "skipped", let finalMessage = event.message, !finalMessage.isEmpty {
+            appendSyncHistory(finalMessage, scope: scope, isError: event.status == "error")
+        }
         bookTransferProgress.removeAll()
     }
 
@@ -123,6 +152,21 @@ extension NativeStore {
             run.uploadBytesPerSecond = nil
         }
         syncRun = run
+        if let entry = event.historyEntry, !entry.isEmpty {
+            appendSyncHistory(entry, scope: run.scope)
+        }
+    }
+
+    func appendSyncHistory(_ message: String, scope: NativeAccountScope, isError: Bool = false) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let last = syncHistory.last, last.scope == scope, last.message == trimmed, last.isError == isError {
+            return
+        }
+        syncHistory.append(NativeSyncHistoryEntry(scope: scope, message: trimmed, isError: isError))
+        if syncHistory.count > 40 {
+            syncHistory.removeFirst(syncHistory.count - 40)
+        }
     }
 
     func applyBookSyncProgress(_ event: NativeEvent) {

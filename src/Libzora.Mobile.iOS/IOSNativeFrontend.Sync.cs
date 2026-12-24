@@ -169,11 +169,14 @@ internal sealed partial class IOSNativeFrontend
         private long _speedTotal;
         private long _lastCompletedBytes;
         private double _smoothedBytesPerSecond;
+        private string? _lastLoggedUploadFile;
+        private string? _lastLoggedDownloadFile;
 
         public void Report(string message)
         {
             lock (_speedGate) ResetSpeed();
-            Send(message, null, null, null, null);
+            var localized = UiText.Localize(message);
+            Send(message, null, null, null, null, string.IsNullOrWhiteSpace(localized) ? null : localized);
         }
 
         public void Report(S3SyncFileProgress progress)
@@ -188,6 +191,33 @@ internal sealed partial class IOSNativeFrontend
                     ("direction", direction), ("progress", ratio)));
             }
             var uploadBytesPerSecond = SampleUploadSpeed(progress);
+            string? historyEntry = null;
+            if (!string.IsNullOrWhiteSpace(progress.FileName))
+            {
+                if (progress.Stage == S3SyncFileStage.Uploading && !string.Equals(_lastLoggedUploadFile, progress.FileName, StringComparison.Ordinal))
+                {
+                    _lastLoggedUploadFile = progress.FileName;
+                    var totalMb = (progress.TotalBytes > 0 ? progress.TotalBytes : progress.Bytes) / 1_000_000d;
+                    historyEntry = UiText.Get("开始上传 {0}（{1:F1} MB）", progress.FileName, totalMb);
+                }
+                else if (progress.Stage == S3SyncFileStage.Checked && progress.Bytes > 0)
+                {
+                    if (string.Equals(_lastLoggedUploadFile, progress.FileName, StringComparison.Ordinal))
+                        _lastLoggedUploadFile = null;
+                    historyEntry = UiText.Get("已上传 {0}（{1:F1} MB）", progress.FileName, progress.Bytes / 1_000_000d);
+                }
+                else if (progress.Stage == S3SyncFileStage.Downloading && !string.Equals(_lastLoggedDownloadFile, progress.FileName, StringComparison.Ordinal))
+                {
+                    _lastLoggedDownloadFile = progress.FileName;
+                    historyEntry = UiText.Get("正在下载《{0}》…", progress.FileName);
+                }
+                else if (progress.Stage == S3SyncFileStage.Downloaded)
+                {
+                    if (string.Equals(_lastLoggedDownloadFile, progress.FileName, StringComparison.Ordinal))
+                        _lastLoggedDownloadFile = null;
+                    historyEntry = UiText.Get("已下载《{0}》", progress.FileName);
+                }
+            }
             var message = progress.Stage switch
             {
                 S3SyncFileStage.CheckingCloud => UiText.Get("正在检查云端是否已有 {0}…", progress.FileName),
@@ -203,7 +233,7 @@ internal sealed partial class IOSNativeFrontend
             };
             Send(message, progress.Completed, progress.Total,
                 progress.Stage is S3SyncFileStage.Checked or S3SyncFileStage.Downloaded ? 0d : fileProgress,
-                uploadBytesPerSecond);
+                uploadBytesPerSecond, historyEntry);
         }
 
         private long? SampleUploadSpeed(S3SyncFileProgress progress)
@@ -269,12 +299,13 @@ internal sealed partial class IOSNativeFrontend
             _smoothedBytesPerSecond = 0;
         }
 
-        private void Send(string message, int? completed, int? total, double? fileProgress, long? uploadBytesPerSecond) =>
+        private void Send(string message, int? completed, int? total, double? fileProgress, long? uploadBytesPerSecond, string? historyEntry = null) =>
             Publish(Data(("type", "syncProgress"), ("sessionId", runId),
                 ("message", UiText.Localize(message)),
                 ("completedFiles", completed), ("totalFiles", total),
                 ("progress", fileProgress),
-                ("uploadBytesPerSecond", uploadBytesPerSecond)));
+                ("uploadBytesPerSecond", uploadBytesPerSecond),
+                ("historyEntry", historyEntry is null ? null : UiText.Localize(historyEntry))));
     }
 
     private Task<bool> ConfirmLibrarySyncAsync(CancellationToken token) =>

@@ -81,7 +81,6 @@ internal static class IOSMobileHost
             UsesNativeRoot = true,
 #if LIBZORA_FULL_BETA || LIBZORA_OFFICIAL_CLOUD || (DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX)
             OfficialCloudCacheRoot = Path.Combine(CacheDirectory, DataFolder, "official-cloud"),
-            OfficialCloudBackgroundUploader = IOSOfficialCloudBackgroundUploader.Shared,
 #if LIBZORA_FULL_BETA || (DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX)
             UseOfficialCloudSandbox = true,
 #endif

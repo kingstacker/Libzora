@@ -223,12 +223,8 @@ public partial class MainWindow
         Action<CalibreSetupProgress>? progressSink = null)
     {
         if (_calibreSetupBusy) return;
-        if (NetworkEnabledCheck.IsChecked == false)
-        {
-            CalibreSetupStatusText.Text = T("请先开启“允许网络功能”。");
-            return;
-        }
-
+        // Converter and KFX Input are supplied locally with the application.
+        // Preparing them never requires the network permission.
         _calibreSetupBusy = true;
         InstallCalibreButton.IsEnabled = false;
         InstallKfxInputButton.IsEnabled = false;

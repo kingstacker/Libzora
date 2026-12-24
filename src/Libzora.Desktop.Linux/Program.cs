@@ -12,6 +12,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (CalibreSetupService.PrepareBundledConverterForStartup(args)) return;
         AccountServerEndpoints.VerifyDesktopChannel();
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("This Libzora head is for Linux.");
         try

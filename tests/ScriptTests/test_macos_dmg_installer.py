@@ -210,7 +210,20 @@ class MacOSDmgInstallerTests(unittest.TestCase):
             embedded_app = root / "src" / "Libzora.app"
             (embedded_app / "Contents" / "MacOS").mkdir(parents=True)
             main_c = root / "app.c"
-            main_c.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            main_c.write_text('''#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    if (argc != 2 || strcmp(argv[1], "--install-bundled-converter") != 0) return 2;
+    const char *path = getenv("LIBZORA_INSTALLER_PROBE");
+    if (!path) return 3;
+    FILE *file = fopen(path, "w");
+    if (!file) return 4;
+    fputs("converter prepared during install", file);
+    fclose(file);
+    return 0;
+}
+''', encoding="utf-8")
             subprocess.run(
                 ["clang", str(main_c), "-o", str(embedded_app / "Contents" / "MacOS" / "Libzora")],
                 check=True,
@@ -277,6 +290,7 @@ class MacOSDmgInstallerTests(unittest.TestCase):
             (dest_app / "Contents").mkdir(parents=True)
             (dest_app / "Contents" / "stale-marker.txt").write_text("old", encoding="utf-8")
 
+            probe = root / "converter-install-probe.txt"
             subprocess.run(
                 [
                     str(installer_app / "Contents" / "MacOS" / "LibzoraInstaller"),
@@ -284,7 +298,9 @@ class MacOSDmgInstallerTests(unittest.TestCase):
                     "--no-launch", "--no-eject",
                 ],
                 check=True,
+                env={**os.environ, "LIBZORA_INSTALLER_PROBE": str(probe)},
             )
+            self.assertEqual(probe.read_text(), "converter prepared during install")
             self.assertFalse((dest_app / "Contents" / "stale-marker.txt").exists())
             self.assertFalse((dest_apps / "Libzora.app.libzora-old").exists())
             self.assertTrue((dest_app / "Contents" / "MacOS" / "Libzora").is_file())

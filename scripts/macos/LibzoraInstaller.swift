@@ -327,6 +327,7 @@ exit 0
         if canWriteDirectly(to: targetBundleURL) {
             let directResult = runDirectInstall(scriptURL: scriptURL, sourceURL: sourceBundleURL, targetURL: targetBundleURL)
             if directResult.exitCode == 0 {
+                try prepareBundledConverter(targetBundleURL)
                 onProgress?(0.95, strings.stepLaunching)
                 return
             }
@@ -338,7 +339,27 @@ exit 0
         }
 
         try runPrivilegedInstall(scriptURL: scriptURL, sourceURL: sourceBundleURL, targetURL: targetBundleURL)
+        // Run as the original user after any privileged copy has finished;
+        // never extract into root's home or mutate the signed application.
+        try prepareBundledConverter(targetBundleURL)
         onProgress?(0.95, strings.stepLaunching)
+    }
+
+    private static func prepareBundledConverter(_ bundleURL: URL) throws {
+        let process = Process()
+        process.executableURL = bundleURL.appendingPathComponent("Contents/MacOS/Libzora")
+        process.arguments = ["--install-bundled-converter"]
+        process.standardInput = FileHandle.nullDevice
+        // Avoid a pipe deadlock if a third-party helper emits verbose output.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw InstallerError.installFailed(InstallerStrings().isChinese
+                ? "随包转换器准备失败，请重试安装。"
+                : "Could not prepare the bundled converter. Retry installation.")
+        }
     }
 
     private static func runDirectInstall(scriptURL: URL, sourceURL: URL, targetURL: URL) -> (exitCode: Int32, output: String) {

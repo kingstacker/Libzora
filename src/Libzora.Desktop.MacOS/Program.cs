@@ -16,6 +16,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (CalibreSetupService.PrepareBundledConverterForStartup(args)) return;
         AccountServerEndpoints.VerifyDesktopChannel();
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("This Libzora head is for macOS.");
 

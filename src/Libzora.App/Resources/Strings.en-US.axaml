@@ -250,7 +250,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP server</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP username</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB drive</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">ebook-convert is used for format conversion during import and Kindle dictionary imports; leave the path empty to find an installed Calibre automatically.</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">The converter is included with the app; no separate download is needed. Leave the path empty to use it automatically, or choose an installed ebook-convert.</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert path</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">Package book files, covers, library data, and reading records into a .libzora backup with one click. Importing a backup replaces the current library; its contents are verified first.</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">Previous chapter</x:String>
@@ -258,7 +258,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">Next chapter</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">Next page</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">Download</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">Download/install Calibre</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">Prepare converter</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">Download complete</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">Download and update cover</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">Personal bookshelf</x:String>

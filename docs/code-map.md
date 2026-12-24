@@ -245,6 +245,7 @@ Large services are split by responsibility so one change opens one file:
 | `MassStorageKindleDeviceService.*.cs` | detection, books, resources, annotations, device, files |
 | `ComposerCore.cs` + `CellFactory*.cs` | layout core and cell factory |
 | `ImageCropDetector.cs` + `EpubMangaDetector.cs` | bitmap border auto-crop and EPUB fixed/image manga detection |
+| `EpubToPdfService.cs`, `BookFormatConversionService.cs`, `CalibreSetupService.cs` + `CalibreSetupService.TrimmedConverter.cs`, `CalibreMirrorManifest.cs`, `CalibreExecutableLocator.cs`, `scripts/build-calibre-converter.py` | Native zero-bloat EPUB/AZW3/MOBI → PDF conversion via `Libzora.Layout` + SkiaSharp (`SKDocument.CreatePdf`), and compressed offline Calibre/KFX bundles (`CalibreSetupService.BundledConverter.cs`, `scripts/bundle-calibre-converter.py`, `merge-calibre-bundles.py`). Installers invoke `--install-bundled-converter` before launch; per-user installs are hash-specific, while Debian expands into the shared program tree. No runtime downloads. PDF export prefers existing system CFF/Latin fonts to avoid embedding the full bundled CJK font. Tests: `EpubToPdfServiceTests.cs`, `CalibreSetupServiceTests.cs`, `BundledCalibreConverterTests.cs`, `BookFormatConversionServiceTests.cs`, `tests/ScriptTests/test_build_calibre_converter.py`. |
 | `MicroCss*.cs` | hints, borders, parsing, lengths |
 | `VerticalComposer.*.cs` | text, glyphs, debug, cells, images |
 

@@ -227,20 +227,39 @@ results and any diagnostic dumps as non-release artifacts retained for seven
 days. Linux validation cancels superseded runs for the same PR/ref; stable
 release jobs are never automatically cancelled by a newer release.
 
-Calibre is not bundled in any Windows, Linux or macOS archive. It is optional and is
-discovered from the application directory, standard install locations or
-`PATH`, or the user can select `ebook-convert` in Settings. On Debian/Ubuntu,
-the `.deb` lists `calibre` only as a suggested package, so installing Libzora
-does not automatically install it.
+Desktop packages include a compressed, single-architecture headless Calibre
+converter and the original compressed KFX Input plugin. Windows uses ZIP;
+macOS and Linux use `.tar.xz`. `scripts/bundle-calibre-converter.py` builds
+these payloads from pinned Calibre 9.21.0 inputs, strips GUI/Chromium/TTS/FFmpeg,
+records sizes and SHA-256 in a local `manifest.json`, and includes matching
+Calibre source and trimming scripts. Only build machines fetch inputs; users
+never download a separate converter, plugin or full Calibre installation.
+Local inputs can be supplied through `LIBZORA_CALIBRE_INPUT`,
+`LIBZORA_KFX_INPUT` and `LIBZORA_CALIBRE_SOURCE` for offline builds.
 
-The Settings page also offers explicit user-initiated installation buttons.
-Windows downloads the official signed MSI and launches Windows Installer;
-Linux runs calibre's official isolated installer into `~/calibre-bin` without
-root; macOS verifies the official DMG and application signature before placing
-`calibre.app` in `~/Applications`. KFX Input is downloaded from the project's
-mirror when available (calibre's official plugin index otherwise), validated
-as a plugin ZIP and installed with the detected `calibre-customize`. These
-downloads never become part of a Libzora release artifact.
+Installers automatically prepare the converter before launching Libzora, even
+when automatic launch is disabled. Windows and macOS invoke the application's
+headless `--install-bundled-converter` command. macOS compressed data lives in
+`Contents/Resources/CalibreConverter`; extraction goes into the user's support
+directory without changing the sealed `.app`. Immutable SHA-256-specific
+installations and a cross-process lease prevent upgrades from replacing a
+running converter. Debian's `postinst` verifies and expands into
+`/opt/libzora/Calibre`. Portable builds prepare a per-user copy on first launch.
+The Settings preparation action is local and works with network permission off.
+Existing custom/system Calibre paths remain supported. macOS distribution
+builds sign, notarize and staple the converter before compressing it, since
+notarization of the outer app cannot inspect its compressed resources.
+
+PDF output (`EPUB`/`AZW3`/`MOBI` → `PDF`, and `KFX` → `EPUB` → `PDF`) is
+rendered natively via `Libzora.Layout` and SkiaSharp (`EpubToPdfService`), without
+QtWebEngine. Export prefers installed CFF CJK faces (Songti on macOS, Noto CJK
+on Linux) and a separate Latin font, keeping the bundled font as a fallback
+rather than embedding its ~21 MB outline data into every PDF. No new font
+package or reader font change is required; actual PDF font sizes depend on the
+host fonts. KFX Input retains its original plugin source/license and is
+validated and installed locally with `calibre-customize`. Preserve upstream
+runtime licenses and provide the corresponding source materials for retained
+third-party components with distributed releases.
 
 GitHub Actions signs macOS releases with Developer ID, notarizes and staples the
 app, installer and final DMG, and verifies Gatekeeper acceptance before uploading

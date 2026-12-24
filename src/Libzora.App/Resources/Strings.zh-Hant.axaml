@@ -249,7 +249,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP 伺服器</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP 使用者名</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB 磁盤</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">ebook-convert 用於匯入時的格式轉換與 Kindle 詞典匯入；路徑留空時自動查找系統中已安裝的 Calibre。</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">格式轉換器已隨應用提供，無需另行下載；路徑留空時自動使用，也可指定已安裝的 ebook-convert。</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert 路徑</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">一鍵打包書籍檔案、封面、書庫資訊和閱讀記錄，生成 .libzora 備份檔案。匯入備份會覆蓋當前書庫；匯入前會自動校驗備份內容。</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">上一章</x:String>
@@ -257,7 +257,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">下一章</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">下一頁</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">下載</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">下載/安裝 Calibre</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">準備轉換器</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">下載完成</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">下載並更新封面</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">個人電子書架</x:String>

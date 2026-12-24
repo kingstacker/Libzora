@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,10 +19,10 @@ public sealed record CalibreSetupProgress(string Message, long BytesReceived = 0
 public sealed record CalibreSetupResult(string ExecutablePath, string Message);
 
 /// <summary>
-/// User-initiated installer for the external Calibre dependency and KFX Input
-/// plugin. Nothing downloaded here is added to Libzora's own release package.
+/// Prepares the compressed Calibre converter and KFX Input supplied with the
+/// desktop application. Public installation methods do not download components.
 /// </summary>
-public sealed class CalibreSetupService : IDisposable
+public sealed partial class CalibreSetupService : IDisposable
 {
     internal static readonly Uri MirrorManifestUri = new("https://libzora.org/calibre.json");
     internal static readonly Uri WindowsDownloadUri = new("https://calibre-ebook.com/dist/win64");
@@ -58,7 +59,8 @@ public sealed class CalibreSetupService : IDisposable
             operatingSystem,
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
     }
 
     public async Task<CalibreSetupResult> InstallCalibreAsync(
@@ -66,21 +68,14 @@ public sealed class CalibreSetupService : IDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var workDirectory = CreateWorkDirectory();
-        try
-        {
-            if (OperatingSystem.IsWindows())
-                return await InstallWindowsAsync(workDirectory, progress, cancellationToken);
-            if (OperatingSystem.IsMacOS())
-                return await InstallMacOSAsync(workDirectory, progress, cancellationToken);
-            if (OperatingSystem.IsLinux())
-                return await InstallLinuxAsync(workDirectory, progress, cancellationToken);
-            throw new PlatformNotSupportedException("Calibre automatic installation supports Windows, Linux and macOS only.");
-        }
-        finally
-        {
-            TryDeleteDirectory(workDirectory);
-        }
+        var bundle = FindBundledConverterDirectory(AppContext.BaseDirectory)
+            ?? throw new InvalidOperationException("安装包中缺少随包转换器，请重新安装 Libzora 或指定 ebook-convert 路径。");
+        var managedRoot = CalibreExecutableLocator.GetManagedConverterDirectory(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+            ?? throw new InvalidOperationException("无法确定转换器安装目录。");
+        return await InstallBundledConverterAsync(bundle, managedRoot,
+            CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.ProcessArchitecture,
+            verifyMacOsSignature: true, progress, cancellationToken);
     }
 
     public async Task<bool> IsKfxInputInstalledAsync(
@@ -102,7 +97,7 @@ public sealed class CalibreSetupService : IDisposable
             customizer,
             ["--list-plugins"],
             cancellationToken,
-            calibreConfigurationDirectory: Environment.GetEnvironmentVariable("LIBZORA_CALIBRE_CONFIG_DIRECTORY"));
+            calibreConfigurationDirectory: GetSetupCalibreConfigurationDirectory());
         return IsKfxInputListed(listed.ExitCode, listed.Output, listed.Error);
     }
 
@@ -125,9 +120,8 @@ public sealed class CalibreSetupService : IDisposable
         var workDirectory = CreateWorkDirectory();
         try
         {
-            var pluginPath = Path.Combine(workDirectory, "KFX Input.zip");
-            progress?.Report(new CalibreSetupProgress("正在下载 KFX Input 插件…"));
-            await DownloadCalibreArtifactAsync(CalibreMirrorTarget.KfxInputPlugin, KfxInputPluginUri, pluginPath, MaximumPluginDownloadBytes, progress, cancellationToken);
+            var pluginPath = LocateBundledKfxInputPackage(AppContext.BaseDirectory)
+                ?? throw new InvalidOperationException("安装包缺少 KFX Input 插件，请重新安装 Libzora。");
             ValidateKfxPluginPackage(pluginPath);
 
             progress?.Report(new CalibreSetupProgress("正在安装 KFX Input…"));
@@ -135,7 +129,7 @@ public sealed class CalibreSetupService : IDisposable
                 customizer,
                 ["--add-plugin", pluginPath],
                 cancellationToken,
-                calibreConfigurationDirectory: Environment.GetEnvironmentVariable("LIBZORA_CALIBRE_CONFIG_DIRECTORY"));
+                calibreConfigurationDirectory: GetSetupCalibreConfigurationDirectory());
             if (install.ExitCode != 0)
                 throw new InvalidOperationException($"KFX Input 安装失败：{install.Detail}");
 
@@ -143,7 +137,7 @@ public sealed class CalibreSetupService : IDisposable
                 customizer,
                 ["--list-plugins"],
                 cancellationToken,
-                calibreConfigurationDirectory: Environment.GetEnvironmentVariable("LIBZORA_CALIBRE_CONFIG_DIRECTORY"));
+                calibreConfigurationDirectory: GetSetupCalibreConfigurationDirectory());
             if (!IsKfxInputListed(listed.ExitCode, listed.Output, listed.Error))
                 throw new InvalidOperationException("KFX Input 安装完成，但 Calibre 未能识别该插件。");
 

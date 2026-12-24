@@ -133,6 +133,14 @@ for payload_rid in "${payload_rids[@]}"; do
   cp -a "$publish_root/." "$payload_dir/"
   cp "$widget_build/libLibzoraWidgetBridge.dylib" "$payload_dir/"
 
+  # Compressed converter payloads live in Resources, not inside the signed code
+  # tree. Universal packages collect both architectures in the same manifest.
+  converter_stage="$work_root/converter/$payload_rid"
+  python3 -I "$repo_root/scripts/bundle-calibre-converter.py" \
+    --rid "$payload_rid" --output "$converter_stage"
+  python3 -I "$repo_root/scripts/merge-calibre-bundles.py" \
+    "$converter_stage" "$app_root/Contents/Resources/CalibreConverter"
+
   # The MCP server is a separate executable. Merge its unique ASP.NET Core / MCP
   # assemblies into the desktop payload directory to avoid duplicating the .NET
   # runtime, native libraries, and fonts, while keeping mcp/Libzora.McpServer

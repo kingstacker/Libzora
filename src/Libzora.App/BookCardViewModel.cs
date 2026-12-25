@@ -561,8 +561,15 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
         var wasLoaded = _coverLoadAttempted;
         _coverFileStamp = stamp;
         Book = book;
-        Refresh(coverChanged);
-        if (coverChanged && wasLoaded) LoadCover();
+        if (coverChanged && wasLoaded)
+        {
+            Refresh(unloadCover: false);
+            ReloadCover();
+        }
+        else
+        {
+            Refresh(coverChanged);
+        }
     }
 
     public void Refresh(bool unloadCover = true)
@@ -675,6 +682,21 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
         CoverLoadingTask = LoadCoverAsync(Book, version, cancellation);
     }
 
+    /// <summary>
+    /// Re-decodes the cover asynchronously while keeping the existing bitmap
+    /// displayed until the replacement is ready, preventing a blank flash.
+    /// </summary>
+    public void ReloadCover()
+    {
+        if (_disposed) return;
+        _coverLoadAttempted = true;
+        var version = ++_coverVersion;
+        _coverCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        _coverCancellation = cancellation;
+        CoverLoadingTask = LoadCoverAsync(Book, version, cancellation);
+    }
+
     private async Task LoadCoverAsync(Book book, int version, CancellationTokenSource cancellation)
     {
         Bitmap? image = null;
@@ -684,15 +706,18 @@ public sealed class BookCardViewModel : ObservableObject, IDisposable
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_disposed || version != _coverVersion) return;
+                var previous = CoverImage;
                 CoverImage = image;
                 image = null;
                 OnPropertyChanged(nameof(CoverImage));
+                if (!ReferenceEquals(previous, CoverImage))
+                    previous?.Dispose();
             });
         }
         catch (OperationCanceledException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
-            if (version == _coverVersion) _coverLoadAttempted = false;
+            if (version == _coverVersion && CoverImage is null) _coverLoadAttempted = false;
         }
         finally
         {

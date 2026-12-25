@@ -527,24 +527,33 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
                 }
                 orderedCards.Add(card);
             }
-            Books.ReplaceAll(orderedCards);
+            Books.ReplaceAllIfChanged(orderedCards);
 
             if (preProjectedFronts is not null && slotMap is not null)
             {
-                foreach (var card in orderedCards)
-                    card.SetSeriesMembers(null, null, null);
+                var frontIds = new HashSet<Guid>(preProjectedFronts.Count);
                 var shelfCards = new List<BookCardViewModel>(preProjectedFronts.Count);
                 foreach (var front in preProjectedFronts)
                 {
+                    frontIds.Add(front.Id);
                     var frontCard = _bookCards[front.Id];
                     if (slotMap.TryGetValue(front.Id, out var slot) && slot.Members is { Count: > 1 } members)
                     {
                         var memberCards = members.Select(member => _bookCards[member.Id]).ToArray();
                         frontCard.SetSeriesMembers(slot.Key, slot.Title, memberCards);
                     }
+                    else
+                    {
+                        frontCard.SetSeriesMembers(null, null, null);
+                    }
                     shelfCards.Add(frontCard);
                 }
-                ShelfBooks.ReplaceAll(shelfCards);
+                foreach (var card in orderedCards)
+                {
+                    if (!frontIds.Contains(card.Book.Id))
+                        card.SetSeriesMembers(null, null, null);
+                }
+                ShelfBooks.ReplaceAllIfChanged(shelfCards);
             }
             else
             {
@@ -619,6 +628,6 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
             (card, key, title, members) => card.SetSeriesMembers(key, title, members),
             _seriesFronts,
             card => card.Book.ReadingStatus == LibraryReadingStatus.Reading ? card.Book.UpdatedAt : null);
-        ShelfBooks.ReplaceAll(shelf);
+        ShelfBooks.ReplaceAllIfChanged(shelf);
     }
 }

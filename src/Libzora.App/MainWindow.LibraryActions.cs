@@ -347,6 +347,7 @@ public partial class MainWindow
             try { await WaitForS3SyncAsync(_lifetimeCancellation.Token); }
             catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { return; }
         }
+        card = ViewModel.Books.FirstOrDefault(candidate => candidate.Book.Id == card.Book.Id) ?? card;
         if (_backupImportInProgress || _readerCloseInProgress != 0 || _bookOpenInProgress > 0)
         {
             SetTaskStatus(T("正在处理书籍或导入备份，请稍后再打开书籍。"));

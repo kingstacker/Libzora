@@ -31,6 +31,11 @@ public partial class MainWindow
         if (root is null || root.Bounds.Width < 1 || root.Bounds.Height < 1)
             return;
 
+        // Ensure any pending shelf relayout (for example right after an awaited
+        // sync updates book order) has realized visible containers before
+        // resolving the source cover and photographing the shelf.
+        WindowShadowHost.UpdateLayout();
+
         var target = ResolveShelfCoverTarget(card, root);
         var sourceRect = target?.Bounds ?? ReaderOpenTransitionMotion.CenteredSourceRect(root.Bounds.Size);
         var isCentered = target is null;

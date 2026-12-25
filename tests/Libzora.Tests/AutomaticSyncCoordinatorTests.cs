@@ -95,7 +95,7 @@ public sealed class PreferenceBatchTests
     }
 
     [Fact]
-    public void AnnotationsAndBookmarksUseFastOneSecondDebounce()
+    public void AnnotationsAndBookmarksUseFastDebounce()
     {
         var clock = new LocalSyncChanges();
         clock.AutomaticStarted(Now);
@@ -106,12 +106,12 @@ public sealed class PreferenceBatchTests
 
         clock.MarkChanged(LocalDataChangeKind.Annotation, Now);
         Assert.True(clock.HasImmediateDataChanges);
-        Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now));
-        Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddSeconds(1)));
+        Assert.Equal(TimeSpan.FromMilliseconds(250), clock.Delay(Now));
+        Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddMilliseconds(250)));
 
         clock.MarkChanged(LocalDataChangeKind.Bookmark, Now.AddSeconds(2));
         Assert.True(clock.HasImmediateDataChanges);
-        Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now.AddSeconds(2)));
+        Assert.Equal(TimeSpan.FromMilliseconds(250), clock.Delay(Now.AddSeconds(2)));
 
         clock.MarkSynced(clock.BeginPass());
         Assert.False(clock.HasImmediateDataChanges);

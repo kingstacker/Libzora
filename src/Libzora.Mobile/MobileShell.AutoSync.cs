@@ -9,7 +9,7 @@ namespace Libzora.Mobile;
 /// <summary>Coalesces durable local writes without dropping changes made during a transfer.</summary>
 public partial class MobileShell
 {
-    private static readonly TimeSpan LocalLibrarySyncDebounce = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan LocalLibrarySyncDebounce = TimeSpan.FromMilliseconds(250);
     private readonly object _automaticRequestsLock = new();
     private CancellationTokenSource _automaticAccountStop = new();
     private (Guid? User, AccountRegion Region, string Server, long Generation, bool Restart)? _automaticAccount;

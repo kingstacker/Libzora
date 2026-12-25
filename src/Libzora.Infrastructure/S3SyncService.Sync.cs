@@ -26,7 +26,8 @@ public sealed partial class S3SyncService : ISyncService
         ThrowIfInvalid(normalized);
         deviceId = NormalizeDeviceId(deviceId);
 
-        using var session = await EnterTransferAsync(normalized, cancellationToken);
+        using var session = await EnterTransferAsync(normalized, cancellationToken,
+            prefetchSnapshotsExcludeDeviceId: normalized.Provider == SyncProvider.OfficialCloud ? deviceId : null);
         cancellationToken = session?.Token ?? cancellationToken;
         try
         {

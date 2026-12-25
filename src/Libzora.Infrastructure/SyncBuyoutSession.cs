@@ -92,10 +92,12 @@ public sealed class SyncBuyoutSession : IDisposable
 
     // Transfer callers authorize after the queue, never from cached UI state.
     internal AccountChangeScope? RetainedReadScope { get; private set; }
-    public Task<DateTimeOffset?> AuthorizeAsync() => AuthorizeCoreAsync(allowRetainedRead: false);
-    internal Task<DateTimeOffset?> AuthorizeDownloadAsync() => AuthorizeCoreAsync(allowRetainedRead: true);
+    public Task<DateTimeOffset?> AuthorizeAsync() => AuthorizeCoreAsync(allowRetainedRead: false, officialCloudGeneration: null, excludeReadDeviceId: null);
+    internal Task<DateTimeOffset?> AuthorizeAsync(long? officialCloudGeneration, string? excludeReadDeviceId) =>
+        AuthorizeCoreAsync(allowRetainedRead: false, officialCloudGeneration, excludeReadDeviceId);
+    internal Task<DateTimeOffset?> AuthorizeDownloadAsync() => AuthorizeCoreAsync(allowRetainedRead: true, officialCloudGeneration: null, excludeReadDeviceId: null);
 
-    private async Task<DateTimeOffset?> AuthorizeCoreAsync(bool allowRetainedRead)
+    private async Task<DateTimeOffset?> AuthorizeCoreAsync(bool allowRetainedRead, long? officialCloudGeneration, string? excludeReadDeviceId)
     {
         var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
         var checkBeta = _accounts.RequireInternalBetaForCloudSync && _feature is (DeviceFeature.ICloud or DeviceFeature.OfficialR2Sync);
@@ -104,7 +106,12 @@ public sealed class SyncBuyoutSession : IDisposable
         // preserving identical fail-closed authorization order and error messages.
         var betaTask = checkBeta ? _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token) : null;
         var deviceTask = _membership.RefreshAsync(Token, scope);
-        var cloudTask = _feature == DeviceFeature.OfficialR2Sync ? _accounts.GetOfficialCloudStorageAsync(scope, Token) : null;
+        var cloudTask = _feature == DeviceFeature.OfficialR2Sync
+            ? _accounts.GetOfficialCloudStorageAsync(scope, Token,
+                includeDeviceSnapshots: !allowRetainedRead && excludeReadDeviceId is not null,
+                syncGeneration: officialCloudGeneration,
+                excludeReadDeviceId: excludeReadDeviceId)
+            : null;
         if (betaTask is not null && !await betaTask)
         {
             ObserveFaults(deviceTask, cloudTask);

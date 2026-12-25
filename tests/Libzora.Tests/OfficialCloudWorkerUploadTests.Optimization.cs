@@ -94,6 +94,81 @@ public sealed partial class OfficialCloudWorkerUploadTests
     }
 
     [Fact]
+    public async Task SinglePartInitInlinesFirstPartGrantAndSkipsPartRequest()
+    {
+        using var fake = new FakeCloud { InlineFirstPart = true };
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var id = await Engine().StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), new() { DeviceId = SnapshotDevice }, null, default);
+        await transfer.CommitAsync(scope, id, SnapshotKey, true, null, default);
+        Assert.Equal(1, fake.InitCalls);
+        Assert.Equal(0, fake.PartRequests);
+        Assert.Equal(1, fake.CompleteCalls);
+        Assert.Single(fake.WorkerParts);
+    }
+
+    [Fact]
+    public async Task PrefetchedDeviceSnapshotsAndReadUrlsSkipListAndRedirectRoundTrips()
+    {
+        var peerKey = "regions/international/libzora/devices/peer1234/snapshot.bin";
+        var ownKey = "regions/international/libzora/devices/" + SnapshotDevice + "/snapshot.bin";
+        var peerBytes = "LIBZORA-SYNC3-PEER-PAYLOAD-0123456789"u8.ToArray();
+        var peerEtag = $"\"{Guid.NewGuid():N}\"";
+        var ownEtag = $"\"{Guid.NewGuid():N}\"";
+        var workerReadUrl = "https://" + OfficialCloudEndpoints.Worker(sandbox: false)
+            + "/v1/objects?ticket=peerpayloadticket." + new string('A', 43);
+
+        using var fake = new FakeCloud
+        {
+            PrefetchedDeviceSnapshots =
+            [
+                new { key = peerKey, bytes = (long)peerBytes.Length, modifiedAt = DateTimeOffset.UtcNow, eTag = peerEtag, readUrl = workerReadUrl },
+                new { key = ownKey, bytes = 64L, modifiedAt = DateTimeOffset.UtcNow, eTag = ownEtag }
+            ]
+        };
+        var workerDownloadCalls = 0;
+        using var downloadHandler = new DelegatingCallbackHandler(fake.NewEdgeHandler(), (request, _, _) =>
+        {
+            workerDownloadCalls++;
+            Assert.Equal(workerReadUrl, request.RequestUri!.OriginalString);
+            var reply = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(peerBytes) };
+            reply.Content.Headers.ContentLength = peerBytes.Length;
+            return Task.FromResult(reply);
+        });
+        using var accounts = NewAccounts(fake, product: true);
+        var scope = await LoginAsync(accounts);
+        var settings = Settings() with
+        {
+            Enabled = true,
+            ProviderChosenByUser = true,
+            AccountRegion = scope.Region,
+            AccountUserId = scope.AccountId,
+            AccountServerUrl = scope.ServerUrl
+        };
+        var grant = await accounts.GetOfficialCloudStorageAsync(scope, default,
+            includeDeviceSnapshots: true, syncGeneration: 0, excludeReadDeviceId: SnapshotDevice);
+        using var store = new OfficialCloudQaObjectStore(accounts, settings, Path.Combine(_path, "cache"), new(),
+            downloadHandler: downloadHandler, workerHandler: fake.NewEdgeHandler(),
+            sandbox: false, product: true, verifiedCloud: grant);
+
+        // First devices/ listing consumes prefetched snapshots with 0 /objects calls.
+        var listed = await store.ListObjectsAsync("regions/international/libzora/devices/", default);
+        Assert.Equal(2, listed.Count);
+        Assert.Equal(0, fake.ListCalls);
+
+        // Reading peer snapshot uses prefetched readUrl directly with 0 /object 302 calls.
+        using (var read = await store.OpenReadAsync(peerKey, default))
+        {
+            using var ms = new MemoryStream();
+            await read.ResponseStream.CopyToAsync(ms);
+            Assert.Equal(peerBytes, ms.ToArray());
+        }
+        Assert.Equal(0, fake.ObjectReadCalls);
+        Assert.Equal(1, workerDownloadCalls);
+    }
+
+    [Fact]
     public async Task CreateConflictNeverSkipsMutableSnapshotPublication()
     {
         using var fake = new FakeCloud { Fault = "create-conflict" };

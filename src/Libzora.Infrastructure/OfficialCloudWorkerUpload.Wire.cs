@@ -178,11 +178,11 @@ internal sealed partial class OfficialCloudWorkerUpload
 // older account servers are rejected by the uploader, not by read-only quota.
 internal sealed record CloudWorkerCapability(int? Version, bool? UploadEnabled, string? UploadTransport, string? UploadHost,
     long? MaxObjectBytes, long? QuotaBytes, DateTimeOffset? ExpiresAt, bool? NeverExpires = null);
-internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch, int? PartBytes = null);
+internal sealed record CloudWorkerInit(Guid OperationId, string Key, long Bytes, bool CreateOnly, string? IfMatch, int? PartBytes = null, bool? IncludeFirstPart = null);
 internal sealed record CloudWorkerPartRequest(Guid UploadId, int PartNumber);
 internal sealed record CloudWorkerId(Guid UploadId);
 internal sealed record CloudWorkerStatus(Guid UploadId, string? Transport, int PartBytes, int PartCount, string? State,
-    DateTimeOffset? ExpiresAt, DateTimeOffset? CompleteBy, int[]? CompletedParts, long Bytes);
+    DateTimeOffset? ExpiresAt, DateTimeOffset? CompleteBy, int[]? CompletedParts, long Bytes, CloudWorkerGrant? FirstPart = null);
 internal sealed record CloudWorkerGrant(string? Url, Dictionary<string, string>? Headers, int PartNumber, long Offset, int Bytes,
     DateTimeOffset? ExpiresAt);
 

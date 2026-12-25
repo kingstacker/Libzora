@@ -139,20 +139,23 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     }
                     ReportPartProgress(1, Volatile.Read(ref partProgress[0]));
                     var remaining = missing.AsMemory();
+                    var inlineFirstPart = state.PartCount == 1 ? state.FirstPart : null;
                     // On cold-start or slow links, send the lowest missing part sequentially first
                     // so slow networks commit full-bandwidth checkpoints instead of stalling two parts.
                     while (!remaining.IsEmpty && ShouldUseExclusiveSlot(manifest.Bytes, activePartBytes))
                     {
                         var next = remaining.Span[0];
                         await UploadPartAsync(scope, state.UploadId, directory, manifest.Bytes, activePartBytes, file,
-                            next, hashes.Parts[next - 1], sent => ReportPartProgress(next, sent), token);
+                            next, hashes.Parts[next - 1], sent => ReportPartProgress(next, sent),
+                            next == 1 ? inlineFirstPart : null, token);
                         remaining = remaining[1..];
                     }
                     if (!remaining.IsEmpty)
                     {
                         await Parallel.ForEachAsync(remaining.ToArray(), new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
                             (number, partToken) => UploadPartAsync(scope, state.UploadId, directory, manifest.Bytes, activePartBytes, file,
-                                number, hashes.Parts[number - 1], sent => ReportPartProgress(number, sent), partToken));
+                                number, hashes.Parts[number - 1], sent => ReportPartProgress(number, sent),
+                                number == 1 ? inlineFirstPart : null, partToken));
                     }
 
                     // Every missing part has an authenticated 204 receipt. The control
@@ -178,7 +181,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     }
 
     private async ValueTask UploadPartAsync(AccountChangeScope scope, Guid uploadId, string directory, long bytes, int partBytes, FileStream file,
-        int number, byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
+        int number, byte[] expectedPartHash, Action<long> onPartBytesSent, CloudWorkerGrant? inlineGrant, CancellationToken token)
     {
         var offset = checked((long)(number - 1) * partBytes);
         var count = (int)Math.Min(partBytes, bytes - offset);
@@ -197,7 +200,8 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 {
                     using var slot = await AcquireWorkerSlotAsync(bytes, partBytes, token);
                     onPartBytesSent(0);
-                    await TransferPartAsync(scope, uploadId, directory, number, offset, buffer, count, expectedPartHash, onPartBytesSent, token);
+                    await TransferPartAsync(scope, uploadId, directory, number, offset, buffer, count, expectedPartHash, onPartBytesSent,
+                        attempt == 0 ? inlineGrant : null, token);
                     return;
                 }
                 catch (TransientUploadException) when (attempt < 2 && !token.IsCancellationRequested)
@@ -222,13 +226,21 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     }
 
     private async Task TransferPartAsync(AccountChangeScope scope, Guid uploadId, string directory, int number, long offset, byte[] buffer, int count,
-        byte[] expectedPartHash, Action<long> onPartBytesSent, CancellationToken token)
+        byte[] expectedPartHash, Action<long> onPartBytesSent, CloudWorkerGrant? inlineGrant, CancellationToken token)
     {
-        using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
-            EncodeControl(new CloudWorkerPartRequest(uploadId, number), CloudWorkerJson.Default.CloudWorkerPartRequest), token);
-        RequireStatus(ticketReply);
-        if (ticketReply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
-        var grant = await AccountService.ReadOfficialCloudUploadControlAsync(ticketReply, CloudWorkerJson.Default.CloudWorkerGrant, token);
+        CloudWorkerGrant grant;
+        if (inlineGrant is not null)
+        {
+            grant = inlineGrant;
+        }
+        else
+        {
+            using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
+                EncodeControl(new CloudWorkerPartRequest(uploadId, number), CloudWorkerJson.Default.CloudWorkerPartRequest), token);
+            RequireStatus(ticketReply);
+            if (ticketReply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
+            grant = await AccountService.ReadOfficialCloudUploadControlAsync(ticketReply, CloudWorkerJson.Default.CloudWorkerGrant, token);
+        }
         var ticket = ValidateGrant(grant, number, offset, count);
         await _accounts.RequireOfficialCloudUploadScopeAsync(scope, _accountOrigin, token);
 

@@ -45,7 +45,7 @@ public sealed class LocalSyncChanges
             var isReadingOnly = kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats;
             if (!isReadingOnly)
                 _lastImmediateDataVersion = _lastDataVersion;
-            _dataDue = now.AddSeconds(isReadingOnly ? 3 : 1);
+            _dataDue = isReadingOnly ? now.AddSeconds(3) : now.AddMilliseconds(250);
         }
     }
 

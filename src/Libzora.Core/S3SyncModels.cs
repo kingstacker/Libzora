@@ -280,6 +280,14 @@ public sealed record S3SyncStatusSummary(
 public sealed record S3SyncOptions
 {
     public string? ConfirmedDeletionFingerprint { get; init; }
+
+    /// <summary>
+    /// Book file currently open in the reader. When set, sync holds back this
+    /// book's live in-progress reading position (retaining the previously
+    /// published baseline entry) so mid-reading annotation/bookmark syncs do
+    /// not push or overwrite reading progress until the user exits the book.
+    /// </summary>
+    public Guid? DeferredProgressBookFileId { get; init; }
 }
 
 public sealed class S3SyncDeletionConfirmationRequiredException(

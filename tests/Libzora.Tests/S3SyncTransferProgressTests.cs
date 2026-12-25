@@ -183,6 +183,99 @@ public sealed class S3SyncTransferProgressTests
         }
     }
 
+    [Fact]
+    public async Task DeferredProgressBookFileIdHoldsBackReadingPositionWhileSyncingAnnotationsAndFlushesOnExit()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"libzora-sync-defer-progress-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var pathsA = new AppPaths(Path.Combine(root, "device-a"));
+            var pathsB = new AppPaths(Path.Combine(root, "device-b"));
+            pathsA.EnsureDirectories();
+            pathsB.EnsureDirectories();
+
+            var store = new MemorySyncObjectStore();
+            var libraryA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+            await libraryA.InitializeAsync();
+            var readerA = new ReaderDataService(pathsA);
+            await readerA.InitializeAsync();
+            var samplePath = Path.Combine(root, "book.txt");
+            await File.WriteAllTextAsync(samplePath, "第一章\n用于验证阅读中批注立即同步、阅读位置仅退出书籍时才同步。", Encoding.UTF8);
+            var import = await libraryA.ImportAsync([samplePath]);
+            var bookId = Assert.Single(import.Items, i => i.Succeeded).BookId!.Value;
+            var fileA = Assert.Single((await libraryA.GetBookAsync(bookId))!.Files);
+
+            var settings = new S3SyncSettings
+            {
+                Provider = SyncProvider.S3,
+                Enabled = true,
+                ProviderChosenByUser = true,
+                AccessKey = "k",
+                SecretKey = "s",
+                Bucket = "b",
+                Region = "us-east-1",
+                Prefix = "libzora",
+                EncryptionKey = "test-defer-progress-key",
+                DownloadBookFilesOnSync = false
+            };
+
+            var syncA = new S3SyncService(pathsA, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var storedA = await syncA.LoadSettingsAsync();
+            var libraryB = new SqliteBookLibraryService(pathsB, new BookMetadataService());
+            await libraryB.InitializeAsync();
+            var readerB = new ReaderDataService(pathsB);
+            await readerB.InitializeAsync();
+            var syncB = new S3SyncService(pathsB, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var storedB = await syncB.LoadSettingsAsync();
+
+            // Baseline: both devices start at progress 10%.
+            await readerA.SaveProgressAsync(new ReaderProgressRow(
+                bookId, fileA.Id, "chapter1.xhtml", null, 0, 100, 10, 1, DateTimeOffset.UtcNow.AddMinutes(-10)));
+            Assert.False((await syncA.SyncAsync(storedA.DeviceId, settings)).IsPartial);
+            Assert.False((await syncB.SyncAsync(storedB.DeviceId, settings)).IsPartial);
+            var fileB = Assert.Single(Assert.Single((await libraryB.SearchPageAsync(pageIndex: 0, pageSize: 20)).Books).Files);
+            Assert.Equal(10, (await readerB.GetProgressAsync(fileB.Id))!.ProgressPercent);
+
+            // While reading on Device A: user turns pages to 45% and adds an annotation.
+            await readerA.SaveProgressAsync(new ReaderProgressRow(
+                bookId, fileA.Id, "chapter1.xhtml", null, 0, 450, 45, 1, DateTimeOffset.UtcNow));
+            await readerA.SaveAnnotationAsync(new ReaderAnnotation
+            {
+                Id = Guid.NewGuid(),
+                BookId = bookId,
+                BookFileId = fileA.Id,
+                ChapterPath = "chapter1.xhtml",
+                StartOffset = 0,
+                EndOffset = 6,
+                SelectedText = "验证阅读中",
+                Color = "#FFD54F",
+                UnderlineStyle = "highlight",
+                Note = "mid-reading note",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+
+            // Mid-reading sync passes DeferredProgressBookFileId = fileA.Id:
+            // annotation syncs immediately, reading progress stays at baseline 10%.
+            Assert.False((await syncA.SyncAsync(storedA.DeviceId, settings,
+                options: new S3SyncOptions { DeferredProgressBookFileId = fileA.Id })).IsPartial);
+            Assert.False((await syncB.SyncAsync(storedB.DeviceId, settings)).IsPartial);
+            Assert.Single(await readerB.GetAnnotationsAsync(fileB.Id));
+            Assert.Equal(10, (await readerB.GetProgressAsync(fileB.Id))!.ProgressPercent);
+
+            // User exits the book on Device A (DeferredProgressBookFileId = null):
+            // now the 45% reading position syncs to Device B.
+            Assert.False((await syncA.SyncAsync(storedA.DeviceId, settings)).IsPartial);
+            Assert.False((await syncB.SyncAsync(storedB.DeviceId, settings)).IsPartial);
+            Assert.Equal(45, (await readerB.GetProgressAsync(fileB.Id))!.ProgressPercent);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
     private sealed class CaptureProgress(
         ConcurrentQueue<S3SyncFileProgress> events,
         Action<S3SyncRemoteApplied>? onRemoteApplied = null)

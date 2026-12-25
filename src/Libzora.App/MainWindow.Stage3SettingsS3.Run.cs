@@ -205,9 +205,18 @@ public partial class MainWindow
                         Dispatcher.UIThread.Post(ApplyEarlyReaderRefresh);
                 });
             refreshAfterFailure = true;
+            var deferredProgressBookFileId = !_s3SyncExitInProgress && ReaderRoot.IsVisible
+                ? _readerBookFile?.Id
+                : null;
             var result = await SyncDeletionCoordinator.RunAsync(
                 (options, syncToken) => _s3SyncService.SyncAsync(
-                    _s3SyncStoredSettings.DeviceId, settings, progress, syncToken, options),
+                    _s3SyncStoredSettings.DeviceId,
+                    settings,
+                    progress,
+                    syncToken,
+                    deferredProgressBookFileId is { } deferredId
+                        ? (options ?? new S3SyncOptions()) with { DeferredProgressBookFileId = deferredId }
+                        : options),
                 async (exception, syncToken) =>
                 {
                     _s3DeletionConfirmationPending = true;

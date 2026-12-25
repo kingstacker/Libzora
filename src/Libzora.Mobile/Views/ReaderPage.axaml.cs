@@ -45,6 +45,7 @@ public partial class ReaderPage : UserControl
     private EpubReaderDocument? _epubDocument;
     private EpubProgressiveSession? _epubPreparationSession;
     private BookFile? _bookFile;
+    internal Guid? CurrentBookFileId => _bookFile?.Id;
     private string? _epubPath;
     private int _chapterIndex;
     private int _pdfPage = 1;

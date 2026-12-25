@@ -37,34 +37,8 @@ public partial class MainWindow
             HideReaderAnnotationHoverPopup();
             await RefreshReaderBookmarksAsync(token);
             await UpdateReaderBookmarkIndicatorAsync();
-
-            if (!ReaderRoot.IsVisible || _readerBookFile?.Id != file.Id) return;
-            var syncedMarker = await _readerData.GetSyncedPositionMarkerAsync(file.Id, token);
-            if (syncedMarker is null) return;
-            if (_readerHandledSyncedMarkerAt is { } handled && syncedMarker.SyncedAt <= handled) return;
-            _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
-
-            var live = BuildDesktopLiveProgressRow();
-            if (live is null) return;
-
-            if (AreSameDesktopReadingPosition(live, syncedMarker))
-            {
-                await _readerData.ClearSyncedPositionMarkerAsync(file.Id, token);
-                return;
-            }
-
-            var aheadCandidate = syncedMarker.PreviousLocalProgress is { } recordedAhead
-                && IsDesktopProgressAheadOfRemote(recordedAhead, syncedMarker)
-                && !IsDesktopProgressAheadOfRemote(live, recordedAhead)
-                ? recordedAhead
-                : live;
-            if (IsDesktopProgressAheadOfRemote(aheadCandidate, syncedMarker))
-            {
-                await PromptDesktopSyncedPositionConflictAsync(aheadCandidate, syncedMarker, token);
-                return;
-            }
-
-            await JumpDesktopReaderToSyncedMarkerAsync(syncedMarker, token);
+            // Do not jump reading position or pop up a position-conflict prompt
+            // mid-reading; synced reading positions are applied when opening a book.
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

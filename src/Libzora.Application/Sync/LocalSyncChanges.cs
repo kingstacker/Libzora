@@ -80,6 +80,13 @@ public sealed class LocalSyncChanges
 
     public bool CanFlushAtExit(DateTimeOffset now) => HasPendingChanges && now >= _serverNotBefore;
 
+    /// <summary>Clears local data debounce (e.g. when exiting a book) while still respecting server throttles.</summary>
+    public void FlushDataDebounce(DateTimeOffset now)
+    {
+        if (_lastDataVersion > _syncedVersion && _dataDue > now)
+            _dataDue = now;
+    }
+
     /// <summary>
     /// Delay before honoring a server SSE remote-change notification. Respects
     /// explicit server rate-limit backoff while bypassing the routine 2-minute

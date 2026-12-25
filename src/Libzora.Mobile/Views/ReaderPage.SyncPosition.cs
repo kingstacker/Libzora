@@ -30,38 +30,8 @@ public partial class ReaderPage
             _bookmarks.Clear();
             _bookmarks.AddRange(freshBookmarks);
             RefreshPositionPresentation(notifyNative: true);
-
-            var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile.Id, _lifetime.Token);
-            if (_disposed || syncedMarker is null) return;
-            if (_handledSyncedMarkerAt is { } handled && syncedMarker.SyncedAt <= handled) return;
-            _handledSyncedMarkerAt = syncedMarker.SyncedAt;
-
-            var live = BuildCurrentLiveProgressRow();
-            if (live is null) return;
-
-            if (AreSameReadingPosition(live, syncedMarker))
-            {
-                await _modules.Reader.Data.ClearSyncedPositionMarkerAsync(_bookFile.Id, _lifetime.Token);
-                return;
-            }
-
-            // If either the current live reading position or the pre-sync local
-            // position recorded on the marker is further ahead than the synced
-            // position, ask the user which position to keep.
-            var aheadCandidate = syncedMarker.PreviousLocalProgress is { } recordedAhead
-                && IsLocalProgressAheadOfRemote(recordedAhead, syncedMarker)
-                && !IsLocalProgressAheadOfRemote(live, recordedAhead)
-                ? recordedAhead
-                : live;
-            if (IsLocalProgressAheadOfRemote(aheadCandidate, syncedMarker))
-            {
-                await PromptSyncedPositionConflictAsync(aheadCandidate, syncedMarker);
-                return;
-            }
-
-            // Remote synced position is ahead of our current position: jump
-            // smoothly and plant the "上次阅读位置" flag until the user turns a page.
-            await JumpToSyncedMarkerAsync(syncedMarker);
+            // Do not jump reading position or pop up a position-conflict prompt
+            // mid-reading; synced reading positions are applied when opening a book.
         }
         catch (OperationCanceledException) when (_disposed || _lifetime.IsCancellationRequested)
         {

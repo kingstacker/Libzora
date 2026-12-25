@@ -597,36 +597,20 @@ public sealed partial class S3SyncService
         }
         snapshot.BookReflections = reflections;
 
-        var progress = new List<S3SyncProgress>(
-            fullScanNonAnnotationTables ? 0 : baseline.Progress.Count);
-        var progressIndex = new Dictionary<Guid, int>();
-        if (!fullScanNonAnnotationTables)
+        // ReaderProgress is tiny (at most one row per book file); scan it in
+        // full so progress held back while reading is always captured on the
+        // next sync after exiting the book, regardless of SnapshotWatermark.
+        var progress = new List<S3SyncProgress>();
+        using (var command = CreateCommand(connection, transaction, """
+            SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
+                   ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
+            FROM ReaderProgress;
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            foreach (var source in baseline.Progress)
-            {
-                if (recorded.ContainsKey(VersionKey("progress", source.BookFileId.ToString("N")))) continue;
-                progressIndex[source.BookFileId] = progress.Count;
-                progress.Add(source);
-            }
-        }
-        var progressSql = fullScanNonAnnotationTables
-            ? """
-              SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                     ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
-              FROM ReaderProgress;
-              """
-            : """
-              SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                     ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
-              FROM ReaderProgress WHERE UpdatedAt > $since;
-              """;
-        using (var command = CreateCommand(connection, transaction, progressSql))
-        {
-            if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                var row = new S3SyncProgress
+                progress.Add(new S3SyncProgress
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderProgress.BookId"),
                     BookFileId = ParseGuid(reader.GetString(1), "ReaderProgress.BookFileId"),
@@ -638,14 +622,7 @@ public sealed partial class S3SyncService
                     FlowMode = reader.GetInt32(7),
                     UpdatedAt = ParseTimestamp(reader.GetString(8)),
                     ContentPositionJson = NullableString(reader, 9)
-                };
-                if (progressIndex.TryGetValue(row.BookFileId, out var index))
-                    progress[index] = row;
-                else
-                {
-                    progressIndex[row.BookFileId] = progress.Count;
-                    progress.Add(row);
-                }
+                });
             }
         }
         snapshot.Progress = progress;

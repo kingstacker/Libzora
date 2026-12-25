@@ -143,6 +143,7 @@ public partial class MainWindow
                     else if (HasPendingS3LocalChanges || _lastS3SyncAt is null
                         || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30))
                     {
+                        _localSyncChanges.FlushDataDebounce(DateTimeOffset.UtcNow);
                         _ = RunLifecycleS3SyncAsync();
                     }
                 }

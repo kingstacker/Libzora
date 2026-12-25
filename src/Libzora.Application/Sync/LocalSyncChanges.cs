@@ -8,6 +8,7 @@ public sealed class LocalSyncChanges
     private long _version;
     private long _syncedVersion;
     private long _lastDataVersion;
+    private long _lastImmediateDataVersion;
     private DateTimeOffset _dataDue;
     private DateTimeOffset _firstPreference;
     private DateTimeOffset _lastPreference;
@@ -19,6 +20,7 @@ public sealed class LocalSyncChanges
     private int _retryAttempt;
 
     public bool HasPendingChanges => _version != _syncedVersion;
+    public bool HasImmediateDataChanges => _lastImmediateDataVersion > _syncedVersion;
     public long CaptureVersion() => _version;
     public long BeginPass()
     {
@@ -40,7 +42,10 @@ public sealed class LocalSyncChanges
         else
         {
             _lastDataVersion = ++_version;
-            _dataDue = now.AddSeconds(5);
+            var isReadingOnly = kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats;
+            if (!isReadingOnly)
+                _lastImmediateDataVersion = _lastDataVersion;
+            _dataDue = now.AddSeconds(isReadingOnly ? 3 : 1);
         }
     }
 
@@ -74,6 +79,14 @@ public sealed class LocalSyncChanges
     }
 
     public bool CanFlushAtExit(DateTimeOffset now) => HasPendingChanges && now >= _serverNotBefore;
+
+    /// <summary>
+    /// Delay before honoring a server SSE remote-change notification. Respects
+    /// explicit server rate-limit backoff while bypassing the routine 2-minute
+    /// automatic-sync cooldown so cross-device edits arrive promptly.
+    /// </summary>
+    public TimeSpan RemotePushDelay(DateTimeOffset now) =>
+        _serverNotBefore > now ? _serverNotBefore - now : TimeSpan.Zero;
 
     public TimeSpan Delay(DateTimeOffset now)
     {

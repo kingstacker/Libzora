@@ -50,9 +50,14 @@ public partial class MainWindow
             }
             return false;
         }
-        if (_readerDocument is not null || _readerIsPdf || _bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+        if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
         {
             if (!silent) SetS3SyncStatus(() => T("请先返回书库，再执行同步。"), silent: false);
+            return false;
+        }
+        if (!silent && (_readerDocument is not null || _readerIsPdf))
+        {
+            SetS3SyncStatus(() => T("请先返回书库，再执行同步。"), silent: false);
             return false;
         }
 
@@ -304,9 +309,34 @@ public partial class MainWindow
             _s3SyncCompletion?.TrySetResult(succeeded);
             _s3SyncCompletion = null;
             SetS3SyncControlsBusy(false);
-            // A write during any pass (manual, startup or timer) needs another
-            // deadline. Never acknowledge a newer version on partial success.
-            ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+            // A write or remote SSE signal that landed while the network
+            // operation was running needs one follow-up pass. Never acknowledge
+            // a newer version on partial success.
+            if (_pendingRemoteSyncAfterCurrentSync && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
+            {
+                if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+                {
+                    _pendingRemoteSyncAfterCurrentSync = false;
+                    _pendingRemoteSyncAfterReader = true;
+                }
+                else
+                {
+                    var remoteDelay = _localSyncChanges.RemotePushDelay(DateTimeOffset.UtcNow);
+                    if (remoteDelay == TimeSpan.Zero)
+                    {
+                        _pendingRemoteSyncAfterCurrentSync = false;
+                        Dispatcher.UIThread.Post(() => _ = RunRemotePushS3SyncAsync());
+                    }
+                    else
+                    {
+                        ScheduleS3LocalChangeSync(remoteDelay);
+                    }
+                }
+            }
+            else
+            {
+                ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+            }
         }
 
         return succeeded;

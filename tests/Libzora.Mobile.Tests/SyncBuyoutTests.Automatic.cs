@@ -173,6 +173,37 @@ public sealed partial class SyncBuyoutTests
             return true;
         }, default);
 
+    [Fact]
+    public Task ReadingProgressDefersUntilExitWhileAnnotationsSyncImmediately() =>
+        _session.Session.Dispatch(async () =>
+        {
+            var (services, preferences) = AutomaticHost();
+            using var modules = MobileComposition.Create(services);
+            var shell = new MobileShell(modules, services, preferences);
+            await SaveAutomaticConnectionAsync(modules);
+            _store.Finish.TrySetResult();
+
+            var handler = typeof(MobileShell).GetMethod("OnLocalSyncDataChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            handler.Invoke(shell, [null, new LocalDataChangedEventArgs(LocalDataChangeKind.ReadingProgress)]);
+            handler.Invoke(shell, [null, new LocalDataChangedEventArgs(LocalDataChangeKind.ReadingStats)]);
+            await DrainAutomaticAsync();
+            var hasPending = (bool)typeof(MobileSync).GetProperty("HasPendingChanges", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(shell.Sync)!;
+            Assert.True(hasPending);
+            Assert.Equal(0, _store.Opens);
+
+            // Reader exit flushes the deferred progress immediately.
+            shell.RequestReaderExitSync();
+            await DrainAutomaticAsync();
+            Assert.Equal(1, _store.Opens);
+
+            // Annotations still trigger immediate automatic sync.
+            handler.Invoke(shell, [null, new LocalDataChangedEventArgs(LocalDataChangeKind.Annotation)]);
+            await DrainAutomaticAsync();
+            Assert.Equal(2, _store.Opens);
+            return true;
+        }, default);
+
     private (MobileServices Services, MobilePreferencesStore Preferences) AutomaticHost()
     {
         var services = _host with { UsesNativeRoot = true, NetworkAccess = new MobileNetworkAccess(true) };

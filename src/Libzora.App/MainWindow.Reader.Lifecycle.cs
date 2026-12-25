@@ -133,12 +133,18 @@ public partial class MainWindow
             finally
             {
                 Interlocked.Exchange(ref _readerCloseInProgress, 0);
-                if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy
-                    && (_pendingRemoteSyncAfterReader || HasPendingS3LocalChanges || _lastS3SyncAt is null
-                        || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30)))
+                if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy)
                 {
-                    _pendingRemoteSyncAfterReader = false;
-                    _ = RunLifecycleS3SyncAsync();
+                    if (_pendingRemoteSyncAfterReader)
+                    {
+                        _pendingRemoteSyncAfterReader = false;
+                        _ = RunRemotePushS3SyncAsync();
+                    }
+                    else if (HasPendingS3LocalChanges || _lastS3SyncAt is null
+                        || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30))
+                    {
+                        _ = RunLifecycleS3SyncAsync();
+                    }
                 }
             }
         }

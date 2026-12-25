@@ -12,6 +12,7 @@ public partial class MainWindow
     private AccountChangeScope? _internalBetaSyncScope;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
     private bool _pendingRemoteSyncAfterReader;
+    private bool _pendingRemoteSyncAfterCurrentSync;
     private bool _s3SyncProviderSelectedByUser;
     private bool _wasOfficialSyncSelected;
 
@@ -184,13 +185,19 @@ public partial class MainWindow
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             if (_lifetimeCancellation.IsCancellationRequested || !IsAutomaticS3SyncReady()) return;
-            if (_readerDocument is not null || _readerIsPdf || _bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+            if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
             {
                 _pendingRemoteSyncAfterReader = true;
                 return;
             }
+            if (_s3SyncBusy)
+            {
+                _pendingRemoteSyncAfterCurrentSync = true;
+                return;
+            }
             _pendingRemoteSyncAfterReader = false;
-            _ = RunLifecycleS3SyncAsync();
+            _pendingRemoteSyncAfterCurrentSync = false;
+            _ = RunRemotePushS3SyncAsync();
         });
     }
 

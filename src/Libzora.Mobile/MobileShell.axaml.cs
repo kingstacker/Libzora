@@ -71,7 +71,10 @@ public partial class MobileShell : UserControl
         if (services.PreferredLanguages is { } preferredLanguages)
             UiLanguage = new MobileUiLanguageService(preferences, preferredLanguages);
         Covers = new CoverCache(modules.Paths);
-        Sync = new MobileSync(modules);
+        Sync = new MobileSync(modules)
+        {
+            ActiveReadingBookFileIdProvider = () => _realtimeForeground ? VisibleReaderPage?.CurrentBookFileId : null
+        };
         modules.Library.Books.DataChanged += OnLocalSyncDataChanged;
         modules.Reader.Data.DataChanged += OnLocalSyncDataChanged;
         modules.Accounts.Service.StatusChanged += OnAutomaticSyncAccountChanged;

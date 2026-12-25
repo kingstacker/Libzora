@@ -296,6 +296,14 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
             UpdatedAt = DateTimeOffset.UtcNow
         };
         await data.SaveAnnotationAsync(syncedAnnotation);
+        await UpsertMarkerViaSyncStoreAsync(
+            scope.Paths,
+            book.Id,
+            file.Id,
+            "pdf:page:3",
+            2,
+            0,
+            null);
 
         await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
         await ReaderTests.Render();
@@ -303,6 +311,9 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         Assert.Contains(scope.Window.ReaderAnnotations, item => item.Id == syncedAnnotation.Id);
         var applied = PdfField<ReaderAnnotation[]>(pdf, "_annotations");
         Assert.Contains(applied, item => item.Id == syncedAnnotation.Id && item.Note == "pdf synced note");
+        // Live mid-reading sync must NOT jump page or pop up a position-conflict prompt.
+        Assert.Equal(1, pdf.PageNumber);
+        Assert.False(scope.Get<Control>("ConfirmationOverlay").IsVisible);
     });
 
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 5000)

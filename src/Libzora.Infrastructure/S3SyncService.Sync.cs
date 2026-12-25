@@ -51,6 +51,8 @@ public sealed partial class S3SyncService : ISyncService
                 cancellationToken,
                 state.LastUploadedSnapshot,
                 state.SnapshotWatermark);
+            var deferredProgressBookFileId = options?.DeferredProgressBookFileId;
+            ApplyDeferredReadingProgress(local, state.LastUploadedSnapshot, deferredProgressBookFileId);
             local.TombstonesPrunedBefore = state.LastUploadedSnapshot?.TombstonesPrunedBefore;
             StampLocalSettings(local.Settings!, state.LastUploadedSnapshot?.Settings, deviceId, state.PendingAppVersions);
             var recordedDeletionTimes = local.LocalDeletionTimes;
@@ -217,6 +219,7 @@ public sealed partial class S3SyncService : ISyncService
             var finalSnapshot = await CaptureConvergedSnapshotAsync(
                 deviceId, local.Tombstones, convergedBase, remoteAnnotationIds,
                 databaseResult.ConsolidatedDuplicates, cancellationToken);
+            ApplyDeferredReadingProgress(finalSnapshot, state.LastUploadedSnapshot, deferredProgressBookFileId);
             // Preserve the exact winning versions; only edits made after the
             // merge receive new stamps during this final capture.
             StampLocalSettings(finalSnapshot.Settings!, mergedSettings, deviceId);
@@ -369,5 +372,18 @@ public sealed partial class S3SyncService : ISyncService
             ResetEncryptionSession();
             _syncGate.Release();
         }
+    }
+
+    private static void ApplyDeferredReadingProgress(
+        S3SyncSnapshot snapshot,
+        S3SyncSnapshot? previousBaseline,
+        Guid? deferredBookFileId)
+    {
+        if (deferredBookFileId is not { } fileId || fileId == Guid.Empty)
+            return;
+        snapshot.Progress.RemoveAll(item => item.BookFileId == fileId);
+        var baselineProgress = previousBaseline?.Progress.FirstOrDefault(item => item.BookFileId == fileId);
+        if (baselineProgress is not null)
+            snapshot.Progress.Add(baselineProgress);
     }
 }

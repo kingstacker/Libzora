@@ -50,6 +50,7 @@ public sealed class MobileSync(ApplicationModules modules)
     }
 
     public DateTimeOffset LastRunAt { get; private set; } = DateTimeOffset.MinValue;
+    public Func<Guid?>? ActiveReadingBookFileIdProvider { get; set; }
 
     /// <returns>Null when the user, or a background pass, declines a deletion.</returns>
     public async Task<S3SyncResult?> RunAsync(
@@ -132,8 +133,16 @@ public sealed class MobileSync(ApplicationModules modules)
                 _deletionTrackingReady = true;
             }
 
+            var deferredProgressBookFileId = ActiveReadingBookFileIdProvider?.Invoke();
             var result = await SyncDeletionCoordinator.RunAsync(
-                (options, token) => sync.SyncAsync(stored.DeviceId, stored.Settings, progress, token, options),
+                (options, token) => sync.SyncAsync(
+                    stored.DeviceId,
+                    stored.Settings,
+                    progress,
+                    token,
+                    deferredProgressBookFileId is { } deferredId
+                        ? (options ?? new S3SyncOptions()) with { DeferredProgressBookFileId = deferredId }
+                        : options),
                 confirmDeletion,
                 cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();

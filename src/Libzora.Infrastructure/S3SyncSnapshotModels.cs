@@ -348,6 +348,10 @@ internal sealed class S3SyncState
     // snapshot is not re-uploaded, so other devices do not download it again (official cloud traffic is metered).
     public string? LastSnapshotContentHash { get; set; }
     public DateTimeOffset? LastSnapshotUploadAt { get; set; }
+    // Fingerprint of all remote peer snapshot objects (key + LastModified + size) after the last clean sync.
+    // When both remote peers and local snapshot are unchanged, OfficialCloud syncs can short-circuit cleanly.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LastRemoteSnapshotsFingerprint { get; set; }
 }
 
 // Hybrid logical clock version for a portable row or tombstone. Older clients

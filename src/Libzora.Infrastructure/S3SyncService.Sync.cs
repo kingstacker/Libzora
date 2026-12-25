@@ -70,9 +70,36 @@ public sealed partial class S3SyncService : ISyncService
             using var client = CreateStore(normalized, session);
             var snapshotObjects = await ListSnapshotObjectsAsync(client, normalized, cancellationToken);
             var snapshotKeys = snapshotObjects.Select(item => item.Key).ToList();
+            var ownSnapshotPresent = snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId));
             // A removed remote baseline (including a remotely wiped library) invalidates local presence hints.
-            if (normalized.Provider == SyncProvider.OfficialCloud && !snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId)))
+            if (normalized.Provider == SyncProvider.OfficialCloud && !ownSnapshotPresent)
                 state.KnownUploadedBlobKeys.Clear();
+
+            var remoteFingerprint = ComputeRemoteSnapshotsFingerprint(snapshotObjects, normalized, deviceId);
+            if (await TryShortCircuitUnchangedSyncAsync(
+                    normalized,
+                    state,
+                    local,
+                    ownSnapshotPresent,
+                    remoteFingerprint,
+                    detectedDeletions.Count,
+                    cancellationToken))
+            {
+                progress?.Report(UiText.Get("同步快照没有变化，跳过上传。"));
+                var otherDeviceCount = snapshotObjects
+                    .Where(item => !IsSnapshotKeyForDevice(item.Key, normalized, deviceId))
+                    .Select(item => item.Key)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                return new S3SyncResult(
+                    otherDeviceCount,
+                    0,
+                    0,
+                    0,
+                    0,
+                    false,
+                    null);
+            }
 
             // Validate remote encryption before uploading any local bytes.
             progress?.Report(UiText.Get("正在读取其他设备的同步快照…"));
@@ -257,12 +284,12 @@ public sealed partial class S3SyncService : ISyncService
                 client, normalized, finalSnapshot, state, remoteOnlyFileHashes, progress, cancellationToken);
             if (deferSnapshot)
             {
+                state.LastRemoteSnapshotsFingerprint = null;
                 await SaveStateAsync(state, cancellationToken);
                 return BuildResult(null);
             }
 
             var contentHash = SnapshotContentHash(finalSnapshot);
-            var ownSnapshotPresent = snapshotKeys.Any(key => IsSnapshotKeyForDevice(key, normalized, deviceId));
             if (ownSnapshotPresent && state.LastSnapshotContentHash == contentHash
                 && state.LastSnapshotUploadAt is { } published && DateTimeOffset.UtcNow - published < SnapshotRepublishInterval)
             {
@@ -285,6 +312,9 @@ public sealed partial class S3SyncService : ISyncService
             state.StorageIdentity = storageIdentity;
             state.LastSyncAt = DateTimeOffset.UtcNow;
             state.LastUploadedSnapshot = finalSnapshot;
+            state.LastRemoteSnapshotsFingerprint = uploadWarning is null && !databaseResult.IsPartial
+                ? remoteFingerprint
+                : null;
             state.PendingBlobNamingSalts = null;
             state.PendingAppVersions = null;
             state.Tombstones = finalSnapshot.Tombstones;
@@ -372,6 +402,87 @@ public sealed partial class S3SyncService : ISyncService
             ResetEncryptionSession();
             _syncGate.Release();
         }
+    }
+
+    private async Task<bool> TryShortCircuitUnchangedSyncAsync(
+        S3SyncSettings settings,
+        S3SyncState state,
+        S3SyncSnapshot local,
+        bool ownSnapshotPresent,
+        string? remoteFingerprint,
+        int detectedDeletionCount,
+        CancellationToken cancellationToken)
+    {
+        if (settings.Provider != SyncProvider.OfficialCloud
+            || !ownSnapshotPresent
+            || remoteFingerprint is null
+            || !string.Equals(state.LastRemoteSnapshotsFingerprint, remoteFingerprint, StringComparison.Ordinal)
+            || state.LastUploadedSnapshot is not { } baseline
+            || string.IsNullOrEmpty(state.LastSnapshotContentHash)
+            || state.LastSnapshotUploadAt is not { } published
+            || state.PendingBlobNamingSalts is { Length: > 0 }
+            || state.PendingAppVersions is { Count: > 0 }
+            || detectedDeletionCount > 0
+            || HasForwardCompatibleData(baseline))
+        {
+            return false;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (now < published || now - published >= SnapshotRepublishInterval)
+            return false;
+
+        if (state.LastRemoteCleanupAt is not { } lastCleanup
+            || now < lastCleanup
+            || now - lastCleanup >= TimeSpan.FromDays(1))
+        {
+            return false;
+        }
+
+        if ((await ReadPendingTerminalPurgesAsync(cancellationToken)).Count > 0)
+            return false;
+
+        var savedSalts = local.BlobNamingSalts;
+        var savedPurges = local.TerminalPurges;
+        try
+        {
+            local.BlobNamingSalts = baseline.BlobNamingSalts;
+            local.TerminalPurges = baseline.TerminalPurges;
+            var localHash = SnapshotContentHash(local);
+            return string.Equals(localHash, state.LastSnapshotContentHash, StringComparison.Ordinal);
+        }
+        finally
+        {
+            local.BlobNamingSalts = savedSalts;
+            local.TerminalPurges = savedPurges;
+        }
+    }
+
+    private string? ComputeRemoteSnapshotsFingerprint(
+        IReadOnlyList<SyncObjectMetadata> snapshotObjects,
+        S3SyncSettings settings,
+        string localDeviceId)
+    {
+        if (!ProviderCapabilities(settings).ReliableLastModified)
+            return null;
+
+        var peerObjects = snapshotObjects
+            .Where(item => !IsSnapshotKeyForDevice(item.Key, settings, localDeviceId))
+            .OrderBy(item => item.Key, StringComparer.Ordinal)
+            .ToArray();
+        var builder = new StringBuilder();
+        foreach (var item in peerObjects)
+        {
+            if (item.LastModified is not { } modified)
+                return null;
+            builder.Append(item.Key)
+                .Append('|')
+                .Append(modified.UtcTicks)
+                .Append('|')
+                .Append(item.SizeBytes ?? -1)
+                .Append('\n');
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
     }
 
     private static void ApplyDeferredReadingProgress(

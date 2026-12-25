@@ -60,12 +60,123 @@ public sealed class OfficialCloudPresenceOptimizationTests : IDisposable
         Assert.Equal("libzora/objects/encrypted/kept", Assert.Single(loaded.KnownUploadedBlobKeys));
     }
 
-    private sealed class Factory(Store store) : ISyncProviderFactory
+    [Fact]
+    public async Task UnchangedOfficialCloudSyncShortCircuitsWithoutMergingOrUploading()
+    {
+        var paths = new AppPaths(_root);
+        paths.EnsureDirectories();
+        var store = new FullStore();
+        var protector = new TestHelpers.PlaintextSecretProtector();
+        var engine = new S3SyncService(
+            paths,
+            protector,
+            SyncProviderRegistry.CreateDefault().Register(new Factory(store)),
+            new AllowAllFeatures());
+        var settings = new S3SyncSettings
+        {
+            Enabled = true,
+            Provider = SyncProvider.OfficialCloud,
+            AccountRegion = AccountRegion.International,
+            AccountUserId = Guid.NewGuid(),
+            AccountServerUrl = "https://api.libzora.org",
+            Prefix = "libzora",
+            EncryptionKey = "synthetic-noop-fastpath-key"
+        };
+        var deviceId = Guid.NewGuid().ToString("N");
+
+        var library = new SqliteBookLibraryService(paths, new BookMetadataService());
+        await library.InitializeAsync();
+        await new ReaderDataService(paths).InitializeAsync();
+
+        // Sync #1: baseline sync + daily cleanup stamp.
+        var first = await engine.SyncAsync(deviceId, settings);
+        Assert.Null(first.Warning);
+        Assert.True(store.Puts >= 1);
+
+        // Sync #2: nothing changed locally or remotely -> fast-path short-circuit.
+        store.Reads = 0;
+        store.Puts = 0;
+        var messages = new List<string>();
+        var second = await engine.SyncAsync(deviceId, settings, new Progress<string>(messages.Add));
+        Assert.False(second.Changed);
+        Assert.Null(second.Warning);
+        Assert.Equal(0, store.Reads);
+        Assert.Equal(0, store.Puts);
+        Assert.DoesNotContain(messages, m => m.Contains("正在合并书籍和阅读数据", StringComparison.Ordinal));
+        Assert.DoesNotContain(messages, m => m.Contains("正在上传本地书籍文件", StringComparison.Ordinal));
+
+        // Sync #3: remote peer snapshot appears -> must NOT short-circuit.
+        var peerId = Guid.NewGuid().ToString("N");
+        var peerKey = $"{settings.Prefix}/devices/{peerId}/snapshot.bin";
+        var ownKey = $"{settings.Prefix}/devices/{deviceId}/snapshot.bin";
+        store.InjectCopy(ownKey, peerKey, DateTimeOffset.UtcNow.AddSeconds(2));
+        var third = await engine.SyncAsync(deviceId, settings);
+        Assert.Null(third.Warning);
+        Assert.Equal(1, store.Reads);
+
+        // Sync #4: peer unchanged again -> short-circuits with 0 reads and 0 puts.
+        store.Reads = 0;
+        store.Puts = 0;
+        var fourth = await engine.SyncAsync(deviceId, settings);
+        Assert.False(fourth.Changed);
+        Assert.Equal(0, store.Reads);
+        Assert.Equal(0, store.Puts);
+
+        // Sync #5: local book added -> must NOT short-circuit and uploads new snapshot.
+        var epubPath = Path.Combine(_root, "noop-test.txt");
+        await File.WriteAllTextAsync(epubPath, "hello fast path");
+        await library.ImportAsync([epubPath]);
+        var fifth = await engine.SyncAsync(deviceId, settings);
+        Assert.Null(fifth.Warning);
+        Assert.True(store.Puts >= 1);
+    }
+
+    private sealed class AllowAllFeatures : IDeviceFeatureAccess
+    {
+        public Task EnsureFeatureAsync(DeviceFeature feature, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class Factory(ISyncObjectStore store) : ISyncProviderFactory
     {
         public SyncProviderDescriptor Descriptor { get; } = new(SyncProvider.OfficialCloud, "official-cloud", "Fixture", new());
         public ISyncObjectStore Create(S3SyncSettings settings) => store;
         public string BuildStorageIdentity(S3SyncSettings settings) => "fixture";
         public bool IsSameRemoteDirectory(S3SyncSettings left, S3SyncSettings right) => true;
+    }
+
+    private sealed class FullStore : ISyncObjectStore
+    {
+        private readonly Dictionary<string, (byte[] Data, DateTimeOffset Modified)> _objects = new(StringComparer.Ordinal);
+        public int Reads, Puts;
+        public void InjectCopy(string fromKey, string toKey, DateTimeOffset modified) =>
+            _objects[toKey] = (_objects[fromKey].Data.ToArray(), modified);
+        public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<string>>(_objects.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(key => key, StringComparer.Ordinal).ToArray());
+        public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<SyncObjectMetadata>>(_objects
+                .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value.Modified, pair.Value.Data.Length))
+                .ToArray());
+        public Task<bool> ExistsAsync(string key, CancellationToken token) => Task.FromResult(_objects.ContainsKey(key));
+        public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0)
+        {
+            Reads++;
+            if (!_objects.TryGetValue(key, out var item)) throw new SyncObjectNotFoundException(key);
+            var stream = new MemoryStream(item.Data, writable: false);
+            return Task.FromResult(new SyncObjectRead(stream, item.Data.Length, stream));
+        }
+        public Task PutAsync(string key, Stream input, string contentType, CancellationToken token, string? knownSha256 = null)
+        {
+            Puts++;
+            using var ms = new MemoryStream();
+            input.CopyTo(ms);
+            _objects[key] = (ms.ToArray(), DateTimeOffset.UtcNow);
+            return Task.CompletedTask;
+        }
+        public Task DeleteAsync(string key, CancellationToken token) { _objects.Remove(key); return Task.CompletedTask; }
+        public Task TestWriteAsync(string prefix, CancellationToken token) => Task.CompletedTask;
+        public void Dispose() { }
     }
     private sealed class Store : ISyncObjectStore
     {

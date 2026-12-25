@@ -17,7 +17,8 @@ internal sealed partial class IOSNativeFrontend
         var runId = Guid.NewGuid().ToString();
         var progress = new NativeAutomaticSyncProgress(runId, () =>
             Publish(Data(("type", "syncRun"), ("sessionId", runId), ("providerId", stored.Settings.EffectiveProviderId),
-                ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…")))));
+                ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…")))),
+            OnNativeRemoteSyncApplied);
         using var background = new IOSBackgroundWork.SyncLease(token);
         try
         {
@@ -66,7 +67,11 @@ internal sealed partial class IOSNativeFrontend
             : UiText.Get("同步完成，当前已是最新。"))
         + (result.Warning is { } warning ? " " + UiText.Localize(warning) : "");
 
-    private sealed class NativeAutomaticSyncProgress(string runId, Action begin) : IProgress<string>, IProgress<S3SyncFileProgress>
+    private sealed class NativeAutomaticSyncProgress(
+        string runId,
+        Action begin,
+        Action<S3SyncRemoteApplied>? onRemoteApplied = null)
+        : IProgress<string>, IProgress<S3SyncFileProgress>, IProgress<S3SyncRemoteApplied>
     {
         private readonly NativeSyncProgress _progress = new(runId);
         private int _started;
@@ -74,6 +79,7 @@ internal sealed partial class IOSNativeFrontend
         private void Begin() { if (Interlocked.Exchange(ref _started, 1) == 0) begin(); }
         public void Report(string message) { Begin(); _progress.Report(message); }
         public void Report(S3SyncFileProgress progress) { Begin(); _progress.Report(progress); }
+        public void Report(S3SyncRemoteApplied applied) { Begin(); onRemoteApplied?.Invoke(applied); }
     }
 }
 #endif

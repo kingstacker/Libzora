@@ -138,6 +138,7 @@ public partial class MainWindow
             UpdateS3SyncIndicator(S3SyncIndicatorState.Syncing);
             SetS3SyncStatus(() => T("正在同步到 {0}…", settings.ProviderName), silent);
             BeginS3SyncLiveTracking(settings.ProviderName);
+            Guid? earlyRefreshedReaderBookFileId = null;
             var progress = new DesktopSyncProgress(
                 message =>
                 {
@@ -181,6 +182,27 @@ public partial class MainWindow
                         ApplyBookProgress();
                     else
                         Dispatcher.UIThread.Post(ApplyBookProgress);
+                },
+                remoteApplied =>
+                {
+                    if (!remoteApplied.Changed
+                        || !ReferenceEquals(_s3SyncCancellation, cancellation)
+                        || token.IsCancellationRequested)
+                        return;
+                    void ApplyEarlyReaderRefresh()
+                    {
+                        if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                            return;
+                        if (ReaderRoot.IsVisible && _readerBookFile is { } openFile)
+                        {
+                            earlyRefreshedReaderBookFileId = openFile.Id;
+                            _ = RefreshOpenReaderAfterS3SyncAsync();
+                        }
+                    }
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyEarlyReaderRefresh();
+                    else
+                        Dispatcher.UIThread.Post(ApplyEarlyReaderRefresh);
                 });
             refreshAfterFailure = true;
             var result = await SyncDeletionCoordinator.RunAsync(
@@ -210,6 +232,13 @@ public partial class MainWindow
             _lastS3SyncAt = DateTimeOffset.UtcNow;
             _lastS3SyncResult = result;
 
+            // Refresh the active reader immediately before heavier library-wide
+            // refreshes when it wasn't already refreshed on early remote merge.
+            var skipOpenReader = earlyRefreshedReaderBookFileId is { } refreshedFileId
+                && _readerBookFile?.Id == refreshedFileId;
+            if (!skipOpenReader && ReaderRoot.IsVisible)
+                await RefreshOpenReaderAfterS3SyncAsync();
+
             if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
                 await RefreshSettingsAfterS3SyncAsync(token);
 
@@ -226,7 +255,7 @@ public partial class MainWindow
             // Sync applies remote reading data directly to SQLite, so the
             // ReaderDataService change event is not raised. Refresh the
             // visible reader-facing views after every completed sync.
-            await RefreshS3AffectedViewsAsync();
+            await RefreshS3AffectedViewsAsync(skipOpenReader: true);
             refreshAfterFailure = false;
             var warningMessage = result.Warning;
             var isPartial = result.IsPartial;
@@ -350,11 +379,13 @@ public partial class MainWindow
         UpdateLibraryUi();
     }
 
-    private async Task RefreshS3AffectedViewsAsync()
+    private async Task RefreshS3AffectedViewsAsync(bool skipOpenReader = false)
     {
         // S3 merges write the reader database directly, so ReaderDataService
         // does not emit its local change event. Keep every reader-facing view
         // and the open reader itself in sync even when already visible.
+        if (!skipOpenReader && ReaderRoot.IsVisible)
+            await RefreshOpenReaderAfterS3SyncAsync();
         MarkReadingMaterialsDirty();
         if (ReadingDashboardPage.IsVisible)
             await RefreshReadingDashboardAsync();
@@ -364,8 +395,6 @@ public partial class MainWindow
             await RefreshBookReflectionDetailsAsync(_selectedCard.Book.Id);
         if (SettingsTrashExpander.IsExpanded)
             await RefreshTrashItemsAsync();
-        if (ReaderRoot.IsVisible)
-            await RefreshOpenReaderAfterS3SyncAsync();
     }
 
     private async Task RefreshSettingsAfterS3SyncAsync(CancellationToken cancellationToken)
@@ -411,11 +440,15 @@ public partial class MainWindow
             if (shelfItem.HasSyncTransferProgress) shelfItem.SetSyncTransferProgress(null);
     }
 
-    private sealed class DesktopSyncProgress(Action<string> onMessage, Action<S3SyncFileProgress> onFile)
-        : IProgress<string>, IProgress<S3SyncFileProgress>
+    private sealed class DesktopSyncProgress(
+        Action<string> onMessage,
+        Action<S3SyncFileProgress> onFile,
+        Action<S3SyncRemoteApplied>? onRemoteApplied = null)
+        : IProgress<string>, IProgress<S3SyncFileProgress>, IProgress<S3SyncRemoteApplied>
     {
         public void Report(string value) => onMessage(value);
         public void Report(S3SyncFileProgress value) => onFile(value);
+        public void Report(S3SyncRemoteApplied value) => onRemoteApplied?.Invoke(value);
     }
 
     // Basic settings auto-save (WinUI reference MainWindow.Productivity.cs):

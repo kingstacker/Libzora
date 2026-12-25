@@ -309,47 +309,66 @@ public sealed partial class NativePdfReaderHost
 
         var size = GetUnrotatedPageSize(page);
         var isDark = _palette.Page.R < 80;
-        var accent = isDark ? Color.FromArgb(225, 245, 158, 11) : Color.FromArgb(225, 217, 119, 6);
+        var accent = isDark ? Color.FromArgb(238, 245, 158, 11) : Color.FromArgb(238, 217, 119, 6);
         var accentBrush = new SolidColorBrush(accent);
-        var borderPen = new Pen(new SolidColorBrush(Color.FromArgb(200, _palette.Page.R, _palette.Page.G, _palette.Page.B)), 1);
+        var borderPen = new Pen(new SolidColorBrush(Color.FromArgb(215, _palette.Page.R, _palette.Page.G, _palette.Page.B)), 1);
+        var foregroundBrush = new SolidColorBrush(isDark ? Color.FromRgb(28, 25, 23) : Colors.White);
+        var label = string.IsNullOrWhiteSpace(marker.Label) ? "上次阅读位置" : marker.Label.Trim();
 
+        double poleX;
+        double poleTop;
+        double poleBottom;
         if (TryParsePdfPanY(marker.Fragment, out var panYFraction) && panYFraction is > 0.03 and < 0.95)
         {
-            var y = Math.Clamp(panYFraction * size.Height, 6, Math.Max(6, size.Height - 6));
-            var guidePen = new Pen(
-                new SolidColorBrush(Color.FromArgb(140, accent.R, accent.G, accent.B)),
-                1.25,
-                new DashStyle([5, 4], 0));
-            context.DrawLine(guidePen, new Point(14, y), new Point(size.Width - 6, y));
-
-            var tag = new StreamGeometry();
-            using (var gc = tag.Open())
-            {
-                gc.BeginFigure(new Point(0, y - 5), true);
-                gc.LineTo(new Point(10, y - 5));
-                gc.LineTo(new Point(15, y));
-                gc.LineTo(new Point(10, y + 5));
-                gc.LineTo(new Point(0, y + 5));
-                gc.EndFigure(true);
-            }
-            context.DrawGeometry(accentBrush, borderPen, tag);
-            return;
+            var y = Math.Clamp(panYFraction * size.Height, 12, Math.Max(12, size.Height - 8));
+            poleX = 12;
+            poleTop = Math.Max(4, y - 16);
+            poleBottom = y + 4;
+        }
+        else
+        {
+            poleX = 14;
+            poleTop = 6;
+            poleBottom = 28;
         }
 
-        const double width = 14;
-        const double height = 24;
-        var x = Math.Max(6, size.Width - width - 16);
-        var ribbon = new StreamGeometry();
-        using (var gc = ribbon.Open())
+        // Planted flagpole + base dot at the position start.
+        context.FillRectangle(accentBrush, new Rect(poleX - 1, poleTop, 2, Math.Max(10, poleBottom - poleTop)));
+        context.DrawEllipse(accentBrush, null, new Point(poleX, poleBottom), 2.4, 2.4);
+
+        // Banner pill with crisp flag icon + "上次阅读位置" label.
+        var formatted = new FormattedText(
+            label,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            Typeface.Default,
+            10,
+            foregroundBrush);
+        const double padX = 6;
+        const double iconW = 9;
+        const double iconH = 9;
+        const double gap = 4;
+        var badgeH = Math.Max(18, formatted.Height + 4);
+        var badgeW = padX + iconW + gap + formatted.Width + padX;
+        var badgeX = Math.Clamp(poleX - 1, 4, Math.Max(4, size.Width - badgeW - 6));
+        var badgeY = Math.Clamp(poleTop - 1, 4, Math.Max(4, size.Height - badgeH - 4));
+        var badgeRect = new Rect(badgeX, badgeY, badgeW, badgeH);
+        context.DrawRectangle(accentBrush, borderPen, badgeRect, 4.5, 4.5);
+
+        var iconX = badgeRect.X + padX;
+        var iconY = badgeRect.Y + (badgeRect.Height - iconH) * 0.5;
+        var iconPolePen = new Pen(foregroundBrush, 1.2);
+        context.DrawLine(iconPolePen, new Point(iconX + 1, iconY), new Point(iconX + 1, iconY + iconH));
+        var pennant = new StreamGeometry();
+        using (var gc = pennant.Open())
         {
-            gc.BeginFigure(new Point(x, 0), true);
-            gc.LineTo(new Point(x + width, 0));
-            gc.LineTo(new Point(x + width, height));
-            gc.LineTo(new Point(x + width * 0.5, height - 5.5));
-            gc.LineTo(new Point(x, height));
+            gc.BeginFigure(new Point(iconX + 1.4, iconY + 0.3), true);
+            gc.LineTo(new Point(iconX + iconW, iconY + 2.8));
+            gc.LineTo(new Point(iconX + 1.4, iconY + 5.5));
             gc.EndFigure(true);
         }
-        context.DrawGeometry(accentBrush, borderPen, ribbon);
+        context.DrawGeometry(foregroundBrush, null, pennant);
+        context.DrawText(formatted, new Point(iconX + iconW + gap, badgeRect.Y + (badgeRect.Height - formatted.Height) * 0.5));
     }
 
     private static bool TryParsePdfPanY(string? fragment, out double panY)

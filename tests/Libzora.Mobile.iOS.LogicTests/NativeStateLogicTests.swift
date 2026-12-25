@@ -604,6 +604,9 @@ struct NativeStateLogicTests {
         check(NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
                   ready: false, frameReady: false, frameRevision: 0, acknowledgedRevision: nil, hasError: true),
               "Loading errors can reveal the reader error controls")
+        check(NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
+                  ready: false, frameReady: false, frameRevision: 0, acknowledgedRevision: nil, hasError: false, isDownloading: true),
+              "Undownloaded books open immediately into the download progress screen")
 
         // Swipe-to-delete policy for reading materials.
         let phoneWidth: CGFloat = 342

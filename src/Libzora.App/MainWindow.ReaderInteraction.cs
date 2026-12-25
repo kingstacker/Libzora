@@ -76,7 +76,8 @@ public partial class MainWindow
                 marker.ChapterIndex,
                 marker.ScrollPosition,
                 marker.Fragment,
-                ReaderContentPosition.Validate(marker.ContentPosition));
+                ReaderContentPosition.Validate(marker.ContentPosition),
+                UiText.Get("上次阅读位置"));
 
     private void ClearActiveReaderSyncedMarker(bool clearPersisted = true)
     {

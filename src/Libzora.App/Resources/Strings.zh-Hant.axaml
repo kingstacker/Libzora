@@ -1,4 +1,17 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.KeyConfigured">同步金鑰已設定。</x:String>
+    <x:String x:Key="Sync.ChangeKey">更改同步金鑰</x:String>
+    <x:String x:Key="Sync.CancelKeyEdit">取消更改</x:String>
+    <x:String x:Key="Ui.Auto.775CE60B79B92CCE">更改金鑰前請先關閉同步。</x:String>
+    <x:String x:Key="Ui.Auto.58CDAC3C1605CB50">更改金鑰不會修改雲端既有資料的金鑰；若忘記官方雲端金鑰，請先重置雲端資料。</x:String>
+    <x:String x:Key="Ui.Auto.1A35CCF9AAC93124">官方雲端連線逾時，請檢查網路或代理設定後重試。</x:String>
+    <x:String x:Key="Ui.Auto.CEAC411A97F8C9DB">無法解析官方雲端伺服器位址，請檢查網路或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.57D2E623DE1176A1">無法連線至官方雲端伺服器，請檢查網路或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.D44C4AAE5BB1C20E">官方雲端安全連線失敗，請檢查系統時間或代理設定。</x:String>
+    <x:String x:Key="Ui.Auto.BCADA818DCB304DD">官方雲端連線中斷，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.6DB427314ED0394A">官方雲端服務尚未啟用，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.738FACEE94EE570F">雲端物件正在處理，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.541B4FCB2AB20395">官方雲端服務暫時無法使用（HTTP {0}），請稍後重試。</x:String>
     <x:String x:Key="Ui.Auto.AEF38BB3BC958832">官方雲端上傳已達到本週期安全上限，請等待冷卻結束後重試。</x:String>
     <x:String x:Key="Ui.Auto.586A8C55E4050670">官方雲端下載已達到本週期安全上限，請等待冷卻結束後重試。</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">雲端同步已重置，請設定新金鑰並重新確認同步。</x:String>
@@ -249,7 +262,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP 伺服器</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP 使用者名</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB 磁盤</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">ebook-convert 用於匯入時的格式轉換與 Kindle 詞典匯入；路徑留空時自動查找系統中已安裝的 Calibre。</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">格式轉換器已隨應用提供，無需另行下載；路徑留空時自動使用，也可指定已安裝的 ebook-convert。</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert 路徑</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">一鍵打包書籍檔案、封面、書庫資訊和閱讀記錄，生成 .libzora 備份檔案。匯入備份會覆蓋當前書庫；匯入前會自動校驗備份內容。</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">上一章</x:String>
@@ -257,7 +270,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">下一章</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">下一頁</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">下載</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">下載/安裝 Calibre</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">準備轉換器</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">下載完成</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">下載並更新封面</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">個人電子書架</x:String>
@@ -4055,4 +4068,20 @@
     <x:String x:Key="Ui.Auto.5E98939CB8D63BFA">距「{0}」還差 {1}</x:String>
     <x:String x:Key="Ui.Auto.2A1D9519D00A95BE">{0} 小時</x:String>
     <x:String x:Key="Ui.Auto.3CDE3F0AE16CF4BB">{0} 小時 {1} 分鐘</x:String>
+    <x:String x:Key="Ui.Auto.01679253DADE46B3">正在同步</x:String>
+    <x:String x:Key="Ui.Auto.E1836D29EEE89F2E">同步日誌</x:String>
+    <x:String x:Key="Ui.Auto.2CCD68F256D5A5E3">暫無同步記錄</x:String>
+    <x:String x:Key="Ui.Auto.8DABF1DF8CA75D05">開始同步</x:String>
+    <x:String x:Key="Ui.Auto.5D34661013EA3ABB">開始上傳 {0}（{1:F1} MB）</x:String>
+    <x:String x:Key="Ui.Auto.8C4D3179CA5A7311">已上傳 {0}（{1:F1} MB）</x:String>
+    <x:String x:Key="Ui.Auto.6A1DFF5A67B97F22">已下載《{0}》</x:String>
+    <x:String x:Key="Ui.Auto.747D6099ACB4D4FC">正在檢查雲端是否已有 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.BB8D7B114FAE75A6">正在校驗 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.C2BF650BD47CF7E7">正在加密 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.23660C35AB7F7832">正在上傳 {0}（{1:F1} / {2:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.D3E381D235011D2B">正在上傳 {0}（{1:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.16180FF7C4077167">正在下載《{0}》（{1:F1} / {2:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.4677659F7F0130C2">已處理 {0} / {1} 個檔案</x:String>
+    <x:String x:Key="Ui.Auto.9806B683BAE4A6D1">正在同步，完成後將重新整理快照統計。</x:String>
+    <x:String x:Key="Ui.Auto.ACC49E4E60C0347E">上次閱讀位置</x:String>
 </ResourceDictionary>

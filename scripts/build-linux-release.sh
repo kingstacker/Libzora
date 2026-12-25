@@ -44,6 +44,9 @@ if [[ ! -f "$publish_root/Libzora.McpServer" || ! -L "$publish_root/mcp/Libzora.
 fi
 chmod 0755 "$publish_root/Libzora.McpServer"
 
+python3 -I "$repo_root/scripts/bundle-calibre-converter.py" \
+  --rid "$rid" --output "$publish_root/CalibreConverter"
+
 cp "$repo_root/LICENSE" "$publish_root/LICENSE"
 cp "$repo_root/docs/cross-platform.md" "$publish_root/LINUX-README.md"
 tar -C "$publish_root" -czf "$output_root/Libzora-$version-$rid.tar.gz" .
@@ -66,7 +69,7 @@ Architecture: $deb_arch
 Maintainer: kingstacker
 Depends: libfontconfig1, libice6, libsm6, libsecret-tools, libwebkit2gtk-4.1-0 | libwpewebkit-2.0-1
 Recommends: udisks2
-Suggests: calibre, libwpewebkit-2.0-1
+Suggests: libwpewebkit-2.0-1
 Description: Personal ebook library, reader and Kindle manager
  Libzora combines a local ebook library, reading, conversion and
  mounted USB Kindle management in an Avalonia desktop application.
@@ -90,6 +93,31 @@ Terminal=false
 Categories=Office;Viewer;
 StartupWMClass=libzora
 EOF
+
+# Debian installation expands the compressed runtime once into the shared
+# read-only program tree. Portable archives prepare a per-user copy on launch.
+cat > "$package_root/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+  archive="$(/usr/bin/find /opt/libzora/CalibreConverter -maxdepth 1 -name 'calibre-converter-*-linux-*.tar.xz' -type f)"
+  [ -n "$archive" ]
+  stage="$(mktemp -d /opt/libzora/.calibre-install.XXXXXX)"
+  trap 'rm -rf "$stage"' EXIT
+  (cd /opt/libzora/CalibreConverter && sha256sum -c SHA256SUMS.txt)
+  /usr/bin/tar -xJf "$archive" -C "$stage"
+  [ ! -L /opt/libzora/Calibre ]
+  backup="/opt/libzora/.calibre-previous"
+  [ ! -e "$backup" ]
+  if [ -d /opt/libzora/Calibre ]; then /bin/mv /opt/libzora/Calibre "$backup"; fi
+  if ! /bin/mv "$stage/calibre-converter" /opt/libzora/Calibre; then
+    if [ -d "$backup" ]; then /bin/mv "$backup" /opt/libzora/Calibre; fi
+    exit 1
+  fi
+  /bin/rm -rf "$backup"
+fi
+EOF
+chmod 0755 "$package_root/DEBIAN/postinst"
 
 dpkg-deb --build --root-owner-group "$package_root" \
   "$output_root/libzora_${version}_${deb_arch}.deb"

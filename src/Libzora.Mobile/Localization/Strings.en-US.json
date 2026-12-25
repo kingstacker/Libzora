@@ -1069,5 +1069,6 @@
   "暂无同步记录": "No sync history yet",
   "开始同步": "Sync started",
   "重命名阅读伙伴": "Rename Reading Companion",
-  "留空可恢复默认名称": "Leave blank to restore the default name."
+  "留空可恢复默认名称": "Leave blank to restore the default name.",
+  "正在加载书籍…": "Loading book…"
 }

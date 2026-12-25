@@ -79,6 +79,9 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{a
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+; Prepare the compressed converter and KFX Input before offering to launch,
+; including silent upgrades. No network or separate Calibre installer is used.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-bundled-converter"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; The in-app updater runs the installer silently after the user confirms the
 ; pending update. Start the newly installed version when that installer exits.

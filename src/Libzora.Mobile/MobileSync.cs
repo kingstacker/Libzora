@@ -36,13 +36,17 @@ public sealed class MobileSync(ApplicationModules modules)
         LastRunAt = DateTimeOffset.MinValue;
     }
 
-    public readonly record struct AutomaticRequest(long CompletedRounds, TimeSpan MinimumGap, bool ReaderExit);
+    public readonly record struct AutomaticRequest(
+        long CompletedRounds,
+        TimeSpan MinimumGap,
+        bool ReaderExit,
+        bool RemotePush = false);
 
-    internal AutomaticRequest? CaptureRequest(TimeSpan minimumGap, bool readerExit)
+    internal AutomaticRequest? CaptureRequest(TimeSpan minimumGap, bool readerExit, bool remotePush = false)
     {
-        if (readerExit && Interlocked.Read(ref _readerVersion) == Interlocked.Read(ref _acknowledgedReaderVersion))
+        if (!remotePush && readerExit && Interlocked.Read(ref _readerVersion) == Interlocked.Read(ref _acknowledgedReaderVersion))
             return null;
-        return new(Interlocked.Read(ref _completedRounds), minimumGap, readerExit);
+        return new(Interlocked.Read(ref _completedRounds), minimumGap, readerExit, remotePush);
     }
 
     public DateTimeOffset LastRunAt { get; private set; } = DateTimeOffset.MinValue;
@@ -106,15 +110,15 @@ public sealed class MobileSync(ApplicationModules modules)
                     || !SyncScheduleTarget.Same(stored, current)) return (false, null);
                 stored = current;
                 var version = Interlocked.Read(ref _readerVersion);
-                if (request.ReaderExit && version == Interlocked.Read(ref _acknowledgedReaderVersion))
+                if (!request.RemotePush && request.ReaderExit && version == Interlocked.Read(ref _acknowledgedReaderVersion))
                     return (false, null);
-                if (version == _lastAttemptVersion &&
+                if (!request.RemotePush && version == _lastAttemptVersion &&
                     (request.CompletedRounds != Interlocked.Read(ref _completedRounds)
                         || DateTimeOffset.UtcNow - _lastAttemptAt < TimeSpan.FromSeconds(2)))
                     return (false, null);
                 // A new import or reader write is never a routine lifecycle
                 // event: do not lose its final upload to the resume rate gap.
-                if (!HasPendingChanges && DateTimeOffset.UtcNow - LastRunAt < request.MinimumGap) return (false, null);
+                if (!request.RemotePush && !HasPendingChanges && DateTimeOffset.UtcNow - LastRunAt < request.MinimumGap) return (false, null);
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (requestEpoch != Interlocked.Read(ref _requestEpoch)) return (false, null);

@@ -169,7 +169,10 @@ public partial class MainWindow
         }
         if (_officialCloudChangeListener is null)
         {
-            var listener = new OfficialCloudChangeListener(_modules.Accounts.Service, OnOfficialCloudRemoteChange);
+            var listener = new OfficialCloudChangeListener(
+                _modules.Accounts.Service,
+                OnOfficialCloudRemoteChange,
+                onReconnected: () => OnOfficialCloudRemoteChange(new OfficialCloudChangeSignal(0, 0, null, "reconnect")));
             _officialCloudChangeListener = listener;
             _lifetimeCancellation.Token.Register(listener.Dispose);
         }

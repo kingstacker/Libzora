@@ -75,7 +75,8 @@ public partial class ReaderPage : UserControl
                 marker.ChapterIndex,
                 marker.ScrollPosition,
                 marker.Fragment,
-                ReaderContentPosition.Validate(marker.ContentPosition));
+                ReaderContentPosition.Validate(marker.ContentPosition),
+                UiText.Get("上次阅读位置"));
 
     private void ClearActiveSyncedMarker(bool clearPersisted = true)
     {
@@ -344,25 +345,82 @@ public partial class ReaderPage : UserControl
         var token = download?.Token ?? _lifetime.Token;
         var stored = await _modules.Sync.Service.LoadSettingsAsync(token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;
-        LoadingDetailText.Text = UiText.Get("正在从云端下载…");
+        LoadingDetailText.Text = UiText.Get("正在加载书籍…");
+        _nativeIsDownloading = true;
+        _nativeLoadingMessage = UiText.Get("正在加载书籍…");
+        _nativeDownloadProgress = 0d;
+        _nativeDownloadCompletedBytes = 0;
+        _nativeDownloadTotalBytes = file.Size > 0 ? file.Size : null;
+        _lastNativeDownloadNotifyTickMs = 0;
+        _lastNativeDownloadNotifyRatio = -1;
+        NotifyNativeState();
         var progress = new BookDownloadProgress(
-            message => Dispatcher.UIThread.Post(() => LoadingDetailText.Text = UiText.Localize(message)),
-            ratio => _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", ratio));
+            message => Dispatcher.UIThread.Post(() =>
+            {
+                var localized = UiText.Localize(message);
+                LoadingDetailText.Text = localized;
+                if (!string.IsNullOrWhiteSpace(localized))
+                {
+                    _nativeLoadingMessage = localized;
+                    NotifyNativeState();
+                }
+            }),
+            fileProgress =>
+            {
+                var ratio = fileProgress.TotalBytes > 0
+                    ? Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d)
+                    : 0d;
+                _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", ratio);
+                var now = Environment.TickCount64;
+                if (ratio < 1d && now - _lastNativeDownloadNotifyTickMs < 80
+                    && Math.Abs(ratio - _lastNativeDownloadNotifyRatio) < 0.01)
+                    return;
+                _lastNativeDownloadNotifyTickMs = now;
+                _lastNativeDownloadNotifyRatio = ratio;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed || _ready) return;
+                    _nativeDownloadProgress = ratio;
+                    _nativeDownloadCompletedBytes = Math.Min(fileProgress.CompletedBytes, fileProgress.TotalBytes);
+                    _nativeDownloadTotalBytes = fileProgress.TotalBytes;
+                    if (string.IsNullOrWhiteSpace(_nativeLoadingMessage))
+                        _nativeLoadingMessage = UiText.Get("正在加载书籍…");
+                    NotifyNativeState();
+                });
+            });
+        var succeeded = false;
         try
         {
             var downloaded = await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
                 stored.DeviceId, stored.Settings, file, progress, token);
             if (!string.IsNullOrWhiteSpace(downloaded))
+            {
+                succeeded = true;
                 _shell.NativeLibraryChanged?.Invoke();
+            }
             return downloaded;
         }
         finally
         {
             _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", null);
+            _nativeIsDownloading = false;
+            if (succeeded)
+            {
+                _nativeLoadingMessage = UiText.Get("正在打开书籍…");
+                _nativeDownloadProgress = 1d;
+            }
+            else
+            {
+                _nativeLoadingMessage = null;
+                _nativeDownloadProgress = null;
+                _nativeDownloadCompletedBytes = null;
+                _nativeDownloadTotalBytes = null;
+            }
+            NotifyNativeState();
         }
     }
 
-    private sealed class BookDownloadProgress(Action<string> onMessage, Action<double> onRatio)
+    private sealed class BookDownloadProgress(Action<string> onMessage, Action<S3SyncFileProgress> onProgress)
         : IProgress<string>, IProgress<S3SyncFileProgress>
     {
         public void Report(string value) => onMessage(value);
@@ -370,8 +428,7 @@ public partial class ReaderPage : UserControl
         public void Report(S3SyncFileProgress value)
         {
             if (value.TotalBytes <= 0) return;
-            var ratio = Math.Clamp((double)value.CompletedBytes / value.TotalBytes, 0d, 1d);
-            onRatio(ratio);
+            onProgress(value);
         }
     }
 }

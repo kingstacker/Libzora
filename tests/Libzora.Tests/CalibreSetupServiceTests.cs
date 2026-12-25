@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -131,6 +133,261 @@ public sealed class CalibreSetupServiceTests
                 new TestHelpers.InlineProgress<CalibreSetupProgress>(_ => cancellation.Cancel()), cancellation.Token));
             Assert.Equal(2, requests);
             Assert.False(File.Exists(destination));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public void TrimmedManifestSelectionPrefersExactVersionAndSmallestFormat()
+    {
+        var manifest = new CalibreMirrorManifest
+        {
+            Version = "9.21.0",
+            Files =
+            [
+                new CalibreMirrorFile { Name = "calibre-converter-9.20.0-osx-arm64.tar.xz", Size = 100, Sha256 = new string('a', 64), Url = "/dl/calibre/old.tar.xz" },
+                new CalibreMirrorFile { Name = "calibre-converter-9.21.0-osx-arm64.tar.gz", Size = 120, Sha256 = new string('b', 64), Url = "/dl/calibre/gz.tar.gz" },
+                new CalibreMirrorFile { Name = "calibre-converter-9.21.0-osx-arm64.tar.xz", Size = 90, Sha256 = new string('c', 64), Url = "/dl/calibre/xz.tar.xz" },
+                new CalibreMirrorFile { Name = "calibre-converter-9.21.0-win-x64.zip", Size = 95, Sha256 = new string('d', 64), Url = "/dl/calibre/win.zip" },
+                new CalibreMirrorFile { Name = "calibre-converter-9.20.0-linux-x64.tar.xz", Size = 85, Sha256 = new string('e', 64), Url = "/dl/calibre/linux.tar.xz" },
+            ]
+        };
+
+        Assert.Equal("calibre-converter-9.21.0-osx-arm64.tar.xz", manifest.SelectFile(CalibreMirrorTarget.MacOsArm64Converter)?.Name);
+        Assert.Equal("calibre-converter-9.21.0-win-x64.zip", manifest.SelectFile(CalibreMirrorTarget.WindowsX64Converter)?.Name);
+        Assert.Equal("calibre-converter-9.20.0-linux-x64.tar.xz", manifest.SelectFile(CalibreMirrorTarget.LinuxX64Converter)?.Name);
+        Assert.Null(manifest.SelectFile(CalibreMirrorTarget.MacOsX64Converter));
+        Assert.Null(manifest.SelectFile(CalibreMirrorTarget.LinuxArm64Converter));
+    }
+
+    [Theory]
+    [InlineData("Windows", Architecture.X64, "WindowsX64Converter")]
+    [InlineData("MacOS", Architecture.Arm64, "MacOsArm64Converter")]
+    [InlineData("MacOS", Architecture.X64, "MacOsX64Converter")]
+    [InlineData("Linux", Architecture.X64, "LinuxX64Converter")]
+    [InlineData("Linux", Architecture.Arm64, "LinuxArm64Converter")]
+    public void MapsPlatformArchitectureToTrimmedConverterTarget(
+        string osName,
+        Architecture arch,
+        string expectedName)
+    {
+        var os = Enum.Parse<DesktopOperatingSystem>(osName);
+        var expected = Enum.Parse<CalibreMirrorTarget>(expectedName);
+        Assert.Equal(expected, CalibreSetupService.GetTrimmedConverterTarget(os, arch));
+    }
+
+    [Theory]
+    [InlineData("Windows", "Libzora/CalibreConverter/ebook-convert.exe")]
+    [InlineData("Linux", "Libzora/CalibreConverter/ebook-convert")]
+    [InlineData("MacOS", "Libzora/CalibreConverter/calibre-converter.app/Contents/MacOS/ebook-convert")]
+    public void CalibreLocatorFindsManagedTrimmedConverter(string operatingSystemName, string relativePath)
+    {
+        var operatingSystem = Enum.Parse<DesktopOperatingSystem>(operatingSystemName);
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var localAppData = Path.Combine(root, "local-app-data");
+            var executable = Path.Combine(localAppData, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+            File.WriteAllText(executable, "fake");
+
+            Assert.Equal(
+                Path.GetFullPath(executable),
+                CalibreExecutableLocator.Locate(
+                    Path.Combine(root, "app"),
+                    overridePath: null,
+                    pathVariable: null,
+                    operatingSystem,
+                    localApplicationData: localAppData));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task TrimmedConverterInstallsValidZipIntoManagedDirectoryAndVerifiesSha256()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var archivePath = Path.Combine(root, "calibre-converter-9.21.0-win-x64.zip");
+            using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+            {
+                TestHelpers.AddZipEntry(zip, "calibre-converter/ebook-convert.exe", "fake-converter");
+                TestHelpers.AddZipEntry(zip, "calibre-converter/calibre-customize.exe", "fake-customize");
+            }
+
+            var payload = await File.ReadAllBytesAsync(archivePath);
+            var manifest = JsonSerializer.Serialize(new
+            {
+                version = "9.21.0",
+                files = new[]
+                {
+                    new
+                    {
+                        name = "calibre-converter-9.21.0-win-x64.zip",
+                        size = payload.Length,
+                        sha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant(),
+                        url = "/dl/calibre/calibre-converter-9.21.0-win-x64.zip"
+                    }
+                }
+            });
+
+            using var service = new CalibreSetupService(new StubHandler(request =>
+                request.RequestUri == CalibreSetupService.MirrorManifestUri
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) }
+                    : Bytes(payload)));
+
+            var workDir = Path.Combine(root, "work");
+            var managedDir = Path.Combine(root, "managed");
+            Directory.CreateDirectory(workDir);
+
+            var result = await service.TryInstallTrimmedConverterAsync(
+                CalibreMirrorTarget.WindowsX64Converter,
+                DesktopOperatingSystem.Windows,
+                workDir,
+                managedDir,
+                verifyMacOsCodeSignature: false,
+                progress: null,
+                CancellationToken.None);
+
+            Assert.NotNull(result);
+            Assert.Equal(Path.Combine(managedDir, "ebook-convert.exe"), result!.ExecutablePath);
+            Assert.True(File.Exists(result.ExecutablePath));
+            Assert.True(File.Exists(Path.Combine(managedDir, "calibre-customize.exe")));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task TrimmedConverterReturnsNullWhenManifestHasNoTrimmedEntryOrHashMismatches()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var manifestWithoutTrimmed = JsonSerializer.Serialize(new
+            {
+                version = "9.21.0",
+                files = new[]
+                {
+                    new { name = "calibre-9.21.0.dmg", size = 100, sha256 = new string('a', 64), url = "/dl/calibre/calibre-9.21.0.dmg" }
+                }
+            });
+            using var serviceMissing = new CalibreSetupService(new StubHandler(_ =>
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifestWithoutTrimmed) }));
+            var workDir = Path.Combine(root, "work");
+            Directory.CreateDirectory(workDir);
+
+            var missingResult = await serviceMissing.TryInstallTrimmedConverterAsync(
+                CalibreMirrorTarget.MacOsArm64Converter,
+                DesktopOperatingSystem.MacOS,
+                workDir,
+                Path.Combine(root, "managed"),
+                verifyMacOsCodeSignature: false,
+                progress: null,
+                CancellationToken.None);
+            Assert.Null(missingResult);
+
+            var payload = Encoding.UTF8.GetBytes("corrupt");
+            var badHashManifest = JsonSerializer.Serialize(new
+            {
+                version = "9.21.0",
+                files = new[]
+                {
+                    new
+                    {
+                        name = "calibre-converter-9.21.0-win-x64.zip",
+                        size = payload.Length,
+                        sha256 = new string('0', 64),
+                        url = "/dl/calibre/calibre-converter-9.21.0-win-x64.zip"
+                    }
+                }
+            });
+            using var serviceBadHash = new CalibreSetupService(new StubHandler(request =>
+                request.RequestUri == CalibreSetupService.MirrorManifestUri
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(badHashManifest) }
+                    : Bytes(payload)));
+
+            var badHashResult = await serviceBadHash.TryInstallTrimmedConverterAsync(
+                CalibreMirrorTarget.WindowsX64Converter,
+                DesktopOperatingSystem.Windows,
+                workDir,
+                Path.Combine(root, "managed-2"),
+                verifyMacOsCodeSignature: false,
+                progress: null,
+                CancellationToken.None);
+            Assert.Null(badHashResult);
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task AutomaticInstallationDoesNotDownloadFullCalibreWhenTrimmedMirrorIsUnavailable()
+    {
+        var requests = new List<Uri>();
+        using var service = new CalibreSetupService(new StubHandler(request =>
+        {
+            requests.Add(request.RequestUri!);
+            Assert.Equal(CalibreSetupService.MirrorManifestUri, request.RequestUri);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"version\":\"9.21.0\",\"files\":[]}") };
+        }));
+
+        if (CalibreSetupService.GetTrimmedConverterTarget(
+                CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.OSArchitecture) is null)
+        {
+            await Assert.ThrowsAsync<PlatformNotSupportedException>(() => service.InstallCalibreAsync());
+            Assert.Empty(requests);
+            return;
+        }
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallCalibreAsync());
+        Assert.Contains("随包转换器", error.Message);
+        Assert.Empty(requests);
+    }
+
+    [Theory]
+    [InlineData("../escape.txt")]
+    [InlineData("calibre/../../escape.txt")]
+    [InlineData("/etc/passwd")]
+    public void RejectsZipSlipAndTarTraversalEntries(string maliciousEntry)
+    {
+        Assert.Throws<InvalidDataException>(() => CalibreSetupService.ValidateTarListing(maliciousEntry));
+
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var zipPath = Path.Combine(root, "evil.zip");
+            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                TestHelpers.AddZipEntry(zip, maliciousEntry, "bad");
+
+            Assert.Throws<InvalidDataException>(() =>
+                CalibreSetupService.ExtractZipSafely(zipPath, Path.Combine(root, "out"), CancellationToken.None));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public void AllowsInternalDirectorySymlinksWithoutDoubleCountingAndRejectsEscapingSymlinks()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var validDir = Path.Combine(root, "valid");
+            var fwDir = Path.Combine(validDir, "calibre-converter.app", "Contents", "Frameworks");
+            var nestedDir = Path.Combine(validDir, "calibre-converter.app", "Contents", "ebook-viewer.app", "Contents");
+            Directory.CreateDirectory(fwDir);
+            Directory.CreateDirectory(nestedDir);
+            File.WriteAllText(Path.Combine(fwDir, "lib.dylib"), "payload");
+            Directory.CreateSymbolicLink(Path.Combine(nestedDir, "Frameworks"), "../../Frameworks");
+
+            CalibreSetupService.ValidateExtractedDirectoryContainment(validDir);
+
+            var invalidDir = Path.Combine(root, "invalid");
+            Directory.CreateDirectory(invalidDir);
+            File.CreateSymbolicLink(Path.Combine(invalidDir, "escape"), "/etc/hosts");
+
+            Assert.Throws<InvalidDataException>(() =>
+                CalibreSetupService.ValidateExtractedDirectoryContainment(invalidDir));
         }
         finally { TestHelpers.TryDelete(root); }
     }

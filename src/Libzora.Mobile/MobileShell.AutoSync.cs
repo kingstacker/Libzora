@@ -9,7 +9,8 @@ namespace Libzora.Mobile;
 /// <summary>Coalesces durable local writes without dropping changes made during a transfer.</summary>
 public partial class MobileShell
 {
-    private static readonly TimeSpan LocalSyncDebounce = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan LocalLibrarySyncDebounce = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan LocalReadingSyncDebounce = TimeSpan.FromSeconds(3);
     private readonly object _automaticRequestsLock = new();
     private CancellationTokenSource _automaticAccountStop = new();
     private (Guid? User, AccountRegion Region, string Server, long Generation, bool Restart)? _automaticAccount;
@@ -17,6 +18,7 @@ public partial class MobileShell
     private bool _automaticRequestPending;
     private bool _automaticChangesOnly;
     private bool _automaticAllowPowerSaving;
+    private bool _automaticRemotePush;
     private TimeSpan _automaticMinimumGap;
     private DateTimeOffset _automaticDueAt;
     private long _automaticNotificationVersion;
@@ -32,7 +34,10 @@ public partial class MobileShell
     {
         if (change.Kind is LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout) return;
         Sync.MarkReaderChanged();
-        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounce: true);
+        var delay = change.Kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats
+            ? LocalReadingSyncDebounce
+            : LocalLibrarySyncDebounce;
+        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: delay);
     }
 
     private void OnAutomaticSyncAccountChanged(object? sender, AccountStatus status)
@@ -112,7 +117,8 @@ public partial class MobileShell
             var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
                 _modules.Accounts.Service,
-                _ => RequestAutoSync(TimeSpan.Zero));
+                _ => RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true),
+                onReconnected: () => RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true));
             listener.Configure(true, scope, target.DeviceId);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -121,19 +127,24 @@ public partial class MobileShell
     }
 
     /// <summary>Lifecycle requests stay quiet; local changes bypass only that routine interval.</summary>
-    public void RequestAutoSync(TimeSpan minimumGap) => RequestAutoSync(minimumGap, changesOnly: false, debounce: false);
+    public void RequestAutoSync(TimeSpan minimumGap) => RequestAutoSync(minimumGap, changesOnly: false, debounceDelay: TimeSpan.Zero);
 
-    public void RequestReaderExitSync() => RequestAutoSync(AutoSyncGap.AfterReading, changesOnly: true, debounce: false);
+    public void RequestReaderExitSync() => RequestAutoSync(AutoSyncGap.AfterReading, changesOnly: true, debounceDelay: TimeSpan.Zero);
 
     /// <summary>Flushes already-durable local changes immediately when the app moves to background.</summary>
     public void RequestBackgroundPendingSync() =>
-        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounce: false, allowWhilePowerSaving: true);
+        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: TimeSpan.Zero, allowWhilePowerSaving: true);
 
-    private void RequestAutoSync(TimeSpan minimumGap, bool changesOnly, bool debounce, bool allowWhilePowerSaving = false)
+    private void RequestAutoSync(
+        TimeSpan minimumGap,
+        bool changesOnly,
+        TimeSpan debounceDelay,
+        bool allowWhilePowerSaving = false,
+        bool remotePush = false)
     {
         if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
-        if (changesOnly && !Sync.HasPendingChanges) return;
-        if (!Sync.HasPendingChanges && DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
+        if (!remotePush && changesOnly && !Sync.HasPendingChanges) return;
+        if (!remotePush && !Sync.HasPendingChanges && DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
         // Keep the dirty version while deferring radio work in the reader. The
         // reader's exit/background/resume notification will flush it after saving completes.
         if (!allowWhilePowerSaving && VisibleReaderPage is { IsPowerSavingActive: true }) return;
@@ -147,14 +158,16 @@ public partial class MobileShell
                 ? TimeSpan.FromTicks(Math.Min(_automaticMinimumGap.Ticks, minimumGap.Ticks)) : minimumGap;
             _automaticChangesOnly = !_automaticRequestPending ? changesOnly : _automaticChangesOnly && changesOnly;
             _automaticAllowPowerSaving = _automaticAllowPowerSaving || allowWhilePowerSaving;
+            _automaticRemotePush = _automaticRemotePush || remotePush;
             _automaticRequestPending = true;
-            _automaticDueAt = debounce ? DateTimeOffset.UtcNow + LocalSyncDebounce : DateTimeOffset.UtcNow;
+            _automaticDueAt = debounceDelay > TimeSpan.Zero ? DateTimeOffset.UtcNow + debounceDelay : DateTimeOffset.UtcNow;
             if (_automaticWorkRunning) return;
             operation = MobileDataCoordinator.TryBeginOperation();
             if (operation is null)
             {
                 _automaticRequestPending = false;
                 _automaticAllowPowerSaving = false;
+                _automaticRemotePush = false;
                 return;
             }
             _automaticWorkRunning = true;
@@ -199,9 +212,10 @@ public partial class MobileShell
                 lock (_automaticRequestsLock)
                 {
                     if (!_automaticRequestPending) return;
-                    request = Sync.CaptureRequest(_automaticMinimumGap, _automaticChangesOnly);
+                    request = Sync.CaptureRequest(_automaticMinimumGap, _automaticChangesOnly, _automaticRemotePush);
                     _automaticRequestPending = false;
                     _automaticAllowPowerSaving = false;
+                    _automaticRemotePush = false;
                 }
                 if (request is null) continue;
                 var current = _services.RequireSyncBuyout && service is S3SyncService native
@@ -222,10 +236,17 @@ public partial class MobileShell
                         // host callback; background work never confirms deletions.
                         if (result is null && NativeAutomaticSync is null)
                             ShowToast("同步发现待确认的删除，请到 S3 同步页处理");
-                        if (result is not null && (result.Changed || Preferences.Current.ShowBookSyncStatus))
-                            NativeLibraryChanged?.Invoke();
+                        if (result is not null)
+                        {
+                            if (NativeSyncApplied is { } onSyncApplied)
+                                onSyncApplied(result);
+                            else if (result.Changed || Preferences.Current.ShowBookSyncStatus)
+                                NativeLibraryChanged?.Invoke();
+                        }
                         if (result is { Changed: true } && CurrentPage is LibraryPage library)
                             await library.ReloadAsync();
+                        if (result is { Changed: true } && VisibleReaderPage is { } activeReader && NativeSyncApplied is null)
+                            await activeReader.ApplySyncedRemoteUpdateAsync();
                     });
                 }
                 // DataChanged during the awaited transfer sets pending again.
@@ -243,6 +264,7 @@ public partial class MobileShell
             bool pending;
             bool changesOnly;
             bool allowPowerSaving;
+            bool remotePush;
             TimeSpan gap;
             bool newNotification;
             lock (_automaticRequestsLock)
@@ -252,16 +274,21 @@ public partial class MobileShell
                 pending = _automaticRequestPending;
                 changesOnly = _automaticChangesOnly;
                 allowPowerSaving = _automaticAllowPowerSaving;
+                remotePush = _automaticRemotePush;
                 gap = _automaticMinimumGap;
                 _automaticRequestPending = false;
                 _automaticAllowPowerSaving = false;
+                _automaticRemotePush = false;
             }
             operation.Dispose();
             // Retry only a genuinely newer notification, including imports
             // during a failed pass. Never spin on unavailable saved settings or
             // replay an old notification into a newly permitted account.
             if (pending && newNotification)
-                RequestAutoSync(gap, changesOnly, debounce: !allowPowerSaving, allowWhilePowerSaving: allowPowerSaving);
+                RequestAutoSync(gap, changesOnly,
+                    debounceDelay: (allowPowerSaving || remotePush) ? TimeSpan.Zero : LocalLibrarySyncDebounce,
+                    allowWhilePowerSaving: allowPowerSaving,
+                    remotePush: remotePush);
         }
     }
 }

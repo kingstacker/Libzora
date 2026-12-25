@@ -234,8 +234,10 @@ public partial class MainWindow
                 return;
             }
             var now = DateTimeOffset.UtcNow;
+            var sseLive = settings.Provider == SyncProvider.OfficialCloud
+                && _officialCloudChangeListener?.IsConnected == true;
             var effectiveIntervalMinutes = settings.Provider == SyncProvider.OfficialCloud
-                ? Math.Min(settings.IntervalMinutes, 5)
+                ? (sseLive ? Math.Max(settings.IntervalMinutes, 30) : Math.Min(settings.IntervalMinutes, 5))
                 : settings.IntervalMinutes;
             if (_localSyncChanges.Delay(now) > TimeSpan.Zero ||
                 !AutomaticSyncCoordinator.IsDue(false, _lastS3SyncAt, now, effectiveIntervalMinutes))

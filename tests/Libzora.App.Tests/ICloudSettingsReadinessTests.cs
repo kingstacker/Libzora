@@ -36,7 +36,8 @@ public sealed partial class SettingsTests
         scope.Get<Button>("ICloudRecheckButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => scope.Get<TextBlock>("ICloudReadinessTitleText").Text == new SyncProviderReadiness(SyncProviderReadinessState.Ready).Title);
         Assert.Equal("libzora", scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").Prefix);
-        Assert.Equal("fictional-sync-key", scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal("fictional-sync-key", scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         Assert.Equal(original, await File.ReadAllBytesAsync(store.SettingsPath));
         Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.False(scope.Get<Button>("S3TestConnectionButton").IsVisible);

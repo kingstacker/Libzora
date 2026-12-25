@@ -571,11 +571,32 @@ public sealed partial class S3SyncService : ISyncService
     /// The comparison uses only the local metadata baseline and file existence;
     /// it never contacts the remote object store.
     /// </summary>
-    public async Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(
+    public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(
         string deviceId,
         S3SyncSettings settings,
         IReadOnlyCollection<Book> books,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetBookSyncStatusesCoreAsync(deviceId, settings, books, allowCachedWhenBusy: false, cancellationToken);
+
+    /// <summary>
+    /// Non-blocking variant for UI shelf refreshes: if a sync pass currently
+    /// holds <see cref="_syncGate"/> and the immutable badge index for the same
+    /// target is already warm, computes live file-existence statuses immediately
+    /// instead of waiting on the gate (preventing timeout badge flicker).
+    /// </summary>
+    public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> TryGetBookSyncStatusesAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        IReadOnlyCollection<Book> books,
+        CancellationToken cancellationToken = default) =>
+        GetBookSyncStatusesCoreAsync(deviceId, settings, books, allowCachedWhenBusy: true, cancellationToken);
+
+    private async Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesCoreAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        IReadOnlyCollection<Book> books,
+        bool allowCachedWhenBusy,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(books);
         var statuses = books.ToDictionary(book => book.Id, _ => BookSyncStatus.NotSynced);
@@ -583,61 +604,90 @@ public sealed partial class S3SyncService : ISyncService
         if (!normalized.IsConfigured || !_providers.TryGet(normalized, out _)
             || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken)) return statuses;
 
-        // The local state file is replaced during SyncAsync. Serialize this
-        // read with the same gate, otherwise a badge refresh can observe the
-        // transient/empty state and incorrectly mark every book NotSynced.
-        await _syncGate.WaitAsync(cancellationToken);
+        var normalizedDeviceId = NormalizeDeviceId(deviceId);
+        var storageIdentity = BuildStorageIdentity(normalized);
+
+        var acquired = allowCachedWhenBusy && await _syncGate.WaitAsync(0, cancellationToken);
+        if (allowCachedWhenBusy && !acquired)
+        {
+            var cached = _badgeIndex;
+            if (cached is not null
+                && string.Equals(cached.DeviceId, normalizedDeviceId, StringComparison.Ordinal)
+                && string.Equals(cached.StorageIdentity, storageIdentity, StringComparison.Ordinal))
+            {
+                return ComputeBookSyncStatuses(cached, books);
+            }
+            await _syncGate.WaitAsync(cancellationToken);
+        }
+        else if (!allowCachedWhenBusy)
+        {
+            // The local state file is replaced during SyncAsync. Serialize this
+            // read with the same gate so callers waiting for post-sync badges
+            // never observe a stale pre-write baseline.
+            await _syncGate.WaitAsync(cancellationToken);
+        }
         try
         {
             var state = await LoadBadgeStateAsync(
-                NormalizeDeviceId(deviceId),
-                BuildStorageIdentity(normalized),
+                normalizedDeviceId,
+                storageIdentity,
                 cancellationToken);
             var baseline = state.LastUploadedSnapshot;
             if (baseline is null || !await _settingsStore.CanReadProfileAsync(normalized, cancellationToken)) return statuses;
 
-            if (_badgeIndex is null || !ReferenceEquals(_badgeIndex.State, state))
-                _badgeIndex = new BadgeIndex(state);
-            var remoteBookIds = _badgeIndex.RemoteBooks;
-            var remoteOnlyFileHashes = _badgeIndex.RemoteHashes;
-            var booksById = _badgeIndex.Books;
-            var filesByBook = _badgeIndex.Files;
-            foreach (var book in books)
+            var index = _badgeIndex;
+            if (index is null || !ReferenceEquals(index.State, state))
             {
-                var baselineBook = booksById.GetValueOrDefault(book.Id);
-                var baselineFiles = filesByBook[book.Id];
-                if (baselineBook is null
-                    || book.UpdatedAt != baselineBook.UpdatedAt
-                    || !BookFilesMatchBaseline(book.Files, baselineFiles))
-                {
-                    statuses[book.Id] = BookSyncStatus.NotSynced;
-                    continue;
-                }
-
-                var hasRemoteOnlyFile = book.Files.Any(file => remoteOnlyFileHashes.Contains(file.Sha256));
-                var hasLocalFile = book.Files.Any(file =>
-                {
-                    if (remoteOnlyFileHashes.Contains(file.Sha256)) return false;
-                    var path = ResolveDataPath(file.RelativePath);
-                    return path is not null && File.Exists(path);
-                });
-                if (!remoteBookIds.Contains(book.Id) && !hasRemoteOnlyFile && hasLocalFile)
-                {
-                    statuses[book.Id] = BookSyncStatus.Synced;
-                    continue;
-                }
-
-                statuses[book.Id] = hasLocalFile
-                    ? BookSyncStatus.Downloaded
-                    : BookSyncStatus.NotDownloaded;
+                index = new BadgeIndex(state, normalizedDeviceId, storageIdentity);
+                _badgeIndex = index;
             }
-
-            return statuses;
+            return ComputeBookSyncStatuses(index, books);
         }
         finally
         {
             _syncGate.Release();
         }
+    }
+
+    private Dictionary<Guid, BookSyncStatus> ComputeBookSyncStatuses(
+        BadgeIndex index,
+        IReadOnlyCollection<Book> books)
+    {
+        var statuses = books.ToDictionary(book => book.Id, _ => BookSyncStatus.NotSynced);
+        var remoteBookIds = index.RemoteBooks;
+        var remoteOnlyFileHashes = index.RemoteHashes;
+        var booksById = index.Books;
+        var filesByBook = index.Files;
+        foreach (var book in books)
+        {
+            var baselineBook = booksById.GetValueOrDefault(book.Id);
+            var baselineFiles = filesByBook[book.Id];
+            if (baselineBook is null
+                || book.UpdatedAt != baselineBook.UpdatedAt
+                || !BookFilesMatchBaseline(book.Files, baselineFiles))
+            {
+                statuses[book.Id] = BookSyncStatus.NotSynced;
+                continue;
+            }
+
+            var hasRemoteOnlyFile = book.Files.Any(file => remoteOnlyFileHashes.Contains(file.Sha256));
+            var hasLocalFile = book.Files.Any(file =>
+            {
+                if (remoteOnlyFileHashes.Contains(file.Sha256)) return false;
+                var path = ResolveDataPath(file.RelativePath);
+                return path is not null && File.Exists(path);
+            });
+            if (!remoteBookIds.Contains(book.Id) && !hasRemoteOnlyFile && hasLocalFile)
+            {
+                statuses[book.Id] = BookSyncStatus.Synced;
+                continue;
+            }
+
+            statuses[book.Id] = hasLocalFile
+                ? BookSyncStatus.Downloaded
+                : BookSyncStatus.NotDownloaded;
+        }
+        return statuses;
     }
 
     private static bool BookFilesMatchBaseline(

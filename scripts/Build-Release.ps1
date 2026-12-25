@@ -244,6 +244,10 @@ if (-not (Test-Path -LiteralPath $mcpApplicationPath -PathType Leaf)) {
     throw "Published output does not contain Libzora.McpServer.exe: $mcpApplicationPath"
 }
 
+& python -I (Join-Path $PSScriptRoot 'bundle-calibre-converter.py') `
+    --rid win-x64 --output (Join-Path $publishDirectory 'CalibreConverter')
+if ($LASTEXITCODE -ne 0) { throw 'Bundled Calibre converter packaging failed.' }
+
 $portableArchive = Join-Path $OutputRoot "Libzora-$Version-win-x64-portable.zip"
 Compress-Archive -Path (Join-Path $publishDirectory '*') -DestinationPath $portableArchive -CompressionLevel Optimal
 

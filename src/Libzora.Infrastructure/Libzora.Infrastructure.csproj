@@ -12,6 +12,7 @@
        desktop and mobile heads, so it is not part of the legacy net8.0 build. -->
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
     <Compile Remove="EpubMangaDetector.cs" />
+    <Compile Remove="EpubToPdfService.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../Libzora.App/Assets/Fonts/KingHwaOldSong-v3.0.ttf" Link="Assets/Fonts/KingHwaOldSong-v3.0.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

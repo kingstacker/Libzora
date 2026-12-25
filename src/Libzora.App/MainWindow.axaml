@@ -3375,14 +3375,23 @@
                                             <Expander x:Name="SettingsS3AdvancedExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.91A61FDDE856CD9E}" Tag="{DynamicResource Ui.Auto.A78088A8B78D2E46}" AutomationProperties.Name="{DynamicResource Ui.Auto.91A61FDDE856CD9E}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                                 <Border>
                                                     <StackPanel Spacing="9">
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
-                                                        </Grid>
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
-                                                        </Grid>
+                                                        <TextBlock x:Name="S3EncryptionKeyStateText" Text="{DynamicResource Sync.KeyConfigured}" FontSize="14" />
+                                                        <Button x:Name="S3ChangeEncryptionKeyButton" Content="{DynamicResource Sync.ChangeKey}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.ChangeKey}" Click="S3ChangeEncryptionKeyButton_Click" />
+                                                        <StackPanel x:Name="S3EncryptionKeyEditorPanel" Spacing="9">
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
+                                                            </Grid>
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <Button x:Name="S3CancelEncryptionKeyButton" Content="{DynamicResource Sync.CancelKeyEdit}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.CancelKeyEdit}" Click="S3CancelEncryptionKeyButton_Click" />
+                                                        <TextBlock x:Name="S3EncryptionKeyEditHintText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="S3EncryptionKeyHelpText" Text="{DynamicResource Sync.EncryptionKeyHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <Grid x:Name="S3TimeoutRow" ColumnDefinitions="150,150" ColumnSpacing="10">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <NumericUpDown x:Name="S3TimeoutBox" Grid.Column="1" Minimum="10" Maximum="600" Increment="10" Value="60" AutomationProperties.Name="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="14" />
@@ -8449,6 +8458,130 @@
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 Click="MessageOkButton_Click" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="SyncDetailsOverlay"
+              Grid.ColumnSpan="3"
+              Background="#66000000"
+              IsVisible="False"
+              ZIndex="111"
+              Focusable="True"
+              KeyDown="SyncDetailsOverlay_KeyDown">
+            <Grid.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+                </Transitions>
+            </Grid.Transitions>
+            <Border Width="560"
+                    MaxWidth="560"
+                    MaxHeight="680"
+                    Margin="24"
+                    Background="{DynamicResource PaperBrush}"
+                    BorderBrush="{DynamicResource InkBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <Grid RowDefinitions="Auto,*,Auto">
+                    <StackPanel Grid.Row="0"
+                                Margin="24,20,24,14"
+                                Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Rectangle Width="10"
+                                       Height="21"
+                                       Margin="0,-2,0,0"
+                                       Fill="{DynamicResource InkBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock x:Name="SyncDetailsTitleText"
+                                       Text="{DynamicResource Ui.Auto.CEC0DB6C1E4D2837}"
+                                       FontSize="20"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1"
+                                  MaxHeight="490"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Margin="24,0,24,4">
+                        <StackPanel Spacing="14">
+                            <Border x:Name="SyncDetailsLivePanel"
+                                    IsVisible="False"
+                                    Padding="12,10"
+                                    Background="{DynamicResource SoftHoverBrush}"
+                                    BorderBrush="{DynamicResource HairlineBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                        <TextBlock x:Name="SyncDetailsLiveHeaderText"
+                                                   Text="{DynamicResource Ui.Auto.01679253DADE46B3}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SyncDetailsLiveSpeedText"
+                                                   Grid.Column="1"
+                                                   IsVisible="False"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource MutedInkBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                    <ProgressBar x:Name="SyncDetailsProgressBar"
+                                                 Minimum="0"
+                                                 Maximum="1"
+                                                 Height="4"
+                                                 IsIndeterminate="True" />
+                                    <TextBlock x:Name="SyncDetailsLiveCountText"
+                                               IsVisible="False"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource MutedInkBrush}" />
+                                    <TextBlock x:Name="SyncDetailsLiveMessageText"
+                                               FontSize="12"
+                                               LineHeight="18"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="SyncDetailsSummaryText"
+                                       FontSize="13"
+                                       LineHeight="20"
+                                       TextWrapping="Wrap" />
+
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="SyncDetailsLogHeaderText"
+                                           Text="{DynamicResource Ui.Auto.E1836D29EEE89F2E}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource MutedInkBrush}" />
+                                <Border BorderBrush="{DynamicResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        Background="{DynamicResource PaperBrush}"
+                                        Padding="10,8">
+                                    <ScrollViewer x:Name="SyncDetailsLogScrollViewer"
+                                                  Height="168"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="SyncDetailsLogPanel" Spacing="6">
+                                            <TextBlock x:Name="SyncDetailsLogEmptyText"
+                                                       Text="{DynamicResource Ui.Auto.2CCD68F256D5A5E3}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource MutedInkBrush}" />
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Grid Grid.Row="2"
+                          Margin="24,14,24,20"
+                          Background="{DynamicResource PaperBrush}">
+                        <Button x:Name="SyncDetailsOkButton"
+                                Content="{DynamicResource Ui.Auto.DE32E20193AD1042}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="SyncDetailsOkButton_Click" />
                     </Grid>
                 </Grid>
             </Border>

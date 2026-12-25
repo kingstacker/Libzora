@@ -40,7 +40,8 @@ public sealed partial class SettingsTests
             "S3TimeoutRow", "S3ConcurrencyRow", "S3SyncIntervalRow", "SettingsS3ProfileExpander" })
             Assert.False(scope.Get<Control>(name).IsVisible, name);
         Assert.Equal(saved, await scope.Sync.LoadSettingsAsync());
-        Assert.Equal(personal.EncryptionKey, scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal(personal.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         Assert.Equal(personal.SecretKey, scope.Get<TextBox>("S3SecretKeyBox").Text);
     });
 
@@ -97,6 +98,8 @@ public sealed partial class SettingsTests
 
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
         var backupKey = new string('k', 20);
+        scope.Call("S3ChangeEncryptionKeyButton_Click", null, new Avalonia.Interactivity.RoutedEventArgs());
+        Assert.True(scope.Get<Control>("S3EncryptionKeyEditorPanel").IsVisible);
         scope.Get<TextBox>("S3EncryptionKeyBox").Text = backupKey;
         scope.Get<TextBox>("S3EncryptionKeyConfirmBox").Text = backupKey;
         var saving = scope.Call<Task<bool>>("SaveS3SyncSettingsFromControlsAsync", true, CancellationToken.None);

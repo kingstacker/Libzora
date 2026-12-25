@@ -25,6 +25,11 @@ public sealed record NativeReaderState(
     public double SpeechSpeed { get; init; } = 1.0;
     public int SpeechSleepMinutesRemaining { get; init; }
     public bool SpeechSleepAfterChapter { get; init; }
+    public bool IsDownloading { get; init; }
+    public string? LoadingMessage { get; init; }
+    public double? DownloadProgress { get; init; }
+    public long? DownloadCompletedBytes { get; init; }
+    public long? DownloadTotalBytes { get; init; }
 }
 
 public sealed record NativeReaderSelectionBounds(double X, double Y, double Bottom,
@@ -100,6 +105,13 @@ public partial class ReaderPage
     private long _nativeNavigationRevision;
     private string? _nativeError;
     private Func<string>? _nativeErrorText;
+    private bool _nativeIsDownloading;
+    private string? _nativeLoadingMessage;
+    private double? _nativeDownloadProgress;
+    private long? _nativeDownloadCompletedBytes;
+    private long? _nativeDownloadTotalBytes;
+    private long _lastNativeDownloadNotifyTickMs;
+    private double _lastNativeDownloadNotifyRatio = -1;
     private readonly object _nativeSearchLock = new();
     private readonly HashSet<string> _nativeSearchSeen = new(StringComparer.Ordinal);
     private readonly List<NativeSearchEntry> _nativeSearchEntries = [];
@@ -320,6 +332,11 @@ public partial class ReaderPage
             SpeechSpeed = _speechSpeed,
             SpeechSleepMinutesRemaining = CurrentSpeechSleepRemainingMinutes(),
             SpeechSleepAfterChapter = _speechSleepAfterChapter,
+            IsDownloading = !_ready && _nativeIsDownloading,
+            LoadingMessage = !_ready ? _nativeLoadingMessage : null,
+            DownloadProgress = !_ready ? _nativeDownloadProgress : null,
+            DownloadCompletedBytes = !_ready ? _nativeDownloadCompletedBytes : null,
+            DownloadTotalBytes = !_ready ? _nativeDownloadTotalBytes : null,
             SelectionBounds = _selection is { X: { } x, Y: { } y } selected
                 ? new(x, y, selected.Bottom ?? y, hostWidth, hostHeight, _handles?.Start, _handles?.End,
                     (_readerHost as IReaderTouchSelectionHost)?.SelectionInkRGB,

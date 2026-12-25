@@ -105,9 +105,11 @@ public sealed partial class S3SyncService : ISyncService
     }
     private string? _baselineHash;
 
-    private sealed class BadgeIndex(S3SyncState state)
+    private sealed class BadgeIndex(S3SyncState state, string deviceId, string storageIdentity)
     {
         public S3SyncState State { get; } = state;
+        public string DeviceId { get; } = deviceId;
+        public string StorageIdentity { get; } = storageIdentity;
         public Dictionary<Guid, S3SyncBook> Books { get; } = state.LastUploadedSnapshot!.Books.ToDictionary(book => book.Id);
         public ILookup<Guid, S3SyncBookFile> Files { get; } = state.LastUploadedSnapshot!.Files.ToLookup(file => file.BookId);
         public HashSet<Guid> RemoteBooks { get; } = (state.RemoteBookIds ?? [])
@@ -116,7 +118,7 @@ public sealed partial class S3SyncService : ISyncService
         public HashSet<string> RemoteHashes { get; } = (state.RemoteOnlyFileHashes ?? [])
             .Where(IsSha256).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
-    private BadgeIndex? _badgeIndex;
+    private volatile BadgeIndex? _badgeIndex;
 
     private (string Device, string Storage, long StateLength, long StateModified,
         long BaselineLength, long BaselineModified, S3SyncState State)? _badgeState;
@@ -284,7 +286,9 @@ public sealed partial class S3SyncService : ISyncService
             state.LastUploadedSnapshot = snapshot;
         }
         _badgeState = null;
-        _badgeIndex = null;
+        _badgeIndex = snapshot is not null
+            ? new BadgeIndex(state, state.DeviceId, state.StorageIdentity)
+            : null;
     }
 
     private async Task<string?> SaveBaselineAsync(

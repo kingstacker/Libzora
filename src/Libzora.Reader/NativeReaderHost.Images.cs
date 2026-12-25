@@ -347,7 +347,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     {
                         var localIndex = imageOrdinal - offset;
                         return localIndex >= 0 && localIndex < page.Images.Count
-                            ? new TypesetResumeMarker(page.Images[localIndex].Rect, IsImage: true)
+                            ? new TypesetResumeMarker(page.Images[localIndex].Rect, IsImage: true, Label: marker.Label)
                             : null;
                     }
                     offset += item.Images.Count;
@@ -362,7 +362,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     return null;
                 }
 
-                return BuildTextResumeMarker(page, pos.TextOffset);
+                return BuildTextResumeMarker(page, pos.TextOffset, marker.Label);
             }
         }
 
@@ -375,11 +375,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var firstRun = page.Runs.FirstOrDefault(run => run.TextStart >= 0 && run.TextLength > 0);
         if (firstRun is not null)
         {
-            return BuildTextResumeMarker(page, firstRun.TextStart);
+            return BuildTextResumeMarker(page, firstRun.TextStart, marker.Label);
         }
 
         return page.Images.Count > 0
-            ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true)
+            ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true, Label: marker.Label)
             : null;
     }
 
@@ -399,14 +399,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return _pageIndex;
     }
 
-    private TypesetResumeMarker? BuildTextResumeMarker(LayoutPage page, int textOffset)
+    private TypesetResumeMarker? BuildTextResumeMarker(LayoutPage page, int textOffset, string? label = null)
     {
         if (_layout is null || _content is null) return null;
         var body = _content.BodyText;
         if (body.Length == 0)
         {
             return page.Images.Count > 0
-                ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true)
+                ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true, Label: label)
                 : null;
         }
 
@@ -437,7 +437,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (anchorRect is null || anchorOffset < 0)
         {
             return page.Images.Count > 0
-                ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true)
+                ? new TypesetResumeMarker(page.Images[0].Rect, IsImage: true, Label: label)
                 : null;
         }
 
@@ -456,7 +456,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             bands = [bands[0]];
         }
 
-        return new TypesetResumeMarker(anchorRect.Value, bands);
+        return new TypesetResumeMarker(anchorRect.Value, bands, Label: label);
     }
 
     // ---- input and bridge protocol ----------------------------------------

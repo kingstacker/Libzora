@@ -256,7 +256,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
             catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
             {
                 MarkLinkSlow();
-                throw new TransientUploadException();
+                throw TransportFailure(error, "worker");
             }
             finally
             {
@@ -301,7 +301,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !token.IsCancellationRequested)
         {
             MarkLinkSlow();
-            throw new TransientUploadException();
+            throw TransportFailure(error, "worker");
         }
     }
 
@@ -444,7 +444,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     private static InvalidDataException InvalidWire() => new("Invalid official cloud upload response.");
     private static InvalidDataException InvalidPayload() => new("Official cloud ciphertext no longer matches its local checkpoint.");
-    private sealed class TransientUploadException() : IOException("Official cloud transport temporarily unavailable.");
+    private sealed class TransientUploadException(string message) : IOException(message);
 }
 
 internal sealed class CloudUploadTerminatedException() : IOException("Official cloud upload checkpoint expired.");

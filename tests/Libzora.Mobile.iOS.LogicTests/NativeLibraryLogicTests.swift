@@ -446,6 +446,17 @@ struct NativeLibraryLogicTests {
         check(NativeSyncAccess(syncUntil: 0).active(at: deadline), "Lifetime remains active")
         check((try? JSONDecoder().decode(NativeSyncAccess.self, from: Data("{}".utf8))) == nil,
               "An absent sync decision is not lifetime access")
+
+        // Collapsed series stacks delete every volume together; expanded single volumes delete only that volume.
+        check(NativeSeriesPresentationPolicy.deleteTargetBookIDs(
+                  bookId: "vol-1", isSeriesStack: true, seriesBookIds: ["vol-1", "vol-2", "vol-3"]) == ["vol-1", "vol-2", "vol-3"],
+              "Deleting a collapsed series stack targets every volume in the series")
+        check(NativeSeriesPresentationPolicy.deleteTargetBookIDs(
+                  bookId: "vol-2", isSeriesStack: false, seriesBookIds: ["vol-1", "vol-2", "vol-3"]) == ["vol-2"],
+              "Deleting an expanded series volume targets only that single volume")
+        check(NativeSeriesPresentationPolicy.deleteTargetBookIDs(
+                  bookId: "single", isSeriesStack: true, seriesBookIds: ["single"]) == ["single"],
+              "Single-volume fallback deletes only that book")
         print("Passed \(assertions) iOS adaptive-layout, library and sync-key logic assertions.")
     }
 }

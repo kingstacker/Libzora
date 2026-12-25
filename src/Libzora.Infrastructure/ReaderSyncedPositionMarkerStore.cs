@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Libzora.Core;
 using Microsoft.Data.Sqlite;
 
@@ -29,11 +30,35 @@ internal static class ReaderSyncedPositionMarkerStore
                 ProgressPercent REAL NOT NULL DEFAULT 0,
                 FlowMode INTEGER NOT NULL DEFAULT 0,
                 ContentPositionJson TEXT NULL,
+                LocalProgressJson TEXT NULL,
                 SourceDeviceId TEXT NOT NULL DEFAULT '',
                 SyncedAt TEXT NOT NULL
             );
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        using var pragma = connection.CreateCommand();
+        pragma.Transaction = transaction;
+        pragma.CommandText = "PRAGMA table_info(ReaderSyncedPositionMarkers);";
+        var hasLocalProgressJson = false;
+        await using (var reader = await pragma.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (string.Equals(reader.GetString(1), "LocalProgressJson", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasLocalProgressJson = true;
+                    break;
+                }
+            }
+        }
+        if (!hasLocalProgressJson)
+        {
+            using var alter = connection.CreateCommand();
+            alter.Transaction = transaction;
+            alter.CommandText = "ALTER TABLE ReaderSyncedPositionMarkers ADD COLUMN LocalProgressJson TEXT NULL;";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     public static async Task<ReaderSyncedPositionMarker?> GetAsync(
@@ -44,7 +69,7 @@ internal static class ReaderSyncedPositionMarkerStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                   ProgressPercent, FlowMode, SourceDeviceId, SyncedAt, ContentPositionJson
+                   ProgressPercent, FlowMode, SourceDeviceId, SyncedAt, ContentPositionJson, LocalProgressJson
             FROM ReaderSyncedPositionMarkers
             WHERE BookFileId = $bookFileId;
             """;
@@ -63,7 +88,8 @@ internal static class ReaderSyncedPositionMarkerStore
             reader.GetString(8),
             DateTimeOffset.Parse(reader.GetString(9), CultureInfo.InvariantCulture))
         {
-            ContentPosition = ReaderContentPositionJson.Deserialize(reader.IsDBNull(10) ? null : reader.GetString(10))
+            ContentPosition = ReaderContentPositionJson.Deserialize(reader.IsDBNull(10) ? null : reader.GetString(10)),
+            PreviousLocalProgress = DeserializeLocalProgress(reader.IsDBNull(11) ? null : reader.GetString(11))
         };
     }
 
@@ -75,22 +101,27 @@ internal static class ReaderSyncedPositionMarkerStore
         S3SyncProgress item,
         string sourceDeviceId,
         DateTimeOffset syncedAt,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        S3SyncProgress? aheadLocalProgress = null)
     {
+        var localProgressJson = aheadLocalProgress is null
+            ? null
+            : SerializeLocalProgress(localBookId, localFileId, aheadLocalProgress);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO ReaderSyncedPositionMarkers (
                 BookFileId, BookId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                ProgressPercent, FlowMode, ContentPositionJson, SourceDeviceId, SyncedAt)
+                ProgressPercent, FlowMode, ContentPositionJson, LocalProgressJson, SourceDeviceId, SyncedAt)
             VALUES (
                 $bookFileId, $bookId, $chapterPath, $fragment, $chapterIndex, $scrollPosition,
-                $progressPercent, $flowMode, $contentPosition, $sourceDeviceId, $syncedAt)
+                $progressPercent, $flowMode, $contentPosition, $localProgressJson, $sourceDeviceId, $syncedAt)
             ON CONFLICT(BookFileId) DO UPDATE SET
                 BookId = excluded.BookId, ChapterPath = excluded.ChapterPath,
                 Fragment = excluded.Fragment, ChapterIndex = excluded.ChapterIndex,
                 ScrollPosition = excluded.ScrollPosition, ProgressPercent = excluded.ProgressPercent,
                 FlowMode = excluded.FlowMode, ContentPositionJson = excluded.ContentPositionJson,
+                LocalProgressJson = excluded.LocalProgressJson,
                 SourceDeviceId = excluded.SourceDeviceId, SyncedAt = excluded.SyncedAt;
             """;
         command.Parameters.AddWithValue("$bookFileId", localFileId.ToString());
@@ -102,6 +133,7 @@ internal static class ReaderSyncedPositionMarkerStore
         command.Parameters.AddWithValue("$progressPercent", item.ProgressPercent);
         command.Parameters.AddWithValue("$flowMode", item.FlowMode);
         command.Parameters.AddWithValue("$contentPosition", (object?)item.ContentPositionJson ?? DBNull.Value);
+        command.Parameters.AddWithValue("$localProgressJson", (object?)localProgressJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$sourceDeviceId", sourceDeviceId);
         command.Parameters.AddWithValue("$syncedAt", syncedAt.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -176,6 +208,68 @@ internal static class ReaderSyncedPositionMarkerStore
 
         return local.ScrollPosition == remote.ScrollPosition
             && string.Equals(local.Fragment ?? string.Empty, remote.Fragment ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    internal static bool IsLocalAheadOfRemote(S3SyncProgress? local, S3SyncProgress remote)
+    {
+        if (local is null || AreSameReadingPosition(local, remote)) return false;
+
+        var isPdf = remote.ChapterPath.StartsWith("pdf:", StringComparison.OrdinalIgnoreCase)
+            || local.ChapterPath.StartsWith("pdf:", StringComparison.OrdinalIgnoreCase);
+        if (isPdf)
+        {
+            if (local.ChapterIndex != remote.ChapterIndex)
+                return local.ChapterIndex > remote.ChapterIndex;
+            if (TryParsePdfPan(local.Fragment, out _, out var ly)
+                && TryParsePdfPan(remote.Fragment, out _, out var ry))
+            {
+                return ly > ry + 0.02;
+            }
+            return local.ProgressPercent > remote.ProgressPercent + 0.05;
+        }
+
+        if (local.ChapterIndex != remote.ChapterIndex)
+            return local.ChapterIndex > remote.ChapterIndex;
+
+        var localPos = ReaderContentPositionJson.Deserialize(local.ContentPositionJson);
+        var remotePos = ReaderContentPositionJson.Deserialize(remote.ContentPositionJson);
+        if (localPos is not null && remotePos is not null)
+        {
+            if (localPos.ImageIndex is { } li && remotePos.ImageIndex is { } ri && li != ri)
+                return li > ri;
+            if (localPos.TextOffset >= 0 && remotePos.TextOffset >= 0 && localPos.TextOffset != remotePos.TextOffset)
+                return localPos.TextOffset > remotePos.TextOffset;
+        }
+
+        if (local.ScrollPosition != remote.ScrollPosition)
+            return local.ScrollPosition > remote.ScrollPosition;
+
+        return local.ProgressPercent > remote.ProgressPercent + 0.05;
+    }
+
+    private static string SerializeLocalProgress(Guid bookId, Guid bookFileId, S3SyncProgress local)
+    {
+        var row = new ReaderProgressRow(
+            bookId,
+            bookFileId,
+            local.ChapterPath,
+            local.Fragment,
+            local.ChapterIndex,
+            local.ScrollPosition,
+            local.ProgressPercent,
+            local.FlowMode,
+            local.UpdatedAt)
+        {
+            ContentPosition = ReaderContentPositionJson.Deserialize(local.ContentPositionJson)
+        };
+        return JsonSerializer.Serialize(row);
+    }
+
+    private static ReaderProgressRow? DeserializeLocalProgress(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<ReaderProgressRow>(json); }
+        catch { return null; }
     }
 
     private static string NormalizeChapterPath(string path) =>

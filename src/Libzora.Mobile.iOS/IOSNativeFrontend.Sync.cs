@@ -82,6 +82,7 @@ internal sealed partial class IOSNativeFrontend
                 if (await PrepareCloudGenerationOnSaveAsync(service, expected, current, settings, token))
                     return Data(("requiresKeySetup", true), ("resumesAutomaticServices", false));
                 var saved = await service.SaveConnectionUsingLocalKeyAsync(current.DeviceId, settings, token);
+                _lastBookSyncStatuses = null;
                 _shell.RefreshRealtimeSyncListener();
                 return Data(("resumesAutomaticServices", saved.Enabled && saved.AutomaticSyncEnabled));
             case "settings.sync.run":
@@ -139,6 +140,8 @@ internal sealed partial class IOSNativeFrontend
                     UiText.Get("{0}\n\n继续后，这些删除会同步到其他设备。", UiText.Localize(exception.Message)),
                     UiText.Get("同步这些删除"), cancellationToken),
                 syncToken, operation);
+            if (result is not null)
+                OnNativeSyncApplied(result);
             return Data(("message", result is null ? UiText.Get("已取消，未同步删除。") : result.IsPartial
                 ? UiText.Get("同步未完成：新增 {0} 本书，下载 {1} 个文件；请重试。", result.BooksAdded, result.FilesDownloaded)
                 : result.Changed ? UiText.Get("同步完成：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注。", result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied)
@@ -174,7 +177,7 @@ internal sealed partial class IOSNativeFrontend
 
         public void Report(string message)
         {
-            lock (_speedGate) ResetSpeed();
+            lock (_speedGate) ResetSpeedWindow();
             var localized = UiText.Localize(message);
             Send(message, null, null, null, null, string.IsNullOrWhiteSpace(localized) ? null : localized);
         }
@@ -240,9 +243,10 @@ internal sealed partial class IOSNativeFrontend
         {
             lock (_speedGate)
             {
-                if (progress.Stage != S3SyncFileStage.Uploading || progress.TotalBytes <= 0 || progress.CompletedBytes <= 0)
+                var isTransfer = progress.Stage is S3SyncFileStage.Uploading or S3SyncFileStage.Downloading;
+                if (!isTransfer || progress.TotalBytes <= 0 || progress.CompletedBytes <= 0)
                 {
-                    ResetSpeed();
+                    ResetSpeedWindow();
                     return null;
                 }
                 var now = Environment.TickCount64;
@@ -251,7 +255,7 @@ internal sealed partial class IOSNativeFrontend
                     || _speedTotal != progress.TotalBytes
                     || completed < _lastCompletedBytes)
                 {
-                    ResetSpeed();
+                    ResetSpeedWindow();
                     _speedFile = progress.FileName;
                     _speedTotal = progress.TotalBytes;
                     _lastCompletedBytes = completed;
@@ -263,7 +267,6 @@ internal sealed partial class IOSNativeFrontend
                 {
                     // Treat large single-tick checkpoint jumps (e.g. resumed parts) as a new baseline.
                     _speedWindow.Clear();
-                    _smoothedBytesPerSecond = 0;
                     _lastCompletedBytes = completed;
                     _speedWindow.Enqueue((now, completed));
                     return null;
@@ -283,20 +286,19 @@ internal sealed partial class IOSNativeFrontend
                     return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
                 var windowBytes = completed - oldest.Bytes;
                 if (windowBytes <= 0)
-                    return elapsedMs > 3_000 ? 0L : (_smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null);
+                    return _smoothedBytesPerSecond >= 1 ? (long)Math.Round(_smoothedBytesPerSecond) : null;
                 var instant = windowBytes * 1000d / elapsedMs;
                 _smoothedBytesPerSecond = _smoothedBytesPerSecond <= 0 ? instant : _smoothedBytesPerSecond * 0.6 + instant * 0.4;
                 return (long)Math.Round(_smoothedBytesPerSecond);
             }
         }
 
-        private void ResetSpeed()
+        private void ResetSpeedWindow()
         {
             _speedWindow.Clear();
             _speedFile = null;
             _speedTotal = 0;
             _lastCompletedBytes = 0;
-            _smoothedBytesPerSecond = 0;
         }
 
         private void Send(string message, int? completed, int? total, double? fileProgress, long? uploadBytesPerSecond, string? historyEntry = null) =>

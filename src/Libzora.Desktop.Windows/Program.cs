@@ -16,6 +16,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (CalibreSetupService.PrepareBundledConverterForStartup(args)) return;
         AccountServerEndpoints.VerifyDesktopChannel();
         // Inno Setup invokes this hidden command before removing the install
         // directory. It handles relocated data and temporary update files that

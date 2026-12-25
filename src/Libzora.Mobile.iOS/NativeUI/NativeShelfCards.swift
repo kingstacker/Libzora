@@ -256,8 +256,20 @@ final class NativeShelfBookDestinations: ObservableObject {
                 self.showingDetail = true
             },
             NativeBookMenuItem(L("移到回收站"), destructive: true, identifier: "book.action.delete", systemImage: "trash") {
+                let deleteIds = NativeSeriesPresentationPolicy.deleteTargetBookIDs(
+                    bookId: book.id,
+                    isSeriesStack: source == .seriesStack,
+                    seriesBookIds: series?.books.map(\.id) ?? []
+                )
+                let seriesTitle = source == .seriesStack ? series?.title : nil
                 store.perform {
-                    try await store.command("book.delete", ["bookId": book.id])
+                    if deleteIds.count > 1 {
+                        var args: [String: Any] = ["bookIds": deleteIds]
+                        if let seriesTitle, !seriesTitle.isEmpty { args["seriesTitle"] = seriesTitle }
+                        let _: Done = try await store.request("book.deleteBatch", args)
+                    } else {
+                        try await store.command("book.delete", ["bookId": book.id])
+                    }
                     try await store.refreshLibrary()
                 }
             }

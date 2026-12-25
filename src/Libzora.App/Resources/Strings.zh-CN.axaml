@@ -1,4 +1,17 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.KeyConfigured">同步密钥已设置。</x:String>
+    <x:String x:Key="Sync.ChangeKey">更改同步密钥</x:String>
+    <x:String x:Key="Sync.CancelKeyEdit">取消更改</x:String>
+    <x:String x:Key="Ui.Auto.775CE60B79B92CCE">更改密钥前请先关闭同步。</x:String>
+    <x:String x:Key="Ui.Auto.58CDAC3C1605CB50">更改密钥不会修改云端已有数据的密钥；若忘记官方云密钥，请先重置云端数据。</x:String>
+    <x:String x:Key="Ui.Auto.1A35CCF9AAC93124">官方云连接超时，请检查网络或代理设置后重试。</x:String>
+    <x:String x:Key="Ui.Auto.CEAC411A97F8C9DB">无法解析官方云服务器地址，请检查网络或代理设置。</x:String>
+    <x:String x:Key="Ui.Auto.57D2E623DE1176A1">无法连接官方云服务器，请检查网络或代理设置。</x:String>
+    <x:String x:Key="Ui.Auto.D44C4AAE5BB1C20E">官方云安全连接失败，请检查系统时间或代理设置。</x:String>
+    <x:String x:Key="Ui.Auto.BCADA818DCB304DD">官方云连接中断，请稍后重试。</x:String>
+    <x:String x:Key="Ui.Auto.6DB427314ED0394A">官方云服务尚未启用，请稍后重试。</x:String>
+    <x:String x:Key="Ui.Auto.738FACEE94EE570F">云端对象正在处理，请稍后重试。</x:String>
+    <x:String x:Key="Ui.Auto.541B4FCB2AB20395">官方云服务暂不可用（HTTP {0}），请稍后重试。</x:String>
     <x:String x:Key="Ui.Auto.AEF38BB3BC958832">官方云上传已达到本周期安全上限，请等待冷却结束后重试。</x:String>
     <x:String x:Key="Ui.Auto.586A8C55E4050670">官方云下载已达到本周期安全上限，请等待冷却结束后重试。</x:String>
     <x:String x:Key="Ui.Auto.43CB63109E98E40E">云端同步已重置，请设置新密钥并重新确认同步。</x:String>
@@ -249,7 +262,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP 服务器</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP 用户名</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB 磁盘</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">ebook-convert 用于导入时的格式转换与 Kindle 词典导入；路径留空时自动查找系统中已安装的 Calibre。</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">格式转换器已随应用提供，无需另行下载；路径留空时自动使用，也可指定已安装的 ebook-convert。</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert 路径</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">一键打包书籍文件、封面、书库信息和阅读记录，生成 .libzora 备份文件。导入备份会覆盖当前书库；导入前会自动校验备份内容。</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">上一章</x:String>
@@ -257,7 +270,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">下一章</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">下一页</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">下载</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">下载/安装 Calibre</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">准备转换器</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">下载完成</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">下载并更新封面</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">个人电子书架</x:String>
@@ -4049,4 +4062,20 @@
     <x:String x:Key="Ui.Auto.5E98939CB8D63BFA">距「{0}」还差 {1}</x:String>
     <x:String x:Key="Ui.Auto.2A1D9519D00A95BE">{0} 小时</x:String>
     <x:String x:Key="Ui.Auto.3CDE3F0AE16CF4BB">{0} 小时 {1} 分钟</x:String>
+    <x:String x:Key="Ui.Auto.01679253DADE46B3">正在同步</x:String>
+    <x:String x:Key="Ui.Auto.E1836D29EEE89F2E">同步日志</x:String>
+    <x:String x:Key="Ui.Auto.2CCD68F256D5A5E3">暂无同步记录</x:String>
+    <x:String x:Key="Ui.Auto.8DABF1DF8CA75D05">开始同步</x:String>
+    <x:String x:Key="Ui.Auto.5D34661013EA3ABB">开始上传 {0}（{1:F1} MB）</x:String>
+    <x:String x:Key="Ui.Auto.8C4D3179CA5A7311">已上传 {0}（{1:F1} MB）</x:String>
+    <x:String x:Key="Ui.Auto.6A1DFF5A67B97F22">已下载《{0}》</x:String>
+    <x:String x:Key="Ui.Auto.747D6099ACB4D4FC">正在检查云端是否已有 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.BB8D7B114FAE75A6">正在校验 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.C2BF650BD47CF7E7">正在加密 {0}…</x:String>
+    <x:String x:Key="Ui.Auto.23660C35AB7F7832">正在上传 {0}（{1:F1} / {2:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.D3E381D235011D2B">正在上传 {0}（{1:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.16180FF7C4077167">正在下载《{0}》（{1:F1} / {2:F1} MB）…</x:String>
+    <x:String x:Key="Ui.Auto.4677659F7F0130C2">已处理 {0} / {1} 个文件</x:String>
+    <x:String x:Key="Ui.Auto.9806B683BAE4A6D1">正在同步，完成后将刷新快照统计。</x:String>
+    <x:String x:Key="Ui.Auto.ACC49E4E60C0347E">上次阅读位置</x:String>
 </ResourceDictionary>

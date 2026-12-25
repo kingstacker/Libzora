@@ -149,6 +149,12 @@ public sealed record ReaderSyncedPositionMarker(
     DateTimeOffset SyncedAt)
 {
     public ReaderContentPosition? ContentPosition { get; init; }
+    /// <summary>
+    /// Present when this device's prior reading position was further ahead
+    /// than the synced remote position, so the reader should ask the user
+    /// which position to keep before jumping.
+    /// </summary>
+    public ReaderProgressRow? PreviousLocalProgress { get; init; }
 }
 
 public sealed class ReaderBookmark

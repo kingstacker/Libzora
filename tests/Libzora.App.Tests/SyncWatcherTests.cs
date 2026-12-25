@@ -130,6 +130,19 @@ public sealed partial class SettingsTests
         await scope.Call<Task>("RunRemotePushS3SyncAsync", CancellationToken.None);
         Assert.Equal(2, sync.SyncCount);
 
+        // While reading, page-turn progress defers until reader exit, while annotations schedule immediate sync.
+        scope.Call("HandleLocalDataChanged", LocalDataChangeKind.ReadingProgress);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(scope.Field<LocalSyncChanges>("_localSyncChanges").HasPendingChanges);
+        Assert.False(scope.Field<LocalSyncChanges>("_localSyncChanges").HasImmediateDataChanges);
+        Assert.False(scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer").IsEnabled);
+
+        scope.Call("HandleLocalDataChanged", LocalDataChangeKind.Annotation);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(scope.Field<LocalSyncChanges>("_localSyncChanges").HasImmediateDataChanges);
+        Assert.True(scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer").IsEnabled);
+        scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer").Stop();
+
         // An SSE signal arriving while a sync is already in flight must be coalesced, not dropped.
         scope.Set("_s3SyncBusy", true);
         scope.Call("OnOfficialCloudRemoteChange", new Libzora.Infrastructure.OfficialCloudChangeSignal(2, 1, "ios-device", "publish"));

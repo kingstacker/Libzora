@@ -65,6 +65,12 @@ public partial class MainWindow
     private bool HasPendingS3LocalChanges =>
         _localSyncChanges.HasPendingChanges;
 
+    private bool IsReaderOpenForSync =>
+        _readerDocument is not null || _readerIsPdf;
+
+    private bool ShouldAutoSyncLocalChangesNow =>
+        HasPendingS3LocalChanges && (!IsReaderOpenForSync || _localSyncChanges.HasImmediateDataChanges);
+
     private bool IsAutomaticS3SyncReady()
     {
         return !_s3SyncStoredSettings.Suspended && IsDesktopCloudSyncAllowed(_s3SyncStoredSettings.Settings.Provider)
@@ -78,9 +84,9 @@ public partial class MainWindow
     private void ScheduleS3LocalChangeSync(TimeSpan minimumDelay)
     {
         _s3LocalChangeSyncTimer.Stop();
-        if ((!HasPendingS3LocalChanges && !_pendingRemoteSyncAfterCurrentSync) || !IsAutomaticS3SyncReady() || _s3SyncBusy) return;
+        if ((!ShouldAutoSyncLocalChangesNow && !_pendingRemoteSyncAfterCurrentSync) || !IsAutomaticS3SyncReady() || _s3SyncBusy) return;
         var now = DateTimeOffset.UtcNow;
-        var delay = HasPendingS3LocalChanges
+        var delay = ShouldAutoSyncLocalChangesNow
             ? _localSyncChanges.Delay(now)
             : _localSyncChanges.RemotePushDelay(now);
         if (_pendingRemoteSyncAfterCurrentSync)
@@ -105,7 +111,7 @@ public partial class MainWindow
             await RunRemotePushS3SyncAsync();
             return;
         }
-        if (!HasPendingS3LocalChanges)
+        if (!ShouldAutoSyncLocalChangesNow)
         {
             if (_pendingRemoteSyncAfterCurrentSync)
                 ScheduleS3LocalChangeSync(TimeSpan.FromMilliseconds(1));
@@ -116,7 +122,7 @@ public partial class MainWindow
             ScheduleS3LocalChangeSync(TimeSpan.FromMilliseconds(1));
             return;
         }
-        if (await RunS3SyncAsync(silent: true) || !HasPendingS3LocalChanges || !IsAutomaticS3SyncReady()) return;
+        if (await RunS3SyncAsync(silent: true) || !ShouldAutoSyncLocalChangesNow || !IsAutomaticS3SyncReady()) return;
         _localSyncChanges.RetryLater(DateTimeOffset.UtcNow);
         ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
     }
@@ -314,11 +320,12 @@ public partial class MainWindow
         {
             var settings = _s3SyncStoredSettings.Settings;
             if (!settings.Enabled || !settings.AutomaticSyncEnabled) return;
-            if (HasPendingS3LocalChanges)
+            if (ShouldAutoSyncLocalChangesNow)
             {
                 await RunPendingS3LocalChangeSyncAsync();
                 return;
             }
+            if (IsReaderOpenForSync) return;
             var now = DateTimeOffset.UtcNow;
             var sseLive = settings.Provider == SyncProvider.OfficialCloud
                 && _officialCloudChangeListener?.IsConnected == true;

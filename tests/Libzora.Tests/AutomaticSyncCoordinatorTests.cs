@@ -99,12 +99,24 @@ public sealed class PreferenceBatchTests
     {
         var clock = new LocalSyncChanges();
         clock.AutomaticStarted(Now);
+        clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now);
+        Assert.True(clock.HasPendingChanges);
+        Assert.False(clock.HasImmediateDataChanges);
+        Assert.Equal(TimeSpan.FromSeconds(3), clock.Delay(Now));
+
         clock.MarkChanged(LocalDataChangeKind.Annotation, Now);
+        Assert.True(clock.HasImmediateDataChanges);
         Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now));
         Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddSeconds(1)));
+
         clock.MarkChanged(LocalDataChangeKind.Bookmark, Now.AddSeconds(2));
+        Assert.True(clock.HasImmediateDataChanges);
         Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now.AddSeconds(2)));
+
+        clock.MarkSynced(clock.BeginPass());
+        Assert.False(clock.HasImmediateDataChanges);
         clock.MarkChanged(LocalDataChangeKind.ReadingStats, Now.AddSeconds(5));
+        Assert.False(clock.HasImmediateDataChanges);
         Assert.Equal(TimeSpan.FromSeconds(3), clock.Delay(Now.AddSeconds(5)));
     }
 

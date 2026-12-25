@@ -8,6 +8,7 @@ public sealed class LocalSyncChanges
     private long _version;
     private long _syncedVersion;
     private long _lastDataVersion;
+    private long _lastImmediateDataVersion;
     private DateTimeOffset _dataDue;
     private DateTimeOffset _firstPreference;
     private DateTimeOffset _lastPreference;
@@ -19,6 +20,7 @@ public sealed class LocalSyncChanges
     private int _retryAttempt;
 
     public bool HasPendingChanges => _version != _syncedVersion;
+    public bool HasImmediateDataChanges => _lastImmediateDataVersion > _syncedVersion;
     public long CaptureVersion() => _version;
     public long BeginPass()
     {
@@ -40,10 +42,10 @@ public sealed class LocalSyncChanges
         else
         {
             _lastDataVersion = ++_version;
-            var delaySeconds = kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats
-                ? 3
-                : 1;
-            _dataDue = now.AddSeconds(delaySeconds);
+            var isReadingOnly = kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats;
+            if (!isReadingOnly)
+                _lastImmediateDataVersion = _lastDataVersion;
+            _dataDue = now.AddSeconds(isReadingOnly ? 3 : 1);
         }
     }
 

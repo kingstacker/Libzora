@@ -79,8 +79,8 @@ public sealed class PreferenceBatchTests
         var clock = new LocalSyncChanges();
         clock.AutomaticStarted(Now);
         clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now);
-        clock.MarkChanged(LocalDataChangeKind.Settings, Now.AddSeconds(3));
-        Assert.Equal(TimeSpan.FromSeconds(2), clock.Delay(Now.AddSeconds(3)));
+        clock.MarkChanged(LocalDataChangeKind.Settings, Now.AddSeconds(1));
+        Assert.Equal(TimeSpan.FromSeconds(2), clock.Delay(Now.AddSeconds(1)));
         clock.Throttle(Now, TimeSpan.FromMinutes(3));
         clock.MarkChanged(LocalDataChangeKind.Bookmark, Now.AddSeconds(10));
         Assert.False(clock.CanFlushAtExit(Now.AddSeconds(179)));
@@ -92,6 +92,35 @@ public sealed class PreferenceBatchTests
         clock.MarkChanged(LocalDataChangeKind.Settings, Now);
         clock.MarkSynced(captured);
         Assert.Equal(TimeSpan.FromSeconds(60), clock.Delay(Now));
+    }
+
+    [Fact]
+    public void AnnotationsAndBookmarksUseFastOneSecondDebounce()
+    {
+        var clock = new LocalSyncChanges();
+        clock.AutomaticStarted(Now);
+        clock.MarkChanged(LocalDataChangeKind.Annotation, Now);
+        Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now));
+        Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddSeconds(1)));
+        clock.MarkChanged(LocalDataChangeKind.Bookmark, Now.AddSeconds(2));
+        Assert.Equal(TimeSpan.FromSeconds(1), clock.Delay(Now.AddSeconds(2)));
+        clock.MarkChanged(LocalDataChangeKind.ReadingStats, Now.AddSeconds(5));
+        Assert.Equal(TimeSpan.FromSeconds(3), clock.Delay(Now.AddSeconds(5)));
+    }
+
+    [Fact]
+    public void RemotePushBypassesRoutineCooldownButRespectsServerThrottle()
+    {
+        var clock = new LocalSyncChanges();
+        clock.AutomaticStarted(Now);
+        // Ordinary automatic sync waits 2 minutes, while SSE remote push is immediate.
+        Assert.Equal(TimeSpan.FromMinutes(2), clock.Delay(Now));
+        Assert.Equal(TimeSpan.Zero, clock.RemotePushDelay(Now));
+
+        // Explicit server 429 throttle still gates SSE remote push.
+        clock.Throttle(Now, TimeSpan.FromSeconds(45));
+        Assert.Equal(TimeSpan.FromSeconds(45), clock.RemotePushDelay(Now));
+        Assert.Equal(TimeSpan.Zero, clock.RemotePushDelay(Now.AddSeconds(45)));
     }
 
     [Fact]

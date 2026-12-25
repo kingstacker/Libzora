@@ -372,6 +372,12 @@ public partial class MainWindow
         {
             await CompleteReaderOpenTransitionAsync();
             _bookOpenInProgress--;
+            if (_bookOpenInProgress == 0 && _pendingRemoteSyncAfterReader
+                && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy)
+            {
+                _pendingRemoteSyncAfterReader = false;
+                _ = RunRemotePushS3SyncAsync();
+            }
         }
     }
 

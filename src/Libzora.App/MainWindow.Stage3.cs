@@ -46,7 +46,7 @@ public partial class MainWindow
     private readonly DispatcherTimer _deviceStatusToastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _s3SyncTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer _s3LocalChangeSyncTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private static readonly TimeSpan S3LocalChangeSyncDebounce = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan S3LocalChangeSyncDebounce = TimeSpan.FromSeconds(1);
     private IReadOnlyList<KindleDevice> _devices = [];
     private string? _lastDeviceIdentity;
     private string? _acceptedDeviceId;

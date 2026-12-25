@@ -100,4 +100,42 @@ public sealed partial class SettingsTests
         await Until(() => !scope.Window.IsVisible);
         Assert.Equal(2, sync.SyncCount);
     });
+
+    [Fact]
+    public Task RemotePushSyncBypassesRoutineCooldown_RunsWhileReading_AndCoalescesWhileBusy() => Run(async () =>
+    {
+        var sync = new PortableSyncService();
+        await using var scope = await TestWindow.Create(syncService: sync);
+        var profile = new S3SyncSettings
+        {
+            Provider = SyncProvider.WebDav,
+            ProviderChosenByUser = true,
+            WebDavEndpoint = "https://fixture.invalid",
+            EncryptionKey = Guid.NewGuid().ToString("N"),
+            Enabled = true,
+            AutomaticSyncEnabled = true
+        };
+        sync.StoredSettings = new("test-device", profile);
+        scope.Set("_s3SyncStoredSettings", sync.StoredSettings);
+        scope.Get<Avalonia.Controls.ToggleSwitch>("NetworkEnabledCheck").IsChecked = true;
+        Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
+
+        // First silent sync establishes the 2-minute routine automatic cooldown.
+        Assert.True(await scope.Call<Task<bool>>("RunS3SyncAsync", true, CancellationToken.None));
+        Assert.Equal(1, sync.SyncCount);
+        Assert.True(scope.Field<LocalSyncChanges>("_localSyncChanges").Delay(DateTimeOffset.UtcNow) > TimeSpan.FromMinutes(1));
+
+        // Server SSE remote push must bypass the 2-minute cooldown AND run even while a book is open.
+        scope.Set("_readerIsPdf", true);
+        await scope.Call<Task>("RunRemotePushS3SyncAsync", CancellationToken.None);
+        Assert.Equal(2, sync.SyncCount);
+
+        // An SSE signal arriving while a sync is already in flight must be coalesced, not dropped.
+        scope.Set("_s3SyncBusy", true);
+        scope.Call("OnOfficialCloudRemoteChange", new Libzora.Infrastructure.OfficialCloudChangeSignal(2, 1, "ios-device", "publish"));
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(scope.Field<bool>("_pendingRemoteSyncAfterCurrentSync"));
+        scope.Set("_s3SyncBusy", false);
+        scope.Set("_readerIsPdf", false);
+    });
 }

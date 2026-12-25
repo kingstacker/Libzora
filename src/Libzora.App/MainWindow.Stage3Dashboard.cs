@@ -83,12 +83,18 @@ public partial class MainWindow
         if (!IsLoaded || !LibraryRoot.IsVisible || ReaderRoot.IsVisible || _lifetimeCancellation.IsCancellationRequested)
             return;
         if (SettingsPage.IsVisible) _ = RefreshICloudReadinessAsync();
-        if (IsAutomaticS3SyncReady() && !_s3SyncBusy
-            && (_pendingRemoteSyncAfterReader || _lastS3SyncAt is null
-                || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30)))
+        if (IsAutomaticS3SyncReady() && !_s3SyncBusy)
         {
-            _pendingRemoteSyncAfterReader = false;
-            _ = RunLifecycleS3SyncAsync();
+            if (_pendingRemoteSyncAfterReader)
+            {
+                _pendingRemoteSyncAfterReader = false;
+                _ = RunRemotePushS3SyncAsync();
+            }
+            else if (_lastS3SyncAt is null
+                || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30))
+            {
+                _ = RunLifecycleS3SyncAsync();
+            }
         }
         if (ReadingDashboardPage.IsVisible)
         {

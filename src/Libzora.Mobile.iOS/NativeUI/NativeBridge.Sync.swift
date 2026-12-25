@@ -51,6 +51,7 @@ extension NativeStore {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
                 current.running = false
                 current.paused = result.paused == true
+                current.uploadBytesPerSecond = nil
                 let message = result.message + (result.warning.map { " " + $0 } ?? "")
                 // Only pull-to-refresh shows a completion capsule; settings runs
                 // finish silently on success and keep pauses/errors in the footer.
@@ -62,6 +63,7 @@ extension NativeStore {
             } catch {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
                 current.running = false
+                current.uploadBytesPerSecond = nil
                 current.message = L("同步失败") + " · " + error.localizedDescription
                 syncRun = current
                 appendSyncHistory(current.message, scope: scope, isError: true)
@@ -127,6 +129,7 @@ extension NativeStore {
         guard var run = syncRun, run.id == id else { return }
         run.running = false
         run.paused = event.status == "paused"
+        run.uploadBytesPerSecond = nil
         run.message = event.status == "success" || event.status == "skipped" ? "" : event.message ?? ""
         syncRun = run
         if event.status != "skipped", let finalMessage = event.message, !finalMessage.isEmpty {
@@ -148,8 +151,6 @@ extension NativeStore {
         }
         if let speed = event.uploadBytesPerSecond, speed >= 0 {
             run.uploadBytesPerSecond = speed
-        } else {
-            run.uploadBytesPerSecond = nil
         }
         syncRun = run
         if let entry = event.historyEntry, !entry.isEmpty {

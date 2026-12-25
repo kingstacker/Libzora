@@ -24,4 +24,13 @@ enum NativeSeriesPresentationPolicy {
     static func panelScale(visible: Bool, reduceMotion: Bool) -> Double {
         visible || reduceMotion ? 1 : 0.78
     }
+
+    /// Collapsed series stacks delete every volume in the series together;
+    /// expanded single-volume tiles and ordinary shelf cards delete only the targeted book.
+    static func deleteTargetBookIDs(bookId: String, isSeriesStack: Bool, seriesBookIds: [String]) -> [String] {
+        if isSeriesStack, seriesBookIds.count > 1 {
+            return seriesBookIds
+        }
+        return [bookId]
+    }
 }

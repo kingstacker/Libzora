@@ -184,6 +184,9 @@ struct NativeLibraryPage: View {
             scrollState.setAmbientActive(false, ambient: store.ambient)
         }
         .onChange(of: tracksAmbient) { scrollState.setAmbientActive($0, ambient: store.ambient) }
+        .onChange(of: store.syncDataRevision) { _ in
+            if advancedFilter.count > 0 { Task { await updateFilterResults(for: filterRequest) } }
+        }
         .task(id: filterRequest) { await updateFilterResults(for: filterRequest) }
     }
     private func topMasthead(width: CGFloat) -> some View {

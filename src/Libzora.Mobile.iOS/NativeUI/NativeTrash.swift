@@ -91,6 +91,7 @@ struct NativeTrash: View {
             }
         )
         .task { await load() }
+        .onChange(of: store.syncDataRevision) { _ in Task { await load() } }
     }
     private func load() async {
         defer { loading = false }

@@ -283,6 +283,7 @@ public partial class MainWindow
                             return false;
                         }
                         await officialSync.PrepareOfficialCloudAfterResetAsync(scope, offer.SyncGeneration, linkedCancellation.Token);
+                        ClearS3SyncHistory();
                         _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(linkedCancellation.Token);
                         RefreshS3SyncIndicatorFromSettings();
                         PopulateS3SyncControls();
@@ -320,6 +321,7 @@ public partial class MainWindow
                 {
                     _localSyncChanges.SwitchTarget();
                     _lastS3SyncAt = null;
+                    ClearS3SyncHistory();
                 }
                 // Changing timeout, concurrency or polling interval alone is local.
                 if (targetChanged || (!previous.Enabled && settings.Enabled)

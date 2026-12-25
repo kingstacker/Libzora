@@ -87,7 +87,8 @@ public sealed record ReaderResumeMarker(
     int ChapterIndex,
     int ScrollPosition,
     string? Fragment,
-    ReaderContentPosition? ContentPosition);
+    ReaderContentPosition? ContentPosition,
+    string? Label = null);
 
 /// <summary>Renders an ephemeral resume-reading marker inside the page body.</summary>
 public interface IReaderResumeMarkerHost : IReaderHost

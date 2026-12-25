@@ -60,6 +60,8 @@ public partial class MainWindow
         var localChangeVersionAtStart = _localSyncChanges.BeginPass();
         var succeeded = false;
         var refreshAfterFailure = false;
+        string? syncFinalLogMessage = null;
+        var syncFinalLogIsError = false;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
         var token = cancellation.Token;
         // Claim the sync slot before the first await. Saving/loading settings
@@ -83,6 +85,7 @@ public partial class MainWindow
             {
                 _localSyncChanges.SwitchTarget();
                 _lastS3SyncAt = null;
+                ClearS3SyncHistory();
             }
             _s3SyncStoredSettings = current;
             if (!IsDesktopCloudSyncAllowed(current.Settings.Provider))
@@ -129,6 +132,7 @@ public partial class MainWindow
 
             UpdateS3SyncIndicator(S3SyncIndicatorState.Syncing);
             SetS3SyncStatus(() => T("正在同步到 {0}…", settings.ProviderName), silent);
+            BeginS3SyncLiveTracking(settings.ProviderName);
             var progress = new DesktopSyncProgress(
                 message =>
                 {
@@ -138,7 +142,10 @@ public partial class MainWindow
                     void ApplyProgressOnUiThread()
                     {
                         if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
+                        {
                             SetS3SyncStatus(() => UiText.Localize(message), silent);
+                            UpdateS3SyncLiveMessage(message);
+                        }
                     }
 
                     // S3 progress can be reported by an SDK worker thread. Both
@@ -153,14 +160,17 @@ public partial class MainWindow
                 {
                     if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
                         return;
-                    if (fileProgress.BookId is not { } bookId || fileProgress.TotalBytes <= 0)
-                        return;
-                    var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
-                    var isDownload = fileProgress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded;
                     void ApplyBookProgress()
                     {
-                        if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
+                        if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                            return;
+                        UpdateS3SyncLiveFileProgress(fileProgress);
+                        if (fileProgress.BookId is { } bookId && fileProgress.TotalBytes > 0)
+                        {
+                            var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
+                            var isDownload = fileProgress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded;
                             UpdateBookSyncTransferProgress(bookId, ratio, isDownload);
+                        }
                     }
                     if (Dispatcher.UIThread.CheckAccess())
                         ApplyBookProgress();
@@ -230,6 +240,8 @@ public partial class MainWindow
                 return status;
             }
             SetS3SyncStatus(BuildStatus, silent);
+            syncFinalLogMessage = BuildStatus().Trim();
+            syncFinalLogIsError = isPartial;
             succeeded = !isPartial;
             if (succeeded)
                 _localSyncChanges.MarkSynced(localChangeVersionAtStart);
@@ -247,6 +259,7 @@ public partial class MainWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             Func<string> statusFactory = () => T("云端同步已取消。");
+            syncFinalLogMessage = statusFactory();
             SetS3SyncStatus(statusFactory, silent);
             UpdateS3SyncIndicator(S3SyncIndicatorState.Warning, statusFactory);
         }
@@ -259,6 +272,8 @@ public partial class MainWindow
             SoftwareLog.ErrorWithoutMessage("sync.run", exception, ("silent", silent));
             var errorMessage = exception.Message;
             Func<string> errorFactory = () => UiText.Localize(errorMessage);
+            syncFinalLogMessage = T("云端同步失败：{0}", errorFactory());
+            syncFinalLogIsError = true;
             SetS3SyncStatus(
                 () => T("云端同步失败：{0}", errorFactory()), silent);
             UpdateS3SyncIndicator(S3SyncIndicatorState.Failed, errorFactory);
@@ -285,6 +300,7 @@ public partial class MainWindow
             ClearAllBookSyncTransferProgress();
             _s3SyncBusy = false;
             _s3SyncCancellation = null;
+            EndS3SyncLiveTracking(syncFinalLogMessage, syncFinalLogIsError);
             _s3SyncCompletion?.TrySetResult(succeeded);
             _s3SyncCompletion = null;
             SetS3SyncControlsBusy(false);

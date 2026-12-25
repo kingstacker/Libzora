@@ -85,28 +85,42 @@ public partial class ReaderPage
             var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile.Id, cancellationToken);
             if (syncedMarker is not null)
             {
-                var markerProgress = ResolvePosition(new ReaderProgressRow(
-                    syncedMarker.BookId,
-                    syncedMarker.BookFileId,
-                    syncedMarker.ChapterPath,
-                    syncedMarker.Fragment,
-                    syncedMarker.ChapterIndex,
-                    syncedMarker.ScrollPosition,
-                    syncedMarker.ProgressPercent,
-                    syncedMarker.FlowMode,
-                    syncedMarker.SyncedAt)
+                if (syncedMarker.PreviousLocalProgress is { } aheadLocal
+                    && ResolvePosition(aheadLocal) is { } resolvedAhead)
                 {
-                    ContentPosition = syncedMarker.ContentPosition
-                });
-                if (markerProgress is not null && markerProgress.ChapterIndex == restore.ChapterIndex)
+                    // Local reading position was further ahead than the synced
+                    // remote position: open at the local position and prompt the
+                    // user to pick which position to keep.
+                    restore = resolvedAhead;
+                    _pendingSyncedPositionConflict = (resolvedAhead, syncedMarker);
+                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                }
+                else
                 {
-                    _activeSyncedMarker = syncedMarker with
+                    var markerProgress = ResolvePosition(new ReaderProgressRow(
+                        syncedMarker.BookId,
+                        syncedMarker.BookFileId,
+                        syncedMarker.ChapterPath,
+                        syncedMarker.Fragment,
+                        syncedMarker.ChapterIndex,
+                        syncedMarker.ScrollPosition,
+                        syncedMarker.ProgressPercent,
+                        syncedMarker.FlowMode,
+                        syncedMarker.SyncedAt)
                     {
-                        ChapterIndex = markerProgress.ChapterIndex,
-                        ScrollPosition = markerProgress.ScrollPosition,
-                        Fragment = markerProgress.Fragment,
-                        ContentPosition = markerProgress.ContentPosition
-                    };
+                        ContentPosition = syncedMarker.ContentPosition
+                    });
+                    if (markerProgress is not null && markerProgress.ChapterIndex == restore.ChapterIndex)
+                    {
+                        _activeSyncedMarker = syncedMarker with
+                        {
+                            ChapterIndex = markerProgress.ChapterIndex,
+                            ScrollPosition = markerProgress.ScrollPosition,
+                            Fragment = markerProgress.Fragment,
+                            ContentPosition = markerProgress.ContentPosition
+                        };
+                        _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
                 }
             }
         }
@@ -202,6 +216,8 @@ public partial class ReaderPage
         RequestNativePresentationFrame();
         NotifyNativeState();
         host.CompleteLayoutInBackground();
+        if (_pendingSyncedPositionConflict is not null)
+            _ = ResolvePendingSyncedPositionConflictAsync();
     }
 
     /// <summary>
@@ -286,9 +302,19 @@ public partial class ReaderPage
         if (_jump is null && savedProgress is not null)
         {
             var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile!.Id, cancellationToken);
-            if (syncedMarker is not null && Math.Clamp(syncedMarker.ChapterIndex + 1, 1, _pdfPageCount) == initialPage)
+            if (syncedMarker is not null)
             {
-                _activeSyncedMarker = syncedMarker with { ChapterIndex = initialPage - 1 };
+                if (syncedMarker.PreviousLocalProgress is { } aheadLocal)
+                {
+                    initialPage = Math.Clamp(aheadLocal.ChapterIndex + 1, 1, _pdfPageCount);
+                    _pendingSyncedPositionConflict = (aheadLocal, syncedMarker);
+                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                }
+                else if (Math.Clamp(syncedMarker.ChapterIndex + 1, 1, _pdfPageCount) == initialPage)
+                {
+                    _activeSyncedMarker = syncedMarker with { ChapterIndex = initialPage - 1 };
+                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                }
             }
         }
         var target = new Uri(new Uri(path).AbsoluteUri + $"#page={initialPage}");
@@ -305,6 +331,8 @@ public partial class ReaderPage
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();
+        if (_pendingSyncedPositionConflict is not null)
+            _ = ResolvePendingSyncedPositionConflictAsync();
     }
 
     private long _readerNavigationGeneration;

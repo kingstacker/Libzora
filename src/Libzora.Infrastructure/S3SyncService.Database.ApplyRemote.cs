@@ -970,6 +970,9 @@ public sealed partial class S3SyncService
                         && !string.Equals(originDeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase)
                         && !ReaderSyncedPositionMarkerStore.AreSameReadingPosition(localProgress, item))
                     {
+                        var aheadLocal = ReaderSyncedPositionMarkerStore.IsLocalAheadOfRemote(localProgress, item)
+                            ? localProgress
+                            : null;
                         await ReaderSyncedPositionMarkerStore.UpsertInTransactionAsync(
                             connection,
                             transaction,
@@ -978,7 +981,8 @@ public sealed partial class S3SyncService
                             item,
                             originDeviceId,
                             DateTimeOffset.UtcNow,
-                            cancellationToken);
+                            cancellationToken,
+                            aheadLocal);
                     }
                     else if (string.Equals(originDeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase))
                     {

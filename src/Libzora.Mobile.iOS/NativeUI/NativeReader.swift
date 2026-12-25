@@ -84,11 +84,19 @@ struct NativeReaderPage: View {
         surfaceHasRenderedOnce || (reader.ready && reader.presentationFrameReady && reader.presentationFrameRevision > 0)
     }
 
+    private var isDownloadingBook: Bool {
+        !reader.ready && (reader.isDownloading == true
+            || reader.downloadProgress != nil
+            || store.transferProgress(for: book.id)?.direction == "download"
+            || book.syncStatus == 2)
+    }
+
     private var readerCoverFrameReady: Bool {
         NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
             ready: reader.ready, frameReady: reader.presentationFrameReady,
             frameRevision: reader.presentationFrameRevision, acknowledgedRevision: acknowledgedFrameRevision,
-            hasError: reader.error != nil)
+            hasError: reader.error != nil,
+            isDownloading: isDownloadingBook)
     }
 
     @StateObject private var openTransitionDriver = NativeBookTransitionDriver(initialProgress: 0)
@@ -524,7 +532,7 @@ struct NativeReaderPage: View {
             syncAppAppearance(appColorScheme)
             syncSystemLowPowerMode()
         }
-        .task(id: "\(book.id)|\(reader.ready)|\(reader.error != nil)|\(activeOpenTransition != nil)") {
+        .task(id: "\(book.id)|\(reader.ready)|\(reader.error != nil)|\(isDownloadingBook)|\(activeOpenTransition != nil)") {
             if reader.ready {
                 loadingChromeVisible = false
                 return
@@ -535,6 +543,10 @@ struct NativeReaderPage: View {
             }
             if activeOpenTransition != nil {
                 loadingChromeVisible = false
+                return
+            }
+            if isDownloadingBook {
+                loadingChromeVisible = true
                 return
             }
             loadingChromeVisible = false
@@ -684,8 +696,18 @@ struct NativeReaderPage: View {
                 VStack(spacing: 16) {
                     if (loadingChromeVisible && activeOpenTransition == nil) || reader.error != nil {
                         Text(book.title).font(NativeTheme.font(21, relativeTo: .title2)).multilineTextAlignment(.center)
-                        if let error = reader.error { Text(error).foregroundStyle(NativeTheme.secondary).multilineTextAlignment(.center).accessibilityIdentifier("reader.error") }
-                        else { ProgressView(L("正在打开书籍…")) }
+                        if let error = reader.error {
+                            Text(error).foregroundStyle(NativeTheme.secondary).multilineTextAlignment(.center).accessibilityIdentifier("reader.error")
+                        } else if isDownloadingBook {
+                            NativeReaderDownloadProgressView(
+                                message: reader.loadingMessage ?? L("正在加载书籍…"),
+                                progress: reader.downloadProgress ?? store.transferProgress(for: book.id)?.progress,
+                                completedBytes: reader.downloadCompletedBytes,
+                                totalBytes: reader.downloadTotalBytes
+                            )
+                        } else {
+                            ProgressView(L("正在打开书籍…"))
+                        }
                     }
                 }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(paper.ignoresSafeArea())
                     .accessibilityElement(children: .contain).accessibilityIdentifier("reader.loading")

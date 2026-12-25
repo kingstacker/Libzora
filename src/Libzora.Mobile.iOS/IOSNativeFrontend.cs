@@ -45,6 +45,7 @@ internal sealed partial class IOSNativeFrontend
     private CancellationTokenSource? _readerCancellation;
     private Thickness _nativeSurfaceInsets;
     private bool _readerSurfaceRenderingPaused;
+    private IReadOnlyDictionary<Guid, BookSyncStatus>? _lastBookSyncStatuses;
     private readonly IOSNowPlayingController _nowPlaying;
 
     internal static bool IsAttached => _current is not null;
@@ -74,8 +75,10 @@ internal sealed partial class IOSNativeFrontend
         InitializeReaderCacheWarmup();
         shell.NativeToast = message => Publish(Data(("type", "toast"), ("message", message)));
         shell.NativeConfirmation = ConfirmAsync;
+        shell.NativeChoicePrompt = ChooseAsync;
         shell.NativeRestartRequired = () => Publish(Data(("type", "restart")));
         shell.NativeLibraryChanged = () => Publish(Data(("type", "libraryChanged")));
+        shell.NativeSyncApplied = OnNativeSyncApplied;
         shell.NativeBookTransferProgress = (bookId, direction, progress) =>
             Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
                 ("direction", direction), ("progress", progress)));
@@ -83,7 +86,10 @@ internal sealed partial class IOSNativeFrontend
         shell.Preferences.Changed += (_, _) =>
             Publish(Data(("type", "preferences"), ("preferences", shell.Preferences.Current)));
         shell.Modules.Accounts.Service.StatusChanged += (_, status) =>
+        {
+            _lastBookSyncStatuses = null;
             Publish(Data(("type", "accountChanged"), ("account", status)));
+        };
         UiText.LanguageChanged += (_, _) =>
         {
             Publish(Data(("type", "language"), ("language", UiText.CurrentLanguage)));
@@ -148,6 +154,29 @@ internal sealed partial class IOSNativeFrontend
         // this first pass is mostly a placeholder; library.get schedules the
         // populated snapshot once the native shelf has loaded.
         _widgetSnapshots.Schedule();
+    }
+
+    private void OnNativeSyncApplied(S3SyncResult result)
+    {
+        if (result.Changed || _shell.Preferences.Current.ShowBookSyncStatus)
+            Publish(Data(("type", "libraryChanged")));
+        if (!result.Changed) return;
+        Publish(Data(("type", "readingMaterialsChanged")));
+        Publish(Data(("type", "syncDataChanged")));
+        _widgetSnapshots.Schedule();
+        if (result.SettingsApplied > 0)
+        {
+            _shell.Preferences.Load();
+            Publish(Data(("type", "preferences"), ("preferences", _shell.Preferences.Current)));
+        }
+        if (_reader is { } activeReader)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_reader, activeReader))
+                    _ = activeReader.ApplySyncedRemoteUpdateAsync();
+            });
+        }
     }
 
     private async Task PauseReaderAndPublishWidgetsAsync(ReaderPage reader)
@@ -745,6 +774,14 @@ internal sealed partial class IOSNativeFrontend
                 var settings = await service.LoadSettingsAsync(badgeToken);
                 return await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken);
             }, badges.Token);
+            if (syncStatuses is not null)
+                _lastBookSyncStatuses = syncStatuses;
+            else
+                syncStatuses = _lastBookSyncStatuses;
+        }
+        else
+        {
+            _lastBookSyncStatuses = null;
         }
         PlanLibraryReaderWarmup(books, dashboard.Books);
         _widgetSnapshots.Schedule();
@@ -831,6 +868,48 @@ internal sealed partial class IOSNativeFrontend
                 "addFormat" when IOSNativeBookLibraryPolicy.CanAddFormat(conflict) => ImportConflictResolution.AddAsFormat,
                 _ => ImportConflictResolution.Skip
             };
+        }
+        finally
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _prompts.Remove(id);
+                Publish(Data(("type", "confirmDismissed"), ("id", id)));
+            });
+        }
+    }
+
+    private async Task<string?> ChooseAsync(
+        string title,
+        string message,
+        IReadOnlyList<(string Id, string Title, bool IsCancel)> choices,
+        CancellationToken token)
+    {
+        long id = 0;
+        var decision = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            id = ++_promptId;
+            _prompts.Add(id, decision);
+            var serializedChoices = choices
+                .Select(item => Data(("id", item.Id), ("title", UiText.Localize(item.Title)), ("cancel", item.IsCancel)))
+                .ToArray();
+            var primary = choices.FirstOrDefault(item => !item.IsCancel).Title ?? UiText.Get("确定");
+            Publish(Data(("type", "confirm"), ("prompt", Data(("id", id),
+                ("title", UiText.Localize(title)),
+                ("message", UiText.Localize(message)),
+                ("confirm", UiText.Localize(primary)),
+                ("choices", serializedChoices)))));
+        });
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_requestToken.Value, token);
+        try
+        {
+            return await decision.Task.WaitAsync(cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
         finally
         {

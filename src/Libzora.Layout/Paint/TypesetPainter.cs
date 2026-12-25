@@ -29,7 +29,8 @@ public sealed class TypesetPaintTheme
 public sealed record TypesetResumeMarker(
     SKRect AnchorRect,
     IReadOnlyList<SKRect>? HighlightBands = null,
-    bool IsImage = false);
+    bool IsImage = false,
+    string? Label = null);
 
 /// <summary>
 /// One painted page: overlay bands (selection/annotations/search), structural
@@ -320,7 +321,7 @@ public sealed class TypesetPainter
         PaintAnnotationUnderlines(canvas, page, annotationOverlays);
         if (resumeMarker is not null)
         {
-            TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background);
+            TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background, _fonts);
         }
 
         if (showVerticalDebugBoxes && page.WritingMode == TypesetWritingMode.VerticalRl)

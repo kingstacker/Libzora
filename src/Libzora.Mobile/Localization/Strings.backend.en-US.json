@@ -327,5 +327,13 @@
   "正在上传 {0}（{1:F1} / {2:F1} MB）…": "Uploading {0} ({1:F1} / {2:F1} MB)…",
   "开始上传 {0}（{1:F1} MB）": "Started uploading {0} ({1:F1} MB)",
   "已上传 {0}（{1:F1} MB）": "Uploaded {0} ({1:F1} MB)",
-  "已下载《{0}》": "Downloaded “{0}”"
+  "已下载《{0}》": "Downloaded “{0}”",
+  "正在加载书籍…": "Loading book…",
+  "上次阅读位置": "Last read",
+  "同步阅读位置": "Sync reading position",
+  "当前设备的阅读位置（{0}）比其他设备同步的位置（{1}）更靠后。请选择以哪个位置为准？": "This device is further ahead ({0}) than the synced position from another device ({1}). Which position would you like to use?",
+  "以本地位置为准": "Keep this device",
+  "以同步位置为准": "Jump to synced position",
+  "删除系列书籍": "Delete series",
+  "《{0}》中的 {1} 本书将移到回收站。": "All {1} books in “{0}” will be moved to Trash."
 }

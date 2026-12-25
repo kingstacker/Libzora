@@ -444,9 +444,11 @@ enum NativeBookOpenTransitionPolicy {
 
     /// A cover opens only once its real reading surface is drawn at the
     /// acknowledged viewport, never merely when the modal has appeared.
+    /// Undownloaded books open immediately into the download progress screen.
     static func canStartReaderCoverOpen(ready: Bool, frameReady: Bool, frameRevision: Int64,
-                                       acknowledgedRevision: Int64?, hasError: Bool) -> Bool {
-        hasError || (ready && frameReady && frameRevision > 0 && acknowledgedRevision == frameRevision)
+                                       acknowledgedRevision: Int64?, hasError: Bool,
+                                       isDownloading: Bool = false) -> Bool {
+        hasError || isDownloading || (ready && frameReady && frameRevision > 0 && acknowledgedRevision == frameRevision)
     }
 
     /// On iPad, keep the status bar through the cover flight so the shelf's

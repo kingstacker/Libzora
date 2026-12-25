@@ -51,11 +51,21 @@ struct NativeReaderEntryPresentation: ViewModifier {
                                         .resizable()
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if loadingFeedback {
+                                if loadingFeedback || state.isDownloading == true || state.downloadProgress != nil {
                                     VStack(spacing: 14) {
-                                        ProgressView()
-                                        Text(L("正在打开书籍…")).font(NativeTheme.font(14))
+                                        if state.isDownloading == true || state.downloadProgress != nil {
+                                            NativeReaderDownloadProgressView(
+                                                message: state.loadingMessage ?? L("正在加载书籍…"),
+                                                progress: state.downloadProgress,
+                                                completedBytes: state.downloadCompletedBytes,
+                                                totalBytes: state.downloadTotalBytes
+                                            )
+                                        } else {
+                                            ProgressView()
+                                            Text(L("正在打开书籍…")).font(NativeTheme.font(14))
+                                        }
                                     }
+                                    .padding(.horizontal, 32)
                                     .accessibilityIdentifier("reader.loading")
                                     VStack {
                                         HStack {
@@ -109,6 +119,14 @@ struct NativeReaderEntryPresentation: ViewModifier {
                 // handoff by changing the readiness task's identity.
                 revealTask = Task { @MainActor in await revealReader() }
             }
+            .onChange(of: state.isDownloading == true) { downloading in
+                guard downloading, animation != .cover, !prepared, !store.launchBrandActive else { return }
+                loadingFeedback = true
+                if store.session.appearanceSessionId == sessionId {
+                    store.dismissWidgetEntrySnapshotCover()
+                    store.restoringReader = false
+                }
+            }
             .onDisappear {
                 revealTask?.cancel()
                 transition?.finish()
@@ -161,6 +179,50 @@ struct NativeReaderEntryPresentation: ViewModifier {
         if transition === handoff { transition = nil }
         if !Task.isCancelled, store.widgetNavigationIntent.isCurrent(navigationRevision) {
             store.completeReaderEntry(sessionId: sessionId)
+        }
+    }
+}
+
+struct NativeReaderDownloadProgressView: View {
+    let message: String
+    let progress: Double?
+    let completedBytes: Int64?
+    let totalBytes: Int64?
+
+    private var clampedProgress: Double {
+        guard let progress, progress.isFinite else { return 0 }
+        return min(1, max(0, progress))
+    }
+
+    private var detailText: String? {
+        let percent = "\(Int((clampedProgress * 100).rounded()))%"
+        if let total = totalBytes, total > 0 {
+            let done = min(max(completedBytes ?? 0, 0), total)
+            let doneText = NativeOfficialCloudStorage.formatBytes(done, locale: NativeLocalization.locale)
+            let totalText = NativeOfficialCloudStorage.formatBytes(total, locale: NativeLocalization.locale)
+            return "\(percent) · \(doneText) / \(totalText)"
+        }
+        return progress != nil ? percent : nil
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(message)
+                .font(NativeTheme.font(14))
+                .foregroundStyle(NativeTheme.secondary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("reader.loading.message")
+            ProgressView(value: clampedProgress, total: 1.0)
+                .progressViewStyle(.linear)
+                .frame(maxWidth: 240)
+                .accessibilityIdentifier("reader.loading.progress")
+            if let detail = detailText {
+                Text(detail)
+                    .font(NativeTheme.font(12, relativeTo: .caption))
+                    .foregroundStyle(NativeTheme.muted)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("reader.loading.detail")
+            }
         }
     }
 }

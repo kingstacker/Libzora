@@ -127,9 +127,11 @@ public partial class MobileShell : UserControl
     public ApplicationModules Modules => _modules;
 
     public Func<string, string, string, Task<bool>>? NativeConfirmation { get; set; }
+    public Func<string, string, IReadOnlyList<(string Id, string Title, bool IsCancel)>, CancellationToken, Task<string?>>? NativeChoicePrompt { get; set; }
     public Action<string>? NativeToast { get; set; }
     public Action? NativeRestartRequired { get; set; }
     public Action? NativeLibraryChanged { get; set; }
+    public Action<S3SyncResult>? NativeSyncApplied { get; set; }
     public Action<Guid, string, double?>? NativeBookTransferProgress { get; set; }
     private bool _deviceChecksStarted;
 

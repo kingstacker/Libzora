@@ -98,12 +98,18 @@ public sealed class SyncBuyoutSession : IDisposable
     private async Task<DateTimeOffset?> AuthorizeCoreAsync(bool allowRetainedRead)
     {
         var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
-        if (_accounts.RequireInternalBetaForCloudSync && _feature is (DeviceFeature.ICloud or DeviceFeature.OfficialR2Sync)
-            && !await _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token))
-            throw new DeviceFeatureRequiredException(AccountService.InternalBetaSyncRequirement);
+        var checkBeta = _accounts.RequireInternalBetaForCloudSync && _feature is (DeviceFeature.ICloud or DeviceFeature.OfficialR2Sync);
         VerifiedOfficialCloud = null;
+        // Run live server preflight checks concurrently to avoid serial RTT latency while
+        // preserving identical fail-closed authorization order and error messages.
+        var betaTask = checkBeta ? _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token) : null;
         var deviceTask = _membership.RefreshAsync(Token, scope);
         var cloudTask = _feature == DeviceFeature.OfficialR2Sync ? _accounts.GetOfficialCloudStorageAsync(scope, Token) : null;
+        if (betaTask is not null && !await betaTask)
+        {
+            ObserveFaults(deviceTask, cloudTask);
+            throw new DeviceFeatureRequiredException(AccountService.InternalBetaSyncRequirement);
+        }
         if (cloudTask is not null) await Task.WhenAll(deviceTask, cloudTask);
         var status = await deviceTask;
         if (!status.IsCurrentDeviceActive || !Allows(status.Membership, status))
@@ -212,6 +218,17 @@ public sealed class SyncBuyoutSession : IDisposable
         // trial beyond its server deadline. An actual purchase removes it.
         LimitTo(member.EntitlementExpiresAt is { } trial && (scope.ExpiresAt is null || trial < scope.ExpiresAt)
             ? trial : scope.ExpiresAt);
+    }
+
+    private static void ObserveFaults(params Task?[] tasks)
+    {
+        foreach (var task in tasks)
+        {
+            if (task is not null)
+                _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+        }
     }
 
     private void Stop()

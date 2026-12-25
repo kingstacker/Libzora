@@ -224,10 +224,16 @@ internal sealed partial class IOSNativeFrontend
         if (ids.Count == 0)
             return Data(("cancelled", false), ("deletedCount", 0), ("failedCount", 0));
 
-        var message = ids.Count == 1
-            ? UiText.Get("选中的这本书将移到回收站。")
-            : UiText.Get("选中的 {0} 本书将移到回收站。", ids.Count);
-        if (!await ConfirmAsync(UiText.Get("删除所选书籍"), message, UiText.Get("移到回收站")))
+        var seriesTitle = OptionalText(args, "seriesTitle")?.Trim();
+        var title = !string.IsNullOrEmpty(seriesTitle) && ids.Count > 1
+            ? UiText.Get("删除系列书籍")
+            : UiText.Get("删除所选书籍");
+        var message = !string.IsNullOrEmpty(seriesTitle) && ids.Count > 1
+            ? UiText.Get("《{0}》中的 {1} 本书将移到回收站。", seriesTitle, ids.Count)
+            : ids.Count == 1
+                ? UiText.Get("选中的这本书将移到回收站。")
+                : UiText.Get("选中的 {0} 本书将移到回收站。", ids.Count);
+        if (!await ConfirmAsync(title, message, UiText.Get("移到回收站")))
             return Data(("cancelled", true), ("deletedCount", 0), ("failedCount", 0));
 
         var showBusy = ids.Count > 5;

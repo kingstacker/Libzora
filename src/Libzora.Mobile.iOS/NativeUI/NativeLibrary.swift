@@ -148,6 +148,8 @@ struct NativeBookDetailPage: View {
             }
             .sheet(isPresented: $statusPicker) { NativeBookReadingStatusPicker(store: store, bookId: bookId) }
             .task(id: bookId) { await loadReflection() }
+            .onChange(of: store.readingMaterialsRevision) { _ in Task { await loadReflection() } }
+            .onChange(of: store.syncDataRevision) { _ in Task { await loadReflection() } }
     }
 
     /// Present the reader only after the format sheet has actually closed.

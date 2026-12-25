@@ -29,27 +29,32 @@ public sealed class OfficialCloudChangeListener : IDisposable
 
     private readonly AccountService _accounts;
     private readonly Action<OfficialCloudChangeSignal> _onRemoteChange;
+    private readonly Action? _onReconnected;
     private readonly Func<AccountChangeScope, Uri, CancellationToken, Task<HttpResponseMessage>>? _openStreamOverride;
     private readonly object _lock = new();
     private CancellationTokenSource? _runCts;
     private AccountChangeScope? _activeScope;
     private string _activeDeviceId = string.Empty;
+    private volatile bool _isConnected;
     private bool _disposed;
 
     public OfficialCloudChangeListener(
         AccountService accounts,
-        Action<OfficialCloudChangeSignal> onRemoteChange)
-        : this(accounts, onRemoteChange, null)
+        Action<OfficialCloudChangeSignal> onRemoteChange,
+        Action? onReconnected = null)
+        : this(accounts, onRemoteChange, null, onReconnected)
     {
     }
 
     internal OfficialCloudChangeListener(
         AccountService accounts,
         Action<OfficialCloudChangeSignal> onRemoteChange,
-        Func<AccountChangeScope, Uri, CancellationToken, Task<HttpResponseMessage>>? openStreamOverride)
+        Func<AccountChangeScope, Uri, CancellationToken, Task<HttpResponseMessage>>? openStreamOverride,
+        Action? onReconnected = null)
     {
         _accounts = accounts;
         _onRemoteChange = onRemoteChange;
+        _onReconnected = onReconnected;
         _openStreamOverride = openStreamOverride;
         _accounts.StatusChanged += OnAccountStatusChanged;
     }
@@ -60,6 +65,9 @@ public sealed class OfficialCloudChangeListener : IDisposable
     {
         get { lock (_lock) return !_disposed && _runCts is not null; }
     }
+
+    /// <summary>True while an authenticated SSE stream is actively open and receiving events.</summary>
+    public bool IsConnected => IsActive && _isConnected;
 
     public void Configure(bool active, AccountChangeScope? scope, string? localDeviceId)
     {
@@ -131,6 +139,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
         var token = owner.Token;
         var origin = new Uri(OfficialCloudEndpoints.Control(_accounts.OfficialCloudUsesSandbox) + "/");
         var attempt = 0;
+        var hadConnected = false;
 
         try
         {
@@ -153,8 +162,23 @@ public sealed class OfficialCloudChangeListener : IDisposable
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         connectedAt = DateTimeOffset.UtcNow;
+                        var wasReconnect = hadConnected && attempt > 0;
+                        hadConnected = true;
                         attempt = 0;
-                        await ReadStreamAsync(response, localDeviceId, token).ConfigureAwait(false);
+                        _isConnected = true;
+                        if (wasReconnect)
+                        {
+                            try { _onReconnected?.Invoke(); }
+                            catch { }
+                        }
+                        try
+                        {
+                            await ReadStreamAsync(response, localDeviceId, token).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            _isConnected = false;
+                        }
                     }
                     else
                     {
@@ -174,13 +198,18 @@ public sealed class OfficialCloudChangeListener : IDisposable
                 {
                     attempt = Math.Min(attempt + 1, BackoffSteps.Length - 1);
                 }
+                finally
+                {
+                    _isConnected = false;
+                }
 
                 if (stopLoop || token.IsCancellationRequested) break;
 
-                // Clean EOF after a healthy stream (e.g. server 10-minute session rotation) reconnects promptly.
+                // Clean EOF after a healthy stream (e.g. server ~10-minute session rotation) reconnects
+                // promptly with randomized jitter to prevent synchronized reconnect storms on restarts.
                 var delay = attempt == 0 && DateTimeOffset.UtcNow - connectedAt >= TimeSpan.FromSeconds(30)
-                    ? TimeSpan.FromSeconds(1)
-                    : BackoffSteps[Math.Clamp(attempt, 0, BackoffSteps.Length - 1)];
+                    ? TimeSpan.FromMilliseconds(Random.Shared.Next(1000, 3501))
+                    : AddJitter(BackoffSteps[Math.Clamp(attempt, 0, BackoffSteps.Length - 1)]);
                 await Task.Delay(delay, token).ConfigureAwait(false);
             }
         }
@@ -189,6 +218,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
         }
         finally
         {
+            _isConnected = false;
             lock (_lock)
             {
                 if (ReferenceEquals(_runCts, owner))
@@ -199,6 +229,13 @@ public sealed class OfficialCloudChangeListener : IDisposable
                 }
             }
         }
+    }
+
+    private static TimeSpan AddJitter(TimeSpan baseDelay)
+    {
+        var ms = baseDelay.TotalMilliseconds;
+        var factor = 0.75 + Random.Shared.NextDouble() * 0.5;
+        return TimeSpan.FromMilliseconds(Math.Max(500, ms * factor));
     }
 
     private async Task ReadStreamAsync(HttpResponseMessage response, string localDeviceId, CancellationToken token)

@@ -214,8 +214,8 @@ public sealed partial class OfficialCloudWorkerUploadTests
         Assert.False(handler.UseCookies);
         Assert.Null(handler.Credentials);
         Assert.Same(accounts.AccountProxy, handler.Proxy);
-        Assert.Equal(TimeSpan.FromMinutes(5), handler.PooledConnectionLifetime);
-        Assert.Equal(TimeSpan.FromSeconds(5), handler.ConnectTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(10), handler.PooledConnectionLifetime);
+        Assert.Equal(TimeSpan.FromSeconds(15), handler.ConnectTimeout);
         using var other = NewAccounts(fake);
         Assert.NotSame(pool, OfficialCloudHttpPool.For(other));
         using var product = NewAccounts(fake, product: true);

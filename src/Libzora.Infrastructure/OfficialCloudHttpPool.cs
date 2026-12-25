@@ -20,7 +20,7 @@ internal sealed class OfficialCloudHttpPool(AccountService accounts) : IDisposab
 
     internal static SocketsHttpHandler CreateHandler(AccountService accounts) => new()
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10), ConnectTimeout = TimeSpan.FromSeconds(15),
         AllowAutoRedirect = false, UseCookies = false, Credentials = null,
         AutomaticDecompression = DecompressionMethods.None, UseProxy = true, Proxy = accounts.AccountProxy
     };

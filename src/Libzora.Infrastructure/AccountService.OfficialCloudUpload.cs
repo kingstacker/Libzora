@@ -54,7 +54,12 @@ public sealed partial class AccountService
         finally { _gate.Release(); }
 
         // AccountService owns a non-redirecting HTTP handler. Never use this client for the Worker.
-        var response = await SendControlAsync(request, token);
+        HttpResponseMessage response;
+        try { response = await SendControlAsync(request, token); }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException(UiText.Get("官方云连接超时，请检查网络或代理设置后重试。"), ex);
+        }
         try
         {
             await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);

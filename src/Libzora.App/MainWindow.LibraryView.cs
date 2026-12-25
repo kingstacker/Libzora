@@ -330,6 +330,9 @@ public partial class MainWindow
         if (sender is Control control) UpdateBookCardControl(control);
     }
 
+    private readonly HashSet<BookCardViewModel> _pendingCoverUnloads = [];
+    private bool _pendingCoverUnloadScheduled;
+
     private void UpdateBookCardControl(Control control)
     {
         var card = control.DataContext as BookCardViewModel;
@@ -345,6 +348,7 @@ public partial class MainWindow
 
         _bookCardControls[control] = card;
         _visibleBookCards.Add(card);
+        _pendingCoverUnloads.Remove(card);
         card.LoadCover();        if (card.CoverImage is null
             && card.Book.Files.Any(file => string.Equals(file.Format, "pdf", StringComparison.OrdinalIgnoreCase)))
         {
@@ -362,14 +366,38 @@ public partial class MainWindow
 
     private void ReleaseBookCardControl(Control control, BookCardViewModel card)
     {
-        _bookCardControls.Remove(control);        // Grid and list can both retain a visual for the same card. One
+        _bookCardControls.Remove(control);
+        // Grid and list can both retain a visual for the same card. One
         // view recycling its visual must not release the other view's cover.
         if (_bookCardControls.ContainsValue(card)) return;
         _visibleBookCards.Remove(card);
-        // The detail pane or an open series shelf overlay may still be displaying
-        // these bitmaps after the grid container is virtualized or swapped away.
-        if (!ReferenceEquals(card, _selectedCard) && !IsSeriesOverlayHoldingCard(card))
+        // Defer cover unloading until after the current layout pass completes.
+        // A collection reset (for example after sync reorders books) detaches
+        // and immediately re-attaches visible containers in the same frame;
+        // synchronous unloading would blank every other cover on screen.
+        _pendingCoverUnloads.Add(card);
+        if (_pendingCoverUnloadScheduled) return;
+        _pendingCoverUnloadScheduled = true;
+        Dispatcher.UIThread.Post(FlushPendingCoverUnloads, DispatcherPriority.Background);
+    }
+
+    private void FlushPendingCoverUnloads()
+    {
+        _pendingCoverUnloadScheduled = false;
+        if (_pendingCoverUnloads.Count == 0) return;
+
+        var candidates = _pendingCoverUnloads.ToArray();
+        _pendingCoverUnloads.Clear();
+        foreach (var card in candidates)
         {
+            // Keep bitmaps for cards re-attached during the layout pass, the
+            // active detail selection, or an open series overlay.
+            if (_bookCardControls.ContainsValue(card)
+                || ReferenceEquals(card, _selectedCard)
+                || IsSeriesOverlayHoldingCard(card))
+            {
+                continue;
+            }
             card.UnloadCover();
             card.UnloadSeriesCovers(_selectedCard);
         }
@@ -391,9 +419,11 @@ public partial class MainWindow
             }
 
             card.Book.CoverPath = cover;
-            card.Refresh();
+            card.Refresh(unloadCover: false);
             if (_visibleBookCards.Contains(card) || ReferenceEquals(card, _selectedCard))
-                card.LoadCover();
+                card.ReloadCover();
+            else
+                card.UnloadCover();
         }
         catch (OperationCanceledException)
         {

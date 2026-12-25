@@ -172,6 +172,51 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
         Assert.Single(booksB);
     }
 
+    [Fact]
+    public async Task GuardedStoreRetriesReadOnceOnTransientTimeoutButNotDelete()
+    {
+        var inner = new FlakyTimeoutStore();
+        using var guarded = new GuardedSyncObjectStore(
+            inner,
+            new SyncProviderCapabilities(),
+            delay: (_, _) => Task.CompletedTask);
+
+        using (var read = await guarded.OpenReadAsync("devices/dev1/snapshot.bin", CancellationToken.None))
+        {
+            using var reader = new StreamReader(read.ResponseStream);
+            Assert.Equal("ok", await reader.ReadToEndAsync());
+        }
+        Assert.Equal(2, inner.ReadCalls);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => guarded.DeleteAsync("devices/dev1/snapshot.bin", CancellationToken.None));
+        Assert.Equal(1, inner.DeleteCalls);
+    }
+
+    private sealed class FlakyTimeoutStore : ISyncObjectStore
+    {
+        public int ReadCalls { get; private set; }
+        public int DeleteCalls { get; private set; }
+        public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken ct) => Task.FromResult<IReadOnlyList<SyncObjectMetadata>>([]);
+        public Task<bool> ExistsAsync(string key, CancellationToken ct) => Task.FromResult(true);
+        public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken ct, long rangeStart = 0)
+        {
+            ReadCalls++;
+            if (ReadCalls == 1)
+                throw new TimeoutException("官方云连接超时，请检查网络或代理设置后重试。");
+            var stream = new MemoryStream("ok"u8.ToArray());
+            return Task.FromResult(new SyncObjectRead(stream, stream.Length, stream));
+        }
+        public Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null) => Task.CompletedTask;
+        public Task DeleteAsync(string key, CancellationToken ct)
+        {
+            DeleteCalls++;
+            throw new TimeoutException("官方云连接超时，请检查网络或代理设置后重试。");
+        }
+        public Task TestWriteAsync(string prefix, CancellationToken ct) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
     private sealed class AllowAllFeatures : IDeviceFeatureAccess
     {
         public Task EnsureFeatureAsync(DeviceFeature feature, CancellationToken cancellationToken = default) => Task.CompletedTask;

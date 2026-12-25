@@ -74,12 +74,12 @@ public sealed partial class AccountService : IDisposable
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5),
-            ConnectTimeout = TimeSpan.FromSeconds(5),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
             AllowAutoRedirect = false,
             UseCookies = !FullBeta,
             UseProxy = true,
             Proxy = _proxy
-        }) { Timeout = TimeSpan.FromSeconds(15) };
+        }) { Timeout = TimeSpan.FromSeconds(30) };
         _clock = clock ?? TimeProvider.System;
         _dataRegion = dataRegion;
         _defaultServerUrl = defaultServerUrl ?? AccountRegions.DefaultServerUrl;

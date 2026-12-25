@@ -23,7 +23,7 @@ internal sealed class GuardedSyncObjectStore(
 
     public Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken) =>
         inner is ISyncRevisionedCleanupStore revisioned
-            ? RetryAsync(ct => revisioned.ListObjectsWithRevisionAsync(prefix, ct), cancellationToken)
+            ? RetryAsync(ct => revisioned.ListObjectsWithRevisionAsync(prefix, ct), cancellationToken, retryTransientTimeout: true)
             : throw new NotSupportedException("Store does not support revisioned cleanup.");
 
     public Task<string> DeleteBatchIfRevisionAsync(
@@ -35,16 +35,16 @@ internal sealed class GuardedSyncObjectStore(
             : throw new NotSupportedException("Store does not support revisioned cleanup.");
 
     public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken) =>
-        RetryAsync(ct => inner.ListKeysAsync(prefix, ct), cancellationToken);
+        RetryAsync(ct => inner.ListKeysAsync(prefix, ct), cancellationToken, retryTransientTimeout: true);
 
     public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken cancellationToken) =>
-        RetryAsync(ct => inner.ListObjectsAsync(prefix, ct), cancellationToken);
+        RetryAsync(ct => inner.ListObjectsAsync(prefix, ct), cancellationToken, retryTransientTimeout: true);
 
     public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken) =>
-        RetryAsync(ct => inner.ExistsAsync(key, ct), cancellationToken);
+        RetryAsync(ct => inner.ExistsAsync(key, ct), cancellationToken, retryTransientTimeout: true);
 
     public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken cancellationToken, long rangeStart = 0) =>
-        RetryAsync(ct => inner.OpenReadAsync(key, ct, rangeStart), cancellationToken);
+        RetryAsync(ct => inner.OpenReadAsync(key, ct, rangeStart), cancellationToken, retryTransientTimeout: true);
 
     public async Task PutAsync(
         string key,
@@ -113,8 +113,12 @@ internal sealed class GuardedSyncObjectStore(
 
     public void Dispose() => inner.Dispose();
 
-    private async Task<T> RetryAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+    private async Task<T> RetryAsync<T>(
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken,
+        bool retryTransientTimeout = false)
     {
+        var timeoutRetries = 0;
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -124,6 +128,11 @@ internal sealed class GuardedSyncObjectStore(
             catch (SyncRateLimitedException ex) when (retryThrottle && attempt < MaxRateLimitAttempts)
             {
                 await _delay(ResolveDelay(ex.RetryAfter, attempt), cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (retryTransientTimeout && timeoutRetries < 1 && !cancellationToken.IsCancellationRequested)
+            {
+                timeoutRetries++;
+                await _delay(TimeSpan.FromMilliseconds(400), cancellationToken).ConfigureAwait(false);
             }
         }
     }

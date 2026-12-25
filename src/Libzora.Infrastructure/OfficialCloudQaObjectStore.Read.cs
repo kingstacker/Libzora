@@ -59,6 +59,11 @@ internal sealed partial class OfficialCloudQaObjectStore
         }
         catch (SyncRateLimitedException error) { lease.Dispose(); _backoff.Observe(error); throw; }
         catch (HttpRequestException) { lease.Dispose(); throw new IOException("Official cloud download failed."); }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested && !lease.Token.IsCancellationRequested)
+        {
+            lease.Dispose();
+            throw new TimeoutException(UiText.Get("官方云连接超时，请检查网络或代理设置后重试。"), ex);
+        }
         catch { lease.Dispose(); throw; }
     }
 

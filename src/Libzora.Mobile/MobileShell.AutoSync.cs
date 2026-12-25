@@ -10,7 +10,6 @@ namespace Libzora.Mobile;
 public partial class MobileShell
 {
     private static readonly TimeSpan LocalLibrarySyncDebounce = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan LocalReadingSyncDebounce = TimeSpan.FromSeconds(3);
     private readonly object _automaticRequestsLock = new();
     private CancellationTokenSource _automaticAccountStop = new();
     private (Guid? User, AccountRegion Region, string Server, long Generation, bool Restart)? _automaticAccount;
@@ -34,10 +33,12 @@ public partial class MobileShell
     {
         if (change.Kind is LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout) return;
         Sync.MarkReaderChanged();
-        var delay = change.Kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats
-            ? LocalReadingSyncDebounce
-            : LocalLibrarySyncDebounce;
-        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: delay);
+        // Page-turn progress and reading stats only mark dirty during active reading
+        // and flush on reader exit / app background; annotations, bookmarks, and library
+        // edits still sync immediately after a 1-second debounce.
+        if (change.Kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats)
+            return;
+        RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: LocalLibrarySyncDebounce);
     }
 
     private void OnAutomaticSyncAccountChanged(object? sender, AccountStatus status)

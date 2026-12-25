@@ -567,11 +567,17 @@ public partial class MainWindow
         try
         {
             var statuses = await Task.Run(
-                () => _s3SyncService.GetBookSyncStatusesAsync(
-                    _s3SyncStoredSettings.DeviceId,
-                    _s3SyncStoredSettings.Settings,
-                    cards.Select(card => card.Book).ToArray(),
-                    cancellationToken),
+                () => _s3SyncService is S3SyncService concrete
+                    ? concrete.TryGetBookSyncStatusesAsync(
+                        _s3SyncStoredSettings.DeviceId,
+                        _s3SyncStoredSettings.Settings,
+                        cards.Select(card => card.Book).ToArray(),
+                        cancellationToken)
+                    : _s3SyncService.GetBookSyncStatusesAsync(
+                        _s3SyncStoredSettings.DeviceId,
+                        _s3SyncStoredSettings.Settings,
+                        cards.Select(card => card.Book).ToArray(),
+                        cancellationToken),
                 cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();

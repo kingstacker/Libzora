@@ -323,8 +323,8 @@ public partial class MainWindow
     private async Task RefreshS3AffectedViewsAsync()
     {
         // S3 merges write the reader database directly, so ReaderDataService
-        // does not emit its local change event. Keep both reader-facing
-        // collections in sync even when the page was already open.
+        // does not emit its local change event. Keep every reader-facing view
+        // and the open reader itself in sync even when already visible.
         MarkReadingMaterialsDirty();
         if (ReadingDashboardPage.IsVisible)
             await RefreshReadingDashboardAsync();
@@ -332,6 +332,10 @@ public partial class MainWindow
             await RefreshReadingMaterialsAsync();
         if (LibraryDetailPane.IsVisible && _selectedCard is not null)
             await RefreshBookReflectionDetailsAsync(_selectedCard.Book.Id);
+        if (SettingsTrashExpander.IsExpanded)
+            await RefreshTrashItemsAsync();
+        if (ReaderRoot.IsVisible)
+            await RefreshOpenReaderAfterS3SyncAsync();
     }
 
     private async Task RefreshSettingsAfterS3SyncAsync(CancellationToken cancellationToken)

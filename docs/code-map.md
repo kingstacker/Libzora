@@ -78,7 +78,7 @@ pattern: `MainWindow.<Area><Aspect>.cs`.
 
 | File | Responsibility |
 | --- | --- |
-| `MainWindow.Reader.cs`, `MainWindow.Reader.*.cs` | Reader window assembly, chapters, hosts and shared lifecycle. |
+| `MainWindow.Reader.cs`, `MainWindow.Reader.*.cs` | Reader window assembly, chapters, hosts, shared lifecycle, and live synced-position updates / ahead-position conflict choice prompt (`MainWindow.Reader.SyncPosition.cs`). |
 | `MainWindow.ReaderInteraction.cs` | Reader state, records, small shared helpers. |
 | `MainWindow.ReaderScripts*.cs` | JavaScript injected into the reader document (core, vertical, debug). |
 | `MainWindow.ReaderHostSetup.cs` | Host/surface configuration, bundled fonts. |

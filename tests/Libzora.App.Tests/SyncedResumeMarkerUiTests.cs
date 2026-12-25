@@ -157,6 +157,66 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         Assert.Null(await data.GetSyncedPositionMarkerAsync(file.Id));
     });
 
+    [Fact]
+    public Task PdfOpenWithAheadLocalPosition_PromptsChoiceAndJumpsToSelectedPosition() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var pdfPath = PdfFixture.Write(scope.Paths.ReaderCache, outline: true);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([pdfPath]);
+        var book = Assert.Single(await library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+        var data = scope.Field<ReaderDataService>("_readerData");
+
+        // Local device was ahead on page 3; remote synced an earlier position on page 2.
+        var aheadLocal = new ReaderProgressRow(
+            book.Id, file.Id, "pdf:page:3", null, 2, 0, 100, 0, DateTimeOffset.UtcNow.AddMinutes(-5));
+        await data.SaveProgressAsync(new ReaderProgressRow(
+            book.Id, file.Id, "pdf:page:2", null, 1, 0, 50, 0, DateTimeOffset.UtcNow));
+        await UpsertMarkerViaSyncStoreAsync(
+            scope.Paths,
+            book.Id,
+            file.Id,
+            "pdf:page:2",
+            1,
+            0,
+            null,
+            localProgress: aheadLocal);
+
+        await scope.Call<Task>("OpenPdfReaderAsync", card, file, library.GetAbsoluteFilePath(file));
+        await WaitUntilAsync(() => scope.Get<Control>("ConfirmationOverlay").IsVisible);
+
+        var pdf = scope.Field<NativePdfReaderHost>("_readerActiveHost");
+        // Opened on local ahead page 3 while waiting for user's choice.
+        Assert.Equal(3, pdf.PageNumber);
+        Assert.Equal("同步阅读位置", scope.Get<TextBlock>("ConfirmationTitleText").Text);
+
+        // User picks "以同步位置为准" (primary OK button) -> jumps to page 2 and plants the resume flag.
+        scope.Call("ConfirmationOkButton_Click", null, new Avalonia.Interactivity.RoutedEventArgs());
+        await WaitUntilAsync(() => pdf.PageNumber == 2 && !scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        await ReaderTests.Render();
+
+        Assert.Equal(2, pdf.PageNumber);
+        var marker = scope.Field<ReaderSyncedPositionMarker?>("_readerActiveSyncedMarker");
+        Assert.NotNull(marker);
+        var hostMarker = PdfField<ReaderResumeMarker?>(pdf, "_resumeMarker");
+        Assert.NotNull(hostMarker);
+        Assert.Equal("上次阅读位置", hostMarker.Label);
+    });
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            await ReaderTests.Render();
+            if (predicate()) return;
+            await Task.Delay(25);
+        }
+        Assert.True(predicate(), "Timed out waiting for expected UI state.");
+    }
+
     private static async Task UpsertMarkerViaSyncStoreAsync(
         AppPaths paths,
         Guid bookId,
@@ -165,7 +225,8 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         int chapterIndex,
         int scrollPosition,
         ReaderContentPosition? contentPosition,
-        string? fragment = null)
+        string? fragment = null,
+        ReaderProgressRow? localProgress = null)
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={paths.Database}");
         await connection.OpenAsync();
@@ -173,14 +234,15 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         command.CommandText = """
             INSERT INTO ReaderSyncedPositionMarkers (
                 BookFileId, BookId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                ProgressPercent, FlowMode, ContentPositionJson, SourceDeviceId, SyncedAt)
+                ProgressPercent, FlowMode, ContentPositionJson, LocalProgressJson, SourceDeviceId, SyncedAt)
             VALUES (
                 $bookFileId, $bookId, $chapterPath, $fragment, $chapterIndex, $scrollPosition,
-                25, 1, $contentPosition, 'remote-device-1', $syncedAt)
+                25, 1, $contentPosition, $localProgress, 'remote-device-1', $syncedAt)
             ON CONFLICT(BookFileId) DO UPDATE SET
                 BookId = excluded.BookId, ChapterPath = excluded.ChapterPath,
                 Fragment = excluded.Fragment, ChapterIndex = excluded.ChapterIndex,
                 ScrollPosition = excluded.ScrollPosition, ContentPositionJson = excluded.ContentPositionJson,
+                LocalProgressJson = excluded.LocalProgressJson,
                 SourceDeviceId = excluded.SourceDeviceId, SyncedAt = excluded.SyncedAt;
             """;
         command.Parameters.AddWithValue("$bookFileId", fileId.ToString());
@@ -190,6 +252,7 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         command.Parameters.AddWithValue("$chapterIndex", chapterIndex);
         command.Parameters.AddWithValue("$scrollPosition", scrollPosition);
         command.Parameters.AddWithValue("$contentPosition", contentPosition is null ? DBNull.Value : System.Text.Json.JsonSerializer.Serialize(contentPosition));
+        command.Parameters.AddWithValue("$localProgress", localProgress is null ? DBNull.Value : System.Text.Json.JsonSerializer.Serialize(localProgress));
         command.Parameters.AddWithValue("$syncedAt", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync();
     }

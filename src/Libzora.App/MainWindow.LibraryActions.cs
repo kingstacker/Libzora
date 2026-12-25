@@ -140,9 +140,15 @@ public partial class MainWindow
             SetTaskStatus(T("无法读取拖入的文件或文件夹路径。"));
     }
 
+    private Task<string?> EnsureBookFileAvailableAsync(
+        BookFile file,
+        CancellationToken cancellationToken) =>
+        EnsureBookFileAvailableAsync(file, cancellationToken, showOpenProgress: false);
+
     private async Task<string?> EnsureBookFileAvailableAsync(
         BookFile file,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool showOpenProgress)
     {
         var path = ViewModel.GetAbsoluteFilePath(file);
         if (File.Exists(path)) return path;
@@ -151,10 +157,19 @@ public partial class MainWindow
         if (!settings.IsConfigured || !settings.HasChosenCustomProvider || !_appSettings.NetworkEnabled)
             return null;
 
+        if (showOpenProgress)
+            UpdateReaderOpenDownloadProgress(T("正在加载书籍…"), 0d, 0, file.Size);
+
         var progress = new DesktopSyncProgress(
             message =>
             {
-                void Apply() => SetTaskStatus(UiText.Localize(message));
+                var localized = UiText.Localize(message);
+                void Apply()
+                {
+                    SetTaskStatus(localized);
+                    if (showOpenProgress && !string.IsNullOrWhiteSpace(localized))
+                        ReaderOpenTransitionLoadingText.Text = localized;
+                }
                 if (Dispatcher.UIThread.CheckAccess())
                     Apply();
                 else
@@ -164,12 +179,22 @@ public partial class MainWindow
             {
                 if (fileProgress.BookId is not { } bookId || fileProgress.TotalBytes <= 0) return;
                 var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
-                void Apply() => UpdateBookSyncTransferProgress(bookId, ratio, isDownload: true);
+                void Apply()
+                {
+                    UpdateBookSyncTransferProgress(bookId, ratio, isDownload: true);
+                    if (showOpenProgress)
+                        UpdateReaderOpenDownloadProgress(
+                            T("正在加载书籍…"),
+                            ratio,
+                            fileProgress.CompletedBytes,
+                            fileProgress.TotalBytes);
+                }
                 if (Dispatcher.UIThread.CheckAccess())
                     Apply();
                 else
                     Dispatcher.UIThread.Post(Apply);
             });
+        var succeeded = false;
         try
         {
             var downloadedPath = await _s3SyncService.EnsureBookFileDownloadedAsync(
@@ -179,15 +204,29 @@ public partial class MainWindow
                 progress,
                 cancellationToken);
             if (File.Exists(downloadedPath))
+            {
+                succeeded = true;
                 await RefreshBookSyncStatusesAsync(cancellationToken);
+            }
             return downloadedPath;
         }
         finally
         {
-            if (Dispatcher.UIThread.CheckAccess())
+            void Cleanup()
+            {
                 UpdateBookSyncTransferProgress(file.BookId, null, isDownload: true);
+                if (showOpenProgress)
+                {
+                    if (succeeded)
+                        UpdateReaderOpenDownloadProgress(T("正在打开书籍…"), 1d);
+                    else
+                        ClearReaderOpenDownloadProgress();
+                }
+            }
+            if (Dispatcher.UIThread.CheckAccess())
+                Cleanup();
             else
-                Dispatcher.UIThread.Post(() => UpdateBookSyncTransferProgress(file.BookId, null, isDownload: true));
+                Dispatcher.UIThread.Post(Cleanup);
         }
     }
 
@@ -358,7 +397,7 @@ public partial class MainWindow
         {
             try
             {
-                path = await EnsureBookFileAvailableAsync(file, _lifetimeCancellation.Token) ?? path;
+                path = await EnsureBookFileAvailableAsync(file, _lifetimeCancellation.Token, showOpenProgress: true) ?? path;
             }
             catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
             {

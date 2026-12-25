@@ -64,12 +64,17 @@ public partial class MainWindow
             ReaderOpenTransitionPage.IsVisible = false;
             ReaderOpenTransitionPageImage.Source = null;
 
-            var labelWidth = Math.Min(root.Bounds.Width, motion.Target.Width + 100);
-            ReaderOpenTransitionLoadingText.Width = labelWidth;
-            Canvas.SetLeft(ReaderOpenTransitionLoadingText, (root.Bounds.Width - labelWidth) / 2);
-            Canvas.SetTop(ReaderOpenTransitionLoadingText, motion.Target.Bottom + 22);
+            var labelWidth = Math.Min(root.Bounds.Width, Math.Max(motion.Target.Width + 100, 260));
+            ReaderOpenTransitionLoadingPanel.Width = labelWidth;
+            Canvas.SetLeft(ReaderOpenTransitionLoadingPanel, (root.Bounds.Width - labelWidth) / 2);
+            Canvas.SetTop(ReaderOpenTransitionLoadingPanel, motion.Target.Bottom + 22);
             ReaderOpenTransitionLoadingText.Text = T("正在加载…");
-            ReaderOpenTransitionLoadingText.Opacity = 0;
+            ReaderOpenTransitionProgressBar.IsVisible = false;
+            ReaderOpenTransitionProgressBar.IsIndeterminate = false;
+            ReaderOpenTransitionProgressBar.Value = 0;
+            ReaderOpenTransitionDetailText.IsVisible = false;
+            ReaderOpenTransitionDetailText.Text = string.Empty;
+            ReaderOpenTransitionLoadingPanel.Opacity = 0;
 
             DrawBookTransitionFrame(state, motion.SampleOpen(0));
             ReaderOpenTransitionLayer.Opacity = 1;
@@ -105,8 +110,66 @@ public partial class MainWindow
         state.RevealAtMs ??= Math.Max(
             state.Clock.Elapsed.TotalMilliseconds,
             ReaderOpenTransitionMotion.MinimumCoverVisibleMs);
-        ReaderOpenTransitionLoadingText.Opacity = 0;
+        state.ForceLoadingVisible = false;
+        ReaderOpenTransitionLoadingPanel.Opacity = 0;
         return state.Completion.Task;
+    }
+
+    internal void UpdateReaderOpenDownloadProgress(
+        string message,
+        double? progress,
+        long completedBytes = 0,
+        long totalBytes = 0)
+    {
+        if (ReaderOpenTransitionLoadingPanel is null) return;
+        if (_readerOpenTransition is { IsClosing: false } state)
+        {
+            state.ForceLoadingVisible = true;
+            ReaderOpenTransitionLoadingPanel.Opacity = 1;
+        }
+        ReaderOpenTransitionLoadingText.Text = message;
+        ReaderOpenTransitionProgressBar.IsVisible = true;
+        if (progress is { } ratio && double.IsFinite(ratio))
+        {
+            var clamped = Math.Clamp(ratio, 0d, 1d);
+            ReaderOpenTransitionProgressBar.IsIndeterminate = false;
+            ReaderOpenTransitionProgressBar.Value = clamped;
+            var percent = $"{(int)Math.Round(clamped * 100)}%";
+            if (totalBytes > 0)
+            {
+                var done = Math.Clamp(completedBytes, 0, totalBytes);
+                ReaderOpenTransitionDetailText.Text =
+                    $"{percent} · {ByteSizeFormat.Format(done)} / {ByteSizeFormat.Format(totalBytes)}";
+            }
+            else
+            {
+                ReaderOpenTransitionDetailText.Text = percent;
+            }
+            ReaderOpenTransitionDetailText.IsVisible = true;
+        }
+        else
+        {
+            ReaderOpenTransitionProgressBar.IsIndeterminate = true;
+            ReaderOpenTransitionDetailText.Text = string.Empty;
+            ReaderOpenTransitionDetailText.IsVisible = false;
+        }
+    }
+
+    internal void ClearReaderOpenDownloadProgress()
+    {
+        if (_readerOpenTransition is { } state)
+            state.ForceLoadingVisible = false;
+        if (ReaderOpenTransitionProgressBar is not null)
+        {
+            ReaderOpenTransitionProgressBar.IsVisible = false;
+            ReaderOpenTransitionProgressBar.IsIndeterminate = false;
+            ReaderOpenTransitionProgressBar.Value = 0;
+        }
+        if (ReaderOpenTransitionDetailText is not null)
+        {
+            ReaderOpenTransitionDetailText.IsVisible = false;
+            ReaderOpenTransitionDetailText.Text = string.Empty;
+        }
     }
 
     /// <summary>
@@ -157,7 +220,7 @@ public partial class MainWindow
             ReaderOpenTransitionPageImage.Source = pageSnapshot;
             ReaderOpenTransitionPage.IsVisible = true;
             ReaderOpenTransitionPage.RenderTransform = state.PageTransform;
-            ReaderOpenTransitionLoadingText.Opacity = 0;
+            ReaderOpenTransitionLoadingPanel.Opacity = 0;
 
             DrawBookTransitionFrame(state, motion.SampleClose(0));
             ReaderOpenTransitionLayer.Opacity = 1;
@@ -356,7 +419,11 @@ public partial class MainWindow
             state.PageScale.ScaleY = frame.PageScale;
         }
 
-        ReaderOpenTransitionLoadingText.Opacity = state.IsClosing ? 0 : frame.LoadingOpacity;
+        ReaderOpenTransitionLoadingPanel.Opacity = state.IsClosing
+            ? 0
+            : state.ForceLoadingVisible && state.RevealAtMs is null
+                ? 1
+                : frame.LoadingOpacity;
         ReaderOpenTransitionLayer.Opacity = frame.LayerOpacity;
     }
 
@@ -494,8 +561,13 @@ public partial class MainWindow
         ReaderOpenTransitionReadAction.Opacity = 1;
         ReaderOpenTransitionReadAction.IsVisible = false;
 
-        ReaderOpenTransitionLoadingText.Opacity = 0;
+        ReaderOpenTransitionLoadingPanel.Opacity = 0;
         ReaderOpenTransitionLoadingText.Text = string.Empty;
+        ReaderOpenTransitionProgressBar.IsVisible = false;
+        ReaderOpenTransitionProgressBar.IsIndeterminate = false;
+        ReaderOpenTransitionProgressBar.Value = 0;
+        ReaderOpenTransitionDetailText.IsVisible = false;
+        ReaderOpenTransitionDetailText.Text = string.Empty;
 
         if (state is null) return;
 
@@ -547,6 +619,7 @@ public partial class MainWindow
         public RenderTargetBitmap? PageSnapshot { get; set; }
         public Bitmap? CoverBitmap { get; set; }
         public double? RevealAtMs { get; set; }
+        public bool ForceLoadingVisible { get; set; }
 
         public void BindSourceCover(Border cover)
         {

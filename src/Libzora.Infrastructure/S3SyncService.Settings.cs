@@ -571,11 +571,32 @@ public sealed partial class S3SyncService : ISyncService
     /// The comparison uses only the local metadata baseline and file existence;
     /// it never contacts the remote object store.
     /// </summary>
-    public async Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(
+    public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(
         string deviceId,
         S3SyncSettings settings,
         IReadOnlyCollection<Book> books,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetBookSyncStatusesCoreAsync(deviceId, settings, books, allowCachedWhenBusy: false, cancellationToken);
+
+    /// <summary>
+    /// Non-blocking variant for UI shelf refreshes: if a sync pass currently
+    /// holds <see cref="_syncGate"/> and the immutable badge index for the same
+    /// target is already warm, computes live file-existence statuses immediately
+    /// instead of waiting on the gate (preventing timeout badge flicker).
+    /// </summary>
+    public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> TryGetBookSyncStatusesAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        IReadOnlyCollection<Book> books,
+        CancellationToken cancellationToken = default) =>
+        GetBookSyncStatusesCoreAsync(deviceId, settings, books, allowCachedWhenBusy: true, cancellationToken);
+
+    private async Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesCoreAsync(
+        string deviceId,
+        S3SyncSettings settings,
+        IReadOnlyCollection<Book> books,
+        bool allowCachedWhenBusy,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(books);
         var statuses = books.ToDictionary(book => book.Id, _ => BookSyncStatus.NotSynced);
@@ -586,11 +607,8 @@ public sealed partial class S3SyncService : ISyncService
         var normalizedDeviceId = NormalizeDeviceId(deviceId);
         var storageIdentity = BuildStorageIdentity(normalized);
 
-        // If a sync pass currently holds _syncGate, serve from the last
-        // immutable BadgeIndex for the same target rather than blocking UI
-        // badge refreshes (which would time out and flicker badges away).
-        var acquired = await _syncGate.WaitAsync(0, cancellationToken);
-        if (!acquired)
+        var acquired = allowCachedWhenBusy && await _syncGate.WaitAsync(0, cancellationToken);
+        if (allowCachedWhenBusy && !acquired)
         {
             var cached = _badgeIndex;
             if (cached is not null
@@ -599,6 +617,13 @@ public sealed partial class S3SyncService : ISyncService
             {
                 return ComputeBookSyncStatuses(cached, books);
             }
+            await _syncGate.WaitAsync(cancellationToken);
+        }
+        else if (!allowCachedWhenBusy)
+        {
+            // The local state file is replaced during SyncAsync. Serialize this
+            // read with the same gate so callers waiting for post-sync badges
+            // never observe a stale pre-write baseline.
             await _syncGate.WaitAsync(cancellationToken);
         }
         try

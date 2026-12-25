@@ -772,7 +772,9 @@ internal sealed partial class IOSNativeFrontend
             {
                 var service = _shell.Modules.Sync.Service;
                 var settings = await service.LoadSettingsAsync(badgeToken);
-                return await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken);
+                return service is S3SyncService concrete
+                    ? await concrete.TryGetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken)
+                    : await service.GetBookSyncStatusesAsync(settings.DeviceId, settings.Settings, books, badgeToken);
             }, badges.Token);
             if (syncStatuses is not null)
                 _lastBookSyncStatuses = syncStatuses;

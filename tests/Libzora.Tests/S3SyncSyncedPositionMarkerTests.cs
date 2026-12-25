@@ -169,7 +169,7 @@ public sealed partial class S3SyncIntegrationTests
     }
 
     [Fact]
-    public async Task GetBookSyncStatusesAsync_UsesCachedBadgeIndexWhileSyncGateIsHeld()
+    public async Task TryGetBookSyncStatusesAsync_UsesCachedBadgeIndexWhileSyncGateIsHeld()
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
@@ -185,7 +185,7 @@ public sealed partial class S3SyncIntegrationTests
         Assert.Equal(BookSyncStatus.NotDownloaded, initial[added.BookId]);
 
         // Hold _syncGate (simulating an in-flight reader-exit sync) and verify
-        // GetBookSyncStatusesAsync still returns NotDownloaded immediately
+        // TryGetBookSyncStatusesAsync still returns NotDownloaded immediately
         // without blocking or timing out.
         var gateField = typeof(S3SyncService).GetField("_syncGate",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -194,7 +194,7 @@ public sealed partial class S3SyncIntegrationTests
         try
         {
             using var shortBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-            var duringSync = await b.Service.GetBookSyncStatusesAsync(b.Id, b.Settings, books, shortBudget.Token);
+            var duringSync = await b.Service.TryGetBookSyncStatusesAsync(b.Id, b.Settings, books, shortBudget.Token);
             Assert.Equal(BookSyncStatus.NotDownloaded, duringSync[added.BookId]);
         }
         finally

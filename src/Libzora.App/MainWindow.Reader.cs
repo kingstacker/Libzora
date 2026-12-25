@@ -99,42 +99,58 @@ public partial class MainWindow
                 _readerRestoredProgress = ValidateReaderProgress(document, savedProgress);
                 if (restoreProgress && _readerRestoredProgress is { } progress)
                 {
+                    var syncedMarker = await _readerData.GetSyncedPositionMarkerAsync(file.Id, sessionToken);
+                    sessionToken.ThrowIfCancellationRequested();
+                    if (syncedMarker is not null)
+                    {
+                        if (syncedMarker.PreviousLocalProgress is { } aheadLocal
+                            && ValidateReaderProgress(document, aheadLocal) is { } resolvedAhead)
+                        {
+                            // Local reading position was further ahead than the synced
+                            // remote position: open at the local position first and
+                            // prompt the user to pick which position to keep.
+                            progress = resolvedAhead;
+                            _readerRestoredProgress = resolvedAhead;
+                            _readerPendingSyncedPositionConflict = (resolvedAhead, syncedMarker);
+                            _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                        }
+                        else
+                        {
+                            var markerProgress = ValidateReaderProgress(
+                                document,
+                                new ReaderProgressRow(
+                                    syncedMarker.BookId,
+                                    syncedMarker.BookFileId,
+                                    syncedMarker.ChapterPath,
+                                    syncedMarker.Fragment,
+                                    syncedMarker.ChapterIndex,
+                                    syncedMarker.ScrollPosition,
+                                    syncedMarker.ProgressPercent,
+                                    syncedMarker.FlowMode,
+                                    syncedMarker.SyncedAt)
+                                {
+                                    ContentPosition = syncedMarker.ContentPosition
+                                });
+                            if (markerProgress is not null && markerProgress.ChapterIndex == progress.ChapterIndex)
+                            {
+                                _readerActiveSyncedMarker = syncedMarker with
+                                {
+                                    ChapterIndex = markerProgress.ChapterIndex,
+                                    ScrollPosition = markerProgress.ScrollPosition,
+                                    Fragment = markerProgress.Fragment,
+                                    ContentPosition = markerProgress.ContentPosition
+                                };
+                                _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                            }
+                        }
+                    }
+
                     _readerChapterIndex = ResolveReadingReaderChapter(progress.ChapterIndex, -1);
                     if (_readerChapterIndex < 0 || _readerChapterIndex >= document.Chapters.Count)
                         _readerChapterIndex = Math.Clamp(ResolveReadingReaderChapter(progress.ChapterIndex, 1),
                             0, document.Chapters.Count - 1);
                     _readerScrollPosition = progress.ScrollPosition;
                     _readerCurrentFragment = DecodeReaderFragment(progress.Fragment);
-                    var syncedMarker = await _readerData.GetSyncedPositionMarkerAsync(file.Id, sessionToken);
-                    sessionToken.ThrowIfCancellationRequested();
-                    if (syncedMarker is not null)
-                    {
-                        var markerProgress = ValidateReaderProgress(
-                            document,
-                            new ReaderProgressRow(
-                                syncedMarker.BookId,
-                                syncedMarker.BookFileId,
-                                syncedMarker.ChapterPath,
-                                syncedMarker.Fragment,
-                                syncedMarker.ChapterIndex,
-                                syncedMarker.ScrollPosition,
-                                syncedMarker.ProgressPercent,
-                                syncedMarker.FlowMode,
-                                syncedMarker.SyncedAt)
-                            {
-                                ContentPosition = syncedMarker.ContentPosition
-                            });
-                        if (markerProgress is not null && markerProgress.ChapterIndex == progress.ChapterIndex)
-                        {
-                            _readerActiveSyncedMarker = syncedMarker with
-                            {
-                                ChapterIndex = markerProgress.ChapterIndex,
-                                ScrollPosition = markerProgress.ScrollPosition,
-                                Fragment = markerProgress.Fragment,
-                                ContentPosition = markerProgress.ContentPosition
-                            };
-                        }
-                    }
                 }
             }
 
@@ -215,6 +231,8 @@ public partial class MainWindow
             if (_readerRestoredProgress is null)
                 await SaveReaderProgressAsync(sessionToken);
             _ = PreloadNextReaderChapterAsync(sessionToken);
+            if (_readerPendingSyncedPositionConflict is not null)
+                _ = ResolvePendingDesktopSyncedPositionConflictAsync(sessionToken);
         }
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
         {

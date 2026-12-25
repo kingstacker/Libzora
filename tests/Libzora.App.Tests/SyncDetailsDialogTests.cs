@@ -120,4 +120,27 @@ public sealed partial class SettingsTests
         scope.Call("SyncDetailsOkButton_Click", null, new RoutedEventArgs());
         await showTask;
     });
+
+    [Fact]
+    public Task ReaderOpenDownloadProgressShowsLinearBarAndClearsCleanly() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        scope.Window.UpdateReaderOpenDownloadProgress("正在加载书籍…", 0.42, 2_100_000, 5_000_000);
+        await Render();
+
+        Assert.Equal("正在加载书籍…", scope.Get<TextBlock>("ReaderOpenTransitionLoadingText").Text);
+        var bar = scope.Get<ProgressBar>("ReaderOpenTransitionProgressBar");
+        Assert.True(bar.IsVisible);
+        Assert.False(bar.IsIndeterminate);
+        Assert.InRange(bar.Value, 0.41, 0.43);
+        var detail = scope.Get<TextBlock>("ReaderOpenTransitionDetailText");
+        Assert.True(detail.IsVisible);
+        Assert.Contains("42%", detail.Text);
+
+        scope.Window.ClearReaderOpenDownloadProgress();
+        await Render();
+
+        Assert.False(bar.IsVisible);
+        Assert.False(detail.IsVisible);
+    });
 }

@@ -4084,4 +4084,10 @@
     <x:String x:Key="Ui.Auto.4677659F7F0130C2">已處理 {0} / {1} 個檔案</x:String>
     <x:String x:Key="Ui.Auto.9806B683BAE4A6D1">正在同步，完成後將重新整理快照統計。</x:String>
     <x:String x:Key="Ui.Auto.ACC49E4E60C0347E">上次閱讀位置</x:String>
+    <x:String x:Key="Ui.Auto.D859CF1578DE476F">以同步位置為準</x:String>
+    <x:String x:Key="Ui.Auto.EA76E6CAE600DCA5">以本機位置為準</x:String>
+    <x:String x:Key="Ui.Auto.9FD1E368502D0A33">同步閱讀位置</x:String>
+    <x:String x:Key="Ui.Auto.B53F0F10EC8AB974">目前裝置的閱讀位置（{0}）比其他裝置同步的位置（{1}）更靠後。請選擇以哪個位置為準？</x:String>
+    <x:String x:Key="Ui.Auto.90C6D8A6B2E2A81A">正在載入書籍…</x:String>
+    <x:String x:Key="Ui.Auto.43BA9B91C3AF6C74">正在開啟書籍…</x:String>
 </ResourceDictionary>

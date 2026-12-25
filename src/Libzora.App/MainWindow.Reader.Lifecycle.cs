@@ -255,6 +255,7 @@ public partial class MainWindow
         _readerActiveSyncedMarker = null;
         _readerSyncedMarkerScrollOrigin = 0;
         _readerSyncedMarkerScrollArmed = false;
+        ResetDesktopSyncedPositionTracking();
         ReaderTocCompactPanel.IsVisible = false;
         _readerSliderDragging = false;
         _readerSliderPreviewVisible = false;

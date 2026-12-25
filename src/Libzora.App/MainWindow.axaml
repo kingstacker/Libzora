@@ -8813,13 +8813,30 @@
                         </Grid>
                     </Border>
                 </Border>
-                <TextBlock x:Name="ReaderOpenTransitionLoadingText"
-                           FontSize="12"
-                           Foreground="{DynamicResource ReaderMutedBrush}"
-                           TextAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           MaxLines="1"
-                           Opacity="0" />
+                <StackPanel x:Name="ReaderOpenTransitionLoadingPanel"
+                            Spacing="8"
+                            Opacity="0">
+                    <TextBlock x:Name="ReaderOpenTransitionLoadingText"
+                               FontSize="12"
+                               Foreground="{DynamicResource ReaderMutedBrush}"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1" />
+                    <ProgressBar x:Name="ReaderOpenTransitionProgressBar"
+                                 Minimum="0"
+                                 Maximum="1"
+                                 Height="4"
+                                 Width="220"
+                                 HorizontalAlignment="Center"
+                                 IsVisible="False" />
+                    <TextBlock x:Name="ReaderOpenTransitionDetailText"
+                               FontSize="11"
+                               Foreground="{DynamicResource ReaderMutedBrush}"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1"
+                               IsVisible="False" />
+                </StackPanel>
             </Canvas>
         </Grid>
 

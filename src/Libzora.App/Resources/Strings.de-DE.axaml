@@ -4084,4 +4084,10 @@ Jetzt installieren?</x:String>
     <x:String x:Key="Ui.Auto.4677659F7F0130C2">Processed {0} / {1} files</x:String>
     <x:String x:Key="Ui.Auto.9806B683BAE4A6D1">Syncing. Snapshot stats will refresh when finished.</x:String>
     <x:String x:Key="Ui.Auto.ACC49E4E60C0347E">Last read</x:String>
+    <x:String x:Key="Ui.Auto.D859CF1578DE476F">Jump to synced position</x:String>
+    <x:String x:Key="Ui.Auto.EA76E6CAE600DCA5">Keep this device</x:String>
+    <x:String x:Key="Ui.Auto.9FD1E368502D0A33">Sync reading position</x:String>
+    <x:String x:Key="Ui.Auto.B53F0F10EC8AB974">This device is further ahead ({0}) than the synced position from another device ({1}). Which position would you like to use?</x:String>
+    <x:String x:Key="Ui.Auto.90C6D8A6B2E2A81A">Loading book…</x:String>
+    <x:String x:Key="Ui.Auto.43BA9B91C3AF6C74">Buch wird geöffnet…</x:String>
 </ResourceDictionary>

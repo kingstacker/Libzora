@@ -410,9 +410,21 @@ public partial class MainWindow
                 _readerChapterIndex = _readerPdfPage - 1;
                 var syncedMarker = await _readerData.GetSyncedPositionMarkerAsync(file.Id, token);
                 token.ThrowIfCancellationRequested();
-                if (syncedMarker is not null && Math.Clamp(syncedMarker.ChapterIndex + 1, 1, pageCount) == _readerPdfPage)
+                if (syncedMarker is not null)
                 {
-                    _readerActiveSyncedMarker = syncedMarker with { ChapterIndex = _readerPdfPage - 1 };
+                    if (syncedMarker.PreviousLocalProgress is { } aheadLocal)
+                    {
+                        progress = aheadLocal;
+                        _readerPdfPage = Math.Clamp(aheadLocal.ChapterIndex + 1, 1, pageCount);
+                        _readerChapterIndex = _readerPdfPage - 1;
+                        _readerPendingSyncedPositionConflict = (aheadLocal, syncedMarker);
+                        _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
+                    else if (Math.Clamp(syncedMarker.ChapterIndex + 1, 1, pageCount) == _readerPdfPage)
+                    {
+                        _readerActiveSyncedMarker = syncedMarker with { ChapterIndex = _readerPdfPage - 1 };
+                        _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
                 }
             }
             _readerTocItems = [];
@@ -476,7 +488,10 @@ public partial class MainWindow
             UpdateReaderToolbar();
             await UpdateReaderBookmarkIndicatorAsync();
             await RefreshReaderSeriesContextAsync(card, token);
-            await SaveReaderProgressAsync(token);
+            if (_readerPendingSyncedPositionConflict is null)
+                await SaveReaderProgressAsync(token);
+            else
+                _ = ResolvePendingDesktopSyncedPositionConflictAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

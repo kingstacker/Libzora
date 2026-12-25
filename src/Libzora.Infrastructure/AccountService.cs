@@ -72,7 +72,8 @@ public sealed partial class AccountService : IDisposable
         // A redirect must never forward a password or a bearer token to another host.
         _http = http ?? new HttpClient(new SocketsHttpHandler
         {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5),
             ConnectTimeout = TimeSpan.FromSeconds(5),
             AllowAutoRedirect = false,
             UseCookies = !FullBeta,

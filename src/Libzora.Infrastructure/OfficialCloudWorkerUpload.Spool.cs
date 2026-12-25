@@ -145,8 +145,9 @@ internal sealed partial class OfficialCloudWorkerUpload
     private async Task<CloudWorkerStatus> RecoverInitializationAsync(AccountChangeScope scope, string directory,
         CloudWorkerResume manifest, string key, bool createOnly, string? ifMatch, int? preferredPartBytes, CancellationToken token)
     {
+        bool? includeFirstPart = preferredPartBytes is > 0 && manifest.Bytes <= preferredPartBytes ? true : null;
         using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
-            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch, preferredPartBytes),
+            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch, preferredPartBytes, includeFirstPart),
                 CloudWorkerJson.Default.CloudWorkerInit), token);
         var status = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
         await SaveManifestAsync(directory, manifest with { UploadId = status.UploadId }, token);

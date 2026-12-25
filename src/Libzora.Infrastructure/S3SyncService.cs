@@ -181,7 +181,7 @@ public sealed partial class S3SyncService : ISyncService
     // inside the transfer gate. Legacy clients keep their existing preflight.
     private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
         CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false,
-        bool downloadOnly = false)
+        bool downloadOnly = false, string? prefetchSnapshotsExcludeDeviceId = null)
     {
         if (!RequiresVerifiedMembership(settings))
         {
@@ -222,6 +222,8 @@ public sealed partial class S3SyncService : ISyncService
                         throw new DeviceFeatureRequiredException(SyncBuyoutSession.Unbound);
                 }
                 if (downloadOnly) await session.AuthorizeDownloadAsync();
+                else if (prefetchSnapshotsExcludeDeviceId is not null && settings.Provider == SyncProvider.OfficialCloud)
+                    await session.AuthorizeAsync(settings.OfficialCloudGeneration, prefetchSnapshotsExcludeDeviceId);
                 else await session.AuthorizeAsync();
             }
             catch { _syncGate.Release(); throw; }

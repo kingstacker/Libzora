@@ -455,10 +455,12 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public ConcurrentQueue<int> WorkerParts { get; } = new();
         private int _active, _peak;
         public int PeakWorkerCalls => _peak;
-        public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests, StatusCalls, HeadCalls;
+        public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests, StatusCalls, HeadCalls, ListCalls, ObjectReadCalls;
         public bool LastCreateOnly;
         public string? LastIfMatch;
         public string? ListedKey;
+        public bool InlineFirstPart;
+        public object[]? PrefetchedDeviceSnapshots;
         public List<Guid> Operations { get; } = [];
         private long _bytes;
         private bool _ready;
@@ -500,8 +502,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                     return Reply(new { version = 1, uploadEnabled = AdvertiseWorker, uploadTransport = "worker",
                         uploadHost = Fault == "enabled-wrong-host" ? "uploads.legacy.example.invalid" : Edge,
                         maxObjectBytes = 1_000_000_000, quotaBytes = 500_000_000, usedBytes = 0, pendingBytes = 0,
-                        plan = "cloud", hasHistory = true, expiresAt = DateTimeOffset.UtcNow.AddHours(1) });
+                        plan = "cloud", hasHistory = true, expiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                        deviceSnapshots = request.RequestUri.Query.Contains("includeDeviceSnapshots=1", StringComparison.Ordinal)
+                            ? PrefetchedDeviceSnapshots : null });
                 case "/api/cloud-sync/objects":
+                    ListCalls++;
                     return Reply(new
                     {
                         objects = ListedKey is not null && _ready
@@ -510,7 +515,8 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         nextCursor = (string?)null
                     });
                 case "/api/cloud-sync/object":
-                    HeadCalls++;
+                    if (request.Method == HttpMethod.Get) ObjectReadCalls++;
+                    else HeadCalls++;
                     if (!_ready) return new(HttpStatusCode.NotFound);
                     var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
                     head.Content.Headers.ContentLength = _bytes;
@@ -528,12 +534,16 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         return failure;
                     }
                     if (Fault == "init-malformed") return Reply(new { transport = "worker" });
+                    bool requestedInlineFirstPart;
                     using (var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
                     {
                         LastCreateOnly = doc.RootElement.GetProperty("createOnly").GetBoolean();
                         var hasPartBytes = doc.RootElement.TryGetProperty("partBytes", out var requestedPartBytes)
                             && requestedPartBytes.ValueKind == JsonValueKind.Number;
-                        Assert.Equal((LastCreateOnly ? 4 : 5) + (hasPartBytes ? 1 : 0), doc.RootElement.EnumerateObject().Count());
+                        requestedInlineFirstPart = doc.RootElement.TryGetProperty("includeFirstPart", out var inlineEl)
+                            && inlineEl.ValueKind == JsonValueKind.True;
+                        Assert.Equal((LastCreateOnly ? 4 : 5) + (hasPartBytes ? 1 : 0) + (requestedInlineFirstPart ? 1 : 0),
+                            doc.RootElement.EnumerateObject().Count());
                         if (hasPartBytes)
                         {
                             LastRequestedPartBytes = requestedPartBytes.GetInt32();
@@ -574,7 +584,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                             expiresAt = DateTimeOffset.UtcNow.AddMinutes(-1), completeBy = DateTimeOffset.UtcNow.AddMinutes(-1),
                             completedParts = Array.Empty<int>() });
                     }
-                    return Status();
+                    return Status(includeFirstPart: InlineFirstPart && requestedInlineFirstPart);
                 case "/api/cloud-sync/uploads/status":
                     StatusCalls++;
                     Assert.Equal("?uploadId=" + _upload.ToString("D"), request.RequestUri.Query);
@@ -670,13 +680,45 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
             }
         }
 
-        private HttpResponseMessage Status() => Reply(new { uploadId = _upload, transport = "worker", partBytes = _partBytes,
-            partCount = (int)Math.Ceiling(_bytes / (double)_partBytes), bytes = _bytes,
-            state = _ready || Fault == "status_ready" ? "ready" : Fault == "active_completing" ? "completing" : "pending",
-            expiresAt = DateTimeOffset.UtcNow.AddHours(1), completeBy = DateTimeOffset.UtcNow.AddHours(2),
-            completedParts = Fault is "status_ready" or "active_completing"
+        private HttpResponseMessage Status(bool includeFirstPart = false)
+        {
+            var partCount = (int)Math.Ceiling(_bytes / (double)_partBytes);
+            var state = _ready || Fault == "status_ready" ? "ready" : Fault == "active_completing" ? "completing" : "pending";
+            var completedParts = Fault is "status_ready" or "active_completing"
                 ? Enumerable.Range(1, OfficialCloudWorkerUpload.PartCount(_bytes)).ToArray()
-                : PartDigests.Keys.OrderBy(x => x).ToArray() });
+                : PartDigests.Keys.OrderBy(x => x).ToArray();
+            object? firstPart = null;
+            if (includeFirstPart && state == "pending" && partCount == 1 && completedParts.Length == 0)
+            {
+                firstPart = new
+                {
+                    url = "https://" + Edge + "/v1/parts",
+                    headers = new Dictionary<string, string>
+                    {
+                        ["X-Libzora-Upload-Ticket"] = "synthetic-edge-ticket.1",
+                        ["Content-Length"] = _bytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["Content-Type"] = "application/octet-stream"
+                    },
+                    partNumber = 1,
+                    offset = 0L,
+                    bytes = _bytes,
+                    expiresAt = DateTimeOffset.UtcNow.AddSeconds(60)
+                };
+            }
+            return Reply(new
+            {
+                uploadId = _upload,
+                transport = "worker",
+                partBytes = _partBytes,
+                partCount,
+                bytes = _bytes,
+                state,
+                expiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                completeBy = DateTimeOffset.UtcNow.AddHours(2),
+                completedParts,
+                firstPart
+            });
+        }
 
         private async Task<HttpResponseMessage> EdgeAsync(HttpRequestMessage request, CancellationToken token)
         {

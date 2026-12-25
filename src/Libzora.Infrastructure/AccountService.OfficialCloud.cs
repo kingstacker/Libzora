@@ -26,7 +26,11 @@ public sealed partial class AccountService
         GetOfficialCloudStorageAsync(expectedScope: null, token);
 
     private readonly InFlightQuery<AccountChangeScope, OfficialCloudStorageStatus> _cloudReads = new();
-    private sealed record CloudTransportProof(AccountChangeScope Scope, long MaxBytes, DateTimeOffset ExpiresAt);
+    private sealed record CloudTransportProof(
+        AccountChangeScope Scope,
+        long MaxBytes,
+        DateTimeOffset ExpiresAt,
+        IReadOnlyList<OfficialCloudPrefetchedSnapshot>? DeviceSnapshots = null);
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<OfficialCloudStorageStatus, CloudTransportProof> _cloudProofs = new();
 
     internal bool TryGetCloudTransportProof(OfficialCloudStorageStatus status, out AccountChangeScope scope,
@@ -37,7 +41,27 @@ public sealed partial class AccountService
         scope = null!; maxBytes = 0; expires = default; return false;
     }
 
-    public async Task<OfficialCloudStorageStatus> GetOfficialCloudStorageAsync(AccountChangeScope? expectedScope, CancellationToken token)
+    internal bool TryGetCloudPrefetchedSnapshots(OfficialCloudStorageStatus status,
+        out IReadOnlyList<OfficialCloudPrefetchedSnapshot> snapshots)
+    {
+        if (_cloudProofs.TryGetValue(status, out var proof) && proof.DeviceSnapshots is { } list)
+        {
+            snapshots = list;
+            return true;
+        }
+        snapshots = [];
+        return false;
+    }
+
+    public Task<OfficialCloudStorageStatus> GetOfficialCloudStorageAsync(AccountChangeScope? expectedScope, CancellationToken token) =>
+        GetOfficialCloudStorageAsync(expectedScope, token, includeDeviceSnapshots: false, syncGeneration: null, excludeReadDeviceId: null);
+
+    internal async Task<OfficialCloudStorageStatus> GetOfficialCloudStorageAsync(
+        AccountChangeScope? expectedScope,
+        CancellationToken token,
+        bool includeDeviceSnapshots,
+        long? syncGeneration = null,
+        string? excludeReadDeviceId = null)
     {
         if (_appleStoreKitSandbox) return CloudNotApplicable;
         var initial = await GetStatusAsync(cancellationToken: token);
@@ -45,14 +69,21 @@ public sealed partial class AccountService
         if (!initial.IsLoggedIn || expectedScope is not null && (scope.AccountId != expectedScope.AccountId
             || scope.Region != expectedScope.Region || scope.ServerUrl != expectedScope.ServerUrl
             || expectedScope.SessionGeneration is { } generation && generation != scope.SessionGeneration)) return CloudNotApplicable;
-        var result = await _cloudReads.RunAsync(scope, ct => ReadOfficialCloudStorageAsync(scope, ct), token);
+        var result = includeDeviceSnapshots
+            ? await ReadOfficialCloudStorageAsync(scope, token, includeDeviceSnapshots: true, syncGeneration, excludeReadDeviceId)
+            : await _cloudReads.RunAsync(scope, ct => ReadOfficialCloudStorageAsync(scope, ct), token);
         var current = await GetStatusAsync(cancellationToken: token);
         return current.IsLoggedIn && current.User?.Id == scope.AccountId && current.Region == scope.Region
             && current.ServerUrl == scope.ServerUrl && current.SessionGeneration == scope.SessionGeneration
             ? result : CloudNotApplicable;
     }
 
-    private async Task<OfficialCloudStorageStatus> ReadOfficialCloudStorageAsync(AccountChangeScope? expectedScope, CancellationToken token)
+    private async Task<OfficialCloudStorageStatus> ReadOfficialCloudStorageAsync(
+        AccountChangeScope? expectedScope,
+        CancellationToken token,
+        bool includeDeviceSnapshots = false,
+        long? syncGeneration = null,
+        string? excludeReadDeviceId = null)
     {
         if (_appleStoreKitSandbox) return CloudNotApplicable;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -80,10 +111,22 @@ public sealed partial class AccountService
                 if ((_enforceRegionalAvailability && endpoint.Scheme != Uri.UriSchemeHttps)
                     || !AllowsAccountEndpoint(_region, endpoint))
                     return CloudUnavailable;
-                request = new(HttpMethod.Get, new Uri(endpoint, "api/cloud-sync/status"));
+                var statusRoute = includeDeviceSnapshots
+                    ? "api/cloud-sync/status?includeDeviceSnapshots=1&includeReadUrls=1"
+                        + (!string.IsNullOrWhiteSpace(excludeReadDeviceId)
+                            ? "&excludeReadDeviceId=" + Uri.EscapeDataString(excludeReadDeviceId.Trim())
+                            : "")
+                    : "api/cloud-sync/status";
+                request = new(HttpMethod.Get, new Uri(endpoint, statusRoute));
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
                 request.Headers.Add("X-Libzora-Region", AccountRegions.Slug(_region));
                 request.Headers.AcceptLanguage.Add(new StringWithQualityHeaderValue(UiText.CurrentLanguage));
+                if (includeDeviceSnapshots)
+                {
+                    request.Headers.Add("X-Libzora-Download-Metering", "1");
+                    if (syncGeneration is >= 0)
+                        request.Headers.Add("X-Libzora-Sync-Generation", syncGeneration.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
             }
             finally { _gate.Release(); }
 
@@ -100,12 +143,31 @@ public sealed partial class AccountService
                 else
                 {
                     var wire = await ReadAsync(response, OfficialCloudStorageJsonContext.Default.OfficialCloudStorageReply,
-                        ct, maximumBytes: 4096);
+                        ct, maximumBytes: includeDeviceSnapshots ? 64 * 1024 : 4096);
                     result = ReadOfficialCloudStatus(wire, _clock.GetUtcNow(),
                         _officialCloudProduct && scope.ServerUrl == OfficialCloudProductOrigin, _officialCloudProductSandbox);
                     var proofEnd = result.NeverExpires ? sessionExpiresAt : result.ExpiresAt;
                     if (result.SyncAvailable && proofEnd is { } end && wire.MaxObjectBytes is { } max)
-                        _cloudProofs.Add(result, new(scope, max, end));
+                    {
+                        IReadOnlyList<OfficialCloudPrefetchedSnapshot>? prefetched = null;
+                        if (includeDeviceSnapshots && wire.DeviceSnapshots is { Length: <= 16 } rawSnapshots
+                            && (syncGeneration is null || syncGeneration.Value == result.SyncGeneration))
+                        {
+                            var valid = new List<OfficialCloudPrefetchedSnapshot>(rawSnapshots.Length);
+                            var ok = true;
+                            foreach (var item in rawSnapshots)
+                            {
+                                if (item is not { Key: { Length: > 0 } key, Bytes: > 0, ModifiedAt: { } modified, ETag: { Length: > 0 } etag })
+                                {
+                                    ok = false;
+                                    break;
+                                }
+                                valid.Add(new(key, item.Bytes.Value, modified, etag, item.ReadUrl));
+                            }
+                            if (ok) prefetched = valid;
+                        }
+                        _cloudProofs.Add(result, new(scope, max, end, prefetched));
+                    }
                 }
 
                 await _gate.WaitAsync(ct);
@@ -308,7 +370,13 @@ internal sealed record OfficialCloudStorageReply(
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
     JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null,
-    long? SyncGeneration = null);
+    long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null);
+
+internal sealed record OfficialCloudPrefetchedSnapshotReply(
+    string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag, string? ReadUrl = null);
+
+internal sealed record OfficialCloudPrefetchedSnapshot(
+    string Key, long Bytes, DateTimeOffset ModifiedAt, string ETag, string? ReadUrl);
 
 internal sealed record OfficialCloudNoticeReply(Guid Id, int Day, DateTimeOffset DueAt);
 

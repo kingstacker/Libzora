@@ -13,6 +13,13 @@ internal sealed partial class OfficialCloudQaObjectStore
         ValidateKey(key);
         if (rangeStart < 0) throw new ArgumentOutOfRangeException(nameof(rangeStart));
         var scope = await ScopeAsync(token);
+        if (rangeStart == 0
+            && _prefetchedReads.TryRemove(key, out var prefetched)
+            && prefetched.ExpiresAt > _accounts.Clock.GetUtcNow())
+        {
+            var direct = await TryOpenPrefetchedReadAsync(scope, prefetched, token);
+            if (direct is not null) return direct;
+        }
         var lease = new DownloadLease(_accounts, scope, token);
         try
         {
@@ -53,6 +60,46 @@ internal sealed partial class OfficialCloudQaObjectStore
         catch (SyncRateLimitedException error) { lease.Dispose(); _backoff.Observe(error); throw; }
         catch (HttpRequestException) { lease.Dispose(); throw new IOException("Official cloud download failed."); }
         catch { lease.Dispose(); throw; }
+    }
+
+    private async Task<SyncObjectRead?> TryOpenPrefetchedReadAsync(
+        AccountChangeScope scope,
+        PrefetchedRead prefetched,
+        CancellationToken token)
+    {
+        var lease = new DownloadLease(_accounts, scope, token);
+        try
+        {
+            await _accounts.RequireOfficialCloudUploadScopeAsync(scope, _controlOrigin, lease.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Get, prefetched.Url);
+            var response = await _download.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, lease.Token);
+            lease.Response = response;
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+            {
+                // Prefetched read ticket expired or object rotated; fall back cleanly to live GET /object.
+                lease.Dispose();
+                return null;
+            }
+            OfficialCloudWorkerUpload.RequireStatus(response);
+            if (response.StatusCode != HttpStatusCode.OK
+                || response.Content.Headers.ContentEncoding.Count != 0
+                || response.Content.Headers.ContentLength != prefetched.Metadata.Bytes
+                || response.Content.Headers.ContentRange is not null)
+            {
+                lease.Dispose();
+                return null;
+            }
+            var body = await response.Content.ReadAsStreamAsync(lease.Token);
+            return new SyncObjectRead(new CancellableRead(body, lease.Token), prefetched.Metadata.Bytes, lease, false, prefetched.Metadata.Bytes);
+        }
+        catch (SyncRateLimitedException error) { lease.Dispose(); _backoff.Observe(error); throw; }
+        catch (SyncAuthExpiredException) { lease.Dispose(); throw; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { lease.Dispose(); throw; }
+        catch
+        {
+            lease.Dispose();
+            return null;
+        }
     }
 
     internal static Uri PinnedDownloadUri(Uri? uri, bool sandbox = true, bool offlineFixture = false)

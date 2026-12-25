@@ -22,6 +22,9 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private readonly bool _hasOfflineDownload;
     private readonly ConcurrentDictionary<string, string> _observedVersions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, RemoteObject> _observedObjects = new(StringComparer.Ordinal);
+    private IReadOnlyList<OfficialCloudPrefetchedSnapshot>? _prefetchedDeviceSnapshots;
+    private readonly ConcurrentDictionary<string, PrefetchedRead> _prefetchedReads = new(StringComparer.Ordinal);
+    private sealed record PrefetchedRead(Uri Url, RemoteObject Metadata, DateTimeOffset ExpiresAt);
     private AccountChangeScope? _scope;
     private long _productDeadline;
     private readonly SemaphoreSlim _productGate = new(1, 1);
@@ -79,6 +82,11 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             _upload.UseVerifiedCapability(owner, max, end);
             _scope = owner;
             _productDeadline = end.UtcTicks;
+            if (verifiedCloud is not null
+                && accounts.TryGetCloudPrefetchedSnapshots(verifiedCloud, out var prefetched))
+            {
+                _prefetchedDeviceSnapshots = prefetched;
+            }
         }
     }
 
@@ -172,6 +180,12 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     {
         ValidateKey(prefix, prefixMode: true);
         var scope = await ScopeAsync(token);
+        if (string.Equals(prefix, ObjectNamespace + "devices/", StringComparison.Ordinal)
+            && Interlocked.Exchange(ref _prefetchedDeviceSnapshots, null) is { } prefetched
+            && TryConsumePrefetchedDeviceSnapshots(prefix, prefetched, out var prefetchedRows))
+        {
+            return prefetchedRows;
+        }
         try
         {
             var rows = new List<SyncObjectMetadata>();
@@ -210,6 +224,47 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
         catch (Exception error) when (error is JsonException or IOException or HttpRequestException or ArgumentException or InvalidDataException)
         { throw new SyncListingUnavailableException($"{_display} listing is incomplete.", new IOException("Invalid or unavailable listing.")); }
+    }
+
+    private bool TryConsumePrefetchedDeviceSnapshots(
+        string prefix,
+        IReadOnlyList<OfficialCloudPrefetchedSnapshot> prefetched,
+        out List<SyncObjectMetadata> rows)
+    {
+        rows = new List<SyncObjectMetadata>(prefetched.Count);
+        var stagedObjects = new List<(string Key, RemoteObject Metadata, Uri? ReadUrl)>(prefetched.Count);
+        try
+        {
+            foreach (var item in prefetched)
+            {
+                if (!item.Key.StartsWith(prefix, StringComparison.Ordinal)) return false;
+                ValidateKey(item.Key);
+                var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
+                Uri? validatedReadUrl = null;
+                if (!string.IsNullOrEmpty(item.ReadUrl))
+                {
+                    if (!Uri.TryCreate(item.ReadUrl, UriKind.Absolute, out var parsed)) return false;
+                    validatedReadUrl = PinnedDownloadUri(parsed, _sandbox, _hasOfflineDownload);
+                }
+                stagedObjects.Add((item.Key, metadata, validatedReadUrl));
+                rows.Add(new(item.Key, item.ModifiedAt, metadata.Bytes));
+            }
+        }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException)
+        {
+            rows.Clear();
+            return false;
+        }
+
+        var readDeadline = _accounts.Clock.GetUtcNow().AddSeconds(75);
+        foreach (var (key, metadata, readUrl) in stagedObjects)
+        {
+            ObserveVersion(key, metadata.ETag);
+            _observedObjects[key] = metadata;
+            if (readUrl is not null)
+                _prefetchedReads[key] = new(readUrl, metadata, readDeadline);
+        }
+        return true;
     }
 
     public async Task<bool> ExistsAsync(string key, CancellationToken token)

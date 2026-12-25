@@ -132,7 +132,8 @@ internal sealed partial class IOSNativeFrontend
             // from the automatic transfer currently executing ahead of it.
             var progress = Guid.TryParse(runId, out _) ? new NativeAutomaticSyncProgress(runId!, () =>
                 Publish(Data(("type", "syncRun"), ("sessionId", runId), ("providerId", active.Settings.EffectiveProviderId),
-                    ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…"))))) : null;
+                    ("account", account), ("busy", true), ("message", UiText.Get("正在准备同步任务…")))),
+                OnNativeRemoteSyncApplied) : null;
             await _shell.Modules.Library.Books.InitializeAsync(syncToken);
             await _shell.EnsureReaderDataAsync();
             var result = await _shell.Sync.RunAsync(active, progress,

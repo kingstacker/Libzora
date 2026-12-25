@@ -458,6 +458,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public int InitCalls, CompleteCalls, AbortCalls, CapabilityCalls, PartRequests, StatusCalls, HeadCalls;
         public bool LastCreateOnly;
         public string? LastIfMatch;
+        public string? ListedKey;
         public List<Guid> Operations { get; } = [];
         private long _bytes;
         private bool _ready;
@@ -500,7 +501,14 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                         uploadHost = Fault == "enabled-wrong-host" ? "uploads.legacy.example.invalid" : Edge,
                         maxObjectBytes = 1_000_000_000, quotaBytes = 500_000_000, usedBytes = 0, pendingBytes = 0,
                         plan = "cloud", hasHistory = true, expiresAt = DateTimeOffset.UtcNow.AddHours(1) });
-                case "/api/cloud-sync/objects": return Reply(new { objects = Array.Empty<object>(), nextCursor = (string?)null });
+                case "/api/cloud-sync/objects":
+                    return Reply(new
+                    {
+                        objects = ListedKey is not null && _ready
+                            ? new object[] { new { key = ListedKey, bytes = _bytes, modifiedAt = DateTimeOffset.UtcNow, eTag = $"\"{_etag:N}\"" } }
+                            : Array.Empty<object>(),
+                        nextCursor = (string?)null
+                    });
                 case "/api/cloud-sync/object":
                     HeadCalls++;
                     if (!_ready) return new(HttpStatusCode.NotFound);

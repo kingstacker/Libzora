@@ -184,6 +184,21 @@ public sealed partial class S3SyncService : ISyncService
             var (settingsChanged, mergedSettings) = await ApplyRemoteSettingsAsync(
                 local.Settings!, remoteSnapshots, state, cancellationToken);
 
+            // Both the SQLite merge and remote settings merge are now durable.
+            // Notify UI hosts immediately so open readers display incoming
+            // annotations and bookmarks without waiting for the converged
+            // snapshot upload round-trips below.
+            if (progress is IProgress<S3SyncRemoteApplied> remoteApplied
+                && (databaseResult.Changed || settingsChanged))
+            {
+                remoteApplied.Report(new S3SyncRemoteApplied(
+                    databaseResult.BooksAdded,
+                    databaseResult.FilesDownloaded,
+                    databaseResult.AnnotationsApplied,
+                    settingsChanged ? 1 : 0,
+                    databaseResult.Changed || settingsChanged));
+            }
+
             // Capture again after the merge. This makes this device's snapshot
             // a complete converged view, so a third device can catch up from it
             // without having to contact every previous device forever.

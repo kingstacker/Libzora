@@ -242,6 +242,18 @@ public sealed record S3SyncFileProgress(
     S3SyncFileStage Stage, int Completed, int Total, string? FileName = null, long Bytes = 0,
     Guid? BookId = null, long CompletedBytes = 0, long TotalBytes = 0);
 
+/// <summary>
+/// Reported immediately after remote snapshots and settings have been merged
+/// into local storage, before the local converged snapshot is uploaded.
+/// UI hosts can refresh open readers right away without waiting for upload RTTs.
+/// </summary>
+public sealed record S3SyncRemoteApplied(
+    int BooksAdded,
+    int FilesDownloaded,
+    int AnnotationsApplied,
+    int SettingsApplied,
+    bool Changed);
+
 public sealed record S3SyncResult(
     int DeviceCount,
     int BooksAdded,

@@ -156,6 +156,26 @@ internal sealed partial class IOSNativeFrontend
         _widgetSnapshots.Schedule();
     }
 
+    private void OnNativeRemoteSyncApplied(S3SyncRemoteApplied applied)
+    {
+        if (!applied.Changed) return;
+        Publish(Data(("type", "readingMaterialsChanged")));
+        Publish(Data(("type", "syncDataChanged")));
+        if (applied.SettingsApplied > 0)
+        {
+            _shell.Preferences.Load();
+            Publish(Data(("type", "preferences"), ("preferences", _shell.Preferences.Current)));
+        }
+        if (_reader is { } activeReader)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_reader, activeReader))
+                    _ = activeReader.ApplySyncedRemoteUpdateAsync();
+            });
+        }
+    }
+
     private void OnNativeSyncApplied(S3SyncResult result)
     {
         if (result.Changed || _shell.Preferences.Current.ShowBookSyncStatus)

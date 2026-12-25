@@ -27,10 +27,15 @@ public partial class MainWindow
         if (token.IsCancellationRequested) return;
         try
         {
+            await RefreshReaderAnnotationsAsync(token);
+            if (IsLinuxReaderTextFallbackActive())
+                ApplyLinuxReaderTextFallbackAnnotationRanges();
             if (_readerIsPdf)
                 await ApplySavedReaderPdfAnnotationsAsync(token);
-            else
-                await RefreshReaderAnnotationsAsync(token);
+            else if (CurrentReaderHost is { } host)
+                await ApplySavedAnnotationsAsync(host, token);
+            HideReaderAnnotationHoverPopup();
+            await RefreshReaderBookmarksAsync(token);
             await UpdateReaderBookmarkIndicatorAsync();
 
             if (!ReaderRoot.IsVisible || _readerBookFile?.Id != file.Id) return;

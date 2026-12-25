@@ -90,10 +90,107 @@ public sealed class S3SyncTransferProgressTests
         }
     }
 
-    private sealed class CaptureProgress(ConcurrentQueue<S3SyncFileProgress> events) : IProgress<string>, IProgress<S3SyncFileProgress>
+    [Fact]
+    public async Task RemoteMergeProgressReportsBeforeConvergedSnapshotUpload()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"libzora-sync-early-merge-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var pathsA = new AppPaths(Path.Combine(root, "device-a"));
+            var pathsB = new AppPaths(Path.Combine(root, "device-b"));
+            pathsA.EnsureDirectories();
+            pathsB.EnsureDirectories();
+
+            var timeline = new ConcurrentQueue<string>();
+            var store = new MemorySyncObjectStore(key =>
+            {
+                if (key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase))
+                    timeline.Enqueue("put:" + key);
+            });
+
+            var libraryA = new SqliteBookLibraryService(pathsA, new BookMetadataService());
+            await libraryA.InitializeAsync();
+            var readerA = new ReaderDataService(pathsA);
+            await readerA.InitializeAsync();
+            var samplePath = Path.Combine(root, "book.txt");
+            await File.WriteAllTextAsync(samplePath, "第一章\n用于测试远端批注合并后立即通知 UI 刷新的样例正文。", Encoding.UTF8);
+            var import = await libraryA.ImportAsync([samplePath]);
+            var bookId = Assert.Single(import.Items, i => i.Succeeded).BookId!.Value;
+            var fileA = Assert.Single((await libraryA.GetBookAsync(bookId))!.Files);
+            await readerA.SaveAnnotationAsync(new ReaderAnnotation
+            {
+                Id = Guid.NewGuid(),
+                BookId = bookId,
+                BookFileId = fileA.Id,
+                ChapterPath = "chapter1.xhtml",
+                StartOffset = 0,
+                EndOffset = 6,
+                SelectedText = "样例正文",
+                Color = "#FFD54F",
+                UnderlineStyle = "highlight",
+                Note = "early refresh test",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+
+            var settings = new S3SyncSettings
+            {
+                Provider = SyncProvider.S3,
+                Enabled = true,
+                ProviderChosenByUser = true,
+                AccessKey = "k",
+                SecretKey = "s",
+                Bucket = "b",
+                Region = "us-east-1",
+                Prefix = "libzora",
+                EncryptionKey = "test-early-refresh-key",
+                DownloadBookFilesOnSync = false
+            };
+
+            var syncA = new S3SyncService(pathsA, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var storedA = await syncA.LoadSettingsAsync();
+            Assert.False((await syncA.SyncAsync(storedA.DeviceId, settings)).IsPartial);
+            while (timeline.TryDequeue(out _)) { }
+
+            var libraryB = new SqliteBookLibraryService(pathsB, new BookMetadataService());
+            await libraryB.InitializeAsync();
+            await new ReaderDataService(pathsB).InitializeAsync();
+            var syncB = new S3SyncService(pathsB, new PassthroughSecretProtector(), _ => store, AllowAllFeatureAccess.Instance);
+            var storedB = await syncB.LoadSettingsAsync();
+
+            S3SyncRemoteApplied? observedApplied = null;
+            var progress = new CaptureProgress(new ConcurrentQueue<S3SyncFileProgress>(), applied =>
+            {
+                observedApplied = applied;
+                timeline.Enqueue("remote-applied");
+            });
+            var resultB = await syncB.SyncAsync(storedB.DeviceId, settings, progress);
+            Assert.False(resultB.IsPartial);
+            Assert.NotNull(observedApplied);
+            Assert.True(observedApplied!.Changed);
+            Assert.Equal(1, observedApplied.AnnotationsApplied);
+
+            var events = timeline.ToArray();
+            var appliedIndex = Array.IndexOf(events, "remote-applied");
+            var putIndex = Array.FindIndex(events, item => item.StartsWith("put:", StringComparison.Ordinal));
+            Assert.True(appliedIndex >= 0, "Expected early remote-applied progress event.");
+            Assert.True(putIndex > appliedIndex, $"Expected remote-applied before converged snapshot upload, got: {string.Join(", ", events)}");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class CaptureProgress(
+        ConcurrentQueue<S3SyncFileProgress> events,
+        Action<S3SyncRemoteApplied>? onRemoteApplied = null)
+        : IProgress<string>, IProgress<S3SyncFileProgress>, IProgress<S3SyncRemoteApplied>
     {
         public void Report(string value) { }
         public void Report(S3SyncFileProgress value) => events.Enqueue(value);
+        public void Report(S3SyncRemoteApplied value) => onRemoteApplied?.Invoke(value);
     }
 
     private sealed class AllowAllFeatureAccess : IDeviceFeatureAccess
@@ -108,7 +205,7 @@ public sealed class S3SyncTransferProgressTests
         public byte[] Unprotect(byte[] ciphertext) => ciphertext.ToArray();
     }
 
-    private sealed class MemorySyncObjectStore : ISyncObjectStore
+    private sealed class MemorySyncObjectStore(Action<string>? onPut = null) : ISyncObjectStore
     {
         private readonly ConcurrentDictionary<string, (byte[] Bytes, DateTimeOffset Modified)> _objects = new(StringComparer.Ordinal);
 
@@ -141,6 +238,7 @@ public sealed class S3SyncTransferProgressTests
             using var ms = new MemoryStream();
             await input.CopyToAsync(ms, cancellationToken);
             _objects[key] = (ms.ToArray(), DateTimeOffset.UtcNow);
+            onPut?.Invoke(key);
         }
 
         public Task DeleteAsync(string key, CancellationToken cancellationToken)

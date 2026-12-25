@@ -21,6 +21,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
     private readonly HttpClient _download;
     private readonly bool _hasOfflineDownload;
     private readonly ConcurrentDictionary<string, string> _observedVersions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RemoteObject> _observedObjects = new(StringComparer.Ordinal);
     private AccountChangeScope? _scope;
     private long _productDeadline;
     private readonly SemaphoreSlim _productGate = new(1, 1);
@@ -192,6 +193,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     ValidateKey(key);
                     var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
                     ObserveVersion(key, metadata.ETag);
+                    _observedObjects[key] = metadata;
                     rows.Add(new(key, modified, metadata.Bytes));
                     cursor = key;
                 }
@@ -238,8 +240,13 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             if (info.ETag != priorVersion && (publishedUpload is not { } own || info.ETag != $"\"{own:N}\""))
                 throw new IOException("An official cloud object version changed. Refresh and retry sync.");
             _observedVersions[key] = info.ETag;
+            _observedObjects[key] = info;
         }
-        else ObserveVersion(key, info.ETag);
+        else
+        {
+            ObserveVersion(key, info.ETag);
+            _observedObjects[key] = info;
+        }
         return info;
     }
 
@@ -250,12 +257,18 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             throw new InvalidOperationException($"{_display} accepts only complete encrypted sync objects.");
         var scope = await ScopeAsync(token, mutation: true);
         var blob = IsImmutableBlob(key);
-        // No HEAD-based snapshot overwrite without its strong published ETag.
+        // Reuse a strong ETag already observed during this store's listing
+        // (uploads/init and uploads/complete still enforce If-Match atomically
+        // on the server, avoiding a redundant HEAD RTT on every snapshot save).
         try
         {
             var listedMissing = blob && _completeBlobListings.Any(list => key.StartsWith(list.Key, StringComparison.Ordinal)
                 && !list.Value.Contains(key));
-            var remote = listedMissing ? null : await HeadAsync(scope, key, token);
+            var remote = listedMissing
+                ? null
+                : _observedObjects.TryGetValue(key, out var observed)
+                    ? observed
+                    : await HeadAsync(scope, key, token);
             if (blob && remote is not null) return;
             var operation = await _upload.FindCheckpointAsync(scope, key, remote is null, remote?.ETag, token);
             // Blob keys name immutable content. A newer snapshot shares a
@@ -298,6 +311,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                 await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token);
             }
             _observedVersions.TryRemove(key, out _);
+            _observedObjects.TryRemove(key, out _);
         }
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
     }
@@ -315,6 +329,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
             {
                 _observedVersions.TryRemove(key, out _);
+                _observedObjects.TryRemove(key, out _);
                 return;
             }
             OfficialCloudWorkerUpload.RequireStatus(response);

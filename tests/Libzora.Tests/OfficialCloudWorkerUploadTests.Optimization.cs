@@ -56,6 +56,44 @@ public sealed partial class OfficialCloudWorkerUploadTests
     }
 
     [Fact]
+    public async Task ListedMutableSnapshotReusesObservedETagWithoutRedundantHead()
+    {
+        using var fake = new FakeCloud();
+        using var accounts = NewAccounts(fake, product: true);
+        var scope = await LoginAsync(accounts);
+        var settings = Settings() with
+        {
+            Enabled = true,
+            ProviderChosenByUser = true,
+            AccountRegion = scope.Region,
+            AccountUserId = scope.AccountId,
+            AccountServerUrl = scope.ServerUrl
+        };
+        var grant = await accounts.GetOfficialCloudStorageAsync(scope, default);
+        var snapshotKey = "regions/international/libzora/devices/" + SnapshotDevice + "/snapshot.bin";
+        fake.ListedKey = snapshotKey;
+        using var store = new OfficialCloudQaObjectStore(accounts, settings, Path.Combine(_path, "cache"), new(),
+            workerHandler: fake.NewEdgeHandler(), sandbox: false, product: true, verifiedCloud: grant);
+        var payload1 = new byte[64]; "LIBZORA-SYNC1"u8.CopyTo(payload1);
+        using (var first = new MemoryStream(payload1, false))
+            await store.PutAsync(snapshotKey, first, "application/octet-stream", default);
+        Assert.Equal(1, fake.HeadCalls);
+
+        // Next sync pass lists devices/, observing the snapshot's strong ETag, then updates it with zero HEAD calls.
+        using var secondPass = new OfficialCloudQaObjectStore(accounts, settings, Path.Combine(_path, "cache"), new(),
+            workerHandler: fake.NewEdgeHandler(), sandbox: false, product: true, verifiedCloud: grant);
+        var listed = await secondPass.ListObjectsAsync("regions/international/libzora/devices/", default);
+        Assert.Contains(listed, item => item.Key == snapshotKey);
+        var headsBeforePut = fake.HeadCalls;
+        var payload2 = new byte[80]; "LIBZORA-SYNC1"u8.CopyTo(payload2);
+        using (var second = new MemoryStream(payload2, false))
+            await secondPass.PutAsync(snapshotKey, second, "application/octet-stream", default);
+        Assert.Equal(headsBeforePut, fake.HeadCalls);
+        Assert.False(fake.LastCreateOnly);
+        Assert.Equal(2, fake.CompleteCalls);
+    }
+
+    [Fact]
     public async Task CreateConflictNeverSkipsMutableSnapshotPublication()
     {
         using var fake = new FakeCloud { Fault = "create-conflict" };

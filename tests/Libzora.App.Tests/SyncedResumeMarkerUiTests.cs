@@ -205,6 +205,106 @@ public sealed class SyncedResumeMarkerUiTests(SettingsUiSession session)
         Assert.Equal("上次阅读位置", hostMarker.Label);
     });
 
+    [Fact]
+    public Task RefreshOpenReaderAfterS3Sync_UpdatesOpenEpubCanvasAndBookmarks() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var epub = CreateMultiPageEpub(scope.Paths.ReaderCache);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([epub]);
+        var book = Assert.Single(await library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+
+        scope.Set("_readerTtsEnvironmentChecked", true);
+        await scope.Call<Task>("OpenEpubReaderAsync", card, file, library.GetAbsoluteFilePath(file), false).WaitAsync(TimeSpan.FromSeconds(30));
+        await ReaderTests.Render();
+
+        var host = scope.Field<NativeReaderHost>("_readerActiveHost");
+        Assert.Empty(NativeField<List<ReaderAnnotation>>(host, "_annotations"));
+
+        // Simulate a remote annotation and bookmark written directly into SQLite by sync.
+        var data = scope.Field<ReaderDataService>("_readerData");
+        var syncedAnnotation = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            BookId = book.Id,
+            BookFileId = file.Id,
+            ChapterPath = "chapter.xhtml",
+            StartOffset = 0,
+            EndOffset = 12,
+            SelectedText = "Synthetic",
+            Color = "#FFD54F",
+            UnderlineStyle = "highlight",
+            Note = "synced note",
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await data.SaveAnnotationAsync(syncedAnnotation);
+        await data.SaveBookmarkAsync(new ReaderBookmark
+        {
+            Id = Guid.NewGuid(),
+            BookId = book.Id,
+            BookFileId = file.Id,
+            ChapterPath = "chapter.xhtml",
+            ChapterIndex = 0,
+            ScrollPosition = 0,
+            Title = "Synced Bookmark",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+
+        await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+        await ReaderTests.Render();
+
+        var applied = NativeField<List<ReaderAnnotation>>(host, "_annotations");
+        Assert.Contains(applied, item => item.Id == syncedAnnotation.Id && item.Note == "synced note");
+        Assert.Contains(scope.Window.ReaderAnnotations, item => item.Id == syncedAnnotation.Id);
+        Assert.Contains(scope.Window.ReaderBookmarks, item => item.Title == "Synced Bookmark");
+    });
+
+    [Fact]
+    public Task RefreshOpenReaderAfterS3Sync_UpdatesOpenPdfCanvasAndAnnotationsList() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var pdfPath = PdfFixture.Write(scope.Paths.ReaderCache, outline: true);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([pdfPath]);
+        var book = Assert.Single(await library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+
+        await scope.Call<Task>("OpenPdfReaderAsync", card, file, library.GetAbsoluteFilePath(file));
+        await ReaderTests.Render();
+
+        var pdf = scope.Field<NativePdfReaderHost>("_readerActiveHost");
+        Assert.Empty(PdfField<ReaderAnnotation[]>(pdf, "_annotations"));
+
+        var data = scope.Field<ReaderDataService>("_readerData");
+        var syncedAnnotation = new ReaderAnnotation
+        {
+            Id = Guid.NewGuid(),
+            BookId = book.Id,
+            BookFileId = file.Id,
+            ChapterPath = "pdf:page:1",
+            StartOffset = 0,
+            EndOffset = 5,
+            SelectedText = "Page1",
+            Color = "#81C784",
+            UnderlineStyle = "highlight",
+            Note = "pdf synced note",
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await data.SaveAnnotationAsync(syncedAnnotation);
+
+        await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+        await ReaderTests.Render();
+
+        Assert.Contains(scope.Window.ReaderAnnotations, item => item.Id == syncedAnnotation.Id);
+        var applied = PdfField<ReaderAnnotation[]>(pdf, "_annotations");
+        Assert.Contains(applied, item => item.Id == syncedAnnotation.Id && item.Note == "pdf synced note");
+    });
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 5000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

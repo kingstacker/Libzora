@@ -377,17 +377,65 @@ struct NativeLaunchBrandView: View {
     }
 }
 
+@MainActor
+private enum NativeTabIconCache {
+    private static var images: [String: UIImage] = [:]
+    private static let symbolConfiguration = UIImage.SymbolConfiguration(
+        pointSize: 19,
+        weight: .medium,
+        scale: .medium
+    )
+
+    static func outlineImage(symbol: String, scale: CGFloat) -> UIImage {
+        let resolvedScale = max(scale, activeScreenScale)
+        let key = "\(symbol)@\(Int(resolvedScale.rounded()))x"
+        if let cached = images[key] { return cached }
+        guard let source = UIImage(systemName: symbol, withConfiguration: symbolConfiguration) else {
+            return UIImage()
+        }
+        // Rasterize the outline glyph into a non-symbol template image
+        // (isSymbolImage == false). Passing a raw UIImage(systemName:) still
+        // carries SF Symbol metadata, which allows iOS 26's Liquid Glass
+        // UITabBar to transiently render filled variants (e.g. book.fill,
+        // chart.bar.fill, person.fill) on launch before settling to outline.
+        let size = source.size
+        guard size.width > 0, size.height > 0 else { return UIImage() }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = resolvedScale
+        format.opaque = false
+        format.preferredRange = .standard
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            source.withTintColor(.black, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(origin: .zero, size: size))
+        }
+        let template = rendered
+            .withRenderingMode(.alwaysTemplate)
+            .withAlignmentRectInsets(source.alignmentRectInsets)
+        images[key] = template
+        return template
+    }
+
+    private static var activeScreenScale: CGFloat {
+        let sceneScale = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?
+            .screen.scale
+        return max(sceneScale ?? UIScreen.main.scale, 1)
+    }
+}
+
 struct NativeTabLabel: View {
+    @Environment(\.displayScale) private var displayScale
     let title: String
     let symbol: String
     var body: some View {
-        // A concrete UIKit image retains the original outline symbol. TabView
-        // otherwise substitutes filled SF Symbol variants for the selection.
         Label {
             Text(title)
         } icon: {
-            Image(uiImage: UIImage(systemName: symbol)!)
+            Image(uiImage: NativeTabIconCache.outlineImage(symbol: symbol, scale: displayScale))
+                .renderingMode(.template)
         }
+        .environment(\.symbolVariants, .none)
     }
 }
 

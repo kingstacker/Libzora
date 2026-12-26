@@ -14,7 +14,32 @@ public static class AccountRegions
     { AccountRegion.China => "中国区", AccountRegion.International => "国际区", _ => throw new ArgumentOutOfRangeException(nameof(region)) };
 }
 
-public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true);
+public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true, string? AvatarId = null);
+
+public sealed class AccountAvatarUpdate
+{
+    public string? AvatarId { get; init; }
+}
+
+public static class AccountAvatars
+{
+    public static readonly IReadOnlyList<string> BuiltInIds =
+    [
+        "pine", "camphor", "maple", "willow", "ginkgo", "cypress",
+        "sakura", "bamboo", "palm", "plum", "birch", "baobab"
+    ];
+
+    private static readonly HashSet<string> BuiltInSet = new(BuiltInIds, StringComparer.OrdinalIgnoreCase);
+
+    public static string? NormalizeBuiltInId(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim().ToLowerInvariant();
+        return BuiltInSet.Contains(trimmed) ? trimmed : null;
+    }
+
+    public static bool IsValidBuiltInId(string? value) => NormalizeBuiltInId(value) is not null;
+}
 public sealed record AccountSessionInfo(AccountUser User, DateTimeOffset ExpiresAt, AccountRegion Region = AccountRegion.China);
 public sealed record AccountChangeScope(Guid AccountId, AccountRegion Region, string ServerUrl, long? SessionGeneration = null);
 public sealed record AccountStatus(string ServerUrl, AccountUser? User, DateTimeOffset? ExpiresAt,
@@ -228,6 +253,7 @@ public static class AccountValidation
 [JsonSerializable(typeof(AccountRegistrationConfirm))]
 [JsonSerializable(typeof(AccountRegistrationResend))]
 [JsonSerializable(typeof(AccountUser))]
+[JsonSerializable(typeof(AccountAvatarUpdate))]
 [JsonSerializable(typeof(AccountProfileUpdate))]
 [JsonSerializable(typeof(AccountPasswordChange))]
 [JsonSerializable(typeof(AccountClosureRequest))]

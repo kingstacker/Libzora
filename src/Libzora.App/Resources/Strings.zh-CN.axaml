@@ -334,6 +334,10 @@
     <x:String x:Key="Ui.About.PrivacyPolicy">隐私政策</x:String>
     <x:String x:Key="Ui.Feedback.Title">问题反馈</x:String>
     <x:String x:Key="Ui.Feedback.Subtitle">选择以下任一渠道提交问题或加入交流群</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmail">邮箱：support@libzora.org</x:String>
+    <x:String x:Key="Ui.Feedback.CopySupportEmail">点击复制邮箱</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopied">邮箱已复制到剪贴板。</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopyFailed">复制邮箱失败。</x:String>
     <x:String x:Key="Ui.Feedback.OpenIssues">打开 GitHub Issues</x:String>
     <x:String x:Key="Ui.Feedback.Close">关闭</x:String>
     <x:String x:Key="Ui.Reader.ImageZoomReset">适应</x:String>
@@ -3817,6 +3821,8 @@
     <x:String x:Key="Ui.Account.Avatar.ChangeHint">点击更换头像</x:String>
     <x:String x:Key="Ui.Auto.E3CFC03028C9D822">选择头像</x:String>
     <x:String x:Key="Ui.Auto.A1734A8C0E31D1AD">12 种内置树木头像，仅保存在本机</x:String>
+    <x:String x:Key="Ui.Auto.7FE2E6CAB4D50B55">12 种内置树木头像，随账号同步</x:String>
+    <x:String x:Key="Ui.Auto.E8ADD701BB60456A">所选头像无效，请重新选择。</x:String>
     <x:String x:Key="Ui.Auto.BA2E93E73037C71E">恢复默认</x:String>
     <x:String x:Key="Ui.Auto.F7DAA331959541C0">松树</x:String>
     <x:String x:Key="Ui.Auto.93D89EC22B96EE2F">樟树</x:String>

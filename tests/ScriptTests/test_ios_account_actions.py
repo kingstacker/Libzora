@@ -183,14 +183,15 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('本机仅保留近 72 小时', feedback)
         self.assertNotIn('不会自动上传', feedback)
 
-        terms = (ROOT / "website/terms.html").read_text(encoding="utf-8")
-        for lang in ("zh-CN", "en-US", "zh-Hant"):
-            marker = f'<article data-legal="{lang}"'
-            self.assertIn(marker, terms)
-            article = terms.split(marker, 1)[1].split('</article>', 1)[0]
-            self.assertNotIn('1109898894', article)
-            self.assertNotIn('QQ', article)
-            self.assertIn('support@libzora.org', article)
+        for page in ("website/terms.html", "website/privacy.html"):
+            document = (ROOT / page).read_text(encoding="utf-8")
+            for lang in ("zh-CN", "en-US", "zh-Hant"):
+                marker = f'<article data-legal="{lang}"'
+                self.assertIn(marker, document)
+                article = document.split(marker, 1)[1].split('</article>', 1)[0]
+                self.assertNotIn('1109898894', article)
+                self.assertNotIn('QQ', article)
+                self.assertIn('support@libzora.org', article)
 
     def test_profile_header_matches_account_page_and_unified_plan_names(self):
         settings = (NATIVE / "NativeSettings.swift").read_text(encoding="utf-8")

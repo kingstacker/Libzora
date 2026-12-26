@@ -244,6 +244,8 @@ public sealed class NativeFrontendContractTests
     [InlineData("book.export", "{}", false, false)]
     [InlineData("book.kindle", "{}", false, true)]
     [InlineData("dictionary.wikipedia", "{}", false, true)]
+    [InlineData("settings.account.avatar.get", "{}", false, false)]
+    [InlineData("settings.account.avatar.save", "{}", false, true)]
     [InlineData("library.import", "{}", false, false)]
     public void LocalReaderActionsDoNotRequireRemoteServices(string command, string json, bool remoteVoice, bool expected)
     {

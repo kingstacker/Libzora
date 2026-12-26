@@ -19,12 +19,14 @@ public sealed partial class AccountService
         using var request = Request(HttpMethod.Get, _serverUrl, "session", canonical.Token);
         using var response = await SendAsync(request, CancellationToken.None);
         await EnsureAccountChangeSuccessAsync(response, CancellationToken.None);
-        var info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, CancellationToken.None);
+        var (info, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionInfo, CancellationToken.None);
         if (info.Region != _region || info.User?.Id != submitted.User.Id || !AccountValidation.IsUsername(info.User.Username)
             || info.ExpiresAt <= _clock.GetUtcNow() || submitted.User.EmailVerified && !info.User.EmailVerified)
             throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-        await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = info.User,
+        var reconciledUser = hasAvatarField ? info.User : info.User with { AvatarId = submitted.User.AvatarId };
+        await SetAsync(_serverUrl, new AccountSessionResponse { Region = _region, User = reconciledUser,
             Token = canonical.Token, ExpiresAt = info.ExpiresAt }, CancellationToken.None, expectedConnection: current);
+        await SyncLocalAvatarCacheAsync(_region, reconciledUser.Id, reconciledUser.AvatarId, hasAvatarField, CancellationToken.None);
         if (_session is { } latest && latest.Token == canonical.Token && !latest.User.EmailVerified && submitted.User.EmailVerified
             && _connections.GetValueOrDefault(_region)?.AuthenticationRevision == current?.AuthenticationRevision)
             throw new InvalidOperationException("请求已取消。"); // Another writer won even the reconciliation; do not claim success.

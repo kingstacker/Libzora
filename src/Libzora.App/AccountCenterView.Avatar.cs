@@ -21,6 +21,7 @@ public partial class AccountCenterView
     private Guid? _avatarUserId;
     private string? _selectedAvatarId;
     private int _avatarLoadGeneration;
+    private bool _avatarSaving;
     private Task _avatarOperation = Task.CompletedTask;
 
     private Flyout? _avatarPickerFlyout;
@@ -49,17 +50,36 @@ public partial class AccountCenterView
             return;
         }
 
+        if (_avatarSaving && _avatarRegion == status.Region && _avatarUserId == userId)
+            return;
+
+        var serverAvatar = AccountAvatarCatalog.NormalizeId(status.User.AvatarId);
         if (_avatarRegion == status.Region && _avatarUserId == userId)
         {
-            ApplyAvatarVisual();
+            if (serverAvatar is not null)
+            {
+                _avatarLoadGeneration++;
+                _selectedAvatarId = serverAvatar;
+                ApplyAvatarVisual();
+                return;
+            }
+
+            var refreshGeneration = ++_avatarLoadGeneration;
+            _avatarOperation = LoadUserAvatarAsync(status.Region, userId, refreshGeneration);
             return;
         }
 
         CloseAvatarPicker();
         _avatarRegion = status.Region;
         _avatarUserId = userId;
-        _selectedAvatarId = null;
+        _selectedAvatarId = serverAvatar;
         ApplyAvatarVisual();
+
+        if (serverAvatar is not null)
+        {
+            _avatarLoadGeneration++;
+            return;
+        }
 
         var generation = ++_avatarLoadGeneration;
         _avatarOperation = LoadUserAvatarAsync(status.Region, userId, generation);
@@ -145,7 +165,7 @@ public partial class AccountCenterView
         {
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
-            Text = UiText.Get("12 种内置树木头像，仅保存在本机")
+            Text = UiText.Get("12 种内置树木头像，随账号同步")
         };
         _avatarPickerSubtitle.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("MutedInkBrush"));
 
@@ -341,7 +361,7 @@ public partial class AccountCenterView
         if (_avatarPickerTitle is not null)
             _avatarPickerTitle.Text = UiText.Get("选择头像");
         if (_avatarPickerSubtitle is not null)
-            _avatarPickerSubtitle.Text = UiText.Get("12 种内置树木头像，仅保存在本机");
+            _avatarPickerSubtitle.Text = UiText.Get("12 种内置树木头像，随账号同步");
         if (_avatarResetButton is not null)
         {
             var resetText = UiText.Get("恢复默认");
@@ -366,11 +386,16 @@ public partial class AccountCenterView
 
     private async Task SelectAvatarAsync(string? avatarId)
     {
-        if (_busy || _status?.IsLoggedIn != true || _status.User is not { Id: var userId } || userId == Guid.Empty)
+        if (_busy || _avatarSaving || _status?.IsLoggedIn != true || _status.User is not { Id: var userId } || userId == Guid.Empty)
             return;
 
         var normalized = AccountAvatarCatalog.NormalizeId(avatarId);
-        var region = _status.Region;
+        var currentStatus = _status;
+        var region = currentStatus.Region;
+        var previousAvatarId = _selectedAvatarId;
+        var expectedScope = new AccountChangeScope(userId, region, currentStatus.ServerUrl, currentStatus.SessionGeneration);
+
+        _avatarSaving = true;
         _avatarLoadGeneration++;
         _avatarRegion = region;
         _avatarUserId = userId;
@@ -378,23 +403,48 @@ public partial class AccountCenterView
         ApplyAvatarVisual();
         CloseAvatarPicker(restoreFocus: true);
 
-        if (_avatarStore is null) return;
-        var saveTask = PersistAvatarSelectionAsync(region, userId, normalized);
+        var saveTask = PersistAvatarSelectionAsync(region, userId, normalized, previousAvatarId, expectedScope);
         _avatarOperation = saveTask;
         await saveTask;
     }
 
-    private async Task PersistAvatarSelectionAsync(AccountRegion region, Guid userId, string? normalized)
+    private async Task PersistAvatarSelectionAsync(
+        AccountRegion region,
+        Guid userId,
+        string? normalized,
+        string? previousAvatarId,
+        AccountChangeScope expectedScope)
     {
         try
         {
-            await _avatarStore!.SaveAvatarIdAsync(region, userId, normalized, _lifetime.Token);
+            if (_accounts is not null)
+            {
+                var updated = await _accounts.UpdateAvatarAsync(normalized, expectedScope, _lifetime.Token);
+                if (!_lifetime.IsCancellationRequested && _avatarRegion == region && _avatarUserId == userId)
+                {
+                    _selectedAvatarId = AccountAvatarCatalog.NormalizeId(updated.User?.AvatarId) ?? normalized;
+                    ApplyAvatarVisual();
+                }
+            }
+            else if (_avatarStore is not null)
+            {
+                await _avatarStore.SaveAvatarIdAsync(region, userId, normalized, _lifetime.Token);
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             SoftwareLog.ErrorWithoutMessage("account.avatar.save", error);
-            SetAccountStatus(UiText.Localize(error.Message), isError: true);
+            if (!_lifetime.IsCancellationRequested && _avatarRegion == region && _avatarUserId == userId)
+            {
+                _selectedAvatarId = previousAvatarId;
+                ApplyAvatarVisual();
+                SetAccountStatus(UiText.Localize(error.Message), isError: true);
+            }
+        }
+        finally
+        {
+            _avatarSaving = false;
         }
     }
 }

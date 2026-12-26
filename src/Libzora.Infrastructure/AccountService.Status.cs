@@ -34,10 +34,11 @@ public sealed partial class AccountService
         {
             var invalidated = IsSessionInvalidationFailure(response);
             AccountSessionInfo? info = null;
+            var hasAvatarField = false;
             if (!invalidated)
             {
                 EnsureSuccess(response, AccountErrorContext.General);
-                info = await ReadAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
+                (info, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionInfo, cancellationToken);
                 if (info.Region != scope.Region || info.User is null || info.User.Id != scope.AccountId
                     || !AccountValidation.IsUsername(info.User.Username) || info.ExpiresAt <= _clock.GetUtcNow())
                     throw new InvalidOperationException("账号服务返回了无效的会话。");
@@ -47,10 +48,17 @@ public sealed partial class AccountService
             {
                 if (!MatchesAccountScope(scope)) return Status();
                 if (invalidated) await InvalidateAsync(cancellationToken);
-                else await SetAsync(scope.ServerUrl, new AccountSessionResponse
+                else
                 {
-                    User = info!.User!, Token = sessionToken, ExpiresAt = info.ExpiresAt, Region = scope.Region
-                }, cancellationToken, newAuthentication: false, expectedConnection: expectedConnection);
+                    var canonicalUser = hasAvatarField
+                        ? info!.User!
+                        : info!.User! with { AvatarId = _session?.User.AvatarId };
+                    await SetAsync(scope.ServerUrl, new AccountSessionResponse
+                    {
+                        User = canonicalUser, Token = sessionToken, ExpiresAt = info.ExpiresAt, Region = scope.Region
+                    }, cancellationToken, newAuthentication: false, expectedConnection: expectedConnection);
+                    await SyncLocalAvatarCacheAsync(scope.Region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
+                }
                 return Status();
             }
             finally { _gate.Release(); }

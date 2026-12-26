@@ -81,6 +81,8 @@ public static class AccountServerHost
             catch (AccountRequestException exception)
             {
                 context.Response.StatusCode = exception.StatusCode;
+                if (!string.IsNullOrEmpty(exception.Code))
+                    context.Response.Headers["X-Libzora-Error"] = exception.Code;
                 await context.Response.WriteAsJsonAsync(new AccountApiError(exception.Message), AccountJsonContext.Default.AccountApiError);
             }
         });
@@ -101,6 +103,8 @@ public static class AccountServerHost
             .RequireRateLimiting("credentials");
         app.MapGet("/api/accounts/session", async (HttpContext context, CancellationToken token) =>
             Results.Json(await store.GetSessionAsync(Bearer(context), token), AccountJsonContext.Default.AccountSessionInfo));
+        app.MapPost("/api/accounts/avatar", async (HttpContext context, AccountAvatarUpdate request, CancellationToken token) =>
+            Results.Json(await store.UpdateAvatarAsync(Bearer(context), request, token), AccountJsonContext.Default.AccountUser));
         app.MapPost("/api/accounts/logout", async (HttpContext context, CancellationToken token) =>
         {
             await store.RevokeAsync(Bearer(context), token);
@@ -121,7 +125,8 @@ public static class AccountServerHost
     }
 }
 
-internal sealed class AccountRequestException(int statusCode, string message) : Exception(message)
+internal sealed class AccountRequestException(int statusCode, string message, string? code = null) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
+    public string? Code { get; } = code;
 }

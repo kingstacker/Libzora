@@ -22,6 +22,9 @@ public sealed class LegalDocumentsTests
         Assert.Equal(lastHeading, document.Blocks.Last(block => block.IsHeading).Text);
         Assert.Contains(document.Blocks, block => block.Text.StartsWith("• ", StringComparison.Ordinal));
         Assert.Contains(document.Blocks, block => block.Text.Contains("GitHub Issues", StringComparison.Ordinal));
+        Assert.Contains(document.Blocks, block => block.Text.Contains("support@libzora.org", StringComparison.Ordinal));
+        Assert.DoesNotContain(document.Blocks, block => block.Text.Contains("1109898894", StringComparison.Ordinal)
+            || block.Text.Contains("QQ", StringComparison.OrdinalIgnoreCase));
         if (kind == LegalDocumentKind.PrivacyPolicy)
         {
             Assert.Contains(document.Blocks, block => block.Text.Contains("Wikimedia", StringComparison.Ordinal));

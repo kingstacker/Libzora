@@ -840,6 +840,52 @@ public sealed partial class SettingsTests
         Assert.Empty(scope.Window.ViewModel.ShelfBooks);
     });
 
+    [Fact]
+    public Task SingleBookContextMenuPlacesSeriesActionsBeforeCollections() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(new AppSettings
+        {
+            UiLanguage = "zh-CN",
+            OnboardingCompleted = true,
+            NetworkEnabled = false,
+            AutoUpdateCheckEnabled = false,
+            AutoConnectDevice = false,
+            StackBookSeries = true
+        });
+
+        var standaloneId = await InsertInferredBookAsync(scope.Paths.Database, "独立书籍");
+        await InsertFileForBookAsync(scope.Paths.Database, scope.Paths.Library, standaloneId, "epub", "standalone.epub");
+        var seriesBookId = await InsertBookAsync(scope.Paths.Database, "系列单册", 1);
+        await InsertFileForBookAsync(scope.Paths.Database, scope.Paths.Library, seriesBookId, "epub", "series1.epub");
+
+        await scope.Window.ViewModel.RefreshViewAsync();
+        await Render();
+
+        var standalone = scope.Window.ViewModel.Books.Single(book => book.Book.Id == standaloneId);
+        var standaloneMenu = (ContextMenu)scope.Call("BuildBookContextMenu", standalone)!;
+        var standaloneHeaders = standaloneMenu.Items.OfType<MenuItem>()
+            .Select(item => item.Header?.ToString() ?? string.Empty)
+            .ToList();
+        var standaloneAddIndex = standaloneHeaders.IndexOf("加入系列");
+        var standaloneCollectionIndex = standaloneHeaders.IndexOf("收藏夹");
+        Assert.True(standaloneAddIndex >= 0);
+        Assert.Equal(standaloneCollectionIndex - 1, standaloneAddIndex);
+        Assert.Equal(standaloneHeaders.IndexOf("重命名书籍") + 1, standaloneHeaders.IndexOf("打开书籍所在目录"));
+
+        var seriesBook = scope.Window.ViewModel.Books.Single(book => book.Book.Id == seriesBookId);
+        var seriesSingleMenu = (ContextMenu)scope.Call("BuildSingleBookContextMenu", seriesBook)!;
+        var seriesHeaders = seriesSingleMenu.Items.OfType<MenuItem>()
+            .Select(item => item.Header?.ToString() ?? string.Empty)
+            .ToList();
+        var seriesAddIndex = seriesHeaders.IndexOf("加入系列");
+        var seriesRemoveIndex = seriesHeaders.IndexOf("移出系列");
+        var seriesCollectionIndex = seriesHeaders.IndexOf("收藏夹");
+        Assert.True(seriesAddIndex >= 0);
+        Assert.Equal(seriesAddIndex + 1, seriesRemoveIndex);
+        Assert.Equal(seriesCollectionIndex - 1, seriesRemoveIndex);
+        Assert.Equal(seriesHeaders.IndexOf("重命名书籍") + 1, seriesHeaders.IndexOf("打开书籍所在目录"));
+    });
+
     private static string WriteSeriesTestPlugin()
     {
         var path = Path.Combine(Path.GetTempPath(), $"libzora-series-plugin-{Guid.NewGuid():N}.libzoraplugin");

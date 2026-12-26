@@ -111,6 +111,7 @@ struct AccountUser: Decodable, Equatable {
     let emailVerified: Bool?
     let appleLinked: Bool?
     let hasPassword: Bool?
+    let avatarId: String?
     var passwordConfigured: Bool { hasPassword ?? true }
 }
 struct AccountStatus: Decodable, Equatable {

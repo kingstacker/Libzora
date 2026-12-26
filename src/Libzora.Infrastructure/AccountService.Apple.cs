@@ -97,9 +97,10 @@ public sealed partial class AccountService
             }, AccountJsonContext.Default.AppleSignInRequest);
             using var response = await SendAsync(request, cancellationToken);
             EnsureAppleSuccess(response, AccountErrorContext.Login);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region);
             await SetAsync(endpoint, session, cancellationToken, newAuthentication: true);
+            await SyncLocalAvatarCacheAsync(_region, session.User.Id, session.User.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }
@@ -143,11 +144,16 @@ public sealed partial class AccountService
             }, AccountJsonContext.Default.AppleBindRequest);
             using var response = await SendAsync(request, cancellationToken);
             await EnsureAppleAccountChangeSuccessAsync(response, cancellationToken, AccountErrorContext.General);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region, expectedUserId: current.User.Id);
             if (session.Token == current.Token || session.User.AppleLinked != true)
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
-            await SetAsync(_serverUrl, session, cancellationToken);
+            var canonicalUser = hasAvatarField ? session.User : session.User with { AvatarId = current.User.AvatarId };
+            await SetAsync(_serverUrl, new AccountSessionResponse
+            {
+                Region = session.Region, User = canonicalUser, Token = session.Token, ExpiresAt = session.ExpiresAt
+            }, cancellationToken);
+            await SyncLocalAvatarCacheAsync(_region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }
@@ -175,11 +181,16 @@ public sealed partial class AccountService
                 AccountJsonContext.Default.AppleUnbindRequest);
             using var response = await SendAsync(request, cancellationToken);
             await EnsureAppleAccountChangeSuccessAsync(response, cancellationToken, AccountErrorContext.General);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region, expectedUserId: current.User.Id);
             if (session.Token == current.Token || session.User.AppleLinked != false)
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
-            await SetAsync(_serverUrl, session, cancellationToken);
+            var canonicalUser = hasAvatarField ? session.User : session.User with { AvatarId = current.User.AvatarId };
+            await SetAsync(_serverUrl, new AccountSessionResponse
+            {
+                Region = session.Region, User = canonicalUser, Token = session.Token, ExpiresAt = session.ExpiresAt
+            }, cancellationToken);
+            await SyncLocalAvatarCacheAsync(_region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }

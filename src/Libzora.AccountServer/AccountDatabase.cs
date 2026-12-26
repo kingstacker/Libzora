@@ -32,7 +32,7 @@ public sealed class AccountDatabase
             CREATE TABLE IF NOT EXISTS Accounts (
                 Id TEXT PRIMARY KEY, Username TEXT NOT NULL, NormalizedUsername TEXT NOT NULL UNIQUE,
                 Salt BLOB NOT NULL, PasswordHash BLOB NOT NULL, CreatedAt INTEGER NOT NULL,
-                Email TEXT, NormalizedEmail TEXT);
+                Email TEXT, NormalizedEmail TEXT, AvatarId TEXT);
             CREATE TABLE IF NOT EXISTS AccountSessions (
                 TokenHash BLOB PRIMARY KEY, AccountId TEXT NOT NULL REFERENCES Accounts(Id) ON DELETE CASCADE,
                 ExpiresAt INTEGER NOT NULL);
@@ -43,7 +43,7 @@ public sealed class AccountDatabase
         command.CommandText = "PRAGMA table_info(Accounts);";
         await using (var reader = await command.ExecuteReaderAsync())
             while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
-        foreach (var name in new[] { "Email", "NormalizedEmail" })
+        foreach (var name in new[] { "Email", "NormalizedEmail", "AvatarId" })
         {
             if (columns.Contains(name)) continue;
             command.CommandText = $"ALTER TABLE Accounts ADD COLUMN {name} TEXT;";
@@ -91,12 +91,13 @@ public sealed class AccountDatabase
         var expected = _dummyHash;
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT Id, Username, Salt, PasswordHash, Email FROM Accounts WHERE NormalizedUsername = $username OR NormalizedEmail = $username;";
+            command.CommandText = "SELECT Id, Username, Salt, PasswordHash, Email, AvatarId FROM Accounts WHERE NormalizedUsername = $username OR NormalizedEmail = $username;";
             command.Parameters.AddWithValue("$username", username.ToLowerInvariant());
             await using var reader = await command.ExecuteReaderAsync(token);
             if (await reader.ReadAsync(token))
             {
-                user = new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.IsDBNull(4) ? null : reader.GetString(4));
+                user = new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.IsDBNull(4) ? null : reader.GetString(4),
+                    AvatarId: reader.IsDBNull(5) ? null : reader.GetString(5));
                 salt = (byte[])reader[2]; expected = (byte[])reader[3];
             }
         }
@@ -113,7 +114,7 @@ public sealed class AccountDatabase
         await using var connection = await OpenAsync(token);
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT a.Id, a.Username, s.ExpiresAt, a.Email FROM AccountSessions s
+            SELECT a.Id, a.Username, s.ExpiresAt, a.Email, a.AvatarId FROM AccountSessions s
             JOIN Accounts a ON a.Id = s.AccountId WHERE s.TokenHash = $hash AND s.ExpiresAt > $now;
             """;
         command.Parameters.AddWithValue("$hash", TokenHash(bearer));
@@ -121,7 +122,24 @@ public sealed class AccountDatabase
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token))
             throw new AccountRequestException(StatusCodes.Status401Unauthorized, "会话已失效，请重新登录。");
-        return new(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.IsDBNull(3) ? null : reader.GetString(3)), DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)), Region);
+        return new(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.IsDBNull(3) ? null : reader.GetString(3),
+            AvatarId: reader.IsDBNull(4) ? null : reader.GetString(4)), DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)), Region);
+    }
+
+    public async Task<AccountUser> UpdateAvatarAsync(string bearer, AccountAvatarUpdate request, CancellationToken token)
+    {
+        var normalized = AccountAvatars.NormalizeBuiltInId(request.AvatarId);
+        if (!string.IsNullOrWhiteSpace(request.AvatarId) && normalized is null)
+            throw new AccountRequestException(StatusCodes.Status400BadRequest, "所选头像无效，请重新选择。", "invalid_avatar");
+
+        var session = await GetSessionAsync(bearer, token);
+        await using var connection = await OpenAsync(token);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE Accounts SET AvatarId = $avatarId WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", session.User.Id.ToString());
+        command.Parameters.AddWithValue("$avatarId", (object?)normalized ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync(token);
+        return session.User with { AvatarId = normalized };
     }
 
     public async Task RevokeAsync(string bearer, CancellationToken token)

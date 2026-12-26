@@ -334,6 +334,10 @@
     <x:String x:Key="Ui.About.PrivacyPolicy">プライバシーポリシー</x:String>
     <x:String x:Key="Ui.Feedback.Title">フィードバック</x:String>
     <x:String x:Key="Ui.Feedback.Subtitle">以下からチャンネルを選んで、問題を報告するかコミュニティに参加してください。</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmail">Email: support@libzora.org</x:String>
+    <x:String x:Key="Ui.Feedback.CopySupportEmail">Click to copy the email address</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopied">Email address copied to clipboard.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopyFailed">Failed to copy the email address.</x:String>
     <x:String x:Key="Ui.Feedback.OpenIssues">GitHub Issuesを開く</x:String>
     <x:String x:Key="Ui.Feedback.Close">閉じる</x:String>
     <x:String x:Key="Ui.Reader.ImageZoomReset">合わせる</x:String>
@@ -3823,6 +3827,8 @@
     <x:String x:Key="Ui.Account.Avatar.ChangeHint">クリックしてアバターを変更</x:String>
     <x:String x:Key="Ui.Auto.E3CFC03028C9D822">アバターを選択</x:String>
     <x:String x:Key="Ui.Auto.A1734A8C0E31D1AD">12種類の内蔵樹木アバター（この端末のみに保存）</x:String>
+    <x:String x:Key="Ui.Auto.7FE2E6CAB4D50B55">12 built-in tree avatars, synced with your account</x:String>
+    <x:String x:Key="Ui.Auto.E8ADD701BB60456A">Selected avatar is invalid. Please choose another.</x:String>
     <x:String x:Key="Ui.Auto.BA2E93E73037C71E">デフォルトに戻す</x:String>
     <x:String x:Key="Ui.Auto.F7DAA331959541C0">マツ</x:String>
     <x:String x:Key="Ui.Auto.93D89EC22B96EE2F">クスノキ</x:String>

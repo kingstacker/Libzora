@@ -335,6 +335,10 @@
     <x:String x:Key="Ui.About.PrivacyPolicy">Privacy Policy</x:String>
     <x:String x:Key="Ui.Feedback.Title">Feedback</x:String>
     <x:String x:Key="Ui.Feedback.Subtitle">Choose a channel below to report an issue or join the community.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmail">Email: support@libzora.org</x:String>
+    <x:String x:Key="Ui.Feedback.CopySupportEmail">Click to copy the email address</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopied">Email address copied to clipboard.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopyFailed">Failed to copy the email address.</x:String>
     <x:String x:Key="Ui.Feedback.OpenIssues">Open GitHub Issues</x:String>
     <x:String x:Key="Ui.Feedback.Close">Close</x:String>
     <x:String x:Key="Ui.Reader.ImageZoomReset">Fit</x:String>
@@ -3828,6 +3832,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.Avatar.ChangeHint">Click to change avatar</x:String>
     <x:String x:Key="Ui.Auto.E3CFC03028C9D822">Choose avatar</x:String>
     <x:String x:Key="Ui.Auto.A1734A8C0E31D1AD">12 built-in tree avatars, saved locally</x:String>
+    <x:String x:Key="Ui.Auto.7FE2E6CAB4D50B55">12 built-in tree avatars, synced with your account</x:String>
+    <x:String x:Key="Ui.Auto.E8ADD701BB60456A">Selected avatar is invalid. Please choose another.</x:String>
     <x:String x:Key="Ui.Auto.BA2E93E73037C71E">Restore default</x:String>
     <x:String x:Key="Ui.Auto.F7DAA331959541C0">Pine</x:String>
     <x:String x:Key="Ui.Auto.93D89EC22B96EE2F">Camphor</x:String>

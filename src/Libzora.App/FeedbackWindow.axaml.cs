@@ -11,6 +11,7 @@ namespace Libzora;
 /// <summary>Displays the support email, GitHub Issues link, and QQ group.</summary>
 public partial class FeedbackWindow : Window
 {
+    private const string SupportEmail = "support@libzora.org";
     private const string IssuesUrl = "https://github.com/kingstacker/Libzora/issues";
     private const string UserGroup = "1109898894";
 
@@ -50,6 +51,24 @@ public partial class FeedbackWindow : Window
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    private async void OnCopySupportEmailClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Clipboard is not { } clipboard)
+            {
+                ShowStatus(Localized("Ui.Feedback.SupportEmailCopyFailed", "复制邮箱失败。"), isSuccess: false);
+                return;
+            }
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, SupportEmail);
+            ShowStatus(Localized("Ui.Feedback.SupportEmailCopied", "邮箱已复制到剪贴板。"), isSuccess: true);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ShowStatus(Localized("Ui.Feedback.SupportEmailCopyFailed", "复制邮箱失败。"), isSuccess: false);
+        }
+    }
 
     private async void OnOpenIssuesClick(object? sender, RoutedEventArgs e)
     {

@@ -232,6 +232,7 @@ public sealed partial class AccountService : IDisposable
         "email_change_not_allowed" => "注册邮箱不可修改。",
         "invalid_email" => "请输入有效的邮箱地址。",
         "invalid_username" => "用户名需为 3–32 位字母、数字、点、下划线或连字符。",
+        "invalid_avatar" => "所选头像无效，请重新选择。",
         "current_password_required" => "请输入当前密码。",
         "current_password_incorrect" => "当前密码不正确。",
         "invalid_password" => "密码需为 8–128 位，且不能全部为空格。",
@@ -351,9 +352,10 @@ public sealed partial class AccountService : IDisposable
             }, AccountJsonContext.Default.AccountCredentials);
             using var response = await SendAsync(request, cancellationToken);
             EnsureSuccess(response, AccountErrorContext.Login);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, _region);
             await SetAsync(endpoint, session, cancellationToken, newAuthentication: true);
+            await SyncLocalAvatarCacheAsync(_region, session.User.Id, session.User.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }
@@ -400,11 +402,13 @@ public sealed partial class AccountService : IDisposable
             }, AccountJsonContext.Default.AccountProfileUpdate);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
+            var (user, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountUser, token);
             if (user.Id != session.User.Id || user.Username != username || user.Email != session.User.Email)
                 throw new InvalidOperationException("账号服务返回了无效的账号资料。");
-            await PersistVerifiedUserAsync(new AccountSessionResponse { Region = _region, User = user,
+            var canonicalUser = hasAvatarField ? user : user with { AvatarId = session.User.AvatarId };
+            await PersistVerifiedUserAsync(new AccountSessionResponse { Region = _region, User = canonicalUser,
                 Token = session.Token, ExpiresAt = session.ExpiresAt }, mutationConnection);
+            await SyncLocalAvatarCacheAsync(_region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }
@@ -450,16 +454,22 @@ public sealed partial class AccountService : IDisposable
             }, AccountJsonContext.Default.AccountPasswordChange);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, token);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, token);
             ValidateSessionResponse(session, _region, expectedUserId: current.User.Id);
             // The server rotated this device's token and revoked the other devices.
+            var canonicalUser = session.User with
+            {
+                HasPassword = true,
+                AvatarId = hasAvatarField ? session.User.AvatarId : current.User.AvatarId
+            };
             await SetAsync(_serverUrl, new AccountSessionResponse
             {
                 Region = session.Region,
-                User = session.User with { HasPassword = true },
+                User = canonicalUser,
                 Token = session.Token,
                 ExpiresAt = session.ExpiresAt
             }, CancellationToken.None);
+            await SyncLocalAvatarCacheAsync(_region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }

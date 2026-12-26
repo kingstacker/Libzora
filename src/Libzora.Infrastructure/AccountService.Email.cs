@@ -97,13 +97,15 @@ public sealed partial class AccountService
                 AccountJsonContext.Default.AccountEmailVerificationConfirm);
             using var response = await SendAsync(request, token);
             await EnsureAccountChangeSuccessAsync(response, token, AccountErrorContext.EmailVerification);
-            var user = await ReadAsync(response, AccountJsonContext.Default.AccountUser, token);
+            var (user, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountUser, token);
             if (user.Id != current.User.Id || !AccountValidation.IsUsername(user.Username) || !user.EmailVerified)
                 throw new InvalidOperationException("账号服务返回了无效的账号资料。");
+            var canonicalUser = hasAvatarField ? user : user with { AvatarId = current.User.AvatarId };
             await PersistVerifiedUserAsync(new AccountSessionResponse
             {
-                Region = _region, User = user, Token = current.Token, ExpiresAt = current.ExpiresAt
+                Region = _region, User = canonicalUser, Token = current.Token, ExpiresAt = current.ExpiresAt
             }, mutationConnection);
+            await SyncLocalAvatarCacheAsync(_region, canonicalUser.Id, canonicalUser.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }

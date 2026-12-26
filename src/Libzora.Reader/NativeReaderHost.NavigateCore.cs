@@ -382,8 +382,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         try
         {
+            var bundled = GetBundledFontPath();
             fonts.SetRetainedFontPaths([]);
-            fonts.ReleaseSystemFontsExcept(fonts.MainFontPath);
+            fonts.TrySetLatinFont(null);
+            fonts.TrySetMainFont(bundled);
+            fonts.ReleaseSystemFontsExcept(bundled);
         }
         catch
         {

@@ -237,6 +237,13 @@ public partial class MainWindow
 
             await Task.Delay(TimeSpan.FromSeconds(2), cancellation.Token);
 
+            if (_readerEpubPreparationSession is { IsComplete: false } prepSession)
+            {
+                document = await prepSession.CompletionTask.WaitAsync(cancellation.Token);
+                if (sequence != _readerBookPageCountSequence || cancellation.IsCancellationRequested)
+                    return;
+            }
+
             var readingPaths = document.Chapters
                 .Where(path => !IsAuxiliaryReaderChapterPath(document, path))
                 .ToList();

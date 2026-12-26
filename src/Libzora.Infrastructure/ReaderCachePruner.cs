@@ -22,6 +22,8 @@ public static class ReaderCachePruner
 {
     public const long DefaultMobileMaximumBytes = 300L * 1024 * 1024;
     public const int DefaultMobileMaximumBooks = 8;
+    public const long DefaultDesktopMaximumBytes = 1024L * 1024 * 1024;
+    public const int DefaultDesktopMaximumBooks = 24;
     private static readonly TimeSpan StaleTempConversionAge = TimeSpan.FromMinutes(10);
 
     public static ReaderCachePruneResult Prune(

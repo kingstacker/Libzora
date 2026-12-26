@@ -12,6 +12,7 @@ namespace Libzora;
 public partial class MainWindow
 {
     private EpubReaderDocument? _readerDocument;
+    private EpubProgressiveSession? _readerEpubPreparationSession;
     private BookCardViewModel? _readerBookCard;
     private BookFile? _readerBookFile;
     private int _readerChapterIndex;
@@ -57,23 +58,44 @@ public partial class MainWindow
         try
         {
             SetTaskStatus(T("正在准备《{0}》的阅读缓存…", card.Title));
+            var savedProgressTask = initialLocation is null && restoreProgress
+                ? _readerData.GetProgressAsync(file.Id, sessionToken)
+                : Task.FromResult<ReaderProgressRow?>(null);
+
             var contentHash = file.Sha256;
             // Converted AZW3/MOBI resources must follow the generated EPUB's
             // content, so rebuilt conversion caches invalidate extracted pages.
             if (contentHash.Length != 64 || !file.Format.Equals("epub", StringComparison.OrdinalIgnoreCase))
                 contentHash = await Hashing.Sha256Async(epubPath, sessionToken);
 
-            var document = await _epubReader.PrepareAsync(
+            var prefetchedProgress = await savedProgressTask;
+            sessionToken.ThrowIfCancellationRequested();
+            var preferredChapter = initialLocation?.Bookmark?.ChapterIndex
+                ?? prefetchedProgress?.ChapterIndex
+                ?? 0;
+
+            var previousSession = _readerEpubPreparationSession;
+            _readerEpubPreparationSession = null;
+            if (previousSession is not null)
+                _ = previousSession.DisposeAsync().AsTask();
+
+            var session = await _epubReader.PrepareProgressiveAsync(
                 epubPath,
                 contentHash,
+                Math.Max(0, preferredChapter),
+                sessionToken,
                 sessionToken);
             sessionToken.ThrowIfCancellationRequested();
 
+            _readerEpubPreparationSession = session;
+            var document = session.InitialDocument;
             _readerDocument = document;
             _readerBookCard = card;
             _readerBookFile = file;
             _readerChapterIndex = 0;
             _readerShowingPreload = false;
+            if (!session.IsComplete)
+                _ = ObserveDesktopEpubCompletionAsync(session, sessionToken);
             await InitializeReaderInteractionAsync(document, sessionToken);
 
             Uri? initialTargetUri = null;
@@ -92,9 +114,7 @@ public partial class MainWindow
             }
             else
             {
-                var savedProgress = restoreProgress
-                    ? await _readerData.GetProgressAsync(file.Id, sessionToken)
-                    : null;
+                var savedProgress = prefetchedProgress;
                 sessionToken.ThrowIfCancellationRequested();
                 _readerRestoredProgress = ValidateReaderProgress(document, savedProgress);
                 if (restoreProgress && _readerRestoredProgress is { } progress)
@@ -245,6 +265,59 @@ public partial class MainWindow
             SetTaskStatus(T("打开 EPUB 阅读器失败：{0}", UiText.Localize(exception.Message)));
             await ShowMessageAsync(T("无法打开书籍"), UiText.Localize(exception.Message));
         }
+    }
+
+    private async Task ObserveDesktopEpubCompletionAsync(
+        EpubProgressiveSession session,
+        CancellationToken sessionToken)
+    {
+        try
+        {
+            var completed = await session.CompletionTask.ConfigureAwait(false);
+            if (sessionToken.IsCancellationRequested) return;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (sessionToken.IsCancellationRequested
+                    || !ReferenceEquals(_readerEpubPreparationSession, session))
+                {
+                    return;
+                }
+
+                var currentPath = _readerDocument is { } prior
+                    && _readerChapterIndex >= 0
+                    && _readerChapterIndex < prior.Chapters.Count
+                    ? Path.GetFullPath(prior.Chapters[_readerChapterIndex])
+                    : null;
+                _readerDocument = completed;
+                if (currentPath is not null)
+                {
+                    var remapped = FindDesktopEpubChapterIndex(completed, currentPath);
+                    if (remapped >= 0) _readerChapterIndex = remapped;
+                }
+
+                _readerTocItems = BuildReaderNavigationItems(completed);
+                BuildReaderTocRows();
+                CollapseReaderTocToCurrentChapter(_readerChapterIndex);
+                SetReaderTocSelectionForLocation(_readerChapterIndex, _readerCurrentFragment);
+                ReaderChapterText.Text = GetReaderChapterPositionLabel();
+                ScheduleReaderBookPageCountRefresh();
+                UpdateReaderToolbar();
+            }, Avalonia.Threading.DispatcherPriority.Background);
+        }
+        catch
+        {
+            // Background extraction cancellation on close/switch is expected.
+        }
+    }
+
+    private static int FindDesktopEpubChapterIndex(EpubReaderDocument document, string fullPath)
+    {
+        for (var i = 0; i < document.Chapters.Count; i++)
+        {
+            if (string.Equals(Path.GetFullPath(document.Chapters[i]), fullPath, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+        return -1;
     }
 
     private static bool TryResolveInitialEpubTarget(

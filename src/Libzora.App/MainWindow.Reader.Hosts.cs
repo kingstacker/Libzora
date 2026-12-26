@@ -219,6 +219,15 @@ public partial class MainWindow
                 return true;
             }
 
+            if (_readerEpubPreparationSession is { IsComplete: false } prepSession
+                && _readerDocument is { } doc
+                && target.IsFile)
+            {
+                var targetIndex = FindDesktopEpubChapterIndex(doc, Path.GetFullPath(target.LocalPath));
+                if (targetIndex >= 0)
+                    await prepSession.EnsureChapterReadyAsync(targetIndex, cancellationToken);
+            }
+
             var completion = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             EventHandler<ReaderNavigationCompletedEventArgs>? handler = null;

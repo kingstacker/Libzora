@@ -239,6 +239,11 @@ public partial class MainWindow
         _readerAiCancellation?.Cancel();
         _readerAiCancellation?.Dispose();
         _readerAiCancellation = null;
+        if (_readerEpubPreparationSession is { } epubSession)
+        {
+            _readerEpubPreparationSession = null;
+            _ = epubSession.DisposeAsync().AsTask();
+        }
         ReleaseReaderHosts();
         // Restore a clean shelf before revealing it. Selection may remain, but
         // details and their cover reading scrim require a fresh single click.

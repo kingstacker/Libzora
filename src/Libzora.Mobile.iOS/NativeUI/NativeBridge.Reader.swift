@@ -228,6 +228,7 @@ extension NativeStore {
         readerOpenSource = source
         readerOpenAnimation = animation
         let useLiveWindowCover = animation != .cover && !launchBrandActive && !preparingLibrary && !restoringReader
+            && (source != .widget || UIApplication.shared.applicationState == .active)
         if useLiveWindowCover && widgetEntrySnapshotCover == nil {
             beginWidgetEntrySnapshotCover()
         }

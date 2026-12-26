@@ -27,6 +27,19 @@ public sealed class MobileReaderCacheWarmup(Func<Guid, CancellationToken, Task> 
         }
     }
 
+    /// <summary>
+    /// Requests cancellation of any active warmup without blocking the caller
+    /// (for example, so a foreground book open can begin immediately).
+    /// </summary>
+    public void RequestPause()
+    {
+        lock (_gate)
+        {
+            _paused = true;
+            _runCancellation?.Cancel();
+        }
+    }
+
     public async Task PauseAsync()
     {
         Task? worker;

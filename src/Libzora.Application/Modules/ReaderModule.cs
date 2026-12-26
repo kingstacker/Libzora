@@ -15,7 +15,9 @@ public sealed class ReaderModule
         FormatCache = new ReaderFormatCacheService(options.Paths, library.FormatConverter);
         Footnotes = new EpubFootnoteResolver();
         TtsSettings = new TtsSettingsStore(options.Paths);
-        TtsCache = new TtsCacheManager(options.TtsCacheDirectory);
+        TtsCache = new TtsCacheManager(
+            options.TtsCacheDirectory,
+            options.TtsCacheMaximumBytes ?? TtsCacheManager.DefaultMaximumBytes);
     }
 
     public ReaderDataService Data { get; }

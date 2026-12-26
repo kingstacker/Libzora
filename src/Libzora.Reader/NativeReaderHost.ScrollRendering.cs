@@ -191,7 +191,7 @@ public sealed partial class NativeReaderHost
         _scrollTilePrewarmTimer.Start();
     }
 
-    private byte[]? CaptureCachedScrollPage(CancellationToken token)
+    private byte[]? CaptureCachedScrollPage(CancellationToken token, bool preferFastJpeg = false)
     {
         token.ThrowIfCancellationRequested();
         var scale = CurrentScaling;
@@ -206,7 +206,9 @@ public sealed partial class NativeReaderHost
         // current coordinates once without depending on a stale viewport bitmap.
         PaintScrollContent(surface.Canvas, _scrollOffset, Bounds.Height);
         using var image = surface.Snapshot();
-        using var data = image.Encode(SKEncodedImageFormat.Png, 90);
+        using var data = preferFastJpeg
+            ? image.Encode(SKEncodedImageFormat.Jpeg, 92)
+            : image.Encode(SKEncodedImageFormat.Png, 90);
         token.ThrowIfCancellationRequested();
         return data?.ToArray();
     }

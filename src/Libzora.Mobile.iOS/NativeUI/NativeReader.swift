@@ -72,6 +72,7 @@ struct NativeReaderPage: View {
     @State private var bodyFontName = "KingHwaOldSong"
     @State private var systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var acknowledgedFrameRevision: Int64?
+    @State private var acknowledgedInsetGeometryKey: String?
     @State private var readerEntryPrepared = false
     @State private var surfaceHasRenderedOnce = false
     private var entryInteractive: Bool { readerEntryPrepared || openAnimation == .cover }
@@ -91,10 +92,16 @@ struct NativeReaderPage: View {
             || book.syncStatus == 2)
     }
 
-    private var readerCoverFrameReady: Bool {
+    private func effectiveAcknowledgedRevision(for insetGeometryKey: String) -> Int64? {
+        guard acknowledgedInsetGeometryKey == insetGeometryKey,
+              let ack = acknowledgedFrameRevision else { return acknowledgedFrameRevision }
+        return reader.presentationFrameRevision >= ack ? reader.presentationFrameRevision : ack
+    }
+
+    private func isReaderCoverFrameReady(acknowledgedRevision: Int64?) -> Bool {
         NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
             ready: reader.ready, frameReady: reader.presentationFrameReady,
-            frameRevision: reader.presentationFrameRevision, acknowledgedRevision: acknowledgedFrameRevision,
+            frameRevision: reader.presentationFrameRevision, acknowledgedRevision: acknowledgedRevision,
             hasError: reader.error != nil,
             isDownloading: isDownloadingBook)
     }
@@ -315,6 +322,9 @@ struct NativeReaderPage: View {
                 right: safeInsets.trailing + sideColumnInset + layoutSidebarWidth,
                 bottom: surfaceBottomInset
             )
+            let insetGeometryKey = "\(appearanceSessionId)|\(surfaceInsets)|\(Int(readingViewportWidth.rounded()))x\(Int(readingViewportHeight.rounded()))"
+            let resolvedAcknowledgedRevision = effectiveAcknowledgedRevision(for: insetGeometryKey)
+            let coverFrameReady = isReaderCoverFrameReady(acknowledgedRevision: resolvedAcknowledgedRevision)
             NativeBookOpenTransitionHost(
                 transition: openTransition,
                 driver: openTransitionDriver,
@@ -413,8 +423,12 @@ struct NativeReaderPage: View {
                         cachedTopInsetByOrientation[isLandscape] = safeInsets.top
                     }
                 }
-                .task(id: "\(appearanceSessionId)|\(surfaceInsets)|\(Int(readingViewportWidth.rounded()))x\(Int(readingViewportHeight.rounded()))|\(reader.ready)|\(reader.presentationFrameRevision)") {
+                .task(id: "\(insetGeometryKey)|\(reader.ready)") {
+                    if acknowledgedInsetGeometryKey == insetGeometryKey, acknowledgedFrameRevision != nil {
+                        return
+                    }
                     acknowledgedFrameRevision = nil
+                    acknowledgedInsetGeometryKey = nil
                     let reply: NativeReaderInsetsAcknowledgement? = try? await store.request("reader.insets", [
                         "sessionId": appearanceSessionId,
                         "left": Double(surfaceInsets.left),
@@ -427,41 +441,42 @@ struct NativeReaderPage: View {
                     ])
                     guard !Task.isCancelled, reply?.accepted == true,
                           session.appearanceSessionId == appearanceSessionId else { return }
+                    acknowledgedInsetGeometryKey = insetGeometryKey
                     acknowledgedFrameRevision = reply?.revision
                 }
             )
             .modifier(NativeReaderEntryPresentation(store: store, session: session,
                 sessionId: appearanceSessionId, animation: openAnimation, paper: paper,
-                acknowledgedRevision: acknowledgedFrameRevision, prepared: $readerEntryPrepared))
+                acknowledgedRevision: resolvedAcknowledgedRevision, prepared: $readerEntryPrepared))
+            .task(id: "\(activeOpenTransition?.id.uuidString ?? "")|\(store.openingBookReadyId?.uuidString ?? "")|\(store.readerPresentationActive)|\(coverFrameReady)") {
+                guard let transition = activeOpenTransition else {
+                    openTransitionDriver.prepare(progress: 0)
+                    return
+                }
+                guard store.openingBookReadyId == transition.id, store.readerPresentationActive,
+                      coverFrameReady else { return }
+                NativeReaderOpenDiagnostics.mark(reader.error == nil ? "first-frame" : "error-frame", sessionId: appearanceSessionId)
+                await NativeDisplayFrame.waitForCommit()
+                guard !Task.isCancelled, store.openingBookTransition?.id == transition.id else { return }
+                store.refreshOpeningBookTransitionFrame()
+                let duration = transition.isCentered
+                    ? NativeBookOpenTransitionPolicy.openFromCenterDuration
+                    : NativeBookOpenTransitionPolicy.openFromCoverDuration
+                let transitionId = transition.id
+                NativeReaderOpenDiagnostics.mark("animation-start", sessionId: appearanceSessionId)
+                openTransitionDriver.start(id: transitionId, from: 0, to: 1, duration: duration) {
+                    NativeReaderOpenDiagnostics.mark("animation-end", sessionId: appearanceSessionId)
+                    if store.openingBookTransition?.id == transitionId {
+                        store.openingBookTransition = nil
+                    }
+                    if store.openingBookReadyId == transitionId {
+                        store.openingBookReadyId = nil
+                    }
+                    store.restoringReader = false
+                }
+            }
         }
         .ignoresSafeArea()
-        .task(id: "\(activeOpenTransition?.id.uuidString ?? "")|\(store.openingBookReadyId?.uuidString ?? "")|\(store.readerPresentationActive)|\(readerCoverFrameReady)") {
-            guard let transition = activeOpenTransition else {
-                openTransitionDriver.prepare(progress: 0)
-                return
-            }
-            guard store.openingBookReadyId == transition.id, store.readerPresentationActive,
-                  readerCoverFrameReady else { return }
-            NativeReaderOpenDiagnostics.mark(reader.error == nil ? "first-frame" : "error-frame", sessionId: appearanceSessionId)
-            await NativeDisplayFrame.waitForCommit()
-            guard !Task.isCancelled, store.openingBookTransition?.id == transition.id else { return }
-            store.refreshOpeningBookTransitionFrame()
-            let duration = transition.isCentered
-                ? NativeBookOpenTransitionPolicy.openFromCenterDuration
-                : NativeBookOpenTransitionPolicy.openFromCoverDuration
-            let transitionId = transition.id
-            NativeReaderOpenDiagnostics.mark("animation-start", sessionId: appearanceSessionId)
-            openTransitionDriver.start(id: transitionId, from: 0, to: 1, duration: duration) {
-                NativeReaderOpenDiagnostics.mark("animation-end", sessionId: appearanceSessionId)
-                if store.openingBookTransition?.id == transitionId {
-                    store.openingBookTransition = nil
-                }
-                if store.openingBookReadyId == transitionId {
-                    store.openingBookReadyId = nil
-                }
-                store.restoringReader = false
-            }
-        }
         .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
         .environment(\.symbolVariants, .none)
         .statusBarHidden(

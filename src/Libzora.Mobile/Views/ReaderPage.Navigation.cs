@@ -29,6 +29,9 @@ public partial class ReaderPage
         LoadingDetailText.Text = UiText.Get("正在整理章节与图片…");
         var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
+        var savedProgressTask = _jump is null
+            ? _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken)
+            : Task.FromResult<ReaderProgressRow?>(_jump);
 
         _epubPath = sourcePath;
         if (format is "azw3" or "mobi" or "txt")
@@ -41,7 +44,7 @@ public partial class ReaderPage
             _epubPath = converted.EpubPath;
         }
 
-        var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
+        var savedProgress = await savedProgressTask;
         if (_jump is null) _lastSavedProgress = savedProgress;
         var contentHash = string.IsNullOrWhiteSpace(_bookFile!.Sha256)
             ? await Hashing.Sha256Async(_epubPath, cancellationToken)

@@ -58,7 +58,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private ChapterContent? _layoutCompletionContent;
     private Task? _layoutCompletionTask;
     private Size? _initialViewportSize;
-    private const int InitialComposeAheadCharacters = 8000;
+    // Compose ~5-8 phone screens ahead for immediate display and first page
+    // turns while letting CompleteLayoutInBackground finish long chapters.
+    private const int InitialComposeAheadCharacters = 3200;
 
     /// <summary>
     /// Supplies the host container size before Avalonia completes the first
@@ -360,7 +362,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _ = Task.WhenAll(workers).ContinueWith(completed =>
                 {
                     _ = completed.Exception;
-                    fonts.Dispose();
+                    ReturnFontLibrary(fonts);
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }

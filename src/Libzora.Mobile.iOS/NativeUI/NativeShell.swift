@@ -327,8 +327,7 @@ struct NativeShell: View {
             if coldLaunch {
                 await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
             } else {
-                await handoff?.show(store.navigationWindow?.rootViewController?.view, animation: .slide,
-                                    duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
+                await handoff?.revealLiveDestination(duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
             }
             if !Task.isCancelled { store.widgetNavigationIntent.markPresented(revision) }
         }

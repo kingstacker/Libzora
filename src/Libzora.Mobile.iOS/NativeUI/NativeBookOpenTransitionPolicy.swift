@@ -222,7 +222,8 @@ enum NativeBookOpenTransitionPolicy {
         }
         guard !reduceMotion, !powerSaving else { return .none }
         if source == .library || source == .continueReading || source == .dashboard { return .cover }
-        if source == .widget || source == .materials || source == .restore { return .slide }
+        if source == .widget { return .fade }
+        if source == .materials || source == .restore { return .slide }
         switch pageAnimation {
         case 0: return .none
         case 1: return .fade

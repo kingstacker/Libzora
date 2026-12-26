@@ -40,8 +40,15 @@ final class NativePageSlideTransition {
 
     func show(_ view: UIView?, snapshot preparedSnapshot: UIView? = nil,
               animation: NativeBookOpenAnimation, duration: Double, reverse: Bool = false) async {
-        guard !finished, let view, view.bounds.width > 10, view.bounds.height > 10,
-              let window, overlay.bounds.size == window.bounds.size else { finish(); return }
+        guard !finished, let window, overlay.bounds.size == window.bounds.size else { finish(); return }
+        guard animation.isPageAnimation else { finish(); return }
+        // Cross-dissolve reveals the already-mounted live destination directly
+        // without snapshotting or rasterizing it.
+        if animation == .fade {
+            await revealLiveDestination(duration: duration)
+            return
+        }
+        guard let view, view.bounds.width > 10, view.bounds.height > 10 else { finish(); return }
         let newPage: UIView
         if let snapshot = preparedSnapshot ?? view.snapshotView(afterScreenUpdates: false) {
             // Render-server snapshots retain GPU-backed Skia content too;
@@ -63,8 +70,6 @@ final class NativePageSlideTransition {
         let width = overlay.bounds.width
         let direction: CGFloat = reverse ? -1 : 1
         if animation == .slide { newPage.transform = CGAffineTransform(translationX: direction * width, y: 0) }
-        if animation == .fade { newPage.alpha = 0 }
-        guard animation.isPageAnimation else { finish(); return }
         await animate(duration: duration) {
             newPage.transform = .identity
             newPage.alpha = 1
@@ -87,7 +92,12 @@ final class NativePageSlideTransition {
                 guard !Task.isCancelled, !finished else { continuation.resume(); finish(); return }
                 self.continuation = continuation
                 if !UIView.areAnimationsEnabled { UIView.setAnimationsEnabled(true) }
-                let animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut, animations: changes)
+                let timing = UICubicTimingParameters(
+                    controlPoint1: CGPoint(x: 0.22, y: 1.0),
+                    controlPoint2: CGPoint(x: 0.36, y: 1.0)
+                )
+                let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+                animator.addAnimations(changes)
                 self.animator = animator
                 animator.addCompletion { [weak self] _ in self?.finish() }
                 animator.startAnimation()

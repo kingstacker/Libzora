@@ -130,11 +130,19 @@ public partial class ReaderPage
     /// pages that UIKit hierarchy snapshots can omit. Coordinates are relative
     /// to the full native reader surface, not to the window's safe area.
     /// </summary>
-    public async Task<(byte[] Image, Rect Frame)?> NativeCapturePageAsync(CancellationToken cancellationToken)
+    public async Task<(byte[] Image, Rect Frame)?> NativeCapturePageAsync(
+        CancellationToken cancellationToken,
+        bool preferFastJpeg = false)
     {
-        if (_readerHost is not IReaderPageSnapshotProvider provider || _readerHost is not Control control)
+        if (_readerHost is not Control control)
             return null;
-        var image = await provider.CaptureVisiblePageAsync(cancellationToken);
+        byte[]? image;
+        if (preferFastJpeg && _readerHost is NativeReaderHost epubHost)
+            image = await epubHost.CaptureTransitionSnapshotAsync(cancellationToken);
+        else if (_readerHost is IReaderPageSnapshotProvider provider)
+            image = await provider.CaptureVisiblePageAsync(cancellationToken);
+        else
+            return null;
         if (image is null || control.Bounds.Width <= 0 || control.Bounds.Height <= 0)
             return null;
         var origin = control.TranslatePoint(default, this);

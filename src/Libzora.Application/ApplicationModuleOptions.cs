@@ -30,5 +30,6 @@ public sealed record ApplicationModuleOptions
     public bool RequireInternalBetaForCloudSync { get; init; }
     public string? OfficialCloudQaCacheRoot { get; init; }
     public string? TtsCacheDirectory { get; init; }
+    public long? TtsCacheMaximumBytes { get; init; }
     public Action<string>? RetrievalLog { get; init; }
 }

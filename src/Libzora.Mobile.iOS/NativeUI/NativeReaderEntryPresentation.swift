@@ -167,6 +167,11 @@ struct NativeReaderEntryPresentation: ViewModifier {
               store.widgetNavigationIntent.isCurrent(navigationRevision) else { handoff?.finish(); return }
         if coldLaunch {
             await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
+        } else if animation == .fade {
+            let duration = store.readerOpenSource == .widget || store.readerOpenSource == .restore
+                ? NativeReaderPresentationPolicy.widgetTransitionDuration
+                : NativeBookOpenTransitionPolicy.pageTransitionDuration
+            await handoff?.revealLiveDestination(duration: duration)
         } else {
             let duration = store.readerOpenSource == .widget || store.readerOpenSource == .restore
                 ? NativeReaderPresentationPolicy.widgetTransitionDuration

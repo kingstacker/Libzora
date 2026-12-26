@@ -35,9 +35,11 @@ public partial class AccountCenterView
         // The service raises StatusChanged under its lock. Never read account state in this callback.
         Dispatcher.UIThread.Post(() =>
         {
+            if (_lifetime.IsCancellationRequested) return;
             if (_officialCloudScope is { } current && status.SessionGeneration >= current.SessionGeneration
                 && current != OfficialCloudScopeFor(status))
                 ClearOfficialCloudStorage();
+            ApplyLiveAvatarStatus(status);
         });
     }
 

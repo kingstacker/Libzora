@@ -572,6 +572,41 @@ public sealed partial class SettingsTests
         return seen.Count;
     }
 
+    [Fact]
+    public Task AccountCenterUpdatesAvatarLiveWhenBackgroundSessionValidationReflectsRemoteChange() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        scope.Window.Width = 1024;
+        scope.Window.Height = 664;
+        using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
+
+        var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<StackPanel>("DeviceListPanel").Children.Count == 2 && Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.Null(page.SelectedAvatarId);
+
+            // Another device updates the avatar on the server; background validation fires StatusChanged.
+            handler.SetAvatar(AccountRegion.International, "sakura");
+            await accounts.GetStatusAsync(validateSession: true);
+            await Until(() => page.SelectedAvatarId == "sakura" && Get<AccountTreeAvatarView>("SelectedAvatarArtwork").IsVisible);
+            Assert.Equal("sakura", Get<AccountTreeAvatarView>("SelectedAvatarArtwork").AvatarId);
+
+            // Another device resets the avatar to default.
+            handler.SetAvatar(AccountRegion.International, null);
+            await accounts.GetStatusAsync(validateSession: true);
+            await Until(() => page.SelectedAvatarId is null && Get<ShapePath>("MembershipAvatarIcon").IsVisible);
+            Assert.False(Get<AccountTreeAvatarView>("SelectedAvatarArtwork").IsVisible);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
     private static T FindByName<T>(Control root, string name) where T : Control =>
         root.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
 

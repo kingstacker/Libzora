@@ -11,6 +11,7 @@ public partial class MainWindow
     private bool _officialSyncActiveDevice;
     private AccountChangeScope? _internalBetaSyncScope;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private int _remoteAccountProfileRefreshRunning;
     private bool _pendingRemoteSyncAfterReader;
     private bool _pendingRemoteSyncAfterCurrentSync;
     private bool _s3SyncProviderSelectedByUser;
@@ -184,7 +185,15 @@ public partial class MainWindow
     {
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            if (_lifetimeCancellation.IsCancellationRequested || !IsAutomaticS3SyncReady()) return;
+            if (_lifetimeCancellation.IsCancellationRequested) return;
+            if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
+            {
+                _ = RefreshRemoteAccountProfileAsync();
+                return;
+            }
+            if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
+                _ = RefreshRemoteAccountProfileAsync();
+            if (!IsAutomaticS3SyncReady()) return;
             if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
             {
                 _pendingRemoteSyncAfterReader = true;
@@ -199,6 +208,27 @@ public partial class MainWindow
             _pendingRemoteSyncAfterCurrentSync = false;
             _ = RunRemotePushS3SyncAsync();
         });
+    }
+
+    private async Task RefreshRemoteAccountProfileAsync()
+    {
+        if (_lifetimeCancellation.IsCancellationRequested || !_appSettings.NetworkEnabled) return;
+        if (Interlocked.CompareExchange(ref _remoteAccountProfileRefreshRunning, 1, 0) != 0) return;
+        try
+        {
+            var permit = GetAccountNetworkPermit();
+            if (permit.IsCancellationRequested) return;
+            var current = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: permit);
+            if (!current.IsLoggedIn || current.RequiresDataRestart || !AccountAvailability.IsAccountAvailable(current.Region))
+                return;
+            await _modules.Accounts.Service.GetStatusAsync(validateSession: true, cancellationToken: permit);
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        finally
+        {
+            Interlocked.Exchange(ref _remoteAccountProfileRefreshRunning, 0);
+        }
     }
 
     private async void OfficialSyncRecheckButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

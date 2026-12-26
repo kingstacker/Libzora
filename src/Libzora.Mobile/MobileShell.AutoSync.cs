@@ -22,6 +22,7 @@ public partial class MobileShell
     private DateTimeOffset _automaticDueAt;
     private long _automaticNotificationVersion;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private int _remoteAccountProfileRefreshRunning;
     private volatile bool _realtimeForeground;
     private long _realtimeConfigRevision;
 
@@ -118,12 +119,45 @@ public partial class MobileShell
             var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
                 _modules.Accounts.Service,
-                _ => RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true),
-                onReconnected: () => RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true));
+                OnOfficialCloudRemoteChange,
+                onReconnected: () => OnOfficialCloudRemoteChange(new OfficialCloudChangeSignal(0, 0, null, "reconnect")));
             listener.Configure(true, scope, target.DeviceId);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+        }
+    }
+
+    private void OnOfficialCloudRemoteChange(OfficialCloudChangeSignal signal)
+    {
+        if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
+        {
+            _ = RefreshRemoteAccountProfileAsync();
+            return;
+        }
+        if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
+            _ = RefreshRemoteAccountProfileAsync();
+        RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true);
+    }
+
+    public async Task RefreshRemoteAccountProfileAsync()
+    {
+        if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
+        var token = _services.NetworkPermit;
+        if (token.IsCancellationRequested) return;
+        if (Interlocked.CompareExchange(ref _remoteAccountProfileRefreshRunning, 1, 0) != 0) return;
+        try
+        {
+            var current = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: token);
+            if (!current.IsLoggedIn || current.RequiresDataRestart || !AccountAvailability.IsAccountAvailable(current.Region))
+                return;
+            await _modules.Accounts.Service.GetStatusAsync(validateSession: true, cancellationToken: token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        finally
+        {
+            Interlocked.Exchange(ref _remoteAccountProfileRefreshRunning, 0);
         }
     }
 

@@ -64,9 +64,6 @@ public partial class MainWindow
         else
         {
             menu.Items.Add(CreateMenuItem(T("重命名书籍"), () => RenameBookFromContextAsync(card)));
-            menu.Items.Add(BuildAddToSeriesMenu(card));
-            if (!string.IsNullOrWhiteSpace(card.Book.Series))
-                menu.Items.Add(CreateMenuItem(T("移出系列"), () => RemoveBookFromSeriesAsync(card)));
             menu.Items.Add(CreateMenuItem(T("打开书籍所在目录"), () => OpenBookDirectoryFromContextAsync(card)));
         }
         menu.Items.Add(new Separator());
@@ -126,6 +123,13 @@ public partial class MainWindow
                 disableWhenEmpty: true,
                 orderedMembers: seriesVolumes);
             menu.Items.Add(webMenu);
+        }
+
+        if (!isSeries)
+        {
+            menu.Items.Add(BuildAddToSeriesMenu(card));
+            if (!string.IsNullOrWhiteSpace(card.Book.Series))
+                menu.Items.Add(CreateMenuItem(T("移出系列"), () => RemoveBookFromSeriesAsync(card)));
         }
 
         var collectionMenu = new MenuItem { Header = T("收藏夹") };

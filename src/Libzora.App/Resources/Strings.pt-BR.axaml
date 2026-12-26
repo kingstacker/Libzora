@@ -334,6 +334,10 @@
     <x:String x:Key="Ui.About.PrivacyPolicy">Política de Privacidade</x:String>
     <x:String x:Key="Ui.Feedback.Title">Enviar comentários</x:String>
     <x:String x:Key="Ui.Feedback.Subtitle">Escolha um canal abaixo para relatar um problema ou entrar na comunidade.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmail">Email: support@libzora.org</x:String>
+    <x:String x:Key="Ui.Feedback.CopySupportEmail">Click to copy the email address</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopied">Email address copied to clipboard.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopyFailed">Failed to copy the email address.</x:String>
     <x:String x:Key="Ui.Feedback.OpenIssues">Abrir o GitHub Issues</x:String>
     <x:String x:Key="Ui.Feedback.Close">Fechar</x:String>
     <x:String x:Key="Ui.Reader.ImageZoomReset">Ajustar</x:String>
@@ -3823,6 +3827,8 @@ Instalar agora?</x:String>
     <x:String x:Key="Ui.Account.Avatar.ChangeHint">Clique para alterar o avatar</x:String>
     <x:String x:Key="Ui.Auto.E3CFC03028C9D822">Escolher avatar</x:String>
     <x:String x:Key="Ui.Auto.A1734A8C0E31D1AD">12 avatares de árvores integrados, salvos localmente</x:String>
+    <x:String x:Key="Ui.Auto.7FE2E6CAB4D50B55">12 built-in tree avatars, synced with your account</x:String>
+    <x:String x:Key="Ui.Auto.E8ADD701BB60456A">Selected avatar is invalid. Please choose another.</x:String>
     <x:String x:Key="Ui.Auto.BA2E93E73037C71E">Restaurar padrão</x:String>
     <x:String x:Key="Ui.Auto.F7DAA331959541C0">Pinheiro</x:String>
     <x:String x:Key="Ui.Auto.93D89EC22B96EE2F">Cânfora</x:String>

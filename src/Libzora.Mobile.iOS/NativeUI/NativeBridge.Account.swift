@@ -130,6 +130,7 @@ extension NativeStore {
     }
 
     func accountDidChange(from previous: AccountStatus?) {
+        syncAccountAvatar(from: previous)
         if previous?.scope != account?.scope { membershipReads.clearSession() }
         if pendingAppleWrite?.scope != account?.scope { pendingAppleWrite = nil }
         if previous?.scope != nil, previous?.scope != account?.scope {

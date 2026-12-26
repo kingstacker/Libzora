@@ -27,9 +27,6 @@ internal sealed partial class IOSNativeFrontend
             || !string.Equals(status.ServerUrl, scope.ServerUrl, StringComparison.Ordinal))
             throw new InvalidOperationException(UiText.Get("请先登录当前区域的账号。"));
 
-        // Use installation paths, not the currently presented shelf paths;
-        // the desktop store selects the correct regional root itself.
-        var store = new AccountAvatarStore(accounts.InstallationPaths);
         if (command == "settings.account.avatar.save")
         {
             var value = args.GetProperty("avatarId");
@@ -37,10 +34,17 @@ internal sealed partial class IOSNativeFrontend
             if (value.ValueKind != JsonValueKind.Null && (avatar is null || !AccountAvatarIds.Contains(avatar)))
                 throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
 
-            await store.SaveAvatarIdAsync(scope.Region, scope.AccountId, avatar, token);
-            return Data(("avatarId", avatar));
+            var updated = await accounts.UpdateAvatarAsync(avatar, scope, token);
+            var resolved = updated.User?.AvatarId is { } synced && AccountAvatarIds.Contains(synced) ? synced : null;
+            return Data(("avatarId", resolved));
         }
 
+        if (status.User?.AvatarId is { } serverAvatar && AccountAvatarIds.Contains(serverAvatar))
+            return Data(("avatarId", serverAvatar));
+
+        // Use installation paths, not the currently presented shelf paths;
+        // the desktop store selects the correct regional root itself.
+        var store = new AccountAvatarStore(accounts.InstallationPaths);
         var saved = await store.LoadAvatarIdAsync(scope.Region, scope.AccountId, token);
         return Data(("avatarId", saved is not null && AccountAvatarIds.Contains(saved) ? saved : null));
     }

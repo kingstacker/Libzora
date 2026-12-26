@@ -334,6 +334,10 @@
     <x:String x:Key="Ui.About.PrivacyPolicy">개인정보 처리방침</x:String>
     <x:String x:Key="Ui.Feedback.Title">의견 보내기</x:String>
     <x:String x:Key="Ui.Feedback.Subtitle">아래에서 채널을 선택해 문제를 보고하거나 커뮤니티에 참여하세요.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmail">Email: support@libzora.org</x:String>
+    <x:String x:Key="Ui.Feedback.CopySupportEmail">Click to copy the email address</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopied">Email address copied to clipboard.</x:String>
+    <x:String x:Key="Ui.Feedback.SupportEmailCopyFailed">Failed to copy the email address.</x:String>
     <x:String x:Key="Ui.Feedback.OpenIssues">GitHub Issues 열기</x:String>
     <x:String x:Key="Ui.Feedback.Close">닫기</x:String>
     <x:String x:Key="Ui.Reader.ImageZoomReset">맞춤</x:String>
@@ -3823,6 +3827,8 @@
     <x:String x:Key="Ui.Account.Avatar.ChangeHint">클릭하여 아바타 변경</x:String>
     <x:String x:Key="Ui.Auto.E3CFC03028C9D822">아바타 선택</x:String>
     <x:String x:Key="Ui.Auto.A1734A8C0E31D1AD">기본 제공 나무 아바타 12종, 이 기기에만 저장됨</x:String>
+    <x:String x:Key="Ui.Auto.7FE2E6CAB4D50B55">12 built-in tree avatars, synced with your account</x:String>
+    <x:String x:Key="Ui.Auto.E8ADD701BB60456A">Selected avatar is invalid. Please choose another.</x:String>
     <x:String x:Key="Ui.Auto.BA2E93E73037C71E">기본값으로 복원</x:String>
     <x:String x:Key="Ui.Auto.F7DAA331959541C0">소나무</x:String>
     <x:String x:Key="Ui.Auto.93D89EC22B96EE2F">녹나무</x:String>

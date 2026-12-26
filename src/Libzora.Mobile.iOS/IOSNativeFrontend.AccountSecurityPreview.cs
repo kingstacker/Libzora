@@ -38,6 +38,7 @@ internal sealed partial class IOSNativeFrontend
                     if (requestedAvatar is not null && !AccountAvatarIds.Contains(requestedAvatar))
                         throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
                     _securityPreviewAvatar = requestedAvatar;
+                    _securityPreviewUser = _securityPreviewUser with { AvatarId = requestedAvatar };
                 }
                 return Data(("avatarId", _securityPreviewAvatar));
             }

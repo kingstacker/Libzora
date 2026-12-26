@@ -89,11 +89,12 @@ public sealed partial class AccountService
                 AccountJsonContext.Default.AccountRegistrationConfirm);
             using var response = await SendAsync(request, cancellationToken);
             CheckPendingResponse(response, scope);
-            var session = await ReadAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
             ValidateSessionResponse(session, scope.Region);
             if (!session.User.EmailVerified || !string.Equals(session.User.Email, scope.Email, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
             await SetAsync(scope.Endpoint, session, CancellationToken.None, newAuthentication: true);
+            await SyncLocalAvatarCacheAsync(scope.Region, session.User.Id, session.User.AvatarId, hasAvatarField, CancellationToken.None);
             return Status();
         }
         finally { _gate.Release(); }

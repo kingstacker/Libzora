@@ -36,6 +36,24 @@ extension NativeStore {
         return account.scope
     }
 
+    func syncAccountAvatar(from previous: AccountStatus?) {
+        guard let scope = accountAvatarScope else {
+            accountAvatar = nil
+            return
+        }
+        if let serverAvatar = account?.user?.avatarId, NativeAccountAvatar.artwork[serverAvatar] != nil {
+            accountAvatar = NativeAccountAvatarSnapshot(scope: scope, avatarId: serverAvatar)
+            return
+        }
+        if previous?.scope == scope, previous?.user?.avatarId != nil, account?.user?.avatarId == nil {
+            accountAvatar = NativeAccountAvatarSnapshot(scope: scope, avatarId: nil)
+            return
+        }
+        if accountAvatar?.scope != scope {
+            accountAvatar = nil
+        }
+    }
+
     func loadAccountAvatar(for scope: NativeAccountScope) async throws {
         guard accountAvatar?.scope != scope else { return }
         let result: NativeAccountAvatarChoice = try await request("settings.account.avatar.get", scope.bridgeArguments)
@@ -180,7 +198,7 @@ private struct NativeAccountAvatarPicker: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(L("12 种内置树木头像，仅保存在本机"))
+                Text(L("12 种内置树木头像，随账号同步"))
                     .font(NativeTheme.font(13, relativeTo: .footnote))
                     .foregroundStyle(NativeTheme.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),

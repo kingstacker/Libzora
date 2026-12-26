@@ -296,7 +296,7 @@ internal static class IOSNativeRequestPolicy
         // The narrow backup bridge reads only local flags and may disable
         // a connection. Both requests still require onboarding consent.
         "settings.sync.local" or "settings.sync.local.get" or "settings.sync.get" => false,
-        "settings.account.avatar.get" or "settings.account.avatar.save" => false,
+        "settings.account.avatar.get" => false,
         "reader.open" or "book.export" => false,
         "library.sync" or "backup.betaExport" or "backup.cloudExport" => true,
         "reader.speech" or "reader.selectionSpeech" or "reader.speechCacheStart" => onlineVoice,

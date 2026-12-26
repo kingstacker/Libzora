@@ -28,7 +28,7 @@ class IOSAccountAvatarCatalogTests(unittest.TestCase):
                    if element.text and element.get(key)}
         english = {element.get(key): element.text for element in ET.parse(resources / "Strings.en-US.axaml").iter()
                    if element.text and element.get(key)}
-        for label in ["选择头像", "恢复默认", "12 种内置树木头像，仅保存在本机",
+        for label in ["选择头像", "恢复默认", "12 种内置树木头像，随账号同步",
                       *(label for _, label in desktop_options)]:
             self.assertRegex(english.get(chinese.get(label), ""), r"[A-Za-z]")
 

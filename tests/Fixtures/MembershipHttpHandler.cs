@@ -12,6 +12,20 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public const string ResetCode = "12345678";
     public const string EmailVerificationCode = "87654321";
     public AccountUser User { get; private set; } = new(Guid.NewGuid(), "fictional_member", "member@example.invalid");
+    public bool LegacyNoAvatarSupport { get; set; }
+    private readonly Dictionary<AccountRegion, string?> _avatarsByRegion = new();
+    public string? GetAvatar(AccountRegion region) => _avatarsByRegion.GetValueOrDefault(region);
+    public void SetAvatar(AccountRegion region, string? avatarId) => _avatarsByRegion[region] = AccountAvatars.NormalizeBuiltInId(avatarId);
+    private AccountUser UserFor(AccountRegion region) => User with { AvatarId = _avatarsByRegion.GetValueOrDefault(region) };
+    private HttpContent UserContent(AccountUser user) => LegacyNoAvatarSupport
+        ? JsonContent.Create(new { id = user.Id, username = user.Username, email = user.Email, emailVerified = user.EmailVerified, appleLinked = user.AppleLinked, hasPassword = user.HasPassword })
+        : JsonContent.Create(user, AccountJsonContext.Default.AccountUser);
+    private HttpContent SessionResponseContent(AccountRegion region, AccountUser user, string bearer, DateTimeOffset expiresAt) => LegacyNoAvatarSupport
+        ? JsonContent.Create(new { region, user = new { id = user.Id, username = user.Username, email = user.Email, emailVerified = user.EmailVerified, appleLinked = user.AppleLinked, hasPassword = user.HasPassword }, token = bearer, expiresAt })
+        : JsonContent.Create(new AccountSessionResponse { Region = region, User = user, Token = bearer, ExpiresAt = expiresAt }, AccountJsonContext.Default.AccountSessionResponse);
+    private HttpContent SessionInfoContent(AccountRegion region, AccountUser user, DateTimeOffset expiresAt) => LegacyNoAvatarSupport
+        ? JsonContent.Create(new { user = new { id = user.Id, username = user.Username, email = user.Email, emailVerified = user.EmailVerified, appleLinked = user.AppleLinked, hasPassword = user.HasPassword }, expiresAt, region })
+        : JsonContent.Create(new AccountSessionInfo(user, expiresAt, region), AccountJsonContext.Default.AccountSessionInfo);
     public bool AppleSignInStartsPasswordless { get; set; }
     private string _password = Password;
     private string _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -63,8 +77,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             Devices.Clear();
             Devices.Add(new(CurrentDeviceId, credentials.DeviceName, credentials.Platform, "active", Now, Now));
             Devices.Add(new(OtherDeviceId, "Fictional second device", "iOS", "active", Now, Now));
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
-                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+            return new(HttpStatusCode.OK) { Content = SessionResponseContent(region, UserFor(region), _bearer, Now.AddDays(30)) };
         }
         if (action == "apple/challenge")
         {
@@ -91,8 +104,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             _bearer = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             Devices.Clear();
             Devices.Add(new(CurrentDeviceId, apple.DeviceName, apple.Platform, "active", Now, Now));
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
-                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+            return new(HttpStatusCode.OK) { Content = SessionResponseContent(region, UserFor(region), _bearer, Now.AddDays(30)) };
         }
         if (action == "password-reset/request")
         {
@@ -110,7 +122,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             _password = reset.NewPassword;
             Revoked = true;
             User = User with { EmailVerified = true };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+            return new(HttpStatusCode.OK) { Content = UserContent(UserFor(region)) };
         }
         if (AllowDeletion && action == "deletion-status" && request.Headers.Authorization is null)
         {
@@ -123,8 +135,17 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         if (request.Headers.Authorization?.Parameter != _bearer || Revoked) return new(HttpStatusCode.Unauthorized);
         if (StoreKitReply is not null && action is "storekit" or "storekit/transactions")
             return StoreKitReply(request, Status(region).Membership);
-        if (action == "session") return new(HttpStatusCode.OK) { Content = JsonContent.Create(
-            new AccountSessionInfo(User, Now.AddDays(30), region), AccountJsonContext.Default.AccountSessionInfo) };
+        if (action == "session") return new(HttpStatusCode.OK) { Content = SessionInfoContent(region, UserFor(region), Now.AddDays(30)) };
+        if (action == "avatar")
+        {
+            if (LegacyNoAvatarSupport) return new(HttpStatusCode.NotFound);
+            var update = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountAvatarUpdate, token))!;
+            var normalized = AccountAvatars.NormalizeBuiltInId(update.AvatarId);
+            if (!string.IsNullOrWhiteSpace(update.AvatarId) && normalized is null)
+                return Error(HttpStatusCode.BadRequest, "invalid_avatar");
+            _avatarsByRegion[region] = normalized;
+            return new(HttpStatusCode.OK) { Content = UserContent(UserFor(region)) };
+        }
         if (action == "logout") { Revoked = true; return new(HttpStatusCode.NoContent); }
         if (action == "apple/bind")
         {
@@ -133,8 +154,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             if (bind.CurrentPassword != _password || string.IsNullOrEmpty(bind.AuthorizationCode)) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
             User = User with { AppleLinked = true };
             _bearer = Convert.ToHexString(RandomNumberGenerator.GetBytes(22))[..43];
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
-                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+            return new(HttpStatusCode.OK) { Content = SessionResponseContent(region, UserFor(region), _bearer, Now.AddDays(30)) };
         }
         if (action == "apple/unbind")
         {
@@ -144,8 +164,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             if (unbind!.CurrentPassword != _password) return Error(HttpStatusCode.Forbidden, "current_password_incorrect");
             User = User with { AppleLinked = false };
             _bearer = Convert.ToHexString(RandomNumberGenerator.GetBytes(22))[..43];
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
-                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+            return new(HttpStatusCode.OK) { Content = SessionResponseContent(region, UserFor(region), _bearer, Now.AddDays(30)) };
         }
         if (action == "profile")
         {
@@ -160,7 +179,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             }
             if (profile.Username == UnavailableUsername) return Error(HttpStatusCode.Conflict, "username_exists");
             User = User with { Username = profile.Username };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+            return new(HttpStatusCode.OK) { Content = UserContent(UserFor(region)) };
         }
         if (action == "password")
         {
@@ -170,8 +189,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             User = User with { HasPassword = true };
             for (var index = 0; index < Devices.Count; index++)
                 if (Devices[index].DeviceId != CurrentDeviceId) Devices[index] = Devices[index] with { State = "signed_out" };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionResponse
-                { Region = region, User = User, Token = _bearer, ExpiresAt = Now.AddDays(30) }, AccountJsonContext.Default.AccountSessionResponse) };
+            return new(HttpStatusCode.OK) { Content = SessionResponseContent(region, UserFor(region), _bearer, Now.AddDays(30)) };
         }
         if (action == "email/verify/request")
         {
@@ -184,7 +202,7 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
             var verification = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountEmailVerificationConfirm, token))!;
             if (verification.Code != EmailVerificationCode) return Error(HttpStatusCode.BadRequest, "invalid_email_code");
             User = User with { EmailVerified = true };
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(User, AccountJsonContext.Default.AccountUser) };
+            return new(HttpStatusCode.OK) { Content = UserContent(UserFor(region)) };
         }
         if (AllowDeletion && action == "deletion-request")
         {

@@ -232,6 +232,62 @@ public sealed partial class AccountIntegrationTests
         return ReadEnvelope(clear).Token;
     }
 
+    [Fact]
+    public async Task BuiltInAvatarSyncsAcrossDevicesAndValidatesWhitelist()
+    {
+        var clock = new TestClock();
+        await using var server = await LocalServer.CreateAsync(clock, AccountRegion.International);
+        var rootA = Path.Combine(Path.GetTempPath(), "libzora-avatar-a-" + Guid.NewGuid().ToString("N"));
+        var rootB = Path.Combine(Path.GetTempPath(), "libzora-avatar-b-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var pathsA = new AppPaths(rootA);
+            var pathsB = new AppPaths(rootB);
+            var protectorA = new TestProtector();
+            using var clientA = new AccountService(pathsA, protectorA, clock: clock, enforceRegionalAvailability: false);
+            using var clientB = new AccountService(pathsB, new TestProtector(), clock: clock, enforceRegionalAvailability: false);
+            await clientA.SelectRegionAsync(AccountRegion.International);
+            await clientA.RegisterFixtureAsync(server.Url, "avatar_reader", TestPassword, email: "avatar@example.invalid", confirmPassword: TestPassword);
+
+            Assert.Null((await clientA.GetStatusAsync()).User?.AvatarId);
+
+            // Invalid avatar IDs are rejected locally and by the server.
+            await Assert.ThrowsAsync<ArgumentException>(() => clientA.UpdateAvatarAsync("invalid_tree"));
+            var token = await ReadStoredTokenAsync(pathsA, protectorA);
+            using (var badReq = new HttpRequestMessage(HttpMethod.Post, "api/accounts/avatar"))
+            {
+                badReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                badReq.Content = JsonContent.Create(new AccountAvatarUpdate { AvatarId = "invalid_tree" }, AccountJsonContext.Default.AccountAvatarUpdate);
+                using var badResp = await server.Http.SendAsync(badReq);
+                Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+                Assert.Equal("invalid_avatar", badResp.Headers.GetValues("X-Libzora-Error").Single());
+            }
+
+            // Device A selects sakura -> server stores it.
+            var updated = await clientA.UpdateAvatarAsync("sakura");
+            Assert.Equal("sakura", updated.User?.AvatarId);
+            Assert.Equal("sakura", await new AccountAvatarStore(pathsA).LoadAvatarIdAsync(AccountRegion.International, updated.User!.Id));
+
+            // Device B signs in cleanly and receives sakura immediately.
+            await clientB.SelectRegionAsync(AccountRegion.International);
+            var statusB = await clientB.SignInAsync(server.Url, "avatar_reader", TestPassword);
+            Assert.Equal("sakura", statusB.User?.AvatarId);
+            Assert.Equal("sakura", await new AccountAvatarStore(pathsB).LoadAvatarIdAsync(AccountRegion.International, statusB.User!.Id));
+
+            // Device A restores default (null) -> Device B validates session and clears local cache too.
+            var reset = await clientA.UpdateAvatarAsync(null);
+            Assert.Null(reset.User?.AvatarId);
+            var refreshedB = await clientB.GetStatusAsync(validateSession: true);
+            Assert.Null(refreshedB.User?.AvatarId);
+            Assert.Null(await new AccountAvatarStore(pathsB).LoadAvatarIdAsync(AccountRegion.International, refreshedB.User!.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(rootA)) Directory.Delete(rootA, true);
+            if (Directory.Exists(rootB)) Directory.Delete(rootB, true);
+        }
+    }
+
     private sealed class TestClock : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 11, 8, 12, 0, 0, TimeSpan.Zero);

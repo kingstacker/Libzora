@@ -89,7 +89,6 @@ struct NativeAccountPage: View {
             title: store.account?.isLoggedIn == true ? L("用户账号") : "",
             backIdentifier: "account.back"
         )
-        .modifier(NativeHideTabBar())
         .alert(L("退出登录？"), isPresented: $confirmSignOut) {
             Button(L("退出登录"), role: .destructive) { signOut() }
                 .accessibilityIdentifier("account.logout.confirm")

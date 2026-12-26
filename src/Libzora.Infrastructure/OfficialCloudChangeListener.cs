@@ -143,12 +143,15 @@ public sealed class OfficialCloudChangeListener : IDisposable
 
         try
         {
+            var localAccountDeviceId = await TryGetLocalAccountDeviceIdAsync(token).ConfigureAwait(false);
             while (!token.IsCancellationRequested)
             {
                 var connectedAt = DateTimeOffset.UtcNow;
                 var stopLoop = false;
                 try
                 {
+                    if (string.IsNullOrEmpty(localAccountDeviceId))
+                        localAccountDeviceId = await TryGetLocalAccountDeviceIdAsync(token).ConfigureAwait(false);
                     using var response = _openStreamOverride is not null
                         ? await _openStreamOverride(scope, origin, token).ConfigureAwait(false)
                         : await _accounts.OpenOfficialCloudEventsAsync(scope, origin, token).ConfigureAwait(false);
@@ -173,7 +176,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
                         }
                         try
                         {
-                            await ReadStreamAsync(response, localDeviceId, token).ConfigureAwait(false);
+                            await ReadStreamAsync(response, localDeviceId, localAccountDeviceId, token).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -238,7 +241,20 @@ public sealed class OfficialCloudChangeListener : IDisposable
         return TimeSpan.FromMilliseconds(Math.Max(500, ms * factor));
     }
 
-    private async Task ReadStreamAsync(HttpResponseMessage response, string localDeviceId, CancellationToken token)
+    private async Task<string> TryGetLocalAccountDeviceIdAsync(CancellationToken token)
+    {
+        try
+        {
+            var device = await _accounts.GetDeviceAsync(token).ConfigureAwait(false);
+            return device.DeviceId == Guid.Empty ? string.Empty : device.DeviceId.ToString("N");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private async Task ReadStreamAsync(HttpResponseMessage response, string localDeviceId, string localAccountDeviceId, CancellationToken token)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -252,7 +268,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
             if (line.Length == 0)
             {
                 if (string.Equals(eventName, "change", StringComparison.Ordinal) && dataBuilder.Length > 0)
-                    HandleChangePayload(dataBuilder.ToString(), localDeviceId);
+                    HandleChangePayload(dataBuilder.ToString(), localDeviceId, localAccountDeviceId);
                 eventName = null;
                 dataBuilder.Clear();
                 continue;
@@ -268,7 +284,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
         }
     }
 
-    private void HandleChangePayload(string json, string localDeviceId)
+    private void HandleChangePayload(string json, string localDeviceId, string localAccountDeviceId)
     {
         try
         {
@@ -287,6 +303,14 @@ public sealed class OfficialCloudChangeListener : IDisposable
                 && !string.IsNullOrEmpty(source)
                 && !string.IsNullOrEmpty(localDeviceId)
                 && string.Equals(source, localDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (string.Equals(reason, "avatar", StringComparison.Ordinal)
+                && !string.IsNullOrEmpty(source)
+                && ((!string.IsNullOrEmpty(localAccountDeviceId) && string.Equals(source, localAccountDeviceId, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(localDeviceId) && string.Equals(source, localDeviceId, StringComparison.OrdinalIgnoreCase))))
             {
                 return;
             }

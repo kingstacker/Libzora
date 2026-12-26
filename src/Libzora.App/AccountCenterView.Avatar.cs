@@ -37,6 +37,31 @@ public partial class AccountCenterView
     internal string? SelectedAvatarId => _selectedAvatarId;
     internal Task PendingAvatarOperation => _avatarOperation;
 
+    private void ApplyLiveAvatarStatus(AccountStatus status)
+    {
+        if (_avatarSaving || _status is not { IsLoggedIn: true, User: { Id: var currentId } } currentStatus)
+            return;
+        if (!status.IsLoggedIn || status.User is not { Id: var updatedId } || updatedId != currentId
+            || status.Region != currentStatus.Region || status.SessionGeneration < currentStatus.SessionGeneration)
+            return;
+
+        var previousAvatar = AccountAvatarCatalog.NormalizeId(currentStatus.User.AvatarId);
+        var nextAvatar = AccountAvatarCatalog.NormalizeId(status.User.AvatarId);
+        _status = status;
+        if (string.Equals(nextAvatar, _selectedAvatarId, StringComparison.Ordinal))
+            return;
+
+        if (nextAvatar is null && previousAvatar is not null)
+        {
+            _avatarLoadGeneration++;
+            _selectedAvatarId = null;
+            ApplyAvatarVisual();
+            return;
+        }
+
+        SyncAvatarForAccount(status);
+    }
+
     private void SyncAvatarForAccount(AccountStatus status)
     {
         if (!status.IsLoggedIn || status.User is not { Id: var userId } || userId == Guid.Empty)

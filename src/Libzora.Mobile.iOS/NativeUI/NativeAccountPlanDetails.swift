@@ -181,7 +181,6 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
             actions
         }
         .nativePageBar(title: L("会员权益"))
-        .modifier(NativeHideTabBar())
     }
 
     private func benefit(_ title: String, id: String) -> some View {

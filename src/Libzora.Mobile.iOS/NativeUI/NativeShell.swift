@@ -81,6 +81,11 @@ struct NativeShell: View {
                 store.activeTab = tab
                 previewCenter.dismiss()
                 seriesCenter.dismiss()
+                if #available(iOS 18.0, *) {
+                    DispatchQueue.main.async {
+                        NativeTabBarVisibility.reconcileActiveWindow(animated: false)
+                    }
+                }
             }
             .onChange(of: geometry.size) { _ in
                 // A preview's source frame belongs to the previous window size.

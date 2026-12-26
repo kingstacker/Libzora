@@ -61,6 +61,9 @@ struct NativeProfilePage: View {
         .onAppear {
             let state = UIApplication.shared.applicationState
             if state != .inactive { membershipForeground.observe(.snapshot(background: state == .background)) }
+            if showAccountEntry, store.account?.isLoggedIn == true, store.canRefreshAutomatically {
+                Task { try? await store.reloadAccount(validate: true) }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             membershipForeground.observe(.didBecomeActive)

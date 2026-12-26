@@ -18,6 +18,12 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
 "$output/native-captcha-navigation-tests"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeTabBarVisibilityPolicy.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeTabBarVisibilityLogicTests.swift" \
+  -o "$output/native-tab-bar-visibility-tests"
+"$output/native-tab-bar-visibility-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeLibraryModels.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeBookSeries.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeSeriesPresentationPolicy.swift" \

@@ -239,6 +239,22 @@ class IOSAccountActionsTests(unittest.TestCase):
         for name in ("NativeSyncSettings.swift", "NativeSettings.swift", "NativeTrash.swift", "NativeFeedback.swift"):
             self.assertIn('.nativePageBar(', (NATIVE / name).read_text(encoding="utf-8"), name)
 
+    def test_profile_subpages_hide_bottom_dock_and_restore_fast_on_pop(self):
+        nav = (NATIVE / "NativeNavigationBar.swift").read_text(encoding="utf-8")
+        theme = (NATIVE / "NativeTheme.swift").read_text(encoding="utf-8")
+        shell = (NATIVE / "NativeShell.swift").read_text(encoding="utf-8")
+        policy = (NATIVE / "NativeTabBarVisibilityPolicy.swift").read_text(encoding="utf-8")
+
+        self.assertIn('.modifier(NativeHideTabBar())', nav)
+        self.assertIn('struct NativeTabBarHider: UIViewControllerRepresentable', nav)
+        self.assertIn('tabs.setTabBarHidden(hidden, animated: animated)', nav)
+        self.assertIn('coordinator.notifyWhenInteractionChanges', nav)
+        self.assertIn('context.viewController(forKey: .from)', nav)
+        self.assertIn('NativeTabBarHider(horizontalSizeClass: horizontalSizeClass)', theme)
+        self.assertIn('if #available(iOS 18.0, *), tabs.isTabBarHidden { return 0 }', theme)
+        self.assertIn('NativeTabBarVisibility.reconcileActiveWindow(animated: false)', shell)
+        self.assertIn('enum NativeTabBarVisibilityPolicy', policy)
+
 
 if __name__ == "__main__":
     unittest.main()

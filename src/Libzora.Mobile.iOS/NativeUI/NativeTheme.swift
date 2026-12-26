@@ -68,14 +68,17 @@ enum NativeTheme {
     /// the top in a wide window and back to the bottom in compact Split View.
     static var bottomTabBarInset: CGFloat {
         guard let window = activeWindow, let root = window.rootViewController else { return 0 }
-        func tabBar(in controller: UIViewController) -> UITabBar? {
-            if let tabs = controller as? UITabBarController { return tabs.tabBar }
+        func tabBarController(in controller: UIViewController) -> UITabBarController? {
+            if let tabs = controller as? UITabBarController { return tabs }
             for child in controller.children {
-                if let bar = tabBar(in: child) { return bar }
+                if let found = tabBarController(in: child) { return found }
             }
             return nil
         }
-        guard let bar = tabBar(in: root), !bar.isHidden, bar.window === window else { return 0 }
+        guard let tabs = tabBarController(in: root) else { return 0 }
+        if #available(iOS 18.0, *), tabs.isTabBarHidden { return 0 }
+        let bar = tabs.tabBar
+        guard !bar.isHidden, bar.window === window else { return 0 }
         let frame = bar.convert(bar.bounds, to: window)
         return frame.minY > window.bounds.midY ? max(0, window.bounds.maxY - frame.minY) : 0
     }
@@ -723,7 +726,12 @@ struct NativeHideTabBar: ViewModifier {
         // On iPadOS 26+, the TabView bar sits in the top safe area; hiding it
         // on pushed detail pages collapses ScrollView top insets underneath
         // and makes the shelf bounce on pop. Only hide bottom bars on compact.
-        if #available(iOS 16.0, *), horizontalSizeClass != .regular {
+        if #available(iOS 18.0, *) {
+            content.background(
+                NativeTabBarHider(horizontalSizeClass: horizontalSizeClass)
+                    .frame(width: 0, height: 0)
+            )
+        } else if #available(iOS 16.0, *), horizontalSizeClass != .regular {
             content.toolbar(.hidden, for: .tabBar)
         } else {
             content

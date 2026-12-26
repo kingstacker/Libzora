@@ -10,13 +10,20 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
+    private const int MaxMobileWarmupBooks = 6;
+    private static readonly TimeSpan ReaderCachePruneCooldown = TimeSpan.FromMinutes(3);
+
     private MobileReaderCacheWarmup _readerCacheWarmup = null!;
-    private readonly MobileReaderWarmupCatalog _readerCacheCatalog = new();
+    private readonly MobileReaderWarmupCatalog _readerCacheCatalog = new(maximumBooks: MaxMobileWarmupBooks);
     private bool _readerCacheOpening;
     private bool _readerCacheForeground;
     private int _readerCacheMaintenance;
     private bool _readerFontCatalogWarmed;
     private CancellationTokenSource? _readerWarmupPlan;
+    private long _lastReaderCachePruneTicks;
+    private int _lastKnownLibraryBookCount = -1;
+    private int _readerCachePruneRunning;
+    private Guid? _activeWarmupBookId;
 
     private void InitializeReaderCacheWarmup()
     {
@@ -76,6 +83,7 @@ internal sealed partial class IOSNativeFrontend
             if (token.IsCancellationRequested || _readerWarmupPlan != plan) return;
             _readerCacheCatalog.Update(candidates);
             UpdateReaderCacheWarmupState();
+            ScheduleReaderCachePrune(books);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -98,9 +106,11 @@ internal sealed partial class IOSNativeFrontend
     private async Task PrewarmBookAsync(Guid bookId, CancellationToken token)
     {
         var version = _readerCacheCatalog.Version(bookId);
+        _activeWarmupBookId = bookId;
         try { await PrewarmBookCoreAsync(bookId, token).ConfigureAwait(false); }
         finally
         {
+            if (_activeWarmupBookId == bookId) _activeWarmupBookId = null;
             if (!token.IsCancellationRequested)
             {
                 // Failed preparation is also attempted only once per version;
@@ -110,6 +120,19 @@ internal sealed partial class IOSNativeFrontend
                 _readerCacheWarmup.Enqueue(_readerCacheCatalog.PendingBooks);
             }
         }
+    }
+
+    /// <summary>
+    /// Cancels background prewarming immediately without stalling a foreground
+    /// book open, awaiting drain only if the background worker is touching the
+    /// exact same book's extraction cache directory.
+    /// </summary>
+    private Task PauseReaderCacheWarmupForOpenAsync(Guid bookId)
+    {
+        if (_activeWarmupBookId == bookId)
+            return _readerCacheWarmup.PauseAsync();
+        _readerCacheWarmup.RequestPause();
+        return Task.CompletedTask;
     }
 
     private async Task PrewarmBookCoreAsync(Guid bookId, CancellationToken token)
@@ -128,6 +151,7 @@ internal sealed partial class IOSNativeFrontend
             token.ThrowIfCancellationRequested();
             _ = SystemFontCatalog.CjkFonts;
             _ = SystemFontCatalog.LatinFonts;
+            NativeReaderHost.WarmSharedFontLibrary();
             token.ThrowIfCancellationRequested();
             _readerFontCatalogWarmed = true;
         }
@@ -186,6 +210,65 @@ internal sealed partial class IOSNativeFrontend
         if (Interlocked.Decrement(ref _readerCacheMaintenance) == 0)
             await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
         UpdateReaderCacheWarmupState();
+    }
+
+    private void ScheduleReaderCachePrune(IReadOnlyList<Book> books)
+    {
+        if (_readerCacheMaintenance > 0 || MobileDataCoordinator.IsRestartRequired) return;
+        var nowTicks = Environment.TickCount64;
+        var bookCountShrunk = _lastKnownLibraryBookCount >= 0 && books.Count < _lastKnownLibraryBookCount;
+        _lastKnownLibraryBookCount = books.Count;
+        if (!bookCountShrunk && _lastReaderCachePruneTicks != 0
+            && nowTicks - _lastReaderCachePruneTicks < (long)ReaderCachePruneCooldown.TotalMilliseconds)
+        {
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _readerCachePruneRunning, 1, 0) != 0) return;
+
+        var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var book in books)
+        {
+            foreach (var file in book.Files)
+            {
+                if (!string.IsNullOrWhiteSpace(file.Sha256))
+                    knownHashes.Add(file.Sha256);
+            }
+        }
+        var protectedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_reader?.CurrentBookFileId is { } activeFileId)
+        {
+            foreach (var book in books)
+            {
+                foreach (var file in book.Files)
+                {
+                    if (file.Id == activeFileId && !string.IsNullOrWhiteSpace(file.Sha256))
+                        protectedHashes.Add(file.Sha256);
+                }
+            }
+        }
+        var paths = _shell.Modules.Paths;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var operation = MobileDataCoordinator.TryBeginOperation();
+                if (operation is null || _readerCacheMaintenance > 0) return;
+                ReaderCachePruner.Prune(paths, new ReaderCachePruneOptions(
+                    MaximumBytes: ReaderCachePruner.DefaultMobileMaximumBytes,
+                    MaximumBooks: ReaderCachePruner.DefaultMobileMaximumBooks,
+                    KnownBookHashes: knownHashes,
+                    ProtectedBookHashes: protectedHashes));
+                Volatile.Write(ref _lastReaderCachePruneTicks, Environment.TickCount64);
+            }
+            catch
+            {
+                // Background cache pruning is best-effort.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _readerCachePruneRunning, 0);
+            }
+        });
     }
 }
 #endif

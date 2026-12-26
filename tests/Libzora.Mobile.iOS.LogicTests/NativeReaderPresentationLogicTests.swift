@@ -77,18 +77,27 @@ struct NativeReaderPresentationLogicTests {
         check(!NativeWidgetNavigationPolicy.shouldUseLaunchBrandCover(
             preparingLibrary: false, libraryLoaded: true, restoringReader: false),
             "Warm widget tap slides directly from the current page without the icon cover")
-        check(NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
+        check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: false, isApplicationActive: false),
-            "Warm widget book links from background wait for foreground commit before snapshotting")
+            "Warm widget book links from background start loading immediately in parallel with OS zoom")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: false, isApplicationActive: true),
-            "Active foreground widget book links snapshot immediately without extra wait")
+            "Active foreground widget book links start immediately without extra wait")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: true, isApplicationActive: false),
             "Cold widget launches use the brand cover instead of waiting for a live background snapshot")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: false, useBrandCover: false, isApplicationActive: false),
             "Non-widget book opens do not wait for widget foreground commits")
+        check(!NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: false, isApplicationActive: false),
+            "Background widget wake-ups skip live window snapshotting to avoid capturing a blank white surface")
+        check(NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: false, isApplicationActive: true),
+            "Active foreground widget book links capture the outgoing view for a smooth cross-dissolve")
+        check(!NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: true, isApplicationActive: true),
+            "Cold widget launches keep the brand cover instead of capturing an entry snapshot")
         var navigation = NativeWidgetNavigationIntent()
         let dashboardRequest = navigation.begin(.tab(2))
         check(navigation.isCurrent(dashboardRequest) && navigation.isTabPresentationPending,

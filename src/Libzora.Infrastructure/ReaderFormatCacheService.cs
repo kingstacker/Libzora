@@ -44,7 +44,10 @@ public sealed class ReaderFormatCacheService
         var readyMarker = destination + ".ready";
         EnsureContainedPath(destination);
         if (IsFastReadyUsable(destination, readyMarker))
+        {
+            TouchReadyMarker(readyMarker);
             return new ReaderFormatCacheResult(destination, cacheKey, CacheHit: true);
+        }
         if (IsUsable(destination))
         {
             TryWriteReadyMarker(destination, readyMarker);
@@ -55,7 +58,10 @@ public sealed class ReaderFormatCacheService
         try
         {
             if (IsFastReadyUsable(destination, readyMarker))
+            {
+                TouchReadyMarker(readyMarker);
                 return new ReaderFormatCacheResult(destination, cacheKey, CacheHit: true);
+            }
             if (IsUsable(destination))
             {
                 TryWriteReadyMarker(destination, readyMarker);
@@ -92,6 +98,39 @@ public sealed class ReaderFormatCacheService
         {
             _conversionGate.Release();
         }
+    }
+
+    internal static bool IsCurrentFormatConversionFileName(string fileName, out string? sha256)
+    {
+        sha256 = null;
+        if (!fileName.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var stem = fileName[..^".epub".Length];
+        var parts = stem.Split('-', 3);
+        if (parts.Length != 3 || parts[2].Length != 64 || !parts[2].All(Uri.IsHexDigit))
+            return false;
+        sha256 = parts[2].ToLowerInvariant();
+        var expectedVersion = parts[1].ToLowerInvariant() switch
+        {
+            "azw3" => Azw3CacheVersion,
+            "txt" => TxtCacheVersion,
+            "mobi" => CacheVersion,
+            _ => null
+        };
+        return expectedVersion is not null
+            && string.Equals(parts[0], expectedVersion, StringComparison.Ordinal);
+    }
+
+    private static void TouchReadyMarker(string readyMarker)
+    {
+        try
+        {
+            if (!File.Exists(readyMarker)) return;
+            var now = DateTime.UtcNow;
+            if (now - File.GetLastWriteTimeUtc(readyMarker) >= TimeSpan.FromMinutes(5))
+                File.SetLastWriteTimeUtc(readyMarker, now);
+        }
+        catch { }
     }
 
     private static string NormalizeHash(string hash)

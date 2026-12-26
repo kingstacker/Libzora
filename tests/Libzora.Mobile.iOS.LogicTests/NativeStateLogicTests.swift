@@ -277,11 +277,11 @@ struct NativeStateLogicTests {
         }
         for pageAnimation in [0, 1, 3] {
             check(NativeBookOpenTransitionPolicy.openAnimation(
-                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "Widget navigation always uses the fast page slide, never a 3D book animation")
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .fade,
+                "Widget navigation uses a fast in-place cross-dissolve, never a sideways slide or 3D cover flip")
             check(NativeBookOpenTransitionPolicy.closeAnimation(
-                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "A widget-opened book closes with a page slide, never a cover flip")
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .fade,
+                "A widget-opened book closes with a fast cross-dissolve, never a sideways slide or cover flip")
             check(NativeBookOpenTransitionPolicy.openAnimation(
                 source: .restore, animated: true, reduceMotion: false, powerSaving: false,
                 pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
@@ -289,7 +289,7 @@ struct NativeStateLogicTests {
             check(NativeBookOpenTransitionPolicy.openAnimation(
                 source: .widget, animated: true, reduceMotion: false, powerSaving: false,
                 pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
-                "The same widget source fades into the book only while the cold-launch icon cover is active")
+                "Cold-launch widget open fades from the icon cover")
             check(NativeBookOpenTransitionPolicy.closeAnimation(
                 source: .restore, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
                 "Closing a launch-restored book slides back cleanly")

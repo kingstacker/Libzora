@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Libzora.Core;
+using SkiaSharp;
 
 namespace Libzora.Infrastructure;
 
@@ -192,10 +193,13 @@ public sealed partial class SqliteBookLibraryService
 
                 if (metadata.CoverBytes is { Length: > 0 } && string.IsNullOrWhiteSpace(book.CoverPath))
                 {
-                    var coverName = $"{book.Id:N}{NormalizeCoverExtension(metadata.CoverExtension)}";
+                    var (coverBytes, coverExtension) = OptimizeImportedCover(
+                        metadata.CoverBytes,
+                        NormalizeCoverExtension(metadata.CoverExtension));
+                    var coverName = $"{book.Id:N}{coverExtension}";
                     var coverPath = Path.Combine(_paths.Covers, coverName);
                     if (!File.Exists(coverPath)) createdCoverPath = coverPath;
-                    await File.WriteAllBytesAsync(coverPath, metadata.CoverBytes, cancellationToken);
+                    await File.WriteAllBytesAsync(coverPath, coverBytes, cancellationToken);
                     book.CoverPath = Path.GetRelativePath(_paths.Data, coverPath);
                     await UpdateBookRowAsync(connection, book, cancellationToken, transaction);
                 }
@@ -243,6 +247,55 @@ public sealed partial class SqliteBookLibraryService
             // A large import must not wake the window/S3 debounce pipeline once
             // per file. Partial imports still publish one final notification.
             if (changed) NotifyDataChanged();
+        }
+    }
+
+    private const int OversizedCoverThresholdBytes = 256 * 1024;
+    private const int MaxStoredCoverDimension = 960;
+
+    /// <summary>
+    /// Downscales and JPEG-compresses oversized (>256 KiB) publisher cover
+    /// images so shelf thumbnails do not consume megabytes per book. Small
+    /// covers and undecodable byte payloads are preserved verbatim.
+    /// </summary>
+    internal static (byte[] Bytes, string Extension) OptimizeImportedCover(byte[] originalBytes, string normalizedExtension)
+    {
+        if (originalBytes.Length <= OversizedCoverThresholdBytes)
+            return (originalBytes, normalizedExtension);
+
+        try
+        {
+            using var bitmap = SKBitmap.Decode(originalBytes);
+            if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0)
+                return (originalBytes, normalizedExtension);
+
+            var longest = Math.Max(bitmap.Width, bitmap.Height);
+            var scale = longest > MaxStoredCoverDimension
+                ? (double)MaxStoredCoverDimension / longest
+                : 1.0;
+            var targetWidth = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+            var targetHeight = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+
+            using var surface = SKSurface.Create(new SKImageInfo(targetWidth, targetHeight, SKColorType.Rgba8888, SKAlphaType.Opaque));
+            if (surface is null)
+                return (originalBytes, normalizedExtension);
+
+            surface.Canvas.Clear(SKColors.White);
+            using var paint = new SKPaint { IsAntialias = true };
+            surface.Canvas.DrawBitmap(
+                bitmap,
+                new SKRect(0, 0, targetWidth, targetHeight),
+                paint);
+            using var image = surface.Snapshot();
+            using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 84);
+            if (encoded is null || encoded.Size <= 0 || encoded.Size >= originalBytes.Length * 3 / 4)
+                return (originalBytes, normalizedExtension);
+
+            return (encoded.ToArray(), ".jpg");
+        }
+        catch
+        {
+            return (originalBytes, normalizedExtension);
         }
     }
 }

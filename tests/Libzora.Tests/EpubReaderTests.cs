@@ -1395,6 +1395,71 @@ public sealed class EpubReaderTests
         finally { TestHelpers.TryDelete(root); }
     }
 
+    [Fact]
+    public async Task PrepareProgressiveStage1ExtractsTargetChapterAssetsWithoutUnpackingEntireIllustratedBook()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var epub = Path.Combine(root, "illustrated.epub");
+            var payload = new byte[300 * 1024]; // 300 KiB per image, 20 images = 6 MiB (> 4 MiB threshold)
+            using (var archive = ZipFile.Open(epub, ZipArchiveMode.Create))
+            {
+                TestHelpers.AddZipEntry(archive, "META-INF/container.xml", """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles>
+                        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml" />
+                      </rootfiles>
+                    </container>
+                    """);
+                var manifestItems = new System.Text.StringBuilder();
+                var spineItems = new System.Text.StringBuilder();
+                for (var i = 0; i < 20; i++)
+                {
+                    manifestItems.AppendLine($"""<item id="c{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml" />""");
+                    manifestItems.AppendLine($"""<item id="img{i}" href="images/img{i}.jpg" media-type="image/jpeg" />""");
+                    spineItems.AppendLine($"""<itemref idref="c{i}" />""");
+                }
+                TestHelpers.AddZipEntry(archive, "OEBPS/content.opf", $"""
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>图文测试</dc:title></metadata>
+                      <manifest>{manifestItems}</manifest>
+                      <spine>{spineItems}</spine>
+                    </package>
+                    """);
+                for (var i = 0; i < 20; i++)
+                {
+                    TestHelpers.AddZipEntry(archive, $"OEBPS/ch{i}.xhtml", $"""
+                        <?xml version="1.0" encoding="utf-8"?>
+                        <html xmlns="http://www.w3.org/1999/xhtml"><body><img src="images/img{i}.jpg" /></body></html>
+                        """);
+                    var imgEntry = archive.CreateEntry($"OEBPS/images/img{i}.jpg", CompressionLevel.NoCompression);
+                    using var stream = imgEntry.Open();
+                    stream.Write(payload, 0, payload.Length);
+                }
+            }
+
+            var paths = new AppPaths(Path.Combine(root, "app"));
+            paths.EnsureDirectories();
+            var service = new EpubReaderPreparationService(paths);
+            var hash = new string('d', 64);
+
+            using var stage2Cancel = new CancellationTokenSource();
+            stage2Cancel.Cancel();
+            await using var session = await service.PrepareProgressiveAsync(
+                epub, hash, preferredChapterIndex: 10,
+                initialCancellationToken: CancellationToken.None,
+                completionCancellationToken: stage2Cancel.Token);
+
+            var cacheRoot = session.InitialDocument.RootPath;
+            Assert.True(File.Exists(Path.Combine(cacheRoot, "OEBPS", "images", "img10.jpg")));
+            Assert.False(File.Exists(Path.Combine(cacheRoot, "OEBPS", "images", "img18.jpg")));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
     private static int FindEndOfCentralDirectory(byte[] bytes)
     {
         for (var index = bytes.Length - 22; index >= 0; index--)

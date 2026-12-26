@@ -58,4 +58,14 @@ public sealed class ReaderWarmupCatalogTests
         Assert.Null(plan.Version(books[0].Id));
         Assert.DoesNotContain(books[0].Id, plan.PendingBooks);
     }
+
+    [Fact]
+    public void BoundedCatalogLimitsDiskPrewarmToTopLikelyBooks()
+    {
+        var plan = new MobileReaderWarmupCatalog(maximumBooks: 6);
+        var books = Enumerable.Range(0, 20).Select(_ => (Id: Guid.NewGuid(), Version: "v1")).ToArray();
+        plan.Update(books);
+        Assert.Equal(books.Take(6).Select(book => book.Id), plan.PendingBooks);
+        Assert.Null(plan.Version(books[6].Id));
+    }
 }

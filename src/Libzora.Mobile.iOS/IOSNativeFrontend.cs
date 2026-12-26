@@ -579,9 +579,10 @@ internal sealed partial class IOSNativeFrontend
                 _readerCacheOpening = true;
                 try
                 {
-                    await _readerCacheWarmup.PauseAsync();
+                    var bookId = Id(args, "bookId");
+                    await PauseReaderCacheWarmupForOpenAsync(bookId);
                     await CloseReaderAsync();
-                    var book = await _shell.Modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
+                    var book = await _shell.Modules.Library.Books.GetBookAsync(bookId, token)
                         ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
                     var jump = args.TryGetProperty("location", out var location)
                         ? location.Deserialize(IOSNativeJsonContext.Default.ReaderProgressRow) : null;
@@ -647,6 +648,9 @@ internal sealed partial class IOSNativeFrontend
                         PauseReaderSurfaceRendering(_reader);
                     else
                         ResumeReaderSurfaceRendering(_reader);
+                    // Start loading immediately instead of waiting for an extra
+                    // Avalonia visual-tree Loaded frame.
+                    _reader.BeginOpen();
                     // The reader lives outside the shell's navigation stack, so
                     // shell services (automatic sync) need it reported here.
                     _shell.SetActiveReaderPage(_reader);

@@ -106,7 +106,12 @@ extension NativeStore {
               !awaitingWidgetBookForeground, txtReview == nil, !txtPresentationActive,
               !openingReader, !closingReader, !restartRequired else { return }
         if readerBook == nil && pendingOpenSource == .widget && !launchBrandActive
-            && widgetEntrySnapshotCover == nil {
+            && widgetEntrySnapshotCover == nil
+            && NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+                isWidgetSource: true,
+                useBrandCover: launchBrandActive,
+                isApplicationActive: UIApplication.shared.applicationState == .active
+            ) {
             beginWidgetEntrySnapshotCover()
         }
         if readerBook != nil {

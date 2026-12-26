@@ -343,13 +343,75 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
     }
 
+    private static readonly object SharedFontLibraryPoolGate = new();
+    private static readonly Stack<TypesetFontLibrary> SharedFontLibraryPool = new();
+    private const int MaxPooledFontLibraries = 2;
+
+    /// <summary>
+    /// Pre-creates one warm font library in the idle pool so the first book
+    /// opened in a session avoids cold typeface/HarfBuzz table loading.
+    /// </summary>
+    public static void WarmSharedFontLibrary()
+    {
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count > 0) return;
+        }
+        try
+        {
+            var created = CreateFontLibrary();
+            ReturnFontLibrary(created);
+        }
+        catch
+        {
+            // Warmup is optional; opening a book still reports missing bundled fonts.
+        }
+    }
+
+    private static TypesetFontLibrary AcquireFontLibrary()
+    {
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count > 0)
+                return SharedFontLibraryPool.Pop();
+        }
+        return CreateFontLibrary();
+    }
+
+    private static void ReturnFontLibrary(TypesetFontLibrary fonts)
+    {
+        try
+        {
+            var bundled = GetBundledFontPath();
+            fonts.SetRetainedFontPaths([]);
+            fonts.TrySetLatinFont(null);
+            fonts.TrySetMainFont(bundled);
+            fonts.ReleaseSystemFontsExcept(bundled);
+        }
+        catch
+        {
+            fonts.Dispose();
+            return;
+        }
+
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count < MaxPooledFontLibraries)
+            {
+                SharedFontLibraryPool.Push(fonts);
+                return;
+            }
+        }
+        fonts.Dispose();
+    }
+
     internal TypesetFontLibrary FontLibrary
     {
         get
         {
             lock (_fontLibraryGate)
             {
-                return _fontLibrary ??= CreateFontLibrary();
+                return _fontLibrary ??= AcquireFontLibrary();
             }
         }
     }

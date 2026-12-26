@@ -33,7 +33,8 @@ public static class MobileComposition
             UseOfficialCloudSandbox = services.UseOfficialCloudSandbox,
             RequireSyncBuyout = services.RequireSyncBuyout,
             StartupSettings = settings,
-            TtsCacheDirectory = services.TtsCacheDirectory
+            TtsCacheDirectory = services.TtsCacheDirectory,
+            TtsCacheMaximumBytes = 512L * 1024 * 1024
         });
     }
 }

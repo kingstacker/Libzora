@@ -153,7 +153,7 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.snapshot":
                     if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                         return Data();
-                    var pageSnapshot = await reader.NativeCapturePageAsync(session.Token);
+                    var pageSnapshot = await reader.NativeCapturePageAsync(session.Token, preferFastJpeg: true);
                     return pageSnapshot is { } page
                         ? Data(("image", Convert.ToBase64String(page.Image)),
                             ("x", page.Frame.X), ("y", page.Frame.Y),

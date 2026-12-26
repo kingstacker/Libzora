@@ -1,9 +1,10 @@
 namespace Libzora.Mobile;
 
 /// <summary>Versioned idle preparation plan; metadata only, never retained book text or layouts.</summary>
-public sealed class MobileReaderWarmupCatalog
+public sealed class MobileReaderWarmupCatalog(int? maximumBooks = null)
 {
     private readonly object _gate = new();
+    private readonly int? _maximumBooks = maximumBooks is > 0 ? maximumBooks : null;
     private (Guid Id, string Version)[] _books = [];
     private readonly Dictionary<Guid, string> _attempted = [];
 
@@ -11,7 +12,8 @@ public sealed class MobileReaderWarmupCatalog
     {
         lock (_gate)
         {
-            _books = books.DistinctBy(book => book.Id).ToArray();
+            var distinct = books.DistinctBy(book => book.Id);
+            _books = _maximumBooks is { } cap ? distinct.Take(cap).ToArray() : distinct.ToArray();
             var versions = _books.ToDictionary(book => book.Id, book => book.Version);
             foreach (var id in _attempted.Keys.ToArray())
                 if (!versions.TryGetValue(id, out var version) || version != _attempted[id])

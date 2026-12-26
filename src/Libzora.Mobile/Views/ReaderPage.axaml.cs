@@ -45,7 +45,7 @@ public partial class ReaderPage : UserControl
     private EpubReaderDocument? _epubDocument;
     private EpubProgressiveSession? _epubPreparationSession;
     private BookFile? _bookFile;
-    internal Guid? CurrentBookFileId => _bookFile?.Id;
+    public Guid? CurrentBookFileId => _bookFile?.Id;
     private string? _epubPath;
     private int _chapterIndex;
     private int _pdfPage = 1;
@@ -251,6 +251,21 @@ public partial class ReaderPage : UserControl
             // let text use that strip, retaining a small inset inside the safe area.
             BodyBottomPadding = mangaMode ? 0 : (preferences.ReaderProgressDisplay == MobileReaderProgressDisplay.Off ? 8 : null)
         };
+    }
+
+    /// <summary>
+    /// Starts opening the book immediately instead of waiting for Avalonia's
+    /// visual-tree <c>Loaded</c> callback to fire on a later layout frame.
+    /// Idempotent with <see cref="OnLoaded"/>.
+    /// </summary>
+    public void BeginOpen()
+    {
+        if (_started || _disposed) return;
+        _started = true;
+        _shell.ActualThemeVariantChanged += OnAppThemeVariantChanged;
+        ApplyTheme();
+        _shell.Services.SystemBars?.SetEdgeGesturesCaptured(true);
+        _ = OpenAsync();
     }
 
     private async void OnLoaded(object? sender, RoutedEventArgs e)

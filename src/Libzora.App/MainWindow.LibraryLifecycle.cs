@@ -111,6 +111,7 @@ public partial class MainWindow
             InitializeCrossProcessDatabaseWatcher();
             UpdateLibraryUi();
             SetTaskStatus(ViewModel.StatusText);
+            ScheduleDesktopReaderMaintenance();
             if (Environment.GetEnvironmentVariable("LIBZORA_SEND_DIAG") == "1" && ViewModel.Books.Count > 0)
             {
                 _selectedCard = ViewModel.Books[0];
@@ -172,6 +173,57 @@ public partial class MainWindow
             EmptyLibraryMessageText.Text = T("请检查数据目录后重启 Libzora。");
             EmptyLibraryState.IsVisible = true;
         }
+    }
+
+    private int _desktopReaderMaintenanceStarted;
+
+    /// <summary>
+    /// Warms the shared native font pool and prunes stale/oversized reader
+    /// cache directories after startup settles so the first book opens faster
+    /// and desktop cache growth remains bounded.
+    /// </summary>
+    private void ScheduleDesktopReaderMaintenance()
+    {
+        if (Interlocked.Exchange(ref _desktopReaderMaintenanceStarted, 1) != 0) return;
+        var token = _lifetimeCancellation.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(1500), token).ConfigureAwait(false);
+                NativeReaderHost.WarmSharedFontLibrary();
+                token.ThrowIfCancellationRequested();
+
+                var allBooks = await _library.SearchAsync(cancellationToken: token).ConfigureAwait(false);
+                var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var book in allBooks)
+                {
+                    foreach (var file in book.Files)
+                    {
+                        if (!string.IsNullOrWhiteSpace(file.Sha256))
+                            knownHashes.Add(file.Sha256);
+                    }
+                }
+
+                var protectedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (_readerBookFile?.Sha256 is { Length: > 0 } activeSha)
+                    protectedHashes.Add(activeSha);
+
+                ReaderCachePruner.Prune(
+                    _paths,
+                    new ReaderCachePruneOptions(
+                        MaximumBytes: ReaderCachePruner.DefaultDesktopMaximumBytes,
+                        MaximumBooks: ReaderCachePruner.DefaultDesktopMaximumBooks,
+                        KnownBookHashes: knownHashes,
+                        ProtectedBookHashes: protectedHashes),
+                    token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch
+            {
+                // Startup font warmup and cache pruning are best-effort.
+            }
+        }, token);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

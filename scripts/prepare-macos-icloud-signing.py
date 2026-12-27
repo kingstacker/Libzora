@@ -11,7 +11,7 @@ import plistlib
 import re
 
 CONTAINER = "iCloud.com.kingstacker.libzora"
-BETA_CONTAINER = "iCloud.example.invalid.beta"
+BETA_CONTAINER = "iCloud.com.kingstacker.libzora.beta"
 BUNDLE_ID = "io.github.kingstacker.libzora"
 DEFAULT_APP_GROUP = "group.com.kingstacker.libzora"
 TEAM_ID_SUFFIX_RE = re.compile(r"\(([A-Z0-9]{10})\)\s*$")

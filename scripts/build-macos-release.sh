@@ -32,7 +32,7 @@ payload_arch() {
 
 production_accounts=false
 account_deployment=full-beta
-cloud_container=iCloud.example.invalid.beta
+cloud_container=iCloud.com.kingstacker.libzora.beta
 if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   production_accounts=true
   account_deployment=production
@@ -41,7 +41,7 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "$production_accounts" == "false" ]]; then
-  python3 -I "$repo_root/scripts/prepare-private-beta.py" check
+  python3 -I "$repo_root/scripts/check-beta-config.py"
 fi
 source "$repo_root/scripts/dotnet-sdk.sh"
 require_repo_dotnet_sdk "$repo_root"

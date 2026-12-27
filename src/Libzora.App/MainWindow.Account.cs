@@ -73,7 +73,8 @@ public partial class MainWindow
                 appleCredentials: AppleCredentials,
                 isNetworkEnabled: () => _appSettings.NetworkEnabled,
                 restartApplication: RestartApplicationForAccountRegionChange,
-                exportBetaCloud: ExportOfficialCloudBackupAsync);
+                exportBetaCloud: ExportOfficialCloudBackupAsync,
+                showCapsule: (message, success) => ShowSettingsCapsule(message, success ? 2200 : 3200, success));
             _accountCenterView.AccountStateChanged += (_, state) =>
                 PresentAccountSummary(state.Account, state.Membership, state.DeviceStatus, state.OfficialCloud);
             // Signing in changes account/feature state, never the user's storage provider.

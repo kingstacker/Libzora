@@ -10,7 +10,7 @@ namespace Libzora.Tests;
 public sealed class ProductionAccountBoundaryTests : IDisposable
 {
     private const string Production = "https://api.libzora.org";
-    private const string Sandbox = "https://sandbox.example.invalid";
+    private const string Sandbox = "https://sandbox.libzora.org";
     private const string ProdToken = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP";
     private const string SandboxToken = "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS";
     private const string Product = "fixture.libzora.lifetime";
@@ -271,9 +271,9 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         if (!AccountServerEndpoints.IsFullBetaBuild) return;
         Assert.False(AccountServerEndpoints.IsProductionBuild);
         Assert.Equal(Sandbox, AccountServerEndpoints.DefaultServerUrl(AccountRegion.International));
-        Assert.Equal("iCloud.example.invalid.beta", ICloudSyncContainer.Identifier);
-        Assert.Equal("uploads-beta.example.invalid", OfficialCloudEndpoints.Worker(true));
-        Assert.Equal("example-r2-direct-beta", OfficialCloudEndpoints.SandboxR2Bucket);
+        Assert.Equal("iCloud.com.kingstacker.libzora.beta", ICloudSyncContainer.Identifier);
+        Assert.Equal("uploads-beta.libzora.org", OfficialCloudEndpoints.Worker(true));
+        Assert.Equal("example-r2-direct-beta", OfficialCloudEndpoints.OfflineFixtureBetaBucket);
         Assert.True(OfficialCloudEndpoints.AllowsReadPath(
             "/example-r2-direct-beta/official/v3/international/00000000000000000000000000000001", sandbox: true, offlineFixture: true));
         Assert.False(OfficialCloudEndpoints.SupportsWorker(true, "worker", "uploads.legacy.example.invalid", 999, true));
@@ -397,7 +397,7 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
                     version = 1, plan = "cloud", quotaBytes = 5_000_000_000L, usedBytes = 0, pendingBytes = 0, hasHistory = true,
                     expiresAt = today.AddDays(1), uploadEnabled = true, uploadTransport = "worker",
                     uploadHost = expectedOrigin == Production ? "uploads.libzora.org"
-                        : "uploads-beta.example.invalid",
+                        : "uploads-beta.libzora.org",
                     maxObjectBytes = 1_000_000_000
                 }));
             Assert.StartsWith("/api/accounts/devices/", path);

@@ -286,7 +286,7 @@ public partial class AccountCenterView
             await AwaitAvatarOperationSafeAsync();
             ClearPasswords();
             SetAccountStatus(UiText.Get("登录成功。"));
-            await LoadMembershipAsync(sectionOnly: false);
+            await LoadMembershipAsync();
             if (_status?.IsLoggedIn == true && _memberStatus is { } member)
                 AccountSignedIn?.Invoke(this, new(_status, member.Membership));
         }

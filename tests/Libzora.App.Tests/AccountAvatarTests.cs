@@ -116,6 +116,7 @@ public sealed partial class SettingsTests
             foreach (var option in grid.Children.OfType<Button>())
             {
                 Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(option.BorderBrush).Color.A);
+                Assert.Equal(new Thickness(1), option.BorderThickness);
                 var thumbnail = Assert.IsType<Border>(Assert.IsType<StackPanel>(option.Content).Children[0]);
                 Assert.Equal(new Thickness(0), thumbnail.BorderThickness);
             }
@@ -327,7 +328,8 @@ public sealed partial class SettingsTests
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await pageB.PendingAvatarOperation;
             Assert.Null(pageB.SelectedAvatarId);
-            Assert.True(GetB<TextBlock>("StatusText").IsVisible);
+            Assert.False(GetB<TextBlock>("StatusText").IsVisible);
+            Assert.False(string.IsNullOrWhiteSpace(GetB<TextBlock>("StatusText").Text));
 
             // Quota rejection keeps the previous avatar and gives the exact shared daily limit.
             handler.Offline = false;

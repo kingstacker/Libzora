@@ -30,7 +30,7 @@ struct NativeStoreKitOffer: Equatable {
     func acceptsEnvironment(_ environment: String) -> Bool {
         switch scope.serverUrl {
         case "https://api.libzora.org": return environment == "production"
-        case "https://sandbox.example.invalid": return environment == "sandbox"
+        case "https://sandbox.libzora.org": return environment == "sandbox"
         default: return clientEnvironment == "xcode" && environment == "xcode"
         }
     }

@@ -40,7 +40,7 @@ internal static class IOSMobileHost
         if (!AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild
             || NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora"
             || NSBundle.MainBundle.ObjectForInfoDictionary("LibzoraAccountDeployment")?.ToString() != "full-beta"
-            || ICloudSyncContainer.Identifier != "iCloud.example.invalid.beta")
+            || ICloudSyncContainer.Identifier != "iCloud.com.kingstacker.libzora.beta")
             throw new InvalidOperationException("Full Beta distribution policy mismatch.");
 #else
         if (AccountServerEndpoints.IsFullBetaBuild)

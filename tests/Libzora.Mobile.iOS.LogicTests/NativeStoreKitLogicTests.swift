@@ -24,7 +24,7 @@ enum StoreKitLogicTests {
         let productionScope = NativeAccountScope(region: 1, accountId: id.uuidString,
                                                   serverUrl: "https://api.libzora.org", sessionGeneration: 2)
         let sandboxScope = NativeAccountScope(region: 1, accountId: id.uuidString,
-                                               serverUrl: "https://sandbox.example.invalid", sessionGeneration: 2)
+                                               serverUrl: "https://sandbox.libzora.org", sessionGeneration: 2)
         guard let production = config.offer(for: productionScope),
               let sandbox = config.offer(for: sandboxScope) else { fatalError("missing scoped fixture") }
         precondition(production.acceptsEnvironment("production"))

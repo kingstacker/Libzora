@@ -13,64 +13,13 @@
 
 **客户端当前状态**：`src/Libzora.Core/AccountAvailability.cs` 中 `RegistrationAvailable` 与 `EnforceSyncEntitlements` 均返回 `false`。因此当前构建的注册入口提示暂未上线，自备 S3 / WebDAV 同步不校验账号权益，全部功能免费。部署账号服务并经联调后，将两项改为 `true` 并重新构建客户端，才会开放注册并启用同步权益校验。
 
-## 1. 客户端：只改一处两区默认地址
+## 1. 客户端环境选择
 
-所有客户端前端共用 `src/Libzora.Core/AccountServerEndpoints.cs`：
+桌面 Debug 和预发布包使用 Beta。正式打包脚本通过 `Release` 和 `LibzoraProductionAccounts=true` 选择生产。iOS 真机调试及 TestFlight 走 [Beta 构建入口](ios-testflight.md)，App Store 独立构建。
 
-| 字段 | 当前默认值 | 说明 |
-| --- | --- | --- |
-| `ChinaDefaultServerUrl` | `http://127.0.0.1:5088` | 中国区配置保持不变，正式部署时使用独立 HTTPS 基址 |
-| `InternationalDefaultServerUrl` | `https://api.libzora.org` | 国际区账号服务的 HTTPS 基址 |
+国际区账号地址由 `src/Libzora.Core/AccountServerEndpoints.cs` 固定。Beta 使用 `https://sandbox.libzora.org`，生产使用 `https://api.libzora.org`。两个通道都忽略账号地址环境变量，分别保存会话，禁止跨环境复用令牌。中国区仍仅提供本地功能。只在显式桌面 Debug 测试模式 `-p:LibzoraDesktopFixture=true` 下使用本机测试服务和独立数据目录。
 
-修改这两个常量后重新构建要分发的客户端即可；不需要在桌面、共享移动端和原生 iOS 前端
-分别搜索替换地址。它们是直接编译的 C# 值，不依赖程序集反射或运行时读取外部配置文件。
-示例仅为不可访问的虚构域名：
-
-```csharp
-public const string ChinaDefaultServerUrl = "https://accounts-cn.example.invalid";
-public const string InternationalDefaultServerUrl = "https://accounts-intl.example.invalid";
-```
-
-`LocalDevelopmentServerUrl` 是客户端仓库里 SQLite **协议测试服务**的固定监听默认值，
-不要跟随正式域名修改。正式 PostgreSQL 服务在独立的 `~/Desktop/Libzora_server` 项目中。
-
-### 不重建的运行覆盖
-
-进程环境变量优先于编译默认值，分别覆盖对应区域：
-
-- `LIBZORA_ACCOUNT_SERVER_CHINA`
-- `LIBZORA_ACCOUNT_SERVER_INTERNATIONAL`
-
-例如在 macOS 终端启动本机 Debug 客户端：
-
-```sh
-env LIBZORA_ACCOUNT_SERVER_CHINA=http://127.0.0.1:5088 \
-    LIBZORA_ACCOUNT_SERVER_INTERNATIONAL=http://127.0.0.1:5089 \
-    ./src/Libzora.Desktop.MacOS/bin/Debug/net10.0/Libzora
-```
-
-Finder 启动的应用通常不会继承终端变量；iOS/Android 分发版应修改编译默认值，开发运行
-也可在其启动环境里设置变量。这里没有单独的构建属性或开关，不会加入生产授权绕过。
-
-地址只允许 HTTP/HTTPS，不允许嵌入用户名、密码、查询参数或片段。公网必须 HTTPS；
-明文 HTTP 仅限回环开发地址和 Android 开发机别名 `10.0.2.2`。变量**未设置**才使用编译
-默认值；设置为空或设置非法地址会明确报配置错误，不会静默回退或打印错误值。
-
-### 已安装客户端如何更新地址
-
-本机 `data/account-session.json` 的每区连接可包含非敏感标记 `usesDefaultServerUrl`：
-
-- 未登录且使用默认地址：跟随本次启动的对应区域默认值；退出登录后的下一次状态读取也会更新。
-- 已保存的自定义地址：继续使用该地址，不被部署默认值覆盖。
-- 已登录会话：始终绑定保存的原服务器，验证会话、退出登录和权益请求都不会把旧令牌
-  发到新域名。先退出旧服务，再连接新服务；新默认值不能迁移账号数据库、权益或自备存储内容。
-- 旧记录没有标记时，只把该区域已知的本机开发默认地址视为默认；自定义 HTTPS 地址、
-  非默认端口或带基路径的连接保留。显式 `false` 的本机连接也保留。
-
-标记与账号会话一样只留在设备上，不进入便携备份或云同步。即使新默认配置非法，本机
-退出登录仍先清除令牌，再在后续状态读取时报告配置错误。
-
-修改默认域名不等于迁移账号或权益，不能据此承诺线上迁移已完成。用户自备存储仍沿用独立的区域命名空间、凭据和加密密钥；同步密钥由用户自行保管，账号服务不接收、不保管、不提供找回。已有旧加密格式的只读兼容见[快照兼容约定](s3-snapshot-compatibility.md)。
+发布校验与离线测试见 [客户端发布指南](client-release.md)。
 
 ## 2. 独立服务端：部署字段
 

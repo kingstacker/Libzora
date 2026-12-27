@@ -22,13 +22,13 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
     private readonly string _root = TestHelpers.CreateTempDirectory();
 
     [Theory]
-    [InlineData(AccountRegion.International, "https://sandbox.example.invalid/", true)]
-    [InlineData(AccountRegion.China, "https://sandbox.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.libzora.org/", true)]
+    [InlineData(AccountRegion.China, "https://sandbox.libzora.org/", false)]
     [InlineData(AccountRegion.International, "https://api.libzora.org/", false)]
-    [InlineData(AccountRegion.International, "https://sandbox.example.invalid:8443/", false)]
-    [InlineData(AccountRegion.International, "https://sandbox.example.invalid/legacy", false)]
-    [InlineData(AccountRegion.International, "https://sandbox.example.invalid.example.invalid/", false)]
-    [InlineData(AccountRegion.International, "http://sandbox.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.libzora.org:8443/", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.libzora.org/legacy", false)]
+    [InlineData(AccountRegion.International, "https://sandbox.libzora.org.example.invalid/", false)]
+    [InlineData(AccountRegion.International, "http://sandbox.libzora.org/", false)]
     public void QaAccountOriginNeverFallsThroughToAnotherService(AccountRegion region, string address, bool accepted) =>
         Assert.Equal(accepted, OfficialCloudQaProviderFactory.IsSandboxAccountEndpoint(region, new(address)));
 
@@ -36,12 +36,12 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
     public void MeteredReadUrisRemainPinnedAndRejectRedirectAndRegionSwivels()
     {
         var ticket = "eyJpZCI6IjEyMyJ9." + new string('A', 43);
-        var good = new Uri("https://uploads-beta.example.invalid/v1/objects?ticket=" + ticket);
+        var good = new Uri("https://uploads-beta.libzora.org/v1/objects?ticket=" + ticket);
         Assert.Equal(good, OfficialCloudQaObjectStore.PinnedDownloadUri(good));
         foreach (var wrong in new[] { good.AbsoluteUri + "&target=https://example.invalid",
-            good.AbsoluteUri + "#fragment", good.AbsoluteUri.Replace("uploads-beta.example.invalid", "uploads.libzora.org"),
+            good.AbsoluteUri + "#fragment", good.AbsoluteUri.Replace("uploads-beta.libzora.org", "uploads.libzora.org"),
             good.AbsoluteUri.Replace("https://", "http://"), good.AbsoluteUri.Replace("/v1/objects", "/v1/parts"),
-            good.AbsoluteUri.Replace("uploads-beta.example.invalid", "uploads-beta.example.invalid:8443") })
+            good.AbsoluteUri.Replace("uploads-beta.libzora.org", "uploads-beta.libzora.org:8443") })
             Assert.Throws<InvalidDataException>(() => OfficialCloudQaObjectStore.PinnedDownloadUri(new Uri(wrong)));
     }
 
@@ -82,7 +82,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests : IDisposable
         using var accountHttp = CreateAccountClient(bookId, (request, _) =>
         {
             var url = request.RequestUri!;
-            Assert.Equal("sandbox.example.invalid", url.Host);
+            Assert.Equal("sandbox.libzora.org", url.Host);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("international", Assert.Single(request.Headers.GetValues("X-Libzora-Region")));
             if (url.AbsolutePath.EndsWith("/objects", StringComparison.Ordinal))

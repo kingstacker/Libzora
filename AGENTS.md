@@ -59,6 +59,22 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
   - Account regions (CN / International) are strictly isolated: never copy, merge, or fall back across regions.
 - **No sensitive/internal copy in public docs**: keep READMEs and user-facing pages focused on product features, installation, and usage — omit internal workflows or operational copy.
 
+### Account environments and credentials
+
+- Public API and upload Worker origins and CloudKit container identifiers belong in
+  client source. Pin real R2 bucket names by SHA-256 digest only. Keep credentials,
+  signing material and server secrets out of source and client bundles.
+- Keep Beta and production sessions, entitlements, purchase receipts and official
+  cloud data separate within each region. Never retry against the other environment
+  or add a runtime environment switch. Preserve the server-side access checks.
+- Beta uses `account-session-full-beta.json` and production uses
+  `account-session-production.json`. Keep existing credentials readable only in
+  their original scope when changing storage. On macOS these separate files
+  currently share a local Keychain protection key. Do not delete or rotate it
+  during a rebuild or upgrade.
+- Preserve local books, reading progress, dictionaries and sync settings across
+  builds. Never migrate account data or enable sync as a side effect of packaging.
+
 ## 4. Cross-layer checklists (common pitfalls)
 
 - **Changelogs are maintained only when preparing a stable release**: ordinary
@@ -95,6 +111,50 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
   - Update `docs/code-map.md` whenever adding or splitting files.
 
 ## 5. Build, test & known gotchas
+
+### Choose the build channel
+
+Build directly from the current checkout, including pending edits for local previews.
+The client no longer needs `private-beta.json`, `prepare-private-beta.py` or a
+source copy with substituted endpoints. Keep release review and signing requirements
+in [the release guide](docs/client-release.md).
+
+| Request | Default action |
+| --- | --- |
+| “打开最新版” or “运行调试版” | Build and open the host desktop Debug executable using Full Beta. |
+| “生成完整桌面版” or a desktop development package | Use the host packaging script with Release and a prerelease version such as `X.Y.Z-dev.N` or `X.Y.Z-beta.N` for Full Beta. |
+| iOS device development or TestFlight | Use `scripts/build-ios-full-beta.py` and the [iOS signing guide](docs/ios-testflight.md). Both use Beta. Device Debug uses CloudKit Development and TestFlight uses Production in the Beta container. |
+| Explicit stable desktop release | Use the reviewed GitHub Actions release workflow. A plain `X.Y.Z` selects production in desktop packaging scripts. |
+| Explicit iOS App Store build | Follow the separate production signing and review process. Never promote a Beta artifact. |
+
+- Raw desktop builds default to Full Beta even in Release. Production requires
+  Release and `LibzoraProductionAccounts=true`. Never select production for a
+  routine preview. Use `LibzoraDesktopFixture=true` only for explicit local Debug
+  fixtures with isolated test data. Automated tests should use mock services.
+- `AccountServerEndpoints.cs` fixes the International origins at
+  `https://sandbox.libzora.org` (Beta) and `https://api.libzora.org` (production).
+  Run `python3 -I scripts/check-beta-config.py` to check cross-platform configuration
+  offline. Desktop publish runs `scripts/verify-desktop-channel.cs` to check the
+  actual assembly channel and origins. Resolve any mismatch before delivery.
+
+### Complete macOS desktop builds
+
+1. After SDK and workload setup below, run `scripts/build-macos-release.sh` with
+   a prerelease version, a fresh output directory and the host RID (`osx-x64`
+   on Intel or `osx-arm64` on Apple Silicon). Check the self-contained app includes
+   Calibre, MCP, MTP, WidgetKit, TTS and bundled plugins.
+2. Keep the DMG. For a runnable `.app`, mount it read-only and copy the installer's
+   `Contents/Helpers/Libzora.app` with `ditto` to the build output, then unmount.
+   Avoid overwriting an installed copy. Verify `LibzoraAccountDeployment` in
+   `Contents/Info.plist` and run `codesign --verify --deep --strict` on the app.
+3. When asked to open it, check for an existing instance first. Quit it gracefully
+   if needed, respecting unsaved work. Launch the exact new path and verify the
+   running executable and visible window. A second launch can activate an old build.
+4. Report the artifact path, channel, signing identity type and notarization status
+   separately. State when the build lacks iCloud authorization or an actual login
+   was not tested.
+
+### SDK and validation
 
 The .NET SDK and workload set are pinned in `global.json` (currently both
 **10.0.405**, with SDK roll-forward disabled), selecting .NET runtime **10.0.16**

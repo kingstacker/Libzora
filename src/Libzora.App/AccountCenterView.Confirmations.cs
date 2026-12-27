@@ -58,7 +58,8 @@ public partial class AccountCenterView
         {
             var revoked = await _accounts.SignOutAsync(_lifetime.Token, revokeRemote: IsNetworkEnabled, expectedScope: scope);
             Present(await _accounts.GetStatusAsync(cancellationToken: _lifetime.Token));
-            SetAccountStatus(UiText.Get(revoked ? "已退出登录。" : "已在本机退出；服务器暂时不可用，远端会话将在到期后失效。"), !revoked);
+            var message = UiText.Get(revoked ? "已退出登录。" : "已在本机退出；服务器暂时不可用，远端会话将在到期后失效。");
+            SetAccountStatus(message, !revoked);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

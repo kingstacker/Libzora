@@ -73,7 +73,9 @@ public sealed partial class SettingsTests
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
-        var dialog = new AccountCenterView(service, registrationAvailable: true);
+        var capsuleNotices = new List<(string Message, bool Success)>();
+        var dialog = new AccountCenterView(service, registrationAvailable: true,
+            showCapsule: (message, success) => capsuleNotices.Add((message, success)));
         try
         {
             MountAccountCenter(scope, dialog);
@@ -111,7 +113,8 @@ public sealed partial class SettingsTests
             Assert.Equal(Libzora.Core.AccountRegion.International, (await service.GetStatusAsync()).Region);
             Assert.Equal(Libzora.Core.UiText.Get("国际区"), Get<TextBlock>("AccountRegionText").Text);
             Assert.Equal("reader@example.invalid", (await service.GetStatusAsync()).User!.Email);
-            Assert.True(Get<TextBox>("ProfileEmailBox").IsReadOnly);
+            Assert.Equal("reader@example.invalid", Get<TextBlock>("ProfileEmailText").Text);
+            Assert.Null(dialog.FindControl<TextBox>("ProfileEmailBox"));
             Assert.Equal(Libzora.Core.AccountRegion.International, handler.LastRequestRegion);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);
             Assert.Equal("", Get<TextBox>("ConfirmPasswordBox").Text);
@@ -121,6 +124,9 @@ public sealed partial class SettingsTests
             Get<Button>("SignOutButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<StackPanel>("SignInPanel").IsVisible);
             Assert.True(handler.Revoked);
+            Assert.Contains(capsuleNotices, notice => notice.Message == UiText.Get("已退出登录。") && notice.Success);
+            Assert.Equal(UiText.Get("已退出登录。"), Get<TextBlock>("StatusText").Text);
+            Assert.False(Get<TextBlock>("StatusText").IsVisible);
             Assert.False((await service.GetStatusAsync()).IsLoggedIn);
         }
         finally { UnmountAccountCenter(scope, dialog); }
@@ -567,12 +573,13 @@ public sealed partial class SettingsTests
             Assert.Equal("fictional_member", (await accounts.GetStatusAsync()).User!.Username);
             Assert.True(Get<Button>("ProfileSaveButton").IsEnabled);
             Get<TextBox>("ProfileUsernameBox").Text = "renamed_reader";
-            Assert.True(Get<TextBox>("ProfileEmailBox").IsReadOnly);
+            Assert.Equal("member@example.invalid", Get<TextBlock>("ProfileEmailText").Text);
+            Assert.Null(dialog.FindControl<TextBox>("ProfileEmailBox"));
             Get<TextBox>("ProfilePasswordBox").Text = MembershipHttpHandler.Password;
             Get<Button>("ProfileSaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => Get<Border>("AccountSettingsCard").IsEnabled && Get<TextBlock>("UsernameText").Text == "renamed_reader");
             Assert.Equal("member@example.invalid", (await accounts.GetStatusAsync()).User!.Email);
-            Assert.Equal("member@example.invalid", Get<TextBox>("ProfileEmailBox").Text);
+            Assert.Equal("member@example.invalid", Get<TextBlock>("ProfileEmailText").Text);
             Assert.Equal("", Get<TextBox>("ProfilePasswordBox").Text);
             Get<TextBox>("CurrentPasswordBox").Text = MembershipHttpHandler.Password;
             Get<TextBox>("NewPasswordBox").Text = "fictional-new-reader-password";
@@ -819,14 +826,16 @@ public sealed partial class SettingsTests
             Get<Button>("DevicesRetryButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await handler.DevicesStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(Get<StackPanel>("MembershipPanel").IsEnabled);
-            Assert.True(Get<ProgressBar>("MembershipLoadingBar").IsVisible);
-            Assert.False(Get<ProgressBar>("LoadingIndicator").IsVisible);
+            Assert.Contains("spinning", Get<Button>("MembershipRefreshButton").Classes);
+            Assert.Null(page.FindControl<ProgressBar>("MembershipLoadingBar"));
+            Assert.Null(page.FindControl<ProgressBar>("LoadingIndicator"));
             Assert.True(Get<Button>("SignOutButton").IsEnabled);
             Assert.True(Get<Border>("AccountSettingsCard").IsEnabled);
             Assert.True(Get<StackPanel>("RegionPanel").IsEnabled);
 
             handler.ReleaseDevices.TrySetResult(true);
             await Until(() => Get<StackPanel>("MembershipPanel").IsEnabled && !Get<Button>("DevicesRetryButton").IsVisible);
+            Assert.DoesNotContain("spinning", Get<Button>("MembershipRefreshButton").Classes);
             Assert.False(Get<TextBlock>("StatusText").IsVisible);
             Assert.Equal(UiText.Get("已登录设备 · {0} 台", 2), Get<Expander>("DevicesExpander").Header);
             Assert.False(Get<Button>("DevicesRetryButton").IsVisible);
@@ -884,7 +893,7 @@ public sealed partial class SettingsTests
         try
         {
             MountAccountCenter(scope, page);
-            await Until(() => Get<TextBlock>("StatusText").IsVisible && Get<Button>("DevicesRetryButton").IsVisible);
+            await Until(() => !string.IsNullOrWhiteSpace(Get<TextBlock>("StatusText").Text) && Get<Button>("DevicesRetryButton").IsVisible);
             AssertNoRetiredAccountControls(page);
             Assert.True(Get<Border>("AccountCard").IsVisible);
             Assert.Equal(UiText.Get("会员信息暂不可用"), Get<TextBlock>("MembershipSummary").Text);
@@ -1091,7 +1100,7 @@ public sealed partial class SettingsTests
 
             AssertNoRetiredAccountControls(page);
             Assert.Equal(UiText.Get("3–32 位字母、数字、点、下划线或连字符"), ToolTip.GetTip(Get<TextBox>("ProfileUsernameBox"))?.ToString());
-            var emailTip = ToolTip.GetTip(Get<TextBox>("ProfileEmailBox"))?.ToString() ?? "";
+            var emailTip = ToolTip.GetTip(Get<TextBlock>("ProfileEmailText"))?.ToString() ?? "";
             Assert.Contains(UiText.Get("注册邮箱不可修改。"), emailTip);
             Assert.Contains(UiText.Get("注册邮箱尚未验证。验证后可找回密码。"), emailTip);
 

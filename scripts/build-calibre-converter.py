@@ -61,6 +61,7 @@ MACOS_REMOVE_PATTERNS = [
     "Frameworks/QtWebEngineQuick.framework",
     "Frameworks/QtWebChannel.framework",
     # ONNX / Piper / Espeak TTS (~62 MB)
+    "Frameworks/plugins/seq2seq.so",  # Editor-only plugin requires the removed ONNX library.
     "Frameworks/libonnxruntime*.dylib",
     "Frameworks/libespeak-ng*.dylib",
     "Frameworks/QtTextToSpeech.framework",

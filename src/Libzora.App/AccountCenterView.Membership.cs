@@ -31,7 +31,7 @@ public partial class AccountCenterView
             cts.Dispose();
         }
         _membershipLoading = false;
-        if (MembershipLoadingBar is not null) MembershipLoadingBar.IsVisible = false;
+        UpdateRefreshSpinState();
     }
 
     private void MarkMembershipUnavailable(string message)
@@ -41,7 +41,7 @@ public partial class AccountCenterView
         PresentMembershipState();
     }
 
-    private async Task LoadMembershipAsync(bool sectionOnly)
+    private async Task LoadMembershipAsync()
     {
         if (_membership is null || _status?.IsLoggedIn != true || !MembershipPanel.IsVisible) return;
         if (!IsNetworkEnabled)
@@ -57,7 +57,7 @@ public partial class AccountCenterView
         _membershipLoading = true;
         _membershipState = MembershipLoadState.Loading;
         _membershipError = "";
-        MembershipLoadingBar.IsVisible = sectionOnly;
+        UpdateRefreshSpinState();
         UpdateMembershipInteractiveState();
         PresentMembershipState();
 
@@ -103,7 +103,7 @@ public partial class AccountCenterView
             if (generation == _membershipGeneration)
             {
                 _membershipLoading = false;
-                MembershipLoadingBar.IsVisible = false;
+                UpdateRefreshSpinState();
                 UpdateMembershipInteractiveState();
                 PresentMembershipState();
             }
@@ -396,7 +396,7 @@ public partial class AccountCenterView
     {
         if (_busy || _membershipLoading) return;
         if (!EnsureNetworkEnabledForAction()) return;
-        await LoadMembershipAsync(sectionOnly: true);
+        await LoadMembershipAsync();
     }
 
     private async void OnKickDeviceClick(object? sender, RoutedEventArgs e)
@@ -415,7 +415,7 @@ public partial class AccountCenterView
         {
             await _membership.KickAsync(device, _lifetime.Token, scope);
             Present(await _accounts!.GetStatusAsync(cancellationToken: _lifetime.Token));
-            await LoadMembershipAsync(sectionOnly: false);
+            await LoadMembershipAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

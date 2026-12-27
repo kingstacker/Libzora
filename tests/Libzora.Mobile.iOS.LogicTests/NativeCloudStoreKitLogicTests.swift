@@ -4,7 +4,7 @@ import Foundation
 enum CloudStoreKitLogicTests {
     static func main() throws {
         let token = UUID()
-        let sandbox = "https://sandbox.example.invalid"
+        let sandbox = "https://sandbox.libzora.org"
         func scope(_ region: Int = 1, _ origin: String = sandbox, _ id: UUID = token, _ generation: Int64 = 3) -> NativeAccountScope {
             .init(region: region, accountId: id.uuidString, serverUrl: origin, sessionGeneration: generation)
         }
@@ -71,7 +71,7 @@ enum CloudStoreKitLogicTests {
         let missing = try? JSONDecoder().decode(NativeCloudStoreKitAcknowledgement.self, from: Data("{}".utf8))
         precondition(missing == nil)
 
-        let restoreA = NativeAccountScope(region: 1, accountId: "synthetic-A", serverUrl: "https://sandbox.example.invalid", sessionGeneration: 4)
+        let restoreA = NativeAccountScope(region: 1, accountId: "synthetic-A", serverUrl: "https://sandbox.libzora.org", sessionGeneration: 4)
         let restoreB = NativeAccountScope(region: 1, accountId: "synthetic-B", serverUrl: restoreA.serverUrl, sessionGeneration: 4)
         let restoreNewLogin = NativeAccountScope(region: 1, accountId: "synthetic-A", serverUrl: restoreA.serverUrl, sessionGeneration: 5)
         let restoreElsewhere = NativeAccountScope(region: 1, accountId: "synthetic-A", serverUrl: "https://other.example.invalid", sessionGeneration: 4)

@@ -310,7 +310,7 @@
     </Style>
   </UserControl.Styles>
   <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" RowDefinitions="Auto,*" RowSpacing="14">
-    <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
+    <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
       <StackPanel Spacing="3" VerticalAlignment="Center">
         <TextBlock Name="AccountPageTitle" Text="{DynamicResource Ui.Account.Center}" Classes="pageTitle" />
         <TextBlock Name="AccountPageSubtitle" Classes="pageDescription" />
@@ -328,13 +328,10 @@
         <Button Name="MembershipRefreshButton" Classes="quiet libraryToolbar" VerticalAlignment="Center" IsVisible="False"
                 Click="OnMembershipRefreshClick" ToolTip.Tip="{DynamicResource Ui.Account.Refresh}"
                 AutomationProperties.Name="{DynamicResource Ui.Account.Refresh}">
-          <Path Classes="accountIcon" Data="{StaticResource AccountRefreshGeometry}" />
+          <Path Name="MembershipRefreshIcon" Classes="accountIcon" Data="{StaticResource AccountRefreshGeometry}" />
         </Button>
       </StackPanel>
-      <TextBlock Name="StatusText" Grid.Row="2" Grid.ColumnSpan="2" Classes="pageDescription" Margin="0,8,0,0"
-                 IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
-      <ProgressBar Name="LoadingIndicator" Grid.Row="3" Grid.ColumnSpan="2" Height="2" Margin="0,8,0,0"
-                   IsIndeterminate="True" IsVisible="False" Foreground="{DynamicResource InkBrush}" Background="Transparent" />
+      <TextBlock Name="StatusText" Grid.Row="2" Grid.ColumnSpan="2" Classes="pageDescription" IsVisible="False" />
     </Grid>
     <ScrollViewer Name="AccountScrollViewer" Classes="settingsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto" Padding="0,0,12,20">
@@ -602,8 +599,6 @@
           </StackPanel>
         </Border>
         <StackPanel Name="MembershipPanel" IsVisible="False" Spacing="0">
-          <ProgressBar Name="MembershipLoadingBar" Height="2" IsIndeterminate="True" IsVisible="False"
-                       Foreground="{DynamicResource InkBrush}" Background="Transparent" />
           <Border Name="DevicesCard" Classes="accountSection expanderSection">
             <Grid>
               <TextBlock Name="DevicesTitleText" Text="{DynamicResource Ui.Account.SignedInDevices}" IsVisible="False" />
@@ -650,9 +645,15 @@
                   <StackPanel Name="ProfileEmailFieldPanel" Grid.Row="0" Grid.Column="1" Spacing="6">
                     <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                      <TextBox Name="ProfileEmailBox" IsReadOnly="True" PlaceholderText="{DynamicResource Ui.Account.NoEmail}"
-                               TextInputOptions.IsSensitive="True" Background="{DynamicResource SoftHoverBrush}"
-                               Foreground="{DynamicResource MutedInkBrush}" />
+                      <Border Name="ProfileEmailDisplay" MinHeight="38" VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center">
+                          <TextBlock Name="ProfileEmailText" FontSize="14" Foreground="{DynamicResource MutedInkBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsVisible="False" />
+                          <TextBlock Name="ProfileEmailPlaceholderText" Text="{DynamicResource Ui.Account.NoEmail}"
+                                     FontSize="14" Foreground="{DynamicResource MutedInkBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
+                      </Border>
                       <Button Name="SendEmailCodeButton" Grid.Column="1" Content="{DynamicResource Ui.Account.SendEmailCode}"
                               Classes="accountInlineRetry" VerticalAlignment="Center" Click="OnSendEmailCodeClick" IsVisible="False"
                               AutomationProperties.Name="{DynamicResource Ui.Account.SendEmailCode}" />

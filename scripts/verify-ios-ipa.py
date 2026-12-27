@@ -29,7 +29,7 @@ REQUIRED_FRAMEWORKS = (
     ("libHarfBuzzSharp.framework", "libHarfBuzzSharp"),
 )
 ICLOUD_CONTAINER = "iCloud.com.kingstacker.libzora"
-BETA_ICLOUD_CONTAINER = "iCloud.example.invalid.beta"
+BETA_ICLOUD_CONTAINER = "iCloud.com.kingstacker.libzora.beta"
 VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 

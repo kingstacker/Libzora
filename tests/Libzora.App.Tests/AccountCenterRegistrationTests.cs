@@ -320,8 +320,8 @@ public sealed partial class SettingsTests
         await Until(() => !scope.Get<Control>("MessageOverlay").IsVisible);
 
         Assert.Contains("中国区账号功能暂未上线", Get<TextBlock>("AccountPageSubtitle").Text);
-        Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
-        Assert.Contains("中国区账号注册与登录功能暂未上线", Get<TextBlock>("RegistrationNoticeText").Text);
+        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.True(string.IsNullOrEmpty(Get<TextBlock>("StatusText").Text));
         Assert.Null(page.FindControl<TextBlock>("RegisterSubtitle"));
         Assert.False(Get<TextBox>("RegistrationEmailBox").IsEnabled);
         Assert.False(Get<TextBox>("UsernameBox").IsEnabled);
@@ -341,7 +341,7 @@ public sealed partial class SettingsTests
         // Login mode in China also stays gated and shows the popup on attempt.
         Get<ComboBox>("ModeBox").SelectedIndex = 0;
         await Render();
-        Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+        Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
         Assert.False(Get<Button>("ForgotPasswordButton").IsVisible);
         Assert.Equal(UiText.Get("暂未上线"), Get<Button>("SubmitButton").Content);
         Click("SubmitButton");

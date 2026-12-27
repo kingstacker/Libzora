@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -21,6 +22,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private readonly Func<bool>? _isNetworkEnabled;
     private readonly Action? _restartApplication;
     private readonly Func<AccountChangeScope, string, CancellationToken, Task<AppBackupExportResult>>? _exportBetaCloud;
+    private readonly Action<string, bool>? _showCapsule;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _refreshCancellation;
     private bool _sessionRefreshing;
@@ -33,7 +35,12 @@ public partial class AccountCenterView : UserControl, IDisposable
     private bool _emailCodeSent;
     private (AccountRegion Region, string ServerUrl, string Identifier)? _resetContext;
     private readonly global::Libzora.AccountMailCooldown _mailCooldown = new();
+    private readonly RotateTransform _refreshRotation = new();
+    private DispatcherTimer? _refreshSpinTimer;
+    private bool _refreshSpinning;
     private Task? _refreshTask;
+
+    internal bool IsRefreshSpinning => _refreshSpinning;
 
     internal event EventHandler<AccountStateChangedEventArgs>? AccountStateChanged;
     // Authentication notification only; never requests provider selection or sync.
@@ -56,6 +63,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         InitializeKeyboardSubmission();
         PresentAccountSubtitles();
         MembershipAvatarIcon.Data = AccountVisuals.User;
+        MembershipRefreshIcon.RenderTransform = _refreshRotation;
+        MembershipRefreshIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
         SizeChanged += (_, args) => ApplyResponsiveLayout(args.NewSize.Width);
         PresentMembershipState();
     }
@@ -64,7 +73,8 @@ public partial class AccountCenterView : UserControl, IDisposable
         bool? registrationAvailable = null, IAppleSignInProvider? appleSignIn = null,
         Func<string, string, Task>? showNoticeDialog = null, AppleCredentialIdentifierStore? appleCredentials = null,
         Func<bool>? isNetworkEnabled = null, Action? restartApplication = null,
-        Func<AccountChangeScope, string, CancellationToken, Task<AppBackupExportResult>>? exportBetaCloud = null) : this()
+        Func<AccountChangeScope, string, CancellationToken, Task<AppBackupExportResult>>? exportBetaCloud = null,
+        Action<string, bool>? showCapsule = null) : this()
     {
         _registrationAvailableOverride = registrationAvailable;
         _appleSignIn = appleSignIn;
@@ -73,6 +83,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         _isNetworkEnabled = isNetworkEnabled;
         _restartApplication = restartApplication;
         _exportBetaCloud = exportBetaCloud;
+        _showCapsule = showCapsule;
         _accounts = accounts;
         accounts.CaptchaProvider = ShowAccountCaptchaAsync;
         _avatarStore = new AccountAvatarStore(accounts.InstallationPaths);
@@ -225,6 +236,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _refreshCancellation = refresh;
         _sessionRefreshing = true;
+        UpdateRefreshSpinState();
         ClearOfficialCloudStorage();
         SetBusy(true);
         var ownsBusy = true;
@@ -266,18 +278,45 @@ public partial class AccountCenterView : UserControl, IDisposable
         {
             if (ReferenceEquals(_refreshCancellation, refresh)) _refreshCancellation = null;
             _sessionRefreshing = false;
+            UpdateRefreshSpinState();
             _loaded = true;
             if (ownsBusy) SetBusy(false);
             else UpdateMembershipInteractiveState();
         }
         if (shouldLoadMembership && !refresh.IsCancellationRequested)
-            await LoadMembershipAsync(sectionOnly: true);
+            await LoadMembershipAsync();
     }
 
     private void CancelAccountRefresh()
     {
         _refreshCancellation?.Cancel();
         _sessionRefreshing = false;
+        UpdateRefreshSpinState();
+    }
+
+    private void UpdateRefreshSpinState()
+    {
+        var spinning = _sessionRefreshing || _membershipLoading;
+        if (MembershipRefreshButton is null || MembershipRefreshIcon is null) return;
+        if (_refreshSpinning == spinning) return;
+        _refreshSpinning = spinning;
+        MembershipRefreshButton.Classes.Set("spinning", spinning);
+        if (spinning)
+        {
+            if (_refreshSpinTimer is null)
+            {
+                _refreshSpinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+                _refreshSpinTimer.Tick += (_, _) =>
+                    _refreshRotation.Angle = (_refreshRotation.Angle + 12) % 360;
+            }
+            _refreshRotation.Angle = 0;
+            _refreshSpinTimer.Start();
+        }
+        else
+        {
+            _refreshSpinTimer?.Stop();
+            _refreshRotation.Angle = 0;
+        }
     }
 
     internal void NotifyNetworkSettingsChanged()
@@ -342,7 +381,10 @@ public partial class AccountCenterView : UserControl, IDisposable
         EmailVerifiedDot.IsVisible = emailVerified;
         EmailVerifiedText.IsVisible = emailVerified;
         ProfileUsernameBox.Text = status.User?.Username ?? "";
-        ProfileEmailBox.Text = status.User?.Email ?? "";
+        var email = status.User?.Email ?? "";
+        ProfileEmailText.Text = email;
+        ProfileEmailText.IsVisible = !string.IsNullOrWhiteSpace(email);
+        ProfileEmailPlaceholderText.IsVisible = string.IsNullOrWhiteSpace(email);
         SyncAvatarForAccount(status);
         PresentSecuritySections();
         PresentMembershipState();
@@ -415,7 +457,7 @@ public partial class AccountCenterView : UserControl, IDisposable
         var verificationHint = available
             ? UiText.Get(verified ? "注册邮箱已验证。" : "注册邮箱尚未验证。验证后可找回密码。")
             : UiText.Get("此账号未设置注册邮箱，无法验证或找回密码。");
-        ToolTip.SetTip(ProfileEmailBox, available
+        ToolTip.SetTip(ProfileEmailText, available
             ? UiText.Get("注册邮箱不可修改。") + "\n" + verificationHint
             : verificationHint);
         ToolTip.SetTip(SendEmailCodeButton, verificationHint);
@@ -437,7 +479,6 @@ public partial class AccountCenterView : UserControl, IDisposable
         AvatarPickerButton.IsEnabled = !value;
         if (value) CloseAvatarPicker();
         AccountSettingsCard.IsEnabled = !value;
-        LoadingIndicator.IsVisible = value;
         UpdateAuthInputState();
         UpdateMembershipInteractiveState();
         UpdateRegistrationCountdown();
@@ -455,6 +496,8 @@ public partial class AccountCenterView : UserControl, IDisposable
     {
         StatusText.Text = message;
         StatusText.Classes.Set("accountStatusError", isError && !string.IsNullOrWhiteSpace(message));
+        if (!string.IsNullOrWhiteSpace(message))
+            _showCapsule?.Invoke(message, !isError);
     }
 
     private void ApplyResponsiveLayout(double width)
@@ -521,10 +564,9 @@ public partial class AccountCenterView : UserControl, IDisposable
         var registrationAvailable = IsRegistrationAvailable;
         SignInHeading.IsVisible = !Register;
         RegisterHeading.IsVisible = Register;
-        RegistrationNoticeBorder.IsVisible = !regionAvailable || Register;
-        RegistrationNoticeText.Text = !regionAvailable
-            ? UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。")
-            : registrationAvailable ? UiText.Get("国际区注册内测中。")
+        RegistrationNoticeBorder.IsVisible = regionAvailable && Register;
+        RegistrationNoticeText.Text = registrationAvailable
+            ? UiText.Get("国际区注册内测中。")
             : UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
@@ -575,7 +617,7 @@ public partial class AccountCenterView : UserControl, IDisposable
                 cancellationToken: _lifetime.Token, expectedRegion: CurrentRegion, expectedSessionGeneration: _status?.SessionGeneration));
             await AwaitAvatarOperationSafeAsync();
             SetAccountStatus(UiText.Get("登录成功。"));
-            await LoadMembershipAsync(sectionOnly: false);
+            await LoadMembershipAsync();
             if (_status?.IsLoggedIn == true && _memberStatus is { } member)
                 AccountSignedIn?.Invoke(this, new(_status, member.Membership));
         }
@@ -611,7 +653,7 @@ public partial class AccountCenterView : UserControl, IDisposable
             _resetMode = true;
             ApplyResetMode();
             ResetCodeBox.Text = ""; ResetPasswordBox.Text = ""; ResetConfirmPasswordBox.Text = "";
-            SetAccountStatus(UiText.Get("若该账号可以通过邮箱找回密码，我们会发送验证码。请查收邮件并设置新密码，有效期以邮件为准。"));
+            SetAccountStatus("");
             ResetCodeBox.Focus();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

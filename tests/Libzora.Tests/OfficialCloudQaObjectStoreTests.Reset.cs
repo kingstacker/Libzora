@@ -147,7 +147,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         };
         private async Task<HttpResponseMessage> Handle(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.Equal("sandbox.example.invalid", request.RequestUri!.Host);
+            Assert.Equal("sandbox.libzora.org", request.RequestUri!.Host);
             if (request.RequestUri.AbsolutePath == "/api/cloud-sync/status")
                 return Reply(new { version = 1, resetSupported = Supported, syncGeneration = Generation });
             if (request.RequestUri.AbsolutePath == "/api/cloud-sync/reset")

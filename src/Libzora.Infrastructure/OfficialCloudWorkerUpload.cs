@@ -73,7 +73,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     /// <summary>Resume the exact ciphertext staged by the engine, not a newly encrypted copy of the source.</summary>
     internal async Task CommitAsync(AccountChangeScope scope, Guid operationId, string key, bool createOnly, string? ifMatch,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<Guid, CancellationToken, Task>? beforeUpload = null)
     {
         ValidateArguments(operationId, key, createOnly, ifMatch);
         using var lifetime = new ScopeWatch(_accounts, scope, cancellationToken);
@@ -111,6 +111,10 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 }
                 else
                     state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, preferredPartBytes, token);
+                // Snapshot references belong to the server upload row, not the client operation ID.
+                // Register only while the upload is still pending and before publishing it.
+                if (state.State == "pending" && beforeUpload is not null)
+                    await beforeUpload(state.UploadId, token);
                 if (state.State != "ready")
                 {
                     var activePartBytes = state.PartBytes;

@@ -22,9 +22,11 @@ internal static class OfficialCloudEndpoints
 
     // Beta matches the server's FullBetaProfile/Worker templates. Production remains
     // independently pinned and is not enabled by selecting the Beta endpoint.
-    internal static string Control(bool sandbox) => sandbox ? "https://sandbox.example.invalid" : "https://api.libzora.org";
-    internal static string Worker(bool sandbox) => sandbox ? "uploads-beta.example.invalid" : "uploads.libzora.org";
-    internal const string SandboxR2Bucket = "example-r2-direct-beta";
+    internal static string Control(bool sandbox) => sandbox
+        ? AccountServerEndpoints.AppleStoreKitSandboxServerUrl : AccountServerEndpoints.InternationalDefaultServerUrl;
+    internal static string Worker(bool sandbox) => sandbox ? "uploads-beta.libzora.org" : "uploads.libzora.org";
+    private const string BetaR2BucketSha256 = "91FAB9C0D2EA23EDE832789790026185D471D94F09342E1773B3BC25DC18859A";
+    internal const string OfflineFixtureBetaBucket = "example-r2-direct-beta";
 
     // The caller compares OriginalString to the parsed URI before applying this
     // exact segment check, so equivalent percent-escaped or routed paths are not accepted.
@@ -39,9 +41,10 @@ internal static class OfficialCloudEndpoints
         var bucket = path[1..separator];
         if (bucket[0] == '-' || bucket[^1] == '-' || bucket.Any(c => c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')))
             return false;
-        var expectedBucket = sandbox ? bucket == SandboxR2Bucket
-            : offlineFixture ? bucket == OfflineFixtureProductionBucket
-            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bucket))) == ProductionR2BucketSha256;
+        var expectedBucket = offlineFixture
+            ? bucket == (sandbox ? OfflineFixtureBetaBucket : OfflineFixtureProductionBucket)
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bucket))) ==
+                (sandbox ? BetaR2BucketSha256 : ProductionR2BucketSha256);
         var objectKey = path[(separator + objectRoot.Length)..];
         return expectedBucket && objectKey.Length == 32
             && objectKey.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');

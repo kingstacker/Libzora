@@ -1,5 +1,7 @@
 # Libzora client release handoff
 
+Build directly from the checkout, including local edits for development. The client needs no external Beta bindings. Run `python3 -I scripts/check-beta-config.py` to check the account origins, Worker hosts, R2 digests and Apple configuration offline. Desktop packaging selects Beta for prerelease versions and production for X.Y.Z. Raw desktop builds default to Beta even in Release unless explicitly compiled with `LibzoraProductionAccounts=true`.
+
 Prepare Beta first. Beta and production are the only deployment environments. This command only generates a local plan:
 
 ```sh

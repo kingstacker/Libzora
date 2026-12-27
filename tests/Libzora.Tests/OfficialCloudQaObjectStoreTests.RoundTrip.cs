@@ -302,7 +302,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         }
 
         private Uri ProductUrl(string key) => new(SignedUrl(key).AbsoluteUri.Replace("/example-r2-direct-beta/",
-            $"/{(sandbox ? OfficialCloudEndpoints.SandboxR2Bucket : OfficialCloudEndpoints.OfflineFixtureProductionBucket)}/",
+            $"/{(sandbox ? OfficialCloudEndpoints.OfflineFixtureBetaBucket : OfficialCloudEndpoints.OfflineFixtureProductionBucket)}/",
             StringComparison.Ordinal));
 
         private static HttpResponseMessage Status(Guid id, Pending entry) => Reply(new

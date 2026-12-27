@@ -14,8 +14,8 @@ Set-StrictMode -Version Latest
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    & python -I (Join-Path $PSScriptRoot 'prepare-private-beta.py') check
-    if ($LASTEXITCODE -ne 0) { throw 'Prepare an isolated private Beta signing tree first.' }
+    & python -I (Join-Path $PSScriptRoot 'check-beta-config.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid Beta configuration.' }
 }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $repositoryRoot "artifacts\release\$Version"

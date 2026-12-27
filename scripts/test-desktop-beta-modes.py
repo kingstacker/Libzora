@@ -44,7 +44,7 @@ if (IsProductionBuild != (args[0] == "production")) return 1;
 if (IsFullBetaBuild != (args[0] == "beta") || IsDesktopFixture != (args[0] == "fixture")) return 2;
 if (IsProductionBuild) {
     Environment.SetEnvironmentVariable(InternationalEnvironmentVariable, AppleStoreKitSandboxServerUrl);
-    return DefaultServerUrl(AccountRegion.International) == InternationalDefaultServerUrl ? 0 : 5;
+    return DefaultServerUrl(AccountRegion.International) == "https://api.libzora.org" ? 0 : 5;
 }
 Environment.SetEnvironmentVariable(InternationalEnvironmentVariable, InternationalDefaultServerUrl);
 if (IsDesktopFixture) {
@@ -52,7 +52,7 @@ if (IsDesktopFixture) {
     catch (InvalidOperationException) { }
     Environment.SetEnvironmentVariable(InternationalEnvironmentVariable, null);
 }
-var expected = IsFullBetaBuild ? AppleStoreKitSandboxServerUrl : LocalDevelopmentServerUrl(AccountRegion.International);
+var expected = IsFullBetaBuild ? "https://sandbox.libzora.org" : LocalDevelopmentServerUrl(AccountRegion.International);
 return DefaultServerUrl(AccountRegion.International) == expected ? 0 : 4;
 """, encoding="utf-8")
         for config, fixture, production, mode in (

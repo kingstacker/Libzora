@@ -21,7 +21,7 @@ APP = ROOT / "src/Libzora.Mobile.iOS"
 PROJECT = APP / "Libzora.Mobile.iOS.csproj"
 SIGN = runpy.run_path(str(HERE / "prepare-ios-testflight-signing.py"))
 VERIFY = runpy.run_path(str(HERE / "verify-ios-ipa.py"))
-CONTAINER = "iCloud.example.invalid.beta"
+CONTAINER = "iCloud.com.kingstacker.libzora.beta"
 
 
 def export_options(profile: dict) -> dict:
@@ -113,6 +113,7 @@ def build_beta(args) -> None:
         key in os.environ for key in (*runpy.run_path(str(HERE / "client-release.py"))["OVERRIDES"], "LibzoraProductionAccounts")
     ):
         raise ValueError("Remove upload, account, cloud and deployment overrides.")
+    runpy.run_path(str(HERE / "check-beta-config.py"))["check"](ROOT)
     debug = args.debug_device
     if debug and args.beta_schema_confirmed:
         raise ValueError("TestFlight schema confirmation is not a device-build option.")
@@ -136,7 +137,6 @@ def build_beta(args) -> None:
 
     if not args.out or (args.archive_internal_only and not args.beta_schema_confirmed):
         raise ValueError("Require a new --out directory and explicit --beta-schema-confirmed before archiving.")
-    runpy.run_path(str(HERE / "prepare-private-beta.py"))["require_private_beta_tree"](ROOT)
     if not debug:
         VERIFY["configured_export_code"]()
     output = args.out.resolve()

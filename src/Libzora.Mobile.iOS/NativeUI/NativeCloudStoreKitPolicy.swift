@@ -39,7 +39,7 @@ struct NativeCloudStoreKitOffer: Equatable {
     let token: UUID
 
     static func accepts(_ scope: NativeAccountScope, deployment: String?) -> Bool {
-        deployment == "full-beta" && scope.region == 1 && scope.serverUrl == "https://sandbox.example.invalid"
+        deployment == "full-beta" && scope.region == 1 && scope.serverUrl == "https://sandbox.libzora.org"
     }
 
     static func isSandboxApp(environment: String, bundle: String, verified: Bool) -> Bool {

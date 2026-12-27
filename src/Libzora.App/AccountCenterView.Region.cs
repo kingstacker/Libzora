@@ -36,7 +36,6 @@ public partial class AccountCenterView
 
     private void ShowChinaAccountUnavailableNotice(bool openDialog)
     {
-        SetAccountStatus(UiText.Get("中国区账号注册与登录功能暂未上线，当前版本无需账号即可免费使用全部本地功能。"), isError: true);
         if (openDialog) _ = ShowRegionAccountUnavailableDialogAsync();
     }
 
@@ -74,11 +73,9 @@ public partial class AccountCenterView
             Present(await _accounts.GetStatusAsync(IsNetworkEnabled, _lifetime.Token));
             await AwaitAvatarOperationSafeAsync();
             if (IsNetworkEnabled)
-                await LoadMembershipAsync(sectionOnly: false);
+                await LoadMembershipAsync();
             else if (_status?.IsLoggedIn == true && _membership is not null)
                 MarkMembershipUnavailable(UiText.Get("请先开启“允许网络功能”。"));
-            if (!IsRegionAccountAvailable)
-                ShowChinaAccountUnavailableNotice(openDialog: false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)

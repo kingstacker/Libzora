@@ -520,16 +520,16 @@ public sealed class DeviceMembershipTests
     }
 
     [Fact]
-    public void DeviceIdentityFormatsReadableOsNameWithShortTag()
+    public void DeviceIdentityFormatsReadableOsNameWithTag()
     {
         var id = new Guid("8dfbf9bc-1234-4567-89ab-cdef01234567");
-        Assert.Equal("macOS 26 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, new Version(26, 7, 2)));
-        Assert.Equal("iOS 18 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("iOS", id, new Version(18, 4, 0)));
-        Assert.Equal("iPadOS 18 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("iPadOS", id, new Version(18, 4, 0)));
-        Assert.Equal("Windows 11 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 22631)));
-        Assert.Equal("Windows 10 · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 19045)));
-        Assert.Equal("Linux · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("Linux", id, new Version(6, 8, 0)));
-        Assert.Equal("macOS · 8dfb", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, null));
+        Assert.Equal("macOS 26 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, new Version(26, 7, 2)));
+        Assert.Equal("iOS 18 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("iOS", id, new Version(18, 4, 0)));
+        Assert.Equal("iPadOS 18 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("iPadOS", id, new Version(18, 4, 0)));
+        Assert.Equal("Windows 11 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 22631)));
+        Assert.Equal("Windows 10 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 19045)));
+        Assert.Equal("Linux · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Linux", id, new Version(6, 8, 0)));
+        Assert.Equal("macOS · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, null));
     }
 
     [Fact]

@@ -355,9 +355,10 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
                     await file.FlushAsync(ct);
                 }, token);
             }
-            if (!blob && _safeReclamation)
-                await RegisterSnapshotReferencesAsync(scope, key, operation.Value, token);
-            try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token); }
+            Func<Guid, CancellationToken, Task>? registerReferences = !blob && _safeReclamation
+                ? (uploadId, ct) => RegisterSnapshotReferencesAsync(scope, key, uploadId, ct)
+                : null;
+            try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token, registerReferences); }
             catch (CloudUploadTerminatedException)
             {
                 // Commit removed only the terminal spool. Re-stage this caller's current
@@ -370,8 +371,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
                     await input.CopyToAsync(file, ct);
                     await file.FlushAsync(ct);
                 }, token);
-                if (!blob && _safeReclamation) await RegisterSnapshotReferencesAsync(scope, key, replacement, token);
-                await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token);
+                await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token, registerReferences);
             }
             _observedVersions.TryRemove(key, out _);
             _observedObjects.TryRemove(key, out _);

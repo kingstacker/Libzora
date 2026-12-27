@@ -41,16 +41,7 @@ python3 -I scripts/build-ios-full-beta.py --version 1.1.8 --build 29
 python3 -I scripts/test-ios-beta-modes.py
 ```
 
-真实 Beta 账号服务、Worker、R2 桶与 CloudKit 容器不在仓库中。普通源码只含保留域示例，不能直接签名或发行 Beta。维护者在仓库外准备本机私密 JSON，只需 Beta 的四个键 `account_host`、`worker_host`、`icloud_container`、`r2_bucket`。主机只填 DNS 名称，不含协议、路径、端口或凭据；Beta 与生产资源必须隔离。不再创建或选择第三个 QA 环境，旧配置中的 legacy 两项只作输入兼容且不会注入构建。使用已核对、已提交的代码生成不含 Git 的一次性签名副本：
-
-```bash
-stage_root="$(mktemp -d)"
-python3 -I scripts/prepare-private-beta.py prepare \
-  --config "$HOME/.config/libzora/private-beta.json" --out "$stage_root/source"
-cd "$stage_root/source"
-```
-
-从该目录运行签名入口。该工具不会上传、安装、提交代码或写入原仓库。不要把这个构建副本、配置文件或产生的签名包再贴回公共 GitHub。正式 Release 必须从普通源码树构建。
+直接在客户端仓库运行上述命令。Beta 账号、上传域名和 CloudKit 容器已固定，R2 桶名只保存 SHA-256 摘要。`python3 -I scripts/check-beta-config.py` 可离线核对客户端与签名配置。签名证书、密钥和描述文件继续在仓库外管理。
 
 - **开发直装**：设置 `APPLE_IOS_DEVELOPMENT_SIGNING_IDENTITY`、`APPLE_IOS_DEVELOPMENT_PROVISIONING_PROFILE` 和 `APPLE_IOS_DEVELOPMENT_WIDGET_PROVISIONING_PROFILE`。主应用及组件必须授权同一设备。第一条命令追加 `--out /path/to/new-device-folder` 得到本地签名的 .app。不打 IPA。
 - **TestFlight 内测**：设置 `APPLE_IOS_SIGNING_IDENTITY`、`APPLE_IOS_PROVISIONING_PROFILE` 和 `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`，使用分发证书及 App Store 描述文件。第二条命令追加 `--audit-archive-only --out /path/to/new-audit-folder` 只生成验签归档。核实 Beta 容器 Production schema 后，改用 `--archive-internal-only --beta-schema-confirmed --out /path/to/new-export-folder`，仅导出带 Xcode 内测标记的 IPA。先实测 Beta 服务与私有库读写，再决定是否上传。

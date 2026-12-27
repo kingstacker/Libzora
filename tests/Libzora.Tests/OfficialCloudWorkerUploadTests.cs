@@ -56,6 +56,27 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
     }
 
     [Fact]
+    public async Task SnapshotReferencesAreRegisteredForServerUploadBeforePublishing()
+    {
+        using var fake = new FakeCloud();
+        using var accounts = NewAccounts(fake);
+        var scope = await LoginAsync(accounts);
+        using var transfer = Transfer(accounts, fake);
+        var id = await Engine().StageOfficialCloudSnapshotAsync(transfer, scope, Settings(), new() { DeviceId = SnapshotDevice }, null, default);
+        var calls = new List<(Guid UploadId, int CompleteCalls)>();
+        await transfer.CommitAsync(scope, id, SnapshotKey, true, null, default, (uploadId, _) =>
+        {
+            calls.Add((uploadId, fake.CompleteCalls));
+            return Task.CompletedTask;
+        });
+        var call = Assert.Single(calls);
+        Assert.Equal(fake.UploadId, call.UploadId);
+        Assert.NotEqual(id, call.UploadId);
+        Assert.Equal(0, call.CompleteCalls);
+        Assert.Equal(1, fake.CompleteCalls);
+    }
+
+    [Fact]
     public async Task AccountScopeAndServerCapabilityAreRequiredBeforeIssuingAnyUploadTicket()
     {
         using var fake = new FakeCloud { AdvertiseWorker = false };
@@ -439,6 +460,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         private readonly Guid _account = Guid.NewGuid();
         private readonly Guid _upload = Guid.NewGuid();
         private Guid _etag;
+        public Guid UploadId => _upload;
         public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
         public HttpClient AccountClient { get; }
         public bool AdvertiseWorker { get; init; } = true;

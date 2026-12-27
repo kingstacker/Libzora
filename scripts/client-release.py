@@ -28,8 +28,9 @@ VERSION = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}")
 # Read-only identity of the physical bucket, never its private name.
 PRODUCTION_R2_BUCKET_SHA256 = "95ba8248c21cd154ddcdca7e270a2737d563579d87c56e9db5e048c06602557a"
 PRODUCTION_CHANNELS = {"ios-app-store-review", "desktop-stable", "windows-stable"}
+BETA_R2_BUCKET_SHA256 = "91fab9c0d2ea23ede832789790026185d471d94f09342e1773b3bc25dc18859a"
 PINNED = {
-    "beta": ("https://sandbox.example.invalid", "https://uploads-beta.example.invalid", "example-r2-direct-beta"),
+    "beta": ("https://sandbox.libzora.org", "https://uploads-beta.libzora.org", "sha256:" + BETA_R2_BUCKET_SHA256),
     "production": ("https://api.libzora.org", "https://uploads.libzora.org", "sha256:" + PRODUCTION_R2_BUCKET_SHA256),
 }
 OVERRIDES = (
@@ -41,8 +42,9 @@ OVERRIDES = (
 
 
 QA_TEXT = (
-    "uploads-beta.example.invalid", "example-r2-direct-beta", "iCloud.example.invalid.beta".lower(), "full-beta",
-    "sandbox.example.invalid", "uploads.beta.example.invalid", "fixture-r2-beta", "accounts.beta.example.invalid",
+    "sandbox.example.invalid", "uploads-beta.example.invalid", "icloud.example.invalid.beta",
+    "uploads-beta.libzora.org", "example-r2-direct-beta", "iCloud.com.kingstacker.libzora.beta".lower(), "full-beta",
+    "sandbox.libzora.org", "uploads.beta.example.invalid", "fixture-r2-beta", "accounts.beta.example.invalid",
     "uploads.legacy.example.invalid", "fixture-r2-legacy",
     "com.kingstacker.libzora.sync25r2isolated", "libzora-official-cloud-product-sandbox",
     "libzora_enable_official_cloud_qa", "libzora_official_cloud_sandbox", "libzora_apple_storekit_sandbox", "apple-storekit-sandbox",
@@ -131,7 +133,7 @@ def release_shape(environment: str, version: str, build: int, sha: str, channels
             "bundle_id": "com.kingstacker.libzora",
             "configuration": "Release",
             "signing": "Apple Distribution + matching app and widget profiles",
-            "cloudkit_container": "iCloud.com.kingstacker.libzora" if prod else "iCloud.example.invalid.beta",
+            "cloudkit_container": "iCloud.com.kingstacker.libzora" if prod else "iCloud.com.kingstacker.libzora.beta",
             "testflight": not prod,
             "internal_only": not prod,
             "submit_for_app_review": "ios-app-store-review" in channels,

@@ -11,18 +11,20 @@
     <AssemblyMetadata Include="Libzora.Desktop.Accounts" Value="$(LibzoraDesktopMode)" />
   </ItemGroup>
   <Target Name="ValidateLibzoraDesktopMode" BeforeTargets="CoreCompile" Condition="'$(LibzoraDesktopHead)' == 'true'">
+    <Error Condition="('$(LibzoraDesktopMode)' == 'production') != ('$(LibzoraProductionAccounts)' == 'true') Or ('$(LibzoraDesktopMode)' == 'local-fixture') != ('$(LibzoraDesktopFixture)' == 'true')"
+           Text="Desktop channel does not match the selected build flags." />
     <Error Condition="'$(LibzoraDesktopFixture)' == 'true' And '$(Configuration)' != 'Debug'"
            Text="Local desktop fixtures are Debug only." />
     <Error Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true' Or '$(LibzoraOfficialCloudSandbox)' == 'true'"
            Text="Desktop builds cannot use legacy iOS flags." />
   </Target>
-  <Target Name="RequirePrivateBetaBuildBindings" BeforeTargets="CoreCompile;Publish"
+  <Target Name="ValidateBetaConfiguration" BeforeTargets="CoreCompile;Publish"
           Condition="'$(DesignTimeBuild)' != 'true' And (('$(LibzoraDesktopHead)' == 'true' And '$(Configuration)' == 'Release' And '$(LibzoraDesktopMode)' == 'full-beta') Or ('$(MSBuildProjectName)' == 'Libzora.Mobile.iOS' And '$(LibzoraFullBeta)' == 'true' And '$(RuntimeIdentifier)' == 'ios-arm64' And ('$(Configuration)' == 'Release' Or '$(EnableCodeSigning)' != 'false')))">
     <PropertyGroup>
       <_LibzoraBindingPython>python3</_LibzoraBindingPython>
       <_LibzoraBindingPython Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</_LibzoraBindingPython>
     </PropertyGroup>
-    <Exec Command="$(_LibzoraBindingPython) -I &quot;$(MSBuildThisFileDirectory)scripts/prepare-private-beta.py&quot; check" />
+    <Exec Command="$(_LibzoraBindingPython) -I &quot;$(MSBuildThisFileDirectory)scripts/check-beta-config.py&quot;" />
   </Target>
   <Target Name="ValidateLibzoraFullBetaBuild" BeforeTargets="CoreCompile"
           Condition="'$(LibzoraFullBeta)' == 'true'">
@@ -61,6 +63,11 @@
           Condition="'$(LibzoraLicenseHead)' == 'true' And '$(TargetFramework)' != ''">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
           Command="&quot;$(LibzoraLicenseDotnet)&quot; run --file &quot;$(LibzoraLicenseRoot)scripts/verify-third-party.cs&quot; -- --repository &quot;$(LibzoraLicenseRoot).&quot; --assets &quot;$(ProjectAssetsFile)&quot; --publish &quot;$(PublishDir).&quot; --configuration &quot;$(Configuration)&quot;" />
+  </Target>
+
+  <Target Name="VerifyPublishedDesktopChannel" AfterTargets="Publish" Condition="'$(LibzoraDesktopHead)' == 'true'">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          Command="&quot;$(LibzoraLicenseDotnet)&quot; run --file &quot;$(MSBuildThisFileDirectory)scripts/verify-desktop-channel.cs&quot; -- &quot;$(PublishDir).&quot; &quot;$(LibzoraDesktopMode)&quot;" />
   </Target>
 
   <!-- Mobile license texts need native asset/resource items. Validate both

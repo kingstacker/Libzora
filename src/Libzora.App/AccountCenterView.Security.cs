@@ -92,7 +92,7 @@ public partial class AccountCenterView
                 _lifetime.Token,
                 expectedScope,
                 credential));
-            await LoadMembershipAsync(sectionOnly: false);
+            await LoadMembershipAsync();
             PasswordExpander.IsExpanded = false;
             SetAccountStatus(UiText.Get(hasPassword ? "密码已修改，其他设备已退出登录。" : "登录密码已设置。"));
         }
@@ -144,7 +144,7 @@ public partial class AccountCenterView
             }
             await AwaitAvatarOperationSafeAsync();
             SetAccountStatus(UiText.Get("登录成功。"));
-            await LoadMembershipAsync(sectionOnly: false);
+            await LoadMembershipAsync();
             if (_status?.IsLoggedIn == true && _memberStatus is { } member)
                 AccountSignedIn?.Invoke(this, new(_status, member.Membership));
         }

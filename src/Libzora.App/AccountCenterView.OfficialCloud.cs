@@ -341,7 +341,7 @@ public partial class AccountCenterView
             SetAccountStatus(UiText.Get("免费试用已领取。"));
             ClearOfficialCloudStorage();
             if (_status is { } current) RefreshOfficialCloudStorage(current);
-            await LoadMembershipAsync(sectionOnly: true);
+            await LoadMembershipAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

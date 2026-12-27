@@ -409,7 +409,7 @@
             <Setter Property="Transitions" Value="{x:Null}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Padding" Value="4,6,4,5" />
             <Setter Property="MinWidth" Value="0" />
@@ -428,7 +428,7 @@
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton.selected">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
-            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="FlyoutPresenter.accountAvatarFlyout Button.avatarOptionButton:focus-visible">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />

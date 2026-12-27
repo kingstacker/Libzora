@@ -27,7 +27,7 @@ public sealed partial class SettingsTests
         {
             MountAccountCenter(scope, page);
             await Until(() => page.FindControl<TextBlock>("UsernameText")!.Text == handler.User.Username
-                && !page.FindControl<ProgressBar>("LoadingIndicator")!.IsVisible
+                && !page.IsRefreshSpinning
                 && page.FindControl<Border>("AccountSettingsCard")!.IsEnabled);
             Assert.Equal(canSave, page.FindControl<Button>("ProfileSaveButton")!.IsEnabled);
             await page.RefreshAsync();

@@ -419,16 +419,16 @@ int main(int argc, char **argv) {
             self.assertEqual((app_payload / "System.Security.Cryptography.Pkcs.dll").read_bytes(), b"shared-patched-pkcs")
             self.assertEqual((app_payload / "mcp/Libzora.McpServer").resolve(), (app_payload / "Libzora.McpServer").resolve())
 
-    def test_merge_mcp_payload_project_prefers_the_shared_pinned_pkcs_package(self):
+    def test_merge_mcp_payload_project_prefers_the_pinned_pkcs_package(self):
         mcp = ET.parse(ROOT / "src/Libzora.McpServer/Libzora.McpServer.csproj").getroot()
         infrastructure = ET.parse(ROOT / "src/Libzora.Infrastructure/Libzora.Infrastructure.csproj").getroot()
         package = "System.Security.Cryptography.Pkcs"
         mcp_pin = mcp.find(f".//PackageReference[@Include='{package}']")
         infrastructure_pin = infrastructure.find(f".//PackageReference[@Include='{package}']")
         self.assertIsNotNone(mcp_pin)
-        self.assertIsNotNone(infrastructure_pin)
+        # MailKitLite no longer pulls Pkcs into the desktop payload.
+        self.assertIsNone(infrastructure_pin)
         self.assertEqual(mcp_pin.get("Version"), "10.0.16")
-        self.assertEqual(mcp_pin.get("Version"), infrastructure_pin.get("Version"))
         preference = mcp.find(".//Target[@Name='PreferSharedPkcsPackage']")
         self.assertIsNotNone(preference)
         self.assertEqual(preference.get("AfterTargets"), "ResolveTargetingPackAssets")

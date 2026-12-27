@@ -8,9 +8,10 @@
   <key>CFBundleName</key><string>Libzora Beta</string>
   <key>CFBundleDisplayName</key><string>Libzora Beta</string>
   <key>CFBundleIdentifier</key><string>io.github.kingstacker.libzora</string>
+  <key>LibzoraAccountDeployment</key><string>full-beta</string>
   <key>NSUbiquitousContainers</key>
   <dict>
-    <key>iCloud.example.invalid.beta</key>
+    <key>iCloud.com.kingstacker.libzora.beta</key>
     <dict>
       <key>NSUbiquitousContainerIsDocumentScopePublic</key><false/>
       <key>NSUbiquitousContainerName</key><string>Libzora Beta</string>

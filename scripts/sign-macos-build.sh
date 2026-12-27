@@ -142,7 +142,7 @@ prepare_signed_dmg() {
     [[ "$account_mode" == production ]] || { echo "Not a production artifact." >&2; exit 2; }
   else
     [[ "$account_mode" == full-beta ]] || { echo "Not a Beta artifact." >&2; exit 2; }
-    python3 -I "$repo_root/scripts/prepare-private-beta.py" check
+    python3 -I "$repo_root/scripts/check-beta-config.py"
   fi
   local widget_app_group
   if [[ -d "$widget_root/Contents" ]]; then

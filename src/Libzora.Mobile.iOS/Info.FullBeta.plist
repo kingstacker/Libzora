@@ -8,7 +8,7 @@
     <string>full-beta</string>
     <key>NSUbiquitousContainers</key>
     <dict>
-        <key>iCloud.example.invalid.beta</key>
+        <key>iCloud.com.kingstacker.libzora.beta</key>
         <dict>
             <key>NSUbiquitousContainerIsDocumentScopePublic</key>
             <false/>

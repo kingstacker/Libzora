@@ -26,11 +26,11 @@ internal sealed partial class OfficialCloudQaObjectStore
         _snapshotReferences[key] = (selected, compatible);
     }
 
-    private async Task RegisterSnapshotReferencesAsync(AccountChangeScope scope, string key, Guid upload, CancellationToken token)
+    private async Task RegisterSnapshotReferencesAsync(AccountChangeScope scope, string key, Guid uploadId, CancellationToken token)
     {
         if (!key.EndsWith("/snapshot.bin", StringComparison.Ordinal)) return; // recovery.bin is not a library snapshot.
         if (!_snapshotReferences.TryGetValue(key, out var references)) throw InvalidWire();
-        using var content = ReclamationContent(new CloudReferencesWire(upload, references.References, references.Compatible), CloudReclamationJson.Default.CloudReferencesWire);
+        using var content = ReclamationContent(new CloudReferencesWire(uploadId, references.References, references.Compatible), CloudReclamationJson.Default.CloudReferencesWire);
         using var response = await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, HttpMethod.Post,
             "uploads/references", content, token, syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
         RequireReclamationStatus(response);

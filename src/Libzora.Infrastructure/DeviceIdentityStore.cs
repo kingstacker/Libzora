@@ -65,7 +65,7 @@ internal sealed class DeviceIdentityStore(AppPaths paths, ISecretProtector prote
 
     internal static string FormatDefaultDeviceName(string platform, Guid id, Version? osVersion)
     {
-        var tag = id.ToString("N")[..4];
+        var tag = id.ToString("N")[..8];
         var label = platform switch
         {
             "macOS" when osVersion is { Major: > 0 } => $"macOS {osVersion.Major}",

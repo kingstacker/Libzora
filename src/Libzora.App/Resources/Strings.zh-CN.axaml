@@ -4093,4 +4093,8 @@
     <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。</x:String>
     <x:String x:Key="Ui.Auto.2911F08B6C227153">云端包含旧版或未知快照，请先更新相关设备并完成同步后再回收。</x:String>
     <x:String x:Key="Ui.Auto.09775D3864F5144B">云端引用或上传已变化，请重新同步后再回收。</x:String>
+    <x:String x:Key="Ui.Auto.46D5184462B33779">最多16个字符，留空可恢复默认名称</x:String>
+    <x:String x:Key="Ui.Auto.A2577BAE3CFC708E">请重试</x:String>
+    <x:String x:Key="Ui.Auto.68EDC5F1F81C846B">头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。</x:String>
+    <x:String x:Key="Ui.Auto.DADC2763080E18E9">可为阅读伙伴设置自定义名称，登录后会随账号同步到其他设备。</x:String>
 </ResourceDictionary>

@@ -4099,4 +4099,8 @@
     <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">目前雲端儲存不支援安全回收，已保留遠端檔案；清空回收桶不會釋放這部分雲端空間。</x:String>
     <x:String x:Key="Ui.Auto.2911F08B6C227153">雲端包含舊版或未知快照，請先更新相關裝置並完成同步後再回收。</x:String>
     <x:String x:Key="Ui.Auto.09775D3864F5144B">雲端引用或上傳已變更，請重新同步後再回收。</x:String>
+    <x:String x:Key="Ui.Auto.46D5184462B33779">最多 16 個字元，留空可恢復預設名稱</x:String>
+    <x:String x:Key="Ui.Auto.A2577BAE3CFC708E">請重試</x:String>
+    <x:String x:Key="Ui.Auto.68EDC5F1F81C846B">頭像與夥伴名稱每日合計最多修改 10 次，UTC 00:00 後可再試。</x:String>
+    <x:String x:Key="Ui.Auto.DADC2763080E18E9">可為閱讀夥伴設定自訂名稱，登入後會隨帳號同步至其他裝置。</x:String>
 </ResourceDictionary>

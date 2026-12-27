@@ -13,6 +13,8 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
     public const string EmailVerificationCode = "87654321";
     public AccountUser User { get; private set; } = new(Guid.NewGuid(), "fictional_member", "member@example.invalid");
     public bool LegacyNoAvatarSupport { get; set; }
+    public bool RejectProfileEdits { get; set; }
+    public int AvatarUpdateAttempts { get; private set; }
     private readonly Dictionary<AccountRegion, string?> _avatarsByRegion = new();
     public string? GetAvatar(AccountRegion region) => _avatarsByRegion.GetValueOrDefault(region);
     public void SetAvatar(AccountRegion region, string? avatarId) => _avatarsByRegion[region] = AccountAvatars.NormalizeBuiltInId(avatarId);
@@ -138,6 +140,8 @@ public sealed class MembershipHttpHandler : HttpMessageHandler
         if (action == "session") return new(HttpStatusCode.OK) { Content = SessionInfoContent(region, UserFor(region), Now.AddDays(30)) };
         if (action == "avatar")
         {
+            AvatarUpdateAttempts++;
+            if (RejectProfileEdits) return Error(HttpStatusCode.TooManyRequests, "profile_changes_daily_limit");
             if (LegacyNoAvatarSupport) return new(HttpStatusCode.NotFound);
             var update = (await request.Content!.ReadFromJsonAsync(AccountJsonContext.Default.AccountAvatarUpdate, token))!;
             var normalized = AccountAvatars.NormalizeBuiltInId(update.AvatarId);

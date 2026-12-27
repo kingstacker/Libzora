@@ -2918,7 +2918,26 @@
                                           Header="{DynamicResource Ui.Settings.ReadingCompanion}"
                                           AutomationProperties.Name="{DynamicResource Ui.Settings.ReadingCompanion}"
                                           Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
-                                    <WrapPanel x:Name="ReadingCompanionOptionsPanel" Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                                    <StackPanel Spacing="10">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock x:Name="ReadingCompanionCurrentName" VerticalAlignment="Center"
+                                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                                            <Button x:Name="ReadingCompanionRenameButton" Classes="quiet"
+                                                    Click="ReadingCompanionRename_Click" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="ReadingCompanionRenamePanel" Spacing="6" IsVisible="False">
+                                            <TextBox x:Name="ReadingCompanionNameBox" HorizontalAlignment="Stretch" />
+                                            <TextBlock x:Name="ReadingCompanionRenameHint" TextWrapping="Wrap" />
+                                            <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                                <Button x:Name="ReadingCompanionSaveNameButton" Click="ReadingCompanionSaveName_Click" />
+                                                <Button x:Name="ReadingCompanionResetNameButton" Classes="quiet" Click="ReadingCompanionResetName_Click" />
+                                                <Button x:Name="ReadingCompanionCancelNameButton" Classes="quiet" Click="ReadingCompanionCancelName_Click" />
+                                            </WrapPanel>
+                                            <TextBlock x:Name="ReadingCompanionNameError" TextWrapping="Wrap"
+                                                       IsVisible="False" />
+                                        </StackPanel>
+                                        <WrapPanel x:Name="ReadingCompanionOptionsPanel" Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                                    </StackPanel>
                                 </Expander>
                                 <TextBlock Text="{DynamicResource Ui.Settings.Group.Network}" Classes="settingsSectionTitle" Margin="8,28,8,8" TextWrapping="Wrap" />
                                 <ToggleSwitch x:Name="NetworkEnabledCheck" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Ui.Auto.D7842A57D154C697}" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.098925F827B88E7A}" AutomationProperties.Name="{DynamicResource Ui.Auto.098925F827B88E7A}" />

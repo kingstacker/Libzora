@@ -9,6 +9,10 @@ final class NativeProfilePageTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
         app.launchArguments = ["--libzora-disable-restore"]
+        if name.contains("testGuestCompanionRenameRoundTrip") {
+            app.launchArguments += ["--libzora-skip-onboarding", "-AppleLanguages", "(zh-Hans)",
+                                    "-libzora.network.choice.v1", "offline"]
+        }
         if name.contains("testDiagnosticPreviewCancelAndClear") {
             app.launchArguments += ["--libzora-test-diagnostic-failure"]
         }
@@ -109,6 +113,30 @@ final class NativeProfilePageTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["关于"].waitForExistence(timeout: 10))
         app.navigationBars["关于"].buttons.firstMatch.tap()
         openProfile()
+    }
+
+    /// Run against a clean, network-disabled simulator; edits only its guest tree.
+    func testGuestCompanionRenameRoundTrip() {
+        openProfile()
+        let row = app.buttons["profile.companion"]
+        for _ in 0..<6 {
+            if row.isHittable { break }
+            app.swipeUp()
+        }
+        row.tap()
+        let rename = app.buttons["profile.companion.rename"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 10))
+        rename.tap()
+        let editor = app.alerts.textFields.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("Sprout")
+        app.alerts.buttons["保存"].tap()
+        let tree = app.buttons["profile.companion.option.tree"]
+        XCTAssertEqual(tree.label, "Sprout")
+        rename.tap()
+        app.alerts.buttons["恢复默认"].tap()
+        XCTAssertEqual(tree.label, "小树苗")
     }
 
     /// Check authorization and persisted companion selection through the real picker.

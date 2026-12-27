@@ -82,6 +82,7 @@ public partial class MainWindow
     {
         if (!IsLoaded || !LibraryRoot.IsVisible || ReaderRoot.IsVisible || _lifetimeCancellation.IsCancellationRequested)
             return;
+        RequestAccountProfileRefresh();
         if (SettingsPage.IsVisible) _ = RefreshICloudReadinessAsync();
         if (IsAutomaticS3SyncReady() && !_s3SyncBusy)
         {

@@ -146,33 +146,54 @@ enum ReadingCompanion: String, CaseIterable {
         return ReadingCompanion(rawValue: value) ?? .tree
     }
 
+    static let maxCustomNameUtf8Bytes = 256
+
     static func normalizeCustomName(_ raw: String?) -> String? {
         guard let raw else { return nil }
         var collapsed = ""
         var inSpace = false
+        var pendingJoiner = false
         for scalar in raw.unicodeScalars {
-            if CharacterSet.newlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar)
-                || CharacterSet.whitespaces.contains(scalar) {
-                if !collapsed.isEmpty && !inSpace {
-                    collapsed.append(" ")
-                    inSpace = true
-                }
-            } else {
-                collapsed.unicodeScalars.append(scalar)
-                inSpace = false
+            // Preserve ZWJ (U+200D) between visible characters so compound emojis
+            // (e.g. 🐈‍⬛, 👩‍💻) stay intact, matching C#/server normalization.
+            if scalar.value == 0x200D {
+                if !collapsed.isEmpty && !inSpace { pendingJoiner = true }
+                continue
             }
+            let category = scalar.properties.generalCategory
+            if CharacterSet.newlines.contains(scalar) || CharacterSet.whitespaces.contains(scalar)
+                || category == .control || category == .format {
+                if !collapsed.isEmpty { inSpace = true }
+                pendingJoiner = false
+                continue
+            }
+            if inSpace {
+                collapsed.append(" ")
+            } else if pendingJoiner {
+                collapsed.unicodeScalars.append(UnicodeScalar(0x200D)!)
+            }
+            inSpace = false
+            pendingJoiner = false
+            collapsed.unicodeScalars.append(scalar)
         }
-        let trimmed = collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let limited = String(trimmed.prefix(maxCustomNameLength))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return limited.isEmpty ? nil : limited
+        guard !collapsed.isEmpty else { return nil }
+        var limited = String(collapsed.prefix(maxCustomNameLength))
+        while let last = limited.unicodeScalars.last,
+              last.value == 0x200D || CharacterSet.whitespacesAndNewlines.contains(last) {
+            limited.unicodeScalars.removeLast()
+        }
+        guard !limited.isEmpty, limited.utf8.count <= maxCustomNameUtf8Bytes else { return nil }
+        return limited
     }
 
     static func loadCustomNames(from root: URL?) -> [ReadingCompanion: String] {
         guard let url = root?.appendingPathComponent(namesFile),
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return recognizedNames(decoded)
+    }
+
+    static func recognizedNames(_ decoded: [String: String]) -> [ReadingCompanion: String] {
         var result: [ReadingCompanion: String] = [:]
         for (key, value) in decoded {
             guard let role = ReadingCompanion(rawValue: key),
@@ -183,7 +204,38 @@ enum ReadingCompanion: String, CaseIterable {
     }
 
     func customName(from root: URL?) -> String? {
-        Self.loadCustomNames(from: root)[self]
+        // Existing guest names stay on this device; signed-in projections never overwrite them.
+        if let privateURL = root?.appendingPathComponent("companion-account-names.json"),
+           FileManager.default.fileExists(atPath: privateURL.path) {
+            guard let data = try? Data(contentsOf: privateURL),
+                  let map = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+            return Self.recognizedNames(map)[self]
+        }
+        return Self.loadCustomNames(from: root)[self]
+    }
+
+    static func projectAccountNames(_ names: [String: String]?, in root: URL?, reload: () -> Void) throws {
+        guard let root else { return }
+        let url = root.appendingPathComponent("companion-account-names.json")
+        if let names {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payload = try encoder.encode(names)
+            guard (try? Data(contentsOf: url)) != payload else { return }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            do {
+                try payload.write(to: url, options: .atomic)
+            } catch {
+                // Even with no space for another atomic file, try to mask a stale
+                // account's projection rather than showing its names to a new user.
+                try? Data("{}".utf8).write(to: url)
+                reload()
+                throw error
+            }
+        } else {
+            do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile { return }
+        }
+        reload()
     }
 
     func displayName(customName: String?, language: WidgetLanguage) -> String {

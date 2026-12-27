@@ -48,7 +48,10 @@ public partial class MainWindow
             else if (ReferenceEquals(sender, SettingsStorageUsageExpander))
                 await RefreshStorageUsageAsync();
             else if (ReferenceEquals(sender, ReadingCompanionExpander))
+            {
+                RequestAccountProfileRefresh(force: _companionAccountStatus?.User?.CompanionNames is null);
                 await RefreshReadingCompanionStatsAsync();
+            }
             else if (ReferenceEquals(sender, SettingsMcpExpander))
             {
                 RefreshMcpExecutableStatus();

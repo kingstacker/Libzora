@@ -37,6 +37,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
     private string _activeDeviceId = string.Empty;
     private volatile bool _isConnected;
     private bool _disposed;
+    private CancellationTokenRegistration _serviceDisposal;
 
     public OfficialCloudChangeListener(
         AccountService accounts,
@@ -57,6 +58,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
         _onReconnected = onReconnected;
         _openStreamOverride = openStreamOverride;
         _accounts.StatusChanged += OnAccountStatusChanged;
+        _serviceDisposal = _accounts.DisposalToken.Register(Dispose);
     }
 
     public static bool IsAvailable(AccountService accounts) => accounts.OfficialCloudProductConfigured;
@@ -136,7 +138,8 @@ public sealed class OfficialCloudChangeListener : IDisposable
 
     private async Task RunLoopAsync(AccountChangeScope scope, string localDeviceId, CancellationTokenSource owner)
     {
-        var token = owner.Token;
+        CancellationToken token;
+        try { token = owner.Token; } catch (ObjectDisposedException) { return; }
         var origin = new Uri(OfficialCloudEndpoints.Control(_accounts.OfficialCloudUsesSandbox) + "/");
         var attempt = 0;
         var hadConnected = false;
@@ -230,6 +233,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
                     _runCts = null;
                     _activeScope = null;
                     _activeDeviceId = string.Empty;
+                    owner.Dispose();
                 }
             }
         }
@@ -341,6 +345,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
             _activeDeviceId = string.Empty;
         }
         _accounts.StatusChanged -= OnAccountStatusChanged;
+        _serviceDisposal.Unregister();
         if (toCancel is not null)
         {
             try { toCancel.Cancel(); } catch (ObjectDisposedException) { }

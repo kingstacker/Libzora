@@ -23,6 +23,9 @@ public partial class MobileShell
     private long _automaticNotificationVersion;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
     private int _remoteAccountProfileRefreshRunning;
+    private int _remoteAccountProfileRefreshPending;
+    private long _lastRemoteAccountProfileRefreshTicks;
+    private static readonly TimeSpan ForegroundProfileRefreshCooldown = TimeSpan.FromSeconds(30);
     private volatile bool _realtimeForeground;
     private long _realtimeConfigRevision;
 
@@ -54,6 +57,7 @@ public partial class MobileShell
                 _automaticAccountStop = new();
                 _automaticRequestPending = false;
                 Sync.ResetAutomaticRequests();
+                Interlocked.Exchange(ref _lastRemoteAccountProfileRefreshTicks, 0);
             }
             _automaticAccount = scope;
         }
@@ -140,24 +144,39 @@ public partial class MobileShell
         RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true);
     }
 
-    public async Task RefreshRemoteAccountProfileAsync()
+    public void RequestForegroundProfileRefresh()
+    {
+        if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
+        if (Volatile.Read(ref _remoteAccountProfileRefreshRunning) != 0) return;
+        var lastTicks = Interlocked.Read(ref _lastRemoteAccountProfileRefreshTicks);
+        if (lastTicks != 0 && DateTimeOffset.UtcNow.UtcTicks - lastTicks < ForegroundProfileRefreshCooldown.Ticks)
+            return;
+        _ = RefreshRemoteAccountProfileAsync();
+    }
+
+    private async Task RefreshRemoteAccountProfileAsync()
     {
         if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
         var token = _services.NetworkPermit;
         if (token.IsCancellationRequested) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 1);
         if (Interlocked.CompareExchange(ref _remoteAccountProfileRefreshRunning, 1, 0) != 0) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 0);
         try
         {
             var current = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: token);
             if (!current.IsLoggedIn || current.RequiresDataRestart || !AccountAvailability.IsAccountAvailable(current.Region))
                 return;
             await _modules.Accounts.Service.GetStatusAsync(validateSession: true, cancellationToken: token);
+            Interlocked.Exchange(ref _lastRemoteAccountProfileRefreshTicks, DateTimeOffset.UtcNow.UtcTicks);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException) { }
         finally
         {
             Interlocked.Exchange(ref _remoteAccountProfileRefreshRunning, 0);
+            if (Volatile.Read(ref _remoteAccountProfileRefreshPending) != 0)
+                _ = RefreshRemoteAccountProfileAsync();
         }
     }
 

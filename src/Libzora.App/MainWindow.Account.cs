@@ -186,6 +186,7 @@ public partial class MainWindow
             revision = _accountSummaryRevision;
             if (status.IsLoggedIn && _appSettings.NetworkEnabled)
             {
+                RequestAccountProfileRefresh(force: status.User?.CompanionNames is null);
                 try
                 {
                     var permit = GetAccountNetworkPermit();

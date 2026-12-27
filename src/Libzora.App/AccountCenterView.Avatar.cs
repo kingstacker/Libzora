@@ -415,6 +415,11 @@ public partial class AccountCenterView
             return;
 
         var normalized = AccountAvatarCatalog.NormalizeId(avatarId);
+        if (string.Equals(normalized, _selectedAvatarId, StringComparison.Ordinal))
+        {
+            CloseAvatarPicker(restoreFocus: true);
+            return;
+        }
         var currentStatus = _status;
         var region = currentStatus.Region;
         var previousAvatarId = _selectedAvatarId;
@@ -464,7 +469,9 @@ public partial class AccountCenterView
             {
                 _selectedAvatarId = previousAvatarId;
                 ApplyAvatarVisual();
-                SetAccountStatus(UiText.Localize(error.Message), isError: true);
+                SetAccountStatus(error is AccountApiException { Code: "profile_changes_daily_limit" }
+                    ? UiText.Get("头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。")
+                    : UiText.Localize(error.Message), isError: true);
             }
         }
         finally

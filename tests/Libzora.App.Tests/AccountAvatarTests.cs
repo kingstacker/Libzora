@@ -303,15 +303,17 @@ public sealed partial class SettingsTests
             await pageB.PendingAvatarOperation;
             Assert.Equal("sakura", pageB.SelectedAvatarId);
 
-            // Server updates to pine (simulating another device); refreshing Device B updates the displayed avatar.
+            // The same session reload used by profile-event notifications updates the visible
+            // avatar without navigating away, explicitly refreshing the view, or enabling cloud sync.
             handler.SetAvatar(AccountRegion.International, "pine");
-            await pageB.RefreshAsync();
+            await accountsB.GetStatusAsync(validateSession: true);
+            await Until(() => pageB.SelectedAvatarId == "pine");
             await pageB.PendingAvatarOperation;
-            Assert.Equal("pine", pageB.SelectedAvatarId);
 
-            // Server restores default (null); refreshing Device B clears the cached avatar too.
+            // Server restores default (null); a live profile notification clears the cached avatar too.
             handler.SetAvatar(AccountRegion.International, null);
-            await pageB.RefreshAsync();
+            await accountsB.GetStatusAsync(validateSession: true);
+            await Until(() => pageB.SelectedAvatarId is null);
             await pageB.PendingAvatarOperation;
             Assert.Null(pageB.SelectedAvatarId);
             Assert.Null(await new AccountAvatarStore(scopeB.Paths).LoadAvatarIdAsync(AccountRegion.International, handler.User.Id));
@@ -327,6 +329,20 @@ public sealed partial class SettingsTests
             Assert.Null(pageB.SelectedAvatarId);
             Assert.True(GetB<TextBlock>("StatusText").IsVisible);
 
+            // Quota rejection keeps the previous avatar and gives the exact shared daily limit.
+            handler.Offline = false;
+            handler.RejectProfileEdits = true;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_maple")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Null(pageB.SelectedAvatarId);
+            Assert.Contains(UiText.Get("头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。"),
+                GetB<TextBlock>("StatusText").Text ?? "");
+            handler.RejectProfileEdits = false;
+
             // Legacy server (404 on /avatar, omits avatarId) falls back to local storage and keeps it on refresh.
             handler.Offline = false;
             handler.LegacyNoAvatarSupport = true;
@@ -340,6 +356,14 @@ public sealed partial class SettingsTests
             await pageB.RefreshAsync();
             await pageB.PendingAvatarOperation;
             Assert.Equal("bamboo", pageB.SelectedAvatarId);
+            var attempts = handler.AvatarUpdateAttempts;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_bamboo")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Equal(attempts, handler.AvatarUpdateAttempts);
         }
         finally { UnmountAccountCenter(scopeB, pageB); }
     });

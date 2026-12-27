@@ -19,7 +19,7 @@ public partial class MainWindow
     internal bool? ForceReadingCompanionSupportForTest { get; set; }
     internal Action? OnWidgetsReloadedForTest { get; set; }
 
-    private bool IsReadingCompanionSupported => ForceReadingCompanionSupportForTest ?? OperatingSystem.IsMacOS();
+    private bool IsReadingCompanionSupported => ForceReadingCompanionSupportForTest ?? true;
 
     private void InitializeWidgetSnapshots()
     {
@@ -44,6 +44,8 @@ public partial class MainWindow
     {
         if (!string.IsNullOrWhiteSpace(WidgetSharedRootOverrideForTest))
             return WidgetSharedRootOverrideForTest;
+        if (!OperatingSystem.IsMacOS())
+            return Path.Combine(_paths.Data, "reading-companion");
         // FileManager.containerURL needs a signed app group; the non-sandboxed
         // desktop app can still create and write the standard container path.
         // A sandboxed widget extension resolves the same directory through its

@@ -14,7 +14,36 @@ public static class AccountRegions
     { AccountRegion.China => "中国区", AccountRegion.International => "国际区", _ => throw new ArgumentOutOfRangeException(nameof(region)) };
 }
 
-public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true, string? AvatarId = null);
+public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true, string? AvatarId = null, Dictionary<string, string>? CompanionNames = null)
+{
+    // Preserve value equality across independent deserializations; Dictionary
+    // otherwise compares reference identity.
+    public bool Equals(AccountUser? other) => other is not null
+        && Id == other.Id && Username == other.Username && Email == other.Email
+        && EmailVerified == other.EmailVerified && AppleLinked == other.AppleLinked
+        && HasPassword == other.HasPassword && AvatarId == other.AvatarId
+        && (CompanionNames is null ? other.CompanionNames is null : other.CompanionNames is { } names
+            && CompanionNames.Count == names.Count
+            && CompanionNames.All(pair => names.TryGetValue(pair.Key, out var value)
+                && string.Equals(pair.Value, value, StringComparison.Ordinal)));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id); hash.Add(Username); hash.Add(Email); hash.Add(EmailVerified);
+        hash.Add(AppleLinked); hash.Add(HasPassword); hash.Add(AvatarId);
+        hash.Add(CompanionNames is not null);
+        if (CompanionNames is not null)
+        {
+            foreach (var pair in CompanionNames.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                hash.Add(pair.Key, StringComparer.Ordinal);
+                hash.Add(pair.Value, StringComparer.Ordinal);
+            }
+        }
+        return hash.ToHashCode();
+    }
+}
 
 public sealed class AccountAvatarUpdate
 {
@@ -256,6 +285,7 @@ public static class AccountValidation
 [JsonSerializable(typeof(AccountRegistrationResend))]
 [JsonSerializable(typeof(AccountUser))]
 [JsonSerializable(typeof(AccountAvatarUpdate))]
+[JsonSerializable(typeof(AccountCompanionNameUpdate))]
 [JsonSerializable(typeof(AccountProfileUpdate))]
 [JsonSerializable(typeof(AccountPasswordChange))]
 [JsonSerializable(typeof(AccountClosureRequest))]

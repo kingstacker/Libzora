@@ -393,6 +393,7 @@ final class NativeStore: ObservableObject {
     init(handler: @escaping ManagedRequest, readerController: UIViewController) {
         self.handler = handler
         self.readerController = readerController
+        projectCompanionNames()
         let savedReader = ProcessInfo.processInfo.arguments.contains("--libzora-disable-restore")
             ? nil : UserDefaults.standard.string(forKey: Self.lastReaderKey)
         launchBrandActive = true

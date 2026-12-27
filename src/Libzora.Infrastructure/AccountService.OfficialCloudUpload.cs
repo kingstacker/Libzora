@@ -84,19 +84,26 @@ public sealed partial class AccountService
     internal static Task<T> ReadOfficialCloudUploadControlAsync<T>(HttpResponseMessage reply, JsonTypeInfo<T> metadata, CancellationToken token) =>
         ReadAsync(reply, metadata, token, maximumBytes: 16 * 1024);
 
+    private bool CanOpenProfileEvents(AccountChangeScope scope, Uri origin) =>
+        scope.SessionGeneration is not null && MatchesAccountScope(scope)
+        && _session?.ExpiresAt > _clock.GetUtcNow() && (_dataRegion is null || _dataRegion == scope.Region)
+        && AccountValidation.ServerUri(_serverUrl) == origin && AllowsAccountEndpoint(scope.Region, origin)
+        && (origin.Scheme == "https" || !_enforceRegionalAvailability && AccountValidation.IsAllowedPlainHttpHost(origin));
+
     internal async Task<HttpResponseMessage> OpenOfficialCloudEventsAsync(
-        AccountChangeScope scope, Uri accountOrigin, CancellationToken token)
+        AccountChangeScope scope, Uri accountOrigin, CancellationToken token, bool profileOnly = false)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(accountOrigin, "api/cloud-sync/events"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(accountOrigin, profileOnly ? "api/accounts/profile-events" : "api/cloud-sync/events"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         await _gate.WaitAsync(token);
         try
         {
             await LoadAsync(token);
-            if (!CanSendOfficialCloudUpload(scope, accountOrigin))
+            if (profileOnly ? !CanOpenProfileEvents(scope, accountOrigin) : !CanSendOfficialCloudUpload(scope, accountOrigin))
                 throw new SyncAuthExpiredException("Official cloud events account changed or expired.");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session!.Token);
-            request.Headers.Add("X-Libzora-Region", "international");
+            request.Headers.Add("X-Libzora-Region", AccountRegions.Slug(scope.Region));
+            if (profileOnly && IsOfficialCloudSandbox && !FullBeta) request.Headers.Add("X-Libzora-Official-Cloud-QA", "1");
         }
         finally { _gate.Release(); }
 
@@ -118,7 +125,13 @@ public sealed partial class AccountService
                 Volatile.Write(ref _betaRouteVerified, 0);
                 throw new HttpRequestException("Unexpected Beta response.");
             }
-            await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);
+            if (profileOnly)
+            {
+                await _gate.WaitAsync(token);
+                try { if (!CanOpenProfileEvents(scope, accountOrigin)) throw new OperationCanceledException("Profile scope changed."); }
+                finally { _gate.Release(); }
+            }
+            else await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);
             return response;
         }
         catch

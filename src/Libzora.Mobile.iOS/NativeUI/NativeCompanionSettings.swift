@@ -9,12 +9,22 @@ struct NativeCompanionSettings: View {
         return FileManager.default.fileExists(atPath: plugins.appendingPathComponent("LibzoraWidgets.appex").path)
     }()
 
-    private static let root: URL? = {
+    static let root: URL? = {
         #if DEBUG
         if Bundle.main.bundleIdentifier == "com.kingstacker.libzora.iossafetycheck" { return nil }
         #endif
         return KkSnapshotStore.groupRootURL
     }()
+
+    // Preserve historical device-only names as international guest preferences; never
+    // reuse them for an account or when the library is in a different region.
+    static func guestRoot(_ region: Int) -> URL? {
+        switch region {
+        case NativeAccountRegionPolicy.internationalRegion: return root
+        case NativeAccountRegionPolicy.chinaRegion: return root?.appendingPathComponent("guest-china", isDirectory: true)
+        default: return nil
+        }
+    }
 
     // The picker follows the host's language override; WidgetKit follows iOS.
     static var language: WidgetLanguage { WidgetLocalization.resolve([NativeLocalization.language]) }
@@ -22,8 +32,13 @@ struct NativeCompanionSettings: View {
     @State private var selection: ReadingCompanion = .tree
     @State private var customNames: [ReadingCompanion: String] = [:]
     @State private var renaming = false
+    @State private var renameRole = ReadingCompanion.tree
+    @State private var renameScope: NativeAccountScope?
+    @State private var renameRegion: Int?
+    @State private var saving = false
     @State private var renameDraft = ""
     @State private var failed = false
+    @State private var failureMessage = ""
     @State private var snapshot: KkSnapshot?
 
     private var profile: KkReadingTreeProfile {
@@ -57,6 +72,7 @@ struct NativeCompanionSettings: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(saving || store.account == nil || store.account?.requiresDataRestart == true)
                             .accessibilityLabel(L("重命名"))
                             .accessibilityIdentifier("profile.companion.rename")
                         }
@@ -111,8 +127,15 @@ struct NativeCompanionSettings: View {
         }
         .onAppear {
             selection = ReadingCompanion.load(from: Self.root)
-            customNames = ReadingCompanion.loadCustomNames(from: Self.root)
+            reloadNames()
             snapshot = Self.root == nil ? nil : KkSnapshotStore.load()
+        }
+        .onChange(of: store.account) { previous, current in
+            if previous?.region != current?.region || previous?.scope != current?.scope || current?.requiresDataRestart == true {
+                renaming = false
+                saving = false
+            }
+            reloadNames()
         }
         .alert(L("重命名阅读伙伴"), isPresented: $renaming) {
             TextField(defaultTitle(effectiveSelection), text: $renameDraft)
@@ -125,7 +148,9 @@ struct NativeCompanionSettings: View {
             Text(L("留空可恢复默认名称"))
         }
         .alert(L("操作失败"), isPresented: $failed) {
-            Button(L("好"), role: .cancel) {}
+            Button(L("好"), role: .cancel) { failureMessage = "" }
+        } message: {
+            Text(failureMessage)
         }
         .nativePageBar(title: WidgetLocalization.companionTitle(Self.language))
     }
@@ -139,20 +164,65 @@ struct NativeCompanionSettings: View {
     }
 
     private func beginRename() {
-        renameDraft = customNames[effectiveSelection] ?? ""
+        renameScope = store.accountAvatarScope
+        renameRegion = store.account?.region
+        renameRole = effectiveSelection
+        renameDraft = customNames[renameRole] ?? ""
         renaming = true
     }
 
     private func saveRename(_ raw: String?) {
-        let role = effectiveSelection
+        let role = renameRole
+        guard !saving, let account = store.account, !account.requiresDataRestart,
+              store.accountAvatarScope == renameScope, account.region == renameRegion, role == effectiveSelection else { return }
+        if let scope = renameScope {
+            let normalized = ReadingCompanion.normalizeCustomName(raw)
+            if normalized == customNames[role] { return }
+            saving = true
+            var args = scope.bridgeArguments
+            args["role"] = role.rawValue
+            args["name"] = normalized.map { $0 as Any } ?? NSNull()
+            Task { @MainActor in
+                defer { if store.accountAvatarScope == scope { saving = false } }
+                do {
+                    let _: AccountStatus = try await store.request("settings.account.companion-name.save", args)
+                    // accountChanged carries the canonical map (and concurrent edits).
+                    guard store.accountAvatarScope == scope else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } catch {
+                    if store.accountAvatarScope == scope {
+                        failureMessage = error.localizedDescription
+                        failed = true
+                    }
+                }
+            }
+            return
+        }
+        guard !account.isLoggedIn else { return }
         do {
-            let saved = try role.saveCustomName(raw, in: Self.root) {
+            let saved = try role.saveCustomName(raw, in: Self.guestRoot(account.region)) {
                 WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
             }
             customNames[role] = saved
+            if account.region != NativeAccountRegionPolicy.internationalRegion {
+                let payload = Dictionary(uniqueKeysWithValues: customNames.map { ($0.key.rawValue, $0.value) })
+                try ReadingCompanion.projectAccountNames(payload, in: Self.root) {
+                    WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
+                }
+            }
             UISelectionFeedbackGenerator().selectionChanged()
         } catch {
             failed = true
+        }
+    }
+
+    private func reloadNames() {
+        guard let account = store.account, !account.requiresDataRestart else { customNames = [:]; return }
+        if account.isLoggedIn {
+            customNames = store.accountAvatarScope == nil ? [:] :
+                ReadingCompanion.recognizedNames(account.user?.companionNames ?? [:])
+        } else {
+            customNames = ReadingCompanion.loadCustomNames(from: Self.guestRoot(account.region))
         }
     }
 

@@ -11,7 +11,9 @@ public partial class MainWindow
     private bool _officialSyncActiveDevice;
     private AccountChangeScope? _internalBetaSyncScope;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private OfficialCloudChangeListener? _accountProfileListener;
     private int _remoteAccountProfileRefreshRunning;
+    private int _remoteAccountProfileRefreshPending;
     private bool _pendingRemoteSyncAfterReader;
     private bool _pendingRemoteSyncAfterCurrentSync;
     private bool _s3SyncProviderSelectedByUser;
@@ -155,6 +157,7 @@ public partial class MainWindow
     {
         if (_lifetimeCancellation.IsCancellationRequested)
         {
+            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -164,6 +167,20 @@ public partial class MainWindow
             && settings.Provider == SyncProvider.OfficialCloud
             && scope is not null
             && OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service);
+        var profileScope = CompanionScope(_companionAccountStatus);
+        var profileActive = profileScope is { Region: AccountRegion.International } && _companionAccountStatus?.User?.CompanionNames is not null
+            && _modules.DataRegion == profileScope.Region && _appSettings.NetworkEnabled && !GetAccountNetworkPermit().IsCancellationRequested;
+        if (profileActive && _accountProfileListener is null)
+        {
+            var listener = new OfficialCloudChangeListener(_modules.Accounts.Service, signal =>
+            {
+                if (signal.Reason is "avatar" or "profile-ready")
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshRemoteAccountProfileAsync());
+            });
+            _accountProfileListener = listener;
+            _lifetimeCancellation.Token.Register(listener.Dispose);
+        }
+        _accountProfileListener?.Configure(profileActive, profileScope, null, profileOnly: true);
         if (!active)
         {
             _officialCloudChangeListener?.Configure(false, null, null);
@@ -186,12 +203,12 @@ public partial class MainWindow
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             if (_lifetimeCancellation.IsCancellationRequested) return;
-            if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
+            if (signal.Reason == "avatar")
             {
-                _ = RefreshRemoteAccountProfileAsync();
+                if (_accountProfileListener?.IsConnected != true) _ = RefreshRemoteAccountProfileAsync();
                 return;
             }
-            if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
+            if (signal.Reason == "reconnect" && _accountProfileListener?.IsConnected != true)
                 _ = RefreshRemoteAccountProfileAsync();
             if (!IsAutomaticS3SyncReady()) return;
             if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
@@ -213,7 +230,9 @@ public partial class MainWindow
     private async Task RefreshRemoteAccountProfileAsync()
     {
         if (_lifetimeCancellation.IsCancellationRequested || !_appSettings.NetworkEnabled) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 1);
         if (Interlocked.CompareExchange(ref _remoteAccountProfileRefreshRunning, 1, 0) != 0) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 0);
         try
         {
             var permit = GetAccountNetworkPermit();
@@ -228,6 +247,8 @@ public partial class MainWindow
         finally
         {
             Interlocked.Exchange(ref _remoteAccountProfileRefreshRunning, 0);
+            if (Volatile.Read(ref _remoteAccountProfileRefreshPending) != 0)
+                _ = RefreshRemoteAccountProfileAsync();
         }
     }
 

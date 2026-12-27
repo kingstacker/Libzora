@@ -14,7 +14,7 @@ public static class AccountRegions
     { AccountRegion.China => "中国区", AccountRegion.International => "国际区", _ => throw new ArgumentOutOfRangeException(nameof(region)) };
 }
 
-public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true, string? AvatarId = null);
+public sealed record AccountUser(Guid Id, string Username, string? Email = null, bool EmailVerified = false, bool AppleLinked = false, bool HasPassword = true, string? AvatarId = null, Dictionary<string,string>? CompanionNames = null);
 
 public sealed class AccountAvatarUpdate
 {
@@ -256,6 +256,7 @@ public static class AccountValidation
 [JsonSerializable(typeof(AccountRegistrationResend))]
 [JsonSerializable(typeof(AccountUser))]
 [JsonSerializable(typeof(AccountAvatarUpdate))]
+[JsonSerializable(typeof(AccountCompanionNameUpdate))]
 [JsonSerializable(typeof(AccountProfileUpdate))]
 [JsonSerializable(typeof(AccountPasswordChange))]
 [JsonSerializable(typeof(AccountClosureRequest))]

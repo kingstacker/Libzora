@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using System.Text.Json;
 using Avalonia.Interactivity;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -83,5 +84,71 @@ public sealed partial class SettingsTests
         Assert.False(File.Exists(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionPerksFileName)));
         Assert.False(Option("cat").IsEnabled);
         Assert.StartsWith(UiText.Get("小树苗"), expander.Tag?.ToString());
+    });
+
+    [Fact]
+    public Task ReadingCompanionNamesProjectOnlyActiveIdentityAndKeepGuestSeparate() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        var sharedRoot = Path.Combine(scope.Paths.Root, "widget-name-test");
+        scope.Window.WidgetSharedRootOverrideForTest = sharedRoot;
+        scope.Window.ForceReadingCompanionSupportForTest = true;
+        var reloads = 0;
+        scope.Window.OnWidgetsReloadedForTest = () => reloads++;
+        scope.Window.InitializeReadingCompanionSettings();
+
+        var guest = new AccountStatus(AccountServerEndpoints.InternationalDefaultServerUrl,
+            null, null, AccountRegion.International);
+        var projection = Path.Combine(sharedRoot, "companion-account-names.json");
+        Dictionary<string, string> Projected() => JsonSerializer.Deserialize<Dictionary<string, string>>(
+            File.ReadAllText(projection))!;
+
+        scope.Window.SetCompanionNameIdentity(guest);
+        var rename = scope.Get<Button>("ReadingCompanionRenameButton");
+        Assert.True(rename.IsEnabled);
+        rename.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await scope.Window.SaveReadingCompanionNameAsync("  小   树  ");
+        Assert.Equal("小 树", Projected()["tree"]);
+        Assert.Equal("小 树", scope.Get<TextBlock>("ReadingCompanionCurrentName").Text);
+
+        var first = guest with
+        {
+            User = new AccountUser(Guid.NewGuid(), "reader_a",
+                CompanionNames: new Dictionary<string, string> { ["tree"] = "Alpha", ["cat"] = "Secret Cat" }),
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            SessionGeneration = 1
+        };
+        scope.Window.SetCompanionNameIdentity(first);
+        Assert.Equal("Alpha", Projected()["tree"]);
+        Assert.Equal("Alpha", scope.Get<TextBlock>("ReadingCompanionCurrentName").Text);
+
+        var beforeRemote = reloads;
+        scope.Window.SetCompanionNameIdentity(first with
+        {
+            User = first.User! with { CompanionNames = new Dictionary<string, string> { ["tree"] = "Remote" } }
+        });
+        Assert.Equal("Remote", scope.Get<TextBlock>("ReadingCompanionCurrentName").Text);
+        Assert.Equal("Remote", Projected()["tree"]);
+        Assert.Equal(beforeRemote + 1, reloads);
+
+        rename.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(scope.Get<StackPanel>("ReadingCompanionRenamePanel").IsVisible);
+        var second = first with
+        {
+            User = new AccountUser(Guid.NewGuid(), "reader_b", CompanionNames: new()),
+            SessionGeneration = 2
+        };
+        scope.Window.SetCompanionNameIdentity(second);
+        Assert.False(scope.Get<StackPanel>("ReadingCompanionRenamePanel").IsVisible);
+        Assert.Empty(Projected());
+        await scope.Window.SaveReadingCompanionNameAsync("stale");
+        Assert.Empty(Projected());
+
+        scope.Window.SetCompanionNameIdentity(guest with { SessionGeneration = 3 });
+        Assert.Equal("小 树", Projected()["tree"]);
+        rename.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await scope.Window.SaveReadingCompanionNameAsync("");
+        Assert.Empty(Projected());
+        Assert.Equal(UiText.Get("小树苗"), scope.Get<TextBlock>("ReadingCompanionCurrentName").Text);
     });
 }

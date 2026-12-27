@@ -1,4 +1,5 @@
 {
+  "头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。": "Avatars and companion names share a limit of 10 changes per day. Try again after 00:00 UTC.",
   "登录 Libzora 账号后可使用同步，本地阅读和备份不受影响。": "Sign in to Libzora to use sync. Local reading and backups are unaffected.",
   "同步已暂停，原配置已保留。请手动恢复同步。": "Sync is paused and your settings are saved. Resume sync when you are ready.",
   "恢复同步": "Resume sync",

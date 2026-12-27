@@ -22,7 +22,9 @@ public partial class MobileShell
     private DateTimeOffset _automaticDueAt;
     private long _automaticNotificationVersion;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
+    private OfficialCloudChangeListener? _accountProfileListener;
     private int _remoteAccountProfileRefreshRunning;
+    private int _remoteAccountProfileRefreshPending;
     private volatile bool _realtimeForeground;
     private long _realtimeConfigRevision;
 
@@ -69,6 +71,7 @@ public partial class MobileShell
         if (!foreground)
         {
             Interlocked.Increment(ref _realtimeConfigRevision);
+            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -78,9 +81,9 @@ public partial class MobileShell
     public void RefreshRealtimeSyncListener()
     {
         var revision = Interlocked.Increment(ref _realtimeConfigRevision);
-        if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked
-            || !OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service))
+        if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked)
         {
+            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -100,23 +103,35 @@ public partial class MobileShell
                 || account.ExpiresAt <= DateTimeOffset.UtcNow
                 || _modules.DataRegion != AccountRegion.International)
             {
+                _accountProfileListener?.Configure(false, null, null);
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
+            // Profile streaming follows the account and foreground network consent, not
+            // a library provider, storage quota, entitlement, or automatic-sync preference.
+            var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+            if (user.CompanionNames is not null)
+            {
+                var profiles = _accountProfileListener ??= new OfficialCloudChangeListener(_modules.Accounts.Service, signal =>
+                {
+                    if (signal.Reason is "avatar" or "profile-ready") _ = RefreshRemoteAccountProfileAsync();
+                });
+                profiles.Configure(true, scope, null, profileOnly: true);
+            }
+            else _accountProfileListener?.Configure(false, null, null);
             var service = _modules.Sync.Service;
             var target = _services.RequireSyncBuyout && service is S3SyncService nativeService
                 ? await nativeService.LoadLocalConnectionProfileAsync(token)
                 : await service.LoadSettingsAsync(token);
             if (revision != Interlocked.Read(ref _realtimeConfigRevision) || !_realtimeForeground || _modules.IsDisposed)
                 return;
-            var active = !target.Suspended
+            var active = OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service) && !target.Suspended
                 && target.Settings is { Provider: SyncProvider.OfficialCloud, Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true };
             if (!active)
             {
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
-            var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
                 _modules.Accounts.Service,
                 OnOfficialCloudRemoteChange,
@@ -130,12 +145,12 @@ public partial class MobileShell
 
     private void OnOfficialCloudRemoteChange(OfficialCloudChangeSignal signal)
     {
-        if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
+        if (signal.Reason == "avatar")
         {
-            _ = RefreshRemoteAccountProfileAsync();
+            if (_accountProfileListener?.IsConnected != true) _ = RefreshRemoteAccountProfileAsync();
             return;
         }
-        if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
+        if (signal.Reason == "reconnect" && _accountProfileListener?.IsConnected != true)
             _ = RefreshRemoteAccountProfileAsync();
         RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true);
     }
@@ -145,7 +160,9 @@ public partial class MobileShell
         if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
         var token = _services.NetworkPermit;
         if (token.IsCancellationRequested) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 1);
         if (Interlocked.CompareExchange(ref _remoteAccountProfileRefreshRunning, 1, 0) != 0) return;
+        Interlocked.Exchange(ref _remoteAccountProfileRefreshPending, 0);
         try
         {
             var current = await _modules.Accounts.Service.GetStatusAsync(validateSession: false, cancellationToken: token);
@@ -158,6 +175,8 @@ public partial class MobileShell
         finally
         {
             Interlocked.Exchange(ref _remoteAccountProfileRefreshRunning, 0);
+            if (Volatile.Read(ref _remoteAccountProfileRefreshPending) != 0)
+                _ = RefreshRemoteAccountProfileAsync();
         }
     }
 

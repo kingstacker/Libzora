@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import Security
 import UIKit
+import WidgetKit
 
 /// Apple identifiers stay in this app's device-only Keychain, never in preferences,
 /// account-server requests, library data, sync objects or backups. Each endpoint/region/account is separate.
@@ -129,8 +130,37 @@ extension NativeStore {
         }
     }
 
+    func projectCompanionNames() {
+        guard #available(iOS 17.0, *) else { return }
+        // Unknown identity is not a guest session. Clear any prior account
+        // projection on cold start and failed/invalidated account loads.
+        let projection: [String: String]?
+        if let account {
+            if account.isLoggedIn || account.requiresDataRestart {
+                projection = accountAvatarScope == nil ? [:] : account.user?.companionNames ?? [:]
+            } else if account.region == NativeAccountRegionPolicy.internationalRegion {
+                projection = nil
+            } else {
+                let local = ReadingCompanion.loadCustomNames(from: NativeCompanionSettings.guestRoot(account.region))
+                projection = Dictionary(uniqueKeysWithValues: local.map { ($0.key.rawValue, $0.value) })
+            }
+        } else {
+            projection = [:]
+        }
+        do {
+            try ReadingCompanion.projectAccountNames(projection, in: NativeCompanionSettings.root) {
+                WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
+            }
+        } catch { /* App UI uses the verified account map directly. */ }
+    }
+
     func accountDidChange(from previous: AccountStatus?) {
         syncAccountAvatar(from: previous)
+        if previous?.scope != account?.scope || previous?.region != account?.region
+            || previous?.user?.companionNames != account?.user?.companionNames
+            || previous?.requiresDataRestart != account?.requiresDataRestart || account == nil {
+            projectCompanionNames()
+        }
         if previous?.scope != account?.scope { membershipReads.clearSession() }
         if pendingAppleWrite?.scope != account?.scope { pendingAppleWrite = nil }
         if previous?.scope != nil, previous?.scope != account?.scope {

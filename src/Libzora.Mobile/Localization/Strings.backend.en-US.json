@@ -1,4 +1,5 @@
 {
+  "头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。": "Avatars and companion names share a limit of 10 changes per day. Try again after 00:00 UTC.",
   "官方云连接超时，请检查网络或代理设置后重试。": "The official cloud connection timed out. Check your network or proxy settings and try again.",
   "无法解析官方云服务器地址，请检查网络或代理设置。": "Cannot resolve the official cloud server address. Check your network or proxy settings.",
   "无法连接官方云服务器，请检查网络或代理设置。": "Cannot connect to the official cloud server. Check your network or proxy settings.",

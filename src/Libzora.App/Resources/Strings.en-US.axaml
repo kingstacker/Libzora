@@ -4104,4 +4104,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">This storage cannot prove safe reclamation. Remote files are retained; emptying Trash cannot release their cloud space.</x:String>
     <x:String x:Key="Ui.Auto.2911F08B6C227153">Cloud snapshots from older or unknown versions prevent reclamation. Update the affected devices and sync before trying again.</x:String>
     <x:String x:Key="Ui.Auto.09775D3864F5144B">Cloud references or uploads changed. Sync again before reclaiming storage.</x:String>
+    <x:String x:Key="Ui.Auto.46D5184462B33779">Up to 16 characters. Leave blank to restore the default name.</x:String>
+    <x:String x:Key="Ui.Auto.A2577BAE3CFC708E">Try again.</x:String>
+    <x:String x:Key="Ui.Auto.68EDC5F1F81C846B">Avatar and companion name changes share a limit of 10 per day. Try again after 00:00 UTC.</x:String>
 </ResourceDictionary>

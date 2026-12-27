@@ -4,6 +4,13 @@ namespace Libzora.Infrastructure;
 
 public sealed partial class AccountService
 {
+    // JSON deserialization creates a new dictionary. Use map contents when fencing a profile write.
+    private static bool SameProfile(AccountUser a, AccountUser b) =>
+        (a with { CompanionNames = null }) == (b with { CompanionNames = null })
+        && (ReferenceEquals(a.CompanionNames, b.CompanionNames)
+            || a.CompanionNames is { } x && b.CompanionNames is { } y && x.Count == y.Count
+            && x.All(entry => y.TryGetValue(entry.Key, out var name) && name == entry.Value));
+
     // Profile changes and consumed email codes share the same content-version fence.
     // Never retry a submitted mutation; reconcile a competing same-authentication
     // profile once with the server instead, without borrowing a newer login's token.
@@ -11,7 +18,7 @@ public sealed partial class AccountService
     {
         await SetAsync(_serverUrl, submitted, CancellationToken.None, expectedConnection: expected);
         var current = _connections.GetValueOrDefault(_region);
-        if (_session is not { } canonical || canonical.User == submitted.User
+        if (_session is not { } canonical || SameProfile(canonical.User, submitted.User)
             || canonical.Token != submitted.Token || canonical.User.Id != submitted.User.Id
             || current?.ServerUrl != expected?.ServerUrl || current?.AuthenticationRevision != expected?.AuthenticationRevision)
             return;

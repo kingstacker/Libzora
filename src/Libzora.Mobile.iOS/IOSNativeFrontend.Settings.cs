@@ -59,6 +59,15 @@ internal sealed partial class IOSNativeFrontend
             case "settings.account.captcha":
                 return await modules.Accounts.Service.GetCaptchaRequestAsync(Text(args, "serverUrl"), Text(args, "action"), token,
                     Guid.TryParse(OptionalText(args, "registrationId"), out var pendingId) ? pendingId : null);
+            case "settings.account.companion-name.save":
+            {
+                var role = Text(args, "role");
+                var name = args.GetProperty("name");
+                if (name.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                    throw new InvalidOperationException(UiText.Get("没有找到匹配项"));
+                return await modules.Accounts.Service.UpdateCompanionNameAsync(role,
+                    name.GetString(), ExpectedAccountScope(args), token);
+            }
             case "settings.account.avatar.get":
             case "settings.account.avatar.save":
                 return await DispatchAccountAvatarAsync(command, args, token);

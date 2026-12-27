@@ -195,6 +195,15 @@ struct WidgetReadingTreeLogicTests {
         check(ReadingCompanion.loadCustomNames(from: root) == [.cat: "咪咪", .tree: "云杉"],
               "Multiple companions retain distinct custom names")
 
+        var projections = 0
+        try ReadingCompanion.projectAccountNames(["cat": "Account Cat"], in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == "Account Cat", "Signed-in widget reads account projection")
+        try ReadingCompanion.projectAccountNames(["cat": "Account Cat"], in: root) { projections += 1 }
+        check(projections == 1, "Identical heartbeat does not reload widgets")
+        try ReadingCompanion.projectAccountNames([:], in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == nil, "Another account cannot see guest or previous names")
+        try ReadingCompanion.projectAccountNames(nil, in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == "咪咪", "Signing out restores pre-upgrade guest names")
         let clearedCat = try ReadingCompanion.cat.saveCustomName("   ", in: root) { nameReloads += 1 }
         check(clearedCat == nil && nameReloads == 3, "Blank input resets companion to default name")
         check(ReadingCompanion.cat.customName(from: root) == nil && ReadingCompanion.tree.customName(from: root) == "云杉",

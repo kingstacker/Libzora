@@ -19,6 +19,8 @@ public sealed partial class AccountService : IDisposable
     private readonly AccountSessionStore _store;
     private readonly DeviceIdentityStore _identity;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly CancellationTokenSource _disposal = new();
+    internal CancellationToken DisposalToken => _disposal.Token;
     private readonly TimeProvider _clock;
     private readonly AccountRegion? _dataRegion;
     private readonly Func<AccountRegion, string> _defaultServerUrl;
@@ -198,6 +200,7 @@ public sealed partial class AccountService : IDisposable
 
     private static string? ApiMessage(string? code) => code switch
     {
+        "profile_changes_daily_limit" => "头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。",
         "device_limit_reached" => UiText.Get("此账号已登录 {0} 台设备，请在已登录设备的账号页踢出旧设备，再登录。", MemberEntitlements.DeviceLimit),
         "device_blocked" => "此设备已被管理员停用，请联系管理员。",
         "device_mismatch" => "本机设备身份已改变，请重新登录。",
@@ -675,6 +678,12 @@ public sealed partial class AccountService : IDisposable
             return;
         }
 
+        if (session.User.CompanionNames is { } names && !CompanionNames.Valid(names))
+            throw new InvalidOperationException("账号服务返回了无效的账号资料。");
+        if (session.User.CompanionNames is null && !newAuthentication && _session?.User.Id == session.User.Id
+            && _session.Token == session.Token && _serverUrl == server && _session.User.CompanionNames is { } cachedNames)
+            session = new AccountSessionResponse { Region = session.Region, User = session.User with { CompanionNames = cachedNames },
+                Token = session.Token, ExpiresAt = session.ExpiresAt };
         var connection = new RegionalAccountConnection(server, session, followsDefault, protectedSession: null, previous?.Revision, previous?.AuthenticationRevision);
         var next = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
         var saved = await _store.SaveAsync(_region, next, token, newAuthentication: newAuthentication, expectedConnection: previous);
@@ -787,6 +796,9 @@ public sealed partial class AccountService : IDisposable
 
     public void Dispose()
     {
+        // Listeners can be created while the shell is shutting down; a
+        // cancelled token also immediately stops such late subscriptions.
+        _disposal.Cancel();
         OfficialCloudHttpPool.DisposeFor(this);
         if (_ownsHttp) _http.Dispose();
     }

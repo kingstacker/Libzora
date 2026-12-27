@@ -173,6 +173,10 @@ enum ReadingCompanion: String, CaseIterable {
         guard let url = root?.appendingPathComponent(namesFile),
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return recognizedNames(decoded)
+    }
+
+    static func recognizedNames(_ decoded: [String: String]) -> [ReadingCompanion: String] {
         var result: [ReadingCompanion: String] = [:]
         for (key, value) in decoded {
             guard let role = ReadingCompanion(rawValue: key),
@@ -183,7 +187,38 @@ enum ReadingCompanion: String, CaseIterable {
     }
 
     func customName(from root: URL?) -> String? {
-        Self.loadCustomNames(from: root)[self]
+        // Existing guest names stay on this device; signed-in projections never overwrite them.
+        if let privateURL = root?.appendingPathComponent("companion-account-names.json"),
+           FileManager.default.fileExists(atPath: privateURL.path) {
+            guard let data = try? Data(contentsOf: privateURL),
+                  let map = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+            return Self.recognizedNames(map)[self]
+        }
+        return Self.loadCustomNames(from: root)[self]
+    }
+
+    static func projectAccountNames(_ names: [String: String]?, in root: URL?, reload: () -> Void) throws {
+        guard let root else { return }
+        let url = root.appendingPathComponent("companion-account-names.json")
+        if let names {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payload = try encoder.encode(names)
+            guard (try? Data(contentsOf: url)) != payload else { return }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            do {
+                try payload.write(to: url, options: .atomic)
+            } catch {
+                // Even with no space for another atomic file, try to mask a stale
+                // account's projection rather than showing its names to a new user.
+                try? Data("{}".utf8).write(to: url)
+                reload()
+                throw error
+            }
+        } else {
+            do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile { return }
+        }
+        reload()
     }
 
     func displayName(customName: String?, language: WidgetLanguage) -> String {

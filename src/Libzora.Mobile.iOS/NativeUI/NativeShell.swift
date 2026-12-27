@@ -5,9 +5,7 @@ import ImageIO
 
 extension NativeStore {
     var ambientFallbackCovers: [NativeVisibleCover] {
-        library.filter { $0.coverPath != nil }
-            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
-            .prefix(18).compactMap { NativeVisibleCover($0) }
+        NativeAmbientShelf.recentCovers(in: library)
     }
 }
 

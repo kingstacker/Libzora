@@ -30,6 +30,17 @@ struct NativeAmbientLogicTests {
             return [level, level, level, 255]
         }!
         precondition(paper.strength < 0.2 && paper.red == paper.green && paper.green == paper.blue)
+        for gray: UInt8 in [0, 255] {
+            let neutral = color { _, _ in [gray, gray, gray, 255] }!
+            precondition(neutral.strength <= 0.06 && (0.34...0.66).contains(neutral.red))
+            // A small printed motif should survive a mostly black or white cover.
+            let motif = color { x, y in
+                (8..<11).contains(x) && (8..<11).contains(y) ? [20, 94, 202, 255] : [gray, gray, gray, 255]
+            }!
+            precondition(motif.blue > motif.red && motif.strength == 1)
+        }
+        let ink = color { x, _ in x < 15 ? [19, 28, 42, 255] : [190, 80, 40, 255] }!
+        precondition(ink.red > ink.blue)
         let pastel = color { _, _ in [160, 184, 199, 255] }!
         precondition(pastel.blue > pastel.red && pastel.blue - pastel.red < 0.3)
         precondition(color { _, _ in [0, 0, 0, 0] } == nil)
@@ -46,6 +57,15 @@ struct NativeAmbientLogicTests {
         let list = NativeAmbientShelf(covers: [covers[0], nil, covers[2]], columns: 1, top: 0, stride: 86)
         precondition(list.fields(offset: 86, height: 86).isEmpty)
         precondition(list.fields(offset: 172, height: 86) == Array(repeating: covers[2], count: 9))
+    }
+
+    private static func testRecents() throws {
+        let books = try (0..<100).map { i -> LibraryBook in
+            let json = #"{"id":"\#(i)","title":"","authors":"","formats":"","size":"","coverPath":"\#(i)","progress":0,"favorite":false,"readingStatus":0,"collectionIds":[],"updatedAt":"\#(i % 7)","createdAt":"","tags":"","category":""}"#
+            return try JSONDecoder().decode(LibraryBook.self, from: Data(json.utf8))
+        }
+        let expected = books.sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
+        precondition(NativeAmbientShelf.recentCovers(in: books) == expected.prefix(18).compactMap { NativeVisibleCover($0) })
     }
 
     private final class Counter { var decodes = 0 }
@@ -72,7 +92,23 @@ struct NativeAmbientLogicTests {
         precondition(counter.decodes == NativeAmbientSampler.capacity + 3)
     }
 
-    static func main() async {
+    private static func testNeutralFields() async {
+        let gray = NativeAmbientColor(red: 0.5, green: 0.5, blue: 0.5, strength: 0.06)
+        let red = NativeAmbientColor(red: 1, green: 0, blue: 0)
+        let blue = NativeAmbientColor(red: 0, green: 0, blue: 1)
+        let sampler = NativeAmbientSampler { ["r": red, "b": blue, "g": gray][$0] }
+        let covers = ["r", "g", "g", "g", "g", "missing", "g", "g", "b"].map { NativeVisibleCover(path: $0, version: "1") }
+        let fields = await sampler.regional(covers)
+        precondition(fields.count == 9 && fields[0] == red && fields[8] == blue)
+        precondition(fields[1].red == 1 && fields[5].blue == 1 && fields[7].blue == 1)
+        precondition(fields[4].strength < fields[1].strength && fields[1].strength < red.strength)
+        let mono = await sampler.regional([covers[1], covers[1]])
+        precondition(mono == [gray, gray])
+    }
+
+    static func main() async throws {
+        try testRecents()
+        await testNeutralFields()
         testArtwork()
         testFields()
         await testSampling()

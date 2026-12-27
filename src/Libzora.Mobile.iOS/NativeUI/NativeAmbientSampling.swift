@@ -25,6 +25,30 @@ struct NativeAmbientShelf: Equatable {
     let top: CGFloat
     let stride: CGFloat
 
+    static func recentCovers(in library: [LibraryBook]) -> [NativeVisibleCover] {
+        // Keep only the 18 newest candidates, not a sorted copy of the library.
+        var recent: [Int] = []
+        recent.reserveCapacity(18)
+        for index in library.indices where library[index].coverPath != nil {
+            let book = library[index]
+            func precedes(_ other: Int) -> Bool {
+                let date = library[other].updatedAt
+                return book.updatedAt == date ? book.id < library[other].id : book.updatedAt > date
+            }
+            if recent.count == 18 {
+                guard precedes(recent[17]) else { continue }
+                recent.removeLast()
+            }
+            var lower = 0, upper = recent.count
+            while lower < upper {
+                let mid = (lower + upper) / 2
+                if precedes(recent[mid]) { upper = mid } else { lower = mid + 1 }
+            }
+            recent.insert(index, at: lower)
+        }
+        return recent.compactMap { NativeVisibleCover(library[$0]) }
+    }
+
     func fields(offset: CGFloat, height: CGFloat) -> [NativeVisibleCover] {
         guard columns > 0, stride > 1, height > 1, !covers.isEmpty else { return [] }
         let first = max(0, Int(floor((offset - top) / stride)))
@@ -41,13 +65,17 @@ struct NativeAmbientShelf: Equatable {
             for index in (row * columns)..<min(covers.count, (row + 1) * columns) {
                 guard let cover = covers[index] else { continue }
                 let centerX = (CGFloat(index % columns) + 0.5) * 3 / CGFloat(columns)
-                for field in 0..<9 {
-                    let dx = centerX - CGFloat(field % 3) - 0.5
-                    let dy = centerY - CGFloat(field / 3) - 0.5
-                    let score = visibility / (0.2 + dx * dx + dy * dy)
-                    if score > scores[field] {
-                        scores[field] = score
-                        fields[field] = cover
+                for col in 0..<3 {
+                    let dx = centerX - CGFloat(col) - 0.5
+                    let horizontal = 0.2 + dx * dx
+                    for band in 0..<3 {
+                        let field = band * 3 + col
+                        let dy = centerY - CGFloat(band) - 0.5
+                        let score = visibility / (horizontal + dy * dy)
+                        if score > scores[field] {
+                            scores[field] = score
+                            fields[field] = cover
+                        }
                     }
                 }
             }
@@ -93,15 +121,33 @@ actor NativeAmbientSampler {
 
     func regional(_ fields: [NativeVisibleCover]) -> [NativeAmbientColor] {
         var samples: [NativeAmbientColor?] = []
-        var failed = Set<NativeVisibleCover>()
-        for cover in fields {
+        samples.reserveCapacity(fields.count)
+        for (index, cover) in fields.enumerated() {
             guard !Task.isCancelled else { return [] }
-            let sample = failed.contains(cover) ? nil : color(cover)
-            if sample == nil { failed.insert(cover) }
-            samples.append(sample)
+            // List rows and partial shelves often project one cover into several cells.
+            if let previous = fields[..<index].firstIndex(of: cover) {
+                samples.append(samples[previous])
+            } else {
+                samples.append(color(cover))
+            }
         }
-        guard let first = samples.compactMap({ $0 }).first else { return [] }
-        return samples.map { $0 ?? first }
+        guard let first = samples.lazy.compactMap({ $0 }).first else { return [] }
+        if samples.allSatisfy({ ($0?.strength ?? 0) > 0.2 }) { return samples.compactMap { $0 } }
+        let artwork = samples.indices.filter { (samples[$0]?.strength ?? 0) > 0.2 }
+        return samples.indices.map { index in
+            if let own = samples[index], own.strength > 0.2 { return own }
+            // Borrow only from actual artwork, never from another borrowed cell.
+            // A monochrome shelf stays neutral rather than using an unrelated book.
+            var nearest: Int?, distance = Int.max
+            for other in artwork {
+                let dx = index % 3 - other % 3, dy = index / 3 - other / 3
+                let d = dx * dx + dy * dy
+                if d < distance { nearest = other; distance = d }
+            }
+            guard let nearest, var tint = samples[nearest] else { return samples[index] ?? first }
+            tint.strength *= distance == 1 ? 0.55 : 0.35
+            return tint
+        }
     }
 
     func fallback(_ covers: [NativeVisibleCover]) -> [NativeAmbientColor] {
@@ -120,6 +166,13 @@ actor NativeAmbientSampler {
 enum NativeAmbientPalette {
     private struct Bucket {
         var weight = 0, red = 0, green = 0, blue = 0
+
+        mutating func merge(_ other: Bucket) {
+            weight += other.weight
+            red += other.red
+            green += other.green
+            blue += other.blue
+        }
 
         mutating func add(_ r: Int, _ g: Int, _ b: Int, weight: Int) {
             self.weight += weight
@@ -143,6 +196,8 @@ enum NativeAmbientPalette {
         }
     }
 
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func sample(path: String) -> NativeAmbientColor? {
         let size = 24
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
@@ -152,7 +207,7 @@ enum NativeAmbientPalette {
                 kCGImageSourceThumbnailMaxPixelSize: size,
                 kCGImageSourceShouldCache: false
               ] as CFDictionary),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let space = sRGB,
               let context = CGContext(data: nil, width: image.width, height: image.height,
                     bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
@@ -178,26 +233,26 @@ enum NativeAmbientPalette {
                 let weight = edge ? 1 : 3
                 total += weight
                 gray += (r + g + b) * weight
-                guard high >= 38, delta >= 18, delta * 6 >= high else { continue }
+                // Ignore ink, paper and compression noise. A saturated motif needs
+                // less area than a muted hue, but a few stray pixels never win.
+                guard high >= 48, delta >= 20, delta * 8 >= high else { continue }
+                let emphasis = delta >= 80 && delta * 2 >= high ? 2 : 1
                 let sector = high == r ? g - b : high == g ? b - r + 2 * delta : r - g + 4 * delta
                 let bin = ((sector + 6 * delta) * 4 + delta / 2) / delta % 24
-                buckets[bin].add(r, g, b, weight: weight)
+                buckets[bin].add(r, g, b, weight: weight * emphasis)
             }
         }
         guard total > 0 else { return nil }
         var best = Bucket()
         for i in buckets.indices where buckets[i].weight > 0 {
             var group = buckets[i]
-            for other in [buckets[(i + 23) % 24], buckets[(i + 1) % 24]] {
-                group.weight += other.weight
-                group.red += other.red
-                group.green += other.green
-                group.blue += other.blue
-            }
+            group.merge(buckets[i == 0 ? 23 : i - 1])
+            group.merge(buckets[i == 23 ? 0 : i + 1])
             if group.weight > best.weight { best = group }
         }
-        if best.weight * 100 >= total * 6 { return best.wash }
-        let value = Double(gray) / Double(total * 3 * 255)
-        return NativeAmbientColor(red: value, green: value, blue: value, strength: 0.12)
+        // Require 5% weighted coverage for muted colors, 2.5% for vivid artwork.
+        if best.weight * 100 >= total * 5 { return best.wash }
+        let value = 0.35 + 0.30 * Double(gray) / Double(total * 3 * 255)
+        return NativeAmbientColor(red: value, green: value, blue: value, strength: 0.06)
     }
 }

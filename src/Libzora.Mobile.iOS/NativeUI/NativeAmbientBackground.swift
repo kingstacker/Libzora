@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 final class NativeAmbientState: ObservableObject {
-    private static let cacheKey = "libzora.ambient.lastPalette.v1"
+    private static let cacheKey = "libzora.ambient.lastPalette.v2"
 
     private struct CachedPalette: Codable, Equatable {
         let visible: [NativeAmbientColor]

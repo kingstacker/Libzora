@@ -4090,4 +4090,7 @@
     <x:String x:Key="Ui.Auto.B53F0F10EC8AB974">当前设备的阅读位置（{0}）比其他设备同步的位置（{1}）更靠后。请选择以哪个位置为准？</x:String>
     <x:String x:Key="Ui.Auto.90C6D8A6B2E2A81A">正在加载书籍…</x:String>
     <x:String x:Key="Ui.Auto.43BA9B91C3AF6C74">正在打开书籍…</x:String>
+    <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。</x:String>
+    <x:String x:Key="Ui.Auto.2911F08B6C227153">云端包含旧版或未知快照，请先更新相关设备并完成同步后再回收。</x:String>
+    <x:String x:Key="Ui.Auto.09775D3864F5144B">云端引用或上传已变化，请重新同步后再回收。</x:String>
 </ResourceDictionary>

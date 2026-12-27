@@ -27,20 +27,15 @@ public sealed partial class S3SyncService : ISyncService
         IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
         CancellationToken cancellationToken)
     {
-        // Official cloud bills listing/control traffic. Audit at most daily, but
-        // an explicit terminal purge always runs immediately. This is maintenance,
-        // never an authorization or a reason to infer a remote deletion.
-        if (settings.Provider == SyncProvider.OfficialCloud && state.LastRemoteCleanupAt is { } last
-            && DateTimeOffset.UtcNow >= last && DateTimeOffset.UtcNow - last < TimeSpan.FromDays(1)
-            && (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0) return null;
-
         // Unknown data may reference blobs or encode deletion semantics we do
         // not understand. Leave retention/compaction to a reader that does.
         if (HasForwardCompatibleData(localSnapshot)
             || downloadedRemoteSnapshots.Any(HasForwardCompatibleData)) return null;
         // A provider may return a partial listing without failing. Never turn
         // that into snapshot retirement or object deletion.
-        if (!ProviderCapabilities(settings).ReliableListing) return null;
+        if (!ProviderCapabilities(settings).ReliableListing)
+            return (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0 ? null
+                : UiText.Get("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。");
 
         if (client is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true } revStore)
         {
@@ -49,130 +44,29 @@ public sealed partial class S3SyncService : ISyncService
                 localSnapshot, state, downloadedRemoteSnapshots, cancellationToken);
         }
 
-        IReadOnlyList<SyncObjectMetadata> deviceObjects;
-        try
+        // An individual object's ETag cannot guard references in other objects.
+        // Even a second LIST leaves a publish/delete race. Keep logical purges,
+        // but never retire snapshots or delete shared blobs without atomic CAS.
+        if (settings.Provider == SyncProvider.OfficialCloud)
         {
-            deviceObjects = await client.ListObjectsAsync(
-                $"{settings.Prefix}/devices/",
-                cancellationToken);
-        }
-        catch (SyncListingUnavailableException)
-        {
-            return null;
-        }
-
-        var snapshotsByDevice = BuildSnapshotsByDevice(downloadedRemoteSnapshots, localDeviceId);
-        var localId = NormalizeDeviceId(localDeviceId);
-        var deletedSnapshots = new HashSet<string>(StringComparer.Ordinal);
-        var cleanupErrors = new List<string>();
-        var retiredBefore = DateTimeOffset.UtcNow - RetiredDeviceSnapshotRetention;
-
-        foreach (var remoteObject in deviceObjects
-                     .Where(item => item.Key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)
-                         && item.LastModified is { } modified
-                         && modified <= retiredBefore)
-                     .OrderBy(item => item.LastModified))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!TryReadSnapshotDeviceId(settings, remoteObject.Key, out var snapshotDeviceId)
-                || string.Equals(snapshotDeviceId, localId, StringComparison.OrdinalIgnoreCase)
-                || !snapshotsByDevice.TryGetValue(snapshotDeviceId, out var candidate))
-                continue;
-
-            var targets = snapshotsByDevice
-                .Where(pair => !string.Equals(pair.Key, snapshotDeviceId, StringComparison.OrdinalIgnoreCase)
-                    && !deletedSnapshots.Contains(SnapshotKey(settings, pair.Key)))
-                .Select(pair => pair.Value)
-                .Append(localSnapshot)
-                .ToArray();
-            if (!SnapshotIsSubsumed(candidate, targets)) continue;
-
+            var now = DateTimeOffset.UtcNow;
+            if (state.LastRemoteCleanupAt is { } last && now >= last && now - last < TimeSpan.FromDays(1))
+                return null;
+            var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                await client.DeleteAsync(remoteObject.Key, cancellationToken);
-                deletedSnapshots.Add(remoteObject.Key);
-                snapshotsByDevice.Remove(snapshotDeviceId);
+                foreach (var prefix in BlobPrefixes(settings))
+                    present.UnionWith((await client.ListObjectsAsync(prefix, cancellationToken)).Select(item => item.Key));
             }
-            catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
-            {
-                cleanupErrors.Add(exception.Message);
-            }
-        }
-
-        var retainedSnapshots = snapshotsByDevice.Values.Append(localSnapshot).ToArray();
-        await CompactTombstonesIfNeededAsync(client, settings, localSnapshot, state, retainedSnapshots, cancellationToken);
-
-        retainedSnapshots = snapshotsByDevice.Values.Append(localSnapshot).ToArray();
-        var referencedBlobKeys = CollectReferencedBlobKeys(settings, retainedSnapshots);
-
-        IReadOnlyList<SyncObjectMetadata> blobObjects;
-        try
-        {
-            var listed = new List<SyncObjectMetadata>();
-            foreach (var prefix in BlobPrefixes(settings))
-                listed.AddRange(await client.ListObjectsAsync(prefix, cancellationToken));
-            blobObjects = listed;
-        }
-        catch (SyncListingUnavailableException)
-        {
-            return cleanupErrors.Count == 0
-                ? null
-                : UiText.Get("已清理部分远端快照，但对象清理失败：{0}", string.Join("; ", cleanupErrors.Distinct()));
-        }
-
-        // Persist invalidation before deleting, including an uncertain/partially
-        // acknowledged batch, so a later retry can never skip a removed blob.
-        var purgeCandidates = CollectReclaimCandidateBlobKeys(settings, await ReadPendingTerminalPurgesAsync(cancellationToken),
-            blobObjects, referencedBlobKeys);
-        var orphanCutoff = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
-        await ForgetUploadedBlobKeysAsync(state, purgeCandidates.Concat(blobObjects.Where(blob =>
-            !referencedBlobKeys.Contains(blob.Key) && blob.LastModified <= orphanCutoff).Select(blob => blob.Key)), cancellationToken);
-
-        var immediatelyDeletedKeys = await ReclaimTerminallyPurgedBlobsAsync(
-            client, settings, blobObjects, referencedBlobKeys, cleanupErrors, cancellationToken);
-
-        var orphanBefore = DateTimeOffset.UtcNow - UnreferencedBlobRetention;
-        foreach (var blob in blobObjects)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (immediatelyDeletedKeys.Contains(blob.Key)
-                || referencedBlobKeys.Contains(blob.Key)
-                || blob.LastModified is not { } modified
-                || modified > orphanBefore)
-                continue;
-            try
-            {
-                await client.DeleteAsync(blob.Key, cancellationToken);
-            }
-            catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
-            {
-                cleanupErrors.Add(exception.Message);
-            }
-        }
-
-        if (client is S3SyncObjectStore s3Store)
-        {
-            try
-            {
-                await s3Store.CleanupIncompleteMultipartUploadsAsync(
-                    TimeSpan.FromDays(180),
-                    cancellationToken);
-            }
-            catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
-            {
-                cleanupErrors.Add(exception.Message);
-            }
-        }
-
-        if (cleanupErrors.Count == 0 && settings.Provider == SyncProvider.OfficialCloud)
-        {
-            state.KnownUploadedBlobKeys.IntersectWith(blobObjects.Select(blob => blob.Key));
-            state.LastRemoteCleanupAt = DateTimeOffset.UtcNow;
+            catch (SyncListingUnavailableException) { return null; }
+            state.KnownUploadedBlobKeys.IntersectWith(present);
+            state.LastRemoteCleanupAt = now;
             await SaveStateAsync(state, cancellationToken);
         }
-        return cleanupErrors.Count == 0
-            ? null
-            : UiText.Get("远端清理未完成：{0}", string.Join("; ", cleanupErrors.Distinct()));
+        if (client is S3SyncObjectStore s3Store)
+            await s3Store.CleanupIncompleteMultipartUploadsAsync(TimeSpan.FromDays(180), cancellationToken);
+        return (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0 ? null
+            : UiText.Get("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。");
     }
 
     private async Task<string?> CleanupRevisionPinnedRemoteStorageAsync(
@@ -239,7 +133,30 @@ public sealed partial class S3SyncService : ISyncService
                 continue;
             if (freshRemotes.Any(HasForwardCompatibleData))
                 return null;
-            EnforceTerminalPurgeFence(freshRemotes, MergeTerminalPurges([localSnapshot], freshRemotes));
+            var purges = MergeTerminalPurges([localSnapshot], freshRemotes);
+            var affectedPeers = freshRemotes.Where(snapshot => purges.Any(purge =>
+                snapshot.Books.Any(book => book.Id == purge.BookId)
+                || snapshot.Files.Any(file => file.BookId == purge.BookId && (purge.BookFileId is null || file.Id == purge.BookFileId))
+                || (snapshot.TrashItems ?? []).Any(item => item.BookId == purge.BookId)))
+                .Select(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var oldReferences = freshRemotes.ToDictionary(snapshot => snapshot.DeviceId,
+                snapshot => CollectReferencedBlobKeys(settings, [snapshot]), StringComparer.OrdinalIgnoreCase);
+            EnforceTerminalPurgeFence(freshRemotes, purges);
+            if (client is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true })
+            {
+                // Re-encrypt the authenticated peer snapshot with only the terminal-purged
+                // rows removed. Keep every unrelated row and field. Its own ETag condition
+                // rejects a concurrently published restore/new book; a new list pins the result.
+                var corrected = false;
+                foreach (var remote in freshRemotes)
+                    if (!oldReferences[remote.DeviceId].SetEquals(CollectReferencedBlobKeys(settings, [remote])))
+                    {
+                        remote.TerminalPurges = purges.ToArray();
+                        await UploadSnapshotAsync(client, settings, remote, cancellationToken);
+                        corrected = true;
+                    }
+                if (corrected) continue;
+            }
 
             (deviceObjects, blobObjects) = PartitionRevisionedObjects(after.Objects, devicePrefix, blobPrefixes);
             var freshSnapshotsByDevice = BuildSnapshotsByDevice(freshRemotes, localDeviceId);
@@ -247,6 +164,14 @@ public sealed partial class S3SyncService : ISyncService
 
             var retiredSnapshotKeys = FindSubsumedRetiredSnapshotKeys(
                 settings, localId, localSnapshot, deviceObjects, freshSnapshotsByDevice);
+            // The newly published local snapshot carries the complete terminal-purge fence.
+            // Retire a fully subsumed affected peer atomically, even if that peer is offline.
+            foreach (var id in affectedPeers.Where(id => freshSnapshotsByDevice.ContainsKey(id)).ToArray())
+                if (SnapshotIsSubsumed(freshSnapshotsByDevice[id], [localSnapshot]))
+                {
+                    retiredSnapshotKeys.Add(SnapshotKey(settings, id));
+                    freshSnapshotsByDevice.Remove(id);
+                }
             var retainedSnapshots = freshSnapshotsByDevice.Values.Append(localSnapshot).ToArray();
             var referencedBlobKeys = CollectReferencedBlobKeys(settings, retainedSnapshots);
             var purgedBlobKeys = CollectReclaimCandidateBlobKeys(settings, pendingPurges, blobObjects, referencedBlobKeys);
@@ -279,6 +204,8 @@ public sealed partial class S3SyncService : ISyncService
                 await revStore.DeleteBatchIfRevisionAsync(keysToDelete, after.Revision, cancellationToken);
                 if (pendingPurges.Count > 0)
                     await MarkTerminalPurgesReclaimedAsync(settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+                state.LastRemoteCleanupAt = DateTimeOffset.UtcNow;
+                await SaveStateAsync(state, cancellationToken);
                 return null;
             }
             catch (SyncConflictException)
@@ -327,6 +254,7 @@ public sealed partial class S3SyncService : ISyncService
         IReadOnlyList<SyncObjectMetadata> blobObjects,
         IReadOnlyList<(string EntityKey, List<string> Hashes)> pendingPurges)
     {
+        if (pendingPurges.Count > 0) return true;
         var workingSnapshots = new Dictionary<string, S3SyncSnapshot>(snapshotsByDevice, StringComparer.OrdinalIgnoreCase);
         if (FindSubsumedRetiredSnapshotKeys(settings, localId, localSnapshot, deviceObjects, workingSnapshots).Count > 0)
             return true;

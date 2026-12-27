@@ -104,7 +104,11 @@ public partial class AccountPage
             await LoadMembershipAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException) { ShowStatus(error.Message); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (error is AccountApiException { RegistrationEnded: true }) { ClearRegistration(); ApplyResetMode(); RegionPanel.IsEnabled = true; }
+            ShowStatus(error.Message);
+        }
         finally { RegistrationCodeBox.Text = ""; SetBusy(false); }
     }
 
@@ -127,6 +131,7 @@ public partial class AccountPage
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            if (error is AccountApiException { RegistrationEnded: true }) { ClearRegistration(); ApplyResetMode(); RegionPanel.IsEnabled = true; }
             if (error is AccountApiException { RetryAfterSeconds: { } retry }) _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);
             ShowStatus(error.Message);
         }

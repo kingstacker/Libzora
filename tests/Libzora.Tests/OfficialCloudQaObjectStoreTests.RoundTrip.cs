@@ -11,12 +11,15 @@ namespace Libzora.Tests;
 
 public sealed partial class OfficialCloudQaObjectStoreTests
 {
-    [Fact]
-    public async Task RealSyncEngineMovesEncryptedBookAndReadingProgressAcrossTwoIndependentQaProfiles()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RealSyncEngineMovesEncryptedBookAndReadingProgressAcrossTwoIndependentQaProfiles(bool safeReclamation, bool loseReclamationResponse)
     {
         const string body = "Synthetic cross-device reading test; no user text.";
         var account = Guid.NewGuid();
-        var remote = new DuplexQaFixture();
+        var remote = new DuplexQaFixture { SafeReclamation = safeReclamation, LoseReclamationResponse = loseReclamationResponse };
         using var httpA = CreateAccountClient(account, remote.VpsAsync);
         using var httpB = CreateAccountClient(account, remote.VpsAsync);
         var pathsA = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "a")), AccountRegion.International);
@@ -81,6 +84,21 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         await accountsB.GetOfficialCloudStorageAsync();
         Assert.Equal(61, (await readerB.GetProgressAsync(fileB.Id))!.ProgressPercent);
         Assert.Equal(uniqueBlobs, remote.Published.Keys.Where(key => key.Contains("/objects/encrypted/", StringComparison.Ordinal)).Order().ToArray());
+        if (safeReclamation)
+        {
+            // B stays offline with a pre-purge snapshot. A publishes the terminal fence,
+            // retires the fully subsumed snapshot and reclaims its now-unreferenced body.
+            await libraryA.DeleteAsync(bookA.Id);
+            await libraryA.PurgeTrashItemAsync(Assert.Single(await libraryA.GetTrashItemsAsync()).Id);
+            var reclaimed = await engineA.SyncAsync(deviceA, settingsA);
+            Assert.Equal(loseReclamationResponse, reclaimed.IsPartial);
+            if (loseReclamationResponse) Assert.False((await engineA.SyncAsync(deviceA, settingsA)).IsPartial);
+            Assert.True(remote.Reclaims > 0);
+            Assert.DoesNotContain(remote.Published.Keys, key => key.Contains("/objects/encrypted/", StringComparison.Ordinal));
+            Assert.False((await engineB.SyncAsync(deviceB, settingsB)).IsPartial);
+            Assert.Empty(await libraryB.SearchAsync());
+            Assert.DoesNotContain(remote.Published.Keys, key => key.Contains("/objects/encrypted/", StringComparison.Ordinal));
+        }
     }
 
     private sealed class FixtureFactory(AccountService accounts, DuplexQaFixture remote, string cache)
@@ -90,8 +108,14 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             OfficialCloudQaProviderFactory.ProviderId, OfficialCloudQaProviderFactory.DisplayLabel,
             new(SupportsRangeRead: true, MaxConcurrentRequests: 2, MaxObjectBytes: OfficialCloudWorkerUpload.MaxObjectBytes));
 
-        public ISyncObjectStore Create(S3SyncSettings settings) => new OfficialCloudQaObjectStore(accounts, settings, cache,
-            new(), new Handler(remote.ReadAsync), new Handler(remote.WorkerAsync));
+        public ISyncObjectStore Create(S3SyncSettings settings)
+        {
+            var store = new OfficialCloudQaObjectStore(accounts, settings, cache, new(), new Handler(remote.ReadAsync), new Handler(remote.WorkerAsync));
+            // The fixture represents a verified new capability without opening a production service.
+            typeof(OfficialCloudQaObjectStore).GetField("_safeReclamation", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(store, remote.SafeReclamation);
+            return store;
+        }
 
         public string BuildStorageIdentity(S3SyncSettings settings) => "test-qa|" + settings.AccountUserId.ToString("N");
         public bool IsSameRemoteDirectory(S3SyncSettings left, S3SyncSettings right) => left.AccountUserId == right.AccountUserId;
@@ -99,6 +123,14 @@ public sealed partial class OfficialCloudQaObjectStoreTests
 
     private sealed class DuplexQaFixture(bool sandbox = true)
     {
+        public bool SafeReclamation { get; init; }
+        public bool LoseReclamationResponse { get; set; }
+        public int Reclaims { get; private set; }
+        public Dictionary<string, string[]> References { get; } = new(StringComparer.Ordinal);
+        private readonly Dictionary<Guid, string[]> _references = new();
+        private string Revision => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Join("\n", Published.OrderBy(item => item.Key).Select(item => item.Key + item.Value.ETag)) + "|" +
+            string.Join("\n", _pending.Where(item => !item.Value.Ready).OrderBy(item => item.Key).Select(item => item.Key)))));
         public bool RestrictToReads { get; set; }
         public int Admissions { get; private set; }
         public int SnapshotReads { get; private set; }
@@ -137,6 +169,28 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             var query = request.RequestUri.Query;
             Assert.Equal(RestrictToReads && path is "/api/cloud-sync/objects" or "/api/cloud-sync/object",
                 request.Headers.Contains("X-Libzora-Retention-Export"));
+            if (SafeReclamation && path == "/api/cloud-sync/cleanup/list")
+                return Reply(new { revision = Revision, objects = Published.OrderBy(x => x.Key).Select(x =>
+                    new { key = x.Key, bytes = x.Value.Payload.LongLength, modifiedAt = DateTimeOffset.UtcNow, eTag = x.Value.ETag }).ToArray() });
+            if (SafeReclamation && path == "/api/cloud-sync/cleanup/delete")
+            {
+                var dto = (await request.Content!.ReadFromJsonAsync(CloudReclamationJson.Default.CloudDeleteWire, token))!;
+                Assert.Equal(Revision, dto.Revision);
+                Assert.DoesNotContain(_pending, item => !item.Value.Ready);
+                Assert.DoesNotContain(References.Where(item => !dto.Keys.Contains(item.Key)).SelectMany(item => item.Value), key => dto.Keys.Contains(key));
+                foreach (var key in dto.Keys) { Published.TryRemove(key, out _); References.Remove(key); }
+                Reclaims++;
+                if (LoseReclamationResponse) { LoseReclamationResponse = false; throw new IOException("synthetic lost reclamation response"); }
+                return Reply(new { revision = Revision });
+            }
+            if (SafeReclamation && path == "/api/cloud-sync/uploads/references")
+            {
+                var dto = (await request.Content!.ReadFromJsonAsync(CloudReclamationJson.Default.CloudReferencesWire, token))!;
+                Assert.True(dto.Compatible);
+                Assert.All(dto.References, key => Assert.True(Published.ContainsKey(key)));
+                _references[dto.UploadId] = dto.References;
+                return new(HttpStatusCode.NoContent);
+            }
             if (RetainedDays != 0 && path == "/api/cloud-sync/status")
                 return Reply(new { version = 1, uploadEnabled = false, quotaBytes = 0, usedBytes = 42, pendingBytes = 0,
                     hasHistory = true, trialEnabled = false, membershipType = RetainedDays == 7 ? "trial" : "cloud_subscription",
@@ -238,6 +292,11 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             Assert.Equal(pending.Bytes, payload.LongLength);
             pending.Ready = true;
             var published = new Stored(operation, payload);
+            if (SafeReclamation && pending.Key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+            {
+                References[pending.Key] = _references[operation];
+                Assert.All(References[pending.Key], key => Assert.True(Published.ContainsKey(key)));
+            }
             Published[pending.Key] = published;
             return new(HttpStatusCode.NoContent) { Headers = { ETag = new(published.ETag) } };
         }

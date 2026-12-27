@@ -214,7 +214,7 @@ public sealed class WebDavTransportTests
         var server = new WebDavTestServer();
         server.BeforeRequest = (_, _) => Task.FromResult<HttpResponseMessage?>(new(HttpStatusCode.OK)
         { Content = new StreamContent(new PendingReadStream()) });
-        using var store = new WebDavSyncObjectStore(server.Settings(), server.Handler());
+        using var store = new WebDavSyncObjectStore(server.Settings() with { TimeoutSeconds = 10 }, server.Handler());
         using var read = await store.OpenReadAsync("sync/object", default);
         var error = await Assert.ThrowsAsync<TimeoutException>(async () =>
             await read.ResponseStream.ReadExactlyAsync(new byte[8]).AsTask().WaitAsync(TimeSpan.FromSeconds(20)));

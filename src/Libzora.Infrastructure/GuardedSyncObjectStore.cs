@@ -12,11 +12,19 @@ internal sealed class GuardedSyncObjectStore(
     SyncProviderCapabilities capabilities,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     bool retryThrottle = true)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore
 {
     private const int MaxRateLimitAttempts = 3;
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    public bool SupportsSnapshotReferences => inner is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true };
+
+    public async Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token)
+    {
+        if (inner is ISyncSnapshotReferencesStore registry)
+            await registry.SetSnapshotReferencesAsync(key, references, requiredGroups, compatible, token);
+    }
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
     public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };

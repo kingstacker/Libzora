@@ -7,6 +7,8 @@ public sealed record AccountCaptchaRequest(bool Enabled, string PageUrl);
 /// <summary>Safe business error metadata; no provider response, token, quota or server configuration is exposed.</summary>
 public sealed class AccountApiException(string message, string code, int? retryAfterSeconds = null) : InvalidOperationException(message)
 {
+    public static bool EndsRegistration(string code) => code is "registration_expired" or "OTP_EXPIRED" or "registration_already_completed";
+    public bool RegistrationEnded => EndsRegistration(Code);
     public string Code { get; } = code;
     public int? RetryAfterSeconds { get; } = retryAfterSeconds;
 }

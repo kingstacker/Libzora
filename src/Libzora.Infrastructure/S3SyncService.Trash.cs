@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Amazon.S3;
 using Libzora.Core;
 using Microsoft.Data.Sqlite;
 
@@ -218,6 +217,7 @@ public sealed partial class S3SyncService
                         .Concat(purge.CandidateBlobHashes.Where(IsSha256).Select(h => h.ToLowerInvariant()))
                         .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
                 }
+                MergeOpaqueFields(merged[normalizedKey], purge, purge.PurgedAt);
             }
         }
         return merged.Values.OrderBy(item => item.PurgedAt).ToList();
@@ -653,59 +653,6 @@ public sealed partial class S3SyncService
                 await update.ExecuteNonQueryAsync(cancellationToken);
             }
         }
-    }
-
-    private async Task<HashSet<string>> ReclaimTerminallyPurgedBlobsAsync(
-        ISyncObjectStore client,
-        S3SyncSettings settings,
-        IReadOnlyList<SyncObjectMetadata> blobObjects,
-        ISet<string> referencedBlobKeys,
-        ICollection<string> cleanupErrors,
-        CancellationToken cancellationToken)
-    {
-        var deletedKeys = new HashSet<string>(StringComparer.Ordinal);
-        var pendingRows = await ReadPendingTerminalPurgesAsync(cancellationToken);
-        if (pendingRows.Count == 0) return deletedKeys;
-
-        var candidateKeys = CollectReclaimCandidateBlobKeys(settings, pendingRows, blobObjects, referencedBlobKeys);
-        var failedKeys = new HashSet<string>(StringComparer.Ordinal);
-        if (candidateKeys.Count > 0)
-        {
-            var toDelete = candidateKeys.OrderBy(item => item, StringComparer.Ordinal).ToArray();
-            if (client is ISyncBatchDeleteStore batchStore)
-            {
-                try
-                {
-                    await batchStore.DeleteBatchAsync(toDelete, cancellationToken);
-                    foreach (var key in toDelete) deletedKeys.Add(key);
-                }
-                catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
-                {
-                    cleanupErrors.Add(exception.Message);
-                    foreach (var key in toDelete) failedKeys.Add(key);
-                }
-            }
-            else
-            {
-                foreach (var key in toDelete)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
-                    {
-                        await client.DeleteAsync(key, cancellationToken);
-                        deletedKeys.Add(key);
-                    }
-                    catch (Exception exception) when (exception is IOException or HttpRequestException or AmazonS3Exception or TimeoutException)
-                    {
-                        cleanupErrors.Add(exception.Message);
-                        failedKeys.Add(key);
-                    }
-                }
-            }
-        }
-
-        await MarkTerminalPurgesReclaimedAsync(settings, pendingRows, failedKeys, cancellationToken);
-        return deletedKeys;
     }
 
     private void QueueRelativeDelete(string? relativePath, ICollection<string> pathsToDelete)

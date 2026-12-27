@@ -76,14 +76,15 @@ public sealed partial class S3SyncService : ISyncService
                 state.KnownUploadedBlobKeys.Clear();
 
             var remoteFingerprint = ComputeRemoteSnapshotsFingerprint(snapshotObjects, normalized, deviceId);
-            if (await TryShortCircuitUnchangedSyncAsync(
+            var pendingReclamation = normalized.Provider == SyncProvider.OfficialCloud
+                && (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count > 0;
+            if (!pendingReclamation && CanSkipUnchangedSync(
                     normalized,
                     state,
                     local,
                     ownSnapshotPresent,
                     remoteFingerprint,
-                    detectedDeletions.Count,
-                    cancellationToken))
+                    detectedDeletions.Count))
             {
                 progress?.Report(UiText.Get("同步快照没有变化，跳过上传。"));
                 var otherDeviceCount = snapshotObjects
@@ -112,6 +113,8 @@ public sealed partial class S3SyncService : ISyncService
                 state.LastUploadedSnapshot is not null,
                 progress,
                 cancellationToken);
+            var hasUnknownSyncData = HasForwardCompatibleData(local) || remoteSnapshots.Any(HasForwardCompatibleData)
+                || state.LastUploadedSnapshot is { } oldSnapshot && HasForwardCompatibleData(oldSnapshot);
             var serverOffset = (client as ISyncServerClockSource)?.ServerClockOffset;
             await ObserveRemoteVersionsAsync(remoteSnapshots, deviceId, serverOffset, cancellationToken);
             InitializeBlobNamingSession(normalized, state, remoteSnapshots, createIfMissing: true);
@@ -303,7 +306,16 @@ public sealed partial class S3SyncService : ISyncService
                     finalSnapshot.BlobNamingSalts is { Length: > 0 } recoverySalts &&
                     (!ownSnapshotPresent || !recoverySalts.SequenceEqual(state.LastUploadedSnapshot?.BlobNamingSalts ?? [])))
                     await PublishRecoveryAsync(client, normalized, recoverySalts, cancellationToken);
-                await UploadSnapshotAsync(client, normalized, finalSnapshot, cancellationToken);
+                try { await UploadSnapshotAsync(client, normalized, finalSnapshot, cancellationToken, allowReclamation: !hasUnknownSyncData); }
+                catch (SyncConflictException) when (normalized.Provider == SyncProvider.OfficialCloud)
+                {
+                    // A key remembered from a previous run may have been reclaimed.
+                    // Do not keep skipping its upload on subsequent retries.
+                    state.KnownUploadedBlobKeys.Clear();
+                    state.LastRemoteSnapshotsFingerprint = null;
+                    await SaveStateAsync(state, CancellationToken.None);
+                    throw;
+                }
                 state.LastSnapshotContentHash = contentHash;
                 state.LastSnapshotUploadAt = DateTimeOffset.UtcNow;
             }
@@ -347,7 +359,7 @@ public sealed partial class S3SyncService : ISyncService
             string? cleanupWarning = null;
             try
             {
-                cleanupWarning = await CleanupRemoteStorageAsync(
+                cleanupWarning = hasUnknownSyncData ? null : await CleanupRemoteStorageAsync(
                     client,
                     normalized,
                     storageIdentity,
@@ -404,14 +416,13 @@ public sealed partial class S3SyncService : ISyncService
         }
     }
 
-    private async Task<bool> TryShortCircuitUnchangedSyncAsync(
+    private static bool CanSkipUnchangedSync(
         S3SyncSettings settings,
         S3SyncState state,
         S3SyncSnapshot local,
         bool ownSnapshotPresent,
         string? remoteFingerprint,
-        int detectedDeletionCount,
-        CancellationToken cancellationToken)
+        int detectedDeletionCount)
     {
         if (settings.Provider != SyncProvider.OfficialCloud
             || !ownSnapshotPresent
@@ -439,15 +450,15 @@ public sealed partial class S3SyncService : ISyncService
             return false;
         }
 
-        if ((await ReadPendingTerminalPurgesAsync(cancellationToken)).Count > 0)
-            return false;
-
         var savedSalts = local.BlobNamingSalts;
         var savedPurges = local.TerminalPurges;
         try
         {
             local.BlobNamingSalts = baseline.BlobNamingSalts;
-            local.TerminalPurges = baseline.TerminalPurges;
+            // A provider without atomic cleanup retains pending physical purges indefinitely.
+            // Compare their logical contents so a new purge still forces publication.
+            var purges = MergeTerminalPurges([local], [baseline]);
+            local.TerminalPurges = purges.Count == 0 ? null : purges.ToArray();
             var localHash = SnapshotContentHash(local);
             return string.Equals(localHash, state.LastSnapshotContentHash, StringComparison.Ordinal);
         }
@@ -473,10 +484,11 @@ public sealed partial class S3SyncService : ISyncService
         var builder = new StringBuilder();
         foreach (var item in peerObjects)
         {
-            if (item.LastModified is not { } modified)
+            if (!item.HasVersion || item.LastModified is not { } modified)
                 return null;
             builder.Append(item.Key)
                 .Append('|')
+                .Append(item.ETag!.Length).Append(':').Append(item.ETag).Append('|')
                 .Append(modified.UtcTicks)
                 .Append('|')
                 .Append(item.SizeBytes ?? -1)

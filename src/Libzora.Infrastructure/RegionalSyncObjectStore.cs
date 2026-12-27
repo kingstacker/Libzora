@@ -4,9 +4,18 @@ namespace Libzora.Infrastructure;
 
 /// <summary>All application sync providers use a fixed namespace for the open library's region.</summary>
 internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountService accounts, AccountRegion region)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore
 {
     private readonly string _root = "regions/" + AccountRegions.Slug(region) + "/";
+
+    public bool SupportsSnapshotReferences => inner is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true };
+
+    public async Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token)
+    {
+        await CheckAsync(token);
+        if (inner is ISyncSnapshotReferencesStore registry)
+            await registry.SetSnapshotReferencesAsync(Map(key), references.Select(Map).ToArray(), requiredGroups.Select(group => group.Select(Map).ToArray()).ToArray(), compatible, token);
+    }
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
     public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };

@@ -48,7 +48,9 @@ public sealed partial class SettingsTests
             Click("SubmitButton");
             await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
             Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
-            Assert.Equal(requests + 1, handler.RequestCount);
+            // A post-login account refresh can finish before the panel becomes visible.
+            // Only the confirmation may add an anonymous or mutating request.
+            Assert.Equal(requests + 1, handler.RequestCount - handler.AuthenticatedReads);
             Assert.Equal(1, handler.CredentialRequests);
             Assert.Equal(1, handler.ConfirmRequests);
             Assert.Equal(0, handler.ResendRequests);
@@ -124,6 +126,7 @@ public sealed partial class SettingsTests
     [Theory]
     [InlineData("invalid_registration_code", "注册验证码不正确")]
     [InlineData("registration_expired", "注册验证已过期")]
+    [InlineData("OTP_EXPIRED", "注册验证已过期")]
     [InlineData("email_rate_limited", "等待冷却")]
     [InlineData("registration_pending_limit", "待验证的注册过多")]
     [InlineData("registration_disabled", "注册暂未上线")]
@@ -174,6 +177,12 @@ public sealed partial class SettingsTests
             Assert.False((await service.GetStatusAsync()).IsLoggedIn);
 
             var progress = (AccountRegistrationProgress)typeof(AccountCenterView).GetField("_registration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            if (AccountApiException.EndsRegistration(errorCode))
+            {
+                Assert.Null(progress.Pending);
+                Assert.Equal("", Get<TextBox>("RegistrationCodeBox").Text);
+                return;
+            }
             progress.Update(progress.Pending!, DateTimeOffset.UtcNow.AddSeconds(-61));
             updateCountdown.Invoke(page, null);
             Assert.Equal(UiText.Get("重新发送验证码"), Get<Button>("RegistrationResendButton").Content);

@@ -219,6 +219,7 @@ public sealed partial class AccountService : IDisposable
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
         "invalid_registration_code" => "注册验证码不正确，请检查邮件中的验证码。",
+        "registration_delivery_pending" => "验证码发送请求已受理，请查收邮件。",
         "registration_expired" => "注册验证已过期，请返回修改并重新注册。",
         "email_rate_limited" => "验证码发送过于频繁，请等待冷却结束后重试。",
         "registration_pending_limit" => "此网络待验证的注册过多，请稍后再试。",

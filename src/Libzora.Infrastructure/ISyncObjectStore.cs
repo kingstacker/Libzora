@@ -43,6 +43,12 @@ public interface ISyncObjectStore : IDisposable
     Task TestWriteAsync(string prefix, CancellationToken cancellationToken);
 }
 
+public interface ISyncSnapshotReferencesStore
+{
+    bool SupportsSnapshotReferences { get; }
+    Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token);
+}
+
 public interface ISyncBatchDeleteStore
 {
     Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);
@@ -63,7 +69,11 @@ public interface ISyncRevisionedCleanupStore
         CancellationToken cancellationToken);
 }
 
-public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified, long? SizeBytes = null);
+public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified, long? SizeBytes = null)
+{
+    public string? ETag { get; init; }
+    internal bool HasVersion => !string.IsNullOrWhiteSpace(ETag) && !ETag.StartsWith("W/", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed class SyncObjectRead(
     Stream stream,

@@ -53,6 +53,8 @@ public sealed record AccountStatus(string ServerUrl, AccountUser? User, DateTime
 // Secret-bearing DTOs deliberately use classes, whose ToString does not print fields.
 public sealed class AccountCredentials
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ReplacesRegistrationId { get; init; }
     public AccountRegion Region { get; init; }
     public string Username { get; init; } = "";
     public string? Email { get; init; }

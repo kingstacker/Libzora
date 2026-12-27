@@ -165,7 +165,8 @@ public sealed class OfficialCloudChangeListener : IDisposable
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         connectedAt = DateTimeOffset.UtcNow;
-                        var wasReconnect = hadConnected && attempt > 0;
+                        // A clean EOF also leaves a gap in the event stream.
+                        var wasReconnect = hadConnected;
                         hadConnected = true;
                         attempt = 0;
                         _isConnected = true;

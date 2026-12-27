@@ -196,7 +196,7 @@ public sealed partial class AccountService
         if (reply is not { Version: 1, QuotaBytes: >= 0, UsedBytes: >= 0, PendingBytes: >= 0, HasHistory: not null })
             return syncGeneration > 0 ? CloudUnavailable with { SyncGeneration = syncGeneration } : CloudUnavailable;
 
-        var legacy = ReadQuota(reply, now, allowProduct, sandbox) with { SyncGeneration = syncGeneration };
+        var legacy = ReadQuota(reply, now, allowProduct, sandbox) with { SyncGeneration = syncGeneration, SafeReclamationSupported = allowProduct && reply.SafeReclamationVersion == 1 };
         if (reply.CloudDataStatus is null && reply.MembershipType is null && reply.MembershipExpiresAt is null
             && reply.RetentionDays is null && reply.RetentionExpiresAt is null && reply.DeletedAt is null
             && reply.DeletionScheduledAt is null) return legacy; // Pre-retention server.
@@ -370,7 +370,7 @@ internal sealed record OfficialCloudStorageReply(
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
     JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null,
-    long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null);
+    long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null, int? SafeReclamationVersion = null);
 
 internal sealed record OfficialCloudPrefetchedSnapshotReply(
     string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag, string? ReadUrl = null);

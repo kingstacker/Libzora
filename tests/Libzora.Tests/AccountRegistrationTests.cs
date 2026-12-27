@@ -103,7 +103,7 @@ public sealed class AccountRegistrationTests : IDisposable
         Assert.NotNull(resumed);
         Assert.Equal(renewed.ExpiresAt, resumed.ExpiresAt);
         _handler.NextRegistrationError = "registration_expired";
-        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResendRegistrationAsync(resumed.RegistrationId));
+        await Assert.ThrowsAsync<AccountApiException>(() => restarted.ResendRegistrationAsync(resumed.RegistrationId));
         Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
     }
 
@@ -191,6 +191,7 @@ public sealed class AccountRegistrationTests : IDisposable
     [Theory]
     [InlineData("invalid_registration_code", "注册验证码不正确")]
     [InlineData("registration_expired", "注册验证已过期")]
+    [InlineData("OTP_EXPIRED", "注册验证已过期")]
     [InlineData("email_rate_limited", "等待冷却")]
     [InlineData("registration_pending_limit", "待验证的注册过多")]
     [InlineData("registration_disabled", "注册暂未上线")]
@@ -199,9 +200,44 @@ public sealed class AccountRegistrationTests : IDisposable
     public async Task RegistrationErrorsUseTheCode_NotTheStatus(string code, string message)
     {
         var pending = await Begin(); _handler.NextRegistrationError = code;
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode));
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode));
         Assert.Contains(message, error.Message);
+        if (AccountApiException.EndsRegistration(code))
+        {
+            Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
+            var requests = _handler.RequestCount;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ResendRegistrationAsync(pending.RegistrationId));
+            Assert.Equal(requests, _handler.RequestCount);
+        }
         Assert.False((await _service.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task EditedRegistrationRotatesContinuationAndDeliveryPendingIsRetryable()
+    {
+        var first = await Begin();
+        Assert.Null(_handler.LastReplacedRegistrationId);
+        var next = await _service.BeginRegistrationAsync(Server, AccountHttpHandler.TestUsername,
+            AccountHttpHandler.TestPassword, "changed@example.invalid", AccountHttpHandler.TestPassword);
+        Assert.Equal(first.RegistrationId, _handler.LastReplacedRegistrationId);
+        Assert.NotEqual(first.RegistrationId, next.RegistrationId);
+        _handler.NextRegistrationError = "registration_delivery_pending";
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.ConfirmRegistrationAsync(next.RegistrationId, AccountHttpHandler.RegistrationCode));
+        Assert.Contains("请查收邮件", error.Message);
+        Assert.Single(Directory.GetFiles(RegistrationFolder));
+        Assert.True((await _service.ConfirmRegistrationAsync(next.RegistrationId, AccountHttpHandler.RegistrationCode)).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task ClosingFormAfterConfirmationSubmissionStillPersistsSession()
+    {
+        var pending = await Begin();
+        using var page = new CancellationTokenSource();
+        _handler.TransformRegistrationSession = session => { page.Cancel(); return session; };
+        await _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode, page.Token);
+        using var restarted = new AccountService(_paths, new Protector(), _http);
+        Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
     }
 
     [Fact]

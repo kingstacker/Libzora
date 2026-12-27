@@ -4101,4 +4101,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.B53F0F10EC8AB974">This device is further ahead ({0}) than the synced position from another device ({1}). Which position would you like to use?</x:String>
     <x:String x:Key="Ui.Auto.90C6D8A6B2E2A81A">Loading book…</x:String>
     <x:String x:Key="Ui.Auto.43BA9B91C3AF6C74">Opening book…</x:String>
+    <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">This storage cannot prove safe reclamation. Remote files are retained; emptying Trash cannot release their cloud space.</x:String>
+    <x:String x:Key="Ui.Auto.2911F08B6C227153">Cloud snapshots from older or unknown versions prevent reclamation. Update the affected devices and sync before trying again.</x:String>
+    <x:String x:Key="Ui.Auto.09775D3864F5144B">Cloud references or uploads changed. Sync again before reclaiming storage.</x:String>
 </ResourceDictionary>

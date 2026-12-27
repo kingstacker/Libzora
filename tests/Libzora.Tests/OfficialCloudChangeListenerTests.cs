@@ -23,6 +23,7 @@ public sealed class OfficialCloudChangeListenerTests
 
             var received = new ConcurrentQueue<OfficialCloudChangeSignal>();
             var remoteReceived = new TaskCompletionSource<OfficialCloudChangeSignal>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var streamOpens = 0;
 
             using var listener = new OfficialCloudChangeListener(
@@ -54,9 +55,13 @@ public sealed class OfficialCloudChangeListenerTests
                         };
                         return Task.FromResult(response);
                     }
+                    if (attempt == 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(": keepalive\n\n", Encoding.UTF8, "text/event-stream")
+                    });
                     // Subsequent attempt returns 403 -> listener stops cleanly without looping.
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-                });
+                }, onReconnected: () => reconnected.TrySetResult());
 
             var scope = new AccountChangeScope(Guid.NewGuid(), AccountRegion.International, "https://sandbox.example.invalid", 1);
             var localDevice = Guid.Parse("11111111-1111-1111-1111-111111111111").ToString("D");
@@ -67,6 +72,9 @@ public sealed class OfficialCloudChangeListenerTests
             Assert.Equal("snapshot", signal.Reason);
             Assert.Equal("22222222222222222222222222222222", signal.SourceDeviceId);
             Assert.Single(received);
+
+            await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.True(streamOpens >= 2);
 
             // Configure(false) stops listener immediately.
             listener.Configure(active: false, scope: null, localDeviceId: null);

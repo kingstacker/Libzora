@@ -293,6 +293,7 @@ public partial class AccountCenterView
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            if (error is AccountApiException { RegistrationEnded: true }) ClearRegistration();
             SetAccountStatus(UiText.Localize(error.Message), isError: true);
         }
         finally { SetBusy(false); }
@@ -333,6 +334,7 @@ public partial class AccountCenterView
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            if (error is AccountApiException { RegistrationEnded: true }) ClearRegistration();
             if (error is AccountApiException { RetryAfterSeconds: { } retry })
             {
                 _registration.ApplyRetryAfter(retry, DateTimeOffset.UtcNow);

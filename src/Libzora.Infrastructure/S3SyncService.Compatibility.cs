@@ -81,6 +81,19 @@ public sealed partial class S3SyncService
                     foreach (var source in matches)
                         MergeOpaqueFields(row.Value, source.Value, source.Version);
         }
+        var trashSources = sources.SelectMany(snapshot => snapshot.TrashItems ?? [])
+            .GroupBy(item => item.Id).ToDictionary(group => group.Key, group => group.OrderBy(item => item.DeletedAt).ToArray());
+        foreach (var item in target.TrashItems ?? [])
+            if (trashSources.TryGetValue(item.Id, out var matches))
+                foreach (var source in matches)
+                {
+                    MergeOpaqueFields(item, source, source.DeletedAt);
+                    MergeOpaqueFields(item.Book, source.Book, source.DeletedAt);
+                    MergeOpaqueFields(item.File, source.File, source.DeletedAt);
+                    foreach (var file in item.Files ?? [])
+                        foreach (var oldFile in (source.Files ?? []).Where(row => row.Id == file.Id))
+                            MergeOpaqueFields(file, oldFile, source.DeletedAt);
+                }
         var tombstones = sources.SelectMany(snapshot => snapshot.Tombstones)
             .GroupBy(row => VersionKey(row.EntityType, row.Key))
             .ToDictionary(group => group.Key, group => group.OrderBy(row => row.DeletedAt).ToArray());
@@ -277,7 +290,10 @@ public sealed partial class S3SyncService
             || snapshot.Settings?.AppFieldVersions?.Keys.Any(key => !PreferenceGroups.Any(group => group.Name == key)) == true
             || HasOpaqueFields(snapshot.Settings?.Ai) || HasOpaqueFields(snapshot.Settings?.KindleEmail)) return true;
         return SyncEntities.Any(entity => entity.Rows(snapshot).Any(row => HasOpaqueFields(row.Value)))
-            || snapshot.Tombstones.Any(HasOpaqueFields);
+            || snapshot.Tombstones.Any(HasOpaqueFields)
+            || (snapshot.TerminalPurges ?? []).Any(HasOpaqueFields)
+            || (snapshot.TrashItems ?? []).Any(item => HasOpaqueFields(item) || HasOpaqueFields(item.Book)
+                || HasOpaqueFields(item.File) || (item.Files ?? []).Any(HasOpaqueFields));
     }
 
     private static bool HasOpaqueFields(object? value) => value is not null

@@ -67,12 +67,12 @@ public sealed partial class S3SyncService : ISyncService
     private string SnapshotCacheDirectory => Path.Combine(_paths.Data, "s3-sync-snapshot-cache");
 
     /// <summary>
-    /// Remote snapshots are cached as the encrypted bytes the store returned, keyed by object key and modification
-    /// time. Providers without reliable modification metadata are never served from the cache.
+    /// Cache only validated bytes. Modification times alone cannot distinguish same-second writes.
     /// </summary>
     private string? SnapshotCachePath(S3SyncSettings settings, string storageIdentity, SyncObjectMetadata item) =>
-        !ProviderCapabilities(settings).ReliableLastModified || item.LastModified is not { } modified ? null
-            : Path.Combine(SnapshotCacheDirectory, SnapshotCacheStem(storageIdentity, item.Key) + "-" + modified.UtcTicks + ".bin");
+        !ProviderCapabilities(settings).ReliableLastModified || !item.HasVersion || item.LastModified is not { } modified ? null
+            : Path.Combine(SnapshotCacheDirectory, SnapshotCacheStem(storageIdentity, item.Key) + "-" + modified.UtcTicks
+                + "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(item.ETag!))) + ".bin");
 
     private static string SnapshotCacheStem(string storageIdentity, string key) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(storageIdentity + "\n" + key))).ToLowerInvariant();
@@ -198,6 +198,8 @@ public sealed partial class S3SyncService : ISyncService
         // prefix once avoids one HEAD round-trip for every file. If a backend
         // does not allow listing this prefix, fall back to the existing HEAD
         // check so synchronization remains compatible.
+        if (settings.Provider == SyncProvider.S3)
+            PruneMultipartCiphertext();
         var cacheable = settings.Provider == SyncProvider.OfficialCloud && ProviderCapabilities(settings).ReliableListing;
         var known = cacheable ? state.KnownUploadedBlobKeys : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var candidates = objects.Where(item => !BlobKeys(settings, item.Hash).Any(known.Contains)).ToArray();
@@ -331,6 +333,7 @@ public sealed partial class S3SyncService : ISyncService
         input.Position = 0;
 
         string? temporaryEncryptedPath = null;
+        string? checkpoint = null;
         try
         {
             if (settings.EncryptionKey.Length == 0)
@@ -354,17 +357,16 @@ public sealed partial class S3SyncService : ISyncService
             }
             else
             {
-                temporaryEncryptedPath = Path.Combine(
-                    Path.GetTempPath(),
-                    $"libzora-sync-{Guid.NewGuid():N}.bin");
                 var plainTotal = Math.Max(1, input.Length);
                 report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0, item.BookIds, 0, plainTotal);
-                await EncryptStreamToPathAsync(
-                    input,
-                    temporaryEncryptedPath,
-                    settings.EncryptionKey,
-                    cancellationToken);
-                await using var encrypted = new FileStream(temporaryEncryptedPath, FileMode.Open,
+                if (settings.Provider == SyncProvider.S3 && RequiresMultipartCiphertext(input.Length))
+                    checkpoint = await StageMultipartCiphertextAsync(input, settings, key, actualHash, cancellationToken);
+                else
+                {
+                    temporaryEncryptedPath = Path.Combine(Path.GetTempPath(), $"libzora-sync-{Guid.NewGuid():N}.bin");
+                    await EncryptStreamToPathAsync(input, temporaryEncryptedPath, settings.EncryptionKey, cancellationToken);
+                }
+                await using var encrypted = new FileStream(checkpoint ?? temporaryEncryptedPath!, FileMode.Open,
                     FileAccess.Read, FileShare.Read, 128 * 1024, useAsync: true);
                 var encryptedTotal = Math.Max(1, encrypted.Length);
                 var encryptHead = Math.Max(1, encryptedTotal / 20);
@@ -391,6 +393,7 @@ public sealed partial class S3SyncService : ISyncService
                 }
                 report?.Invoke(S3SyncFileStage.Checked, fileName, encrypted.Length, item.BookIds, encryptedTotal, encryptedTotal);
             }
+            if (checkpoint is not null) TryDeleteTemporaryFile(checkpoint);
             existingKeys?.TryAdd(key, 0);
             return key;
         }
@@ -399,6 +402,63 @@ public sealed partial class S3SyncService : ISyncService
             if (temporaryEncryptedPath is not null)
                 TryDeleteTemporaryFile(temporaryEncryptedPath);
         }
+    }
+
+    private void PruneMultipartCiphertext()
+    {
+        var folder = Path.Combine(_paths.Root, "s3-upload-cache");
+        if (!Directory.Exists(folder)) return;
+        var cutoff = DateTime.UtcNow.AddDays(-7);
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(folder, "*.bin"))
+                if (File.GetLastWriteTimeUtc(path) < cutoff) TryDeleteTemporaryFile(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static bool RequiresMultipartCiphertext(long length)
+    {
+        var payload = PaddedBlobPayloadLength(length);
+        var chunks = (payload + BlobEncryptionChunkBytes - 1) / BlobEncryptionChunkBytes;
+        var framing = PaddedEncryptionMagic.Length + EncryptionSaltBytes + 2 * sizeof(int)
+            + chunks * (sizeof(int) + EncryptionNonceBytes + EncryptionTagBytes);
+        return payload + framing >= S3SyncObjectStore.MultipartThresholdBytes;
+    }
+
+    // Keep only complete, verified ciphertext outside the portable library. The
+    // S3 multipart state compares its digest and can reuse previously sent parts.
+    internal async Task<string> StageMultipartCiphertextAsync(Stream input, S3SyncSettings settings,
+        string key, string sourceHash, CancellationToken token)
+    {
+        var folder = Path.Combine(_paths.Root, "s3-upload-cache");
+        Directory.CreateDirectory(folder);
+        var stem = SnapshotCacheStem(BuildStorageIdentity(settings), key + "\n" + sourceHash);
+        foreach (var path in Directory.EnumerateFiles(folder, stem + "-*.bin"))
+        {
+            token.ThrowIfCancellationRequested();
+            await using (var saved = File.OpenRead(path))
+            {
+                var hash = Convert.ToHexString(await SHA256.HashDataAsync(saved, token));
+                if (Path.GetFileName(path) == $"{stem}-{hash}.bin") return path;
+            }
+            TryDeleteTemporaryFile(path);
+        }
+        var temp = Path.Combine(folder, $"{Guid.NewGuid():N}.tmp.bin");
+        try
+        {
+            using var checkedInput = new OfficialCloudBookInput(input);
+            await EncryptStreamToPathAsync(checkedInput, temp, settings.EncryptionKey, token);
+            if (!checkedInput.FinishHash().Equals(sourceHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(UiText.Get("本地文件内容与 SHA-256 校验值不匹配，已跳过上传。"));
+            string hash;
+            await using (var saved = File.OpenRead(temp))
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(saved, token));
+            var destination = Path.Combine(folder, $"{stem}-{hash}.bin");
+            File.Move(temp, destination);
+            return destination;
+        }
+        finally { TryDeleteTemporaryFile(temp); }
     }
 
     private async Task<ConcurrentDictionary<string, byte>?> TryListBlobKeysAsync(
@@ -427,8 +487,16 @@ public sealed partial class S3SyncService : ISyncService
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool allowReclamation = true)
     {
+        if (client is ISyncSnapshotReferencesStore registry)
+            await registry.SetSnapshotReferencesAsync(SnapshotKey(settings, snapshot.DeviceId),
+                CollectReferencedBlobKeys(settings, [snapshot]).Order(StringComparer.Ordinal).ToArray(),
+                snapshot.Files.Concat((snapshot.TrashItems ?? []).SelectMany(item => (IEnumerable<S3SyncBookFile>?)item.Files ??
+                    (item.File is null ? Array.Empty<S3SyncBookFile>() : new[] { item.File })))
+                    .Where(file => IsSha256(file.Sha256)).Select(file => file.Sha256).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(hash => BlobKeys(settings, hash).ToArray()).ToArray(),
+                allowReclamation && !HasForwardCompatibleData(snapshot), cancellationToken);
         var compressed = await CompressSnapshotAsync(snapshot, cancellationToken);
         var payload = settings.EncryptionKey.Length == 0
             ? compressed

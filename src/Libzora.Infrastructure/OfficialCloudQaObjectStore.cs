@@ -7,8 +7,11 @@ using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
-internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
+internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISyncRevisionedCleanupStore, ISyncSnapshotReferencesStore
 {
+    private bool _safeReclamation;
+    private readonly ConcurrentDictionary<string, (string[] References, bool Compatible)> _snapshotReferences = new(StringComparer.Ordinal);
+    public bool SupportsRevisionedCleanup => _safeReclamation && _exportOnly is null;
     private readonly Uri _controlOrigin;
     private readonly bool _sandbox;
     private readonly bool _product;
@@ -54,6 +57,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
         _controlOrigin = new(OfficialCloudEndpoints.Control(sandbox) + "/");
         _display = product ? "Official cloud" : "Official cloud QA";
         _settings = settings;
+        _safeReclamation = verifiedCloud?.SafeReclamationSupported == true;
         _backoff = backoff;
         AccountChangeScope? owner = null;
         long max = 0;
@@ -149,6 +153,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     if (!storage.SyncAvailable || !_accounts.TryGetCloudTransportProof(storage, out var owner, out var max, out var expires)
                         || owner != live || expires <= _accounts.Clock.GetUtcNow())
                         throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+                    _safeReclamation = storage.SafeReclamationSupported;
                     _upload.UseVerifiedCapability(live, max, expires);
                     Volatile.Write(ref _productDeadline, expires.UtcTicks);
                 }
@@ -208,7 +213,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
                     ObserveVersion(key, metadata.ETag);
                     _observedObjects[key] = metadata;
-                    rows.Add(new(key, modified, metadata.Bytes));
+                    rows.Add(new(key, modified, metadata.Bytes) { ETag = metadata.ETag });
                     cursor = key;
                 }
                 if (payload.NextCursor is null)
@@ -247,7 +252,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     validatedReadUrl = PinnedDownloadUri(parsed, _sandbox, _hasOfflineDownload);
                 }
                 stagedObjects.Add((item.Key, metadata, validatedReadUrl));
-                rows.Add(new(item.Key, item.ModifiedAt, metadata.Bytes));
+                rows.Add(new(item.Key, item.ModifiedAt, metadata.Bytes) { ETag = metadata.ETag });
             }
         }
         catch (Exception error) when (error is InvalidDataException or ArgumentException)
@@ -350,6 +355,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     await file.FlushAsync(ct);
                 }, token);
             }
+            if (!blob && _safeReclamation)
+                await RegisterSnapshotReferencesAsync(scope, key, operation.Value, token);
             try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token); }
             catch (CloudUploadTerminatedException)
             {
@@ -363,6 +370,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore
                     await input.CopyToAsync(file, ct);
                     await file.FlushAsync(ct);
                 }, token);
+                if (!blob && _safeReclamation) await RegisterSnapshotReferencesAsync(scope, key, replacement, token);
                 await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token);
             }
             _observedVersions.TryRemove(key, out _);

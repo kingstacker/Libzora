@@ -852,7 +852,7 @@ public sealed partial class S3SyncIntegrationTests
     }
 
     [Fact]
-    public async Task CleanupFailureMarksSyncPartialUntilTheNextSuccessfulCleanup()
+    public async Task UnversionedCleanupNeverDeletesRetiredSnapshots()
     {
         var bucket = new MemoryBucket();
         await using var device = await Device.CreateAsync(bucket);
@@ -865,27 +865,9 @@ public sealed partial class S3SyncIntegrationTests
             CreatedAt = new DateTimeOffset(retiredAt, TimeSpan.Zero)
         });
         bucket.ModifiedTimes[retiredKey] = retiredAt;
-        var failedOnce = false;
-        bucket.BeforeDelete = (key, _) =>
-        {
-            if (key == retiredKey && !failedOnce)
-            {
-                failedOnce = true;
-                throw new IOException("simulated cleanup failure");
-            }
-            return Task.CompletedTask;
-        };
-
-        var partial = await device.SyncAsync();
-
-        Assert.True(partial.IsPartial);
+        bucket.BeforeDelete = (_, _) => throw new InvalidOperationException("Unconditional deletion is unsafe");
+        Assert.False((await device.SyncAsync()).IsPartial);
         Assert.Contains(retiredKey, bucket.Objects.Keys);
-
-        bucket.BeforeDelete = null;
-        var resumed = await device.SyncAsync();
-
-        Assert.False(resumed.IsPartial);
-        Assert.DoesNotContain(retiredKey, bucket.Objects.Keys);
     }
 
     private sealed class InlineProgress(Action<string> report) : IProgress<string>
@@ -1018,11 +1000,35 @@ public sealed partial class S3SyncIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task EncryptedMultipartRetrySkipsUploadedPartAndRemovesStagedBytes()
+    {
+        var bucket = new MemoryBucket();
+        await using var device = await Device.CreateAsync(bucket);
+        var book = await device.AddBookAsync();
+        var path = Path.Combine(device.Paths.Library, book.BookId.ToString("N"), "book.epub");
+        await using (var file = File.OpenWrite(path)) file.SetLength(32L * 1024 * 1024);
+        await device.SqlAsync("UPDATE BookFiles SET Size=$size, Sha256=$hash WHERE Id=$id;",
+            ("$size", new FileInfo(path).Length), ("$hash", await Hashing.Sha256Async(path)), ("$id", book.FileId.ToString()));
+        await Assert.ThrowsAsync<IOException>(() => device.SyncAsync());
+        var cache = Path.Combine(device.Paths.Root, "s3-upload-cache");
+        Assert.Single(Directory.GetFiles(cache));
+        var restarted = new S3SyncService(device.Paths, new TestHelpers.PlaintextSecretProtector(),
+            _ => new MemoryClient(bucket), TestHelpers.ActivatedFeatures);
+        Assert.False((await restarted.SyncAsync(device.Id, device.Settings)).IsPartial);
+        Assert.Equal(new[] { 1, 2, 2, 3 }, bucket.UploadedParts);
+        Assert.Equal(1, bucket.UploadStarts);
+        Assert.Empty(Directory.GetFiles(cache));
+    }
+
     private sealed class MemoryBucket
     {
         public ConcurrentDictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public ConcurrentQueue<string> ListPrefixes { get; } = new();
         public int WriteCount;
+        public int UploadStarts;
+        public List<int> UploadedParts { get; } = [];
+        public MemoryStream MultipartBytes { get; } = new();
         // When set, every PUT records a fresh modification time, as real object stores do.
         public bool TrackModified;
         public ConcurrentDictionary<string, int> GetCounts { get; } = new(StringComparer.Ordinal);
@@ -1064,7 +1070,7 @@ public sealed partial class S3SyncIntegrationTests
             {
                 IsTruncated = false,
                 S3Objects = bucket.Objects.Keys.Where(key => key.StartsWith(request.Prefix, StringComparison.Ordinal))
-                    .Select(key => new S3Object { Key = key, LastModified = bucket.ModifiedTimes.TryGetValue(key, out var modified) ? modified : null }).ToList()
+                    .Select(key => new S3Object { Key = key, ETag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bucket.Objects[key])), LastModified = bucket.ModifiedTimes.TryGetValue(key, out var modified) ? modified : null }).ToList()
             });
         }
 
@@ -1084,6 +1090,28 @@ public sealed partial class S3SyncIntegrationTests
             cancellationToken.ThrowIfCancellationRequested();
             bucket.Objects.TryRemove(request.Key, out _);
             return new DeleteObjectResponse { HttpStatusCode = HttpStatusCode.NoContent };
+        }
+
+        public override Task<InitiateMultipartUploadResponse> InitiateMultipartUploadAsync(
+            InitiateMultipartUploadRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.UploadStarts++;
+            return Task.FromResult(new InitiateMultipartUploadResponse { UploadId = Guid.NewGuid().ToString("N") });
+        }
+
+        public override async Task<UploadPartResponse> UploadPartAsync(UploadPartRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.UploadedParts.Add((int)request.PartNumber!);
+            if (bucket.UploadedParts.Count == 2) throw new IOException("interrupted upload");
+            await request.InputStream.CopyToAsync(bucket.MultipartBytes, cancellationToken);
+            return new UploadPartResponse { ETag = $"part-{request.PartNumber}" };
+        }
+
+        public override Task<CompleteMultipartUploadResponse> CompleteMultipartUploadAsync(
+            CompleteMultipartUploadRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.Objects[request.Key] = bucket.MultipartBytes.ToArray();
+            return Task.FromResult(new CompleteMultipartUploadResponse());
         }
 
         public override async Task<PutObjectResponse> PutObjectAsync(PutObjectRequest request, CancellationToken cancellationToken = default)

@@ -77,30 +77,49 @@ public sealed partial class S3SyncService : ISyncService
             async (index, token) =>
             {
                 var cachePath = cachePaths[index];
-                byte[]? payload = null;
+                S3SyncSnapshot? snapshot = null;
                 if (!bypassSnapshotCache && cachePath is not null && File.Exists(cachePath))
                 {
-                    try { payload = await File.ReadAllBytesAsync(cachePath, token); }
-                    catch (IOException) { payload = null; }
-                }
-                if (payload is null)
-                {
-                    payload = await DownloadObjectBytesAsync(client, keysToRead[index].Key, token);
-                    if (cachePath is not null)
+                    try
                     {
-                        Directory.CreateDirectory(SnapshotCacheDirectory);
-                        var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        await File.WriteAllBytesAsync(temporary, payload, token);
-                        File.Move(temporary, cachePath, overwrite: true);
+                        if (new FileInfo(cachePath).Length > MaxSnapshotBytes) throw new InvalidDataException();
+                        snapshot = await DecodeValidatedAsync(await File.ReadAllBytesAsync(cachePath, token));
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+                        or CryptographicException or JsonException or InvalidOperationException or ArgumentException or FormatException)
+                    {
+                        TryDeleteTemporaryFile(cachePath);
                     }
                 }
-                var snapshot = await DecodeSnapshotAsync(payload, settings.EncryptionKey, token);
-                ValidateSnapshotCompatibility(snapshot);
-                ReaderReadingDataReset.Validate(snapshot.ReadingDataReset);
-                if (!Guid.TryParse(snapshot.DeviceId, out var parsedDeviceId))
-                    throw new InvalidDataException("同步快照缺少有效的设备 ID。");
-                snapshot.DeviceId = parsedDeviceId.ToString("N");
-                snapshot.Tombstones ??= [];
+                if (snapshot is null)
+                {
+                    var payload = await DownloadObjectBytesAsync(client, keysToRead[index].Key, token);
+                    snapshot = await DecodeValidatedAsync(payload);
+                    if (cachePath is not null)
+                    {
+                        var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            Directory.CreateDirectory(SnapshotCacheDirectory);
+                            await File.WriteAllBytesAsync(temporary, payload, token);
+                            File.Move(temporary, cachePath, overwrite: true);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        finally { TryDeleteTemporaryFile(temporary); }
+                    }
+                }
+
+                async Task<S3SyncSnapshot> DecodeValidatedAsync(byte[] bytes)
+                {
+                    var decoded = await DecodeSnapshotAsync(bytes, settings.EncryptionKey, token);
+                    ValidateSnapshotCompatibility(decoded);
+                    ReaderReadingDataReset.Validate(decoded.ReadingDataReset);
+                    if (!Guid.TryParse(decoded.DeviceId, out var parsedDeviceId))
+                        throw new InvalidDataException("同步快照缺少有效的设备 ID。");
+                    decoded.DeviceId = parsedDeviceId.ToString("N");
+                    decoded.Tombstones ??= [];
+                    return decoded;
+                }
                 results[index] = snapshot;
                 progress?.Report(UiText.Get("已读取 {0}/{1} 台设备的快照…",
                     Interlocked.Increment(ref processed), keysToRead.Length));
@@ -149,6 +168,8 @@ public sealed partial class S3SyncService : ISyncService
                 throw new InvalidDataException("云端同步快照过大，已拒绝读取。");
             await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
+        if (response.ContentLength > 0 && response.ContentLength != memory.Length)
+            throw new EndOfStreamException();
         return memory.ToArray();
     }
 

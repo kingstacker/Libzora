@@ -156,7 +156,8 @@ public sealed class OfficialCloudPresenceOptimizationTests : IDisposable
             Task.FromResult<IReadOnlyList<SyncObjectMetadata>>(_objects
                 .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value.Modified, pair.Value.Data.Length))
+                .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value.Modified, pair.Value.Data.Length)
+                    { ETag = Convert.ToHexString(SHA256.HashData(pair.Value.Data)) })
                 .ToArray());
         public Task<bool> ExistsAsync(string key, CancellationToken token) => Task.FromResult(_objects.ContainsKey(key));
         public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0)

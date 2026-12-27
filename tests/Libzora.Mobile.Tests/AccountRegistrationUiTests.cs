@@ -52,6 +52,7 @@ public sealed partial class AccountAndReadingDataTests
     [Theory]
     [InlineData("invalid_registration_code", "注册验证码不正确")]
     [InlineData("registration_expired", "注册验证已过期")]
+    [InlineData("OTP_EXPIRED", "注册验证已过期")]
     [InlineData("email_rate_limited", "等待冷却")]
     [InlineData("registration_pending_limit", "待验证的注册过多")]
     [InlineData("registration_disabled", "注册暂未上线")]
@@ -80,9 +81,15 @@ public sealed partial class AccountAndReadingDataTests
             handler.NextRegistrationError = errorCode;
             Get<TextBox>("RegistrationCodeBox").Text = AccountHttpHandler.RegistrationCode;
             Click(Get<Button>("RegistrationConfirmButton"));
-            await Until(() => Get<Button>("RegistrationConfirmButton").IsEnabled && Get<TextBlock>("StatusText").Text!.Contains(message));
+            await Until(() => Get<TextBlock>("StatusText").Text!.Contains(message));
             Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
             var progress = (AccountRegistrationProgress)typeof(AccountPage).GetField("_registration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            if (AccountApiException.EndsRegistration(errorCode))
+            {
+                Assert.Null(progress.Pending);
+                Assert.Equal("", Get<TextBox>("RegistrationCodeBox").Text);
+                return true;
+            }
             progress.Update(progress.Pending!, DateTimeOffset.UtcNow.AddSeconds(-61));
             Click(Get<Button>("RegistrationResendButton"));
             await Until(() => handler.ResendRequests == 1 && Get<Button>("RegistrationBackButton").IsEnabled);

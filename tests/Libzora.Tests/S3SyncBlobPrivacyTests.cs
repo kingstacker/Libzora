@@ -61,7 +61,7 @@ public sealed partial class S3SyncIntegrationTests
     [Theory]
     [InlineData(SyncProvider.S3)]
     [InlineData(SyncProvider.WebDav)]
-    public async Task EncryptedGcListsOpaquePrefixesAndKeepsReferencedFilesCoversAndOldNamespaces(SyncProvider provider)
+    public async Task NonRevisionedSyncKeepsOpaqueObjectsCoversAndOldNamespaces(SyncProvider provider)
     {
         const string passphrase = "fictional-opaque-gc-key";
         var bucket = new MemoryBucket();
@@ -82,7 +82,7 @@ public sealed partial class S3SyncIntegrationTests
         bucket.Objects[legacy] = [1, 2, 3];
         bucket.ModifiedTimes[legacy] = DateTime.UtcNow.AddDays(-400);
         await a.SyncAsync();
-        Assert.False(bucket.Objects.ContainsKey(orphan));
+        Assert.True(bucket.Objects.ContainsKey(orphan));
         Assert.All(referenced, key => Assert.True(bucket.Objects.ContainsKey(key)));
         Assert.True(bucket.Objects.ContainsKey(legacy));
         Assert.DoesNotContain(bucket.ListPrefixes, value => value.Contains(book.Hash, StringComparison.Ordinal));

@@ -11,9 +11,79 @@ public sealed partial class S3SyncIntegrationTests
         new() { ["FutureFeature"] = JsonSerializer.SerializeToElement(value) };
 
     [Theory]
+    [InlineData("trash")]
+    [InlineData("trash-book")]
+    [InlineData("trash-file")]
+    [InlineData("purge")]
+    public void UnknownTrashAndPurgeFieldsAlwaysDisableReclamation(string scope)
+    {
+        var snapshot = new S3SyncSnapshot();
+        var trash = new S3SyncTrashItem { Book = new(), File = new() };
+        snapshot.TrashItems = [trash];
+        snapshot.TerminalPurges = [new S3SyncTerminalPurge()];
+        switch (scope)
+        {
+            case "trash": trash.ExtensionData = FutureField("opaque"); break;
+            case "trash-book": trash.Book.ExtensionData = FutureField("opaque"); break;
+            case "trash-file": trash.File.ExtensionData = FutureField("opaque"); break;
+            case "purge": snapshot.TerminalPurges[0].ExtensionData = FutureField("opaque"); break;
+        }
+        Assert.True((bool)typeof(S3SyncService).GetMethod("HasForwardCompatibleData", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [snapshot])!);
+    }
+
+    [Fact]
+    public void UnknownFieldsSurviveTrashAndTerminalPurgeMergeWithoutResurrectingDeletedRows()
+    {
+        var bookId = Guid.NewGuid(); var trashId = Guid.NewGuid();
+        var old = new S3SyncSnapshot
+        {
+            TrashItems = [new S3SyncTrashItem { Id = trashId, BookId = bookId, Book = new S3SyncBook { Id = bookId, ExtensionData = FutureField("book") }, ExtensionData = FutureField("trash") }],
+            TerminalPurges = [new S3SyncTerminalPurge { EntityKey = "book:" + bookId.ToString("N"), BookId = bookId, ExtensionData = FutureField("purge") }]
+        };
+        var target = new S3SyncSnapshot { TrashItems = [new S3SyncTrashItem { Id = trashId, BookId = bookId, Book = new S3SyncBook { Id = bookId } }] };
+        var merge = typeof(S3SyncService).GetMethod("PreserveForwardCompatibleData", BindingFlags.Static | BindingFlags.NonPublic)!;
+        merge.Invoke(null, [target, old, Array.Empty<S3SyncSnapshot>()]);
+        Assert.NotNull(target.TrashItems[0].ExtensionData);
+        Assert.NotNull(target.TrashItems[0].Book!.ExtensionData);
+        Assert.NotNull(Assert.Single(target.TerminalPurges!).ExtensionData);
+        var deleted = new S3SyncSnapshot();
+        merge.Invoke(null, [deleted, old, Array.Empty<S3SyncSnapshot>()]);
+        Assert.Null(deleted.TrashItems);
+        Assert.NotNull(Assert.Single(deleted.TerminalPurges!).ExtensionData);
+    }
+
+    [Fact]
+    public async Task CleanupSkipsDeletionWhenPeerChangesDuringPublication()
+    {
+        var bucket = new MemoryBucket { TrackModified = true };
+        await using var a = await Device.CreateAsync(bucket);
+        await a.SyncAsync();
+        var snapshot = bucket.Snapshot(a.SnapshotKey);
+        var identity = "LIBZORA-CUSTOM-OBJECTS3|" + snapshot.BlobNamingSalts!.Order(StringComparer.Ordinal).First();
+        var ns = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
+        var key = $"sync/objects/encrypted/{ns}/{new string('a', 64)}";
+        bucket.Objects[key] = [1, 2, 3];
+        bucket.ModifiedTimes[key] = DateTime.UtcNow.AddDays(-400);
+        await using var b = await Device.CreateAsync(bucket);
+        bucket.BeforePut = (name, _) =>
+        {
+            if (name == b.SnapshotKey)
+            {
+                snapshot.ExtensionData = FutureField(key);
+                bucket.Objects[a.SnapshotKey] = MemoryBucket.Encode(snapshot);
+            }
+            return Task.CompletedTask;
+        };
+        await b.SyncAsync();
+        Assert.NotNull(bucket.Snapshot(a.SnapshotKey).ExtensionData);
+        Assert.True(bucket.Objects.ContainsKey(key));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CleanupRetainsOldObjectsWhenTheirReferencesAreUnknown(bool unknownData)
+    public async Task NonRevisionedCleanupRetainsOldObjectsEvenWithKnownReferences(bool unknownData)
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
@@ -29,8 +99,8 @@ public sealed partial class S3SyncIntegrationTests
         bucket.Objects[a.SnapshotKey] = MemoryBucket.Encode(snapshot);
         await using var b = await Device.CreateAsync(bucket);
         await b.SyncAsync();
-        Assert.Equal(unknownData, bucket.Objects.ContainsKey(key));
-        if (unknownData) Assert.True(bucket.Objects.ContainsKey(a.SnapshotKey));
+        Assert.True(bucket.Objects.ContainsKey(key));
+        Assert.True(bucket.Objects.ContainsKey(a.SnapshotKey));
     }
 
     [Fact]

@@ -9,6 +9,47 @@ namespace Libzora.Tests;
 public sealed partial class S3SyncIntegrationTests
 {
     [Fact]
+    public async Task SameTimestampUpdateAndCorruptCacheBothRecover()
+    {
+        var bucket = new MemoryBucket { TrackModified = true };
+        await using var a = await Device.CreateAsync(bucket);
+        await using var b = await Device.CreateAsync(bucket);
+        await a.AddBookAsync();
+        await a.SyncAsync();
+        var timestamp = bucket.ModifiedTimes[a.SnapshotKey];
+        await b.SyncAsync();
+        var cache = Path.Combine(b.Paths.Data, "s3-sync-snapshot-cache");
+        var path = Assert.Single(Directory.GetFiles(cache, "*.bin"));
+        await File.WriteAllBytesAsync(path, [1, 2, 3]);
+        await b.AddBookAsync();
+        await b.SyncAsync();
+        Assert.Equal(bucket.Objects[a.SnapshotKey], await File.ReadAllBytesAsync(path));
+        var added = await a.AddBookAsync();
+        await a.SyncAsync();
+        bucket.ModifiedTimes[a.SnapshotKey] = timestamp;
+        await b.SyncAsync();
+        Assert.Contains(await b.Library.SearchAsync(), book => book.Id == added.BookId);
+    }
+
+    [Fact]
+    public async Task StagedCiphertextSurvivesRestartAndIsRebuiltAfterCorruption()
+    {
+        var bucket = new MemoryBucket();
+        await using var device = await Device.CreateAsync(bucket);
+        byte[] data = [1, 2, 3, 4];
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));
+        Task<string> Stage(S3SyncService service) => service.StageMultipartCiphertextAsync(
+            new MemoryStream(data), device.Settings, "test-key", hash, default);
+        var first = await Stage(device.Service);
+        var restarted = new S3SyncService(device.Paths, new TestHelpers.PlaintextSecretProtector(),
+            _ => new MemoryClient(bucket), TestHelpers.ActivatedFeatures);
+        Assert.Equal(first, await Stage(restarted));
+        await File.WriteAllBytesAsync(first, [9]);
+        Assert.NotEqual(first, await Stage(restarted));
+        Assert.False(File.Exists(first));
+    }
+
+    [Fact]
     public async Task IdleSyncsNeitherRepublishNorRedownloadUnchangedSnapshots()
     {
         var bucket = new MemoryBucket { TrackModified = true };

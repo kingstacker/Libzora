@@ -20,10 +20,12 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     public string? LastRequestLanguage { get; private set; }
     public string? NextRegistrationError { get; set; }
     public bool ReturnLegacyRegistrationSession { get; set; }
+    public Guid? LastReplacedRegistrationId { get; private set; }
     public string? LastRegistrationAction { get; private set; }
     public string? LastRegistrationHost { get; private set; }
     public Func<AccountSessionResponse, AccountSessionResponse>? TransformRegistrationSession { get; set; }
     public int RequestCount { get; private set; }
+    public int AuthenticatedReads { get; private set; }
     public bool Revoked { get; private set; }
     public AccountRegion LastRequestRegion { get; private set; }
     public IReadOnlyDictionary<string, string>? LastFeedbackFields { get; private set; }
@@ -37,6 +39,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         RequestCount++;
+        if (request.Method == HttpMethod.Get && request.Headers.Authorization is not null) AuthenticatedReads++;
         LastRequestLanguage = request.Headers.AcceptLanguage.FirstOrDefault()?.Value;
         var region = request.Headers.GetValues("X-Libzora-Region").Single() == "international" ? AccountRegion.International : AccountRegion.China;
         LastRequestRegion = region;
@@ -134,6 +137,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
                 return new(HttpStatusCode.Unauthorized);
             if (action == "register")
             {
+                LastReplacedRegistrationId = credentials.ReplacesRegistrationId;
                 LastRegistrationAction = path;
                 LastRegistrationHost = request.RequestUri.Host;
                 if (NextRegistrationError is { } error) { NextRegistrationError = null; return RegistrationError(error); }

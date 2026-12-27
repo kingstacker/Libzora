@@ -54,9 +54,13 @@ public sealed partial class AccountService
             RequireAuthenticationScope(endpoint, expectedRegion, expectedSessionGeneration);
             if (_session is not null) throw new InvalidOperationException("请先退出当前账号后再注册。");
             var device = await _identity.GetAsync(cancellationToken);
+            var previous = _pendingRegistration is { } active && active.Endpoint == endpoint && active.Region == _region
+                && active.Device == device.DeviceId && active.Pending.ExpiresAt > _clock.GetUtcNow()
+                ? active.Pending : _registrationStore.Read(_region, endpoint, device.DeviceId, email, _clock.GetUtcNow());
             using var request = Request(HttpMethod.Post, endpoint, "register");
             request.Content = JsonContent.Create(new AccountCredentials
             {
+                ReplacesRegistrationId = previous?.RegistrationId,
                 Username = username, Email = email,
                 Password = password, ConfirmPassword = confirmPassword, Region = _region,
                 DeviceId = device.DeviceId, DeviceName = device.DeviceName, Platform = device.Platform, TurnstileToken = captcha
@@ -87,9 +91,11 @@ public sealed partial class AccountService
             using var request = Request(HttpMethod.Post, scope.Endpoint, "register/confirm");
             request.Content = JsonContent.Create(new AccountRegistrationConfirm { RegistrationId = registrationId, Code = code },
                 AccountJsonContext.Default.AccountRegistrationConfirm);
-            using var response = await SendAsync(request, cancellationToken);
+            // The confirmation creates a one-shot session. Closing the form must not discard its response.
+            cancellationToken.ThrowIfCancellationRequested();
+            using var response = await SendAsync(request, CancellationToken.None);
             CheckPendingResponse(response, scope);
-            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, cancellationToken);
+            var (session, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionResponse, CancellationToken.None);
             ValidateSessionResponse(session, scope.Region);
             if (!session.User.EmailVerified || !string.Equals(session.User.Email, scope.Email, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("账号服务返回了无效的会话。");
@@ -140,8 +146,11 @@ public sealed partial class AccountService
     {
         if (!response.IsSuccessStatusCode)
         {
-            if (TryGetHeaderErrorCode(response) is "registration_expired" or "registration_already_completed")
-                _registrationStore.Forget(scope.Region);
+            if (TryGetHeaderErrorCode(response) is { } code && AccountApiException.EndsRegistration(code))
+            {
+                ForgetRegistration();
+                throw new AccountApiException(SecurityApiMessage(code, AccountErrorContext.Registration) ?? ApiMessage(code)!, code);
+            }
             else if (RetrySeconds(response) is { } seconds)
             {
                 var until = _clock.GetUtcNow().AddSeconds(Math.Clamp(seconds, 1, 86400));

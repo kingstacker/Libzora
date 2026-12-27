@@ -12,7 +12,7 @@ namespace Libzora.Infrastructure;
 
 internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 client) : ISyncObjectStore
 {
-    private const long MultipartThresholdBytes = 32L * 1024 * 1024;
+    internal const long MultipartThresholdBytes = 32L * 1024 * 1024;
     private const long MultipartPartSizeBytes = 16L * 1024 * 1024;
     private static readonly HashSet<string> MissingCodes = new(StringComparer.OrdinalIgnoreCase)
         { "NoSuchKey", "NoSuchObject", "NotFound" };
@@ -48,7 +48,7 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
                         item.Key,
                         item.LastModified is { } modified
                             ? new DateTimeOffset(modified.ToUniversalTime())
-                            : null)));
+                            : null, item.Size) { ETag = item.ETag }));
                 var next = response.IsTruncated == true ? response.NextContinuationToken : null;
                 if (response.IsTruncated == true && (string.IsNullOrWhiteSpace(next) || next == continuation))
                     throw new InvalidDataException(UiText.Get("S3 文件列表分页无效，请检查服务端配置。"));

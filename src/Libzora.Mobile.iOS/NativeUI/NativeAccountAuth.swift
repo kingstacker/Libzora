@@ -566,6 +566,15 @@ struct NativeAccountAuthView: View {
         if registration.pending == nil { beginRegistration() } else { resendRegistration() }
     }
 
+    private func handleRegistrationFailure(_ error: Error) {
+        if let code = (error as? NativeFailure)?.code,
+           ["registration_expired", "OTP_EXPIRED", "registration_already_completed"].contains(code) {
+            registration.clear()
+            registrationCode = ""
+        }
+        status = error.localizedDescription
+    }
+
     private func resendRegistration() {
         guard accountAvailable else { return }
         guard !busy, let pending = registration.pending, registration.canResend(Date()) else { return }
@@ -587,7 +596,7 @@ struct NativeAccountAuthView: View {
                     if let retry = (error as? NativeFailure)?.retryAfterSeconds {
                         registrationNow = Date(); registration.applyRetry(after: retry, now: registrationNow)
                     }
-                    status = error.localizedDescription
+                    handleRegistrationFailure(error)
                 }
             }
         }
@@ -615,7 +624,7 @@ struct NativeAccountAuthView: View {
                 registration.clear(); registrationCode = ""; clearSecrets()
                 store.acceptSnapshot(account, revision: revision); status = ""
             } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
+                if !Task.isCancelled { handleRegistrationFailure(error) }
             }
         }
     }

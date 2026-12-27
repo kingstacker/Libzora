@@ -4096,4 +4096,7 @@
     <x:String x:Key="Ui.Auto.B53F0F10EC8AB974">目前裝置的閱讀位置（{0}）比其他裝置同步的位置（{1}）更靠後。請選擇以哪個位置為準？</x:String>
     <x:String x:Key="Ui.Auto.90C6D8A6B2E2A81A">正在載入書籍…</x:String>
     <x:String x:Key="Ui.Auto.43BA9B91C3AF6C74">正在開啟書籍…</x:String>
+    <x:String x:Key="Ui.Auto.88AC834BD1EF4C11">目前雲端儲存不支援安全回收，已保留遠端檔案；清空回收桶不會釋放這部分雲端空間。</x:String>
+    <x:String x:Key="Ui.Auto.2911F08B6C227153">雲端包含舊版或未知快照，請先更新相關裝置並完成同步後再回收。</x:String>
+    <x:String x:Key="Ui.Auto.09775D3864F5144B">雲端引用或上傳已變更，請重新同步後再回收。</x:String>
 </ResourceDictionary>

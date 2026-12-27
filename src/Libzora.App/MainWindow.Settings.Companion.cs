@@ -186,7 +186,9 @@ public partial class MainWindow
             ReadingCompanionResetNameButton.IsEnabled = ReadingCompanionSaveNameButton.IsEnabled;
             ReadingCompanionNameBox.IsEnabled = !_savingCompanionName;
         }
-        ToolTip.SetTip(ReadingCompanionExpander, T("所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。"));
+        ToolTip.SetTip(ReadingCompanionExpander, OperatingSystem.IsMacOS()
+            ? T("所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。")
+            : T("可为阅读伙伴设置自定义名称，登录后会随账号同步到其他设备。"));
 
         var inkBrush = AppAppearanceResources.GetBrush("InkBrush");
         var mutedBrush = AppAppearanceResources.GetBrush("MutedInkBrush");
@@ -383,7 +385,10 @@ public partial class MainWindow
     {
         if (CompanionScope(status) != CompanionScope(_companionAccountStatus)
             || CompanionGuestRegion(status) != CompanionGuestRegion(_companionAccountStatus))
+        {
             CloseReadingCompanionRename();
+            ResetAccountProfileRefreshCooldown();
+        }
 
         _companionAccountStatus = status;
         if (CompanionScope(status) is not null)

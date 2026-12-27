@@ -45,57 +45,72 @@ public sealed partial class AccountSessionPersistenceTests
     }
 
     [Fact]
-    public async Task FreeAccountOpensItsOwnProfileStreamAndReceivesAvatarInvalidation()
+    public async Task LegacyFreeSessionRefreshesProfileWithoutCloudAndPersistsIt()
     {
-        var user = _user with { CompanionNames = [] };
-        var paths = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var updated = _user with { AvatarId = "pine", CompanionNames = new() { ["tree"] = "小杉" } };
+        var requests = new List<string>();
         using var http = new HttpClient(new Handler(request =>
         {
-            var path = request.RequestUri!.AbsolutePath;
-            paths.Enqueue(path);
-            if (path != "/api/accounts/profile-events") return Session(request, user);
-            Assert.NotNull(request.Headers.Authorization);
-            Assert.Equal("international", request.Headers.GetValues("X-Libzora-Region").Single());
-            return new(HttpStatusCode.OK) { Content = new StringContent(
-                "event: change\ndata: {\"reason\":\"avatar\",\"seq\":1}\n\n",
-                System.Text.Encoding.UTF8, "text/event-stream") };
+            requests.Add(request.RequestUri!.AbsolutePath);
+            return request.RequestUri.AbsolutePath.EndsWith("/session", StringComparison.Ordinal)
+                ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionInfo(updated,
+                    DateTimeOffset.UtcNow.AddDays(7), AccountRegion.International), AccountJsonContext.Default.AccountSessionInfo) }
+                : Session(request);
         }));
-        using var accounts = Create(http);
-        var status = await accounts.SignInAsync("https://profile.example.invalid", user.Username, "fixture-password");
-        Assert.False(accounts.OfficialCloudProductConfigured);
-        var scope = new AccountChangeScope(user.Id, status.Region, status.ServerUrl, status.SessionGeneration);
-        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stream = new OfficialCloudChangeListener(accounts, signal =>
-        { if (signal.Reason == "avatar") received.TrySetResult(); });
-        stream.Configure(true, scope, null, profileOnly: true);
-        await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.DoesNotContain(paths, path => path.StartsWith("/api/cloud-sync/"));
+        using (var legacy = Create(http))
+            await legacy.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        requests.Clear();
+        using (var accounts = Create(http))
+        {
+            Assert.False(OfficialCloudChangeListener.IsAvailable(accounts));
+            Assert.Null((await accounts.GetStatusAsync()).User!.CompanionNames);
+            Assert.Equal(updated, (await accounts.GetStatusAsync(validateSession: true)).User);
+        }
+        using var restarted = Create(http);
+        Assert.Equal(updated, (await restarted.GetStatusAsync()).User);
+        Assert.Equal(new[] { "/api/accounts/session" }, requests);
     }
 
     [Fact]
-    public async Task DisposingAccountServiceStopsProfileListener()
+    public void DisposingAccountServiceStopsOfficialCloudListener()
     {
-        using var http = new HttpClient(new Handler(request => Session(request)));
-        var accounts = Create(http);
-        var status = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
-        using var stream = new OfficialCloudChangeListener(accounts, _ => { });
-        stream.Configure(true, new AccountChangeScope(_user.Id, status.Region, status.ServerUrl, status.SessionGeneration), null, profileOnly: true);
+        using var accounts = new AccountService(_paths, _protector, dataRegion: AccountRegion.International,
+            officialCloudProduct: true, officialCloudProductSandbox: true);
+        var scope = new AccountChangeScope(_user.Id, AccountRegion.International, "https://sandbox.example.invalid", 1);
+        using var stream = new OfficialCloudChangeListener(accounts, _ => { },
+            openStreamOverride: (_, _, token) => Task.Delay(Timeout.InfiniteTimeSpan, token).ContinueWith<HttpResponseMessage>(_ => new(HttpStatusCode.OK), token));
+        stream.Configure(true, scope, "device-1");
         Assert.True(stream.IsActive);
         accounts.Dispose();
         Assert.False(stream.IsActive);
         using var late = new OfficialCloudChangeListener(accounts, _ => { });
-        late.Configure(true, new AccountChangeScope(_user.Id, status.Region, status.ServerUrl, status.SessionGeneration), null, profileOnly: true);
+        late.Configure(true, scope, "device-1");
         Assert.False(late.IsActive);
     }
 
     [Fact]
-    public void CompanionNamesPreserveGraphemesAndBoundUntrustedValues()
+    public void CompanionNamesPreserveGraphemesAndZwjEmojisAndBoundUntrustedValues()
     {
         const string pig = "🐷";
-        var sixteen = string.Concat(Enumerable.Repeat(pig,16));
-        Assert.Equal(sixteen, CompanionNames.Normalize(sixteen+pig));
-        Assert.Null(CompanionNames.Normalize(" \t\n "));
-        Assert.False(CompanionNames.Valid(new Dictionary<string,string> { ["bad"] = "name" }));
-        Assert.False(CompanionNames.Valid(new Dictionary<string,string> { ["tree"] = "x"+new string('\u0300',300) }));
+        var sixteen = string.Concat(Enumerable.Repeat(pig, 16));
+        Assert.Equal(sixteen, CompanionNames.Normalize(sixteen + pig));
+        Assert.Equal("小猫🐈\u200D⬛", CompanionNames.Normalize("  小猫🐈\u200D⬛  "));
+        Assert.Equal("👩\u200D💻", CompanionNames.Normalize("\u200D👩\u200D💻\u200D"));
+        Assert.Null(CompanionNames.Normalize(" \t\n\u200D "));
+        Assert.Equal("a b", CompanionNames.Normalize("a\u200B\u200Db"));
+        Assert.False(CompanionNames.Valid(new Dictionary<string, string> { ["bad"] = "name" }));
+        Assert.False(CompanionNames.Valid(new Dictionary<string, string> { ["tree"] = "x" + new string('\u0300', 300) }));
+    }
+
+    [Fact]
+    public void AccountUserComparesCompanionNamesByContent()
+    {
+        var a = _user with { CompanionNames = new Dictionary<string, string> { ["tree"] = "小杉", ["cat"] = "咪咪" } };
+        var b = _user with { CompanionNames = new Dictionary<string, string> { ["cat"] = "咪咪", ["tree"] = "小杉" } };
+        var c = _user with { CompanionNames = new Dictionary<string, string> { ["tree"] = "大树" } };
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        Assert.NotEqual(a, c);
+        Assert.NotEqual(a, _user);
     }
 }

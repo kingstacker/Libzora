@@ -22,9 +22,10 @@ public partial class MobileShell
     private DateTimeOffset _automaticDueAt;
     private long _automaticNotificationVersion;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
-    private OfficialCloudChangeListener? _accountProfileListener;
     private int _remoteAccountProfileRefreshRunning;
     private int _remoteAccountProfileRefreshPending;
+    private long _lastRemoteAccountProfileRefreshTicks;
+    private static readonly TimeSpan ForegroundProfileRefreshCooldown = TimeSpan.FromSeconds(30);
     private volatile bool _realtimeForeground;
     private long _realtimeConfigRevision;
 
@@ -56,6 +57,7 @@ public partial class MobileShell
                 _automaticAccountStop = new();
                 _automaticRequestPending = false;
                 Sync.ResetAutomaticRequests();
+                Interlocked.Exchange(ref _lastRemoteAccountProfileRefreshTicks, 0);
             }
             _automaticAccount = scope;
         }
@@ -71,7 +73,6 @@ public partial class MobileShell
         if (!foreground)
         {
             Interlocked.Increment(ref _realtimeConfigRevision);
-            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -81,9 +82,9 @@ public partial class MobileShell
     public void RefreshRealtimeSyncListener()
     {
         var revision = Interlocked.Increment(ref _realtimeConfigRevision);
-        if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked)
+        if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked
+            || !OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service))
         {
-            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -103,35 +104,23 @@ public partial class MobileShell
                 || account.ExpiresAt <= DateTimeOffset.UtcNow
                 || _modules.DataRegion != AccountRegion.International)
             {
-                _accountProfileListener?.Configure(false, null, null);
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
-            // Profile streaming follows the account and foreground network consent, not
-            // a library provider, storage quota, entitlement, or automatic-sync preference.
-            var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
-            if (user.CompanionNames is not null)
-            {
-                var profiles = _accountProfileListener ??= new OfficialCloudChangeListener(_modules.Accounts.Service, signal =>
-                {
-                    if (signal.Reason is "avatar" or "profile-ready") _ = RefreshRemoteAccountProfileAsync();
-                });
-                profiles.Configure(true, scope, null, profileOnly: true);
-            }
-            else _accountProfileListener?.Configure(false, null, null);
             var service = _modules.Sync.Service;
             var target = _services.RequireSyncBuyout && service is S3SyncService nativeService
                 ? await nativeService.LoadLocalConnectionProfileAsync(token)
                 : await service.LoadSettingsAsync(token);
             if (revision != Interlocked.Read(ref _realtimeConfigRevision) || !_realtimeForeground || _modules.IsDisposed)
                 return;
-            var active = OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service) && !target.Suspended
+            var active = !target.Suspended
                 && target.Settings is { Provider: SyncProvider.OfficialCloud, Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true };
             if (!active)
             {
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
+            var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
                 _modules.Accounts.Service,
                 OnOfficialCloudRemoteChange,
@@ -145,17 +134,27 @@ public partial class MobileShell
 
     private void OnOfficialCloudRemoteChange(OfficialCloudChangeSignal signal)
     {
-        if (signal.Reason == "avatar")
+        if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
         {
-            if (_accountProfileListener?.IsConnected != true) _ = RefreshRemoteAccountProfileAsync();
+            _ = RefreshRemoteAccountProfileAsync();
             return;
         }
-        if (signal.Reason == "reconnect" && _accountProfileListener?.IsConnected != true)
+        if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
             _ = RefreshRemoteAccountProfileAsync();
         RequestAutoSync(TimeSpan.Zero, changesOnly: false, debounceDelay: TimeSpan.Zero, remotePush: true);
     }
 
-    public async Task RefreshRemoteAccountProfileAsync()
+    public void RequestForegroundProfileRefresh()
+    {
+        if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
+        if (Volatile.Read(ref _remoteAccountProfileRefreshRunning) != 0) return;
+        var lastTicks = Interlocked.Read(ref _lastRemoteAccountProfileRefreshTicks);
+        if (lastTicks != 0 && DateTimeOffset.UtcNow.UtcTicks - lastTicks < ForegroundProfileRefreshCooldown.Ticks)
+            return;
+        _ = RefreshRemoteAccountProfileAsync();
+    }
+
+    private async Task RefreshRemoteAccountProfileAsync()
     {
         if (_modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked) return;
         var token = _services.NetworkPermit;
@@ -169,6 +168,7 @@ public partial class MobileShell
             if (!current.IsLoggedIn || current.RequiresDataRestart || !AccountAvailability.IsAccountAvailable(current.Region))
                 return;
             await _modules.Accounts.Service.GetStatusAsync(validateSession: true, cancellationToken: token);
+            Interlocked.Exchange(ref _lastRemoteAccountProfileRefreshTicks, DateTimeOffset.UtcNow.UtcTicks);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException) { }

@@ -174,6 +174,12 @@ struct WidgetReadingTreeLogicTests {
         check(ReadingCompanion.normalizeCustomName("  小\t橘\n猫  ") == "小 橘 猫", "Newlines and tabs collapse cleanly")
         check(ReadingCompanion.normalizeCustomName("12345678901234567890") == "1234567890123456",
               "Custom names cap cleanly at 16 characters")
+        check(ReadingCompanion.normalizeCustomName("小猫🐈\u{200D}⬛") == "小猫🐈\u{200D}⬛",
+              "ZWJ compound emojis stay intact during normalization")
+        check(ReadingCompanion.normalizeCustomName(" \u{200D} ") == nil,
+              "Standalone ZWJ characters collapse to nil")
+        check(ReadingCompanion.normalizeCustomName("x" + String(repeating: "\u{0300}", count: 300)) == nil,
+              "Overlong UTF-8 combining sequences are rejected")
         check(ReadingCompanion.loadCustomNames(from: nil).isEmpty, "Missing App Group returns no custom names")
         check(ReadingCompanion.loadCustomNames(from: root).isEmpty, "No custom names before renaming")
 

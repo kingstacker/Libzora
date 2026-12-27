@@ -72,7 +72,8 @@ struct NativeCompanionSettings: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(saving || store.account == nil || store.account?.requiresDataRestart == true)
+                            .disabled(saving || store.account == nil || store.account?.requiresDataRestart == true
+                                      || (store.account?.isLoggedIn == true && store.accountAvatarScope == nil))
                             .accessibilityLabel(L("重命名"))
                             .accessibilityIdentifier("profile.companion.rename")
                         }
@@ -91,17 +92,19 @@ struct NativeCompanionSettings: View {
 
             Section {
                 ForEach(ReadingCompanion.allCases, id: \.self) { role in
+                    let isLocked = role.isMemberRole && !store.memberPerksUnlocked
+                    let label = isLocked ? defaultTitle(role) : title(role)
                     Button { choose(role) } label: {
                         HStack(spacing: 12) {
                             icon(role)
                                 .frame(width: 60, height: 60)
                                 .accessibilityHidden(true)
-                            Text(title(role))
+                            Text(label)
                                 .font(NativeTheme.font())
                                 .foregroundStyle(NativeTheme.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            if !store.memberPerksUnlocked && role.isMemberRole {
+                            if isLocked {
                                 Image(systemName: "lock")
                                     .foregroundStyle(NativeTheme.secondary)
                                     .accessibilityHidden(true)
@@ -113,10 +116,10 @@ struct NativeCompanionSettings: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(title(role))
+                    .accessibilityLabel(label)
                     .accessibilityAddTraits(effectiveSelection == role ? .isSelected : [])
-                    .accessibilityHint(role.isMemberRole && !store.memberPerksUnlocked ? L("需要试用会员或永久会员。") : "")
-                    .disabled(role.isMemberRole && !store.memberPerksUnlocked)
+                    .accessibilityHint(isLocked ? L("需要试用会员或永久会员。") : "")
+                    .disabled(isLocked)
                     .accessibilityIdentifier("profile.companion.option.\(role.rawValue)")
                 }
             } footer: {
@@ -129,6 +132,9 @@ struct NativeCompanionSettings: View {
             selection = ReadingCompanion.load(from: Self.root)
             reloadNames()
             snapshot = Self.root == nil ? nil : KkSnapshotStore.load()
+            if store.accountAvatarScope != nil {
+                Task { try? await store.reloadAccount(validate: true) }
+            }
         }
         .onChange(of: store.account) { previous, current in
             if previous?.region != current?.region || previous?.scope != current?.scope || current?.requiresDataRestart == true {

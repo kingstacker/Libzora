@@ -146,27 +146,44 @@ enum ReadingCompanion: String, CaseIterable {
         return ReadingCompanion(rawValue: value) ?? .tree
     }
 
+    static let maxCustomNameUtf8Bytes = 256
+
     static func normalizeCustomName(_ raw: String?) -> String? {
         guard let raw else { return nil }
         var collapsed = ""
         var inSpace = false
+        var pendingJoiner = false
         for scalar in raw.unicodeScalars {
-            if CharacterSet.newlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar)
-                || CharacterSet.whitespaces.contains(scalar) {
-                if !collapsed.isEmpty && !inSpace {
-                    collapsed.append(" ")
-                    inSpace = true
-                }
-            } else {
-                collapsed.unicodeScalars.append(scalar)
-                inSpace = false
+            // Preserve ZWJ (U+200D) between visible characters so compound emojis
+            // (e.g. 🐈‍⬛, 👩‍💻) stay intact, matching C#/server normalization.
+            if scalar.value == 0x200D {
+                if !collapsed.isEmpty && !inSpace { pendingJoiner = true }
+                continue
             }
+            let category = scalar.properties.generalCategory
+            if CharacterSet.newlines.contains(scalar) || CharacterSet.whitespaces.contains(scalar)
+                || category == .control || category == .format {
+                if !collapsed.isEmpty { inSpace = true }
+                pendingJoiner = false
+                continue
+            }
+            if inSpace {
+                collapsed.append(" ")
+            } else if pendingJoiner {
+                collapsed.unicodeScalars.append(UnicodeScalar(0x200D)!)
+            }
+            inSpace = false
+            pendingJoiner = false
+            collapsed.unicodeScalars.append(scalar)
         }
-        let trimmed = collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let limited = String(trimmed.prefix(maxCustomNameLength))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return limited.isEmpty ? nil : limited
+        guard !collapsed.isEmpty else { return nil }
+        var limited = String(collapsed.prefix(maxCustomNameLength))
+        while let last = limited.unicodeScalars.last,
+              last.value == 0x200D || CharacterSet.whitespacesAndNewlines.contains(last) {
+            limited.unicodeScalars.removeLast()
+        }
+        guard !limited.isEmpty, limited.utf8.count <= maxCustomNameUtf8Bytes else { return nil }
+        return limited
     }
 
     static func loadCustomNames(from root: URL?) -> [ReadingCompanion: String] {

@@ -11,9 +11,10 @@ public partial class MainWindow
     private bool _officialSyncActiveDevice;
     private AccountChangeScope? _internalBetaSyncScope;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
-    private OfficialCloudChangeListener? _accountProfileListener;
     private int _remoteAccountProfileRefreshRunning;
     private int _remoteAccountProfileRefreshPending;
+    private long _lastAccountProfileRefreshTicks;
+    private static readonly TimeSpan AccountProfileRefreshCooldown = TimeSpan.FromSeconds(30);
     private bool _pendingRemoteSyncAfterReader;
     private bool _pendingRemoteSyncAfterCurrentSync;
     private bool _s3SyncProviderSelectedByUser;
@@ -157,7 +158,6 @@ public partial class MainWindow
     {
         if (_lifetimeCancellation.IsCancellationRequested)
         {
-            _accountProfileListener?.Configure(false, null, null);
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -167,20 +167,6 @@ public partial class MainWindow
             && settings.Provider == SyncProvider.OfficialCloud
             && scope is not null
             && OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service);
-        var profileScope = CompanionScope(_companionAccountStatus);
-        var profileActive = profileScope is { Region: AccountRegion.International } && _companionAccountStatus?.User?.CompanionNames is not null
-            && _modules.DataRegion == profileScope.Region && _appSettings.NetworkEnabled && !GetAccountNetworkPermit().IsCancellationRequested;
-        if (profileActive && _accountProfileListener is null)
-        {
-            var listener = new OfficialCloudChangeListener(_modules.Accounts.Service, signal =>
-            {
-                if (signal.Reason is "avatar" or "profile-ready")
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshRemoteAccountProfileAsync());
-            });
-            _accountProfileListener = listener;
-            _lifetimeCancellation.Token.Register(listener.Dispose);
-        }
-        _accountProfileListener?.Configure(profileActive, profileScope, null, profileOnly: true);
         if (!active)
         {
             _officialCloudChangeListener?.Configure(false, null, null);
@@ -203,12 +189,12 @@ public partial class MainWindow
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             if (_lifetimeCancellation.IsCancellationRequested) return;
-            if (signal.Reason == "avatar")
+            if (string.Equals(signal.Reason, "avatar", StringComparison.Ordinal))
             {
-                if (_accountProfileListener?.IsConnected != true) _ = RefreshRemoteAccountProfileAsync();
+                _ = RefreshRemoteAccountProfileAsync();
                 return;
             }
-            if (signal.Reason == "reconnect" && _accountProfileListener?.IsConnected != true)
+            if (string.Equals(signal.Reason, "reconnect", StringComparison.Ordinal))
                 _ = RefreshRemoteAccountProfileAsync();
             if (!IsAutomaticS3SyncReady()) return;
             if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
@@ -227,6 +213,21 @@ public partial class MainWindow
         });
     }
 
+    private void ResetAccountProfileRefreshCooldown() =>
+        Interlocked.Exchange(ref _lastAccountProfileRefreshTicks, 0);
+
+    private void RequestAccountProfileRefresh(bool force = false)
+    {
+        if (_lifetimeCancellation.IsCancellationRequested || !_appSettings.NetworkEnabled) return;
+        if (!force && _officialCloudChangeListener?.IsConnected == true) return;
+        var lastTicks = Interlocked.Read(ref _lastAccountProfileRefreshTicks);
+        if (Volatile.Read(ref _remoteAccountProfileRefreshRunning) != 0) return;
+        if (lastTicks != 0
+            && DateTimeOffset.UtcNow.UtcTicks - lastTicks < AccountProfileRefreshCooldown.Ticks)
+            return;
+        _ = RefreshRemoteAccountProfileAsync();
+    }
+
     private async Task RefreshRemoteAccountProfileAsync()
     {
         if (_lifetimeCancellation.IsCancellationRequested || !_appSettings.NetworkEnabled) return;
@@ -241,6 +242,7 @@ public partial class MainWindow
             if (!current.IsLoggedIn || current.RequiresDataRestart || !AccountAvailability.IsAccountAvailable(current.Region))
                 return;
             await _modules.Accounts.Service.GetStatusAsync(validateSession: true, cancellationToken: permit);
+            Interlocked.Exchange(ref _lastAccountProfileRefreshTicks, DateTimeOffset.UtcNow.UtcTicks);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException) { }

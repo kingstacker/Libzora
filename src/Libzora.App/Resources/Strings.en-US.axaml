@@ -4107,4 +4107,5 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.46D5184462B33779">Up to 16 characters. Leave blank to restore the default name.</x:String>
     <x:String x:Key="Ui.Auto.A2577BAE3CFC708E">Try again.</x:String>
     <x:String x:Key="Ui.Auto.68EDC5F1F81C846B">Avatar and companion name changes share a limit of 10 per day. Try again after 00:00 UTC.</x:String>
+    <x:String x:Key="Ui.Auto.DADC2763080E18E9">Customize your reading companion's name. When signed in, custom names sync with your account across devices.</x:String>
 </ResourceDictionary>

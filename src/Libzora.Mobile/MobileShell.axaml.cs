@@ -149,6 +149,7 @@ public partial class MobileShell : UserControl
         if (_deviceChecksStarted) _ = CheckDevicesIfDueAsync();
         else StartDeviceChecks();
         RequestAutoSync(AutoSyncGap.OnStart);
+        RequestForegroundProfileRefresh();
         SetRealtimeSyncForeground(true);
     }
 

@@ -35,7 +35,6 @@ public sealed class OfficialCloudChangeListener : IDisposable
     private CancellationTokenSource? _runCts;
     private AccountChangeScope? _activeScope;
     private string _activeDeviceId = string.Empty;
-    private bool _profileOnly;
     private volatile bool _isConnected;
     private bool _disposed;
     private CancellationTokenRegistration _serviceDisposal;
@@ -72,7 +71,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
     /// <summary>True while an authenticated SSE stream is actively open and receiving events.</summary>
     public bool IsConnected => IsActive && _isConnected;
 
-    public void Configure(bool active, AccountChangeScope? scope, string? localDeviceId, bool profileOnly = false)
+    public void Configure(bool active, AccountChangeScope? scope, string? localDeviceId)
     {
         CancellationTokenSource? previous = null;
         CancellationTokenSource? next = null;
@@ -80,7 +79,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
         lock (_lock)
         {
             if (_disposed) return;
-            if (!active || scope is null || scope.Region != AccountRegion.International || (!profileOnly && !_accounts.OfficialCloudProductConfigured))
+            if (!active || scope is null || scope.Region != AccountRegion.International || !_accounts.OfficialCloudProductConfigured)
             {
                 if (_runCts is null) return;
                 previous = _runCts;
@@ -88,7 +87,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
                 _activeScope = null;
                 _activeDeviceId = string.Empty;
             }
-            else if (_runCts is not null && _activeScope == scope && _profileOnly == profileOnly && string.Equals(_activeDeviceId, normalizedDeviceId, StringComparison.OrdinalIgnoreCase))
+            else if (_runCts is not null && _activeScope == scope && string.Equals(_activeDeviceId, normalizedDeviceId, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -98,7 +97,6 @@ public sealed class OfficialCloudChangeListener : IDisposable
                 next = new CancellationTokenSource();
                 _runCts = next;
                 _activeScope = scope;
-                _profileOnly = profileOnly;
                 _activeDeviceId = normalizedDeviceId;
             }
         }
@@ -109,7 +107,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
             previous.Dispose();
         }
         if (next is not null && scope is not null)
-            _ = Task.Run(() => RunLoopAsync(scope, normalizedDeviceId, next, profileOnly));
+            _ = Task.Run(() => RunLoopAsync(scope, normalizedDeviceId, next));
     }
 
     private void OnAccountStatusChanged(object? sender, AccountStatus status)
@@ -138,11 +136,11 @@ public sealed class OfficialCloudChangeListener : IDisposable
             });
     }
 
-    private async Task RunLoopAsync(AccountChangeScope scope, string localDeviceId, CancellationTokenSource owner, bool profileOnly)
+    private async Task RunLoopAsync(AccountChangeScope scope, string localDeviceId, CancellationTokenSource owner)
     {
         CancellationToken token;
         try { token = owner.Token; } catch (ObjectDisposedException) { return; }
-        var origin = profileOnly ? AccountValidation.ServerUri(scope.ServerUrl) : new Uri(OfficialCloudEndpoints.Control(_accounts.OfficialCloudUsesSandbox) + "/");
+        var origin = new Uri(OfficialCloudEndpoints.Control(_accounts.OfficialCloudUsesSandbox) + "/");
         var attempt = 0;
         var hadConnected = false;
 
@@ -159,7 +157,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
                         localAccountDeviceId = await TryGetLocalAccountDeviceIdAsync(token).ConfigureAwait(false);
                     using var response = _openStreamOverride is not null
                         ? await _openStreamOverride(scope, origin, token).ConfigureAwait(false)
-                        : await _accounts.OpenOfficialCloudEventsAsync(scope, origin, token, profileOnly).ConfigureAwait(false);
+                        : await _accounts.OpenOfficialCloudEventsAsync(scope, origin, token).ConfigureAwait(false);
 
                     if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
                     {
@@ -175,10 +173,7 @@ public sealed class OfficialCloudChangeListener : IDisposable
                         hadConnected = true;
                         attempt = 0;
                         _isConnected = true;
-                        // Re-read the account only after subscribing, closing the login/open race.
-                        // A profile-only stream must never trigger library synchronization.
-                        if (profileOnly) _onRemoteChange(new OfficialCloudChangeSignal(0, 0, null, "profile-ready"));
-                        else if (wasReconnect)
+                        if (wasReconnect)
                         {
                             try { _onReconnected?.Invoke(); }
                             catch { }

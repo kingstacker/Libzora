@@ -111,7 +111,7 @@ internal sealed partial class IOSNativeFrontend
             {
                 checkAccountsOnActivation = false;
                 _ = shell.CheckDevicesIfDueAsync();
-                _ = shell.RefreshRemoteAccountProfileAsync();
+                shell.RequestForegroundProfileRefresh();
                 _ = RefreshMemberPerksAsync(force: false);
                 shell.RequestAutoSync(MobileShell.AutoSyncGap.OnResume);
             }

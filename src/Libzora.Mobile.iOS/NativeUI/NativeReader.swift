@@ -1043,6 +1043,9 @@ struct NativeReaderPage: View {
                 }.accessibilityLabel(L("上一章或上一页"))
                 Slider(value: $seekProgress, in: 0...100, onEditingChanged: { editing in
                     dragging = editing
+                    if editing && reader.isMangaAutoScrolling {
+                        run("mangaAutoScroll", ["sessionId": appearanceSessionId, "enabled": false])
+                    }
                     if !editing { run("seek", ["progress": seekProgress]) }
                 }).accessibilityLabel(L("阅读进度")).accessibilityIdentifier("reader.progress")
                 Button { run("chapter", ["direction": 1]) } label: {
@@ -1052,6 +1055,14 @@ struct NativeReaderPage: View {
             }.font(.system(size: 17, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(.horizontal, -10).padding(.top, 2)
             HStack(spacing: 0) {
                 tool(L("目录"), "list.bullet", identifier: "reader.目录", compactKey: "contents") { panel = .toc }
+                if isWebtoonMode {
+                    tool(reader.isMangaAutoScrolling ? L("停止滚动") : L("自动滚动"),
+                         reader.isMangaAutoScrolling ? "pause.circle" : "arrow.down.circle",
+                         identifier: "reader.mangaAutoScroll") {
+                        run("mangaAutoScroll", ["sessionId": appearanceSessionId, "enabled": !reader.isMangaAutoScrolling])
+                    }
+                    .disabled(store.preferences.mangaZoom > 1.01 && !reader.isMangaAutoScrolling)
+                }
                 speechTool
                 tool("AI", "sparkles", identifier: "reader.AI") { openAssistant(with: "") }
                 tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版", compactKey: reader.isPdf ? nil : "type") { panel = .typography }
@@ -1069,6 +1080,14 @@ struct NativeReaderPage: View {
             }
         }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
             .modifier(NativeLiquidGlassSurface.readerToolbar(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
+            .overlay(alignment: .top) {
+                if dragging && reader.isManga {
+                    NativeMangaScrubPreview(store: store, sessionId: appearanceSessionId, progress: $seekProgress,
+                                            height: min(160, max(76, viewportHeight - 248)))
+                        .id(appearanceSessionId)
+                }
+            }
+            .onDisappear { dragging = false }
             .accessibilityElement(children: .contain).accessibilityIdentifier("reader.toolbar")
             .padding(.horizontal, chromeSideInset)
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
@@ -1724,7 +1743,7 @@ struct NativeTypography: View {
         if store.preferences.readerPowerSavingMode == 2 { parts.append(L("省电")) }
         return parts.isEmpty ? L("默认") : parts.joined(separator: " · ")
     }
-    private func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
+    func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
         Binding(get: { store.preferences[keyPath: key] }, set: { newValue in
             var value = store.preferences; value[keyPath: key] = newValue
             store.setPreferences(value)
@@ -1822,6 +1841,7 @@ struct NativeTypography: View {
                             Text(L("条漫")).tag(2)
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaDirection")
                     }
+                    mangaDisplaySettings
                     row(L("自动裁边")) {
                         Picker(L("自动裁边"), selection: preference(\.mangaAutoCrop)) {
                             Text(L("关")).tag(false)
@@ -1967,7 +1987,7 @@ struct NativeTypography: View {
         guard let list: ReaderFontList = try? await store.request("reader.fonts") else { return }
         fontOptions = list.fonts
     }
-    private func row<Content: View>(_ title: String, @ViewBuilder controls: () -> Content) -> some View {
+    func row<Content: View>(_ title: String, @ViewBuilder controls: () -> Content) -> some View {
         HStack(spacing: 10) {
             Text(title).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
                 .frame(width: NativeLocalization.isCjk ? 68 : 96, alignment: .leading)

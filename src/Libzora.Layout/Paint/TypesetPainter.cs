@@ -43,15 +43,18 @@ public sealed partial class TypesetPainter
     private readonly TypesetFontLibrary _fonts;
     private readonly TypesetPaintTheme _theme;
     private readonly Func<string, SKImage?>? _imageResolver;
+    private readonly Func<SKCanvas, PlacedImage, SKPaint, bool>? _imagePainter;
 
     public TypesetPainter(
         TypesetFontLibrary fonts,
         TypesetPaintTheme? theme = null,
-        Func<string, SKImage?>? imageResolver = null)
+        Func<string, SKImage?>? imageResolver = null,
+        Func<SKCanvas, PlacedImage, SKPaint, bool>? imagePainter = null)
     {
         _fonts = fonts;
         _theme = theme ?? TypesetPaintTheme.Paper;
         _imageResolver = imageResolver;
+        _imagePainter = imagePainter;
     }
 
     public void Paint(
@@ -140,6 +143,15 @@ public sealed partial class TypesetPainter
             // Check after the caller has translated the canvas, before a
             // synchronous resolver can decode an image the user cannot see.
             if (cullOffscreenImages && canvas.QuickReject(image.Rect)) continue;
+            if (_imagePainter is not null)
+            {
+                // Keep host-specific image effects isolated from text and the
+                // next panel. A cache miss still uses the normal placeholder.
+                using var paint = new SKPaint();
+                using var dim = darkPaper ? SKColorFilter.CreateColorMatrix(DarkModeImageDimMatrix) : null;
+                paint.ColorFilter = dim;
+                if (_imagePainter(canvas, image, paint)) continue;
+            }
             var skImage = _imageResolver?.Invoke(image.Path);
             if (skImage is not null)
             {

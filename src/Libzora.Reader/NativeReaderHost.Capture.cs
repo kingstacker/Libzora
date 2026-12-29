@@ -21,8 +21,19 @@ namespace Libzora;
 /// </summary>
 public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPageSnapshotProvider, IReaderAppearanceHost, IReaderConfiguredHost, IReaderLocationHost, IReaderLayoutNavigationHost, IReaderPaginationHost, IReaderAnnotationHost, IReaderSpeechHost, IReaderSelectionHost, IReaderAnnotationBoundsHost, IReaderFootnoteVisualHost, IReaderPageCountHost, IReaderVisualTransitionHost
 {
-    public Task<byte[]?> CaptureVisiblePageAsync(CancellationToken cancellationToken)
-        => CaptureVisiblePageCoreAsync(preferFastJpeg: false, cancellationToken);
+    public async Task<byte[]?> CaptureVisiblePageAsync(CancellationToken cancellationToken)
+    {
+        if (_settings.MangaMode && !_disposed)
+        {
+            if (_mangaWindow != CurrentMangaWindow()) PrefetchVisibleImages();
+            var ready = _mangaVisibleReady;
+            await ready.WaitAsync(cancellationToken);
+            if (_disposed || ready != _mangaVisibleReady || _mangaWindow != CurrentMangaWindow()) return null;
+            // The worker may finish before its coalesced redraw runs.
+            _bitmapDirty = true;
+        }
+        return await CaptureVisiblePageCoreAsync(preferFastJpeg: false, cancellationToken);
+    }
 
     /// <summary>
     /// Fast JPEG-encoded capture for transient iOS transition overlays (opaque

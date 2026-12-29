@@ -50,6 +50,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         hash.Add(settings.FlowMode);
         hash.Add(settings.MangaMode);
         hash.Add(settings.MangaAutoCrop);
+        if (settings.MangaMode) hash.Add(settings.MangaImageGap);
         hash.Add(settings.TypographyMode);
         hash.Add(settings.ParagraphIndent);
         hash.Add(settings.ParagraphSpacing);
@@ -79,6 +80,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             persistent.AddInt(settings.FlowMode);
             persistent.AddBool(settings.MangaMode);
             persistent.AddBool(settings.MangaAutoCrop);
+            if (settings.MangaMode) persistent.AddInt(settings.MangaImageGap);
             persistent.AddInt((int)settings.TypographyMode);
             persistent.AddBool(settings.ParagraphIndent);
             persistent.AddDouble(settings.ParagraphSpacing);
@@ -365,8 +367,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
             else if (_pendingReadingAnchor is { } anchor)
             {
-                RestoreViewportReadingAnchor(anchor);
-                _viewportReadingAnchor = anchor;
+                _viewportReadingAnchor = RestoreViewportReadingAnchor(anchor);
                 RememberViewportReadingPosition();
             }
         }
@@ -374,7 +375,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             if (IsScroll) _scrollOffset = ClampScrollOffset(ScrollOffsetForFragment(
                 page, !_pendingSeekToEnd && _pendingFragment is { } target ? NormalizeFragment(target) : null));
-            else _pageIndex = IsSpread ? page - page % 2 : page;
+            else
+            {
+                if (_pageIndex != SpreadStart(page)) ResetMangaPan();
+                _pageIndex = SpreadStart(page);
+            }
         }
 
         // These are alternative destinations for one request. Once a fragment
@@ -421,10 +426,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     // ---- rendering --------------------------------------------------------
 
     private sealed record ViewportReadingAnchor(int TextOffset, int PageIndex, double RunY, double SliceFraction,
-        int? ImageIndex = null);
+        int? ImageIndex = null, double? ImageFraction = null);
 
     private static ViewportReadingAnchor ToViewportReadingAnchor(ReaderContentPosition position) =>
-        new(position.TextOffset, position.PageIndex, position.RunY, position.SliceFraction, position.ImageIndex);
+        new(position.TextOffset, position.PageIndex, position.RunY, position.SliceFraction,
+            position.ImageIndex, position.ImageFraction);
     private sealed record ViewportReadingState(
         ChapterContent Content, ChapterLayout Layout, ReaderLayoutSettings Settings, int PageIndex, double ScrollOffset);
 
@@ -444,19 +450,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     private bool ViewportReadingPositionMatches() => _viewportReadingState is { } state
         && ReferenceEquals(state.Content, _content) && ReferenceEquals(state.Layout, _layout)
-        && state.Settings == _settings && state.PageIndex == _pageIndex
-        && Math.Abs(state.ScrollOffset - _scrollOffset) < 0.001;
+        && (state.Settings == _settings || _viewportReadingAnchor?.ImageFraction is not null)
+        && state.PageIndex == _pageIndex
+        && (state.Layout.Options is { MangaMode: true, SeamlessImageScroll: false }
+            || Math.Abs(state.ScrollOffset - _scrollOffset) < 0.001);
 
     private void RememberViewportReadingPosition() => _viewportReadingState =
         new(_content!, _layout!, _settings, _pageIndex, _scrollOffset);
 
     private ViewportReadingAnchor CaptureViewportReadingAnchor()
     {
-        var height = Math.Max(1, _layout!.Pages[0].Height);
-        var first = IsScroll ? (int)(_scrollOffset / height) : _pageIndex;
+        // A new presentation can be requested while the old layout is still visible.
+        var options = _layout!.Options;
+        var scroll = options.MangaMode ? options.SeamlessImageScroll : IsScroll;
+        var height = Math.Max(1, _layout.Pages[0].Height);
+        var first = scroll ? (int)(_scrollOffset / height) : _pageIndex;
         first = Math.Clamp(first, 0, _layout.Pages.Count - 1);
         var page = _layout.Pages[first];
-        if (!IsScroll)
+        if (!scroll)
         {
             if (page.TextStartOffset < 0 && page.Images.FirstOrDefault() is { } image)
                 return CaptureImageReadingAnchor(first, image, image.Rect.Top, 0);
@@ -485,19 +496,56 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     private ViewportReadingAnchor CaptureImageReadingAnchor(int page, PlacedImage image, double y, double sliceFraction)
     {
+        if (image.SourceImageIndex is { } source)
+        {
+            // SourceCrop already accounts for both auto-crop and the viewport slice.
+            // Paginated images start at the top regardless of vertical centering.
+            var within = image.Rect.Height > 0 ? Math.Clamp(-y / image.Rect.Height, 0, 1) : 0;
+            var fraction = _layout!.Options.SeamlessImageScroll
+                ? (image.SourceCrop?.Top ?? 0) + within * (image.SourceCrop?.Height ?? 1) : 0;
+            return new(-1, page, y, sliceFraction, source, Math.Clamp(fraction, 0, 1));
+        }
         var ordinal = _layout!.Pages.Take(page).Sum(item => item.Images.Count)
             + _layout.Pages[page].Images.IndexOf(image);
         return new(-1, page, y, sliceFraction, ordinal);
+    }
+
+    private static double ImageAnchorY(PlacedImage image, double fraction)
+    {
+        var height = image.SourceCrop?.Height ?? 1;
+        var within = height > 0 ? Math.Clamp((fraction - (image.SourceCrop?.Top ?? 0)) / height, 0, 1) : 0;
+        return image.Rect.Top + within * image.Rect.Height;
     }
 
     private (int PageIndex, PlacedImage? Image) ResolveViewportReadingAnchor(ViewportReadingAnchor anchor)
     {
         if (anchor.ImageIndex is { } ordinal)
         {
-            foreach (var item in _layout!.Pages)
+            if (anchor.ImageFraction is { } fraction && _layout!.Options.MangaMode)
             {
-                if (ordinal < item.Images.Count) return (item.Index, item.Images[ordinal]);
-                ordinal -= item.Images.Count;
+                // Half-open slices choose the next tile at a seam. Clamp to the last
+                // slice when a different crop cuts off the original anchor point.
+                (int PageIndex, PlacedImage? Image) last = (-1, null);
+                foreach (var item in _layout!.Pages)
+                {
+                    foreach (var image in item.Images)
+                    {
+                        if (image.SourceImageIndex != ordinal) continue;
+                        last = (item.Index, image);
+                        if (fraction < (image.SourceCrop?.Bottom ?? 1)) return last;
+                    }
+                    if (item.Images.Count > 0 && item.Images[^1].SourceImageIndex > ordinal) break;
+                }
+                if (last.Image is not null) return last;
+            }
+            else
+            {
+                // Original v1 records and unsliced prose layouts use rendered order.
+                foreach (var item in _layout!.Pages)
+                {
+                    if (ordinal < item.Images.Count) return (item.Index, item.Images[ordinal]);
+                    ordinal -= item.Images.Count;
+                }
             }
         }
         var page = anchor.TextOffset >= 0 ? _layout!.GetPageIndexOfOffset(anchor.TextOffset) : -1;
@@ -551,19 +599,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return Math.Max(0.0, Math.Max(0, page) * height);
     }
 
-    private void RestoreViewportReadingAnchor(ViewportReadingAnchor anchor)
+    private ViewportReadingAnchor RestoreViewportReadingAnchor(ViewportReadingAnchor anchor)
     {
-        if (_layout is null || _layout.Pages.Count == 0) return;
+        if (_layout is null || _layout.Pages.Count == 0) return anchor;
         var (page, image) = ResolveViewportReadingAnchor(anchor);
+        // Upgrade a legacy slice while its geometry is available. Both desktop
+        // and iOS stored negative RunY when the slice began above the viewport.
+        if (image?.SourceImageIndex is not null && anchor.ImageFraction is null)
+            anchor = CaptureImageReadingAnchor(page, image, anchor.RunY, anchor.SliceFraction);
         if (IsScroll)
         {
             var height = ScrollPageHeight;
-            if (image is not null)
+            if (image is not null && anchor.ImageFraction is { } fraction)
             {
-                // A webtoon slice is often partially above the viewport. Its
-                // signed distance to the top is the actual in-panel position.
-                var targetY = (_settings.MangaMode && SeamlessWebtoonChapters) || anchor.RunY > 0.01
-                    ? anchor.RunY : Math.Min(height * 0.12, 48.0);
+                _scrollOffset = ClampScrollOffset(page * height + ImageAnchorY(image, fraction));
+            }
+            else if (image is not null)
+            {
+                var targetY = anchor.RunY > 0.01 ? anchor.RunY : Math.Min(height * 0.12, 48.0);
                 _scrollOffset = ClampScrollOffset(page * height + image.Rect.Top - targetY);
             }
             else if (anchor.TextOffset >= 0 && anchor.RunY <= 0.01 && anchor.SliceFraction <= 0.0001)
@@ -586,8 +639,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
         else
         {
-            _pageIndex = IsSpread ? page - page % 2 : page;
+            _pageIndex = SpreadStart(page);
+            if (_settings.MangaMode && image is not null && anchor.ImageFraction is { } fraction)
+                RestoreMangaPan(image, fraction);
         }
+        return anchor;
     }
 
     private void ScheduleRelayout()

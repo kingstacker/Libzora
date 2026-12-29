@@ -53,10 +53,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         _pageIndex = toEnd ? Math.Max(0, _layout.Pages.Count - 1) : 0;
-        if (IsSpread)
-        {
-            _pageIndex -= _pageIndex % 2;
-        }
+        _pageIndex = SpreadStart(_pageIndex);
 
         _bitmapDirty = true;
         InvalidateVisual();
@@ -79,10 +76,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (IsSpread && page > 0)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page >= 0 && page != _pageIndex)
         {
@@ -119,10 +113,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (IsSpread && page > 0)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page >= 0)
         {
@@ -196,13 +187,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         var page = (int)Math.Clamp(Math.Round(ratio * (_layout.Pages.Count - 1)), 0, _layout.Pages.Count - 1);
-        if (IsSpread)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page != _pageIndex)
         {
+            ResetMangaPan();
             _pageIndex = page;
             _bitmapDirty = true;
             InvalidateVisual();
@@ -224,7 +213,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return false;
         }
 
-        var target = _pageIndex + direction * PageStep;
+        var target = TurnTarget(direction);
         return target >= 0 && target < _layout.Pages.Count
             && (_layout.IsComplete || !IsSpread || target + 1 < _layout.Pages.Count);
     }
@@ -237,12 +226,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return false;
         }
 
-        ResetMangaZoom();
-        _pageIndex += direction * PageStep;
-        if (IsSpread)
-        {
-            _pageIndex -= _pageIndex % 2;
-        }
+        ResetMangaPan();
+        _pageIndex = TurnTarget(direction);
 
         _bitmapDirty = true;
         _pagePixelPrewarmDirection = Math.Sign(direction);
@@ -255,7 +240,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     /// <summary>Scrolls the continuous surface by wheel/keyboard pixels.</summary>
     public void ScrollByPixel(double delta)
-        => ScrollByPixelCore(delta, userInitiated: false);
+    {
+        SetMangaAutoScroll(false);
+        ScrollByPixelCore(delta, userInitiated: false);
+    }
 
     private void ScrollByPixelCore(double delta, bool userInitiated)
     {
@@ -337,6 +325,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var now = DateTime.UtcNow;
         if ((now - _lastScrollEmitUtc).TotalMilliseconds >= 33)
         {
+            // A late dispatcher tick for the previous movement must not requeue
+            // presentation after this newer position has already been published.
+            _scrollEmitTimer?.Stop();
             _lastScrollEmitUtc = now;
             var isUser = _pendingUserInitiatedScrollEmit;
             _pendingUserInitiatedScrollEmit = false;

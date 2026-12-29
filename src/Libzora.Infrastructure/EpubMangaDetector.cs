@@ -12,8 +12,13 @@ public readonly record struct EpubMangaDetectionResult(bool IsManga, bool IsRigh
 /// </summary>
 public static partial class EpubMangaDetector
 {
-    private const int FastSampleThresholdBytes = 32 * 1024;
+    internal const int FastSampleThresholdBytes = 32 * 1024;
     private const int FastSampleProseTextStopChars = 12_000;
+
+    // Skip the likely cover. Progressive preparation must use the same window,
+    // even when resuming from a chapter near the end of the book.
+    internal static IEnumerable<string> SampleChapters(IReadOnlyList<string> chapters) =>
+        chapters.Skip(chapters.Count > 2 ? 1 : 0).Take(6);
 
     public static EpubMangaDetectionResult Detect(EpubReaderDocument document)
     {
@@ -23,16 +28,14 @@ public static partial class EpubMangaDetector
             return new EpubMangaDetectionResult(false, rtl, ltr);
         }
 
-        var start = document.Chapters.Count > 2 ? 1 : 0;
-        var count = Math.Min(6, document.Chapters.Count - start);
         var imageBlocks = 0;
         var textChars = 0;
-        for (var i = 0; i < count; i++)
+        foreach (var chapter in SampleChapters(document.Chapters))
         {
             try
             {
                 var (chapterImages, chapterText) = CountChapterMediaFast(
-                    document.Chapters[start + i],
+                    chapter,
                     earlyExitOnProse: !prePaginated);
                 imageBlocks += chapterImages;
                 textChars += chapterText;
@@ -42,6 +45,12 @@ public static partial class EpubMangaDetector
                 {
                     return new EpubMangaDetectionResult(false, rtl, ltr);
                 }
+            }
+            catch (IOException) when (!prePaginated)
+            {
+                // Large prose chapters may still be waiting for Stage 2. Never
+                // classify a book from just its small illustrated front matter.
+                return new EpubMangaDetectionResult(false, rtl, ltr);
             }
             catch
             {

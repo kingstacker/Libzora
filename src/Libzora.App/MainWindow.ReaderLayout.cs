@@ -137,8 +137,12 @@ public partial class MainWindow
             var scrollState = currentHost is not null
                 ? await CaptureReaderScrollStateAsync(currentHost)
                 : null;
+            // In strip mode the visible host composes both neighbors. Do not
+            // duplicate that work on the hidden paginated host during reflow.
+            var onlyCurrent = currentHost is NativeReaderHost native && CanScrollDesktopWebtoon(native);
+            if (onlyCurrent) CancelReaderChapterPreload();
             var hosts = new[] { _readerActiveHost, _readerPreloadHost }
-                .Where(host => host is not null)
+                .Where(host => host is not null && (!onlyCurrent || ReferenceEquals(host, currentHost)))
                 .Cast<IReaderHost>()
                 .Distinct()
                 .ToArray();
@@ -174,6 +178,8 @@ public partial class MainWindow
                 await UpdateReaderScrollStateAsync(currentHost);
                 PrimeReaderContinuousEdgeTracking();
                 ScheduleReaderBookPageCountRefresh();
+                if (_readerLayout is { MangaMode: true, TwoPageMode: true, FlowMode: 1 })
+                    _ = PreloadNextReaderChapterAsync(cancellationToken);
             }
             if (!_readerIsPdf
                 && currentHost is not null

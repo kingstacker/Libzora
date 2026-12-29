@@ -8,11 +8,19 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
-    private async Task<bool> NavigateToReaderItemAsync(
+    private Task<bool> NavigateToReaderItemAsync(
         EpubReaderNavigationItem item,
         CancellationToken cancellationToken,
         ReaderNavigationIntent intent = ReaderNavigationIntent.None,
-        int? transitionDirection = null)
+        int? transitionDirection = null) =>
+        NavigateToReaderItemCoreAsync(item, cancellationToken, intent, transitionDirection, null);
+
+    private async Task<bool> NavigateToReaderItemCoreAsync(
+        EpubReaderNavigationItem item,
+        CancellationToken cancellationToken,
+        ReaderNavigationIntent intent,
+        int? transitionDirection,
+        double? mangaFraction)
     {
         if (_readerIsPdf)
         {
@@ -145,6 +153,26 @@ public partial class MainWindow
         if (linuxFallbackStartsAtTarget && !_readerLinuxTextFallbackMoveToChapterEnd)
             _readerLinuxTextFallbackEndFragment = null;
 
+        // Keep a scrubber destination local to this navigation request. Apply it
+        // before the transition ends and before progress is saved, even when
+        // the chapter is already loaded or missing from the table of contents.
+        Task PositionTargetAsync(IReaderHost destination, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (mangaFraction is { } ratio && destination is NativeReaderHost manga && IsReaderMangaMode)
+            {
+                manga.SeekToRatio(ratio);
+                return Task.CompletedTask;
+            }
+            return ApplyReaderLocationAsync(destination, target, token, intent, _readerRestoredProgress is not null);
+        }
+
+        void SelectTarget()
+        {
+            if (mangaFraction.HasValue) SetReaderTocSelectionForChapter(item.ChapterIndex);
+            else SetReaderTocSelection(item);
+        }
+
         var current = CurrentReaderHost;
         if (ReaderHostHasLoadedDocument(current, target))
         {
@@ -163,12 +191,7 @@ public partial class MainWindow
                     direction,
                     async () =>
                     {
-                        await ApplyReaderLocationAsync(
-                            current,
-                            target,
-                            sameDocumentNavigationToken,
-                            intent,
-                            _readerRestoredProgress is not null);
+                        await PositionTargetAsync(current, sameDocumentNavigationToken);
                         _readerChapterIndex = item.ChapterIndex;
                         _readerCurrentFragment = GetReaderTargetFragment(target);
                         await UpdateReaderScrollStateAsync(current);
@@ -186,7 +209,7 @@ public partial class MainWindow
                     sameDocumentNavigationToken,
                     animate: intent != ReaderNavigationIntent.None);
                 PrimeReaderContinuousEdgeTracking();
-                SetReaderTocSelection(item);
+                SelectTarget();
                 ReaderChapterText.Text = GetReaderChapterPositionLabel();
                 UpdateReaderToolbar();
                 if (CanResumeReaderTtsNavigation(
@@ -262,12 +285,7 @@ public partial class MainWindow
                     // first jump (TOC / next-chapter worked only once).
                     _readerShowingPreload = ReferenceEquals(host, _readerPreloadHost);
                     SetReaderHostLayer();
-                    await ApplyReaderLocationAsync(
-                        host,
-                        target,
-                        navigationToken,
-                        intent,
-                        _readerRestoredProgress is not null);
+                    await PositionTargetAsync(host, navigationToken);
                     _readerCurrentFragment = GetReaderTargetFragment(target);
                     await UpdateReaderScrollStateAsync(host);
                     if (linuxFallbackStartsAtTarget)
@@ -286,7 +304,7 @@ public partial class MainWindow
                 holdOutgoingPage: true);
             FocusCurrentReaderHost();
             PrimeReaderContinuousEdgeTracking();
-            SetReaderTocSelection(item);
+            SelectTarget();
             ReaderChapterText.Text = GetReaderChapterPositionLabel();
             UpdateReaderToolbar();
             ReaderStatusText.Text = string.Empty;

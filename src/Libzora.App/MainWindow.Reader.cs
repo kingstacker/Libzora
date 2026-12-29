@@ -296,6 +296,8 @@ public partial class MainWindow
                 }
 
                 _readerTocItems = BuildReaderNavigationItems(completed);
+                if (_readerLayout is { MangaMode: true, TwoPageMode: true } && CurrentReaderHost is NativeReaderHost native)
+                    _ = native.RefreshMangaSpreadAsync(completed);
                 BuildReaderTocRows();
                 CollapseReaderTocToCurrentChapter(_readerChapterIndex);
                 SetReaderTocSelectionForLocation(_readerChapterIndex, _readerCurrentFragment);

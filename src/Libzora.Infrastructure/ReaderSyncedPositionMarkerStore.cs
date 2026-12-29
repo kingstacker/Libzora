@@ -192,6 +192,7 @@ internal static class ReaderSyncedPositionMarkerStore
         var remotePos = ReaderContentPositionJson.Deserialize(remote.ContentPositionJson);
         if (localPos is not null && remotePos is not null)
         {
+            if (localPos.CompareImagePosition(remotePos) is { } imageOrder) return imageOrder == 0;
             if (localPos.ImageIndex != remotePos.ImageIndex) return false;
             if (localPos.TextOffset != remotePos.TextOffset) return false;
             if (localPos.TextOffset >= 0 || localPos.ImageIndex is not null)
@@ -235,6 +236,7 @@ internal static class ReaderSyncedPositionMarkerStore
         var remotePos = ReaderContentPositionJson.Deserialize(remote.ContentPositionJson);
         if (localPos is not null && remotePos is not null)
         {
+            if (localPos.CompareImagePosition(remotePos) is { } imageOrder) return imageOrder > 0;
             if (localPos.ImageIndex is { } li && remotePos.ImageIndex is { } ri && li != ri)
                 return li > ri;
             if (localPos.TextOffset >= 0 && remotePos.TextOffset >= 0 && localPos.TextOffset != remotePos.TextOffset)

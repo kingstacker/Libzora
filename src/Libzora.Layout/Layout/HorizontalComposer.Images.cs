@@ -117,7 +117,7 @@ internal sealed partial class HorizontalComposer
     private void PlaceMangaImageBlock(ContentBlock block, SKImageInfo info, InlineItem item)
     {
         var crop = _context.Options.MangaAutoCrop
-            ? ImageCropDetector.GetCachedImageCropBox(item.ImagePath!)
+            ? ImageCropDetector.GetCachedImageCropBox(item.ImagePath!, cancellationToken: _context.CancellationToken)
             : null;
         var cropLeft = crop?.Left ?? 0f;
         var cropTop = crop?.Top ?? 0f;
@@ -130,12 +130,27 @@ internal sealed partial class HorizontalComposer
 
         if (_context.Options.SeamlessImageScroll)
         {
+            // A tiny spacer image can otherwise expand into millions of viewport
+            // slices before the decoder has a chance to reject its dimensions.
+            const int maxStripPages = 16_384;
             var scale = vpW / srcW;
             var totalH = Math.Max(1f, srcH * scale);
+            if (!float.IsFinite(totalH) || !float.IsFinite(vpH)
+                || totalH / vpH > maxStripPages - _pages.CurrentPageIndex) return;
+            if (_cursorY > 0 || _pages.CurrentPageIndex > 0)
+            {
+                _cursorY += Math.Clamp(_context.Options.MangaImageGap, 0, 40);
+                while (_cursorY >= vpH)
+                {
+                    _pages.Next();
+                    _cursorY -= vpH;
+                }
+            }
             var remainingH = totalH;
             var sliceTopFraction = 0f;
             while (remainingH > 0.5f)
             {
+                _context.CancellationToken.ThrowIfCancellationRequested();
                 if (_cursorY >= vpH - 0.5f)
                 {
                     _pages.Next();
@@ -160,7 +175,7 @@ internal sealed partial class HorizontalComposer
                     IsBlock = true,
                     LinkHref = item.LinkHref,
                     FootnoteHref = item.FootnoteHref,
-                });
+                }, continuesPreviousImage: sliceTopFraction > 0);
                 _cursorY += sliceH;
                 remainingH -= sliceH;
                 sliceTopFraction += sliceFrac;

@@ -33,33 +33,39 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private void PrefetchVisibleImages()
     {
         if (_disposed) return;
-        _imagePrefetchCancellation?.Cancel();
-        _imagePrefetchCancellation?.Dispose();
-        _imagePrefetchCancellation = null;
         var manga = _settings.MangaMode;
-        if (IsScroll && !manga && !UseCachedScrollRendering) return;
+        if (!manga || _layout is not { Pages.Count: > 0 })
+        {
+            CancelImagePrefetch();
+            ClearMangaImages();
+            if (IsScroll && !manga && !UseCachedScrollRendering) return;
+        }
         if (_layout is not { Pages.Count: > 0 } layout) return;
 
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var limit = ImageCacheCapacity / 2;
-        void Add(string path)
+        var panels = manga ? new List<PlacedImage>() : null;
+        var limit = manga ? int.MaxValue : ImageCacheCapacity / 2;
+        void Add(PlacedImage image)
         {
-            if (paths.Count < limit && !string.IsNullOrWhiteSpace(path) && seen.Add(path)) paths.Add(path);
+            if (paths.Count >= limit || string.IsNullOrWhiteSpace(image.Path)) return;
+            if (panels is not null) panels.Add(image);
+            else if (!seen.Add(image.Path)) return;
+            paths.Add(image.Path);
         }
         void AddPage(int index)
         {
             if (index < 0 || index >= layout.Pages.Count) return;
             foreach (var image in layout.Pages[index].Images)
             {
-                Add(image.Path);
+                Add(image);
                 if (paths.Count >= limit) break;
             }
         }
 
         var pageHeight = Math.Max(1, ScrollPageHeight);
-        var top = _scrollOffset;
-        var bottom = top + pageHeight;
+        var top = manga && IsScroll ? MangaWindowTop : _scrollOffset;
+        var bottom = top + pageHeight + (manga && IsScroll && !PowerSavingMode ? MangaWindowStep : 0);
         if (IsScroll)
         {
             // Chapter handoff resets the local Y coordinate without reversing the gesture.
@@ -74,32 +80,46 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         else
         {
             AddPage(_pageIndex);
-            if (IsSpread) AddPage(_pageIndex + 1);
+            if (HasSecondPage(_pageIndex)) AddPage(_pageIndex + 1);
             if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
-                foreach (var image in companion.Pages[0].Images) Add(image.Path);
+                foreach (var image in companion.Pages[0].Images) Add(image);
         }
         var visiblePathCount = paths.Count;
-        limit = Math.Min(limit, visiblePathCount + 4);
+        var rapid = manga && UpdateMangaMotion(pageHeight);
+        limit = Math.Min(limit, visiblePathCount + (rapid ? 6 : 4));
         if (!PowerSavingMode)
         {
             if (IsScroll)
             {
-                if (_imageScrollDirection > 0) AddBand(bottom, bottom + 1.2 * pageHeight, false);
-                else AddBand(top - 1.2 * pageHeight, top, true);
+                var ahead = (rapid ? 2.5 : 1.2) * pageHeight;
+                if (_imageScrollDirection > 0) AddBand(bottom, bottom + ahead, false);
+                else AddBand(top - ahead, top, true);
+            }
+            else if (IsSpread && manga)
+            {
+                AddSpread(TurnTarget(_pagePixelPrewarmDirection));
+                AddSpread(TurnTarget(-_pagePixelPrewarmDirection));
+                void AddSpread(int first)
+                {
+                    if (first < 0) return;
+                    AddPage(first);
+                    if (HasSecondPage(first)) AddPage(first + 1);
+                }
             }
             else
             {
-                foreach (var index in ImageLookaheadPages(_pageIndex, PageStep, _pagePixelPrewarmDirection, manga))
+                foreach (var index in ImageLookaheadPages(_pageIndex, PageStep, _pagePixelPrewarmDirection, manga, rapid))
                     AddPage(index);
             }
         }
-        if (paths.Count == 0) return;
-        var warmCrop = manga && _settings.MangaAutoCrop;
-        if (!warmCrop)
+        if (panels is not null)
         {
-            lock (ImageCacheLock)
-                if (paths.TrueForAll(ImageCache.ContainsKey)) return;
+            QueueMangaImages(panels, visiblePathCount, rapid);
+            return;
         }
+        if (paths.Count == 0) return;
+        lock (ImageCacheLock)
+            if (paths.TrueForAll(ImageCache.ContainsKey)) return;
         _imagePrefetchCancellation = new CancellationTokenSource();
         var token = _imagePrefetchCancellation.Token;
         _ = Task.Run(async () =>
@@ -122,8 +142,6 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                             token.ThrowIfCancellationRequested();
                             ResolveImage(path);
                         }
-                        if (warmCrop && index < visiblePathCount && !token.IsCancellationRequested)
-                            ImageCropDetector.GetCachedImageCropBox(path);
                     }
                     catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException)) { }
                 }
@@ -132,7 +150,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }, token);
 
         // Use actual panel bounds, including slices that cross a page boundary.
-        // A long strip may span many slices but should only be decoded once.
+        // Manga keeps each source crop; prose deduplicates whole images by path.
         void AddBand(double start, double end, bool reverse)
         {
             AddChapter(layout, 0);
@@ -172,19 +190,30 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     for (var i = 0; i < images.Count && paths.Count < limit; i++)
                     {
                         var image = images[reverse ? images.Count - 1 - i : i];
-                        if (y + image.Rect.Top < end && y + image.Rect.Bottom > start) Add(image.Path);
+                        if (y + image.Rect.Top < end && y + image.Rect.Bottom > start) Add(image);
                     }
                 }
             }
         }
     }
 
-    internal static IEnumerable<int> ImageLookaheadPages(int page, int step, int direction, bool manga)
+    private void CancelImagePrefetch()
+    {
+        _imagePrefetchCancellation?.Cancel();
+        _imagePrefetchCancellation?.Dispose();
+        _imagePrefetchCancellation = null;
+    }
+
+    internal static IEnumerable<int> ImageLookaheadPages(int page, int step, int direction, bool manga, bool rapid = false)
     {
         var adjacent = page + direction * step;
         yield return adjacent;
         if (step == 2) yield return adjacent + 1;
-        else if (manga) yield return adjacent + direction;
+        else if (manga)
+        {
+            yield return adjacent + direction;
+            if (rapid) yield return adjacent + 2 * direction;
+        }
         if (manga) yield return page - direction * step;
     }
 
@@ -387,21 +416,12 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
         if (marker.ContentPosition is { } pos)
         {
-            if (pos.ImageIndex is { } imageOrdinal)
+            if (pos.ImageIndex is >= 0)
             {
-                var offset = 0;
-                foreach (var item in _layout.Pages)
-                {
-                    if (item.Index == page.Index)
-                    {
-                        var localIndex = imageOrdinal - offset;
-                        return localIndex >= 0 && localIndex < page.Images.Count
-                            ? new TypesetResumeMarker(page.Images[localIndex].Rect, IsImage: true, Label: marker.Label)
-                            : null;
-                    }
-                    offset += item.Images.Count;
-                }
-                return null;
+                var (index, image) = ResolveViewportReadingAnchor(ToViewportReadingAnchor(pos));
+                return index == page.Index && image is not null
+                    ? new TypesetResumeMarker(image.Rect, IsImage: true, Label: marker.Label)
+                    : null;
             }
 
             if (pos.TextOffset >= 0)

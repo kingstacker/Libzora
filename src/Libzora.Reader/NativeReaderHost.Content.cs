@@ -25,10 +25,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         var stride = Math.Max(1, ComposePageWidth(Math.Max(1, Bounds.Width)));
         var page = (int)Math.Clamp(Math.Round(scrollPosition / stride), 0, Math.Max(0, PageCount - 1));
-        if (IsSpread)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         return page;
     }
@@ -89,6 +86,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             && options.CjkLatinSpacing == expected.CjkLatinSpacing
             && options.MangaMode == expected.MangaMode
             && options.MangaAutoCrop == expected.MangaAutoCrop
+            && options.MangaImageGap == expected.MangaImageGap
             && options.SeamlessImageScroll == expected.SeamlessImageScroll
             && options.ContinuousScroll == expected.ContinuousScroll
             && string.Equals(settings.FontFamily, _settings.FontFamily, StringComparison.OrdinalIgnoreCase)

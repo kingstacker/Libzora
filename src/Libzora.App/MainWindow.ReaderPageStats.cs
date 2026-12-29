@@ -60,7 +60,13 @@ public partial class MainWindow
         SyncReaderFlowMenu();
         SyncReaderAnimationMenu();
         UpdateReaderZoomLabel();
-        if (ReaderProgressSlider is not null)
+        SetReaderMangaHost(IsReaderMangaMode ? CurrentReaderHost as NativeReaderHost : null);
+        UpdateReaderMangaAutoScrollButton(_readerMangaHost?.IsMangaAutoScrolling == true);
+        if (IsReaderMangaMode)
+        {
+            UpdateMangaProgressSlider();
+        }
+        else if (ReaderProgressSlider is not null)
         {
             _readerProgressSliderUpdating = true;
             if (_readerIsPdf)

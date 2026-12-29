@@ -34,6 +34,7 @@ public partial class MainWindow
 
     private void HideReaderCompactHoverLabel()
     {
+        ClearMangaProgressPreview();
         _readerChapterPreviewRequestVersion++;
         if (ReaderChapterPreviewPopup is not null)
             ReaderChapterPreviewPopup.IsOpen = false;
@@ -90,6 +91,16 @@ public partial class MainWindow
             }
         }
 
+        ClearMangaProgressPreview();
+        OpenReaderChapterPreview(target, placeAbove);
+        if (includeBodyPreview && !_readerIsPdf)
+        {
+            _ = LoadReaderChapterPreviewBodyAsync(target, _readerTocItems[index], requestVersion);
+        }
+    }
+
+    private void OpenReaderChapterPreview(Control target, bool placeAbove)
+    {
         var targetChanged = !ReferenceEquals(target, _readerChapterPreviewTarget)
             || placeAbove != _readerChapterPreviewAbove;
         if (targetChanged && ReaderChapterPreviewPopup.IsOpen)
@@ -104,14 +115,6 @@ public partial class MainWindow
         ReaderChapterPreviewPopup.HorizontalOffset = placeAbove ? 0 : 6;
         ReaderChapterPreviewPopup.VerticalOffset = placeAbove ? -8 : 0;
         ReaderChapterPreviewPopup.IsOpen = true;
-
-        if (includeBodyPreview && !_readerIsPdf)
-        {
-            _ = LoadReaderChapterPreviewBodyAsync(
-                target,
-                _readerTocItems[index],
-                requestVersion);
-        }
     }
 
     private async Task LoadReaderChapterPreviewBodyAsync(

@@ -7,6 +7,37 @@ namespace Libzora.Mobile.Tests;
 
 public sealed partial class ReaderPageTransitionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task NativeOpeningStateDoesNotRepublishBeforeScrollRestore(bool webtoon) => session.Session.Dispatch(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create(webtoon ? [2300, 1500] : [28, 40], webtoon: webtoon);
+        var reader = fixture.Reader;
+        const double saved = 280;
+        // The layout is installed but Configure has not applied the saved position yet.
+        SetField(reader, "_ready", false);
+        SetField(reader, "_epubPosition", saved);
+        try
+        {
+            Assert.False(reader.GetNativeState().Ready);
+            // Check this first: a recursive implementation would overflow the stack
+            // if an event subscriber were already attached.
+            Assert.Equal(saved, GetField<double>(reader, "_epubPosition"));
+            var notifications = 0;
+            reader.NativeStateChanged += _ => notifications++;
+            Assert.False(reader.GetNativeState().Ready);
+            Assert.Equal(0, notifications);
+            fixture.Host.SeekToPixelScroll(saved);
+            Assert.InRange(notifications, 0, 1);
+        }
+        finally { SetField(reader, "_ready", true); }
+        var restored = reader.GetNativeState();
+        Assert.True(restored.Ready);
+        Assert.Equal(saved, GetField<double>(reader, "_epubPosition"));
+        Assert.True(restored.Progress > 0);
+    }, CancellationToken.None);
+
     [Fact]
     public Task NativeScrollCoalescesChromeButKeepsEveryPixelAndTheFinalReport() => session.Session.Dispatch(async () =>
     {

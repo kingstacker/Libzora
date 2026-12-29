@@ -14,7 +14,9 @@ public sealed partial class NativeReaderHost
     private PaginatedIdentity? _chapterDragIdentity;
 
     public bool CanPreviewChapterDrag(int direction) =>
-        CanPreloadPaginatedChapter && !_composePending && !HasLoadedFootnoteFragment
+        // The single-sheet drag bitmap cannot represent a fitted manga pair.
+        // Keep release-to-turn behavior instead of previewing the wrong chapter.
+        CanPreloadPaginatedChapter && !(IsSpread && _settings.MangaMode) && !_composePending && !HasLoadedFootnoteFragment
         && _layout is { Pages.Count: > 0 } && !CanTurn(direction)
         && (direction == 1 ? _layout.IsComplete : direction == -1 && _pageIndex == 0)
         && _paginatedNeighbors is { } neighbors && neighbors.Center == _content?.ChapterPath

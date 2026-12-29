@@ -82,6 +82,9 @@ public sealed class ReaderContentPositionTests
     [InlineData("{\"Version\":\"one\",\"TextOffset\":9134}")]
     [InlineData("{\"Version\":1,\"TextOffset\":-2}")]
     [InlineData("{\"Version\":1,\"ImageIndex\":-1}")]
+    [InlineData("{\"Version\":1,\"ImageIndex\":0,\"ImageFraction\":-0.01}")]
+    [InlineData("{\"Version\":1,\"ImageIndex\":0,\"ImageFraction\":1.1}")]
+    [InlineData("{\"Version\":1,\"ImageFraction\":0.1}")]
     [InlineData("{\"Version\":1,\"SliceFraction\":2}")]
     [InlineData("{\"Version\":1,\"RunY\":1e999}")]
     public async Task InvalidOrUnknownMetadataKeepsLegacyRowsReadable(string? json)

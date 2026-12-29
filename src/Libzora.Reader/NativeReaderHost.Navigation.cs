@@ -141,7 +141,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         _spreadCompanionChapterPath = normalized;
-        _spreadCompanionLayout = null;
+        _spread = null;
     }
 
     public void SetScrollNextChapterPath(string? chapterPath)
@@ -196,7 +196,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     // Webtoon slices are already edge-to-edge. Neither inter-chapter space nor
     // the prose footer belongs between panels or below the last image.
-    private double ContinuousChapterGap => _settings.MangaMode ? 0 : 52.0;
+    private double ContinuousChapterGap => _settings.MangaMode ? Math.Clamp(_settings.MangaImageGap, 0, 40) : 52.0;
     private double ContinuousEndPadding => _settings.MangaMode ? 0 : 48.0;
 
     private double ScrollPageHeight =>

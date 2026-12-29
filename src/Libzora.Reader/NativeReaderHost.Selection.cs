@@ -507,7 +507,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (IsSpread)
         {
             yield return _pageIndex;
-            if (_pageIndex + 1 < _layout.Pages.Count)
+            if (HasSecondPage(_pageIndex))
             {
                 yield return _pageIndex + 1;
             }

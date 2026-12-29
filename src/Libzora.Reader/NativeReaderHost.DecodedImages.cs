@@ -65,13 +65,6 @@ public sealed partial class NativeReaderHost
             budget > 0 ? budget : ImageBudget(ReaderCacheMode.Smart, false, OperatingSystem.IsIOS()));
     }
 
-    private static bool WarmPaginatedImage(PlacedImage image, double scale, long budget, long epoch, CancellationToken token)
-    {
-        using var pin = PinImages([image.Path]);
-        return ResolveDecodedImage(image.Path, ImageDimension(image, scale), budget,
-            warmEpoch: epoch, neighbour: true, token: token) is not null;
-    }
-
     private static bool HasImageLocked(string path, int dimension, long budget)
     {
         if (!ImageCache.TryGetValue(path, out var entry)) return false;

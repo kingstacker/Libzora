@@ -11,8 +11,17 @@ namespace Libzora;
 
 public sealed partial class NativeReaderHost
 {
-    /// <summary>Native iOS opt-in, including webtoons and directional chapter preload.</summary>
-    public bool UseCachedScrollRendering { get; set; }
+    /// <summary>Opt-in for native iOS scrolling and desktop webtoons.</summary>
+    public bool UseCachedScrollRendering
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (!value) RetireScrollTiles();
+        }
+    }
     internal bool UseCachedProseScrollRendering { get; init; }
     private bool UseScrollPaintOptimizations => UseCachedScrollRendering
         || UseCachedProseScrollRendering && IsContinuousProseScroll;
@@ -170,7 +179,6 @@ public sealed partial class NativeReaderHost
             if (ready)
             {
                 _paintingSpeculativeTile = true;
-                _missingSpeculativeImage = false;
                 try { CreateScrollTile(prewarmIndex, scene, pixelWidth, tilePixels); }
                 finally { _paintingSpeculativeTile = false; }
             }
@@ -197,12 +205,18 @@ public sealed partial class NativeReaderHost
                 surface.Canvas.Clear(SKColors.Transparent);
                 surface.Canvas.Scale((float)scene.Scale);
                 var height = tilePixels / scene.Scale;
+                _missingSpeculativeImage = false;
                 PaintScrollContent(surface.Canvas, index * height - 1 / scene.Scale, height + 2 / scene.Scale);
                 surface.Canvas.Flush();
             }
-            // A cold image must be resolved on a real paint. Never cache its placeholder.
-            if ((!_paintingSpeculativeTile || !_missingSpeculativeImage)
-                && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            if (!_missingSpeculativeImage && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            // An asynchronous image can be cold even during a real paint. Keep
+            // the rest of this frame visible but don't cache a partial tile.
+            if (_missingSpeculativeImage && !_paintingSpeculativeTile)
+            {
+                _scrollTiles.RetireAfterDraw(bitmap);
+                return bitmap;
+            }
         }
         catch
         {

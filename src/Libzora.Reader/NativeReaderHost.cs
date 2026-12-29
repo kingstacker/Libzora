@@ -94,7 +94,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private readonly List<TableTextRange> _tableTextRanges = new();
     private ChapterLayout? _layout;
     private string? _spreadCompanionChapterPath;
-    private ChapterLayout? _spreadCompanionLayout;
+    private ChapterLayout? _spreadCompanionLayout => _spread?.Companion;
     private string? _scrollNextChapterPath;
     private string? _scrollNextChapterLayoutPath;
     private ChapterLayout? _scrollNextChapterLayout;
@@ -234,6 +234,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public NativeReaderHost()
     {
         Focusable = true;
+        DetachedFromVisualTree += (_, _) => SetMangaAutoScroll(false);
         ClipToBounds = true;
         ScrollBarAutoHide.SetIsEnabled(_scrollBar, true);
         ReadyTask = _readyTcs.Task;
@@ -242,6 +243,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _scrollBar.Scroll += (_, args) =>
         {
             if (_suppressScrollBarSync) return;
+            SetMangaAutoScroll(false);
             _suppressScrollBarSync = true;
             try
             {
@@ -303,6 +305,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public void Stop()
     {
+        SetMangaAutoScroll(false);
         _longPress.Cancel();
         ClearPaginatedPixels();
         if (UseCachedProseScrollRendering) RetireScrollTiles();
@@ -313,11 +316,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _relayoutCts?.Cancel();
         _navigationCts?.Cancel();
         _previousChapterPreviewCts?.Cancel();
+        if (_mangaWindow is not null)
+        {
+            CancelImagePrefetch();
+            ClearMangaImages();
+        }
     }
 
     public void Dispose()
     {
         _disposed = true;
+        SetMangaAutoScroll(false);
         ClearPaginatedPixels();
         _pagePixelPrewarmTimer = null;
         _pagePixels = null;
@@ -333,9 +342,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _relayoutCts?.Cancel();
         _scrollEmitTimer?.Stop();
         _scrollEmitTimer = null;
-        _imagePrefetchCancellation?.Cancel();
-        _imagePrefetchCancellation?.Dispose();
-        _imagePrefetchCancellation = null;
+        CancelImagePrefetch();
+        ClearMangaImages();
         _navigationCts?.Cancel();
         _navigationCts?.Dispose();
         _navigationCts = null;
@@ -368,6 +376,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
         }
         _layout = null;
+        _spread = null;
+        _spreadDocument = null;
+        _spreadFragments = null;
+        _spreadNeighbors = null;
         _content = null;
         _tableTextRanges.Clear();
         _speechHighlight = null;

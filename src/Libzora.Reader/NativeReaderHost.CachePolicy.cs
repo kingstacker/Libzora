@@ -37,6 +37,7 @@ public sealed partial class NativeReaderHost
         if (_content is null) return;
         ReleaseSpeculativeLayouts();
         TrimDecodedImages(DecodedImageBudget);
+        if (_settings.MangaMode) PrefetchVisibleImages();
         SchedulePaginatedPreload();
         InvalidateVisual();
     }
@@ -63,7 +64,8 @@ public sealed partial class NativeReaderHost
 
     private void ReleaseSpeculativeLayouts()
     {
-        _imagePrefetchCancellation?.Cancel();
+        CancelImagePrefetch();
+        ClearMangaImages();
         _previousChapterPreviewCts?.Cancel();
         // A worker already adopted by foreground navigation is no longer
         // speculative. Keep it, any in-progress drag and live scroll runways.
@@ -95,6 +97,7 @@ public sealed partial class NativeReaderHost
         ReleaseCachedPixels();
         ReleaseSpeculativeLayouts();
         TrimSharedReaderCaches(clearAll: true);
+        if (!_backgrounded && _settings.MangaMode) PrefetchVisibleImages();
         if (_backgrounded && _bitmap is { } retired)
         {
             _bitmap = null;
@@ -108,7 +111,7 @@ public sealed partial class NativeReaderHost
         if (_disposed || !_backgrounded) return;
         _backgrounded = false;
         InvalidateVisual();
-        if (SuspendCacheWarmup) return;
+        if (SuspendCacheWarmup && !_settings.MangaMode) return;
         SchedulePaginatedPreload();
         PreloadPreviousContinuousChapter();
         PrefetchVisibleImages();

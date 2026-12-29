@@ -61,10 +61,10 @@ public partial class ReaderPage
         if (_epubDocument.Chapters.Count == 0)
             throw new InvalidDataException("EPUB 中没有可阅读章节。");
 
-        var currentPrefs = _shell.Preferences.Current;
-        if (!currentPrefs.TryGetMangaSettings(_bookFile!.Id, out var resolvedManga))
+        var bookFileId = _bookFile!.Id;
+        if (!_shell.Preferences.Current.TryGetMangaSettings(bookFileId, out var resolvedManga))
         {
-            var detected = await Task.Run(() => EpubMangaDetector.Detect(_epubDocument), cancellationToken);
+            var detected = await Task.Run(() => EpubMangaDetector.Detect(session.InitialDocument), cancellationToken);
             resolvedManga = new MobileMangaBookSettings
             {
                 Enabled = detected.IsManga,
@@ -77,14 +77,8 @@ public partial class ReaderPage
         }
         // Chapter preparation and manga detection do not depend on the font index.
         await fontsTask;
-        currentPrefs = _shell.Preferences.Current;
-        if (!currentPrefs.TryGetMangaSettings(_bookFile!.Id, out var storedManga) || storedManga != resolvedManga
-            || currentPrefs.MangaMode != resolvedManga.Enabled || currentPrefs.MangaDirection != resolvedManga.Direction
-            || currentPrefs.MangaAutoCrop != resolvedManga.AutoCrop || currentPrefs.MangaBlackBackground != resolvedManga.BlackBackground)
-        {
-            _shell.Preferences.Update(value => value.WithMangaSettings(_bookFile.Id, resolvedManga));
-        }
-        _mangaSettingsInitialized = true;
+        cancellationToken.ThrowIfCancellationRequested();
+        ApplyInitialMangaSettings(bookFileId, resolvedManga);
         _layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
 
         var restore = ResolvePosition(savedProgress);
@@ -164,6 +158,8 @@ public partial class ReaderPage
         RefreshReaderAppearance();
         host.WebMessageReceived += OnReaderWebMessage;
         host.LayoutCompleted += OnReaderLayoutCompleted;
+        host.MangaZoomChanged += OnMangaZoomChanged;
+        host.MangaAutoScrollChanged += OnMangaAutoScrollChanged;
         ReaderHostSlot.Content = host.View;
         var slotBounds = ReaderHostSlot.Bounds;
         if (slotBounds.Width < 2 || slotBounds.Height < 2)
@@ -221,12 +217,31 @@ public partial class ReaderPage
         UpdateEpubLabels();
         LoadingPanel.IsVisible = false;
         _ready = true;
+        // Rotation while opening can arrive after the initial layout but before size events are enabled.
+        if (IsMangaMode && _layout.TwoPageMode != BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape()).TwoPageMode)
+            await ApplyReaderSettingsAsync();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();
         host.CompleteLayoutInBackground();
         if (_pendingSyncedPositionConflict is not null)
             _ = ResolvePendingSyncedPositionConflictAsync();
+    }
+
+    private void ApplyInitialMangaSettings(Guid bookFileId, MobileMangaBookSettings resolvedManga)
+    {
+        // Recheck after the awaits: even an explicit opt-out wins over detection.
+        // A negative sample may be incomplete. Project it onto the active reader
+        // without saving a permanent opt-out for this book.
+        var currentPrefs = _shell.Preferences.Current;
+        var hasStoredManga = currentPrefs.TryGetMangaSettings(bookFileId, out var storedManga);
+        if (hasStoredManga) resolvedManga = storedManga;
+        var rememberManga = !hasStoredManga && resolvedManga.Enabled;
+        if (rememberManga || currentPrefs.GetMangaSettings() != resolvedManga)
+        {
+            _shell.Preferences.Update(value => value.WithMangaSettings(rememberManga ? bookFileId : null, resolvedManga));
+        }
+        _mangaSettingsInitialized = true;
     }
 
     /// <summary>
@@ -390,6 +405,7 @@ public partial class ReaderPage
                 previousCursor = previousReading;
             }
         }
+        host.SetMangaSpreadDocument(_epubDocument, NavigationFragmentsFor);
         host.SetScrollNextChapterPaths(nextPaths);
         host.SetScrollPreviousChapterPaths(previousPaths);
         var previousPath = previousPaths.Count > 0 ? previousPaths[0] : null;
@@ -473,6 +489,8 @@ public partial class ReaderPage
                 if (targetChapter >= 0)
                 {
                     await prepSession.EnsureChapterReadyAsync(targetChapter, cancellationToken);
+                    if (_layout is { MangaMode: true, TwoPageMode: true, FlowMode: 1 })
+                        await NativeReaderHost.PrepareSpreadNeighborsAsync(doc, targetChapter, prepSession, cancellationToken);
                     if (UsesContinuousChapterScroll)
                     {
                         var count = IsMangaVerticalScroll ? 3 : 1;
@@ -566,6 +584,8 @@ public partial class ReaderPage
                 if (_readerHost is NativeReaderHost host)
                 {
                     SyncScrollNextChapterPath(host, _chapterIndex);
+                    if (_layout is { MangaMode: true, TwoPageMode: true })
+                        _ = host.RefreshMangaSpreadAsync(completed);
                     ApplyHostAnnotations(host);
                     if (host.Source is { } source)
                         SetNavigationFragmentsFor(host, source);

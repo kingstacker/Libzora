@@ -50,6 +50,16 @@ struct MobilePreferences: Codable, Equatable {
     var mangaDirection = 0
     var mangaAutoCrop = false
     var mangaBlackBackground = false
+    var mangaCoverAlone = false
+    var mangaSmartSpread = true
+    var mangaSpreadOffset = false
+    var mangaTwoPageInLandscape = false
+    var mangaFitMode = 0
+    var mangaImageGap = 0
+    var mangaContrast = 100
+    var mangaSharpness = 0
+    var mangaAutoScrollSpeed = 40
+    var mangaZoom = 1.0
     var sort = 0
     var readerTheme = 0
     var readerThemeFollowsAppearance = true
@@ -152,6 +162,7 @@ struct ReaderSnapshot: Decodable, Equatable {
     var navigationRevision: Int64?
     var isManga = false
     var isMangaVerticalScroll = false
+    var isMangaAutoScrolling = false
     var presentationFrameReady = false
     var presentationFrameRevision: Int64 = 0
     var isDownloading: Bool?
@@ -426,7 +437,11 @@ final class NativeStore: ObservableObject {
         // SwiftUI starts locale-dependent tasks as soon as the optimistic
         // selection changes. Wait until managed preferences have caught up.
         // The save command itself and its library refresh must never wait here.
-        if Self.localizedCommands.contains(command) {
+        // A queued comic edit belongs to the current file. Finish it before the
+        // managed reader is detached or replaced, including widget-driven opens.
+        let switchingComic = (command == "reader.close" || command == "reader.open")
+            && preferenceEdits.changes.keys.contains(where: { $0.hasPrefix("manga") })
+        if Self.localizedCommands.contains(command) || switchingComic {
             while let saving = preferenceSaveTask {
                 await saving.value
                 try Task.checkCancellation()

@@ -1009,6 +1009,8 @@ public partial class ReaderPage
         else if (IsMangaMode && _readerHost is NativeReaderHost manga)
         {
             manga.SetMangaZoom(zoom);
+            // The final rounded value may already be the host's zoom, so no event fires.
+            OnMangaZoomChanged(manga.MangaZoom);
         }
         return true;
     }
@@ -1036,7 +1038,9 @@ public partial class ReaderPage
     private void ResetTouches()
     {
         _touches.Clear();
+        var wasPinching = _pinching;
         _pinching = false;
+        if (wasPinching && _readerHost is NativeReaderHost manga) OnMangaZoomChanged(manga.MangaZoom);
     }
 
     private double TouchDistance()

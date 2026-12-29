@@ -295,6 +295,8 @@ public partial class ReaderPage
         // The finger always wins: stop any coasting before selection, chrome
         // or multi-touch branches can return early.
         StopScrollInertia();
+        if (_readerHost is NativeReaderHost { IsMangaAutoScrolling: true } manga)
+            manga.SetMangaAutoScroll(false);
         TrackTouchPressed(e);
         // The native frontend draws its selection toolbar in SwiftUI, so the
         // Avalonia layer stays hidden while a selection is active.
@@ -460,7 +462,7 @@ public partial class ReaderPage
             // Press already stopped coasting. Repeated stop/flush calls here
             // would force a SwiftUI state update on every tiny touch movement.
             if (_scrollInertiaVelocityY != 0) StopScrollInertia();
-            if (IsMangaZoomed)
+            if (mangaHost.CanPanManga)
             {
                 mangaHost.PanMangaBy(new Vector(-delta.X, -delta.Y));
             }
@@ -663,14 +665,14 @@ public partial class ReaderPage
             // Like desktop, a fitted comic reserves its edges for paging, even on
             // repeated taps. Keep double-tap zoom in the middle and reset anywhere
             // when zoomed. Let links and annotations claim the release first.
-            if (_usesNativeFrontend && IsMangaMode && !IsMangaPannable && !IsChromeVisible
+            if (_usesNativeFrontend && IsMangaMode && !IsMangaVerticalScroll && !IsMangaZoomed && !IsChromeVisible
                 && MobileReaderPagingPolicy.TapDirection(ratio, false) != 0)
             {
                 CancelPendingDelayedTap();
                 _lastPdfTapAt = DateTimeOffset.MinValue;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (!_disposed && !_tapConsumed && !IsChromeVisible && IsMangaMode && !IsMangaPannable)
+                    if (!_disposed && !_tapConsumed && !IsChromeVisible && IsMangaMode && !IsMangaVerticalScroll && !IsMangaZoomed)
                         HandleTap(ratio);
                 }, DispatcherPriority.Input);
                 ResumePendingSpeechRestartIfIdle();

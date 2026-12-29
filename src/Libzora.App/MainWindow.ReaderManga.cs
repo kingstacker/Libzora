@@ -1,5 +1,8 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -13,6 +16,8 @@ public partial class MainWindow
     private MangaBookSettings _readerMangaSettings = new();
     private MangaReadingDirection _readerDetectedMangaDirection = MangaReadingDirection.RightToLeft;
     private bool _suppressReaderMangaChange;
+    private NativeReaderHost? _readerMangaHost;
+    private DispatcherTimer? _readerMangaSliderTimer;
 
     private bool IsReaderMangaMode => !_readerIsPdf && _readerMangaSettings.Enabled;
 
@@ -29,6 +34,9 @@ public partial class MainWindow
 
     private void InitializeReaderMangaSettings(EpubReaderDocument document)
     {
+        _readerMangaSliderTimer?.Stop();
+        SetReaderMangaHost(null);
+        CancelMangaProgressDrag();
         if (document.Chapters.Count == 0 || _readerBookFile is null)
         {
             _readerMangaSettings = new MangaBookSettings();
@@ -64,6 +72,7 @@ public partial class MainWindow
 
     private void ResetReaderMangaSession()
     {
+        _mangaProgressRange = default;
         _readerMangaSettings = new MangaBookSettings();
         _readerDetectedMangaDirection = MangaReadingDirection.RightToLeft;
     }
@@ -103,7 +112,16 @@ public partial class MainWindow
             MangaMode = true,
             TypographyMode = ReaderTypographyMode.Smart,
             MangaAutoCrop = _readerMangaSettings.AutoCrop,
-            MangaRightToLeft = _readerMangaSettings.Direction == MangaReadingDirection.RightToLeft
+            MangaRightToLeft = _readerMangaSettings.Direction == MangaReadingDirection.RightToLeft,
+            MangaCoverAlone = _readerMangaSettings.CoverAlone,
+            MangaSmartSpread = _readerMangaSettings.SmartSpread,
+            MangaSpreadOffset = _readerMangaSettings.SpreadOffset,
+            MangaFitMode = _readerMangaSettings.FitMode,
+            MangaImageGap = _readerMangaSettings.ImageGap,
+            MangaContrast = _readerMangaSettings.Contrast,
+            MangaSharpness = _readerMangaSettings.Sharpness,
+            MangaAutoScrollSpeed = _readerMangaSettings.AutoScrollSpeed,
+            MangaZoom = _readerMangaSettings.Zoom
         };
     }
 
@@ -127,6 +145,19 @@ public partial class MainWindow
             ReaderMangaWebtoonOption.IsChecked = isWebtoon;
             ReaderMangaSinglePageOption.IsChecked = !_readerMangaSettings.TwoPageSpread;
             ReaderMangaTwoPageOption.IsChecked = _readerMangaSettings.TwoPageSpread;
+            ReaderMangaSpreadOptions.IsVisible = mangaEnabled && !isWebtoon && _readerMangaSettings.TwoPageSpread;
+            ReaderMangaWebtoonPanel.IsVisible = mangaEnabled && isWebtoon;
+            ReaderMangaCoverAloneCheck.IsChecked = _readerMangaSettings.CoverAlone;
+            ReaderMangaSmartSpreadCheck.IsChecked = _readerMangaSettings.SmartSpread;
+            ReaderMangaSpreadOffsetCheck.IsChecked = _readerMangaSettings.SpreadOffset;
+            ReaderMangaFitPageOption.IsChecked = _readerMangaSettings.FitMode == 0;
+            ReaderMangaFitWidthOption.IsChecked = _readerMangaSettings.FitMode == 1;
+            ReaderMangaFitHeightOption.IsChecked = _readerMangaSettings.FitMode == 2;
+            ReaderMangaImageGapSlider.Value = _readerMangaSettings.ImageGap;
+            ReaderMangaAutoScrollSpeedSlider.Value = _readerMangaSettings.AutoScrollSpeed;
+            ReaderMangaContrastSlider.Value = _readerMangaSettings.Contrast;
+            ReaderMangaSharpnessSlider.Value = _readerMangaSettings.Sharpness;
+            UpdateReaderMangaSliderLabels();
             ReaderMangaAutoCropCheck.IsChecked = _readerMangaSettings.AutoCrop;
             ReaderMangaBlackBgCheck.IsChecked = _readerMangaSettings.BlackBackground;
         }
@@ -162,8 +193,7 @@ public partial class MainWindow
         var next = _readerMangaSettings with
         {
             Direction = direction,
-            LastPaginatedDirection = lastPaginated,
-            TwoPageSpread = direction != MangaReadingDirection.VerticalScroll && _readerMangaSettings.TwoPageSpread
+            LastPaginatedDirection = lastPaginated
         };
         await ApplyReaderMangaSettingsChangeAsync(next);
     }
@@ -192,21 +222,128 @@ public partial class MainWindow
         await ApplyReaderMangaSettingsChangeAsync(_readerMangaSettings with { BlackBackground = blackBg });
     }
 
+    private async void ReaderMangaSpreadCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized || _suppressReaderMangaChange || !IsReaderMangaMode) return;
+        await ApplyReaderMangaSettingsChangeAsync(_readerMangaSettings with
+        {
+            CoverAlone = ReaderMangaCoverAloneCheck.IsChecked == true,
+            SmartSpread = ReaderMangaSmartSpreadCheck.IsChecked == true,
+            SpreadOffset = ReaderMangaSpreadOffsetCheck.IsChecked == true
+        });
+    }
+
+    private async void ReaderMangaFitOption_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized || _suppressReaderMangaChange || !IsReaderMangaMode
+            || sender is not RadioButton { IsChecked: true, Tag: string tag }
+            || !int.TryParse(tag, out var fit)) return;
+        await ApplyReaderMangaSettingsChangeAsync(_readerMangaSettings with { FitMode = fit });
+    }
+
+    private void UpdateReaderMangaSliderLabels()
+    {
+        ReaderMangaContrastValue.Text = $"{_readerMangaSettings.Contrast}%";
+        ReaderMangaSharpnessValue.Text = $"{_readerMangaSettings.Sharpness}%";
+        ReaderMangaImageGapValue.Text = $"{_readerMangaSettings.ImageGap}";
+        ReaderMangaAutoScrollSpeedValue.Text = $"{_readerMangaSettings.AutoScrollSpeed}";
+    }
+
+    private void ReaderMangaSlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (!IsInitialized || _suppressReaderMangaChange || !IsReaderMangaMode) return;
+        _readerMangaSettings = MangaBookSettings.Normalize(_readerMangaSettings with
+        {
+            ImageGap = (int)Math.Round(ReaderMangaImageGapSlider.Value),
+            AutoScrollSpeed = (int)Math.Round(ReaderMangaAutoScrollSpeedSlider.Value),
+            Contrast = (int)Math.Round(ReaderMangaContrastSlider.Value),
+            Sharpness = (int)Math.Round(ReaderMangaSharpnessSlider.Value)
+        });
+        UpdateReaderMangaSliderLabels();
+        RememberMangaPreferences();
+        // Coalesce layout and page-count work while the slider is moving.
+        if (_readerMangaSliderTimer is null)
+        {
+            _readerMangaSliderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _readerMangaSliderTimer.Tick += (_, _) =>
+            {
+                _readerMangaSliderTimer.Stop();
+                if (IsReaderMangaMode)
+                    _ = ObserveReaderTaskAsync(ApplyReaderMangaSettingsChangeAsync(_readerMangaSettings, persist: false));
+            };
+        }
+        _readerMangaSliderTimer.Stop();
+        _readerMangaSliderTimer.Start();
+    }
+
+    private void RememberMangaPreferences()
+    {
+        if (_readerBookFile is null) return;
+        _appSettings = _appSettings.WithMangaSettings(_readerBookFile.Id, _readerMangaSettings);
+        ScheduleAppSettingsAutoSave(showSavedStatus: false);
+    }
+
+    private void SetReaderMangaHost(NativeReaderHost? host)
+    {
+        if (ReferenceEquals(host, _readerMangaHost)) return;
+        if (_readerMangaHost is { } previous)
+        {
+            previous.MangaZoomChanged -= ReaderMangaZoomChanged;
+            previous.MangaAutoScrollChanged -= UpdateReaderMangaAutoScrollButton;
+            previous.SetMangaAutoScroll(false);
+        }
+        _readerMangaHost = host;
+        if (host is null) return;
+        host.MangaZoomChanged += ReaderMangaZoomChanged;
+        host.MangaAutoScrollChanged += UpdateReaderMangaAutoScrollButton;
+    }
+
+    private void ReaderMangaZoomChanged(double zoom)
+    {
+        if (!IsReaderMangaMode || !ReferenceEquals(CurrentReaderHost, _readerMangaHost)
+            || !double.IsFinite(zoom) || _readerMangaSettings.Zoom == zoom) return;
+        // The host has already applied the gesture. Reconfiguring it here would reset the pan.
+        _readerMangaSettings = _readerMangaSettings with { Zoom = Math.Clamp(zoom, 1, 4) };
+        _readerLayout = _readerLayout with { MangaZoom = _readerMangaSettings.Zoom };
+        RememberMangaPreferences();
+        UpdateReaderZoomLabel();
+    }
+
+    private void UpdateReaderMangaAutoScrollButton(bool running)
+    {
+        if (ReaderMangaAutoScrollButton is null) return;
+        ReaderMangaAutoScrollButton.IsVisible = IsReaderMangaVerticalScroll && _readerMangaHost is not null;
+        if (!ReaderMangaAutoScrollButton.IsVisible) return;
+        ReaderMangaPlayIcon.IsVisible = !running;
+        ReaderMangaPauseIcon.IsVisible = running;
+        var label = running ? T("暂停自动滚动") : T("开始自动滚动");
+        ToolTip.SetTip(ReaderMangaAutoScrollButton, label);
+        AutomationProperties.SetName(ReaderMangaAutoScrollButton, label);
+    }
+
+    private void ReaderMangaAutoScrollButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!IsReaderMangaVerticalScroll || CurrentReaderHost is not NativeReaderHost host) return;
+        if (host.MangaZoom > 1.01) host.ResetMangaZoom();
+        host.SetMangaAutoScroll(!host.IsMangaAutoScrolling);
+    }
+
     private async Task ApplyReaderMangaSettingsChangeAsync(MangaBookSettings next, bool persist = true)
     {
+        _readerMangaSliderTimer?.Stop();
+        if (next.Enabled != IsReaderMangaMode || next.Direction != _readerMangaSettings.Direction)
+            CancelMangaProgressDrag();
         if (!IsReaderMangaMode && next.Enabled && CancelPendingReaderLayoutApply())
             await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
 
-        var normalized = MangaBookSettings.Normalize(next);
-        _readerMangaSettings = normalized;
+        _readerMangaSettings = MangaBookSettings.Normalize(next);
+        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+        var save = Task.CompletedTask;
         if (persist && _readerBookFile is not null)
         {
-            _appSettings = AppSettings.Normalize(
-                _appSettings.WithMangaSettings(_readerBookFile.Id, normalized));
-            await SaveAppSettingsDirectAsync(CancellationToken.None);
+            _appSettings = _appSettings.WithMangaSettings(_readerBookFile.Id, _readerMangaSettings);
+            save = SaveAppSettingsDirectAsync(CancellationToken.None);
         }
-
-        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
         SyncReaderMangaControls();
         SyncReaderFlowMenu();
         ApplyReaderAppearance();
@@ -222,6 +359,7 @@ public partial class MainWindow
         catch
         {
         }
+        await save;
     }
 
     private async Task SaveAppSettingsDirectAsync(CancellationToken cancellationToken)

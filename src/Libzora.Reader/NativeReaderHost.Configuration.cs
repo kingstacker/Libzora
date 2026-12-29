@@ -30,7 +30,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         if (_content is null || _layout is null || _layout.Pages.Count == 0) return null;
         var first = Math.Clamp(VisibleFirstPageIndex, 0, _layout.Pages.Count - 1);
-        var last = IsSpread ? Math.Min(first + 1, _layout.Pages.Count - 1) : first;
+        var last = HasSecondPage(first) ? first + 1 : first;
         var start = -1;
         var end = -1;
         for (var index = first; index <= last; index++)
@@ -94,7 +94,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? ViewportReadingPositionMatches() ? _viewportReadingAnchor ?? CaptureViewportReadingAnchor()
                 : CaptureViewportReadingAnchor()
             : null;
-        var anchorPageStart = PreservePageStartOnSettingsChange && readingAnchor is not null
+        var anchorPageStart = PreservePageStartOnSettingsChange && readingAnchor is { ImageFraction: null }
             && _presentation == ReaderPresentation.Single && DerivePresentation(settings) == ReaderPresentation.Single;
         if (anchorPageStart)
         {
@@ -107,26 +107,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         // Keep an exact saved offset (which may be mid-page) through a burst of
         // metric changes, even if the next edit arrives before this pass installs.
         var rememberAnchor = readingAnchor is not null && CanReflowProseMetrics(settings, showVerticalDebugBoxes);
-        var modeChanged = settings.MangaMode != _settings.MangaMode || settings.FlowMode != _settings.FlowMode;
+        var restoreZoom = settings.MangaMode != _settings.MangaMode || settings.FlowMode != _settings.FlowMode
+            || settings.MangaZoom != _settings.MangaZoom || settings.MangaFitMode != _settings.MangaFitMode
+            || settings.TwoPageMode != _settings.TwoPageMode;
         if (_settings != settings || _showVerticalDebugBoxes != showVerticalDebugBoxes)
             InvalidatePaginatedPreload();
         _presentation = DerivePresentation(settings);
         _settings = settings;
         _showVerticalDebugBoxes = showVerticalDebugBoxes;
-        if (modeChanged) ResetMangaZoom();
+        if (restoreZoom) RestoreMangaZoom();
         if (rememberAnchor)
         {
             _viewportReadingAnchor = readingAnchor;
             RememberViewportReadingPosition();
         }
 
-        var companionNeeded = IsSpread
-            && _settings.MangaMode
-            && _layout is { Pages.Count: 1 }
-            && !string.IsNullOrEmpty(_spreadCompanionChapterPath)
-            && _spreadCompanionLayout is null;
-        if (!IsSpread || !_settings.MangaMode)
-            _spreadCompanionLayout = null;
+        var companionNeeded = IsSpread && settings.MangaMode
+            && (_spread is null || !ReferenceEquals(_spread.Document, _spreadDocument));
+        if (!IsSpread || !settings.MangaMode) _spread = null;
 
         var scrollNextNeeded = UsesContinuousChapterScroll
             && !string.IsNullOrEmpty(_scrollNextChapterPath)

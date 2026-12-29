@@ -336,6 +336,9 @@ public partial class MainWindow
 
     private void ReleaseReaderHosts()
     {
+        _readerMangaSliderTimer?.Stop();
+        SetReaderMangaHost(null);
+        CancelMangaProgressDrag();
         var activeHost = _readerActiveHost;
         var preloadHost = _readerPreloadHost;
         _readerActiveHost = null;
@@ -408,6 +411,10 @@ public partial class MainWindow
         TryApplyLinuxReaderTextFallbackState();
 
         var nativeReader = CurrentReaderHost as IReaderPositionHost;
+        // A live webtoon can already be painting the next or previous chapter
+        // while its chapter-local position still belongs to the outgoing one.
+        if (nativeReader is NativeReaderHost { SeamlessWebtoonChapters: true } webtoon
+            && (webtoon.IsContinuousScrollHandoffPending || !webtoon.IsReadingPositionInLoadedChapter)) return;
         var contentPosition = nativeReader?.CaptureContentPosition();
         if (nativeReader is not null && (contentPosition is null
             || nativeReader.Source is not { IsFile: true } source

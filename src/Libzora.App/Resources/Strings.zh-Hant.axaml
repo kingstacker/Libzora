@@ -2388,6 +2388,16 @@
     <x:String x:Key="Library.Filter.All4">全部閱讀狀態</x:String>
     <x:String x:Key="Library.Filter.All5">全部收藏狀態</x:String>
     <x:String x:Key="Ui.Auto.FECA3F325B0C08CC">檢查更新超時，請檢查網路或代理設定後重試。</x:String>
+    <x:String x:Key="Ui.Reader.Manga.CoverAlone">封面單獨顯示</x:String>
+    <x:String x:Key="Ui.Reader.Manga.SmartSpread">橫圖單獨顯示</x:String>
+    <x:String x:Key="Ui.Reader.Manga.SpreadOffset">雙頁配對錯開一頁</x:String>
+    <x:String x:Key="Ui.Reader.Manga.FitHeight">適高</x:String>
+    <x:String x:Key="Ui.Reader.Manga.ImageGap">圖片間距</x:String>
+    <x:String x:Key="Ui.Reader.Manga.AutoScrollSpeed">自動捲動速度</x:String>
+    <x:String x:Key="Ui.Auto.8F1F7F609DBE1F09">開始自動捲動</x:String>
+    <x:String x:Key="Ui.Auto.2050C05DD17728EA">暫停自動捲動</x:String>
+    <x:String x:Key="Ui.Reader.Manga.Contrast">對比度</x:String>
+    <x:String x:Key="Ui.Reader.Manga.Sharpness">銳利化</x:String>
     <x:String x:Key="Ui.Reader.TocFontSize">目錄字號</x:String>
     <x:String x:Key="Ui.Reader.Hyphenation">英文斷字</x:String>
     <x:String x:Key="Ui.Reader.AvoidWidows">孤行保護</x:String>

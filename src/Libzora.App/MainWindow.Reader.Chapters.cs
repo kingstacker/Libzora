@@ -59,7 +59,9 @@ public partial class MainWindow
         _readerCurrentFragment = null;
         // Note containers are not reading content: skip them so a page turn
         // stops at the last real chapter instead of opening a blank page.
-        var targetIndex = ResolveReadingReaderChapter(_readerChapterIndex + offset, offset);
+        var destination = CurrentReaderHost is NativeReaderHost native && offset is 1 or -1
+            ? native.AdjacentReadingChapter(_readerChapterIndex, offset) : _readerChapterIndex + offset;
+        var targetIndex = ResolveReadingReaderChapter(destination, offset);
         if (targetIndex < 0 || targetIndex >= _readerDocument.Chapters.Count)
         {
             _readerLinuxTextFallbackMoveToChapterEnd = false;
@@ -150,6 +152,85 @@ public partial class MainWindow
             if (ReferenceEquals(_readerNavigationCancellation, navigationCancellation))
                 _readerNavigationCancellation = null;
             navigationCancellation.Dispose();
+        }
+    }
+
+    private async Task AdvanceDesktopWebtoonAsync(NativeReaderHost host, int step, double carry)
+    {
+        if (_readerScrollPollRunning || _readerNavigationCancellation is not null || host.IsNavigationPending
+            || _readerDocument is not { } document || host.Source is not { IsFile: true } original
+            || _readerChapterIndex < 0 || _readerChapterIndex >= document.Chapters.Count) return;
+        var index = ResolveReadingReaderChapter(_readerChapterIndex + step, step);
+        if (index < 0 || index >= document.Chapters.Count)
+        {
+            if (step > 0) TryShowReaderNextVolumePrompt();
+            return;
+        }
+
+        var target = new Uri(document.Chapters[index]);
+        using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ReaderToken);
+        var token = navigation.Token;
+        _readerNavigationCancellation = navigation;
+        _readerScrollPollRunning = true;
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        var loaded = false;
+        var replay = false;
+        try
+        {
+            // Start accumulating signed wheel/drag deltas before the first await.
+            // Keep the visible host (and its decoded panels) throughout. A host
+            // swap, page animation or SeekToBoundary would discard the carry.
+            if (step > 0) host.PrepareContinuousScrollHandoff(carryDownOffset: carry);
+            else host.PrepareContinuousScrollHandoff(carryUpDelta: carry);
+            if (resumeTts && !_readerTtsAutoNavigation) await _readerTts.StopAsync();
+            await ResetReaderInPageSearchForNavigationAsync();
+            token.ThrowIfCancellationRequested();
+            ClearReaderBookmarkPendingLocation();
+            _readerPendingAnnotation = null;
+            if (step < 0) HideReaderNextVolumePrompt();
+            loaded = await NavigateReaderHostAndWaitAsync(host, target, token);
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(host, CurrentReaderHost)) return;
+            if (!loaded)
+            {
+                // Reversal restores the original source inside NavigateCore. It
+                // is not an error and can carry on across the opposite edge.
+                replay = ReaderNavigationLocationPolicy.TargetsSameDocument(host.Source, original);
+                if (replay) ResetReaderStatusText();
+                return;
+            }
+
+            // Progressive EPUB preparation may have replaced the spine meanwhile.
+            if (!ReferenceEquals(document, _readerDocument))
+                index = _readerDocument is { } completed ? FindDesktopEpubChapterIndex(completed, target.LocalPath) : -1;
+            if (index < 0) return;
+            _readerChapterIndex = index;
+            ClearActiveReaderSyncedMarker();
+            await UpdateReaderScrollStateAsync(host);
+            SetReaderTocSelectionForLocation(index, _readerCurrentFragment);
+            ReaderChapterText.Text = GetReaderChapterPositionLabel();
+            UpdateReaderToolbar();
+            UpdateReaderBookmarkIndicatorFromTrackedLocation();
+            _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+            replay = true;
+        }
+        finally
+        {
+            var ownsNavigation = ReferenceEquals(_readerNavigationCancellation, navigation);
+            if (ownsNavigation) _readerNavigationCancellation = null;
+            var restored = !loaded && host.RestoreUncommittedWebtoonSource(original);
+            _readerScrollPollRunning = false;
+            if (ownsNavigation && !token.IsCancellationRequested && ReferenceEquals(host, CurrentReaderHost))
+            {
+                if (restored)
+                {
+                    ConfigureDesktopWebtoon(host, original);
+                    _readerLoadedHostSources[host] = original;
+                    await UpdateReaderScrollStateAsync(host);
+                }
+                if (resumeTts) ScheduleReaderTtsResumeAfterUserNavigation();
+                if (replay && host.SeamlessWebtoonChapters) host.ContinueContinuousScrollAfterNavigation();
+            }
         }
     }
 

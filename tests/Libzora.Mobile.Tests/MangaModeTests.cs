@@ -113,6 +113,63 @@ public sealed class MangaModeTests
     }
 
     [Fact]
+    public void MangaDisplayChoicesPersistPerFileAndRoundTripThroughNativePreferences()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var comic = Guid.NewGuid();
+            var other = Guid.NewGuid();
+            var choices = new MobileMangaBookSettings
+            {
+                Enabled = true, Direction = 1, AutoCrop = true, BlackBackground = true,
+                CoverAlone = true, SmartSpread = false, SpreadOffset = true, TwoPageInLandscape = true,
+                FitMode = 2, ImageGap = 12, Contrast = 110, Sharpness = 45, AutoScrollSpeed = 95, Zoom = 1.75
+            };
+            var store = new MobilePreferencesStore(paths);
+            store.UpdateAndSave(p => p.WithMangaSettings(comic, choices)
+                .WithMangaSettings(other, new MobileMangaBookSettings { Enabled = true, Direction = 2 }));
+            var reopened = new MobilePreferencesStore(paths);
+            reopened.Load();
+            Assert.Equal(1d, reopened.Current.MangaZoom);
+            Assert.True(reopened.Current.TryGetMangaSettings(comic, out var saved));
+            Assert.Equal(choices, saved);
+            var active = reopened.Current.WithMangaSettings(null, saved);
+            Assert.Equal(choices, active.GetMangaSettings());
+            Assert.Same(reopened.Current.MangaBooks, active.MangaBooks);
+
+            using var json = System.Text.Json.JsonDocument.Parse(Libzora.iOSHead.IOSNativeJson.Serialize(active));
+            Assert.True(json.RootElement.GetProperty("mangaTwoPageInLandscape").GetBoolean());
+            Assert.Equal(1.75, json.RootElement.GetProperty("mangaZoom").GetDouble());
+            using var edit = System.Text.Json.JsonDocument.Parse("""{"mangaContrast":125}""");
+            var changed = Libzora.iOSHead.IOSNativeJson.Read(edit.RootElement, active,
+                Libzora.iOSHead.IOSNativeJsonContext.Default.MobilePreferences);
+            Assert.Equal(choices with { Contrast = 125 }, changed.GetMangaSettings());
+            Assert.True(changed.TryGetMangaSettings(other, out var second));
+            Assert.Equal(2, second.Direction);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void MangaLegacyDefaultsAndInvalidValuesStayInDisplayRanges()
+    {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<MobileMangaBookSettings>("""{"Enabled":true}""")!;
+        Assert.Equal(new MobileMangaBookSettings { Enabled = true }, legacy);
+        Assert.True(legacy.SmartSpread);
+        Assert.False(legacy.TwoPageInLandscape);
+        Assert.Equal(100, legacy.Contrast);
+        Assert.Equal(40, legacy.AutoScrollSpeed);
+        Assert.Equal(1d, legacy.Zoom);
+        var invalid = legacy with { Direction = 4, FitMode = -1, ImageGap = 99, Contrast = 1,
+            Sharpness = -1, AutoScrollSpeed = 999, Zoom = double.NaN };
+        Assert.Equal(legacy with { ImageGap = 40, Contrast = 50, AutoScrollSpeed = 200 },
+            new MobilePreferences().WithMangaSettings(null, invalid).GetMangaSettings());
+        Assert.Equal(4d, (invalid with { Zoom = 7 }).Normalize().Zoom);
+    }
+
+    [Fact]
     public void PagingPolicyMirrorsRtlTapSwipeAndTransitionDirection()
     {
         Assert.Equal(1, MobileReaderPagingPolicy.TapDirection(0.1, verticalWriting: false, isPdf: false, isRightToLeft: true));

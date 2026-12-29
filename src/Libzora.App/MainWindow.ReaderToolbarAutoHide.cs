@@ -21,6 +21,18 @@ public partial class MainWindow
 
     private void InitializeReaderToolbarAutoHide()
     {
+        ReaderProgressSlider.AddHandler(PointerPressedEvent, ReaderProgressSlider_PointerPressed,
+            RoutingStrategies.Tunnel, handledEventsToo: true);
+        ReaderProgressSlider.AddHandler(PointerReleasedEvent, ReaderProgressSlider_PointerReleased,
+            RoutingStrategies.Tunnel, handledEventsToo: true);
+        ReaderProgressSlider.AddHandler(PointerCaptureLostEvent, (_, _) =>
+        {
+            if (!_readerSliderDragging) return;
+            _readerSliderDragging = false;
+            CancelMangaProgressDrag();
+            CloseReaderSliderPreview();
+            if (IsReaderMangaMode) UpdateMangaProgressSlider();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         // Observe handled events too: text selection and the progress thumb
         // capture the pointer before a normal bubbled handler can see it.
         AddHandler(PointerMovedEvent, ReaderToolbars_PointerMoved,

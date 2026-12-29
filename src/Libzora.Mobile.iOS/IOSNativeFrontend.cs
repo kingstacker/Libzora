@@ -558,7 +558,10 @@ internal sealed partial class IOSNativeFrontend
                 {
                     var previous = _shell.Preferences.Current;
                     var preferences = Read(args.GetProperty("preferences"), previous, IOSNativeJsonContext.Default.MobilePreferences);
-                    _shell.Preferences.UpdateAndSave(_ => NormalizePreferences(preferences));
+                    // Swift edits only the active projection. Keep the managed per-file history
+                    // intact, including defaults on records written by older app versions.
+                    var normalized = NormalizePreferences(preferences with { MangaBooks = previous.MangaBooks });
+                    _shell.Preferences.UpdateAndSave(_ => _reader?.RememberActiveMangaPreferences(normalized) ?? normalized);
                     if (!previous.OnboardingAccepted && _shell.Preferences.Current.OnboardingAccepted)
                     {
                         IOSMobileHost.OnboardingAccepted();
@@ -623,7 +626,7 @@ internal sealed partial class IOSNativeFrontend
                     _reader.NativeReaderMediaRequested += media => Publish(Data(("type", "readerMedia"), ("sessionId", sessionId), ("media", media)));
                     _reader.NativeFootnoteRequested += footnote => Publish(Data(("type", "readerFootnote"), ("sessionId", sessionId), ("footnote", footnote)));
                     _reader.NativeSearchBatchChanged += search => Publish(Data(("type", "readerSearch"), ("sessionId", sessionId), ("search", search)));
-                    _reader.UseNativeFrontend();
+                    _reader.UseNativeFrontend(isTablet: UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
                     var surfaceBounds = _readerSurface.Bounds.Width >= 2 && _readerSurface.Bounds.Height >= 2
                         ? _readerSurface.Bounds
                         : _window.Bounds;

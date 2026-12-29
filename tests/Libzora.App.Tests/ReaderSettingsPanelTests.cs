@@ -393,7 +393,7 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         }
         Assert.True(await condition(), "Timed out waiting for settings to save.");
     }
-    private static void Capture(ReaderTestWindow scope, string name)
+    internal static void Capture(ReaderTestWindow scope, string name)
     {
         var directory = Environment.GetEnvironmentVariable("LIBZORA_READER_ARTIFACTS");
         if (string.IsNullOrWhiteSpace(directory)) return;

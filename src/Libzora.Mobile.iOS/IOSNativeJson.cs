@@ -112,6 +112,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(ReaderProgressRow))]
 [JsonSerializable(typeof(NativeReaderState))]
 [JsonSerializable(typeof(NativeReaderDialog))]
+[JsonSerializable(typeof(NativePageTab[]))]
 [JsonSerializable(typeof(NativeReaderMedia))]
 [JsonSerializable(typeof(NativeReaderFootnote))]
 [JsonSerializable(typeof(NativeReaderTocItem[]))]

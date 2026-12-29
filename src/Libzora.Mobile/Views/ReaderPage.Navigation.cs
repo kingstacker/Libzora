@@ -223,6 +223,7 @@ public partial class ReaderPage
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();
+        if (_usesNativeFrontend && !IsMangaMode) _ = LoadPageTabsAsync();
         host.CompleteLayoutInBackground();
         if (_pendingSyncedPositionConflict is not null)
             _ = ResolvePendingSyncedPositionConflictAsync();

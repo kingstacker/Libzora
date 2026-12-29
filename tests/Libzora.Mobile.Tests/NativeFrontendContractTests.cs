@@ -305,6 +305,26 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void PageTabsUseSessionScopedCoordinatesAndDefaultToAutomatic()
+    {
+        var tab = new NativePageTab(Guid.NewGuid(), "伏笔", "#FBE6A8", "原文", 393, 157.75, false);
+        using var document = JsonDocument.Parse(Serialize(Data(("type", "readerPageTabs"),
+            ("sessionId", "reading"), ("pageTabs", new[] { tab }))));
+        var item = document.RootElement.GetProperty("pageTabs")[0];
+        Assert.Equal(tab.Id, item.GetProperty("id").GetGuid());
+        Assert.Equal(tab.Title, item.GetProperty("title").GetString());
+        Assert.Equal(tab.Color, item.GetProperty("color").GetString());
+        Assert.Equal(tab.Quote, item.GetProperty("quote").GetString());
+        Assert.Equal(tab.X, item.GetProperty("x").GetDouble());
+        Assert.Equal(tab.Y, item.GetProperty("y").GetDouble());
+        Assert.False(item.GetProperty("left").GetBoolean());
+        using var legacy = JsonDocument.Parse("{}");
+        Assert.Equal(0, Read(legacy.RootElement, new MobilePreferences(), IOSNativeJsonContext.Default.MobilePreferences).ReaderPageTabMode);
+        using var preferences = JsonDocument.Parse(Serialize(new MobilePreferences { ReaderPageTabMode = 3 }));
+        Assert.Equal(3, preferences.RootElement.GetProperty("readerPageTabMode").GetInt32());
+    }
+
+    [Fact]
     public void ReaderEventUsesSwiftFieldNamesAndNumericEnums()
     {
         var state = new NativeReaderState(true, true, false, "测试书", "第一章", "3 / 9", 32.5,

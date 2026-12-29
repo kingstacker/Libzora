@@ -160,6 +160,8 @@ public sealed record MobilePreferences
     public double ReaderParagraphSpacing { get; init; } = ReaderLayoutDefaults.DefaultParagraphSpacing;
     /// <summary>Side margin of the reading column, in device-independent pixels.</summary>
     public double ReaderBodyPadding { get; init; } = ReaderLayoutDefaults.DefaultBodyPadding;
+    /// <summary>iOS page tabs: automatic, expanded, color only, or hidden. Never affects pagination.</summary>
+    public int ReaderPageTabMode { get; init; }
     /// <summary>Indent the first line of each paragraph by two characters.</summary>
     public bool ReaderParagraphIndent { get; init; }
     /// <summary>Break long English words at syllable boundaries with a display-only hyphen.</summary>
@@ -204,6 +206,8 @@ public sealed record MobilePreferences
         values?.Where(item => Guid.TryParse(item.Key, out _) && Enum.IsDefined((LibraryReadingStatus)item.Value))
             .GroupBy(item => Guid.Parse(item.Key).ToString("N"))
             .ToDictionary(group => group.Key, group => group.Last().Value);
+
+    public static int NormalizePageTabMode(int value) => value is >= 0 and <= 3 ? value : 0;
 
     public static string NormalizeReaderHighlightStyle(string? value) =>
         value?.Trim().ToLowerInvariant() switch
@@ -413,6 +417,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
                     UiFont = Enum.IsDefined(current.UiFont) ? current.UiFont : AppUiFont.KingHwaOldSong,
                     ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(current.ReaderTypographyMode),
                     ReaderFlowMode = MobilePreferences.NormalizeFlowMode(current.ReaderFlowMode),
+                    ReaderPageTabMode = MobilePreferences.NormalizePageTabMode(current.ReaderPageTabMode),
                     ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(current.ReaderPageAnimation),
                     ReaderProgressDisplay = MobilePreferences.NormalizeProgressDisplay(
                         current.ReaderProgressDisplay),
@@ -463,6 +468,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
             UiFont = Enum.IsDefined(changed.UiFont) ? changed.UiFont : AppUiFont.KingHwaOldSong,
             ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(changed.ReaderTypographyMode),
             ReaderFlowMode = MobilePreferences.NormalizeFlowMode(changed.ReaderFlowMode),
+            ReaderPageTabMode = MobilePreferences.NormalizePageTabMode(changed.ReaderPageTabMode),
             ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(changed.ReaderPageAnimation),
             ManualBookReadingStatuses = MobilePreferences.NormalizeManualReadingStatuses(changed.ManualBookReadingStatuses),
             PreferencesSchemaVersion = Math.Max(changed.PreferencesSchemaVersion, MobilePreferences.CurrentPreferencesSchemaVersion)

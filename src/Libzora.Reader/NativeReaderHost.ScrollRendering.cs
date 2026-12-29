@@ -11,8 +11,17 @@ namespace Libzora;
 
 public sealed partial class NativeReaderHost
 {
-    /// <summary>Opt-in for the iOS native frontend. Other reader heads retain their existing painter.</summary>
-    public bool UseCachedScrollRendering { get; set; }
+    /// <summary>Opt-in for native iOS scrolling and desktop webtoons.</summary>
+    public bool UseCachedScrollRendering
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (!value) RetireScrollTiles();
+        }
+    }
     private bool CanUseCachedScroll => UseCachedScrollRendering && UsesContinuousChapterScroll && _mangaZoom <= 1.01;
     private NativeReaderScrollTileCache? _scrollTiles;
     private long _scrollPaintRevision;
@@ -46,20 +55,27 @@ public sealed partial class NativeReaderHost
         _scrollPrewarmReady = false;
     }
 
+    private void RetireScrollTiles()
+    {
+        // Switching back to pagination may never call BeginDraw again. Free
+        // textures after queued draw operations instead of retaining the strip.
+        if (_scrollTiles is { } retired)
+            Dispatcher.UIThread.Post(retired.Dispose, DispatcherPriority.ApplicationIdle);
+        _scrollTiles = null;
+        _scrollRenderScene = null;
+        _scrollTilePrewarmTimer?.Stop();
+        _scrollPrewarmTileIndex = int.MinValue;
+        _scrollPrewarmScene = null;
+        _scrollPrewarmReady = false;
+    }
+
     private bool TryRenderCachedScroll(DrawingContext context)
     {
         try { return TryRenderCachedScrollCore(context); }
         catch
         {
-            // Any platform-specific raster failure must degrade to the proven
-            // full-page painter. Retire textures after queued draw operations.
-            if (_scrollTiles is { } retired)
-                Dispatcher.UIThread.Post(retired.Dispose, DispatcherPriority.ApplicationIdle);
-            _scrollTiles = null;
-            _scrollTilePrewarmTimer?.Stop();
-            _scrollPrewarmTileIndex = int.MinValue;
-            _scrollPrewarmScene = null;
-            _scrollPrewarmReady = false;
+            // Any platform-specific raster failure falls back to the full painter.
+            RetireScrollTiles();
             return false;
         }
         finally { _visibleScrollTiles.Clear(); }
@@ -137,7 +153,6 @@ public sealed partial class NativeReaderHost
             if (ready)
             {
                 _paintingSpeculativeTile = true;
-                _missingSpeculativeImage = false;
                 try { CreateScrollTile(prewarmIndex, scene, pixelWidth, tilePixels); }
                 finally { _paintingSpeculativeTile = false; }
             }
@@ -164,12 +179,18 @@ public sealed partial class NativeReaderHost
                 surface.Canvas.Clear(SKColors.Transparent);
                 surface.Canvas.Scale((float)scene.Scale);
                 var height = tilePixels / scene.Scale;
+                _missingSpeculativeImage = false;
                 PaintScrollContent(surface.Canvas, index * height - 1 / scene.Scale, height + 2 / scene.Scale);
                 surface.Canvas.Flush();
             }
-            // A cold image must be resolved on a real paint. Never cache its placeholder.
-            if ((!_paintingSpeculativeTile || !_missingSpeculativeImage)
-                && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            if (!_missingSpeculativeImage && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            // An asynchronous image can be cold even during a real paint. Keep
+            // the rest of this frame visible but don't cache a partial tile.
+            if (_missingSpeculativeImage && !_paintingSpeculativeTile)
+            {
+                _scrollTiles.RetireAfterDraw(bitmap);
+                return bitmap;
+            }
         }
         catch
         {

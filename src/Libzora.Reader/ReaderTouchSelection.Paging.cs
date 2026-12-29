@@ -36,8 +36,8 @@ public sealed partial class NativeReaderHost
             return false;
         }
         if (!CanTurn(direction)) return false;
-        var target = _pageIndex + direction * PageStep;
-        var last = Math.Min(_layout.Pages.Count, target + PageStep) - 1;
+        var target = TurnTarget(direction);
+        var last = HasSecondPage(target) ? target + 1 : target;
         var limit = direction > 0 ? last : target;
         for (var index = direction > 0 ? target : last; ; index += direction)
         {

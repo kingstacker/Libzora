@@ -85,6 +85,113 @@ public sealed partial class ReaderPageTransitionTests
         return true;
     }, CancellationToken.None);
 
+    [Fact]
+    public Task SmartComicSpreadsSeekAndReverseAcrossWidePages() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0], flow: 1);
+        await PrepareComic(f, direction: 1, preload: false);
+        using var bitmap = new SKBitmap(720, 320);
+        bitmap.Erase(SKColors.Green);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        await File.WriteAllBytesAsync(Path.Combine(f.Root, "wide.png"), data.ToArray());
+        var imgs = Enumerable.Range(0, 8).Select(i => i == 4 ? "wide.png" : "page-0.jpg")
+            .Select(path => $"<p><img src='{path}'/></p>");
+        await File.WriteAllTextAsync(f.Chapters[0], $"<html><body>{string.Concat(imgs)}</body></html>");
+        var settings = GetField<ReaderLayoutSettings>(f.Reader, "_layout") with
+        {
+            TwoPageMode = true, MangaCoverAlone = true, MangaAutoCrop = false
+        };
+        SetField(f, "_layout", settings);
+        await f.Navigate(0);
+        Assert.Equal(8, f.Host.PageCount);
+        foreach (var expected in new[] { 1, 3, 4, 5, 7 })
+        {
+            Assert.True(f.Host.TurnPage(1));
+            Assert.Equal(expected, f.Host.CurrentPage);
+        }
+        Assert.False(f.Host.CanTurn(1));
+        foreach (var expected in new[] { 5, 4, 3, 1, 0 })
+        {
+            Assert.True(f.Host.TurnPage(-1));
+            Assert.Equal(expected, f.Host.CurrentPage);
+        }
+        Assert.False(f.Host.CanTurn(-1));
+        f.Host.SeekToRatio(6d / 7);
+        Assert.Equal(5, f.Host.CurrentPage);
+        await f.Host.Configure(settings with { MangaSmartSpread = false, MangaSpreadOffset = true },
+            0, null, false, false);
+        f.Host.SeekToBoundary(false);
+        foreach (var expected in new[] { 1, 2, 4, 6 })
+        {
+            Assert.True(f.Host.TurnPage(1));
+            Assert.Equal(expected, f.Host.CurrentPage);
+        }
+        Assert.False(f.Host.CanTurn(1));
+        return true;
+    }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ComicSpreadsPreloadAndJumpByReadingGroup(bool rtl) => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0, 0, 0, 0, 0, 0, 0, 0, 0], flow: 1);
+        await PrepareComic(f, direction: rtl ? 1 : 0, preload: false);
+        using var bitmap = new SKBitmap(810, 540);
+        bitmap.Erase(SKColors.Green);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 95);
+        await File.WriteAllBytesAsync(Path.Combine(f.Root, "page-4.jpg"), data.ToArray());
+        await File.WriteAllTextAsync(f.Chapters[7], "<html><body><p><img src='page-7.jpg'/></p>"
+            + "<p><img src='page-8.jpg'/></p><p><img src='page-7.jpg'/></p></body></html>");
+        var document = GetField<EpubReaderDocument>(f.Reader, "_epubDocument") with
+        {
+            AuxiliaryChapters = [f.Chapters[2]]
+        };
+        SetField(f.Reader, "_epubDocument", document);
+        SetField(f.Reader, "_auxiliaryChapterPaths", new HashSet<string>([f.Chapters[2]], StringComparer.Ordinal));
+        var settings = GetField<ReaderLayoutSettings>(f.Reader, "_layout") with
+        {
+            TwoPageMode = true, MangaCoverAlone = true, MangaRightToLeft = rtl, MangaAutoCrop = false
+        };
+        SetField(f, "_layout", settings);
+        SetField(f.Reader, "_layout", settings);
+        f.Host.SetMangaSpreadDocument(document);
+        f.Host.PaginatedMangaPreloadEnabled = true;
+        await f.Navigate(0);
+        Assert.False(f.Host.IsShowingCompanionSpread);
+        await f.Reader.TurnAsync(1);
+        Assert.True(f.Host.IsShowingCompanionSpread);
+        Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
+        await WaitUntil(() => CachedPaginatedLayout(f.Host, f.Chapters[4]) is not null);
+        Assert.Null(CachedPaginatedLayout(f.Host, f.Chapters[3]));
+        // Directly opening the trailing sheet must not change the next group.
+        await f.Navigate(3);
+        Assert.True(f.Host.IsShowingCompanionSpread);
+        Assert.Equal(0, f.Host.AdjacentReadingChapter(3, -1));
+        await WaitUntil(() => CachedPaginatedLayout(f.Host, f.Chapters[4]) is not null);
+        Assert.True(f.Host.IsMangaImageWarm(Path.Combine(f.Root, "page-4.jpg")));
+        foreach (var (chapter, page) in new[] { (4, 0), (5, 0), (7, 0), (7, 2), (8, 0) })
+        {
+            await f.Reader.TurnAsync(1);
+            Assert.Equal(f.Chapters[chapter], f.Host.LoadedChapterPath);
+            Assert.Equal(page, f.Host.CurrentPage);
+            Assert.Equal(chapter == 5, f.Host.IsShowingCompanionSpread);
+            if (chapter == 4)
+            {
+                await WaitUntil(() => CachedPaginatedLayout(f.Host, f.Chapters[5]) is not null);
+                Assert.True(f.Host.IsMangaImageWarm(Path.Combine(f.Root, "page-5.jpg")));
+                Assert.True(f.Host.IsMangaImageWarm(Path.Combine(f.Root, "page-6.jpg")));
+            }
+        }
+        foreach (var (chapter, page) in new[] { (7, 2), (7, 0), (5, 0), (4, 0), (1, 0), (0, 0) })
+        {
+            await f.Reader.TurnAsync(-1);
+            Assert.Equal(f.Chapters[chapter], f.Host.LoadedChapterPath);
+            Assert.Equal(page, f.Host.CurrentPage);
+        }
+        return true;
+    }, CancellationToken.None);
+
     private static async Task PrepareComic(ScrollFixture f, int direction, bool preload = true)
     {
         for (var index = 0; index < f.Chapters.Length; ++index)

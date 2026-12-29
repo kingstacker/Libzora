@@ -27,6 +27,10 @@ public partial class ReaderPage
 
     private void RefreshNativeScrollPosition(bool notifyNative)
     {
+        // Navigation can install a host before its saved anchor has been applied.
+        // At that point PresentPosition publishes synchronously: reading the native
+        // state here would overwrite the anchor and re-enter GetNativeState forever.
+        if (!_ready) return;
         if (_usesNativeFrontend && UsesContinuousChapterScroll && CanUseCommittedEpubPosition()
             && _readerHost is NativeReaderHost host)
             ApplyScrollUpdate(host.GetScrollState().Position, 0, saveProgress: false);

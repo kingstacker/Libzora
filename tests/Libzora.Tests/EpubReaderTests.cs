@@ -1395,14 +1395,18 @@ public sealed class EpubReaderTests
         finally { TestHelpers.TryDelete(root); }
     }
 
-    [Fact]
-    public async Task PrepareProgressiveStage1ExtractsTargetChapterAssetsWithoutUnpackingEntireIllustratedBook()
+    [Theory]
+    [InlineData(20, 10, false)] // Resume outside the detection window.
+    [InlineData(8, 0, false)]   // Cold open: one image per chapter, no fixed-layout metadata.
+    [InlineData(8, 0, true)]    // Illustrated front matter followed by large prose chapters.
+    public async Task PrepareProgressiveStage1ExtractsTargetChapterAssetsWithoutUnpackingEntireIllustratedBook(
+        int chapterCount, int preferredChapter, bool prose)
     {
         var root = TestHelpers.CreateTempDirectory();
         try
         {
             var epub = Path.Combine(root, "illustrated.epub");
-            var payload = new byte[300 * 1024]; // 300 KiB per image, 20 images = 6 MiB (> 4 MiB threshold)
+            var payload = new byte[6 * 1024 * 1024 / chapterCount]; // Above the 4 MiB small-book threshold.
             using (var archive = ZipFile.Open(epub, ZipArchiveMode.Create))
             {
                 TestHelpers.AddZipEntry(archive, "META-INF/container.xml", """
@@ -1415,7 +1419,7 @@ public sealed class EpubReaderTests
                     """);
                 var manifestItems = new System.Text.StringBuilder();
                 var spineItems = new System.Text.StringBuilder();
-                for (var i = 0; i < 20; i++)
+                for (var i = 0; i < chapterCount; i++)
                 {
                     manifestItems.AppendLine($"""<item id="c{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml" />""");
                     manifestItems.AppendLine($"""<item id="img{i}" href="images/img{i}.jpg" media-type="image/jpeg" />""");
@@ -1426,14 +1430,17 @@ public sealed class EpubReaderTests
                     <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
                       <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>图文测试</dc:title></metadata>
                       <manifest>{manifestItems}</manifest>
-                      <spine>{spineItems}</spine>
+                      <spine page-progression-direction="ltr">{spineItems}</spine>
                     </package>
                     """);
-                for (var i = 0; i < 20; i++)
+                for (var i = 0; i < chapterCount; i++)
                 {
+                    var body = prose && i >= 3
+                        ? $"<p>{new string('字', 14_000)}</p>"
+                        : $"<img src=\"images/img{i}.jpg\" />";
                     TestHelpers.AddZipEntry(archive, $"OEBPS/ch{i}.xhtml", $"""
                         <?xml version="1.0" encoding="utf-8"?>
-                        <html xmlns="http://www.w3.org/1999/xhtml"><body><img src="images/img{i}.jpg" /></body></html>
+                        <html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>
                         """);
                     var imgEntry = archive.CreateEntry($"OEBPS/images/img{i}.jpg", CompressionLevel.NoCompression);
                     using var stream = imgEntry.Open();
@@ -1449,13 +1456,24 @@ public sealed class EpubReaderTests
             using var stage2Cancel = new CancellationTokenSource();
             stage2Cancel.Cancel();
             await using var session = await service.PrepareProgressiveAsync(
-                epub, hash, preferredChapterIndex: 10,
+                epub, hash, preferredChapterIndex: preferredChapter,
                 initialCancellationToken: CancellationToken.None,
                 completionCancellationToken: stage2Cancel.Token);
 
-            var cacheRoot = session.InitialDocument.RootPath;
-            Assert.True(File.Exists(Path.Combine(cacheRoot, "OEBPS", "images", "img10.jpg")));
-            Assert.False(File.Exists(Path.Combine(cacheRoot, "OEBPS", "images", "img18.jpg")));
+            var document = session.InitialDocument;
+            var detected = EpubMangaDetector.Detect(document);
+            Assert.Equal(!prose, detected.IsManga);
+            Assert.True(detected.IsLeftToRight);
+            Assert.Contains("data-libzora-vertical-inline-prepared", await File.ReadAllTextAsync(document.Chapters[2]));
+            Assert.Equal(!prose, File.Exists(document.Chapters[6]));
+            Assert.False(File.Exists(document.Chapters[7]));
+
+            var images = Path.Combine(document.RootPath, "OEBPS", "images");
+            Assert.True(File.Exists(Path.Combine(images, $"img{preferredChapter}.jpg")));
+            Assert.False(File.Exists(Path.Combine(images, "img2.jpg")));
+            Assert.False(File.Exists(Path.Combine(images, $"img{chapterCount - 1}.jpg")));
+            await session.EnsureChapterReadyAsync(2);
+            Assert.True(File.Exists(Path.Combine(images, "img2.jpg")));
         }
         finally { TestHelpers.TryDelete(root); }
     }

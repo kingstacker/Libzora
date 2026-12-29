@@ -2385,6 +2385,16 @@ The update package is saved. Retry installation. Installer log: {1}</x:String>
     <x:String x:Key="Library.Filter.All4">Progress</x:String>
     <x:String x:Key="Library.Filter.All5">Fav. status</x:String>
     <x:String x:Key="Ui.Auto.FECA3F325B0C08CC">Checking for updates timed out. Check your network or proxy settings and try again.</x:String>
+    <x:String x:Key="Ui.Reader.Manga.CoverAlone">Show cover alone</x:String>
+    <x:String x:Key="Ui.Reader.Manga.SmartSpread">Show landscape pages alone</x:String>
+    <x:String x:Key="Ui.Reader.Manga.SpreadOffset">Shift page pairs by one</x:String>
+    <x:String x:Key="Ui.Reader.Manga.FitHeight">Height</x:String>
+    <x:String x:Key="Ui.Reader.Manga.ImageGap">Image spacing</x:String>
+    <x:String x:Key="Ui.Reader.Manga.AutoScrollSpeed">Auto-scroll speed</x:String>
+    <x:String x:Key="Ui.Auto.8F1F7F609DBE1F09">Start auto-scroll</x:String>
+    <x:String x:Key="Ui.Auto.2050C05DD17728EA">Pause auto-scroll</x:String>
+    <x:String x:Key="Ui.Reader.Manga.Contrast">Contrast</x:String>
+    <x:String x:Key="Ui.Reader.Manga.Sharpness">Sharpening</x:String>
     <x:String x:Key="Ui.Reader.TocFontSize">Table of contents font size</x:String>
     <x:String x:Key="Ui.Reader.Hyphenation">English hyphenation</x:String>
     <x:String x:Key="Ui.Reader.AvoidWidows">Avoid widows and orphans</x:String>

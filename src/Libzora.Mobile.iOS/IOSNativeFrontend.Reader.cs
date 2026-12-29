@@ -119,6 +119,28 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("text", translated));
             }
         }
+        if (command == "reader.mangaThumbnail")
+        {
+            // Only capture the session under the gate. A decode must never block a seek or close.
+            ReaderPage target;
+            CancellationTokenSource session;
+            await _readerGate.WaitAsync(token);
+            try
+            {
+                if (_reader is null || !string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                    return Data();
+                target = _reader;
+                session = CancellationTokenSource.CreateLinkedTokenSource(token,
+                    _readerCancellation?.Token ?? CancellationToken.None);
+            }
+            finally { _readerGate.Release(); }
+            using (session)
+            {
+                var png = await target.NativeMangaThumbnailAsync(ReadDouble(args, "progress"), session.Token);
+                session.Token.ThrowIfCancellationRequested();
+                return png is null ? Data() : Data(("image", Convert.ToBase64String(png)));
+            }
+        }
         // Whole-chapter speech preparation is cancellable session work, not
         // navigation work. Capture the reader under the gate, then let close,
         // stop and page commands run while its background layout finishes.
@@ -169,6 +191,10 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.jump": await reader.NativeJumpToTocAsync(Number(args, "id")); break;
                 case "reader.turn": await reader.TurnAsync(Number(args, "direction", 1)); break;
                 case "reader.chapter": await reader.NativeMoveChapterAsync(Number(args, "direction", 1)); break;
+                case "reader.mangaAutoScroll":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        reader.NativeSetMangaAutoScroll(Flag(args, "enabled"));
+                    break;
                 case "reader.seek": await reader.NativeSeekAsync(args.GetProperty("progress").GetDouble()); break;
                 case "reader.bookmark": await reader.ToggleBookmarkAsync(); break;
                 case "reader.search": return await reader.NativeSearchAsync(Text(args, "query"), session.Token);

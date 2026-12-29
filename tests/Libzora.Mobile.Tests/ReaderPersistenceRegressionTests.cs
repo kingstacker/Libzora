@@ -60,6 +60,35 @@ public sealed partial class ReaderPersistenceRegressionTests(MobileUiSession ses
     }, CancellationToken.None);
 
     [Fact]
+    public Task MangaDetectionCanRetryButCannotOverwriteAnExplicitOptOut() => session.Session.Dispatch(async () =>
+    {
+        using var state = await ReaderState.CreateAsync();
+        var preferences = state.Shell.Preferences;
+        var id = state.File.Id;
+        var apply = typeof(ReaderPage).GetMethod("ApplyInitialMangaSettings", PrivateInstance)!;
+        var comic = new MobileMangaBookSettings { Enabled = true };
+        var prose = new MobileMangaBookSettings();
+        preferences.Update(p => p.WithMangaSettings(Guid.NewGuid(), comic));
+
+        apply.Invoke(state.Reader, [id, prose]);
+        Assert.Equal(prose, preferences.Current.GetMangaSettings());
+        Assert.False(preferences.Current.TryGetMangaSettings(id, out _));
+
+        apply.Invoke(state.Reader, [id, comic]);
+        Assert.True(preferences.Current.TryGetMangaSettings(id, out var detected));
+        Assert.Equal(comic, detected);
+
+        // A user decision made while detection was pending must win, including
+        // fields that differ from the current reader only in the zoom setting.
+        var disabled = prose with { Zoom = 2 };
+        preferences.Update(p => p.WithMangaSettings(id, disabled).WithMangaSettings(null, prose));
+        apply.Invoke(state.Reader, [id, comic]);
+        Assert.Equal(disabled, preferences.Current.GetMangaSettings());
+        Assert.True(preferences.Current.TryGetMangaSettings(id, out var saved));
+        Assert.Equal(disabled, saved);
+    }, CancellationToken.None);
+
+    [Fact]
     public Task PlainNumberedFootnoteCardOffersAJumpAndKeepsItsNoteText() => session.Session.Dispatch(async () =>
     {
         using var state = await ReaderState.CreateAsync();

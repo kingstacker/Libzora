@@ -37,6 +37,10 @@ internal sealed class NativeReaderScrollTileCache(long maximumBytes = 32L * 1024
             if (_entries.TryGetValue(index, out var entry)) _visibleBytes += entry.Bytes;
     }
 
+    // A visible tile with an outstanding decode can be drawn once, but not
+    // served as a hit when a previously clipped portion enters the viewport.
+    internal void RetireAfterDraw(WriteableBitmap bitmap) => _retiring.Add(bitmap);
+
     internal bool Contains(int index) => _entries.ContainsKey(index);
 
     internal WriteableBitmap? Get(int index)

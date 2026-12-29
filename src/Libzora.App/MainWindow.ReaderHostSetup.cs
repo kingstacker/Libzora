@@ -295,7 +295,8 @@ public partial class MainWindow
         // native scroll event has already reported the document origin.
         if (host is NativeReaderHost mangaHost && host.Source is { } hostSource)
         {
-            mangaHost.SetSpreadCompanionChapterPath(ResolveSpreadCompanionChapterPath(hostSource));
+            ConfigureDesktopWebtoon(mangaHost, hostSource);
+            mangaHost.SetMangaSpreadDocument(_readerDocument);
         }
 
         await nativeReader.Configure(

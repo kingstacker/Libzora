@@ -62,6 +62,27 @@ public sealed record MobileMangaBookSettings
     public int Direction { get; init; }
     public bool AutoCrop { get; init; }
     public bool BlackBackground { get; init; }
+    public bool CoverAlone { get; init; }
+    public bool SmartSpread { get; init; } = true;
+    public bool SpreadOffset { get; init; }
+    public bool TwoPageInLandscape { get; init; }
+    public int FitMode { get; init; }
+    public int ImageGap { get; init; }
+    public int Contrast { get; init; } = 100;
+    public int Sharpness { get; init; }
+    public int AutoScrollSpeed { get; init; } = 40;
+    public double Zoom { get; init; } = 1;
+
+    public MobileMangaBookSettings Normalize() => this with
+    {
+        Direction = Direction is >= 0 and <= 2 ? Direction : 0,
+        FitMode = FitMode is >= 0 and <= 2 ? FitMode : 0,
+        ImageGap = Math.Clamp(ImageGap, 0, 40),
+        Contrast = Math.Clamp(Contrast, 50, 150),
+        Sharpness = Math.Clamp(Sharpness, 0, 100),
+        AutoScrollSpeed = Math.Clamp(AutoScrollSpeed, 10, 200),
+        Zoom = double.IsFinite(Zoom) ? Math.Clamp(Zoom, 1, 4) : 1
+    };
 }
 
 /// <summary>Phone-only interface choices; shared library data stays in the database.</summary>
@@ -105,6 +126,16 @@ public sealed record MobilePreferences
     public bool MangaAutoCrop { get; init; }
     /// <summary>Use pure black canvas behind manga artwork.</summary>
     public bool MangaBlackBackground { get; init; }
+    public bool MangaCoverAlone { get; init; }
+    public bool MangaSmartSpread { get; init; } = true;
+    public bool MangaSpreadOffset { get; init; }
+    public bool MangaTwoPageInLandscape { get; init; }
+    public int MangaFitMode { get; init; }
+    public int MangaImageGap { get; init; }
+    public int MangaContrast { get; init; } = 100;
+    public int MangaSharpness { get; init; }
+    public int MangaAutoScrollSpeed { get; init; } = 40;
+    public double MangaZoom { get; init; } = 1;
     /// <summary>Per-book remembered comic/manga preferences keyed by bookFileId.</summary>
     public Dictionary<string, MobileMangaBookSettings>? MangaBooks { get; init; }
     public MobileBookSort Sort { get; init; }
@@ -270,15 +301,30 @@ public sealed record MobilePreferences
         return this with { PdfZoom = clamped, PdfBookZooms = updated };
     }
 
+    public MobileMangaBookSettings GetMangaSettings() => new MobileMangaBookSettings
+    {
+        Enabled = MangaMode,
+        Direction = MangaDirection,
+        AutoCrop = MangaAutoCrop,
+        BlackBackground = MangaBlackBackground,
+        CoverAlone = MangaCoverAlone,
+        SmartSpread = MangaSmartSpread,
+        SpreadOffset = MangaSpreadOffset,
+        TwoPageInLandscape = MangaTwoPageInLandscape,
+        FitMode = MangaFitMode,
+        ImageGap = MangaImageGap,
+        Contrast = MangaContrast,
+        Sharpness = MangaSharpness,
+        AutoScrollSpeed = MangaAutoScrollSpeed,
+        Zoom = MangaZoom
+    }.Normalize();
+
     public bool TryGetMangaSettings(Guid? bookFileId, out MobileMangaBookSettings settings)
     {
         if (bookFileId is { } id && MangaBooks is { Count: > 0 } map
-            && map.TryGetValue(id.ToString("N"), out var saved))
+            && map.TryGetValue(id.ToString("N"), out var saved) && saved is not null)
         {
-            settings = saved with
-            {
-                Direction = saved.Direction is >= 0 and <= 2 ? saved.Direction : 0
-            };
+            settings = saved.Normalize();
             return true;
         }
 
@@ -288,20 +334,25 @@ public sealed record MobilePreferences
 
     public MobilePreferences WithMangaSettings(Guid? bookFileId, MobileMangaBookSettings settings)
     {
-        var normalized = settings with
+        var normalized = settings.Normalize();
+        var active = this with
         {
-            Direction = settings.Direction is >= 0 and <= 2 ? settings.Direction : 0
+            MangaMode = normalized.Enabled,
+            MangaDirection = normalized.Direction,
+            MangaAutoCrop = normalized.AutoCrop,
+            MangaBlackBackground = normalized.BlackBackground,
+            MangaCoverAlone = normalized.CoverAlone,
+            MangaSmartSpread = normalized.SmartSpread,
+            MangaSpreadOffset = normalized.SpreadOffset,
+            MangaTwoPageInLandscape = normalized.TwoPageInLandscape,
+            MangaFitMode = normalized.FitMode,
+            MangaImageGap = normalized.ImageGap,
+            MangaContrast = normalized.Contrast,
+            MangaSharpness = normalized.Sharpness,
+            MangaAutoScrollSpeed = normalized.AutoScrollSpeed,
+            MangaZoom = normalized.Zoom
         };
-        if (bookFileId is not { } id)
-        {
-            return this with
-            {
-                MangaMode = normalized.Enabled,
-                MangaDirection = normalized.Direction,
-                MangaAutoCrop = normalized.AutoCrop,
-                MangaBlackBackground = normalized.BlackBackground
-            };
-        }
+        if (bookFileId is not { } id) return active;
 
         var updated = MangaBooks is not null
             ? new Dictionary<string, MobileMangaBookSettings>(MangaBooks, StringComparer.OrdinalIgnoreCase)
@@ -314,14 +365,7 @@ public sealed record MobilePreferences
             updated.Remove(oldest);
         }
 
-        return this with
-        {
-            MangaMode = normalized.Enabled,
-            MangaDirection = normalized.Direction,
-            MangaAutoCrop = normalized.AutoCrop,
-            MangaBlackBackground = normalized.BlackBackground,
-            MangaBooks = updated
-        };
+        return active with { MangaBooks = updated };
     }
 }
 
@@ -362,7 +406,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
                     };
                     migrated = true;
                 }
-                Current = current with
+                Current = current.WithMangaSettings(null, current.GetMangaSettings()) with
                 {
                     OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, current.OnboardingAccepted),
                     UiLanguage = MobileUiLanguageService.NormalizePreference(current.UiLanguage),

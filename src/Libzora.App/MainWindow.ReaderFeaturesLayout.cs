@@ -27,6 +27,11 @@ public partial class MainWindow
         if (_readerProgressSliderUpdating || !IsInitialized) return;
         if (_readerSliderDragging || _readerSliderPreviewVisible)
             UpdateReaderSliderPreview(GetReaderProgressThumb());
+        if (IsReaderMangaMode && _readerSliderDragging)
+        {
+            _mangaDragMoved = true;
+            return;
+        }
         _ = ObserveReaderTaskAsync(NavigateReaderProgressAsync(e.NewValue));
     }
 
@@ -70,6 +75,13 @@ public partial class MainWindow
     {
         if (e.GetCurrentPoint(ReaderProgressSlider).Properties.IsLeftButtonPressed)
         {
+            if (IsReaderMangaMode)
+            {
+                _readerMangaHost?.SetMangaAutoScroll(false);
+                _mangaDragCounts = GetMangaProgressCounts().ToArray();
+                _mangaDragDocument = _readerDocument;
+                _mangaDragMoved = false;
+            }
             _readerSliderDragging = true;
             UpdateReaderSliderPreview(GetReaderProgressThumb());
         }
@@ -90,6 +102,16 @@ public partial class MainWindow
     private void ReaderProgressSlider_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         _readerSliderDragging = false;
+        if (_mangaDragCounts is not null)
+        {
+            if (_mangaDragMoved && IsReaderMangaMode)
+                _ = ObserveReaderTaskAsync(NavigateMangaProgressAsync(ReaderProgressSlider.Value));
+            _mangaDragCounts = null;
+            _mangaDragDocument = null;
+            _mangaDragMoved = false;
+            CloseReaderSliderPreview();
+            return;
+        }
         var thumb = GetReaderProgressThumb();
         if (IsPointerOverReaderProgressThumb(e, thumb))
             UpdateReaderSliderPreview(thumb);
@@ -123,6 +145,11 @@ public partial class MainWindow
         thumb ??= GetReaderProgressThumb();
         if (thumb is null) return;
         _readerSliderPreviewVisible = true;
+        if (IsReaderMangaMode)
+        {
+            ShowMangaProgressPreview(thumb);
+            return;
+        }
         var index = _readerIsPdf
             ? Math.Clamp((int)Math.Round(ReaderProgressSlider.Value), 1, Math.Max(1, _readerPdfPages.Count)) - 1
             : Math.Clamp((int)Math.Round(ReaderProgressSlider.Value) - 1, 0, Math.Max(0, _readerTocItems.Count - 1));
@@ -132,6 +159,7 @@ public partial class MainWindow
     private void CloseReaderSliderPreview()
     {
         _readerSliderPreviewVisible = false;
+        if (_mangaPreviewKey is not null) HideReaderCompactHoverLabel();
         if (ReaderTocCompactPanel is not null && ReaderTocCompactPanel.IsVisible)
             UpdateReaderCompactMarkerWave();
         else
@@ -142,6 +170,11 @@ public partial class MainWindow
     // PDF remains page-granular.
     private async Task NavigateReaderProgressAsync(double value)
     {
+        if (IsReaderMangaMode)
+        {
+            await NavigateMangaProgressAsync(value);
+            return;
+        }
         if (_readerIsPdf)
         {
             var page = Math.Clamp((int)Math.Round(value), 1, Math.Max(1, _readerPdfPages.Count));

@@ -44,23 +44,26 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         canvas.Clear(SKColors.Transparent);
         canvas.Save();
         canvas.Scale((float)scaling);
-        if (_mangaZoom > 1.01)
-        {
-            canvas.Translate(-(float)_mangaPan.X, -(float)_mangaPan.Y);
-            canvas.Scale((float)_mangaZoom);
-        }
+        if (_settings.MangaMode) ApplyMangaViewport(canvas, pageIndex);
 
         switch (_presentation)
         {
             case ReaderPresentation.Spread:
             {
+                if (SingleMangaTransform(pageIndex) is { } single)
+                {
+                    canvas.Translate(single.X, single.Y);
+                    canvas.Scale(single.Scale);
+                    PaintPage(canvas, pageIndex, 0, 0);
+                    break;
+                }
                 // Two half-width composed pages fill the viewport side by side.
                 // Right-to-left manga places the earlier page on the right half.
                 var half = (float)(Math.Max(1, Bounds.Width) / 2);
-                var firstOffset = _settings.MangaMode && _settings.MangaRightToLeft ? half : 0f;
-                var secondOffset = _settings.MangaMode && _settings.MangaRightToLeft ? 0f : half;
+                var firstOffset = MangaPrimaryOnRight ? half : 0f;
+                var secondOffset = MangaPrimaryOnRight ? 0f : half;
                 PaintPage(canvas, pageIndex, firstOffset, 0f);
-                if (pageIndex + 1 < (_layout?.Pages.Count ?? 0))
+                if (HasSecondPage(pageIndex))
                 {
                     PaintPage(canvas, pageIndex + 1, secondOffset, 0f);
                 }
@@ -177,15 +180,16 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             clamped);
         MarkReaderPixelsDirty();
         InvalidateVisual();
-        Emit(new { type = "mangaZoom", zoom = _mangaZoom });
+        PublishMangaZoom();
     }
 
     public void PanMangaBy(Vector delta)
     {
-        if (_mangaZoom <= 1.01) return;
+        if (!CanPanManga) return;
         var next = ClampMangaPan(_mangaPan.X + delta.X, _mangaPan.Y + delta.Y, _mangaZoom);
         if (Math.Abs(next.X - _mangaPan.X) < 0.1 && Math.Abs(next.Y - _mangaPan.Y) < 0.1) return;
         _mangaPan = next;
+        RememberMangaPan();
         MarkReaderPixelsDirty();
         InvalidateVisual();
     }
@@ -197,14 +201,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _mangaPan = default;
         MarkReaderPixelsDirty();
         InvalidateVisual();
-        Emit(new { type = "mangaZoom", zoom = _mangaZoom });
-    }
-
-    private Point ClampMangaPan(double x, double y, double zoom)
-    {
-        var maxX = Math.Max(0, Bounds.Width * (zoom - 1.0));
-        var maxY = Math.Max(0, Bounds.Height * (zoom - 1.0));
-        return new Point(Math.Clamp(x, 0, maxX), Math.Clamp(y, 0, maxY));
+        PublishMangaZoom();
     }
 
     private void PaintPage(SKCanvas canvas, int pageIndex, float offsetX, float offsetY)
@@ -230,8 +227,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
-        var cullImages = IsWebtoonScroll || UseCachedScrollRendering;
-        using var imagePins = page.Images.Count == 0 ? null : PinImages(page.Images
+        var manga = _settings.MangaMode;
+        var cullImages = manga || UseCachedScrollRendering;
+        using var imagePins = manga || page.Images.Count == 0 ? null : PinImages(page.Images
             .Where(image => !cullImages || !canvas.QuickReject(image.Rect))
             .Select(image => image.Path));
         var selectionBands = includeTextOverlays ? SelectionBandsFor(page) : null;
@@ -242,8 +240,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var resumeMarker = includeTextOverlays ? ResumeMarkerFor(page) : null;
         lock (_engineGate)
         {
-            var painter = new TypesetPainter(Engine.Fonts, _paintTheme,
-                _paintingSpeculativeTile ? ResolveWarmTileImage : ResolveImage);
+            var painter = manga
+                ? new TypesetPainter(Engine.Fonts, _paintTheme, imagePainter: DrawMangaImage)
+                : new TypesetPainter(Engine.Fonts, _paintTheme, _paintingSpeculativeTile ? ResolveWarmTileImage : ResolveImage);
             painter.Paint(
                 canvas,
                 page,
@@ -259,6 +258,22 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         canvas.Restore();
+    }
+
+    private bool DrawMangaImage(SKCanvas canvas, PlacedImage image, SKPaint paint)
+    {
+        // Never wait for a prefetch worker, open a file, or decode on the UI
+        // thread. Completion invalidates both the page and cached scroll tiles.
+        ApplyMangaImageEffects(paint);
+        var crop = image.SourceCrop ?? new SKRect(0, 0, 1, 1);
+        var drawn = false;
+        foreach (var (band, rect) in MangaBands(image, visible: true))
+        {
+            if (canvas.QuickReject(rect)) continue;
+            if (_mangaImages.Draw(canvas, band, rect, crop, paint)) drawn = true;
+            else if (CanUseCachedScroll) _missingSpeculativeImage = true;
+        }
+        return drawn;
     }
 
     private SKImage? ResolveWarmTileImage(string path)

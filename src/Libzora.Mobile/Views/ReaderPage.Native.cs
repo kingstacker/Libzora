@@ -18,6 +18,7 @@ public sealed record NativeReaderState(
     public long NavigationRevision { get; init; }
     public bool IsManga { get; init; }
     public bool IsMangaVerticalScroll { get; init; }
+    public bool IsMangaAutoScrolling { get; init; }
     public bool PresentationFrameReady { get; init; }
     public long PresentationFrameRevision { get; init; }
     public int SpeechSegmentIndex { get; init; }
@@ -97,6 +98,7 @@ public sealed record NativeReaderAiContextSnapshot(
 public partial class ReaderPage
 {
     private bool _usesNativeFrontend;
+    private bool _nativeTablet;
     private Size? _nativeViewportHint;
     private double _nativeViewportLeft;
     private bool? _nativeAppAppearanceDark;
@@ -217,9 +219,10 @@ public partial class ReaderPage
         }
     }
 
-    public void UseNativeFrontend()
+    public void UseNativeFrontend(bool isTablet = false)
     {
         _usesNativeFrontend = true;
+        _nativeTablet = isTablet;
         // The native shell opens its own viewer for figures and tables; the
         // Avalonia shells keep the existing tap-to-turn behavior.
         if (_readerHost is NativeReaderHost native)
@@ -335,6 +338,7 @@ public partial class ReaderPage
             PresentationFrameRevision = _nativePresentationFrameRevision,
             IsManga = IsMangaMode,
             IsMangaVerticalScroll = IsMangaVerticalScroll,
+            IsMangaAutoScrolling = IsMangaVerticalScroll && _readerHost is NativeReaderHost { IsMangaAutoScrolling: true },
             SpeechSegmentIndex = hideSpeechControls ? 0 : (_tts?.SegmentIndex ?? 0),
             SpeechSegmentCount = hideSpeechControls ? 0 : (_tts?.SegmentCount ?? 0),
             SpeechSpeed = _speechSpeed,
@@ -419,6 +423,32 @@ public partial class ReaderPage
         ClearFootnoteNavigation();
         return JumpToAsync(_tocEntries[index]);
     }
+
+    public async Task<byte[]?> NativeMangaThumbnailAsync(double percent, CancellationToken token)
+    {
+        if (_disposed || !_ready || !IsMangaMode || _epubDocument is not { } document) return null;
+        var webtoon = IsMangaVerticalScroll;
+        var (chapter, ratio) = ResolveSeekTarget(percent);
+        if ((uint)chapter >= (uint)document.Chapters.Count) return null;
+        var path = document.Chapters[chapter];
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+        if (_epubPreparationSession is { IsComplete: false } preparation)
+            await Task.Run(() => preparation.EnsureChapterReadyAsync(chapter, request.Token), request.Token)
+                .ConfigureAwait(false);
+        request.Token.ThrowIfCancellationRequested();
+        return await Libzora.Reader.MangaThumbnail.LoadAsync(path, ratio, request.Token, webtoon).ConfigureAwait(false);
+    }
+
+    public void NativeSetMangaAutoScroll(bool enabled)
+    {
+        if (_disposed || !_ready || _readerHost is not NativeReaderHost host) return;
+        if (enabled && (!_isReaderForeground || !IsMangaVerticalScroll)) return;
+        StopScrollInertia();
+        if (enabled && host.MangaZoom > 1.01) host.ResetMangaZoom();
+        host.SetMangaAutoScroll(enabled);
+    }
+
+    private void OnMangaAutoScrollChanged(bool enabled) => NotifyNativeState();
 
     public Task NativeSeekAsync(double percent)
     {

@@ -57,6 +57,7 @@ public partial class ReaderPage
             FlushScrollPositionPresentation(notifyNative: false);
             CancelScrollPositionPresentation();
             StopScrollInertia();
+            ResetTouches();
             _disposed = true;
             _shell.ActualThemeVariantChanged -= OnAppThemeVariantChanged;
             _longPress.Stop();
@@ -88,6 +89,9 @@ public partial class ReaderPage
                 if (_readerHost is NativeReaderHost epub)
                 {
                     epub.LayoutCompleted -= OnReaderLayoutCompleted;
+                    epub.MangaZoomChanged -= OnMangaZoomChanged;
+                    epub.MangaAutoScrollChanged -= OnMangaAutoScrollChanged;
+                    epub.SetMangaAutoScroll(false);
                     epub.SetAnnotations([]);
                     epub.SetPreviewAnnotations([]);
                 }
@@ -115,6 +119,7 @@ public partial class ReaderPage
     {
         var now = DateTimeOffset.UtcNow;
         _isReaderForeground = false;
+        NativeSetMangaAutoScroll(false);
         CancelActiveTransition();
         CancelSurfaceGesture(clearTouches: true);
         (_readerHost as NativePdfReaderHost)?.CancelPointerInteraction();

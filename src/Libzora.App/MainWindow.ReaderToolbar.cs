@@ -129,7 +129,7 @@ public partial class MainWindow
                 LastPaginatedDirection = direction is MangaReadingDirection.RightToLeft or MangaReadingDirection.LeftToRight
                     ? direction
                     : _readerMangaSettings.LastPaginatedDirection ?? _readerDetectedMangaDirection,
-                TwoPageSpread = twoPageSpread
+                TwoPageSpread = tag == "scroll" ? _readerMangaSettings.TwoPageSpread : twoPageSpread
             });
             ShowReaderTransientStatus(
                 direction == MangaReadingDirection.VerticalScroll

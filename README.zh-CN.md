@@ -10,6 +10,12 @@ Libzora 是一款开源电子书阅读器和 Kindle 管理工具。你可以在�
 
 ![Libzora macOS 公版书库预览](website/assets/library.webp?v=20261116-public-domain)
 
+<p align="center">
+  <img src="docs/images/mobile/ios-preview.webp" width="668" alt="Libzora iOS 预览：阅读、书库和阅读伙伴" />
+  <br />
+  <sub>部分 iOS 画面为示意图，实际界面以测试版为准。</sub>
+</p>
+
 ## 下载与安装
 
 从[官网下载页](https://libzora.org/#downloads)选择桌面安装包，也可以在 [GitHub Releases](https://github.com/kingstacker/Libzora/releases) 查看版本说明和校验文件。

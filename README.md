@@ -10,6 +10,12 @@ Libzora is an open-source ebook reader and Kindle manager. Organize your local l
 
 ![Libzora library on macOS with six public-domain books](website/assets/library-en.webp?v=20261116-public-domain)
 
+<p align="center">
+  <img src="docs/images/mobile/ios-preview-en.webp" width="668" alt="Libzora on iOS: reader, library, and reading companion" />
+  <br />
+  <sub>Some iOS screens are mockups. The beta may look different.</sub>
+</p>
+
 ## Download and install
 
 Choose a desktop package on the [download page](https://libzora.org/#downloads). [GitHub Releases](https://github.com/kingstacker/Libzora/releases) also lists release notes and checksums.

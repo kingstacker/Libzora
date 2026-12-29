@@ -276,6 +276,33 @@ final class NativeDataSafetyUITests: XCTestCase {
         XCTAssertTrue(shared, app.debugDescription)
     }
 
+    func testReadingCacheModePersistsAlongsideCacheCleanup() {
+        func openStorage() -> XCUIElement {
+            app.tabBars.buttons["我的"].tap()
+            let entry = app.buttons["profile.storage"]
+            reveal(entry)
+            entry.tap()
+            let clear = app.buttons["storage.clearCache"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 15))
+            let picker = app.segmentedControls["storage.readerCacheMode"]
+            reveal(picker)
+            return picker
+        }
+        let picker = openStorage()
+        let modes = ["智能", "低占用", "高性能"]
+        let original = modes.first { picker.buttons[$0].isSelected }
+        guard let original else { return XCTFail("未选中阅读缓存策略") }
+        let target = original == "高性能" ? "低占用" : "高性能"
+        picker.buttons[target].tap()
+        XCTAssertTrue(wait { picker.buttons[target].isSelected })
+        capture("存储占用-阅读缓存策略")
+        relaunch()
+        let reopened = openStorage()
+        XCTAssertTrue(reopened.buttons[target].isSelected)
+        reopened.buttons[original].tap()
+        XCTAssertTrue(wait { reopened.buttons[original].isSelected })
+    }
+
     func testTxtPreviewSwitchPersists() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.librarySettings"].tap()

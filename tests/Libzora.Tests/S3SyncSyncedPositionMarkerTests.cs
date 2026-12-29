@@ -131,6 +131,38 @@ public sealed partial class S3SyncIntegrationTests
         Assert.Null(await a.Reader.GetSyncedPositionMarkerAsync(book.FileId));
     }
 
+    [Theory]
+    [InlineData(0.5, false)]
+    [InlineData(0.75, true)]
+    public async Task MangaSyncUsesSourceFractionAcrossViewports(double localFraction, bool conflict)
+    {
+        var bucket = new MemoryBucket();
+        await using var a = await Device.CreateAsync(bucket);
+        await using var b = await Device.CreateAsync(bucket);
+        var bookA = await AddMatchingReadingBookAsync(a, DateTimeOffset.UtcNow.AddMinutes(-5));
+        var bookB = await AddMatchingReadingBookAsync(b, DateTimeOffset.UtcNow.AddMinutes(-5));
+        var remote = new ReaderContentPosition { ImageIndex = 0, ImageFraction = 0.5, PageIndex = 2, RunY = -120 };
+        var local = remote with { ImageFraction = localFraction, PageIndex = 0, RunY = 0 };
+        // On B the whole panel fits on page zero. Its local pixel coordinate
+        // is smaller even when the reader progressed further down the panel.
+        await b.Reader.SaveProgressAsync(new ReaderProgressRow(
+            bookB.BookId, bookB.FileId, "chapter.xhtml", null, 0, 0, 0, 1, DateTimeOffset.UtcNow.AddMinutes(-2))
+            { ContentPosition = local });
+        await a.Reader.SaveProgressAsync(new ReaderProgressRow(
+            bookA.BookId, bookA.FileId, "chapter.xhtml", null, 0, 1808, 50, 0, DateTimeOffset.UtcNow)
+            { ContentPosition = remote });
+        await a.SyncAsync();
+        await b.SyncAsync();
+        Assert.Equal(remote, (await b.Reader.GetProgressAsync(bookB.FileId))!.ContentPosition);
+        var marker = await b.Reader.GetSyncedPositionMarkerAsync(bookB.FileId);
+        if (conflict)
+        {
+            Assert.Equal(remote, marker?.ContentPosition);
+            Assert.Equal(local, marker?.PreviousLocalProgress?.ContentPosition);
+        }
+        else Assert.Null(marker);
+    }
+
     [Fact]
     public async Task RemoteProgressBehindLocal_RecordsPreviousLocalProgressOnMarker()
     {

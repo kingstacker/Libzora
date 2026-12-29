@@ -64,20 +64,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return null;
         }
 
-        if (_mangaZoom > 1.01)
-        {
-            position = new Point(
-                (position.X + _mangaPan.X) / _mangaZoom,
-                (position.Y + _mangaPan.Y) / _mangaZoom);
-        }
+        if (_settings.MangaMode) position = MangaContentPoint(position);
 
         switch (_presentation)
         {
             case ReaderPresentation.Spread:
             {
                 var half = Math.Max(1, Bounds.Width / 2);
+                if (SingleMangaTransform(_pageIndex) is { } single)
+                    return (_pageIndex, new SKPoint((float)((position.X - single.X) / single.Scale),
+                        (float)((position.Y - single.Y) / single.Scale)));
                 var right = position.X >= half;
-                var secondPage = _settings.MangaMode && _settings.MangaRightToLeft ? !right : right;
+                var secondPage = MangaPrimaryOnRight ? !right : right;
+                if (secondPage && IsShowingCompanionSpread) return null;
                 var page = Math.Min(_pageIndex + (secondPage ? 1 : 0), _layout.Pages.Count - 1);
                 var localX = right ? position.X - half : position.X;
                 return (page, new SKPoint((float)localX, (float)position.Y));
@@ -114,7 +113,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             {
                 var half = Math.Max(1, Bounds.Width / 2);
                 var slot = page - _pageIndex;
-                if (_settings.MangaMode && _settings.MangaRightToLeft)
+                if (SingleMangaTransform(page) is { } single) return new Point(single.X, single.Y);
+                if (MangaPrimaryOnRight)
                     return new Point(slot <= 0 ? half : 0, 0);
                 return new Point(Math.Max(0, slot) * half, 0);
             }

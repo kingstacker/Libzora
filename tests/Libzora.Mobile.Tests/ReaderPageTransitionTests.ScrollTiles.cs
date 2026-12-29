@@ -12,6 +12,29 @@ namespace Libzora.Mobile.Tests;
 public sealed partial class ReaderPageTransitionTests
 {
     [Fact]
+    public Task MemoryTrimAndBackgroundResumePreserveVisibleTextAndInk() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([120, 40, 28]);
+        var host = fixture.Host;
+        host.SeekToPixelScroll(450);
+        host.SetSearchHighlights([(680, 5)], null);
+        var position = host.CaptureContentPosition();
+        var original = CaptureHost(host);
+        Assert.NotNull(GetField<object?>(host, "_scrollTiles"));
+        fixture.Reader.TrimReaderCaches(backgrounded: true);
+        Assert.Null(GetField<object?>(host, "_scrollTiles"));
+        Assert.Null(GetField<object?>(host, "_bitmap"));
+        fixture.Reader.Resume();
+        Assert.Equal(original, CaptureHost(host));
+        fixture.Reader.TrimReaderCaches(backgrounded: false);
+        Assert.Null(GetField<object?>(host, "_scrollTiles"));
+        Assert.Equal(original, CaptureHost(host));
+        Assert.Equal(int.MinValue, GetField<int>(host, "_scrollPrewarmTileIndex"));
+        Assert.Equal(position, host.CaptureContentPosition());
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
     public Task WarmScrollMovesCachedPixelsWithoutRepaintingText() => session.Session.Dispatch(async () =>
     {
         await using var fixture = await ScrollFixture.Create([300, 300, 28]);

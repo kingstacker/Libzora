@@ -60,7 +60,13 @@ public partial class MainWindow
         SyncReaderFlowMenu();
         SyncReaderAnimationMenu();
         UpdateReaderZoomLabel();
-        if (ReaderProgressSlider is not null)
+        SetReaderMangaHost(IsReaderMangaMode ? CurrentReaderHost as NativeReaderHost : null);
+        UpdateReaderMangaAutoScrollButton(_readerMangaHost?.IsMangaAutoScrolling == true);
+        if (IsReaderMangaMode)
+        {
+            UpdateMangaProgressSlider();
+        }
+        else if (ReaderProgressSlider is not null)
         {
             _readerProgressSliderUpdating = true;
             if (_readerIsPdf)
@@ -158,6 +164,14 @@ public partial class MainWindow
             if (ReaderLinuxTextFallbackOverlay.Bounds.Height > 0)
                 height = ReaderLinuxTextFallbackOverlay.Bounds.Height;
         }
+        else if (CurrentReaderHost is NativeReaderHost { Bounds.Width: >= 2, Bounds.Height: >= 2 } native)
+        {
+            // A measured column is often narrower than 640 DIP. Inflating it to
+            // the WebView fallback width invalidates the live chapter count and
+            // paginates the rest of a spread book as if it had a single column.
+            var viewport = native.GetScrollState();
+            return (viewport.ClientWidth, viewport.ClientHeight);
+        }
 
         // A native WebView can report zero bounds for a few compositor frames
         // while it is being attached. Do not turn that transient state into a
@@ -218,70 +232,50 @@ public partial class MainWindow
         try
         {
             var nativeHost = CurrentReaderHost as IReaderPageCountHost;
-            var useNativeLayout = nativeHost is not null;
+            // A newer layout can dispose the source while a worker is still running.
+            var token = cancellation.Token;
             var knownChapter = nativeHost?.GetCurrentChapterPageCountFor(
                 layout, viewportWidth, viewportHeight);
 
-            // Show a usable total immediately from chapter byte sizes. Exact
-            // pagination waits until the user has actually started reading, so
-            // opening a 500-chapter book no longer competes with the first
-            // page turn.
-            var cheapCounts = BuildCheapReaderPageCounts(document, knownChapter);
-            if (sequence == _readerBookPageCountSequence
-                && !cancellation.IsCancellationRequested
-                && ReferenceEquals(document, _readerDocument))
+            // Even a byte-size estimate needs one filesystem lookup per chapter.
+            // Keep that work off the UI thread on open, resize and every slider edit.
+            var cheapCounts = await Task.Run(() => BuildCheapReaderPageCounts(document, knownChapter, token), token);
+            if (sequence != _readerBookPageCountSequence || token.IsCancellationRequested) return;
+            if (ReferenceEquals(document, _readerDocument))
             {
                 _readerBookPageCounts = cheapCounts;
                 UpdateReaderToolbar();
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellation.Token);
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
 
             if (_readerEpubPreparationSession is { IsComplete: false } prepSession)
             {
-                document = await prepSession.CompletionTask.WaitAsync(cancellation.Token);
-                if (sequence != _readerBookPageCountSequence || cancellation.IsCancellationRequested)
-                    return;
+                document = await prepSession.CompletionTask.WaitAsync(token);
+                if (sequence != _readerBookPageCountSequence || token.IsCancellationRequested) return;
             }
 
-            var readingPaths = document.Chapters
-                .Where(path => !IsAuxiliaryReaderChapterPath(document, path))
-                .ToList();
-            var knownReadingChapter = knownChapter is { } known
-                && !IsAuxiliaryReaderChapterPath(document, known.ChapterPath)
-                    ? knownChapter
-                    : null;
-            var counts = await Task.Run(
-                () => RemapReaderPageCounts(
-                    document,
-                    useNativeLayout
-                        ? nativeHost!.EstimateChapterPageCounts(
-                            readingPaths,
-                            layout,
-                            viewportWidth,
-                            viewportHeight,
-                            cancellation.Token,
-                            knownReadingChapter)
-                        : readingPaths
-                            .Select(path => EstimateReaderChapterPageCount(
-                                path,
-                                layout,
-                                viewportWidth,
-                                viewportHeight))
-                            .Select(count => Math.Max(1, count))
-                            .ToArray()),
-                cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            var counts = await Task.Run(() =>
             {
-                if (sequence != _readerBookPageCountSequence
-                    || !ReferenceEquals(document, _readerDocument)
-                    || cancellation.IsCancellationRequested)
-                    return;
-                _readerBookPageCounts = counts;
-                UpdateReaderToolbar();
-            });
+                var readingPaths = document.Chapters
+                    .Where(path => !IsAuxiliaryReaderChapterPath(document, path))
+                    .ToList();
+                var knownReadingChapter = knownChapter is { } known
+                    && !IsAuxiliaryReaderChapterPath(document, known.ChapterPath) ? knownChapter : null;
+                var readingCounts = nativeHost is not null
+                    ? nativeHost.EstimateChapterPageCounts(readingPaths, layout, viewportWidth, viewportHeight,
+                        token, knownReadingChapter)
+                    : readingPaths.Select(path =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        return EstimateReaderChapterPageCount(path, layout, viewportWidth, viewportHeight);
+                    }).ToArray();
+                return RemapReaderPageCounts(document, readingCounts);
+            }, token);
+            if (sequence != _readerBookPageCountSequence || token.IsCancellationRequested
+                || !ReferenceEquals(document, _readerDocument)) return;
+            _readerBookPageCounts = counts;
+            UpdateReaderToolbar();
         }
         finally
         {
@@ -293,10 +287,12 @@ public partial class MainWindow
         }
     }
 
-    private static int[] BuildCheapReaderPageCounts(
+    internal static int[] BuildCheapReaderPageCounts(
         EpubReaderDocument document,
-        (string ChapterPath, int PageCount)? knownChapter)
+        (string ChapterPath, int PageCount)? knownChapter,
+        CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var counts = new int[document.Chapters.Count];
         var bytesPerPage = 4096d;
         if (knownChapter is { PageCount: > 0 } known)
@@ -313,11 +309,8 @@ public partial class MainWindow
 
         for (var index = 0; index < counts.Length; index++)
         {
-            if (IsAuxiliaryReaderChapterPath(document, document.Chapters[index]))
-            {
-                counts[index] = 0;
-                continue;
-            }
+            token.ThrowIfCancellationRequested();
+            if (IsAuxiliaryReaderChapterPath(document, document.Chapters[index])) continue;
             try
             {
                 var length = new FileInfo(document.Chapters[index]).Length;

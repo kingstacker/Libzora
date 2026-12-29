@@ -129,7 +129,7 @@ public partial class MainWindow
                 LastPaginatedDirection = direction is MangaReadingDirection.RightToLeft or MangaReadingDirection.LeftToRight
                     ? direction
                     : _readerMangaSettings.LastPaginatedDirection ?? _readerDetectedMangaDirection,
-                TwoPageSpread = twoPageSpread
+                TwoPageSpread = tag == "scroll" ? _readerMangaSettings.TwoPageSpread : twoPageSpread
             });
             ShowReaderTransientStatus(
                 direction == MangaReadingDirection.VerticalScroll
@@ -148,27 +148,20 @@ public partial class MainWindow
             ShowReaderTransientStatus(T("竖排模式仅支持单页阅读。关闭竖排后可选择滚动或双栏。"));
             return;
         }
-            var flowMode = tag switch
-            {
-                "scroll" => 0,
-                "double" => 1,
-                _ => 1
-            };
-            var twoPage = string.Equals(tag, "double", StringComparison.Ordinal);
-        _readerLayout = NormalizeReaderLayoutForPlatform(_readerLayout with
+        CancelPendingReaderLayoutApply();
+        SetReaderBaseLayout(_readerBaseLayout with
         {
-            FlowMode = flowMode,
-            TwoPageMode = twoPage
+            FlowMode = tag == "scroll" ? 0 : 1,
+            TwoPageMode = tag == "double"
         });
         SyncReaderFlowMenu();
-        await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-        await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
-            ShowReaderTransientStatus(
-                _readerLayout.FlowMode == 0
-                    ? T("已切换为滚动阅读。")
-                    : _readerLayout.TwoPageMode
-                        ? T("已切换为双栏阅读。")
-                        : T("已切换为单页阅读。"));
+        if (!await ApplyReaderToolbarLayoutAsync()) return;
+        ShowReaderTransientStatus(
+            _readerLayout.FlowMode == 0
+                ? T("已切换为滚动阅读。")
+                : _readerLayout.TwoPageMode
+                    ? T("已切换为双栏阅读。")
+                    : T("已切换为单页阅读。"));
     }
 
     private void SyncReaderFlowMenu()
@@ -273,6 +266,22 @@ public partial class MainWindow
     private async void ReaderIncreaseFontButton_Click(object? sender, RoutedEventArgs e) =>
         await ChangeReaderFontAsync(0.1);
 
+    private async Task<bool> ApplyReaderToolbarLayoutAsync()
+    {
+        var token = ReaderToken;
+        var requested = _readerBaseLayout;
+        try
+        {
+            await ApplyReaderLayoutToHostsAsync(token);
+            // A newer zoom command owns the save. Closing the reader has its own
+            // checkpoint and must not let a late completion write to another book.
+            if (token.IsCancellationRequested || !ReferenceEquals(requested, _readerBaseLayout)) return false;
+            await SaveCurrentReaderPreferencesAsync(token);
+            return !token.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+    }
+
     private async Task ChangeReaderFontAsync(double delta)
     {
         if (_readerIsPdf && CurrentReaderHost is IPdfZoomHost pdf)
@@ -288,11 +297,10 @@ public partial class MainWindow
             UpdateReaderZoomLabel();
             return;
         }
-        _readerLayout = NormalizeReaderLayoutForPlatform(_readerLayout with { FontScale = _readerLayout.FontScale + delta });
-        _readerBaseLayout = _readerLayout;
+        CancelPendingReaderLayoutApply();
+        SetReaderBaseLayout(_readerBaseLayout with { FontScale = _readerBaseLayout.FontScale + delta });
         UpdateReaderZoomLabel();
-        await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-        await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
+        await ApplyReaderToolbarLayoutAsync();
     }
 
     private async Task ResetReaderZoomOrFontAsync()
@@ -309,14 +317,10 @@ public partial class MainWindow
             UpdateReaderZoomLabel();
             return;
         }
-        _readerLayout = NormalizeReaderLayoutForPlatform(_readerLayout with
-        {
-            FontScale = ReaderLayoutDefaults.DefaultFontScale
-        });
-        _readerBaseLayout = _readerLayout;
+        CancelPendingReaderLayoutApply();
+        SetReaderBaseLayout(_readerBaseLayout with { FontScale = ReaderLayoutDefaults.DefaultFontScale });
         UpdateReaderZoomLabel();
-        await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-        await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
+        await ApplyReaderToolbarLayoutAsync();
     }
 
     private void ReaderBookmarkButton_Click(object? sender, RoutedEventArgs e)

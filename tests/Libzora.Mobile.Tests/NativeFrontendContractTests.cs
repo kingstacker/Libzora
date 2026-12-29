@@ -305,6 +305,26 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void PageTabsUseSessionScopedCoordinatesAndDefaultToAutomatic()
+    {
+        var tab = new NativePageTab(Guid.NewGuid(), "伏笔", "#FBE6A8", "原文", 393, 157.75, false);
+        using var document = JsonDocument.Parse(Serialize(Data(("type", "readerPageTabs"),
+            ("sessionId", "reading"), ("pageTabs", new[] { tab }))));
+        var item = document.RootElement.GetProperty("pageTabs")[0];
+        Assert.Equal(tab.Id, item.GetProperty("id").GetGuid());
+        Assert.Equal(tab.Title, item.GetProperty("title").GetString());
+        Assert.Equal(tab.Color, item.GetProperty("color").GetString());
+        Assert.Equal(tab.Quote, item.GetProperty("quote").GetString());
+        Assert.Equal(tab.X, item.GetProperty("x").GetDouble());
+        Assert.Equal(tab.Y, item.GetProperty("y").GetDouble());
+        Assert.False(item.GetProperty("left").GetBoolean());
+        using var legacy = JsonDocument.Parse("{}");
+        Assert.Equal(0, Read(legacy.RootElement, new MobilePreferences(), IOSNativeJsonContext.Default.MobilePreferences).ReaderPageTabMode);
+        using var preferences = JsonDocument.Parse(Serialize(new MobilePreferences { ReaderPageTabMode = 3 }));
+        Assert.Equal(3, preferences.RootElement.GetProperty("readerPageTabMode").GetInt32());
+    }
+
+    [Fact]
     public void ReaderEventUsesSwiftFieldNamesAndNumericEnums()
     {
         var state = new NativeReaderState(true, true, false, "测试书", "第一章", "3 / 9", 32.5,
@@ -482,6 +502,42 @@ public sealed class NativeFrontendContractTests
         Assert.True(hidden.GalleryMode);
         using var encoded = JsonDocument.Parse(Serialize(hidden));
         Assert.Equal(4, encoded.RootElement.GetProperty("readerProgressDisplay").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(0, ReaderCacheMode.Smart)]
+    [InlineData(1, ReaderCacheMode.Compact)]
+    [InlineData(2, ReaderCacheMode.Performance)]
+    [InlineData(-1, ReaderCacheMode.Smart)]
+    [InlineData(99, ReaderCacheMode.Smart)]
+    public void ReaderCacheModeRoundTripsThroughNativeEditsAndLocalStore(int raw, ReaderCacheMode expected)
+    {
+        var root = Directory.CreateTempSubdirectory("libzora-cache-preferences-");
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var file = Path.Combine(paths.Root, "mobile-preferences.json");
+            File.WriteAllText(file, """{"PrecacheOnImport":false,"ReaderFontScale":1.45}""");
+            var store = new MobilePreferencesStore(paths);
+            store.Load();
+            Assert.Equal(ReaderCacheMode.Smart, store.Current.ReaderCacheMode);
+
+            using var edit = JsonDocument.Parse($$"""{"readerCacheMode":{{raw}}}""");
+            store.UpdateAndSave(current => Read(edit.RootElement, current, IOSNativeJsonContext.Default.MobilePreferences));
+            using var encoded = JsonDocument.Parse(Serialize(store.Current));
+            Assert.Equal((int)expected, encoded.RootElement.GetProperty("readerCacheMode").GetInt32());
+            var restored = new MobilePreferencesStore(paths);
+            restored.Load();
+            Assert.Equal(expected, restored.Current.ReaderCacheMode);
+            Assert.False(restored.Current.PrecacheOnImport);
+            Assert.Equal(1.45, restored.Current.ReaderFontScale);
+
+            File.WriteAllText(file, $$"""{"ReaderCacheMode":{{raw}},"PrecacheOnImport":false}""");
+            restored.Load();
+            Assert.Equal(expected, restored.Current.ReaderCacheMode);
+            Assert.False(restored.Current.PrecacheOnImport);
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     [Theory]

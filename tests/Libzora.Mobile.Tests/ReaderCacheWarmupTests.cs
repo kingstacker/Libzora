@@ -62,6 +62,54 @@ public sealed class ReaderCacheWarmupTests
     }
 
     [Fact]
+    public async Task ForegroundOpenWaitsOnlyForTheMatchingWorkerToDrain()
+    {
+        var active = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var queue = new MobileReaderCacheWarmup(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+        queue.Enqueue([active, other]);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.True(queue.PauseAsync(other).IsCompletedSuccessfully);
+            var draining = queue.PauseAsync(active);
+            Assert.False(draining.IsCompleted);
+            release.TrySetResult();
+            await draining.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task NewPlanReplacesObsoleteQueuedBooksAndPreservesActiveDeduplication()
+    {
+        var active = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<Guid>();
+        await using var queue = new MobileReaderCacheWarmup(async (id, token) =>
+        {
+            calls.Add(id);
+            started.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }, maximumPending: 2);
+        queue.Enqueue([active, Guid.NewGuid()]);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        queue.Enqueue([active, next], replacePending: true);
+        Assert.Equal(1, queue.PendingCount);
+        release.TrySetResult();
+        await queue.WaitForIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(new[] { active, next }, calls);
+    }
+
+    [Fact]
     public async Task AFailedBookDoesNotPreventLaterImportsFromBeingPrepared()
     {
         var calls = 0;

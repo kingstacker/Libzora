@@ -142,3 +142,9 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeOfficialCloudStorageTests.swift" \
   -o "$output/native-official-cloud-storage-tests"
 "$output/native-official-cloud-storage-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativePageTabLayout.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativePageTabLayoutTests.swift" \
+  -o "$output/native-page-tab-layout-tests"
+"$output/native-page-tab-layout-tests"

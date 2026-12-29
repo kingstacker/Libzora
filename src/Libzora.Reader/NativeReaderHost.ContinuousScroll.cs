@@ -155,7 +155,30 @@ public sealed partial class NativeReaderHost
         return true;
     }
 
-    /// <summary>Replay residual motion after the mobile navigation lock releases.</summary>
+    /// <summary>Undo an abandoned desktop handoff before accepting another navigation.</summary>
+    internal bool RestoreUncommittedWebtoonSource(Uri original)
+    {
+        if (_disposed || _loadedChapterSource != original || _layout is null
+            || (_composePending && _navigationCts?.IsCancellationRequested != true)) return false;
+        var reversed = Source == original && !IsContinuousScrollHandoffPending;
+        Source = original;
+        // The abandoned request completed false, but the previously installed
+        // chapter is still valid for CaptureContentPosition and progress saves.
+        _navigationTask = Task.FromResult(true);
+        _handoffScrollDown = false;
+        _handoffScrollOffset = _handoffFromNextChapterDelta = null;
+        _activeHandoffDirection = 0;
+        _activeHandoffScrollDelta = _activeHandoffScrollOrigin = 0;
+        SetNavigationFragments(_layout.Options.NavigationFragments is { } fragments ? fragments : Array.Empty<string>());
+        if (!reversed)
+        {
+            _partialScrollOverflow = 0;
+            SetScrollOffset(Math.Min(_scrollOffset, Math.Max(0, MaxScrollOffset - 0.01)));
+        }
+        return true;
+    }
+
+    /// <summary>Replay residual motion after the navigation lock releases.</summary>
     public void ContinueContinuousScrollAfterNavigation()
     {
         if (_disposed || !UsesContinuousChapterScroll || _composePending || IsContinuousScrollHandoffPending) return;
@@ -181,7 +204,7 @@ public sealed partial class NativeReaderHost
     private void PreloadPreviousContinuousChapter()
     {
         _previousChapterPreviewCts?.Cancel();
-        if (!UsesContinuousChapterScroll || _content is null || _options is null) return;
+        if (SuspendCacheWarmup || !UsesContinuousChapterScroll || _content is null || _options is null) return;
         var paths = _scrollPreviousChapterPaths.Length > 0
             ? _scrollPreviousChapterPaths
             : string.IsNullOrWhiteSpace(_scrollPreviousChapterPath) ? Array.Empty<string>() : [_scrollPreviousChapterPath];
@@ -249,7 +272,7 @@ public sealed partial class NativeReaderHost
                         var lead = ComposePrev(paths[i]);
                         if (lead is null) break;
                         leading.Add(lead);
-                        cumulativeHeight += (options.MangaMode ? 0.0 : 52.0)
+                        cumulativeHeight += (options.MangaMode ? options.MangaImageGap : 52.0)
                             + MeasureContinuousContentHeight(lead.Layout, options.ViewportHeight);
                     }
                     return (first, leading);

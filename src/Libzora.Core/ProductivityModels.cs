@@ -131,6 +131,7 @@ public sealed record AppSettings
     public bool? ReaderVerticalDebugBoxesEnabled { get; init; }
     public ReaderLayoutSettings DefaultReaderLayout { get; init; } = new();
     public ReaderAppearanceSettings ReaderAppearance { get; init; } = new();
+    public ReaderCacheMode ReaderCacheMode { get; init; } = ReaderCacheMode.Smart;
     public ReaderProgressDisplayMode ReaderProgressDisplay { get; init; } = ReaderProgressDisplayMode.Chapters;
     // Reader navigation chrome stays global, including with a per-book layout.
     public double ReaderTocFontSize { get; init; } = ReaderTocDefaults.DefaultFontSize;
@@ -257,6 +258,7 @@ public sealed record AppSettings
             AutoBackupRetention = Math.Clamp(settings.AutoBackupRetention, 1, 30),
             DefaultReaderLayout = ReaderLayoutDefaults.Normalize(settings.DefaultReaderLayout ?? new ReaderLayoutSettings()),
             ReaderAppearance = ReaderAppearanceSettings.Normalize(settings.ReaderAppearance),
+            ReaderCacheMode = Enum.IsDefined(settings.ReaderCacheMode) ? settings.ReaderCacheMode : ReaderCacheMode.Smart,
             ReaderProgressDisplay = Enum.IsDefined(settings.ReaderProgressDisplay)
                 ? settings.ReaderProgressDisplay
                 : ReaderProgressDisplayMode.Chapters,

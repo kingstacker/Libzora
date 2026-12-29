@@ -324,8 +324,7 @@ public sealed partial class NativeReaderHost
             }
             else if (IsSpread)
             {
-                var spreadStart = _pageIndex - (_pageIndex % 2);
-                isOnVisiblePage = targetPage == spreadStart || targetPage == spreadStart + 1;
+                isOnVisiblePage = SpreadStart(targetPage) == _pageIndex;
             }
             else
             {

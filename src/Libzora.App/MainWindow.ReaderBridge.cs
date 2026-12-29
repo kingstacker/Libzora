@@ -101,6 +101,7 @@ public partial class MainWindow
                         ? Math.Max(0, _readerScrollWidth - _readerClientWidth)
                         : Math.Max(0, _readerScrollHeight - _readerClientHeight);
                     _readerScrollRatio = max > 0 ? Math.Clamp(_readerScrollPosition / max, 0, 1) : 0;
+                    if (IsReaderMangaMode) UpdateMangaProgressSlider();
                     if (_readerSyncedMarkerScrollArmed
                         && _readerActiveSyncedMarker is not null
                         && !_readerIsPdf
@@ -491,7 +492,15 @@ public partial class MainWindow
                         && root.TryGetProperty("direction", out var edgeDirection)
                         && edgeDirection.TryGetInt32(out var continuousDirection))
                     {
-                        TryMoveReaderChapterFromContinuousEdge(Math.Sign(continuousDirection));
+                        var step = Math.Sign(continuousDirection);
+                        if (CurrentReaderHost is NativeReaderHost { SeamlessWebtoonChapters: true } webtoon
+                            && CanScrollDesktopWebtoon(webtoon))
+                        {
+                            var carry = ReadDouble(root, step > 0 ? "carryOffset" : "carryUpDelta");
+                            if (step != 0 && double.IsFinite(carry))
+                                _ = ObserveReaderTaskAsync(AdvanceDesktopWebtoonAsync(webtoon, step, Math.Max(0, carry)));
+                        }
+                        else TryMoveReaderChapterFromContinuousEdge(step);
                     }
                     break;
                 case "pointermove":

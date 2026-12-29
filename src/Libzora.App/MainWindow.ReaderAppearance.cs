@@ -330,6 +330,10 @@ public partial class MainWindow
     {
         if (!CanUseReaderBookProfile) return;
 
+        // A pending global edit belongs to the outgoing scope, not to this book alone.
+        var saveGlobal = CancelPendingReaderLayoutApply() && !ReaderUsesBookOverride
+            ? SaveCurrentReaderPreferencesAsync(CancellationToken.None)
+            : Task.CompletedTask;
         var globalLayout = NormalizeReaderLayoutForPlatform(_appSettings.DefaultReaderLayout);
         var globalAppearance = ReaderAppearanceSettings.Normalize(_appSettings.ReaderAppearance);
         var profile = _readerBookLayoutProfile ?? new ReaderBookLayoutProfile(
@@ -346,7 +350,7 @@ public partial class MainWindow
             profile = profile with
             {
                 UseBookOverride = true,
-                Layout = GetBaseReaderLayout(),
+                Layout = _readerBaseLayout,
                 Appearance = BaseReaderAppearance
             };
         }
@@ -365,16 +369,15 @@ public partial class MainWindow
         }
 
         _readerBookLayoutProfile = ReaderBookLayoutProfile.Normalize(profile);
-        _readerBaseLayout = ReaderLayoutDefaults.ApplyPreferences(
-            _readerBookLayoutProfile.Layout,
-            globalLayout,
-            _readerBookLayoutProfile.UseBookOverride);
-        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+        SetReaderBaseLayout(_readerBookLayoutProfile.Layout);
         ApplyReaderAppearance();
         SyncReaderAppearanceControls();
         SyncReaderBookScopeControls();
-        await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-        await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
+        if (ReaderLayoutSettingsPopup.IsOpen) SyncReaderLayoutControls(_readerBaseLayout);
+        // Persist the profile itself even when disabling it; a normal preference
+        // save in global scope would leave the old override active on reopen.
+        var saveProfile = _readerData.SaveBookLayoutProfileAsync(_readerBookLayoutProfile, CancellationToken.None);
+        await Task.WhenAll(saveGlobal, saveProfile, ApplyReaderLayoutToHostsAsync(ReaderToken));
     }
 
     private async Task SaveCurrentReaderPreferencesAsync(
@@ -382,10 +385,7 @@ public partial class MainWindow
     {
         if (_readerIsPdf) return;
 
-        var layout = GetBaseReaderLayout();
-        _readerBaseLayout = layout;
-        if (!IsReaderMangaMode)
-            _readerLayout = BuildEffectiveProseLayout(layout);
+        var layout = _readerBaseLayout;
         if (ReaderUsesBookOverride)
         {
             _readerBookLayoutProfile = ReaderBookLayoutProfile.Normalize(

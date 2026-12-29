@@ -15,6 +15,7 @@ public sealed class DesktopReaderHostFactory : IReaderHostFactory
         ReaderHostFormat.Epub => new NativeReaderHost
         {
             UseCachedPaginatedRendering = true,
+            UseCachedProseScrollRendering = true,
             PaginatedChapterPreloadEnabled = true
         },
         ReaderHostFormat.Pdf => new NativePdfReaderHost(_pdfDocuments),

@@ -92,6 +92,16 @@ public partial class MainWindow
             }
         }
 
+        if (_readerActiveHost is NativeReaderHost active)
+        {
+            active.SetCacheMode(_appSettings.ReaderCacheMode);
+            active.SetHiddenPeer(false);
+        }
+        if (_readerPreloadHost is NativeReaderHost peer)
+        {
+            peer.SetCacheMode(_appSettings.ReaderCacheMode);
+            peer.SetHiddenPeer(true);
+        }
         ReaderActiveHostSlot.IsVisible = true;
         ReaderActiveHostSlot.Opacity = 1;
         ReaderActiveHostSlot.IsHitTestVisible = true;
@@ -193,7 +203,8 @@ public partial class MainWindow
             // is not guaranteed to raise NavigationCompleted, so reuse the
             // loaded document and let ApplyReaderLocationAsync perform the
             // exact anchor/offset jump after the host swap.
-            var reuse = ReaderHostHasLoadedDocument(host, target);
+            var reuse = host is not NativeReaderHost { IsContinuousScrollHandoffPending: true }
+                && ReaderHostHasLoadedDocument(host, target);
             if (host is NativeReaderHost { PaginatedChapterPreloadEnabled: true } paged && target.IsFile)
             {
                 // Move the pending window before navigation. A matching in-flight
@@ -225,7 +236,25 @@ public partial class MainWindow
             {
                 var targetIndex = FindDesktopEpubChapterIndex(doc, Path.GetFullPath(target.LocalPath));
                 if (targetIndex >= 0)
+                {
                     await prepSession.EnsureChapterReadyAsync(targetIndex, cancellationToken);
+                    if (_readerLayout is { MangaMode: true, TwoPageMode: true, FlowMode: 1 })
+                        await NativeReaderHost.PrepareSpreadNeighborsAsync(doc, targetIndex, prepSession, cancellationToken);
+                    if (host is NativeReaderHost native && CanScrollDesktopWebtoon(native))
+                    {
+                        // A chapter file alone is insufficient until its referenced
+                        // panels have been extracted by the progressive session.
+                        foreach (var neighbor in DesktopWebtoonNeighbors(doc, targetIndex, 1))
+                        {
+                            try { await prepSession.EnsureChapterReadyAsync(neighbor, cancellationToken); }
+                            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+                            {
+                                // A missing preview must not block the current chapter.
+                                break;
+                            }
+                        }
+                    }
+                }
             }
 
             var completion = new TaskCompletionSource<bool>(
@@ -299,7 +328,10 @@ public partial class MainWindow
             // TOC anchors participate in reading-position tracking.
             nativeReader.SetNavigationFragments(ReaderChapterFragments(target));
             if (host is NativeReaderHost nativeHost)
-                nativeHost.SetSpreadCompanionChapterPath(ResolveSpreadCompanionChapterPath(target));
+            {
+                ConfigureDesktopWebtoon(nativeHost, target);
+                nativeHost.SetMangaSpreadDocument(_readerDocument);
+            }
             nativeReader.Navigate(target, _readerLayout, ShouldShowReaderVerticalDebugBoxes());
             return true;
         }
@@ -330,28 +362,59 @@ public partial class MainWindow
         .Where(uri => uri is not null && ReaderNavigationLocationPolicy.TargetsSameDocument(uri, target))
         .Select(uri => uri!.Fragment);
 
-    private string? ResolveSpreadCompanionChapterPath(Uri target)
+    private bool CanScrollDesktopWebtoon(NativeReaderHost host) =>
+        IsReaderMangaVerticalScroll && _readerLayout is { MangaMode: true, FlowMode: 0, VerticalWriting: false }
+        && !host.PowerSavingMode && !IsLinuxReaderTextFallbackActive();
+
+    private static IEnumerable<int> DesktopWebtoonNeighbors(EpubReaderDocument document, int chapter, int step)
     {
-        if (_readerDocument is null || !target.IsFile) return null;
-        var targetPath = Path.GetFullPath(target.LocalPath);
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        for (var i = 0; i + 1 < _readerDocument.Chapters.Count; i++)
+        // Match the native host's bounded preview window, skipping the same
+        // auxiliary documents as explicit desktop chapter navigation.
+        var remaining = step > 0 ? 4 : 3;
+        for (var i = chapter + step; i >= 0 && i < document.Chapters.Count && remaining > 0; i += step)
         {
-            if (string.Equals(Path.GetFullPath(_readerDocument.Chapters[i]), targetPath, comparison))
-                return _readerDocument.Chapters[i + 1];
+            var path = document.Chapters[i];
+            if (IsAuxiliaryReaderChapterPath(document, path)) continue;
+            if (!IsPathInside(document.RootPath, path)) yield break;
+            yield return i;
+            remaining--;
         }
-        return null;
+    }
+
+    private void ConfigureDesktopWebtoon(NativeReaderHost host, Uri target)
+    {
+        var document = _readerDocument;
+        var chapter = document is not null && target.IsFile && CanScrollDesktopWebtoon(host)
+            ? FindDesktopEpubChapterIndex(document, Path.GetFullPath(target.LocalPath)) : -1;
+        if (chapter < 0 || document is null)
+        {
+            if (!host.SeamlessWebtoonChapters) return;
+            host.SeamlessWebtoonChapters = false;
+            host.UseCachedScrollRendering = false;
+            host.SetScrollNextChapterPaths([]);
+            host.SetScrollPreviousChapterPaths([]);
+            return;
+        }
+
+        host.SeamlessWebtoonChapters = true;
+        host.UseCachedScrollRendering = true;
+        string[] Paths(int step) => DesktopWebtoonNeighbors(document, chapter, step)
+            .Select(index => document.Chapters[index]).ToArray();
+        host.SetScrollNextChapterPaths(Paths(1));
+        host.SetScrollPreviousChapterPaths(Paths(-1));
     }
 
     private async Task PreloadNextReaderChapterAsync(CancellationToken cancellationToken)
     {
+        // The visible host already owns the adjacent layouts and decoded images.
+        if (CurrentReaderHost is NativeReaderHost { SeamlessWebtoonChapters: true }) return;
         var document = _readerDocument;
         var sourceChapterIndex = _readerChapterIndex;
-        var step = CurrentReaderHost is NativeReaderHost { IsShowingCompanionSpread: true } ? 2 : 1;
         if (document is null || HiddenReaderHost is not { } host || !IsReaderHostReady(host)
             || cancellationToken.IsCancellationRequested) return;
 
-        var targetChapterIndex = sourceChapterIndex + step;
+        var targetChapterIndex = CurrentReaderHost is NativeReaderHost active
+            ? active.AdjacentReadingChapter(sourceChapterIndex, 1) : sourceChapterIndex + 1;
         Uri? alternate = null;
         var paged = host as NativeReaderHost;
         var bidirectional = IsNativeReaderPaginated && !IsReaderMangaMode

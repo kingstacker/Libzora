@@ -127,6 +127,7 @@ public sealed partial class EpubReaderPreparationService
 
         var cacheRoot = Path.GetFullPath(Path.Combine(_paths.ReaderCache, cacheKey));
         EnsureContainedPath(_paths.ReaderCache, cacheRoot);
+        using var protection = ReaderCachePruner.Protect(cacheRoot);
         Directory.CreateDirectory(cacheRoot);
 
         var extractionReadyPath = Path.Combine(cacheRoot, ExtractionReadyFileName);
@@ -274,6 +275,14 @@ public sealed partial class EpubReaderPreparationService
             if (targetIndex + 1 < chapters.Count)
                 QueueIfPresent(chapters[targetIndex + 1]);
             QueueIfPresent(chapters[0]);
+
+            // Detection runs before Stage 2. Include only small sample markup in
+            // the sanitized batch, not its images in the opening asset list.
+            foreach (var path in EpubMangaDetector.SampleChapters(chapters))
+            {
+                if (entryByDestination[path].Length is >= 0 and <= EpubMangaDetector.FastSampleThresholdBytes)
+                    QueueIfPresent(path);
+            }
 
             var navManifestItem = manifest.Values.FirstOrDefault(item => HasToken(item.Properties, "nav"));
             string? navPath = null;
@@ -456,6 +465,7 @@ public sealed partial class EpubReaderPreparationService
 
             async Task<EpubReaderDocument> RunStage2Async(CancellationToken ct)
             {
+                using var stageProtection = ReaderCachePruner.Protect(cacheRoot);
                 const int backgroundBatchSize = 24;
                 while (remainingIndex < entriesInOrder.Count)
                 {

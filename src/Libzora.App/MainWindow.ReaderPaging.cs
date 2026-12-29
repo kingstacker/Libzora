@@ -579,29 +579,21 @@ public partial class MainWindow
             return;
         }
 
-        if (!chapterOnly
-            && host is NativeReaderHost { IsShowingCompanionSpread: true }
-            && _readerDocument is not null)
+        if (host is NativeReaderHost spreadHost && _readerDocument is not null
+            && _readerLayout is { MangaMode: true, TwoPageMode: true })
         {
-            if (direction > 0)
+            var chapter = spreadHost.AdjacentReadingChapter(_readerChapterIndex, direction);
+            if (chapter >= 0 && chapter < _readerDocument.Chapters.Count)
             {
-                if (_readerChapterIndex + 2 < _readerDocument.Chapters.Count)
-                {
-                    await MoveReaderChapterAsync(2);
-                    return;
-                }
+                if (direction < 0) HideReaderNextVolumePrompt();
+                await MoveReaderChapterAsync(direction);
+            }
+            else if (direction > 0)
+            {
                 ReaderStatusText.Text = T("已经是最后一页。");
                 TryShowReaderNextVolumePrompt();
-                return;
             }
-
-            if (direction < 0 && _readerChapterIndex > 0)
-            {
-                HideReaderNextVolumePrompt();
-                var step = _readerChapterIndex >= 2 ? -2 : -1;
-                await MoveReaderChapterAsync(step, positionAtStart: true);
-                return;
-            }
+            return;
         }
 
         if (direction > 0 && _readerDocument is not null)

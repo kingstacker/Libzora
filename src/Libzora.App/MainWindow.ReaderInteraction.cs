@@ -37,6 +37,7 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
+    // Save and edit the user's choices, never the original-style or manga projection sent to the host.
     private ReaderLayoutSettings _readerBaseLayout = NormalizeReaderLayoutForPlatform(new ReaderLayoutSettings());
     private ReaderLayoutSettings _readerLayout = BuildEffectiveProseLayout(NormalizeReaderLayoutForPlatform(new ReaderLayoutSettings()));
     private ReaderReadingStats? _readerBookReadingStats;
@@ -416,11 +417,12 @@ public partial class MainWindow
     private bool IsReaderPageComposeMode =>
         !_readerIsPdf && _readerLayout.VerticalWriting && _readerLayout.FlowMode == 1;
 
-    /// <summary>
-    /// Resolves the character offset the composed page should open at. New
-    /// page-mode saves persist the page-start character offset in
-    /// ScrollPosition; legacy pixel saves fall back to the chapter start.
-    /// </summary>
+    private void SetReaderBaseLayout(ReaderLayoutSettings settings)
+    {
+        _readerBaseLayout = NormalizeReaderLayoutForPlatform(settings);
+        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+    }
+
     private static ReaderLayoutSettings NormalizeReaderLayoutForPlatform(ReaderLayoutSettings settings)
     {
         // Vertical writing is a paginated layout on every platform, including

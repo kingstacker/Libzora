@@ -83,7 +83,7 @@ enum NativeTheme {
         return frame.minY > window.bounds.midY ? max(0, window.bounds.maxY - frame.minY) : 0
     }
 
-    private static func color(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func color(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat((value >> 16) & 0xff) / 255,

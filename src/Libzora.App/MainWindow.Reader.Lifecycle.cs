@@ -133,6 +133,7 @@ public partial class MainWindow
             finally
             {
                 Interlocked.Exchange(ref _readerCloseInProgress, 0);
+                ScheduleDesktopReaderPrune();
                 if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
                 {
                     // An in-flight pass schedules newer writes in its finally block.
@@ -335,6 +336,9 @@ public partial class MainWindow
 
     private void ReleaseReaderHosts()
     {
+        _readerMangaSliderTimer?.Stop();
+        SetReaderMangaHost(null);
+        CancelMangaProgressDrag();
         var activeHost = _readerActiveHost;
         var preloadHost = _readerPreloadHost;
         _readerActiveHost = null;
@@ -352,6 +356,8 @@ public partial class MainWindow
         ReleaseReaderHost(activeHost, ReaderActiveHostSlot);
         if (!ReferenceEquals(activeHost, preloadHost))
             ReleaseReaderHost(preloadHost, ReaderPreloadHostSlot);
+        if (activeHost is NativeReaderHost || preloadHost is NativeReaderHost)
+            NativeReaderHost.TrimSharedReaderCaches(clearAll: _appSettings.ReaderCacheMode == ReaderCacheMode.Compact);
     }
 
     private void ReleaseReaderHost(IReaderHost? host, ContentControl slot)
@@ -405,6 +411,10 @@ public partial class MainWindow
         TryApplyLinuxReaderTextFallbackState();
 
         var nativeReader = CurrentReaderHost as IReaderPositionHost;
+        // A live webtoon can already be painting the next or previous chapter
+        // while its chapter-local position still belongs to the outgoing one.
+        if (nativeReader is NativeReaderHost { SeamlessWebtoonChapters: true } webtoon
+            && (webtoon.IsContinuousScrollHandoffPending || !webtoon.IsReadingPositionInLoadedChapter)) return;
         var contentPosition = nativeReader?.CaptureContentPosition();
         if (nativeReader is not null && (contentPosition is null
             || nativeReader.Source is not { IsFile: true } source

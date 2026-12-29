@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using SkiaSharp;
 using System.Reflection;
 using Libzora.Infrastructure;
 using Libzora.Core;
@@ -9,6 +11,72 @@ namespace Libzora.Mobile.Tests;
 
 public sealed partial class ReaderPersistenceRegressionTests
 {
+    [Fact]
+    public Task ReopensWebtoonAtSavedImageWithNativeStateSubscriber() => session.Session.Dispatch(async () =>
+    {
+        using var state = await ReaderState.CreateAsync();
+        var path = Path.Combine(state.Root, "strip.epub");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            void Write(string name, string content)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(content);
+            }
+            Write("META-INF/container.xml", """
+                <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+                <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+                </rootfiles></container>
+                """);
+            Write("content.opf", """
+                <package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest>
+                <item id="c" href="strip.xhtml" media-type="application/xhtml+xml"/>
+                <item id="i" href="strip.png" media-type="image/png"/>
+                </manifest><spine><itemref idref="c"/></spine></package>
+                """);
+            Write("strip.xhtml", "<html><body><p><img src='strip.png'/></p></body></html>");
+            using var image = new SKBitmap(390, 3120);
+            image.Erase(SKColors.Orange);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var stream = zip.CreateEntry("strip.png").Open();
+            data.SaveTo(stream);
+        }
+        state.Shell.Preferences.Update(p => p.WithMangaSettings(state.File.Id,
+            new MobileMangaBookSettings { Enabled = true, Direction = (int)MobileMangaDirection.VerticalScroll }));
+        await state.Modules.Reader.Data.SaveProgressAsync(new ReaderProgressRow(state.Book.Id, state.File.Id,
+            "strip.xhtml", null, 0, 780, 25, 0, DateTimeOffset.UtcNow)
+        {
+            ContentPosition = new ReaderContentPosition { ImageIndex = 0, ImageFraction = 0.25 }
+        });
+        var reader = new ReaderPage(state.Book, state.Modules, state.Shell);
+        reader.UseNativeFrontend();
+        reader.NativeSetViewportHint(390, 844);
+        Set(reader, "_bookFile", state.File);
+        var states = new List<NativeReaderState>();
+        reader.NativeStateChanged += states.Add;
+        try
+        {
+            var open = typeof(ReaderPage).GetMethod("OpenEpubAsync", PrivateInstance)!;
+            await (Task)open.Invoke(reader, [path, "epub", Task.FromResult<IReadOnlyList<ReaderBookmark>>([]),
+                Task.CompletedTask, CancellationToken.None])!;
+            var host = Assert.IsType<NativeReaderHost>(Field("_readerHost").GetValue(reader));
+            Assert.True(states.Last().Ready);
+            Assert.True(states.Last().IsMangaVerticalScroll);
+            Assert.Equal(0.25, host.CaptureContentPosition()!.ImageFraction!.Value, 5);
+            Assert.Equal(780, host.GetScrollState().Position, 2);
+            await reader.PauseAsync();
+            var saved = await state.Modules.Reader.Data.GetProgressAsync(state.File.Id);
+            Assert.Equal(0.25, saved!.ContentPosition!.ImageFraction!.Value, 5);
+        }
+        finally
+        {
+            ((CancellationTokenSource)Field("_lifetime").GetValue(reader)!).Cancel();
+            if (Field("_epubPreparationSession").GetValue(reader) is EpubProgressiveSession preparation)
+                await preparation.DisposeAsync();
+            (Field("_readerHost").GetValue(reader) as NativeReaderHost)?.Dispose();
+        }
+    }, CancellationToken.None);
+
     [Fact]
     public Task LegacyChapterIndexRestoresAfterDuplicateCoverRemoval() => session.Session.Dispatch(async () =>
     {

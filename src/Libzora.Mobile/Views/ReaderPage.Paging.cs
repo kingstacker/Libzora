@@ -121,7 +121,7 @@ public partial class ReaderPage
             }
             if (!_isPdf && _readerHost is NativeReaderHost current && !current.CanTurn(direction))
             {
-                var target = _epubDocument is null ? -1 : ResolveReadingChapter(_chapterIndex + direction, direction);
+                var target = _epubDocument is null ? -1 : ResolveReadingChapter(current.AdjacentReadingChapter(_chapterIndex, direction), direction);
                 if (_epubDocument is null || target < 0 || target >= _epubDocument.Chapters.Count)
                 {
                     ShowEdgeNotice(direction);
@@ -150,7 +150,7 @@ public partial class ReaderPage
                 if (_readerHost is not NativeReaderHost host) return false;
                 if (!host.TurnPage(direction))
                 {
-                    await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: direction < 0, direction);
+                    await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), fromEnd: direction < 0, direction);
                     TraceChapterTurnStage("animation_ready", direction, turnStarted);
                 }
                 contentSwitched.TrySetResult();
@@ -192,7 +192,7 @@ public partial class ReaderPage
         async Task NavigateAsync()
         {
             _turning = true;
-            try { await GoToChapterAsync(host, _chapterIndex + direction, direction < 0, direction); }
+            try { await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), direction < 0, direction); }
             finally { _turning = false; }
         }
         try
@@ -263,7 +263,7 @@ public partial class ReaderPage
                 else ShowEdgeNotice(direction);
             }
             else if (_readerHost is NativeReaderHost host)
-                await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: false, direction);
+                await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), fromEnd: false, direction);
             ScheduleSpeechRestartAfterNavigation();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

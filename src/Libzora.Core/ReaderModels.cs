@@ -233,7 +233,7 @@ public sealed record ReaderLayoutSettings(
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; init; }
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ReaderTypographyMode TypographyMode { get; init; }
 
     // Keep this as an initialized property instead of a new positional
@@ -279,6 +279,24 @@ public sealed record ReaderLayoutSettings(
     /// <summary>Right-to-left page order for manga two-page spreads and navigation.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool MangaRightToLeft { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaCoverAlone { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaSmartSpread { get; init; } = true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaSpreadOffset { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaFitMode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaImageGap { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaContrast { get; init; } = 100;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaSharpness { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaAutoScrollSpeed { get; init; } = 40;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double MangaZoom { get; init; } = 1;
 }
 
 /// <summary>Reading direction when reading comic/manga books.</summary>
@@ -300,6 +318,15 @@ public sealed record MangaBookSettings
     public bool AutoCrop { get; init; }
     public bool BlackBackground { get; init; }
     public bool TwoPageSpread { get; init; }
+    public bool CoverAlone { get; init; }
+    public bool SmartSpread { get; init; } = true;
+    public bool SpreadOffset { get; init; }
+    public int FitMode { get; init; }
+    public int ImageGap { get; init; }
+    public int Contrast { get; init; } = 100;
+    public int Sharpness { get; init; }
+    public int AutoScrollSpeed { get; init; } = 40;
+    public double Zoom { get; init; } = 1;
     public MangaReadingDirection? LastPaginatedDirection { get; init; }
 
     public static MangaBookSettings Normalize(MangaBookSettings? settings)
@@ -317,7 +344,13 @@ public sealed record MangaBookSettings
         return settings with
         {
             Direction = direction,
-            LastPaginatedDirection = lastPaginated
+            LastPaginatedDirection = lastPaginated,
+            FitMode = settings.FitMode is 1 or 2 ? settings.FitMode : 0,
+            ImageGap = Math.Clamp(settings.ImageGap, 0, 40),
+            Contrast = Math.Clamp(settings.Contrast, 50, 150),
+            Sharpness = Math.Clamp(settings.Sharpness, 0, 100),
+            AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200),
+            Zoom = double.IsFinite(settings.Zoom) ? Math.Clamp(settings.Zoom, 1, 4) : 1
         };
     }
 }
@@ -414,6 +447,7 @@ public static class ReaderLayoutDefaults
         var verticalWriting = !settings.MangaMode && settings.VerticalWriting;
         return settings with
         {
+            TypographyMode = Enum.IsDefined(settings.TypographyMode) ? settings.TypographyMode : ReaderTypographyMode.Smart,
             FontScale = fontScale,
             LineHeight = lineHeight,
             MaxWidth = maxWidth,

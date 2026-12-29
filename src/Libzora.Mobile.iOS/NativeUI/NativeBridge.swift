@@ -38,6 +38,8 @@ struct MobilePreferences: Codable, Equatable {
     var stackBookSeries = true
     var previewTxtImport: Bool? = false
     var precacheOnImport: Bool? = true
+    /// 0 = Smart, 1 = Compact, 2 = Performance. Older snapshots omit this field.
+    var readerCacheMode: Int? = 0
     var manualBookReadingStatuses: [String: Int]?
     var collectionsView = false
     var pdfZoom = 1.0
@@ -48,6 +50,16 @@ struct MobilePreferences: Codable, Equatable {
     var mangaDirection = 0
     var mangaAutoCrop = false
     var mangaBlackBackground = false
+    var mangaCoverAlone = false
+    var mangaSmartSpread = true
+    var mangaSpreadOffset = false
+    var mangaTwoPageInLandscape = false
+    var mangaFitMode = 0
+    var mangaImageGap = 0
+    var mangaContrast = 100
+    var mangaSharpness = 0
+    var mangaAutoScrollSpeed = 40
+    var mangaZoom = 1.0
     var sort = 0
     var readerTheme = 0
     var readerThemeFollowsAppearance = true
@@ -58,6 +70,7 @@ struct MobilePreferences: Codable, Equatable {
     var readerLineHeight = 1.75
     var readerParagraphSpacing = 0.0
     var readerBodyPadding = 24.0
+    var readerPageTabMode = 0
     var readerParagraphIndent = false
     var readerHyphenation = true
     var readerAlignLeft = false
@@ -155,6 +168,7 @@ struct ReaderSnapshot: Decodable, Equatable {
     var navigationRevision: Int64?
     var isManga = false
     var isMangaVerticalScroll = false
+    var isMangaAutoScrolling = false
     var presentationFrameReady = false
     var presentationFrameRevision: Int64 = 0
     var isDownloading: Bool?
@@ -429,7 +443,11 @@ final class NativeStore: ObservableObject {
         // SwiftUI starts locale-dependent tasks as soon as the optimistic
         // selection changes. Wait until managed preferences have caught up.
         // The save command itself and its library refresh must never wait here.
-        if Self.localizedCommands.contains(command) {
+        // A queued comic edit belongs to the current file. Finish it before the
+        // managed reader is detached or replaced, including widget-driven opens.
+        let switchingComic = (command == "reader.close" || command == "reader.open")
+            && preferenceEdits.changes.keys.contains(where: { $0.hasPrefix("manga") })
+        if Self.localizedCommands.contains(command) || switchingComic {
             while let saving = preferenceSaveTask {
                 await saving.value
                 try Task.checkCancellation()
@@ -530,6 +548,7 @@ final class NativeStore: ObservableObject {
             else { perform { try await self.refreshLibrary() } }
         case "confirm": if let prompt = event.prompt { self.prompt = prompt; NativeAlerts.confirm(prompt, store: self) }
         case "confirmDismissed": if let id = event.id { NativeAlerts.dismissPrompt(id); if prompt?.id == id { prompt = nil } }
+        case "readerPageTabs": session.pageTabs.visible = event.pageTabs ?? []
         case "readerDialog": session.dialog = event.dialog
         case "readerMedia": session.media = event.media
         case "readerFootnote":

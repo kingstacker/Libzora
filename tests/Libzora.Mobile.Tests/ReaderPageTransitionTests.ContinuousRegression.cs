@@ -332,6 +332,31 @@ public sealed partial class ReaderPageTransitionTests
     }, CancellationToken.None);
 
     [Fact]
+    public Task WebtoonSavesOriginalImageAcrossSlicesAndReopensInPagedMode() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([3500, 1510, 1770], webtoon: true);
+        var host = fixture.Host;
+        var strip = GetField<ReaderLayoutSettings>(fixture.Reader, "_layout");
+        var paged = strip with { FlowMode = 1 };
+        host.ScrollByPixel(1020);
+        Assert.True(host.CurrentPage > 0);
+        await fixture.Reader.PauseAsync();
+        var row = Assert.IsType<ReaderProgressRow>(await fixture.Modules.Reader.Data.GetProgressAsync(fixture.FileId));
+        Assert.Equal(1020, row.ScrollPosition);
+        var saved = Assert.IsType<ReaderContentPosition>(row.ContentPosition);
+        Assert.Equal(0, saved.ImageIndex);
+        Assert.Equal(1020 / fixture.NextStart, saved.ImageFraction!.Value, 6);
+
+        await fixture.Navigate(0);
+        await host.Configure(paged, row.ScrollPosition, null, true, false, saved);
+        Assert.Equal(0, host.CurrentPage);
+        Assert.Equal(saved.ImageFraction, host.CaptureContentPosition()!.ImageFraction);
+        await host.Configure(strip, 0, null, false, false);
+        Assert.Equal(1020, host.GetScrollState().Position, 3);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
     public Task WebtoonReversalDoesNotSkipAShortStripOrOverscrollTheBeginning() => session.Session.Dispatch<bool>(async () =>
     {
         await using var fixture = await ScrollFixture.Create([540, 1420, 1100], webtoon: true);
@@ -359,10 +384,7 @@ public sealed partial class ReaderPageTransitionTests
     {
         await using var fixture = await ScrollFixture.Create([3500, 1510, 1770], webtoon: true);
         var nextImage = Path.Combine(fixture.Root, "1.png");
-        var fields = BindingFlags.Static | BindingFlags.NonPublic;
-        var cache = (System.Collections.IDictionary)typeof(NativeReaderHost).GetField("ImageCache", fields)!.GetValue(null)!;
-        var cacheLock = typeof(NativeReaderHost).GetField("ImageCacheLock", fields)!.GetValue(null)!;
-        bool IsWarm() { lock (cacheLock) return cache.Contains(nextImage); }
+        bool IsWarm() => fixture.Host.IsMangaImageWarm(nextImage);
 
         Assert.False(IsWarm());
         var host = fixture.Host;

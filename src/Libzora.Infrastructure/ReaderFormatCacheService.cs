@@ -43,6 +43,7 @@ public sealed class ReaderFormatCacheService
         var destination = Path.GetFullPath(Path.Combine(_cacheDirectory, $"{cacheVersion}-{format}-{cacheKey}.epub"));
         var readyMarker = destination + ".ready";
         EnsureContainedPath(destination);
+        using var protection = ReaderCachePruner.Protect(destination);
         if (IsFastReadyUsable(destination, readyMarker))
         {
             TouchReadyMarker(readyMarker);
@@ -109,7 +110,8 @@ public sealed class ReaderFormatCacheService
         var parts = stem.Split('-', 3);
         if (parts.Length != 3 || parts[2].Length != 64 || !parts[2].All(Uri.IsHexDigit))
             return false;
-        sha256 = parts[2].ToLowerInvariant();
+        if (parts[0].Length < 2 || parts[0][0] != 'v' || !parts[0].Skip(1).All(char.IsAsciiDigit))
+            return false;
         var expectedVersion = parts[1].ToLowerInvariant() switch
         {
             "azw3" => Azw3CacheVersion,
@@ -117,8 +119,9 @@ public sealed class ReaderFormatCacheService
             "mobi" => CacheVersion,
             _ => null
         };
-        return expectedVersion is not null
-            && string.Equals(parts[0], expectedVersion, StringComparison.Ordinal);
+        if (expectedVersion is null) return false;
+        sha256 = parts[2].ToLowerInvariant();
+        return string.Equals(parts[0], expectedVersion, StringComparison.Ordinal);
     }
 
     private static void TouchReadyMarker(string readyMarker)

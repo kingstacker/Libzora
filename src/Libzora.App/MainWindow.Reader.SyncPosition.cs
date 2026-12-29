@@ -304,6 +304,7 @@ public partial class MainWindow
 
         if (local.ContentPosition is { } lp && remote.ContentPosition is { } rp)
         {
+            if (lp.CompareImagePosition(rp) is { } imageOrder) return imageOrder > 0;
             if (lp.ImageIndex is { } li && rp.ImageIndex is { } ri && li != ri)
                 return li > ri;
             if (lp.TextOffset >= 0 && rp.TextOffset >= 0 && lp.TextOffset != rp.TextOffset)
@@ -332,6 +333,7 @@ public partial class MainWindow
         }
         if (local.ContentPosition is { } lp && remote.ContentPosition is { } rp)
         {
+            if (lp.CompareImagePosition(rp) is { } imageOrder) return imageOrder == 0;
             if (lp.ImageIndex != rp.ImageIndex) return false;
             if (lp.TextOffset != rp.TextOffset) return false;
             if (lp.TextOffset >= 0 || lp.ImageIndex is not null) return true;

@@ -43,6 +43,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         || settings.TwoPageMode != _settings.TwoPageMode
         || settings.MangaMode != _settings.MangaMode
         || settings.MangaAutoCrop != _settings.MangaAutoCrop
+        || settings.MangaRightToLeft != _settings.MangaRightToLeft
+        || settings.MangaCoverAlone != _settings.MangaCoverAlone
+        || settings.MangaSmartSpread != _settings.MangaSmartSpread
+        || settings.MangaSpreadOffset != _settings.MangaSpreadOffset
+        || settings.MangaImageGap != _settings.MangaImageGap
         || Math.Abs(settings.BodyPadding - _settings.BodyPadding) > 0.001
         || settings.BodyBottomPadding != _settings.BodyBottomPadding;
 
@@ -133,7 +138,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? _scrollNextChapterPaths
             : string.IsNullOrWhiteSpace(_scrollNextChapterPath) ? Array.Empty<string>() : [_scrollNextChapterPath];
         var reusablePreviews = SnapshotContinuousPreviews(outgoingChapter);
-        var isSpread = IsSpread;
+        var spreadDocument = _spreadDocument;
         _ = Dispatcher.UIThread.InvokeAsync(async () =>
         {
             TypesetEngine? navigationEngine = null;
@@ -163,18 +168,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                         PaginatedComposeStarting?.Invoke(chapterPath, !stopAfter.HasValue, navigationToken);
                     var layout = paginatedChapter?.Layout ?? cachedChapter?.Layout ?? navigationEngine.Compose(content, options, navigationToken,
                         anchorPageStart ? readingAnchor?.TextOffset : null, stopAfter);
-                    var companionLayout = ComposeSpreadCompanion(
-                        isSpread,
-                        companionChapterPath,
-                        options,
-                        layout,
-                        navigationEngine,
-                        navigationToken);
+                    var spread = MangaSpreadPlan.Create(spreadDocument, companionChapterPath, settings,
+                        content, layout, navigationEngine, navigationToken);
                     var scrollNext = ComposeScrollNextChapters(scrollNextChapterPaths, options, settings,
                         navigationEngine, navigationToken, reusablePreviews);
                     var paginatedWeight = paginatedIdentity is null ? 0
                         : paginatedChapter?.Weight ?? EstimatePaginatedWeight(content, layout);
-                    return (content, options, layout, companionLayout, scrollNext, paginatedWeight);
+                    return (content, options, layout, spread, scrollNext, paginatedWeight);
                 }, navigationToken);
 
                 navigationToken.ThrowIfCancellationRequested();
@@ -222,7 +222,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _loadedFootnoteFragment = string.IsNullOrWhiteSpace(fragment) ? null : NormalizeFragment(fragment);
                 _options = composed.options;
                 _layout = composed.layout;
-                _spreadCompanionLayout = composed.companionLayout;
+                _spread = composed.spread;
+                ApplyMangaSpreadNeighbors();
                 _scrollNextChapterPreview = composed.scrollNext.First;
                 _scrollNextChapterLayout = composed.scrollNext.First?.Layout;
                 _scrollNextChapterLayoutPath = composed.scrollNext.First?.Path;
@@ -270,7 +271,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     _scrollOffset = 0;
                 }
                 _lastPrefetchedSlice = -1;
-                ResetMangaZoom();
+                RestoreMangaZoom();
                 var (currentWidth, currentHeight) = ResolveComposeViewportSize();
                 if (Math.Abs(width - currentWidth) > 0.01
                     || Math.Abs(height - currentHeight) > 0.01)
@@ -288,6 +289,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 if (_disposed || version != Volatile.Read(ref _navigationVersion)) return;
                 ApplyPendingPosition();
                 PrefetchVisibleImages();
+                if (_settings.MangaMode)
+                {
+                    await PrepareMangaFrameAsync(navigationToken);
+                    if (_disposed || version != Volatile.Read(ref _navigationVersion)) return;
+                }
                 InvalidateVisual();
                 EmitScroll();
                 NavigationCompleted?.Invoke(this, new ReaderNavigationCompletedEventArgs(navigationSource, true));
@@ -417,27 +423,6 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
     }
 
-    private static ChapterLayout? ComposeSpreadCompanion(
-        bool isSpread,
-        string? companionPath,
-        TypesetLayoutOptions options,
-        ChapterLayout primaryLayout,
-        TypesetEngine engine,
-        CancellationToken cancellationToken)
-    {
-        if (!isSpread
-            || !options.MangaMode
-            || primaryLayout.Pages.Count != 1
-            || string.IsNullOrWhiteSpace(companionPath)
-            || !File.Exists(companionPath))
-        {
-            return null;
-        }
-
-        var content = NativeReaderChapterContentCache.Shared.Load(companionPath, options.ParagraphIndent, null, cancellationToken);
-        return engine.Compose(content, options, cancellationToken);
-    }
-
     private (ContinuousChapterPreview? First, List<ContinuousChapterPreview> Trailing) ComposeScrollNextChapters(
         IReadOnlyList<string> nextChapterPaths,
         TypesetLayoutOptions options,
@@ -488,7 +473,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             var next = ComposeOne(nextChapterPaths[index]);
             if (next is null) break;
             trailing.Add(next);
-            cumulativeHeight += (options.MangaMode ? 0.0 : 52.0)
+            cumulativeHeight += (options.MangaMode ? options.MangaImageGap : 52.0)
                 + MeasureContinuousContentHeight(next.Layout, options.ViewportHeight);
         }
         return (first, trailing);
@@ -818,6 +803,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             CjkLatinSpacing = settings.CjkLatinSpacing,
             MangaMode = mangaMode,
             MangaAutoCrop = mangaMode && settings.MangaAutoCrop,
+            MangaImageGap = mangaMode && settings.FlowMode == 0 ? Math.Clamp(settings.MangaImageGap, 0, 40) : 0,
             SeamlessImageScroll = mangaMode && settings.FlowMode == 0,
             ContinuousScroll = continuousScroll,
             ViewportWidth = (float)width,

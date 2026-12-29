@@ -36,6 +36,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        SetMangaAutoScroll(false);
         // Only a genuine double-click supersedes the deferred first click.
         // Cancelling on every press swallowed the first of two independent
         // single clicks that happened to land within the double-click window.
@@ -137,7 +138,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             UpdateAnnotationHover(position);
             if (_settings.MangaMode)
             {
-                var desired = _mangaZoom > 1.01 ? StandardCursorType.SizeAll : StandardCursorType.Arrow;
+                var desired = CanPanManga ? StandardCursorType.SizeAll : StandardCursorType.Arrow;
                 Cursor = new Cursor(desired);
             }
             return;
@@ -149,7 +150,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (_settings.MangaMode && (_mangaZoom > 1.01 || IsScroll))
+        if (_settings.MangaMode && (CanPanManga || IsScroll))
         {
             if (!_pointerDragStarted)
             {
@@ -163,7 +164,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             if (_pointerDragStarted && hadPreviousPosition)
             {
                 var delta = position - previousPosition;
-                if (_mangaZoom > 1.01)
+                if (CanPanManga)
                     PanMangaBy(new Vector(-delta.X, -delta.Y));
                 else if (IsScroll)
                     ScrollByPixelCore(-delta.Y, userInitiated: true);
@@ -333,7 +334,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         _selecting = false;
-        if (_settings.MangaMode && wasDrag && (_mangaZoom > 1.01 || IsScroll))
+        if (_settings.MangaMode && wasDrag && (CanPanManga || IsScroll))
         {
             _selecting = false;
             _pointerDownOffset = -1;
@@ -458,6 +459,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
+        SetMangaAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;
@@ -471,7 +473,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             e.Handled = true;
             return;
         }
-        if (_settings.MangaMode && _mangaZoom > 1.01)
+        if (CanPanManga)
         {
             if ((e.KeyModifiers & KeyModifiers.Shift) != 0 || Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y))
             {
@@ -512,6 +514,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        SetMangaAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;

@@ -183,6 +183,8 @@ public partial class ReaderPage : UserControl
 
     private bool ResolveViewportLandscape()
     {
+        // Plus-sized phones also exceed 760pt in landscape. Only iPads offer manga spreads.
+        if (IsMangaMode && _usesNativeFrontend && !_nativeTablet) return false;
         if (_usesNativeFrontend && _nativeViewportHint is { Width: > 0, Height: > 0 } hint)
             return hint.Width > hint.Height && hint.Width >= 760;
         var slot = ReaderHostSlot.Bounds;
@@ -212,7 +214,9 @@ public partial class ReaderPage : UserControl
         var original = typography == ReaderTypographyMode.Original;
         var verticalScrollManga = mangaMode && preferences.MangaDirection == (int)MobileMangaDirection.VerticalScroll;
         var verticalWriting = !mangaMode && preferences.ReaderVerticalWriting;
-        var twoPageMode = !mangaMode && !verticalWriting && isLandscape && preferences.ReaderTwoPageInLandscape;
+        var twoPageMode = isLandscape && (mangaMode
+            ? !verticalScrollManga && preferences.MangaTwoPageInLandscape
+            : !verticalWriting && preferences.ReaderTwoPageInLandscape);
         var flowMode = mangaMode
             ? (verticalScrollManga ? 0 : 1)
             : (twoPageMode ? 1 : (preferences.ReaderFlowMode == 0 ? 0 : 1));
@@ -229,7 +233,17 @@ public partial class ReaderPage : UserControl
             TypographyMode = typography,
             ParagraphSpacing = original ? 0 : preferences.ReaderParagraphSpacing,
             MangaMode = mangaMode,
-            MangaAutoCrop = mangaMode && preferences.MangaAutoCrop
+            MangaAutoCrop = mangaMode && preferences.MangaAutoCrop,
+            MangaRightToLeft = mangaMode && preferences.MangaDirection == (int)MobileMangaDirection.RightToLeft,
+            MangaCoverAlone = mangaMode && preferences.MangaCoverAlone,
+            MangaSmartSpread = !mangaMode || preferences.MangaSmartSpread,
+            MangaSpreadOffset = mangaMode && preferences.MangaSpreadOffset,
+            MangaFitMode = mangaMode && !verticalScrollManga ? preferences.MangaFitMode : 0,
+            MangaImageGap = verticalScrollManga ? preferences.MangaImageGap : 0,
+            MangaContrast = mangaMode ? preferences.MangaContrast : 100,
+            MangaSharpness = mangaMode ? preferences.MangaSharpness : 0,
+            MangaAutoScrollSpeed = verticalScrollManga ? preferences.MangaAutoScrollSpeed : 40,
+            MangaZoom = mangaMode ? preferences.MangaZoom : 1
         });
         // Applied after Normalize: a phone reads better with a narrower column
         // than the desktop's 24-point floor allows, and manga fills edge to edge.

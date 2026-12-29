@@ -11,9 +11,21 @@ namespace Libzora;
 
 public sealed partial class NativeReaderHost
 {
-    /// <summary>Opt-in for the iOS native frontend. Other reader heads retain their existing painter.</summary>
-    public bool UseCachedScrollRendering { get; set; }
-    private bool CanUseCachedScroll => UseCachedScrollRendering && UsesContinuousChapterScroll && _mangaZoom <= 1.01;
+    /// <summary>Opt-in for native iOS scrolling and desktop webtoons.</summary>
+    public bool UseCachedScrollRendering
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (!value) RetireScrollTiles();
+        }
+    }
+    internal bool UseCachedProseScrollRendering { get; init; }
+    private bool UseScrollPaintOptimizations => UseCachedScrollRendering
+        || UseCachedProseScrollRendering && IsContinuousProseScroll;
+    private bool CanUseCachedScroll => UseScrollPaintOptimizations && UsesContinuousChapterScroll && _mangaZoom <= 1.01;
     private NativeReaderScrollTileCache? _scrollTiles;
     private long _scrollPaintRevision;
     private ScrollScene? _scrollRenderScene;
@@ -27,7 +39,6 @@ public sealed partial class NativeReaderHost
     private readonly List<(int Index, WriteableBitmap Bitmap)> _visibleScrollTiles = new(16);
     private int _tileScrollDirection = 1;
     private const int ScrollTileHeightDip = 128;
-    private const long ScrollTileBudget = 32L * 1024 * 1024;
 
     private sealed record ScrollScene(ChapterLayout Layout, ChapterLayout? Previous, ChapterLayout? Next,
         double PreviousOrigin, double NextOrigin, double Width, double PageHeight, double Scale,
@@ -38,6 +49,11 @@ public sealed partial class NativeReaderHost
         _bitmapDirty = true;
         ++_scrollPaintRevision;
         ClearPaginatedPixels();
+        ClearScrollPixels();
+    }
+
+    private void ClearScrollPixels()
+    {
         _scrollTilePrewarmTimer?.Stop();
         _scrollTiles?.Clear();
         _scrollRenderScene = null;
@@ -46,20 +62,28 @@ public sealed partial class NativeReaderHost
         _scrollPrewarmReady = false;
     }
 
+    private void RetireScrollTiles()
+    {
+        if (_scrollTiles is not { } retired) return;
+        ClearScrollPixels();
+        _scrollTiles = null;
+        // On fallback or stop there may never be a next BeginDraw to free
+        // retired bitmaps. Let queued draw operations consume them first.
+        Dispatcher.UIThread.Post(retired.Dispose, DispatcherPriority.ApplicationIdle);
+    }
+
     private bool TryRenderCachedScroll(DrawingContext context)
     {
-        try { return TryRenderCachedScrollCore(context); }
+        try
+        {
+            if (TryRenderCachedScrollCore(context)) return true;
+            if (_scrollTiles is not null) RetireScrollTiles();
+            return false;
+        }
         catch
         {
-            // Any platform-specific raster failure must degrade to the proven
-            // full-page painter. Retire textures after queued draw operations.
-            if (_scrollTiles is { } retired)
-                Dispatcher.UIThread.Post(retired.Dispose, DispatcherPriority.ApplicationIdle);
-            _scrollTiles = null;
-            _scrollTilePrewarmTimer?.Stop();
-            _scrollPrewarmTileIndex = int.MinValue;
-            _scrollPrewarmScene = null;
-            _scrollPrewarmReady = false;
+            // Any platform-specific raster failure must degrade to the proven full-page painter.
+            RetireScrollTiles();
             return false;
         }
         finally { _visibleScrollTiles.Clear(); }
@@ -67,7 +91,7 @@ public sealed partial class NativeReaderHost
 
     private bool TryRenderCachedScrollCore(DrawingContext context)
     {
-        if (!CanUseCachedScroll || _layout is null || _options is null
+        if (!AllowRasterCache || !CanUseCachedScroll || _layout is null || _options is null
             || _disposed || Bounds.Width < 1 || Bounds.Height < 1) return false;
         if (!_settings.MangaMode && (_prosePrefetchRevision != _continuousRunwayVersion
             || _prosePrefetchSlice != (int)Math.Floor(_scrollOffset * 2 / Math.Max(1, ScrollPageHeight))))
@@ -75,19 +99,36 @@ public sealed partial class NativeReaderHost
         var scale = CurrentScaling;
         var pixelWidth = Math.Max(1, (int)Math.Ceiling(Bounds.Width * scale));
         var tilePixels = Math.Max(1, (int)Math.Floor(ScrollTileHeightDip * scale));
+        // Desktop mouse selection invalidates the ink on every drag event.
+        // Keep the single live bitmap until the selection is cleared.
+        if (UseCachedProseScrollRendering && (_composePending || _selecting || _selectionStart >= 0
+            || !NativeReaderScrollTileCache.FitsDesktopViewport(pixelWidth, Bounds.Height * scale, tilePixels)))
+            return false;
         var tileHeight = tilePixels / scale;
         var first = (int)Math.Floor(_scrollOffset / tileHeight);
-        var last = (int)Math.Floor((_scrollOffset + Bounds.Height - 1 / scale) / tileHeight);
+        var last = UseCachedProseScrollRendering
+            ? (int)Math.Ceiling((_scrollOffset + Bounds.Height) / tileHeight) - 1
+            : (int)Math.Floor((_scrollOffset + Bounds.Height - 1 / scale) / tileHeight);
         var bytes = (long)pixelWidth * (tilePixels + 2) * 4;
-        if (bytes * (last - first + 1) > ScrollTileBudget) return false;
-        if (!double.IsFinite(_scrollOffset) || last - first > 16) return false;
+        if (!double.IsFinite(_scrollOffset) || last - first >= NativeReaderScrollTileCache.MaxVisibleTiles
+            || bytes * (last - first + 1) > NativeReaderScrollTileCache.DefaultBudget) return false;
         var scene = new ScrollScene(_layout,
             HasPreviousContinuousPreview ? _scrollPreviousChapterPreview?.Layout : null,
             HasNextContinuousPreview ? _scrollNextChapterLayout : null,
             ContinuousPreviousChapterStartY, ContinuousNextChapterStartY,
             Bounds.Width, ScrollPageHeight, scale, _paintTheme, _scrollPaintRevision, _continuousRunwayVersion);
-        _scrollTiles ??= new NativeReaderScrollTileCache(ScrollTileBudget);
-        _scrollTiles.BeginDraw(scene, first, last);
+        // Keep the viewport plus a small reversal window, not a trail of every
+        // tile visited since opening. Reserve one extra row for partial edges.
+        var rows = (int)Math.Ceiling(Bounds.Height / tileHeight) + 1;
+        var budget = ReadingCacheMode switch
+        {
+            ReaderCacheMode.Compact => Math.Min(rows * bytes, 16L * MiB),
+            ReaderCacheMode.Performance => NativeReaderScrollTileCache.DefaultBudget,
+            _ => Math.Min((rows + 2) * bytes, (UseCachedScrollRendering ? 24L : 32L) * MiB)
+        };
+        if (rows * bytes > budget) return false;
+        _scrollTiles ??= new NativeReaderScrollTileCache();
+        _scrollTiles.BeginDraw(scene, first, last, budget);
         var sameChapter = ReferenceEquals(_scrollRenderScene?.Layout, _layout);
         _scrollRenderScene = scene;
         for (var index = first; index <= last; index++)
@@ -129,7 +170,8 @@ public sealed partial class NativeReaderHost
         _scrollTilePrewarmTimer?.Stop();
         // With only enough space for visible tiles, never schedule an idle
         // redraw loop. A failed speculative draw waits for another real frame.
-        if (!PowerSavingMode && !_scrollTiles.Contains(prewarmIndex) && _scrollTiles.CanStore(bytes)
+        if (!PowerSavingMode && !SuspendCacheWarmup && ReadingCacheMode != ReaderCacheMode.Compact
+            && !_scrollTiles.Contains(prewarmIndex) && _scrollTiles.CanStore(bytes)
             && (_tileScrollDirection > 0
                 ? prewarmIndex * tileHeight < MaxContinuousScrollOffset + Bounds.Height
                 : (prewarmIndex + 1) * tileHeight > ContinuousPreviousRunwayStartY))
@@ -137,7 +179,6 @@ public sealed partial class NativeReaderHost
             if (ready)
             {
                 _paintingSpeculativeTile = true;
-                _missingSpeculativeImage = false;
                 try { CreateScrollTile(prewarmIndex, scene, pixelWidth, tilePixels); }
                 finally { _paintingSpeculativeTile = false; }
             }
@@ -164,12 +205,18 @@ public sealed partial class NativeReaderHost
                 surface.Canvas.Clear(SKColors.Transparent);
                 surface.Canvas.Scale((float)scene.Scale);
                 var height = tilePixels / scene.Scale;
+                _missingSpeculativeImage = false;
                 PaintScrollContent(surface.Canvas, index * height - 1 / scene.Scale, height + 2 / scene.Scale);
                 surface.Canvas.Flush();
             }
-            // A cold image must be resolved on a real paint. Never cache its placeholder.
-            if ((!_paintingSpeculativeTile || !_missingSpeculativeImage)
-                && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            if (!_missingSpeculativeImage && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            // An asynchronous image can be cold even during a real paint. Keep
+            // the rest of this frame visible but don't cache a partial tile.
+            if (_missingSpeculativeImage && !_paintingSpeculativeTile)
+            {
+                _scrollTiles.RetireAfterDraw(bitmap);
+                return bitmap;
+            }
         }
         catch
         {

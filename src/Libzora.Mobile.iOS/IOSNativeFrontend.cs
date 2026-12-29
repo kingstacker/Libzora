@@ -130,11 +130,23 @@ internal sealed partial class IOSNativeFrontend
             if (shell.Services.BackgroundWork is { } background) background.Run(() => PauseReaderAndPublishWidgetsAsync(reader));
             else _ = PauseReaderAndPublishWidgetsAsync(reader);
         }));
+        // Do not purge for transient interruptions such as Control Center.
+        void TrimCaches(bool backgrounded)
+        {
+            if (_reader is { } reader) reader.TrimReaderCaches(backgrounded);
+            else NativeReaderHost.TrimSharedReaderCaches(clearAll: true);
+        }
+        _observers.Add(UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) =>
+        {
+            PauseWarmupForMemoryWarning();
+            TrimCaches(backgrounded: false);
+        }));
         _observers.Add(UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
         {
             checkAccountsOnActivation = true;
             shell.SetRealtimeSyncForeground(false);
             PauseReaderSurfaceRendering(_reader);
+            TrimCaches(backgrounded: true);
             shell.RequestBackgroundPendingSync();
         }));
 
@@ -546,7 +558,10 @@ internal sealed partial class IOSNativeFrontend
                 {
                     var previous = _shell.Preferences.Current;
                     var preferences = Read(args.GetProperty("preferences"), previous, IOSNativeJsonContext.Default.MobilePreferences);
-                    _shell.Preferences.UpdateAndSave(_ => NormalizePreferences(preferences));
+                    // Swift edits only the active projection. Keep the managed per-file history
+                    // intact, including defaults on records written by older app versions.
+                    var normalized = NormalizePreferences(preferences with { MangaBooks = previous.MangaBooks });
+                    _shell.Preferences.UpdateAndSave(_ => _reader?.RememberActiveMangaPreferences(normalized) ?? normalized);
                     if (!previous.OnboardingAccepted && _shell.Preferences.Current.OnboardingAccepted)
                     {
                         IOSMobileHost.OnboardingAccepted();
@@ -559,6 +574,8 @@ internal sealed partial class IOSNativeFrontend
                         await _readerCacheWarmup.SetEnabledAsync(savedPreferences.PrecacheOnImport);
                         UpdateReaderCacheWarmupState();
                     }
+                    if (previous.ReaderCacheMode != savedPreferences.ReaderCacheMode)
+                        await ApplyReaderCacheModeAsync();
                     if (previous.UiLanguage != savedPreferences.UiLanguage || previous.UiFont != savedPreferences.UiFont)
                         _shell.UiLanguage?.Refresh();
                     if (previous.ThemeMode != savedPreferences.ThemeMode) _shell.ApplyThemeMode();
@@ -570,6 +587,7 @@ internal sealed partial class IOSNativeFrontend
                         {
                             UiLanguage = _shell.Preferences.Current.UiLanguage,
                             UiFont = _shell.Preferences.Current.UiFont,
+                            ReaderPageTabMode = savedPreferences.ReaderPageTabMode,
                             OnboardingAccepted = _shell.Preferences.Current.OnboardingAccepted,
                             PrecacheOnImport = _shell.Preferences.Current.PrecacheOnImport
                         }) != _shell.Preferences.Current)
@@ -599,17 +617,40 @@ internal sealed partial class IOSNativeFrontend
                         UserRequestedDownload = Flag(args, "userRequestedDownload")
                     };
                     var sessionId = _readerSessionId;
+                    var page = _reader;
+                    NativePageTab[] visibleTabs = [];
+                    void UpdatePageTabs()
+                    {
+                        if (_reader != page) return;
+                        var tabs = page.NativeVisiblePageTabs();
+                        if (visibleTabs.Length == tabs.Count && (tabs.Count == 0 || visibleTabs.SequenceEqual(tabs))) return;
+                        visibleTabs = tabs.ToArray();
+                        // The editor shows a three-line excerpt. Never stream a full multi-page
+                        // selection across the bridge on every tick of a scroll gesture.
+                        var display = visibleTabs;
+                        for (var i = 0; i < visibleTabs.Length; i++)
+                        {
+                            var tab = visibleTabs[i];
+                            if (tab.Quote.Length <= 256) continue;
+                            if (ReferenceEquals(display, visibleTabs)) display = visibleTabs.ToArray();
+                            var end = char.IsHighSurrogate(tab.Quote[255]) ? 255 : 256;
+                            display[i] = tab with { Quote = tab.Quote[..end] };
+                        }
+                        Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", display)));
+                    }
+                    page.NativePageTabsChanged += UpdatePageTabs;
                     _reader.NativeStateChanged += state =>
                     {
                         if (_reader is { } active && string.Equals(_readerSessionId, sessionId, StringComparison.Ordinal))
                             _nowPlaying.Update(active, state, _shell.Modules.Paths);
+                        UpdatePageTabs();
                         Publish(Data(("type", "reader"), ("sessionId", sessionId), ("reader", state)));
                     };
                     _reader.NativeDialogRequested += dialog => Publish(Data(("type", "readerDialog"), ("sessionId", sessionId), ("dialog", dialog)));
                     _reader.NativeReaderMediaRequested += media => Publish(Data(("type", "readerMedia"), ("sessionId", sessionId), ("media", media)));
                     _reader.NativeFootnoteRequested += footnote => Publish(Data(("type", "readerFootnote"), ("sessionId", sessionId), ("footnote", footnote)));
                     _reader.NativeSearchBatchChanged += search => Publish(Data(("type", "readerSearch"), ("sessionId", sessionId), ("search", search)));
-                    _reader.UseNativeFrontend();
+                    _reader.UseNativeFrontend(isTablet: UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
                     var surfaceBounds = _readerSurface.Bounds.Width >= 2 && _readerSurface.Bounds.Height >= 2
                         ? _readerSurface.Bounds
                         : _window.Bounds;

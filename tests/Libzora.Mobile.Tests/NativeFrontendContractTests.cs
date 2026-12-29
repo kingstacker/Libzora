@@ -736,9 +736,14 @@ public sealed class NativeFrontendContractTests
             ReaderFontCatalog.Entries.Select(entry => entry.Id).Distinct().Count());
         var entry = ReaderFontCatalog.Find("lxgw-wenkai-lite");
         Assert.NotNull(entry);
-        Assert.Equal(
-            "local://Assets/Fonts/catalog/LXGWWenKaiLite-Regular.ttf",
-            ReaderFontCatalog.ResolveUrl(entry!));
+        Assert.Equal("LXGWWenKaiLite-Regular.ttf", entry.FileName);
+        Assert.All(ReaderFontCatalog.Entries, font =>
+        {
+            Assert.Equal($"https://fonts.libzora.org/v1/{font.FileName}", ReaderFontCatalog.ResolveUrl(font));
+            Assert.True(font.Bytes > 0);
+            Assert.Matches("^[a-f0-9]{64}$", font.Sha256);
+            Assert.StartsWith("licenses/", font.LicenseFile);
+        });
         Assert.Null(ReaderFontCatalog.Find("../../etc/passwd"));
         Assert.Null(ReaderFontCatalog.ResolveLocalPath("local://../secret.ttf"));
         Assert.NotNull(ReaderFontCatalog.ResolveLocalPath("local://Assets/Fonts/catalog/font.ttf"));

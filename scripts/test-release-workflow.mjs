@@ -28,145 +28,115 @@ function scriptFor(stepName, source = workflow, key = 'script', indentation = 12
   return script.join('\n');
 }
 
-const prepareScript = scriptFor('Resolve release tag');
-const publishScript = scriptFor('Create or verify release tag after successful builds');
+const gateScript = scriptFor('Check branch, version and rollback release');
+const reserveScript = scriptFor('Recheck protection and reserve a new tag');
+const { default: gate } = await import('./release-gate.cjs');
 
-function harness({ tags = {}, requested = '', event = 'push', ref = 'refs/heads/master',
-                   version = '1.1.6-dev.1', releases = [], raceSha } = {}) {
-  const refs = new Map(Object.entries(tags));
-  const calls = [];
+const owner = {type: 'User', id: 101};
+const ownerReview = {type: 'required_reviewers', prevent_self_review: false,
+  reviewers: [{type: 'User', reviewer: owner}]};
+
+function harness({ deployment = 'production', version = '1.1.9', mode = 'publish',
+  ref = 'refs/heads/master', head = sourceSha, existing, race, rules, releases = [], latest = 'v1.1.8',
+  repositoryOwner = owner, bypass = false, failure = 404, iosBuild = '' } = {}) {
+  const tags = new Map();
+  if (existing) tags.set(`tags/v${version}`, existing);
   const outputs = {};
-  const error = status => Object.assign(new Error(`HTTP ${status}`), { status });
-  const github = {
-    paginate: async () => releases,
-    rest: {
-      repos: {
-        listReleases() {},
-        getContent: async () => ({ data: { content: Buffer.from(`<Project><Version>${version}</Version></Project>`).toString('base64') } }),
-        compareCommitsWithBasehead: async () => ({ data: { status: 'ahead' } }),
-        getCommit: async ({ ref: revision }) => {
-          calls.push(['getCommit', revision]);
-          if (revision.startsWith('refs/tags/')) {
-            const name = revision.slice('refs/tags/'.length);
-            if (!refs.has(name)) throw error(404);
-            return { data: { sha: refs.get(name) } };
-          }
-          assert.equal(revision, sourceSha);
-          return { data: { sha: sourceSha } };
-        },
+  const writes = [];
+  const context = { eventName: 'workflow_dispatch', ref, sha: sourceSha, repo: {owner: 'fixture', repo: 'app'},
+    payload: { repository: {owner: repositoryOwner}, inputs: { deployment, mode, version, ios_build: iosBuild } } };
+  const github = { paginate: async () => releases, rest: {
+    git: {
+      async getRef({ref}) {
+        if (ref.startsWith('heads/')) return {data: {object: {sha: head}}};
+        if (!tags.has(ref)) throw Object.assign(new Error('unavailable'), {status: failure});
+        return {data: {object: {sha: tags.get(ref)}}};
       },
-      git: {
-        getRef: async ({ ref: name }) => {
-          calls.push(['getRef', name]);
-          if (!refs.has(name.slice('tags/'.length))) throw error(404);
-          return { data: { object: { type: 'commit', sha: refs.get(name.slice('tags/'.length)) } } };
-        },
-        createRef: async ({ ref: name, sha }) => {
-          calls.push(['createRef', name, sha]);
-          if (raceSha) {
-            refs.set(name.slice('refs/tags/'.length), raceSha);
-            throw error(422);
-          }
-          assert(!refs.has(name.slice('refs/tags/'.length)), 'Never overwrite an existing tag');
-          refs.set(name.slice('refs/tags/'.length), sha);
-        },
-        updateRef: async () => assert.fail('Tags must never be moved'),
+      async createRef({ref, sha}) {
+        if (race) throw Object.assign(new Error('concurrent tag'), {status: 422});
+        writes.push({ref, sha});
+        tags.set(ref.slice(5), sha);
       },
     },
+    repos: {
+      listReleases() {},
+      getLatestRelease: async () => ({data: {tag_name: latest}}),
+      getEnvironment: async () => ({data: {can_admins_bypass: bypass, protection_rules: rules ?? [ownerReview]}}),
+    },
+  }};
+  const core = {warning(message) {outputs.warning = message;}, summary: {
+    addHeading() {return this;}, addCodeBlock(command) {outputs.command = command; return this;},
+    addRaw() {return this;}, async write() {},
+  }, setOutput(key, value) {outputs[key] = value;}};
+  const run = async script => {
+    const load = path => {assert.equal(path, './scripts/release-gate.cjs'); return gate;};
+    await new AsyncFunction('github', 'context', 'core', 'require', script)(github, context, core, load);
   };
-  const context = { eventName: event, ref, sha: sourceSha, repo: { owner: 'example', repo: 'app' } };
-  const core = { setOutput: (name, value) => { outputs[name] = value; }, info() {} };
-  // Inject only the three environment values the scripts read. No real API is used.
-  const env = { REQUESTED_TAG: requested, RELEASE_TAG: 'v1.1.6', RELEASE_SOURCE_SHA: sourceSha };
-  const run = script => new AsyncFunction('github', 'context', 'core', 'process', script)(github, context, core, { env });
-  return { refs, calls, outputs, env, prepare: () => run(prepareScript), publish: () => run(publishScript) };
+  return { outputs, writes, prepare: () => run(gateScript), reserve: () => run(reserveScript) };
 }
 
-test('automatic preparation pins SHA without creating a tag', async () => {
-  const h = harness();
+for (const [deployment, ref, version] of [['production', 'refs/heads/master', '1.1.9'], ['beta', 'refs/heads/dev', '1.1.9-dev.1']]) {
+  test(`${deployment} preflight is read-only and publication reserves the built SHA once`, async t => {
+    const h = harness({deployment, ref, version});
+    await h.prepare();
+    assert.deepEqual(h.outputs, {rollback: '1.1.8'});
+    assert.deepEqual(h.writes, []);
+    const env = {RELEASE_TAG: `v${version}`, RELEASE_SOURCE_SHA: sourceSha, REVIEWED_ROLLBACK: '1.1.8'};
+    for (const [key, value] of Object.entries(env)) {
+      const previous = process.env[key];
+      t.after(() => {if (previous == null) delete process.env[key]; else process.env[key] = previous;});
+      process.env[key] = value;
+    }
+    await h.reserve();
+    await assert.rejects(h.reserve(), /exists/);
+    assert.deepEqual(h.writes, [{ref: `refs/tags/v${version}`, sha: sourceSha}]);
+    await assert.rejects(harness({deployment, ref, version, race: true}).reserve(), /concurrent/);
+    if (deployment === 'production') await assert.rejects(harness({latest:'v1.1.7'}).reserve(), /Rollback/);
+  });
+}
+
+test('optional iOS handoff binds the immutable source and stays unsigned by default', async () => {
+  const h = harness({mode: 'dry-run', iosBuild: '42'});
   await h.prepare();
-  assert.deepEqual(h.outputs, { tag: 'v1.1.6', source_sha: sourceSha, publish: 'true' });
-  assert.equal(h.refs.size, 0);
-  assert(!h.calls.some(c => c[0] === 'createRef'));
+  assert.equal(h.outputs.command, `python3 -I scripts/package-ios.py --deployment production --version 1.1.9 --build 42 --source ${sourceSha} --rollback 1.1.8`);
+  assert.deepEqual(h.writes, []);
+  await assert.rejects(harness({iosBuild: '1 --out other'}).prepare(), /Invalid iOS/);
 });
 
-test('failed build can prepare the same unconsumed version again', async () => {
-  const h = harness();
-  await h.prepare();
-  await h.prepare();
-  assert.equal(h.outputs.tag, 'v1.1.6');
-  assert.equal(h.refs.size, 0);
+test('production requires exactly the repository owner before building and after approval', async () => {
+  const other = {type: 'User', reviewer: {id: 202}};
+  for (const args of [
+    {repositoryOwner: null}, {repositoryOwner: {type: 'Organization', id: 101}}, {bypass: null},
+    {rules: [ownerReview, ownerReview]}, {rules: [{...ownerReview, prevent_self_review: true}]},
+    {rules: [{...ownerReview, reviewers: [other]}]},
+    {rules: [{...ownerReview, reviewers: [...ownerReview.reviewers, other]}]},
+    {rules: [{...ownerReview, reviewers: [{type: 'Team', reviewer: {id: 101}}]}]},
+    {rules: [{...ownerReview, reviewers: []}]},
+  ]) {
+    const h = harness(args);
+    await assert.rejects(h.prepare(), /owner-only approval/);
+    await assert.rejects(h.reserve(), /owner-only approval/);
+    assert.deepEqual(h.writes, []);
+  }
 });
 
-test('master push skips a previously existing stable tag', async () => {
-  const h = harness({ tags: { 'v1.1.6': oldSha } });
-  await h.prepare();
-  assert.deepEqual(h.outputs, { publish: 'false' });
-  assert.equal(h.refs.get('v1.1.6'), oldSha);
-});
-
-test('manual implicit rebuild refuses an existing tag', async () => {
-  const h = harness({ tags: { 'v1.1.6': oldSha }, event: 'workflow_dispatch' });
-  await assert.rejects(h.prepare(), /specify it explicitly/);
-  assert.equal(h.refs.get('v1.1.6'), oldSha);
-});
-
-test('explicit rebuild checks out the tagged commit, not the workflow branch', async () => {
-  const h = harness({ tags: { 'v1.1.5': oldSha }, requested: 'v1.1.5', event: 'workflow_dispatch' });
-  await h.prepare();
-  assert.deepEqual(h.outputs, { tag: 'v1.1.5', source_sha: oldSha, publish: 'true' });
-  assert(!h.calls.some(c => c[0] === 'createRef'));
-});
-
-test('explicit missing tags fail before building', async () => {
-  await assert.rejects(harness({ requested: 'v1.1.5', event: 'workflow_dispatch' }).prepare(), /HTTP 404/);
-});
-
-test('tag push pins its commit even if another requested tag was supplied', async () => {
-  const h = harness({ tags: { 'v1.1.5': oldSha }, requested: 'v1.1.6', ref: 'refs/tags/v1.1.5' });
-  await h.prepare();
-  assert.equal(h.outputs.tag, 'v1.1.5');
-  assert.equal(h.outputs.source_sha, oldSha);
-});
-
-test('invalid development version or requested tag is rejected', async () => {
-  await assert.rejects(harness({ version: '1.1.6' }).prepare(), /X.Y.Z-dev.N/);
-  await assert.rejects(harness({ requested: 'not-a-release', event: 'workflow_dispatch' }).prepare(), /Invalid release tag/);
-});
-
-test('reachable newer development releases retain version promotion behavior', async () => {
-  const h = harness({ releases: [{ tag_name: 'v1.1.7-dev.2', draft: false }] });
-  await h.prepare();
-  assert.equal(h.outputs.tag, 'v1.1.7');
-  assert.equal(h.outputs.source_sha, sourceSha);
-  assert.equal(h.refs.size, 0);
-});
-
-test('successful publication creates the tag at exactly the built SHA', async () => {
-  const h = harness();
-  await h.publish();
-  assert.deepEqual(h.calls.filter(c => c[0] === 'createRef'), [['createRef', 'refs/tags/v1.1.6', sourceSha]]);
-  assert.equal(h.refs.get('v1.1.6'), sourceSha);
-});
-
-test('existing matching tags are accepted without mutation', async () => {
-  const h = harness({ tags: { 'v1.1.6': sourceSha } });
-  await h.publish();
-  assert(!h.calls.some(c => c[0] === 'createRef'));
-});
-
-test('existing mismatching tags are refused without mutation', async () => {
-  const h = harness({ tags: { 'v1.1.6': oldSha } });
-  await assert.rejects(h.publish(), /Refusing to move/);
-  assert.equal(h.refs.get('v1.1.6'), oldSha);
-  assert(!h.calls.some(c => c[0] === 'createRef'));
-});
-
-test('concurrent matching creation is verified; mismatching creation is refused', async () => {
-  await harness({ raceSha: sourceSha }).publish();
-  const h = harness({ raceSha: oldSha });
-  await assert.rejects(h.publish(), /Refusing to move/);
-  assert.equal(h.refs.get('v1.1.6'), oldSha);
+test('stale refs, existing tags, drafts, missing protection and indeterminate APIs stop release', async () => {
+  for (const args of [{ref:'refs/heads/dev'}, {ref:'refs/tags/v1.1.9'}, {head:oldSha}, {existing:sourceSha},
+    {existing:oldSha}, {failure:403}, {failure:500}, {rules:[]}, {bypass:true}, {latest:'v1.1.10'},
+    {rules:[{type:'required_reviewers', prevent_self_review:false, reviewers:[{}]}]},
+    {rules:[{type:'required_reviewers', prevent_self_review:true, reviewers:[]}]},
+    {releases:[{tag_name:'v1.1.9',draft:true}]}, {releases:[{tag_name:'v1.2.0'}]}, {version:'1.1.9-dev.1'}]) {
+    const h = harness(args);
+    await assert.rejects(h.prepare());
+    assert.deepEqual(h.writes, []);
+  }
+  for (const mode of ['dry-run','package']) {
+    const h = harness({mode, rules:[]});
+    await h.prepare();
+    assert.match(h.outputs.warning, /owner-only approval/);
+    await assert.rejects(h.reserve());
+    assert.deepEqual(h.writes, []);
+  }
 });
 
 for (const [name, source] of [['Release', workflow], ['Development Build', developmentWorkflow]]) {
@@ -194,58 +164,34 @@ for (const [name, source] of [['Release', workflow], ['Development Build', devel
   });
 }
 
-test('explicit tag rebuilds load signing helpers from the pinned workflow revision', () => {
-  const macosJob = workflow.match(/\n  macos:\n[\s\S]*?(?=\n  [\w-]+:|$)/)?.[0];
-  assert.match(macosJob, /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: \.ci-macos-signing\n\s+persist-credentials: false/);
-  assert.match(macosJob, /sparse-checkout-cone-mode: false\n\s+sparse-checkout: \|\n\s+scripts\/macos\/ci-signing\.py\n\s+scripts\/macos\/actions-build\.py/);
-  assert.match(macosJob, /run: python3 -I \.ci-macos-signing\/scripts\/macos\/ci-signing\.py\n/);
-  assert.match(macosJob, /run: python3 -I \.ci-macos-signing\/scripts\/macos\/ci-signing\.py cleanup\n/);
-  assert(macosJob.indexOf('Check out signing helpers') < macosJob.indexOf('Configure Apple signing'));
-});
-
-test('development public releases require signed integration builds and preserve in-flight notarization', () => {
+test('only the unified release publisher can write, after review and inventory checks', () => {
+  assert.match(workflow, /default: dry-run/);
+  assert.match(workflow, /default: beta/);
+  assert.equal((workflow.match(/contents: write/g) || []).length, 1);
+  assert.equal((workflow.match(/if: needs.prepare.outputs.build == 'true'/g) || []).length, 3);
+  assert.match(workflow, /needs: \[prepare, windows, linux, macos\]/);
+  assert.match(workflow, /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: \.ci-macos-signing/);
+  assert.match(workflow, /APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64/);
+  assert.match(workflow, /if: steps.version.outputs.build == 'true'/);
+  const publish = workflow.slice(workflow.indexOf('\n  github-release:'));
+  assert.match(publish, /needs: \[prepare, review\]/);
+  assert.match(publish, /inputs.mode == 'publish'/);
+  assert.match(publish, /inputs.deployment == 'production' && 'client-production' \|\| 'client-beta'/);
+  const steps = ['Recheck reviewed inventory', 'Create update manifest', 'verify-ci', 'reserve a new tag', 'gh release create'];
+  let last = -1;
+  for (const step of steps) {assert(publish.indexOf(step) > last, step); last = publish.indexOf(step);}
+  assert.doesNotMatch(workflow, /--clobber|gh release (edit|upload)|--generate-notes/);
+  for (const preview of [developmentWorkflow, windowsWorkflow]) {
+    assert.doesNotMatch(preview, /contents: write|gh release|git push|createRef/);
+    assert.match(preview, /actions\/upload-artifact@/);
+  }
+  assert.match(windowsWorkflow, /workflow_call:/);
+  assert.doesNotMatch(windowsWorkflow, /workflow_dispatch/);
+  assert.match(windowsWorkflow, /ref: \$\{\{ github.sha \}\}/);
+  for (const source of [workflow, developmentWorkflow]) assert.match(source, /uses: \.\/\.github\/workflows\/windows-release.yml/);
+  assert.doesNotMatch(developmentWorkflow, /CHANGELOG|generate-development-notes|--notes-file/i);
   assert.match(developmentWorkflow, /if: github\.ref == 'refs\/heads\/dev' \|\| github\.ref == 'refs\/heads\/master'/);
   assert.match(developmentWorkflow, /cancel-in-progress: false/);
-});
-
-test('all platforms and changelog use the prepared SHA and tag creation stays behind the gate', () => {
-  assert.equal((workflow.match(/ref: \$\{\{ needs\.prepare\.outputs\.source_sha \}\}/g) || []).length, 4);
-  assert(!prepareScript.includes('createRef'));
-  assert.match(workflow, /needs: \[prepare, windows, linux, macos\]/);
-  const publishJob = workflow.slice(workflow.indexOf('\n  github-release:'));
-  assert(publishJob.indexOf('Create update manifest') < publishJob.indexOf('Create or verify release tag'));
-  assert(publishJob.indexOf('Create or verify release tag') < publishJob.indexOf('Create or update GitHub Release'));
-});
-
-test('development builds keep manual triggers, platform artifacts and complete pre-release publishing', () => {
-  assert.match(developmentWorkflow, /\n  workflow_dispatch:\n/);
-  assert.match(developmentWorkflow, /default: all\n/);
-  for (const platform of ['windows', 'linux', 'macos']) {
-    const job = developmentWorkflow.match(new RegExp(`\\n  ${platform}:\\n[\\s\\S]*?(?=\\n  [\\w-]+:|$)`))?.[0];
-    assert(job, `${platform} must keep its development build job`);
-    assert.match(job, new RegExp(`if: inputs.platform == 'all' \\|\\| inputs.platform == '${platform}'`));
-    assert.match(job, /needs: prepare/);
-    assert.match(job, /actions\/upload-artifact@/);
-    assert.match(job, /retention-days: 7/);
-  }
-  const publishJob = developmentWorkflow.slice(developmentWorkflow.indexOf('\n  publish:'));
-  assert.match(publishJob, /needs: \[prepare, windows, linux, macos\]/);
-  assert.match(publishJob, /if: \$\{\{ inputs\.platform == 'all' && github\.ref == 'refs\/heads\/dev' \}\}/);
-  assert.match(publishJob, /ref: \$\{\{ github\.sha \}\}/);
-  assert(publishJob.indexOf('Check out release workspace') < publishJob.indexOf('actions/download-artifact@'));
-  assert.match(publishJob, /sha256sum \* > SHA256SUMS\.txt/);
-  assert.match(publishJob, /gh release create "\$RELEASE_TAG" artifacts\/\*/);
-  assert.match(publishJob, /--target "\$GITHUB_SHA"/);
-  assert.match(publishJob, /--prerelease/);
-});
-
-test('development workflow does not require or generate changelog entries or automatic notes', () => {
-  assert.doesNotMatch(developmentWorkflow, /CHANGELOG|Unreleased|未发布|generate-development-notes|--notes-file|--generate-notes|git log/i);
-  assert.match(developmentWorkflow, /--arg body ""/);
-  assert.match(developmentWorkflow, /--arg body_en ""/);
-  const regressions = readFileSync(new URL('../.github/workflows/cross-platform.yml', import.meta.url), 'utf8');
-  assert.doesNotMatch(regressions, /test_generate_development_notes/);
-  assert.match(regressions, /node --test scripts\/test-release-workflow\.mjs/);
 });
 
 test('development versions still advance from stable and existing development releases without changelogs', async () => {
@@ -264,9 +210,8 @@ test('development versions still advance from stable and existing development re
 });
 
 const publicationCases = [
-  { label: 'development', source: developmentWorkflow, version: '1.1.9-dev.4', publishStep: 'Create GitHub pre-release' },
-  { label: 'explicit pre-release', source: workflow, version: '1.1.9-dev.4', publishStep: 'Create or update GitHub Release' },
-  { label: 'stable release', source: workflow, version: '1.1.9', publishStep: 'Create or update GitHub Release', stable: true },
+  { label: 'explicit pre-release', source: workflow, version: '1.1.9-dev.4', publishStep: 'Create GitHub Release' },
+  { label: 'stable release', source: workflow, version: '1.1.9', publishStep: 'Create GitHub Release', stable: true },
 ].flatMap(release => (release.stable ? ['prepared bilingual notes'] : ['missing', 'mismatched'])
   .map(changelogState => ({ ...release, changelogState })));
 for (const { label, source, version, publishStep, stable, changelogState } of publicationCases) {
@@ -279,9 +224,9 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
     const bin = join(root, 'bin');
     mkdirSync(artifacts);
     mkdirSync(bin);
-    const names = [`Libzora-${version}-win-x64-setup.exe`, `Libzora-${version}-win-x64.zip`,
+    const names = [`Libzora-${version}-win-x64-setup.exe`, `Libzora-${version}-win-x64-portable.zip`,
       `Libzora-${version}-osx-arm64.dmg`, `Libzora-${version}-osx-x64.dmg`,
-      `libzora_${version}_amd64.deb`, `libzora_${version}_arm64.deb`, 'SHA256SUMS.txt'];
+      `libzora_${version}_amd64.deb`, `libzora_${version}_arm64.deb`, `Libzora-${version}-linux-x64.tar.gz`, `Libzora-${version}-linux-arm64.tar.gz`, 'SHA256SUMS.txt'];
     for (const name of names) writeFileSync(join(artifacts, name), 'fixture');
     if (changelogState === 'mismatched') {
       writeFileSync(join(root, 'CHANGELOG.md'), '## 未发布\n- Must not be published\n## 1.1.9\n- Not a development note\n');
@@ -316,22 +261,16 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
       assert.equal(asset.browser_download_url, `https://github.com/example/app/releases/download/v${version}/${asset.name}`);
       assert.equal(asset.size, 7);
     }
-    // Stable publication already has tag/API mocks above; the unchanged empty-array
-    // shell path requires Bash 4+ (Linux CI), unlike macOS's bundled Bash 3.
-    if (stable) return;
     run(publishStep);
     const args = JSON.parse(readFileSync(recording, 'utf8'));
     assert.deepEqual(args.slice(0, 3), ['release', 'create', `v${version}`]);
-    if (source === developmentWorkflow) {
-      assert.equal(args[args.indexOf('--target') + 1], sourceSha);
-      assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version} (Development)`);
-    } else {
-      assert(args.includes('--verify-tag'));
-      assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version}`);
-    }
-    assert(args.includes('--prerelease'));
-    assert(!args.includes('--generate-notes'));
-    assert(!args.includes('--notes-file'));
+    assert(args.includes('--verify-tag'));
+    assert.equal(args[args.indexOf('--title') + 1], `Libzora v${version}`);
+    assert.equal(args.includes('--prerelease'), !stable);
+    assert.equal(args.includes('--notes-file'), !!stable);
+    assert(args.includes('artifacts/update-manifest.json'));
+    for (const name of names) assert(args.includes(`artifacts/${name}`));
+    if (stable) return;
     const description = args[args.indexOf('--notes') + 1];
     assert.match(description, /Development build/);
     assert.match(description, /Assets.*SHA256SUMS\.txt/);
@@ -345,41 +284,12 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
   });
 }
 
-test('generic and Windows release workflows skip changelog generation for explicitly selected pre-releases', () => {
-  assert.match(workflow, /- name: Generate detailed changelog\n\s+if: \$\{\{ !contains\(needs\.prepare\.outputs\.tag, '-'\) \}\}/);
-  assert.match(windowsWorkflow, /- name: Generate bilingual release notes\n\s+if: \$\{\{ !contains\(steps\.version\.outputs\.version, '-'\) \}\}/);
-  const windowsPublish = scriptFor('Create or update Windows GitHub Release', windowsWorkflow, 'run', 10);
-  assert.match(windowsPublish, /\$body = ''\n\s*\$bodyEnglish = ''/);
-  assert.match(windowsPublish, /\$notesArgs = @\('--notes', '开发测试版 \/ Development build\./);
-  assert.match(windowsPublish, /if \(\$version -notmatch '-'\) \{[\s\S]*?\$body = Get-Content[\s\S]*?\$bodyEnglish = Get-Content[\s\S]*?\$notesArgs = @\('--notes-file', \$notesPath\)/);
-  assert.match(windowsPublish, /body = \$body\n\s+body_en = \$bodyEnglish/);
-  assert.match(windowsPublish, /gh release edit[^\n]+@notesArgs/);
-  assert.match(windowsPublish, /gh release create[^\n]+@notesArgs/);
-  assert.doesNotMatch(windowsPublish, /--generate-notes/);
+test('only stable releases extract both prepared changelog sections', () => {
+  assert.match(workflow, /Generate detailed changelog\n\s+if: inputs.deployment == 'production'/);
+  const notes = scriptFor('Generate detailed changelog', workflow, 'run', 10);
+  for (const language of ['zh-CN', 'en-US']) {
+    assert(notes.includes(`--notes ${language}`));
+    assert(notes.includes(`<!-- libzora-release-notes:${language} -->`));
+  }
+  assert.doesNotMatch(notes, /git log/);
 });
-
-test('stable releases still read the prepared bilingual version sections for both update sources', () => {
-  const notesScript = scriptFor('Generate detailed changelog', workflow, 'run', 10);
-  assert.match(notesScript, /extract_release_section CHANGELOG\.md "\$changelog"/);
-  assert.match(notesScript, /extract_release_section CHANGELOG\.en\.md "\$changelog_en"/);
-  assert.match(notesScript, /tag="\$\{RELEASE_TAG#v\}"/);
-  assert.match(notesScript, /<!-- libzora-release-notes:zh-CN -->/);
-  assert.match(notesScript, /<!-- libzora-release-notes:en-US -->/);
-  assert.match(workflow, /--rawfile body "\$RUNNER_TEMP\/libzora-release-notes\.md"/);
-  assert.match(workflow, /--rawfile body_en "\$RUNNER_TEMP\/libzora-release-notes\.en\.md"/);
-  const publishScript = scriptFor('Create or update GitHub Release', workflow, 'run', 10);
-  assert.match(publishScript, /if \[\[ "\$version" == \*-\* \]\]; then[\s\S]*?else\n\s+notes_args=\(--notes-file "\$RUNNER_TEMP\/libzora-release-notes\.md"\)/);
-  assert.equal((publishScript.match(/"\$\{notes_args\[@\]\}"/g) || []).length, 2);
-  const windowsNotes = scriptFor('Generate bilingual release notes', windowsWorkflow, 'run', 10);
-  assert.match(windowsNotes, /Get-ReleaseSection 'CHANGELOG\.md' \$version/);
-  assert.match(windowsNotes, /Get-ReleaseSection 'CHANGELOG\.en\.md' \$version/);
-});
-
-for (const [name, source] of [['Release', workflow], ['Development Build', developmentWorkflow]]) {
-  test(`${name} update-manifest includes macOS DMG packages`, () => {
-    const manifestStep = source.match(/- name: Create update manifest[\s\S]*?(?=\n      - name: )/)?.[0];
-    assert(manifestStep, `${name} must retain its update manifest step`);
-    assert.match(manifestStep, /-osx-arm64\.dmg/);
-    assert.match(manifestStep, /-osx-x64\.dmg/);
-  });
-}

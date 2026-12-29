@@ -230,7 +230,7 @@ def confirm(args: argparse.Namespace, plan: dict) -> None:
         "environment": "production", "plan_sha256": args.digest, "source_sha": latest["source_sha"],
         "channels": latest["channels"], "expires_unix": latest["expires_unix"],
         "kind": "handoff-only", "publish_performed": False,
-        "requires_review": "Independent protected GitHub environment review for desktop; separate user verification in App Store Connect for iOS."
+        "requires_review": "Repository owner approval in the protected GitHub environment for desktop; separate user verification in App Store Connect for iOS."
     }))
     print("Local handoff written. It is not a deployment credential or an upload.")
 

@@ -18,6 +18,9 @@ class BetaConfigTests(unittest.TestCase):
             ('OfficialCloudEndpoints.cs', 'uploads-beta.libzora.org', 'uploads.libzora.org'),
             ('OfficialCloudEndpoints.cs', 'BetaR2BucketSha256', 'MissingBucketPin'),
             ('NativeStoreKitPolicy.swift', 'sandbox.libzora.org', 'api.libzora.org'),
+            ('NativeStoreKitPolicy.swift', 'api.libzora.org', 'sandbox.libzora.org'),
+            ('AccountRegionPaths.cs', 'account-session-production.json', 'account-session-full-beta.json'),
+            ('Libzora.Mobile.iOS.csproj', 'com.kingstacker.libzora.widgets', 'com.example.widgets'),
             ('LibzoraContainer.h', 'iCloud.com.kingstacker.libzora.beta', 'iCloud.com.kingstacker.libzora'),
         ):
             def changed(path, *args, **kwargs):
@@ -36,6 +39,21 @@ class BetaConfigTests(unittest.TestCase):
             with self.subTest(name=name), patch.object(Path, 'read_bytes', changed):
                 with self.assertRaises(ValueError):
                     CHECK(ROOT)
+
+
+    def test_production_cannot_use_beta_containers_or_unconfigured_push(self):
+        read = Path.read_bytes
+        for name in ('Info.ICloud.plist', 'Entitlements.plist', 'Entitlements.All.plist', 'Info.plist'):
+            def changed(path):
+                body = read(path)
+                return body.replace(b'iCloud.com.kingstacker.libzora', b'iCloud.com.kingstacker.libzora.beta') if path.name == name else body
+            with self.subTest(name=name), patch.object(Path, 'read_bytes', changed), self.assertRaises(ValueError):
+                CHECK(ROOT)
+        def push(path):
+            body = read(path)
+            return body.replace(b'<dict>', b'<dict><key>aps-environment</key><string>production</string>') if path.name == 'Entitlements.FullBeta.plist' else body
+        with patch.object(Path, 'read_bytes', push), self.assertRaises(ValueError):
+            CHECK(ROOT)
 
 
 if __name__ == '__main__':

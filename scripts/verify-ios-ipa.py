@@ -140,6 +140,8 @@ def _verify_signature_and_entitlements(
         errors.append(f"{label}: failed to parse signed entitlements ({error}).")
         return
 
+    if "aps-environment" in entitlements or "com.apple.developer.aps-environment" in entitlements:
+        errors.append(f"{label}: unexpected push entitlement in a channel without APNs configuration.")
     if entitlements.get("get-task-allow") is True:
         errors.append(f"{label}: distribution build must not carry get-task-allow=true.")
     if require_beta_reports and entitlements.get("beta-reports-active") is not True:
@@ -203,6 +205,11 @@ def verify_app_bundle(
             errors.append("Expected signed full Beta app metadata.")
         if list(app_info.get("NSUbiquitousContainers") or {}) != [BETA_ICLOUD_CONTAINER]:
             errors.append("Expected only the dedicated Beta iCloud container.")
+    elif not allow_unsigned:
+        if app_info.get("LibzoraAccountDeployment") != "production" or app_info.get("TFInternalTestingOnly", False) is not False:
+            errors.append("Expected production metadata without an internal TestFlight restriction.")
+        if expect_icloud and list(app_info.get("NSUbiquitousContainers") or {}) != [ICLOUD_CONTAINER]:
+            errors.append("Expected only the production iCloud container.")
     bundle_id = app_info.get("CFBundleIdentifier")
     if bundle_id != EXPECTED_APP_BUNDLE_ID:
         errors.append(f"Main app CFBundleIdentifier is {bundle_id!r}, expected {EXPECTED_APP_BUNDLE_ID!r}.")
@@ -320,6 +327,8 @@ def verify_app_bundle(
                 widget_info = _load_plist(widget_info_path)
                 if full_beta and widget_info.get("LibzoraAccountDeployment") != "full-beta":
                     errors.append("Missing Beta-only widget snapshot scope.")
+                if not full_beta and not allow_unsigned and widget_info.get("LibzoraAccountDeployment", "production") != "production":
+                    errors.append("Unexpected widget snapshot scope in a production app.")
                 if widget_info.get("CFBundleIdentifier") != EXPECTED_WIDGET_BUNDLE_ID:
                     errors.append(
                         f"Widget CFBundleIdentifier is {widget_info.get('CFBundleIdentifier')!r}, expected {EXPECTED_WIDGET_BUNDLE_ID!r}."

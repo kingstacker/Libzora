@@ -45,6 +45,12 @@ internal static class IOSMobileHost
 #else
         if (AccountServerEndpoints.IsFullBetaBuild)
             throw new InvalidOperationException("A Beta account assembly cannot be used in another application channel.");
+        var deployment = NSBundle.MainBundle.ObjectForInfoDictionary("LibzoraAccountDeployment")?.ToString();
+        if (deployment == "full-beta" || AccountServerEndpoints.IsProductionBuild != (deployment == "production")
+            || AccountServerEndpoints.IsProductionBuild && (AccountServerEndpoints.IsAppleStoreKitSandboxBuild
+                || NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora"
+                || ICloudSyncContainer.Identifier != "iCloud.com.kingstacker.libzora"))
+            throw new InvalidOperationException("iOS distribution policy mismatch.");
 #endif
         var dataHome = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         // Reuse the existing phone sandbox library + Keychain namespace without

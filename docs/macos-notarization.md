@@ -16,7 +16,8 @@ GitHub Actions 可以自动完成构建、签名、公证、票据附加和发�
 | `APPLE_NOTARY_KEY_BASE64` | Developer 职能的 App Store Connect Team Key `.p8` 文件，转为 Base64 |
 | `APPLE_NOTARY_KEY_ID` | 该 Team Key 的 Key ID |
 | `APPLE_NOTARY_ISSUER` | 该团队的 Issuer ID |
-| `APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64` | 主应用 macOS Developer ID 描述文件，转为 Base64，须授权 iCloud 容器和团队前缀 App Group |
+| `APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64` | 正式版 macOS Developer ID 描述文件，须授权正式容器和团队前缀 App Group |
+| `APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64` | Beta 与已签名开发预览使用的 Developer ID 描述文件，须授权 Beta 容器和团队前缀 App Group。两项均使用 Base64，缺失时不会改用另一项 |
 | `APPLE_SIGNING_IDENTITY` | 可选，用证书 SHA-1 或完整 Developer ID 身份名称指定证书，默认要求导入文件中恰好有一个有效 Developer ID 身份 |
 
 从本机钥匙串导出 `.p12` 时只选择 Developer ID Application 身份。
@@ -24,12 +25,8 @@ GitHub Actions 可以自动完成构建、签名、公证、票据附加和发�
 App Store Connect Team Key 在 Users and Access → Integrations 中创建，职能选择 Developer。
 下载 `.p8` 后妥善保留本机或离线备份，Apple 只提供一次下载。
 
-开发版在 **Development Build** 中选择 `dev` 分支和 `platform=all`。
-一次启动后，工作流自动构建 Windows、Linux 和两个 macOS 架构，完成 Apple 公证后发布
-GitHub pre-release。选择 `platform=macos` 会生成已签名公证的两个 DMG 构建产物。
-`master` 分支的 Development Build 同样签名公证，其他分支用于 ad-hoc 构建预览。
-正式版按照贡献规范从 `dev` 合入 `master`，合并或推送标签本身不会触发发布。维护者须按[发布指南](client-release.md)核对生产计划与摘要，再手动触发 **Release**。
-重打已有标签时，应用源码使用标签提交，凭据处理脚本使用固定的工作流提交。
+发布桌面 Beta 或正式版均使用 **Release**，详见[发布指南](client-release.md)。合并和推送标签都不会发布，已有的标签和 Release 不会被覆盖。
+**Development Build** 只生成预览产物。选择 `platform=macos` 可单独构建两个架构，在 `dev` 和 `master` 使用 Beta 描述文件签名公证，其他分支使用 ad-hoc 签名。
 
 macOS runner 从 Secrets 建立临时私有钥匙串，验证公证 API 凭据并完成应用、安装器和 DMG
 签名。Calibre 转换器在压缩前单独公证并附加票据。脚本提交最终 DMG 后立即记录

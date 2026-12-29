@@ -11,7 +11,7 @@ on:
         default: ""
         type: string
       platform:
-        description: "构建平台；仅 all 会发布完整的开发版 Release"
+        description: "仅构建预览，发布请使用 Release"
         required: true
         default: all
         type: choice
@@ -75,47 +75,10 @@ jobs:
     name: Build Windows installer package
     if: inputs.platform == 'all' || inputs.platform == 'windows'
     needs: prepare
-    runs-on: windows-2022
-    timeout-minutes: 45
-    env:
-      DEV_VERSION: ${{ needs.prepare.outputs.version }}
-      OUTPUT_DIR: ${{ github.workspace }}\artifacts\development-windows
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          check-latest: false
-          skip-lts-prepass: true
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Restore pinned workload manifests
-        run: dotnet workload restore Libzora.sln
-      - name: Install release toolchain
-        shell: pwsh
-        run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Chocolatey 安装 Inno Setup 失败：$LASTEXITCODE" }
-      - name: Build installer and portable package
-        shell: pwsh
-        run: |
-          .\scripts\Build-Release.ps1 `
-            -Version $env:DEV_VERSION `
-            -OutputRoot $env:OUTPUT_DIR
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Libzora-${{ needs.prepare.outputs.version }}-windows
-          path: |
-            ${{ env.OUTPUT_DIR }}/*.exe
-            ${{ env.OUTPUT_DIR }}/*.zip
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      retention: 7
 
   linux:
     name: Build Linux packages
@@ -236,7 +199,7 @@ jobs:
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
         shell: bash
         run: python3 -I scripts/macos/ci-signing.py
       - name: Build macOS package
@@ -312,84 +275,3 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  publish:
-    permissions:
-      contents: write
-    name: Publish development GitHub Release
-    needs: [prepare, windows, linux, macos]
-    if: ${{ inputs.platform == 'all' && github.ref == 'refs/heads/dev' }}
-    runs-on: ubuntu-24.04
-    env:
-      DEV_VERSION: ${{ needs.prepare.outputs.version }}
-      RELEASE_TAG: v${{ needs.prepare.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      # Checkout first: checkout cleans the workspace, including downloaded artifacts.
-      - name: Check out release workspace
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: Libzora-${{ needs.prepare.outputs.version }}-*
-          path: artifacts
-          merge-multiple: true
-
-      - name: Create checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd artifacts
-          sha256sum * > SHA256SUMS.txt
-
-      - name: Create update manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          setup_name="Libzora-${DEV_VERSION}-win-x64-setup.exe"
-          mac_arm64_name="Libzora-${DEV_VERSION}-osx-arm64.dmg"
-          mac_x64_name="Libzora-${DEV_VERSION}-osx-x64.dmg"
-          checksum_name="SHA256SUMS.txt"
-          test -f "artifacts/${setup_name}"
-          test -f "artifacts/${mac_arm64_name}"
-          test -f "artifacts/${mac_x64_name}"
-          test -f "artifacts/${checksum_name}"
-          download_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
-          assets_json="$(
-            for file in artifacts/*; do
-              name="$(basename "$file")"
-              [[ "$name" == "update-manifest.json" ]] && continue
-              jq -n \
-                --arg name "$name" \
-                --arg url "${download_base}/${name}" \
-                --argjson size "$(stat -c%s "$file")" \
-                '{ name: $name, browser_download_url: $url, size: $size }'
-            done | jq -s '.'
-          )"
-          jq -n \
-            --arg tag_name "$RELEASE_TAG" \
-            --arg html_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
-            --arg body "" \
-            --arg body_en "" \
-            --argjson assets "$assets_json" \
-            '{
-              tag_name: $tag_name,
-              html_url: $html_url,
-              body: $body,
-              body_en: $body_en,
-              draft: false,
-              prerelease: true,
-              assets: $assets
-            }' > artifacts/update-manifest.json
-
-      - name: Create GitHub pre-release
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh release create "$RELEASE_TAG" artifacts/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Libzora $RELEASE_TAG (Development)" \
-            --notes "开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt." \
-            --prerelease

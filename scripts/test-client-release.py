@@ -5,6 +5,8 @@ import json
 import os
 import plistlib
 import re
+import runpy
+from unittest.mock import patch
 import shutil
 import subprocess
 import sys
@@ -159,7 +161,7 @@ class ReleaseFlow(unittest.TestCase):
                 break
             transcript += chunk
             if b"type exactly:" in transcript and not entered:
-                # Tests only: production GitHub authorization is a separate reviewer.
+                # Tests only: the owner still approves separately in the GitHub environment.
                 os.write(fd, f"CONFIRM PRODUCTION {digest}\n".encode())
                 entered = True
         os.close(fd)
@@ -203,17 +205,117 @@ class ReleaseFlow(unittest.TestCase):
 
     def test_old_automatic_publication_entry_points_are_closed(self):
         workflow_dir = HERE.parent / ".github" / "workflows"
-        for name in ("release.yml", "windows-release.yml"):
-            text = (workflow_dir / name).read_text()
-            self.assertNotRegex(text, r"(?m)^  push:")
-            self.assertIn("inputs.deployment == 'production'", text)
-            self.assertIn("environment: client-production", text)
-            self.assertIn("rule.prevent_self_review === true", text)
-            self.assertIn("scripts/client-release.py verify-ci", text)
+        text = (workflow_dir / "release.yml").read_text()
+        self.assertNotRegex(text, r"(?m)^  push:")
+        self.assertIn("inputs.deployment == 'production' && 'client-production'", text)
+        self.assertIn("inputs.mode == 'publish'", text)
+        self.assertIn("needs: [prepare, review]", text)
+        self.assertIn("scripts/client-release.py verify-ci", text)
+        for name in ("dev-build.yml", "windows-release.yml"):
+            self.assertNotIn("contents: write", (workflow_dir / name).read_text())
         ios = (HERE / "build-ios-testflight.sh").read_text()
         self.assertNotIn("altool --upload-app", ios)
         self.assertIn("-p:ApplicationId=com.kingstacker.libzora", ios)
         self.assertIn("-p:LibzoraOfficialCloudSandbox=false", ios)
+
+
+PREFLIGHT = runpy.run_path(str(HERE / 'release-preflight.py'))
+
+
+class DispatchChecks(unittest.TestCase):
+    def test_ref_version_confirmation_and_overrides(self):
+        validate = PREFLIGHT['validate']
+        beta = ('beta', '1.1.9-dev.4', 'refs/heads/dev')
+        prod = ('production', '1.1.9', 'refs/heads/master')
+        validate(*beta)
+        validate(*prod)
+        validate(*prod, 'package', 'PACKAGE 1.1.9')
+        validate(*prod, 'publish', 'PUBLISH 1.1.9')
+        for args in [(*prod, 'publish'), (*prod, 'package', 'PUBLISH 1.1.9'), (*prod, 'publish', 'PUBLISH 1.1.8'),
+                     (*beta, 'publish', 'PUBLISH 1.1.9'), ('beta', prod[1], beta[2]), ('production', beta[1], prod[2]),
+                     (*prod[:2], beta[2]), (*beta[:2], prod[2]), (*prod[:2], 'refs/tags/v1.1.9'),
+                     ('production', '01.1.1', prod[2]), ('beta', '1.2.3-dev.0', beta[2]),
+                     ('beta', '1.2.3-dev.1\nnew=1', beta[2]), ('production', '65535.2.3', prod[2])]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                validate(*args)
+        for key in ('LibzoraProductionAccounts', 'libzoradesktopmode', 'LIBZORA_ACCOUNT_SERVER_INTERNATIONAL', 'UPLOAD_TO_TESTFLIGHT'):
+            with patch.dict(os.environ, {key: 'fixture'}), self.assertRaises(ValueError):
+                validate(*beta)
+
+    def test_actions_outputs_and_immutable_checkout(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / 'out'
+            sha = 'a' * 40
+            args = ['preflight', '--actions', '--deployment', 'beta', '--version', '1.1.9-dev.1']
+            env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/dev', RELEASE_MODE='dry-run',
+                       RELEASE_CONFIRMATION='', GITHUB_SHA=sha, WORKFLOW_SHA=sha, GITHUB_OUTPUT=str(output))
+            with patch.dict(os.environ, env), patch.object(sys, 'argv', args), patch.dict(PREFLIGHT['POLICY'], source_sha=lambda: sha):
+                PREFLIGHT['main']()
+                self.assertIn('build=false\npublish=false', output.read_text())
+                os.environ['RELEASE_MODE'] = 'package'
+                PREFLIGHT['main']()
+                self.assertIn('build=true\npublish=false', output.read_text())
+                os.environ['WORKFLOW_SHA'] = 'b' * 40
+                with self.assertRaises(ValueError):
+                    PREFLIGHT['main']()
+
+    def test_local_ios_handoff_dry_run_and_scoped_recipes(self):
+        ios = runpy.run_path(str(HERE / 'package-ios.py'))
+        recipe = ios['recipe']
+        sha = 'a' * 40
+        beta = ('beta', '1.1.9-dev.4', '31', sha, None, 'out')
+        production = ('production', '1.1.9', '32', sha, '1.1.8', 'out')
+        with self.assertRaises(ValueError):
+            recipe(*beta, False)
+        with self.assertRaises(ValueError):
+            recipe(*production, True)
+        self.assertIn('--archive-internal-only', recipe(*beta, True))
+        self.assertEqual(['--app-store', '1.1.9', '32', 'out', '--official-cloud'], recipe(*production, False)[2:])
+        args = ['package-ios', '--deployment', 'production', '--source', sha, '--version', '1.1.9',
+                '--build', '32', '--rollback', '1.1.8']
+        with (patch.object(sys, 'argv', args), patch.dict(ios['POLICY'], source_sha=lambda: sha),
+              patch.object(subprocess, 'check_output', return_value='refs/heads/master'),
+              patch.object(subprocess, 'run') as run):
+            ios['main']()
+            args[4] = 'b' * 40
+            with self.assertRaises(ValueError):
+                ios['main']()
+            run.assert_not_called()
+
+    def test_release_sections_and_exact_inventory(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            log = folder / 'log'
+            section = '## 1.1.9 (date)\n- ready\n### More\n- details\n'
+            log.write_text(section + '## 1.1.8\n- old')
+            self.assertEqual('- ready\n### More\n- details\n', PREFLIGHT['notes']('1.1.9', log))
+            for invalid in (section * 2, '## 1.1.90\n- wrong', '## 1.1.9\n## 1.1.8\n- old', '## 1.1.9-dev.1\n- preview'):
+                log.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    PREFLIGHT['notes']('1.1.9', log)
+            log.unlink()
+            check = PREFLIGHT['checksums']
+            for suffix in ('win-x64-setup.exe', 'win-x64-portable.zip', 'osx-arm64.dmg', 'osx-x64.dmg',
+                           'linux-x64.tar.gz', 'linux-arm64.tar.gz'):
+                (folder / ('Libzora-1.1.9-' + suffix)).write_bytes(b'fixture')
+            for arch in ('amd64', 'arm64'):
+                (folder / f'libzora_1.1.9_{arch}.deb').write_bytes(b'fixture')
+            original = check('1.1.9', folder)
+            self.assertEqual(8, len(original.splitlines()))
+            extra = folder / 'unexpected.ipa'
+            extra.touch()
+            with self.assertRaises(ValueError):
+                check('1.1.9', folder)
+            extra.unlink()
+            dmg = folder / 'Libzora-1.1.9-osx-arm64.dmg'
+            dmg.write_bytes(b'different')
+            self.assertNotEqual(original, check('1.1.9', folder))
+            dmg.unlink()
+            with self.assertRaises(ValueError):
+                check('1.1.9', folder)
+            dmg.symlink_to('Libzora-1.1.9-osx-x64.dmg')
+            with self.assertRaises(ValueError):
+                check('1.1.9', folder)
 
 
 if __name__ == "__main__":

@@ -100,24 +100,11 @@ public sealed partial class AccountService
         }
         finally { _gate.Release(); }
 
-        if (FullBeta)
-        {
-            await EnsureBetaRouteVerifiedAsync(token);
-            request.Headers.Remove(BetaHeader);
-            request.Headers.Add(BetaHeader, "1");
-        }
-
-        // Use a dedicated infinite-timeout streaming client when AccountService owns its HTTP handler.
+        // Streaming needs its own timeout, but uses the same route guard and response handshake.
         using var streamClient = _ownsHttp ? OfficialCloudHttpPool.For(this).Events() : null;
-        var client = streamClient ?? _http;
-        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        var response = await SendControlAsync(request, token, streamClient);
         try
         {
-            if (FullBeta && !IsBetaResponse(response))
-            {
-                Volatile.Write(ref _betaRouteVerified, 0);
-                throw new HttpRequestException("Unexpected Beta response.");
-            }
             await RequireOfficialCloudUploadScopeAsync(scope, accountOrigin, token);
             return response;
         }

@@ -143,6 +143,15 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         public string RetentionState { get; set; } = "readonly";
         public bool Offering { get; set; } = true;
         public string? Plan { get; set; } = "trial";
+        public long SyncGeneration { get; set; }
+        public int DeltaProtocol { get; set; }
+        public long DeltaCursor { get; set; }
+        public string? ExpectedCommitId { get; set; }
+        public string? FailHeadKey { get; set; }
+        public int DeltaRequests;
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? DeltaHandler { get; set; }
+        public ConcurrentQueue<string> UploadReferenceBodies { get; } = new();
+        public ConcurrentQueue<string> CleanupDeleteBodies { get; } = new();
         public ConcurrentDictionary<string, Stored> Published { get; } = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<Guid, Pending> _pending = new();
 
@@ -174,7 +183,23 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                     new { key = x.Key, bytes = x.Value.Payload.LongLength, modifiedAt = DateTimeOffset.UtcNow, eTag = x.Value.ETag }).ToArray() });
             if (SafeReclamation && path == "/api/cloud-sync/cleanup/delete")
             {
-                var dto = (await request.Content!.ReadFromJsonAsync(CloudReclamationJson.Default.CloudDeleteWire, token))!;
+                var raw = await request.Content!.ReadAsStringAsync(token);
+                CleanupDeleteBodies.Enqueue(raw);
+                using var cleanupRequest = JsonDocument.Parse(raw);
+                var root = cleanupRequest.RootElement;
+                if (DeltaProtocol == 7)
+                {
+                    Assert.Equal(new[] { "keys", "protocol", "revision" },
+                        root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+                    Assert.Equal(7, root.GetProperty("protocol").GetInt32());
+                }
+                else
+                {
+                    Assert.Equal(new[] { "keys", "revision" },
+                        root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+                    Assert.False(root.TryGetProperty("protocol", out _));
+                }
+                var dto = root.Deserialize(CloudReclamationJson.Default.CloudDeleteWire)!;
                 Assert.Equal(Revision, dto.Revision);
                 Assert.DoesNotContain(_pending, item => !item.Value.Ready);
                 Assert.DoesNotContain(References.Where(item => !dto.Keys.Contains(item.Key)).SelectMany(item => item.Value), key => dto.Keys.Contains(key));
@@ -185,19 +210,47 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             }
             if (SafeReclamation && path == "/api/cloud-sync/uploads/references")
             {
-                var dto = (await request.Content!.ReadFromJsonAsync(CloudReclamationJson.Default.CloudReferencesWire, token))!;
+                var raw = await request.Content!.ReadAsStringAsync(token);
+                UploadReferenceBodies.Enqueue(raw);
+                using var referenceRequest = JsonDocument.Parse(raw);
+                var root = referenceRequest.RootElement;
+                if (DeltaProtocol == 7)
+                {
+                    Assert.Equal(new[] { "commitId", "compatible", "protocol", "references", "uploadId" },
+                        root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+                    Assert.Equal(7, root.GetProperty("protocol").GetInt32());
+                    var commitId = root.GetProperty("commitId").GetString();
+                    Assert.Matches("^[0-9a-f]{32}$", commitId);
+                    if (ExpectedCommitId is not null) Assert.Equal(ExpectedCommitId, commitId);
+                }
+                else
+                {
+                    Assert.Equal(new[] { "compatible", "references", "uploadId" },
+                        root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+                    Assert.False(root.TryGetProperty("protocol", out _));
+                    Assert.False(root.TryGetProperty("commitId", out _));
+                }
+                var dto = root.Deserialize(CloudReclamationJson.Default.CloudReferencesWire)!;
                 Assert.True(dto.Compatible);
                 Assert.All(dto.References, key => Assert.True(Published.ContainsKey(key)));
                 _references[dto.UploadId] = dto.References;
                 return new(HttpStatusCode.NoContent);
             }
             if (RetainedDays != 0 && path == "/api/cloud-sync/status")
-                return Reply(new { version = 1, uploadEnabled = false, quotaBytes = 0, usedBytes = 42, pendingBytes = 0,
-                    hasHistory = true, trialEnabled = false, membershipType = RetainedDays == 7 ? "trial" : "cloud_subscription",
-                    membershipExpiresAt = RetentionStart, retentionDays = RetainedDays,
-                    retentionExpiresAt = RetentionStart.AddDays(RetainedDays), cloudDataStatus = RetentionState,
-                    retentionNotice = new { id = ReminderId, day = ReminderDay, dueAt = RetentionStart.AddDays(ReminderDay) },
-                    deletedAt = RetentionState == "deleted" ? DateTimeOffset.UtcNow : (DateTimeOffset?)null });
+            {
+                var retained = new Dictionary<string, object?>
+                {
+                    ["version"] = 1, ["uploadEnabled"] = false, ["quotaBytes"] = 0, ["usedBytes"] = 42, ["pendingBytes"] = 0,
+                    ["hasHistory"] = true, ["trialEnabled"] = false,
+                    ["membershipType"] = RetainedDays == 7 ? "trial" : "cloud_subscription",
+                    ["membershipExpiresAt"] = RetentionStart, ["retentionDays"] = RetainedDays,
+                    ["retentionExpiresAt"] = RetentionStart.AddDays(RetainedDays), ["cloudDataStatus"] = RetentionState,
+                    ["retentionNotice"] = new { id = ReminderId, day = ReminderDay, dueAt = RetentionStart.AddDays(ReminderDay) },
+                    ["deletedAt"] = RetentionState == "deleted" ? DateTimeOffset.UtcNow : (DateTimeOffset?)null
+                };
+                AddVerifiedStatusFields(retained);
+                return Reply(retained);
+            }
             if (path == "/api/cloud-sync/retention/export")
             {
                 Assert.True(RestrictToReads);
@@ -224,11 +277,29 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 if (Uri.UnescapeDataString(query).Contains("/recovery/", StringComparison.Ordinal))
                     Assert.False(request.Headers.Contains("X-Libzora-Retention-Export-Id"));
             }
+            if (path == "/api/cloud-sync/delta/changes")
+            {
+                Interlocked.Increment(ref DeltaRequests);
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal(7, DeltaProtocol);
+                Assert.Equal(SyncGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Assert.Single(request.Headers.GetValues("X-Libzora-Sync-Generation")));
+                if (DeltaHandler is not null) return await DeltaHandler(request, token);
+                return Reply(new { cursor = DeltaCursor, resetRequired = false, changes = Array.Empty<object>() });
+            }
             if (path.EndsWith("/status", StringComparison.Ordinal) && !path.EndsWith("/uploads/status", StringComparison.Ordinal))
-                return Reply(new { version = 1, uploadEnabled = Offering, uploadTransport = "worker", uploadHost = OfficialCloudEndpoints.Worker(sandbox),
-                    maxObjectBytes = 1_000_000_000, quotaBytes = Plan is null ? 0 : 500_000_000, plan = Plan,
-                    usedBytes = 0, pendingBytes = 0, hasHistory = Plan is not null,
-                    expiresAt = Plan is null ? (DateTimeOffset?)null : DateTimeOffset.UtcNow.AddMinutes(20) });
+            {
+                var status = new Dictionary<string, object?>
+                {
+                    ["version"] = 1, ["uploadEnabled"] = Offering, ["uploadTransport"] = "worker",
+                    ["uploadHost"] = OfficialCloudEndpoints.Worker(sandbox),
+                    ["maxObjectBytes"] = 1_000_000_000L, ["quotaBytes"] = Plan is null ? 0L : 500_000_000L,
+                    ["plan"] = Plan, ["usedBytes"] = 0L, ["pendingBytes"] = 0L, ["hasHistory"] = Plan is not null,
+                    ["expiresAt"] = Plan is null ? (DateTimeOffset?)null : DateTimeOffset.UtcNow.AddMinutes(20)
+                };
+                AddVerifiedStatusFields(status);
+                return Reply(status);
+            }
 
             if (path.EndsWith("/objects", StringComparison.Ordinal))
             {
@@ -241,6 +312,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             if (path.EndsWith("/object", StringComparison.Ordinal))
             {
                 var key = Uri.UnescapeDataString(query["?key=".Length..]);
+                if (request.Method == HttpMethod.Head && key == FailHeadKey)
+                    return new(HttpStatusCode.ServiceUnavailable);
                 if (!Published.TryGetValue(key, out var item)) return new(HttpStatusCode.NotFound);
                 var response = new HttpResponseMessage(request.Method == HttpMethod.Get ? HttpStatusCode.Redirect : HttpStatusCode.OK)
                     { Content = new ByteArrayContent(item.Payload) };
@@ -304,6 +377,17 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         private Uri ProductUrl(string key) => new(SignedUrl(key).AbsoluteUri.Replace("/example-r2-direct-beta/",
             $"/{(sandbox ? OfficialCloudEndpoints.OfflineFixtureBetaBucket : OfficialCloudEndpoints.OfflineFixtureProductionBucket)}/",
             StringComparison.Ordinal));
+
+        private void AddVerifiedStatusFields(Dictionary<string, object?> status)
+        {
+            status["syncGeneration"] = SyncGeneration;
+            if (DeltaProtocol != 0)
+            {
+                status["deltaProtocol"] = DeltaProtocol;
+                status["deltaCursor"] = DeltaCursor;
+            }
+            if (SafeReclamation) status["safeReclamationVersion"] = 1;
+        }
 
         private static HttpResponseMessage Status(Guid id, Pending entry) => Reply(new
         {

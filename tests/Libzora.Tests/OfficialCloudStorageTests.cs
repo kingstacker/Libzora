@@ -108,6 +108,67 @@ public sealed class OfficialCloudStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData("v6-missing", false, null, null, null, OfficialCloudStorageState.Available, 0, 0)]
+    [InlineData("v6-zero", true, 0, 12L, 1, OfficialCloudStorageState.Available, 0, 12)]
+    [InlineData("v7", true, 7, 42L, 1, OfficialCloudStorageState.Available, 7, 42)]
+    [InlineData("unknown-protocol", true, 8, 0L, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("negative-protocol", true, -1, 0L, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v7-missing-cursor", true, 7, null, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v7-negative-cursor", true, 7, -1L, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v6-negative-cursor", true, 0, -1L, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v7-missing-safe-reclamation", true, 7, 0L, null, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v7-unknown-safe-reclamation", true, 7, 0L, 2, OfficialCloudStorageState.Unavailable, 0, 0)]
+    [InlineData("v7-non-product", false, 7, 0L, 1, OfficialCloudStorageState.Unavailable, 0, 0)]
+    public async Task DeltaNegotiationRequiresVerifiedProductCapabilityAndNonnegativeCursor(
+        string scenario, bool product, int? deltaProtocol, long? deltaCursor, int? safeReclamationVersion,
+        OfficialCloudStorageState expectedState, int expectedProtocol, long expectedCursor)
+    {
+        Assert.NotEmpty(scenario);
+        var sandbox = product;
+        var origin = product ? OfficialCloudEndpoints.Control(sandbox) : Endpoint;
+        using var handler = new AccountHttpHandler
+        {
+            OfficialCloudReply = (_, _) =>
+            {
+                var body = new Dictionary<string, object?>
+                {
+                    ["version"] = 1,
+                    ["plan"] = "cloud",
+                    ["quotaBytes"] = 500_000_000L,
+                    ["usedBytes"] = 0L,
+                    ["pendingBytes"] = 0L,
+                    ["expiresAt"] = Future,
+                    ["hasHistory"] = true,
+                    ["uploadEnabled"] = true,
+                    ["uploadTransport"] = "worker",
+                    ["uploadHost"] = OfficialCloudEndpoints.Worker(sandbox),
+                    ["maxObjectBytes"] = 1_000_000L
+                };
+                if (deltaProtocol is not null) body["deltaProtocol"] = deltaProtocol.Value;
+                if (deltaCursor is not null) body["deltaCursor"] = deltaCursor.Value;
+                if (safeReclamationVersion is not null) body["safeReclamationVersion"] = safeReclamationVersion.Value;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(body)
+                });
+            }
+        };
+        using var client = new HttpClient(handler);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: product, officialCloudProductSandbox: sandbox);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+
+        var result = await accounts.GetOfficialCloudStorageAsync();
+
+        Assert.Equal(expectedState, result.State);
+        Assert.Equal(expectedProtocol, result.DeltaProtocol);
+        Assert.Equal(expectedCursor, result.DeltaCursor);
+        Assert.Equal(expectedState == OfficialCloudStorageState.Available && product && safeReclamationVersion == 1,
+            result.SafeReclamationSupported);
+    }
+
+    [Theory]
     [InlineData(false, "cloud", "app_store", "app_store")]
     [InlineData(true, "cloud_plus", "app_store_sandbox", "app_store_sandbox")]
     [InlineData(true, "cloud", "app_store", null)]

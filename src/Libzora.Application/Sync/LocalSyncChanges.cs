@@ -5,6 +5,7 @@ namespace Libzora.ApplicationServices;
 /// <summary>One window's change clock. All automatic entry points consult the same deadlines.</summary>
 public sealed class LocalSyncChanges
 {
+    public static readonly TimeSpan DeltaReadingInterval = TimeSpan.FromSeconds(45);
     private long _version;
     private long _syncedVersion;
     private long _lastDataVersion;
@@ -30,7 +31,7 @@ public sealed class LocalSyncChanges
 
     public void MarkChanged() => MarkChanged(LocalDataChangeKind.Library, DateTimeOffset.UtcNow);
 
-    public void MarkChanged(LocalDataChangeKind kind, DateTimeOffset now)
+    public void MarkChanged(LocalDataChangeKind kind, DateTimeOffset now, bool deltaReading = false)
     {
         if (kind is LocalDataChangeKind.Settings or LocalDataChangeKind.ReadingLayout)
         {
@@ -41,11 +42,18 @@ public sealed class LocalSyncChanges
         }
         else
         {
+            var waiting = _lastDataVersion > Math.Max(_syncedVersion, _capturedVersion);
             _lastDataVersion = ++_version;
             var isReadingOnly = kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats;
             if (!isReadingOnly)
                 _lastImmediateDataVersion = _lastDataVersion;
-            _dataDue = isReadingOnly ? now.AddSeconds(3) : now.AddMilliseconds(250);
+            if (isReadingOnly && deltaReading)
+            {
+                // Use a fixed window: continuous page turns must not postpone
+                // the first deadline or delay an already queued annotation.
+                if (!waiting) _dataDue = now + DeltaReadingInterval;
+            }
+            else _dataDue = isReadingOnly ? now.AddSeconds(3) : now.AddMilliseconds(250);
         }
     }
 

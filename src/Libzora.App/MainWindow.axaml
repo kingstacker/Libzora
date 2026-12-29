@@ -8596,7 +8596,12 @@
                     <Grid Grid.Row="2"
                           Margin="24,14,24,20"
                           Background="{DynamicResource PaperBrush}">
-                        <Button x:Name="SyncDetailsOkButton"
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="CloudHistoryButton" IsVisible="False" Margin="0,0,10,0" Click="CloudHistory_Click" />
+                        <Button Grid.Column="1" x:Name="SyncDetailsOkButton"
                                 Content="{DynamicResource Ui.Auto.DE32E20193AD1042}"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"

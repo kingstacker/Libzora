@@ -53,8 +53,9 @@ public sealed partial class S3SyncService : ISyncService
         return items.Where(item => item.Key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    private static string SnapshotContentHash(S3SyncSnapshot snapshot)
+    private string SnapshotContentHash(S3SyncSnapshot snapshot)
     {
+        SnapshotContentHashCount++;
         var created = snapshot.CreatedAt;
         try
         {
@@ -147,7 +148,10 @@ public sealed partial class S3SyncService : ISyncService
             if (seen.Add(file.Sha256))
             {
                 objectIndexByHash[file.Sha256] = objects.Count;
-                objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream"));
+                objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream")
+                {
+                    ForceVerify = RequiresLocalFileVerification(path)
+                });
             }
         }
         foreach (var (hash, index) in objectIndexByHash)
@@ -167,7 +171,10 @@ public sealed partial class S3SyncService : ISyncService
                 continue;
             }
             if (seen.Add(book.CoverHash!))
-                objects.Add(new LocalSyncObject(book.CoverHash!, path, "image/*"));
+                objects.Add(new LocalSyncObject(book.CoverHash!, path, "image/*")
+                {
+                    ForceVerify = RequiresLocalFileVerification(path)
+                });
         }
 
         foreach (var trashItem in snapshot.TrashItems ?? [])
@@ -181,7 +188,10 @@ public sealed partial class S3SyncService : ISyncService
                 var relativePath = snapshot.LocalTrashFilePaths.GetValueOrDefault(TrashFileMapKey(trashItem.Id, file.Id));
                 var path = string.IsNullOrWhiteSpace(relativePath) ? null : ResolveDataPath(relativePath);
                 if (path is not null && File.Exists(path) && seen.Add(file.Sha256))
-                    objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream"));
+                    objects.Add(new LocalSyncObject(file.Sha256, path, "application/octet-stream")
+                    {
+                        ForceVerify = RequiresLocalFileVerification(path)
+                    });
             }
 
             if (IsSha256(trashItem.CoverHash)
@@ -190,7 +200,10 @@ public sealed partial class S3SyncService : ISyncService
                 && File.Exists(coverPath)
                 && seen.Add(trashItem.CoverHash!))
             {
-                objects.Add(new LocalSyncObject(trashItem.CoverHash!, coverPath, "image/*"));
+                objects.Add(new LocalSyncObject(trashItem.CoverHash!, coverPath, "image/*")
+                {
+                    ForceVerify = RequiresLocalFileVerification(coverPath)
+                });
             }
         }
 
@@ -202,7 +215,8 @@ public sealed partial class S3SyncService : ISyncService
             PruneMultipartCiphertext();
         var cacheable = settings.Provider == SyncProvider.OfficialCloud && ProviderCapabilities(settings).ReliableListing;
         var known = cacheable ? state.KnownUploadedBlobKeys : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var candidates = objects.Where(item => !BlobKeys(settings, item.Hash).Any(known.Contains)).ToArray();
+        var candidates = objects.Where(item =>
+            item.ForceVerify || !BlobKeys(settings, item.Hash).Any(known.Contains)).ToArray();
         var unresolved = unconfirmed.Any(hash => !BlobKeys(settings, hash).Any(known.Contains));
         var existingKeys = candidates.Length == 0 && !unresolved
             ? new ConcurrentDictionary<string, byte>(known.Select(key => new KeyValuePair<string, byte>(key, 0)), StringComparer.OrdinalIgnoreCase)
@@ -317,9 +331,12 @@ public sealed partial class S3SyncService : ISyncService
     {
         var fileName = Path.GetFileName(item.Path);
         report?.Invoke(S3SyncFileStage.CheckingCloud, fileName, 0, null, 0, 0);
-        foreach (var candidate in BlobKeys(settings, item.Hash))
-            if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
-                : await client.ExistsAsync(candidate, cancellationToken)) return candidate;
+        if (!item.ForceVerify)
+        {
+            foreach (var candidate in BlobKeys(settings, item.Hash))
+                if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
+                    : await client.ExistsAsync(candidate, cancellationToken)) return candidate;
+        }
         var key = BlobKey(settings, item.Hash);
 
         // Hold the same input stream through validation and upload. On Windows
@@ -327,10 +344,16 @@ public sealed partial class S3SyncService : ISyncService
         await using var input = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
             128 * 1024, useAsync: true);
         report?.Invoke(S3SyncFileStage.Verifying, fileName, 0, null, 0, 0);
-        var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
+        var actualHash = await HashLocalStreamAsync(input, cancellationToken);
         if (!string.Equals(actualHash, item.Hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(UiText.Get("本地文件内容与 SHA-256 校验值不匹配，已跳过上传。"));
         input.Position = 0;
+        // Verification of a changed local file must not rewrite a shared
+        // immutable object that is already confirmed present.
+        if (item.ForceVerify)
+            foreach (var candidate in BlobKeys(settings, item.Hash))
+                if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
+                    : await client.ExistsAsync(candidate, cancellationToken)) return candidate;
 
         string? temporaryEncryptedPath = null;
         string? checkpoint = null;
@@ -487,17 +510,35 @@ public sealed partial class S3SyncService : ISyncService
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
-        CancellationToken cancellationToken, bool allowReclamation = true)
+        CancellationToken cancellationToken, bool allowReclamation = true, S3SyncState? publicationState = null)
     {
+        var key = SnapshotKey(settings, snapshot.DeviceId);
+        CloudDeltaHead? head = null;
+        if (settings.Provider == SyncProvider.OfficialCloud)
+        {
+            if (client is not IOfficialCloudDeltaStore { DeltaProtocol: 7 } delta)
+                throw new InvalidDataException("Official cloud requires protocol 7.");
+            if (client is not ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true })
+                throw new InvalidDataException("Cloud delta publication requires atomic references.");
+            head = await StageDeltaHeadAsync(client, settings, snapshot, publicationState, cancellationToken);
+            delta.SetDeltaCommit(key, head.Segments[^1].Id);
+            snapshot.PublishedDeltaHead = head;
+        }
+        else if (snapshot.PublishedDeltaHead is not null || publicationState?.DeltaCursor is not null)
+            throw new InvalidDataException("Cloud delta downgrade refused.");
+        if (client is IOfficialCloudDeltaStore hints && publicationState is not null)
+            hints.SuggestSnapshotReferences(publicationState.KnownUploadedBlobKeys
+                .Concat((head?.Segments ?? []).Select(segment => segment.Key)));
         if (client is ISyncSnapshotReferencesStore registry)
             await registry.SetSnapshotReferencesAsync(SnapshotKey(settings, snapshot.DeviceId),
                 CollectReferencedBlobKeys(settings, [snapshot]).Order(StringComparer.Ordinal).ToArray(),
                 snapshot.Files.Concat((snapshot.TrashItems ?? []).SelectMany(item => (IEnumerable<S3SyncBookFile>?)item.Files ??
                     (item.File is null ? Array.Empty<S3SyncBookFile>() : new[] { item.File })))
                     .Where(file => IsSha256(file.Sha256)).Select(file => file.Sha256).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Select(hash => BlobKeys(settings, hash).ToArray()).ToArray(),
+                    .Select(hash => BlobKeys(settings, hash).ToArray())
+                    .Concat((head?.Segments ?? []).Select(segment => new[] { segment.Key })).ToArray(),
                 allowReclamation && !HasForwardCompatibleData(snapshot), cancellationToken);
-        var compressed = await CompressSnapshotAsync(snapshot, cancellationToken);
+        var compressed = await CompressSnapshotAsync(head is null ? snapshot : DeltaEnvelope(head), cancellationToken);
         var payload = settings.EncryptionKey.Length == 0
             ? compressed
             : ProtectPayloadForSync(compressed, settings.EncryptionKey);

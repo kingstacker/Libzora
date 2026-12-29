@@ -205,11 +205,14 @@ public partial class MobileShell : UserControl
     public Task RestoreBackupAsync(string path, CancellationToken token = default, IProgress<AppBackupProgress>? progress = null) =>
         RunBackupAsync(path, restore: true, token, progress);
 
+    public Task RestorePreparedCloudBackupAsync(S3SyncService service, string path, CancellationToken token = default,
+        IProgress<AppBackupProgress>? progress = null) => RunBackupAsync(path, true, token, progress, service);
+
     public Task EnsureBackupEncryptionAsync(CancellationToken token = default) =>
         _modules.Library.Backups.EnsureEncryptionConfiguredAsync(token);
 
     private async Task RunBackupAsync(string path, bool restore, CancellationToken token,
-        IProgress<AppBackupProgress>? externalProgress = null)
+        IProgress<AppBackupProgress>? externalProgress = null, S3SyncService? cloudRestore = null)
     {
         await EnsureBackupEncryptionAsync(token);
         if (_backupBlocked) throw new InvalidOperationException("备份或恢复正在进行，请稍候。");
@@ -237,7 +240,8 @@ public partial class MobileShell : UserControl
             {
                 try
                 {
-                    await backup.ImportAsync(path, token, progress);
+                    if (cloudRestore is null) await backup.ImportAsync(path, token, progress);
+                    else await cloudRestore.ImportPreparedCloudRestoreAsync(backup, path, token, progress);
                 }
                 catch (AppBackupRollbackException)
                 {

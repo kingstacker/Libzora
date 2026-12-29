@@ -20,6 +20,8 @@ public sealed class MobileSync(ApplicationModules modules)
     private long _completedRounds;
     private long _requestEpoch;
     private long _lastAttemptVersion = -1;
+    private long _lastSuccessfulVersion = -1;
+    private Guid? _lastDeferredFile;
     private DateTimeOffset _lastAttemptAt = DateTimeOffset.MinValue;
 
     internal void MarkReaderChanged() => Interlocked.Increment(ref _readerVersion);
@@ -32,7 +34,8 @@ public sealed class MobileSync(ApplicationModules modules)
     {
         Interlocked.Increment(ref _requestEpoch);
         Interlocked.Exchange(ref _acknowledgedReaderVersion, Interlocked.Read(ref _readerVersion));
-        _lastAttemptVersion = -1;
+        _lastAttemptVersion = _lastSuccessfulVersion = -1;
+        _lastDeferredFile = null;
         LastRunAt = DateTimeOffset.MinValue;
     }
 
@@ -42,11 +45,14 @@ public sealed class MobileSync(ApplicationModules modules)
         bool ReaderExit,
         bool RemotePush = false);
 
-    internal AutomaticRequest? CaptureRequest(TimeSpan minimumGap, bool readerExit, bool remotePush = false)
+    internal long CompletedRounds => Interlocked.Read(ref _completedRounds);
+
+    internal AutomaticRequest? CaptureRequest(TimeSpan minimumGap, bool readerExit, bool remotePush = false,
+        long? queuedRound = null)
     {
         if (!remotePush && readerExit && Interlocked.Read(ref _readerVersion) == Interlocked.Read(ref _acknowledgedReaderVersion))
             return null;
-        return new(Interlocked.Read(ref _completedRounds), minimumGap, readerExit, remotePush);
+        return new(queuedRound ?? Interlocked.Read(ref _completedRounds), minimumGap, readerExit, remotePush);
     }
 
     public DateTimeOffset LastRunAt { get; private set; } = DateTimeOffset.MinValue;
@@ -113,8 +119,11 @@ public sealed class MobileSync(ApplicationModules modules)
                 var version = Interlocked.Read(ref _readerVersion);
                 if (!request.RemotePush && request.ReaderExit && version == Interlocked.Read(ref _acknowledgedReaderVersion))
                     return (false, null);
+                // Leaving the reader changes what can be published even if the
+                // last page turn preceded an annotation-triggered pass.
                 if (!request.RemotePush && version == _lastAttemptVersion &&
-                    (request.CompletedRounds != Interlocked.Read(ref _completedRounds)
+                    (_lastDeferredFile is null || _lastDeferredFile == ActiveReadingBookFileIdProvider?.Invoke()) &&
+                    ((request.CompletedRounds != Interlocked.Read(ref _completedRounds) && version == _lastSuccessfulVersion)
                         || DateTimeOffset.UtcNow - _lastAttemptAt < TimeSpan.FromSeconds(2)))
                     return (false, null);
                 // A new import or reader write is never a routine lifecycle
@@ -133,7 +142,8 @@ public sealed class MobileSync(ApplicationModules modules)
                 _deletionTrackingReady = true;
             }
 
-            var deferredProgressBookFileId = ActiveReadingBookFileIdProvider?.Invoke();
+            var deferredProgressBookFileId = stored.Settings.Provider == SyncProvider.OfficialCloud
+                ? null : ActiveReadingBookFileIdProvider?.Invoke();
             var result = await SyncDeletionCoordinator.RunAsync(
                 (options, token) => sync.SyncAsync(
                     stored.DeviceId,
@@ -149,7 +159,12 @@ public sealed class MobileSync(ApplicationModules modules)
             if (requestEpoch != Interlocked.Read(ref _requestEpoch)) throw new OperationCanceledException(cancellationToken);
             LastRunAt = DateTimeOffset.UtcNow;
             if (result is { IsPartial: false })
-                Interlocked.Exchange(ref _acknowledgedReaderVersion, attemptedVersion);
+            {
+                _lastSuccessfulVersion = attemptedVersion;
+                _lastDeferredFile = deferredProgressBookFileId;
+                if (deferredProgressBookFileId is null)
+                    Interlocked.Exchange(ref _acknowledgedReaderVersion, attemptedVersion);
+            }
             return (true, result);
         }
         finally

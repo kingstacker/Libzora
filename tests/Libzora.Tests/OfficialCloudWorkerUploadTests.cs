@@ -228,11 +228,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
             workerHandler: fake.NewEdgeHandler(), sandbox: false, product: true);
         using (var first = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<SyncRateLimitedException>(() => first.PutAsync(key, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<SyncRateLimitedException>(() => PutFixtureAsync(first, key, input));
         fake.Fault = state;
         using (var second = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await second.PutAsync(key, input, "application/octet-stream", default);
+            await PutFixtureAsync(second, key, input);
         Assert.Equal(2, fake.InitCalls);
         Assert.Equal(2, fake.Operations.Distinct().Count());
         Assert.Equal(1, fake.CompleteCalls);
@@ -316,11 +316,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         const string snapshotKey = "regions/international/" + SnapshotKey;
         using (var first = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<SyncRateLimitedException>(() => first.PutAsync(snapshotKey, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<SyncRateLimitedException>(() => PutFixtureAsync(first, snapshotKey, input));
         fake.Fault = "expired_completing";
         using (var second = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await second.PutAsync(snapshotKey, input, "application/octet-stream", default);
+            await PutFixtureAsync(second, snapshotKey, input);
         Assert.Equal(1, fake.StatusCalls);
         Assert.Equal(0, fake.AbortCalls);
         Assert.Equal(2, fake.InitCalls);
@@ -342,11 +342,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         const string snapshotKey = "regions/international/" + SnapshotKey;
         using (var first = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<SyncRateLimitedException>(() => first.PutAsync(snapshotKey, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<SyncRateLimitedException>(() => PutFixtureAsync(first, snapshotKey, input));
         fake.Fault = "status_publishes";
         using (var second = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await second.PutAsync(snapshotKey, input, "application/octet-stream", default);
+            await PutFixtureAsync(second, snapshotKey, input);
         Assert.Equal(0, fake.AbortCalls);
         Assert.Equal(2, fake.InitCalls);
         Assert.Equal(1, fake.CompleteCalls);
@@ -368,11 +368,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         const string key = "regions/international/" + SnapshotKey;
         using (var first = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<SyncRateLimitedException>(() => first.PutAsync(key, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<SyncRateLimitedException>(() => PutFixtureAsync(first, key, input));
         fake.Fault = "status_other_publishes";
         using (var retry = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<IOException>(() => retry.PutAsync(key, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<IOException>(() => PutFixtureAsync(retry, key, input));
         Assert.Equal(1, fake.InitCalls);
         Assert.Equal(0, fake.CompleteCalls);
     }
@@ -426,11 +426,11 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         const string snapshotKey = "regions/international/libzora/devices/" + SnapshotDevice + "/snapshot.bin";
         using (var first = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await Assert.ThrowsAsync<SyncRateLimitedException>(() => first.PutAsync(snapshotKey, input, "application/octet-stream", default));
+            await Assert.ThrowsAsync<SyncRateLimitedException>(() => PutFixtureAsync(first, snapshotKey, input));
         fake.Fault = state;
         using (var second = Store())
         using (var input = new MemoryStream(ciphertext, false))
-            await second.PutAsync(snapshotKey, input, "application/octet-stream", default);
+            await PutFixtureAsync(second, snapshotKey, input);
         Assert.Equal(1, fake.AbortCalls);
         Assert.Equal(2, fake.InitCalls);
         Assert.Equal(2, fake.Operations.Distinct().Count());
@@ -440,9 +440,24 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
     private string Checkpoint(Guid id) => Path.Combine(_path, "cache", "official-cloud-uploads-v1", id.ToString("N"));
     private S3SyncService Engine() => new(new AppPaths(_path), new TestHelpers.PlaintextSecretProtector());
     private static S3SyncSettings Settings() => new() { EncryptionKey = Passphrase };
-    private AccountService NewAccounts(FakeCloud fake, bool product = false) => new(new AppPaths(_path),
-        new TestHelpers.PlaintextSecretProtector(), fake.AccountClient, dataRegion: AccountRegion.International,
-        officialCloudProduct: product);
+    private AccountService NewAccounts(FakeCloud fake, bool product = false)
+    {
+        fake.Product = product;
+        return new(new AppPaths(_path), new TestHelpers.PlaintextSecretProtector(), fake.AccountClient,
+            dataRegion: AccountRegion.International, officialCloudProduct: product);
+    }
+
+    private static async Task PutFixtureAsync(OfficialCloudQaObjectStore store, string key, Stream input)
+    {
+        if (key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+        {
+            if (store.DeltaProtocol != 7) await store.VerifyReadyAsync(default);
+            store.SetDeltaCommit(key, Guid.NewGuid().ToString("N"));
+            await store.SetSnapshotReferencesAsync(key, [], [], true, default);
+        }
+        await store.PutAsync(key, input, "application/octet-stream", default);
+    }
+
     private OfficialCloudWorkerUpload Transfer(AccountService accounts, FakeCloud fake) =>
         new(accounts, Path.Combine(_path, "cache"), explicitEnable: true, offlineWorker: fake.NewEdgeHandler());
 
@@ -463,6 +478,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public Guid UploadId => _upload;
         public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
         public HttpClient AccountClient { get; }
+        public bool Product { get; set; }
         public bool AdvertiseWorker { get; init; } = true;
         public string? Fault { get; set; }
         public bool PauseSecond { get; set; }
@@ -521,7 +537,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
             {
                 case "/api/cloud-sync/status":
                     CapabilityCalls++;
-                    return Reply(new { version = 1, uploadEnabled = AdvertiseWorker, uploadTransport = "worker",
+                    return Reply(new { version = 1, deltaProtocol = Product ? 7 : 0, deltaCursor = 0, safeReclamationVersion = 1, uploadEnabled = AdvertiseWorker, uploadTransport = "worker",
                         uploadHost = Fault == "enabled-wrong-host" ? "uploads.legacy.example.invalid" : Edge,
                         maxObjectBytes = 1_000_000_000, quotaBytes = 500_000_000, usedBytes = 0, pendingBytes = 0,
                         plan = "cloud", hasHistory = true, expiresAt = DateTimeOffset.UtcNow.AddHours(1),
@@ -545,6 +561,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                     head.Headers.Add("X-Libzora-Object-Length", _bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     head.Headers.ETag = new($"\"{_etag:N}\"");
                     return head;
+                case "/api/cloud-sync/uploads/references": return new(HttpStatusCode.NoContent);
                 case "/api/cloud-sync/uploads/init":
                     InitCalls++;
                     if (Fault == "create-conflict") return new(HttpStatusCode.PreconditionFailed);

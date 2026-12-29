@@ -224,6 +224,7 @@ internal static class Program
         if (_qa is { } qa)
             return new AppServices(
                 SecretProtector: new MacOSSecretProtector(qa.Id),
+                LocalFileChangeStamps: new Libzora.Platform.Common.LocalFileChangeStampSource(),
                 CreateDeviceChangeNotifier: _ => null,
                 Paths: qa.Paths,
                 RootConfigurationDirectory: qa.Configuration,
@@ -249,6 +250,7 @@ internal static class Program
         var ttsPlayer = new MacOSTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new MacOSSecretProtector(),
+            LocalFileChangeStamps: new Libzora.Platform.Common.LocalFileChangeStampSource(),
             // IOKit USB notifications refresh the device list on plug/unplug.
             CreateDeviceChangeNotifier: _ =>
             {

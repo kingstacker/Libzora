@@ -311,6 +311,20 @@ public sealed partial class S3SyncService : ISyncService
         if (!info.Exists)
             throw new FileNotFoundException("同步文件不存在。", fullPath);
 
+        if (_trackLocalMutations)
+        {
+            var stamp = LocalFileChangeStamps?.Read(fullPath);
+            if (stamp is not null && _localFileObservations.TryGetValue(fullPath, out var observation)
+                && observation.Exists && observation.ChangeStamp == stamp.Token && observation.Size == stamp.Length)
+                return observation.Sha256;
+            var verified = await HashLocalFileAsync(fullPath, cancellationToken);
+            var after = LocalFileChangeStamps?.Read(fullPath);
+            if (stamp is not null && after != stamp) throw new IOException("Local sync file changed during verification.");
+            _localFileObservations[fullPath] = new S3SyncLocalFileProof
+                { Exists = true, Size = info.Length, Sha256 = verified, ChangeStamp = stamp?.Token };
+            return verified;
+        }
+
         if (_fileHashCache.TryGetValue(fullPath, out var cached)
             && cached.Length == info.Length
             && cached.LastWriteTimeUtc == info.LastWriteTimeUtc)

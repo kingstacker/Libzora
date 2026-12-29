@@ -116,19 +116,26 @@ public sealed partial class S3SyncService
         IReadOnlyCollection<S3SyncTombstone> tombstones,
         CancellationToken cancellationToken,
         S3SyncSnapshot? incrementalBase = null,
-        DateTimeOffset? since = null)
+        DateTimeOffset? since = null,
+        bool fullScan = false)
     {
         var captureStartedAt = DateTimeOffset.UtcNow;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        LocalSnapshotCaptureCount++;
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var snapshot = incrementalBase is not null && since is not null
+        var snapshot = _trackLocalMutations && incrementalBase is not null
+            ? await CaptureJournalDatabaseSnapshotAsync(connection, transaction, deviceId, tombstones,
+                incrementalBase, captureStartedAt, cancellationToken)
+            : incrementalBase is not null && since is not null
                 ? await CaptureIncrementalDatabaseSnapshotAsync(
                     connection, transaction, deviceId, tombstones, incrementalBase,
-                    since.Value, captureStartedAt, cancellationToken)
+                    since.Value, captureStartedAt, cancellationToken,
+                    fullScanNonAnnotationTables: fullScan, fullScanAnnotations: fullScan)
                 : await CaptureDatabaseSnapshotAsync(
                     connection, transaction, deviceId, tombstones,
                     cancellationToken, captureStartedAt);
+        await StampCapturedLocalRevisionAsync(connection, transaction, snapshot, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return await FinishSnapshotAsync(snapshot, cancellationToken);
@@ -152,13 +159,18 @@ public sealed partial class S3SyncService
         var captureStartedAt = DateTimeOffset.UtcNow;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        LocalSnapshotCaptureCount++;
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var snapshot = await CaptureIncrementalDatabaseSnapshotAsync(
+        var snapshot = _trackLocalMutations
+            ? await CaptureJournalDatabaseSnapshotAsync(connection, transaction, deviceId, tombstones,
+                baseline, captureStartedAt, cancellationToken)
+            : await CaptureIncrementalDatabaseSnapshotAsync(
             connection, transaction, deviceId, tombstones, baseline,
             baseline.CreatedAt, captureStartedAt, cancellationToken,
             fullScanNonAnnotationTables: true,
             annotationIds: annotationIds,
             fullScanAnnotations: fullScanAnnotations);
+        await StampCapturedLocalRevisionAsync(connection, transaction, snapshot, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return await FinishSnapshotAsync(snapshot, cancellationToken);
     }
@@ -169,7 +181,8 @@ public sealed partial class S3SyncService
     {
         foreach (var book in snapshot.Books.Concat(snapshot.ReadingMaterialBooks))
         {
-            var coverPath = book.LocalCoverPath;
+            var coverPath = book.LocalCoverPath ?? snapshot.LocalCoverPaths.GetValueOrDefault(book.Id);
+            book.LocalCoverPath = coverPath;
             if (string.IsNullOrWhiteSpace(coverPath)) continue;
             var absolute = ResolveDataPath(coverPath);
             if (absolute is null || !File.Exists(absolute)) continue;

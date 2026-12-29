@@ -15,6 +15,9 @@ public partial class MobileShell
     private (Guid? User, AccountRegion Region, string Server, long Generation, bool Restart)? _automaticAccount;
     private bool _automaticWorkRunning;
     private bool _automaticRequestPending;
+    private long _automaticQueuedRound;
+    private bool _deltaWakeScheduled;
+    private volatile bool _automaticOfficialCloud;
     private bool _automaticChangesOnly;
     private bool _automaticAllowPowerSaving;
     private bool _automaticRemotePush;
@@ -41,8 +44,46 @@ public partial class MobileShell
         // and flush on reader exit / app background; annotations, bookmarks, and library
         // edits still sync immediately after a 1-second debounce.
         if (change.Kind is LocalDataChangeKind.ReadingProgress or LocalDataChangeKind.ReadingStats)
+        {
+            ScheduleDeltaReaderWake();
             return;
+        }
         RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: LocalLibrarySyncDebounce);
+    }
+
+    private void ScheduleDeltaReaderWake()
+    {
+        // The target, not an individual transfer, owns this schedule. A write
+        // during a sync must retain its wake even if this is the last page turn.
+        if (!_realtimeForeground || !_automaticOfficialCloud || !Sync.HasPendingChanges) return;
+        lock (_automaticRequestsLock)
+        {
+            if (_deltaWakeScheduled) return;
+            _deltaWakeScheduled = true;
+            _ = WakeDeltaReaderAsync(_automaticAccountStop.Token);
+        }
+    }
+
+    private async Task WakeDeltaReaderAsync(CancellationToken token)
+    {
+        // No operation lease or sync gate while waiting. Exit, background and
+        // remote pushes can run immediately; a clean wake becomes a no-op.
+        try
+        {
+            await Task.Delay(LocalSyncChanges.DeltaReadingInterval, token);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                lock (_automaticRequestsLock)
+                {
+                    if (token.IsCancellationRequested || token != _automaticAccountStop.Token) return;
+                    _deltaWakeScheduled = false;
+                }
+                if (_realtimeForeground && !_modules.IsDisposed && Sync.HasPendingChanges
+                    && _automaticOfficialCloud)
+                    RequestAutoSync(TimeSpan.Zero, changesOnly: true, debounceDelay: TimeSpan.Zero);
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private void OnAutomaticSyncAccountChanged(object? sender, AccountStatus status)
@@ -53,6 +94,8 @@ public partial class MobileShell
         {
             if (_automaticAccount is { } old && old != scope)
             {
+                _automaticOfficialCloud = false;
+                _deltaWakeScheduled = false;
                 previous = _automaticAccountStop;
                 _automaticAccountStop = new();
                 _automaticRequestPending = false;
@@ -73,6 +116,7 @@ public partial class MobileShell
         if (!foreground)
         {
             Interlocked.Increment(ref _realtimeConfigRevision);
+            _automaticOfficialCloud = false;
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -85,6 +129,7 @@ public partial class MobileShell
         if (!_realtimeForeground || _modules.IsDisposed || !CanRunAutomaticServices || _backupBlocked
             || !OfficialCloudChangeListener.IsAvailable(_modules.Accounts.Service))
         {
+            _automaticOfficialCloud = false;
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
@@ -104,6 +149,7 @@ public partial class MobileShell
                 || account.ExpiresAt <= DateTimeOffset.UtcNow
                 || _modules.DataRegion != AccountRegion.International)
             {
+                _automaticOfficialCloud = false;
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
@@ -117,9 +163,12 @@ public partial class MobileShell
                 && target.Settings is { Provider: SyncProvider.OfficialCloud, Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true };
             if (!active)
             {
+                _automaticOfficialCloud = false;
                 _officialCloudChangeListener?.Configure(false, null, null);
                 return;
             }
+            _automaticOfficialCloud = true;
+            ScheduleDeltaReaderWake();
             var scope = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, account.SessionGeneration);
             var listener = _officialCloudChangeListener ??= new OfficialCloudChangeListener(
                 _modules.Accounts.Service,
@@ -208,13 +257,20 @@ public partial class MobileShell
         lock (_automaticRequestsLock)
         {
             notificationVersion = ++_automaticNotificationVersion;
+            // Keep the completion round from notification time, not dequeue
+            // time. A routine wake queued during a successful pass can then
+            // coalesce without swallowing new dirty versions or remote events.
+            _automaticQueuedRound = _automaticRequestPending
+                ? Math.Min(_automaticQueuedRound, Sync.CompletedRounds) : Sync.CompletedRounds;
             _automaticMinimumGap = _automaticRequestPending
                 ? TimeSpan.FromTicks(Math.Min(_automaticMinimumGap.Ticks, minimumGap.Ticks)) : minimumGap;
             _automaticChangesOnly = !_automaticRequestPending ? changesOnly : _automaticChangesOnly && changesOnly;
             _automaticAllowPowerSaving = _automaticAllowPowerSaving || allowWhilePowerSaving;
             _automaticRemotePush = _automaticRemotePush || remotePush;
+            var requestedDue = debounceDelay > TimeSpan.Zero ? DateTimeOffset.UtcNow + debounceDelay : DateTimeOffset.UtcNow;
+            _automaticDueAt = _automaticRequestPending && (_automaticRemotePush || _automaticAllowPowerSaving)
+                ? (_automaticDueAt < requestedDue ? _automaticDueAt : requestedDue) : requestedDue;
             _automaticRequestPending = true;
-            _automaticDueAt = debounceDelay > TimeSpan.Zero ? DateTimeOffset.UtcNow + debounceDelay : DateTimeOffset.UtcNow;
             if (_automaticWorkRunning) return;
             operation = MobileDataCoordinator.TryBeginOperation();
             if (operation is null)
@@ -266,7 +322,7 @@ public partial class MobileShell
                 lock (_automaticRequestsLock)
                 {
                     if (!_automaticRequestPending) return;
-                    request = Sync.CaptureRequest(_automaticMinimumGap, _automaticChangesOnly, _automaticRemotePush);
+                    request = Sync.CaptureRequest(_automaticMinimumGap, _automaticChangesOnly, _automaticRemotePush, _automaticQueuedRound);
                     _automaticRequestPending = false;
                     _automaticAllowPowerSaving = false;
                     _automaticRemotePush = false;

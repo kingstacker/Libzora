@@ -60,6 +60,20 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     // reader rows, so a concurrent reset cannot re-label an old deletion.
     [JsonIgnore]
     public Dictionary<string, DateTimeOffset> LocalDeletionTimes { get; set; } = [];
+
+    // SQLite trigger revision observed inside the capture transaction. A
+    // write after this transaction commits bumps the stored revision and
+    // prevents the next idle pass from trusting this capture.
+    [JsonIgnore]
+    public long? LocalMutationRevision { get; set; }
+    [JsonIgnore]
+    public string? LocalMutationEpoch { get; set; }
+    [JsonIgnore]
+    public Guid? DeferredProgressBookFileId { get; set; }
+    [JsonIgnore]
+    public bool OnlyProgressChanged { get; set; }
+    [JsonIgnore]
+    public CloudDeltaHead? PublishedDeltaHead { get; set; }
 }
 
 internal sealed class S3SyncBook : S3SyncVersionedData
@@ -314,6 +328,14 @@ internal sealed class S3SyncKindleEmailSettings : S3SyncExtensibleData
 
 internal sealed class S3SyncState
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? DeltaCursor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeltaHeadETag { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CloudDeltaHead? DeltaHead { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? DeltaHeadSeal { get; set; }
     public string DeviceId { get; set; } = string.Empty;
     public string StorageIdentity { get; set; } = string.Empty;
     public DateTimeOffset? LastSyncAt { get; set; }
@@ -352,6 +374,46 @@ internal sealed class S3SyncState
     // When both remote peers and local snapshot are unchanged, OfficialCloud syncs can short-circuit cleanly.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastRemoteSnapshotsFingerprint { get; set; }
+    // Device-local proof that the SQLite rows, projected synced settings and
+    // upload-relevant files still match LastUploadedSnapshot. Older state
+    // files omit it and therefore use the full sync path once. It never
+    // crosses the sync boundary.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncLocalProof? LocalProof { get; set; }
+    public long? LocalSnapshotRevision { get; set; }
+    public string? LocalSnapshotEpoch { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DeferredProgressBookFileId { get; set; }
+    public Dictionary<Guid, string> LocalReadingMaterialCoverPaths { get; set; } = [];
+    public Dictionary<string, string> LocalTrashFilePaths { get; set; } = [];
+    public Dictionary<Guid, string> LocalTrashCoverPaths { get; set; } = [];
+}
+
+internal sealed class S3SyncLocalProof
+{
+    public int Version { get; set; } = 1;
+    public string DeviceId { get; set; } = string.Empty;
+    public string StorageIdentity { get; set; } = string.Empty;
+    public long DatabaseRevision { get; set; }
+    public string DatabaseEpoch { get; set; } = string.Empty;
+    public string SettingsDigest { get; set; } = string.Empty;
+    public string SnapshotContentHash { get; set; } = string.Empty;
+    public string BaselineHash { get; set; } = string.Empty;
+    public List<S3SyncLocalFileProof> Files { get; set; } = [];
+
+    [JsonIgnore]
+    public bool BindBaselineOnSave { get; set; }
+}
+
+internal sealed class S3SyncLocalFileProof
+{
+    public string Kind { get; set; } = string.Empty;
+    public string Key { get; set; } = string.Empty;
+    public string RelativePath { get; set; } = string.Empty;
+    public bool Exists { get; set; }
+    public string? ChangeStamp { get; set; }
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
 }
 
 // Hybrid logical clock version for a portable row or tombstone. Older clients

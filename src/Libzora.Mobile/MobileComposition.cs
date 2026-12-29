@@ -28,6 +28,7 @@ public static class MobileComposition
             MetadataService = services.MetadataService,
             FormatConverter = services.FormatConverter,
             SyncProviders = services.SyncProviders,
+            LocalFileChangeStamps = services.LocalFileChangeStamps,
             OfficialCloudCacheRoot = services.OfficialCloudCacheRoot,
             OfficialCloudBackgroundUploader = services.OfficialCloudBackgroundUploader,
             UseOfficialCloudSandbox = services.UseOfficialCloudSandbox,

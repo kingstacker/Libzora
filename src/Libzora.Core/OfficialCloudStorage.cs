@@ -15,6 +15,9 @@ public sealed record OfficialCloudStorageStatus(
     long SyncGeneration = 0)
 {
     public bool SafeReclamationSupported { get; init; }
+    public int DeltaProtocol { get; init; }
+    public long RestoreEpoch { get; init; }
+    public long DeltaCursor { get; init; }
     public bool SyncAvailable => (Retention is null or { CloudDataStatus: "active" }) && SyncOffered && State == OfficialCloudStorageState.Available
         && Plan is "trial" or "cloud" or "cloud_plus" && (NeverExpires || ExpiresAt is not null);
     // Subtract in two steps: an over-quota account can still have pending uploads.

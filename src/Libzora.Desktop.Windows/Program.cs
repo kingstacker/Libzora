@@ -215,6 +215,7 @@ internal static class Program
         var ttsPlayer = new WindowsTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new WindowsSecretProtector(),
+            LocalFileChangeStamps: new Libzora.Platform.Common.LocalFileChangeStampSource(),
             CreateDeviceChangeNotifier: handle => new WindowsDeviceChangeNotifier(handle),
             KindleDeviceService: new KindleDeviceService(paths, new BookMetadataService()),
             ReaderHostFactory: () => new NativeWebViewReaderHost(ConfigureWebView2),

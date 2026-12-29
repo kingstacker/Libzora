@@ -77,6 +77,7 @@ internal static class IOSMobileHost
             IsSystemLowPowerMode: () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
             TtsCacheDirectory: ttsCacheDirectory)
         {
+            LocalFileChangeStamps = new Libzora.Platform.Common.LocalFileChangeStampSource(),
 #if LIBZORA_SWIFT_UI
             UsesNativeRoot = true,
 #if LIBZORA_FULL_BETA || LIBZORA_OFFICIAL_CLOUD || (DEBUG && LIBZORA_OFFICIAL_CLOUD_SANDBOX)

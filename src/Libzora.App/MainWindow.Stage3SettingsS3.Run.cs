@@ -205,7 +205,7 @@ public partial class MainWindow
                         Dispatcher.UIThread.Post(ApplyEarlyReaderRefresh);
                 });
             refreshAfterFailure = true;
-            var deferredProgressBookFileId = !_s3SyncExitInProgress && ReaderRoot.IsVisible
+            var deferredProgressBookFileId = !UseDeltaReadingSync && !_s3SyncExitInProgress && ReaderRoot.IsVisible
                 ? _readerBookFile?.Id
                 : null;
             var result = await SyncDeletionCoordinator.RunAsync(

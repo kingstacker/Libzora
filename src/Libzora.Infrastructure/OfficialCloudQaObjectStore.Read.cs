@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Libzora.Core;
@@ -8,6 +9,94 @@ namespace Libzora.Infrastructure;
 
 internal sealed partial class OfficialCloudQaObjectStore
 {
+    public async Task<CloudDeltaPage> ReadDeltaChangesAsync(long after, CancellationToken token)
+    {
+        if (_exportOnly is not null) throw new InvalidOperationException("Cloud export is read-only.");
+        if (after < 0) throw new ArgumentOutOfRangeException(nameof(after));
+        var scope = await ScopeAsync(token);
+        if (VerifiedDeltaProtocol() != 7)
+            throw new InvalidDataException("Official cloud delta protocol is not active.");
+        var authorizedCursor = DeltaCursor;
+        if (after > authorizedCursor)
+            throw new InvalidDataException("Official cloud delta cursor regressed.");
+        try
+        {
+            using var reply = await FetchAsync(scope, HttpMethod.Get,
+                "delta/changes?after=" + after.ToString(CultureInfo.InvariantCulture), token);
+            OfficialCloudWorkerUpload.RequireStatus(reply);
+            if (reply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
+            var page = await ReadDeltaChangesPageAsync(reply, after, token);
+            if (page.Cursor < authorizedCursor && (page.ResetRequired || page.Changes.Length != MaxDeltaChanges)) throw InvalidWire();
+            return page;
+        }
+        catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+    }
+
+    private static async Task<CloudDeltaPage> ReadDeltaChangesPageAsync(HttpResponseMessage reply, long after, CancellationToken token)
+    {
+        if (reply.Content is not { } content || content.Headers.ContentLength is > MaxDeltaPageBytes)
+            throw InvalidWire();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        CloudDeltaPageWire wire;
+        try
+        {
+            await content.LoadIntoBufferAsync(MaxDeltaPageBytes).WaitAsync(deadline.Token);
+            await using var stream = await content.ReadAsStreamAsync(deadline.Token);
+            wire = await JsonSerializer.DeserializeAsync(stream, OfficialCloudQaReadJson.Default.CloudDeltaPageWire, deadline.Token)
+                ?? throw InvalidWire();
+        }
+        catch (Exception error) when (error is JsonException or NotSupportedException
+            or IOException or InvalidDataException or HttpRequestException)
+        {
+            throw InvalidWire();
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("Official cloud delta feed timed out.", ex);
+        }
+        return ValidateDeltaPage(wire, after);
+    }
+
+    private static CloudDeltaPage ValidateDeltaPage(CloudDeltaPageWire wire, long after)
+    {
+        if (wire is not { Cursor: >= 0, ResetRequired: not null, Changes: { } changes }
+            || changes.Length > MaxDeltaChanges)
+            throw InvalidWire();
+        var cursor = wire.Cursor.Value;
+        if (cursor < after) throw InvalidWire();
+        if (wire.ResetRequired.Value)
+        {
+            if (changes.Length != 0) throw InvalidWire();
+            return new CloudDeltaPage(cursor, true, []);
+        }
+        if (cursor - after > MaxDeltaChanges || (long)changes.Length != cursor - after)
+            throw InvalidWire();
+        var result = new CloudDeltaChange[changes.Length];
+        var expected = after;
+        for (var index = 0; index < changes.Length; index++)
+        {
+            var change = changes[index];
+            if (change is not { Sequence: >= 0, Key: not null, Deleted: not null }
+                || change.Sequence.Value != ++expected)
+                throw InvalidWire();
+            if (change.Deleted.Value) ValidateKey(change.Key);
+            else ValidateSnapshotKey(change.Key);
+            if (change.Deleted.Value)
+            {
+                if (change.CommitId is not null) throw InvalidWire();
+                result[index] = new(change.Sequence.Value, change.Key, true, null);
+            }
+            else
+            {
+                if (!IsLowerHex32(change.CommitId)) throw InvalidWire();
+                result[index] = new(change.Sequence.Value, change.Key, false, change.CommitId);
+            }
+        }
+        if (expected != cursor) throw InvalidWire();
+        return new CloudDeltaPage(cursor, false, result);
+    }
+
     public async Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0)
     {
         ValidateKey(key);
@@ -244,7 +333,10 @@ internal sealed partial class OfficialCloudQaObjectStore
 
 internal sealed record OfficialCloudQaList(OfficialCloudQaRow[]? Objects, string? NextCursor);
 internal sealed record OfficialCloudQaRow(string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag);
+internal sealed record CloudDeltaPageWire(long? Cursor, bool? ResetRequired, CloudDeltaChangeWire[]? Changes);
+internal sealed record CloudDeltaChangeWire(long? Sequence, string? Key, bool? Deleted, string? CommitId = null);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(OfficialCloudQaList))]
+[JsonSerializable(typeof(CloudDeltaPageWire))]
 internal sealed partial class OfficialCloudQaReadJson : JsonSerializerContext;

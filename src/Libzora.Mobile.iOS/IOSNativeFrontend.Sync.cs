@@ -14,6 +14,8 @@ internal sealed partial class IOSNativeFrontend
     {
         var modules = _shell.Modules;
         if (modules.Sync.Service is not S3SyncService service) throw new InvalidOperationException();
+        if (command.StartsWith("settings.sync.history.", StringComparison.Ordinal))
+            return await DispatchCloudHistoryAsync(command, args, service, token, operation);
         if (command is "settings.sync.local.get" or "settings.sync.local")
         {
             // Never send a saved key or any provider credentials to the offline form.

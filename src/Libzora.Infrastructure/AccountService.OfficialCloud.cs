@@ -196,7 +196,21 @@ public sealed partial class AccountService
         if (reply is not { Version: 1, QuotaBytes: >= 0, UsedBytes: >= 0, PendingBytes: >= 0, HasHistory: not null })
             return syncGeneration > 0 ? CloudUnavailable with { SyncGeneration = syncGeneration } : CloudUnavailable;
 
-        var legacy = ReadQuota(reply, now, allowProduct, sandbox) with { SyncGeneration = syncGeneration, SafeReclamationSupported = allowProduct && reply.SafeReclamationVersion == 1 };
+        var deltaProtocol = reply.DeltaProtocol ?? 0;
+        var deltaCursor = reply.DeltaCursor;
+        if (reply.RestoreEpoch < 0 || deltaProtocol is not (0 or 7)
+            || deltaCursor is < 0
+            || deltaProtocol == 7 && (deltaCursor is null || !allowProduct || reply.SafeReclamationVersion != 1))
+            return syncGeneration > 0 ? CloudUnavailable with { SyncGeneration = syncGeneration } : CloudUnavailable;
+
+        var legacy = ReadQuota(reply, now, allowProduct, sandbox) with
+        {
+            SyncGeneration = syncGeneration,
+            SafeReclamationSupported = allowProduct && reply.SafeReclamationVersion == 1,
+            RestoreEpoch = reply.RestoreEpoch,
+            DeltaProtocol = deltaProtocol,
+            DeltaCursor = deltaCursor ?? 0
+        };
         if (reply.CloudDataStatus is null && reply.MembershipType is null && reply.MembershipExpiresAt is null
             && reply.RetentionDays is null && reply.RetentionExpiresAt is null && reply.DeletedAt is null
             && reply.DeletionScheduledAt is null) return legacy; // Pre-retention server.
@@ -239,17 +253,22 @@ public sealed partial class AccountService
     }
 
     internal async Task<CloudExportWindow> ReadCloudExportWindowAsync(AccountChangeScope scope, CancellationToken token)
+        => (await ReadCloudExportWindowWithStatusAsync(scope, token)).Window;
+
+    internal async Task<(CloudExportWindow Window, OfficialCloudStorageStatus Status)> ReadCloudExportWindowWithStatusAsync(
+        AccountChangeScope scope, CancellationToken token)
     {
         var status = await GetOfficialCloudStorageAsync(scope, token);
         var now = _clock.GetUtcNow();
-        if (status.Retention is { } window && window.MayRead(now)) return new(window.RetentionExpiresAt, RetentionOnly: true);
+        if (status.Retention is { } window && window.MayRead(now))
+            return (new CloudExportWindow(window.RetentionExpiresAt, RetentionOnly: true), status);
         // Only the existing invited Beta export supports active accounts and pre-policy servers.
         if (FullBeta && OfficialCloudUsesSandbox && status.State is OfficialCloudStorageState.Available or OfficialCloudStorageState.Expired
             && status.Retention is null or { CloudDataStatus: "active" })
         {
             var beta = await GetBetaAccessAsync(scope, token);
-            if (beta.MayExport(_clock.GetUtcNow())) return new(beta.BetaExportUntil!.Value,
-                RetentionOnly: beta.BetaState == "read_only");
+            if (beta.MayExport(_clock.GetUtcNow())) return (new CloudExportWindow(beta.BetaExportUntil!.Value,
+                RetentionOnly: beta.BetaState == "read_only"), status);
         }
         throw new SyncAuthExpiredException("Cloud export unavailable.");
     }
@@ -370,7 +389,8 @@ internal sealed record OfficialCloudStorageReply(
     JsonElement? PendingUpgradePlan = null, JsonElement? PendingUpgradeExpiresAt = null,
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
     JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null,
-    long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null, int? SafeReclamationVersion = null);
+    long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null, int? SafeReclamationVersion = null,
+    int? DeltaProtocol = null, long? DeltaCursor = null, long RestoreEpoch = 0);
 
 internal sealed record OfficialCloudPrefetchedSnapshotReply(
     string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag, string? ReadUrl = null);

@@ -23,7 +23,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     {
         const string text = "Synthetic product sync verification, not user data.";
         var owner = Guid.NewGuid();
-        var remote = new DuplexQaFixture(sandbox);
+        var remote = new DuplexQaFixture(sandbox) { SafeReclamation = true, DeltaProtocol = 7 };
         var origin = OfficialCloudEndpoints.Control(sandbox);
         using var httpA = ProductHttp(owner, remote);
         using var httpB = ProductHttp(owner, remote);
@@ -212,7 +212,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     public async Task ProductRequiresASeparateLiveCloudOfferAndEntitlement(bool offered, string? plan,
         bool expectOffered, bool expectGrant)
     {
-        var remote = new DuplexQaFixture { Offering = offered, Plan = plan };
+        var remote = new DuplexQaFixture { SafeReclamation = true, DeltaProtocol = 7, Offering = offered, Plan = plan };
         var protector = new TestHelpers.PlaintextSecretProtector();
         using var client = ProductHttp(Guid.NewGuid(), remote);
         using var accounts = ProductAccount(new(_root), protector, client, sandbox: true);
@@ -283,7 +283,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         const string liveText = "Live book content preserved across cloud export.";
         const string trashText = "Trashed book content hydrated during cloud export.";
         var owner = Guid.NewGuid();
-        var remote = new DuplexQaFixture(sandbox);
+        var remote = new DuplexQaFixture(sandbox) { SafeReclamation = true, DeltaProtocol = 7 };
         var origin = OfficialCloudEndpoints.Control(sandbox);
         using var httpA = ProductHttp(owner, remote);
         using var httpB = ProductHttp(owner, remote);
@@ -328,7 +328,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         var syncLive = await engineA.SyncAsync(deviceA, a);
         Assert.False(syncLive.IsPartial, syncLive.Warning);
         var liveObjectKeys = remote.Published.Keys
-            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal))
+            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal) && !remote.Published[k].Payload.AsSpan(13).StartsWith("LZ7D"u8))
             .ToHashSet(StringComparer.Ordinal);
         Assert.NotEmpty(liveObjectKeys);
 
@@ -339,7 +339,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         var syncBoth = await engineA.SyncAsync(deviceA, a);
         Assert.False(syncBoth.IsPartial, syncBoth.Warning);
         var trashObjectKeys = remote.Published.Keys
-            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal) && !liveObjectKeys.Contains(k))
+            .Where(k => k.Contains("/objects/encrypted/", StringComparison.Ordinal) && !remote.Published[k].Payload.AsSpan(13).StartsWith("LZ7D"u8) && !liveObjectKeys.Contains(k))
             .ToArray();
         Assert.NotEmpty(trashObjectKeys);
 
@@ -417,7 +417,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     {
         var origin = OfficialCloudEndpoints.Control(sandbox: true);
         var owner = Guid.NewGuid();
-        var remote = new DuplexQaFixture(sandbox: true);
+        var remote = new DuplexQaFixture(sandbox: true) { SafeReclamation = true, DeltaProtocol = 7 };
         var protector = new TestHelpers.PlaintextSecretProtector();
         const string deviceA = "c4103210b83945afa40679760554bc21";
         var pathsA = AccountRegionPaths.ForRegion(new(Path.Combine(_root, "prog-a")), AccountRegion.International);

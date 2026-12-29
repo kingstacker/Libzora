@@ -72,6 +72,7 @@ internal static class Program
         var ttsPlayer = new LinuxTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new LinuxSecretProtector(),
+            LocalFileChangeStamps: new Libzora.Platform.Common.LocalFileChangeStampSource(),
             CreateDeviceChangeNotifier: _ => null,
             KindleDeviceService: new MassStorageKindleDeviceService(
                 paths,

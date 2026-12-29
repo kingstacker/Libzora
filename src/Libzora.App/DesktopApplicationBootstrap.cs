@@ -32,6 +32,7 @@ internal static class DesktopApplicationBootstrap
             UpdateInstaller = services?.UpdateInstaller,
             SyncService = services?.SyncService,
             SyncProviders = services?.SyncProviders,
+            LocalFileChangeStamps = services?.LocalFileChangeStamps,
             OfficialCloudQaCacheRoot = services?.OfficialCloudQaCacheRoot,
             OfficialCloudCacheRoot = AccountServerEndpoints.IsFullBetaBuild
                 ? (OperatingSystem.IsMacOS()

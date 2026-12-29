@@ -76,7 +76,7 @@ public sealed partial class OfficialCloudWorkerUploadTests
             workerHandler: fake.NewEdgeHandler(), sandbox: false, product: true, verifiedCloud: grant);
         var payload1 = new byte[64]; "LIBZORA-SYNC1"u8.CopyTo(payload1);
         using (var first = new MemoryStream(payload1, false))
-            await store.PutAsync(snapshotKey, first, "application/octet-stream", default);
+            await PutFixtureAsync(store, snapshotKey, first);
         Assert.Equal(1, fake.HeadCalls);
 
         // Next sync pass lists devices/, observing the snapshot's strong ETag, then updates it with zero HEAD calls.
@@ -87,7 +87,7 @@ public sealed partial class OfficialCloudWorkerUploadTests
         var headsBeforePut = fake.HeadCalls;
         var payload2 = new byte[80]; "LIBZORA-SYNC1"u8.CopyTo(payload2);
         using (var second = new MemoryStream(payload2, false))
-            await secondPass.PutAsync(snapshotKey, second, "application/octet-stream", default);
+            await PutFixtureAsync(secondPass, snapshotKey, second);
         Assert.Equal(headsBeforePut, fake.HeadCalls);
         Assert.False(fake.LastCreateOnly);
         Assert.Equal(2, fake.CompleteCalls);

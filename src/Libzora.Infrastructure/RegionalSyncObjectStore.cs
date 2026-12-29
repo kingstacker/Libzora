@@ -4,9 +4,33 @@ namespace Libzora.Infrastructure;
 
 /// <summary>All application sync providers use a fixed namespace for the open library's region.</summary>
 internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountService accounts, AccountRegion region)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
     private readonly string _root = "regions/" + AccountRegions.Slug(region) + "/";
+
+    public int DeltaProtocol => (inner as IOfficialCloudDeltaStore)?.DeltaProtocol ?? 0;
+    public long WriteEpoch => (inner as IOfficialCloudDeltaStore)?.WriteEpoch ?? 0;
+    public long RestoreEpoch => (inner as IOfficialCloudDeltaStore)?.RestoreEpoch ?? 0;
+    public void PrepareRestore(Guid source, long cursor) => ((IOfficialCloudDeltaStore)inner).PrepareRestore(source, cursor);
+    public async Task<CloudHistoryView> HistoryAsync(CloudHistoryAction? action, CancellationToken token)
+    {
+        await CheckAsync(token);
+        var page = await ((IOfficialCloudDeltaStore)inner).HistoryAsync(action, token);
+        return page with { Items = page.Items.Select(item => item with { Key = Unmap(item.Key) }).ToArray() };
+    }
+    public long DeltaCursor => (inner as IOfficialCloudDeltaStore)?.DeltaCursor ?? 0;
+    public void SuggestSnapshotReferences(IEnumerable<string> keys) =>
+        (inner as IOfficialCloudDeltaStore)?.SuggestSnapshotReferences(keys.Select(Map));
+    public string? SnapshotVersionTag(string key) => (inner as IOfficialCloudDeltaStore)?.SnapshotVersionTag(Map(key));
+    public void SetDeltaCommit(string key, string commitId) =>
+        ((IOfficialCloudDeltaStore)inner).SetDeltaCommit(Map(key), commitId);
+
+    public async Task<CloudDeltaPage> ReadDeltaChangesAsync(long after, CancellationToken token)
+    {
+        await CheckAsync(token);
+        var page = await ((IOfficialCloudDeltaStore)inner).ReadDeltaChangesAsync(after, token);
+        return page with { Changes = page.Changes.Select(change => change with { Key = Unmap(change.Key) }).ToArray() };
+    }
 
     public bool SupportsSnapshotReferences => inner is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true };
 

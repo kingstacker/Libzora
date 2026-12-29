@@ -21,7 +21,7 @@ public sealed class SyncModule
             accounts,
             dataRegion,
             features,
-            providers);
+            providers) { LocalFileChangeStamps = options.LocalFileChangeStamps };
     }
 
     public ISyncService Service { get; }

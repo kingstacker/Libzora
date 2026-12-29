@@ -21,122 +21,171 @@ namespace Libzora;
 /// </summary>
 public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPageSnapshotProvider, IReaderAppearanceHost, IReaderConfiguredHost, IReaderLocationHost, IReaderLayoutNavigationHost, IReaderPaginationHost, IReaderAnnotationHost, IReaderSpeechHost, IReaderSelectionHost, IReaderAnnotationBoundsHost, IReaderFootnoteVisualHost, IReaderPageCountHost, IReaderVisualTransitionHost
 {
-    /// <summary>
-    /// Warm the decoded-image cache for the visible page and its neighbour in
-    /// the background, so the first paint after a page turn does not block on
-    /// a full-size decode.
-    /// </summary>
+    // A native decode already in progress cannot be interrupted. Serialize speculative
+    // decodes so repeated seeks cannot accumulate a queue of full-size pixel buffers.
+    private readonly SemaphoreSlim _imagePrefetchGate = new(1, 1);
+    private string? _lastImageChapter;
+    private double _lastImageOffset;
+    private int _imageScrollDirection = 1;
+    private int _prosePrefetchSlice = int.MinValue;
+    private long _prosePrefetchRevision;
+
     private void PrefetchVisibleImages()
     {
         if (_disposed) return;
+        _imagePrefetchCancellation?.Cancel();
+        _imagePrefetchCancellation?.Dispose();
+        _imagePrefetchCancellation = null;
         var manga = _settings.MangaMode;
-        if (IsScroll && !manga) return;
-        var layout = _layout;
-        if (layout is null || layout.Pages.Count == 0) return;
+        if (IsScroll && !manga && !UseCachedScrollRendering) return;
+        if (_layout is not { Pages.Count: > 0 } layout) return;
 
-        var currentSlice = IsScroll
-            ? Math.Clamp((int)(_scrollOffset / Math.Max(1, ScrollPageHeight)), 0, layout.Pages.Count - 1)
-            : Math.Clamp(_pageIndex, 0, layout.Pages.Count - 1);
-        var first = manga ? Math.Max(0, currentSlice - 1) : currentSlice;
-        var last = Math.Min(layout.Pages.Count - 1, currentSlice + (manga ? 2 : IsSpread ? 2 : 1));
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var index = first; index <= last; index++)
+        var limit = ImageCacheCapacity / 2;
+        void Add(string path)
         {
+            if (paths.Count < limit && !string.IsNullOrWhiteSpace(path) && seen.Add(path)) paths.Add(path);
+        }
+        void AddPage(int index)
+        {
+            if (index < 0 || index >= layout.Pages.Count) return;
             foreach (var image in layout.Pages[index].Images)
             {
-                if (!string.IsNullOrWhiteSpace(image.Path) && seen.Add(image.Path))
-                    paths.Add(image.Path);
+                Add(image.Path);
+                if (paths.Count >= limit) break;
             }
         }
-        if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
+
+        var pageHeight = Math.Max(1, ScrollPageHeight);
+        var top = _scrollOffset;
+        var bottom = top + pageHeight;
+        if (IsScroll)
         {
-            foreach (var image in companion.Pages[0].Images)
-            {
-                if (!string.IsNullOrWhiteSpace(image.Path) && seen.Add(image.Path))
-                    paths.Add(image.Path);
-            }
+            // Chapter handoff resets the local Y coordinate without reversing the gesture.
+            if (_lastImageChapter != _content?.ChapterPath) _imageScrollDirection = _tileScrollDirection;
+            else if (top != _lastImageOffset) _imageScrollDirection = top > _lastImageOffset ? 1 : -1;
+            _lastImageChapter = _content?.ChapterPath;
+            _lastImageOffset = top;
+            _prosePrefetchSlice = (int)Math.Floor(top * 2 / pageHeight);
+            _prosePrefetchRevision = _continuousRunwayVersion;
+            AddBand(top, bottom, false);
+        }
+        else
+        {
+            AddPage(_pageIndex);
+            if (IsSpread) AddPage(_pageIndex + 1);
+            if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
+                foreach (var image in companion.Pages[0].Images) Add(image.Path);
         }
         var visiblePathCount = paths.Count;
-        // The current chapter's lookahead stops at its last slice. Warm edge
-        // images across the upcoming/preceding runway chapters when nearby.
-        if (IsWebtoonScroll && !PowerSavingMode)
+        limit = Math.Min(limit, visiblePathCount + 4);
+        if (!PowerSavingMode)
         {
-            var forwardLimit = _scrollOffset + ScrollPageHeight * 2.2;
-            if (HasNextContinuousPreview && _scrollNextChapterLayout is { } firstNext)
+            if (IsScroll)
             {
-                var startY = ContinuousNextChapterStartY;
-                if (startY <= forwardLimit)
-                {
-                    AddEdgeImage(firstNext.Pages[0].Images.FirstOrDefault());
-                    startY += ComputeContinuousContentHeight(firstNext) + ContinuousChapterGap;
-                    foreach (var trailing in _scrollTrailingChapterPreviews)
-                    {
-                        if (startY > forwardLimit) break;
-                        AddEdgeImage(trailing.Layout.Pages[0].Images.FirstOrDefault());
-                        startY += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
-                    }
-                }
+                if (_imageScrollDirection > 0) AddBand(bottom, bottom + 1.2 * pageHeight, false);
+                else AddBand(top - 1.2 * pageHeight, top, true);
             }
-            var backwardLimit = _scrollOffset - ScrollPageHeight;
-            if (HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } firstPrev)
+            else
             {
-                var endY = 0.0;
-                if (endY >= backwardLimit)
-                {
-                    AddEdgeImage(firstPrev.Layout.Pages[^1].Images.LastOrDefault());
-                    endY = ContinuousPreviousChapterStartY;
-                    foreach (var leading in _scrollLeadingChapterPreviews)
-                    {
-                        if (endY < backwardLimit) break;
-                        AddEdgeImage(leading.Layout.Pages[^1].Images.LastOrDefault());
-                        endY -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
-                    }
-                }
+                foreach (var index in ImageLookaheadPages(_pageIndex, PageStep, _pagePixelPrewarmDirection, manga))
+                    AddPage(index);
             }
         }
         if (paths.Count == 0) return;
-
-        void AddEdgeImage(PlacedImage? image)
-        {
-            if (!string.IsNullOrWhiteSpace(image?.Path) && seen.Add(image.Path))
-                paths.Add(image.Path);
-        }
-
         var warmCrop = manga && _settings.MangaAutoCrop;
         if (!warmCrop)
         {
             lock (ImageCacheLock)
+                if (paths.TrueForAll(ImageCache.ContainsKey)) return;
+        }
+        _imagePrefetchCancellation = new CancellationTokenSource();
+        var token = _imagePrefetchCancellation.Token;
+        _ = Task.Run(async () =>
+        {
+            await _imagePrefetchGate.WaitAsync(token).ConfigureAwait(false);
+            try
             {
-                var allWarm = true;
-                foreach (var path in paths)
+                for (var index = 0; index < paths.Count; index++)
                 {
-                    if (!ImageCache.ContainsKey(path)) { allWarm = false; break; }
+                    token.ThrowIfCancellationRequested();
+                    var path = paths[index];
+                    try
+                    {
+                        using var pin = PinImages([path]);
+                        bool cached;
+                        lock (ImageCacheLock) cached = ImageCache.ContainsKey(path);
+                        if (!cached)
+                        {
+                            if (index >= visiblePathCount && !CanWarmComicImage(path)) continue;
+                            token.ThrowIfCancellationRequested();
+                            ResolveImage(path);
+                        }
+                        if (warmCrop && index < visiblePathCount && !token.IsCancellationRequested)
+                            ImageCropDetector.GetCachedImageCropBox(path);
+                    }
+                    catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException)) { }
                 }
-                if (allWarm) return;
+            }
+            finally { _imagePrefetchGate.Release(); }
+        }, token);
+
+        // Use actual panel bounds, including slices that cross a page boundary.
+        // A long strip may span many slices but should only be decoded once.
+        void AddBand(double start, double end, bool reverse)
+        {
+            AddChapter(layout, 0);
+            if (HasNextContinuousPreview && end > ContinuousNextChapterStartY && _scrollNextChapterLayout is { } next)
+            {
+                var origin = ContinuousNextChapterStartY;
+                AddChapter(next, origin);
+                origin += ComputeContinuousContentHeight(next) + ContinuousChapterGap;
+                foreach (var trailing in _scrollTrailingChapterPreviews)
+                {
+                    if (origin >= end || paths.Count >= limit) break;
+                    AddChapter(trailing.Layout, origin);
+                    origin += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
+                }
+            }
+            if (start < 0 && HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } previous)
+            {
+                var origin = ContinuousPreviousChapterStartY;
+                AddChapter(previous.Layout, origin);
+                foreach (var leading in _scrollLeadingChapterPreviews)
+                {
+                    if (origin <= start || paths.Count >= limit) break;
+                    origin -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
+                    AddChapter(leading.Layout, origin);
+                }
+            }
+
+            void AddChapter(ChapterLayout chapter, double origin)
+            {
+                var first = Math.Max(0, (int)Math.Floor((start - origin) / pageHeight) - 1);
+                var last = Math.Min(chapter.Pages.Count - 1, (int)Math.Floor((end - origin) / pageHeight));
+                for (var n = first; n <= last && paths.Count < limit; n++)
+                {
+                    var page = reverse ? last - (n - first) : n;
+                    var y = origin + page * pageHeight;
+                    var images = chapter.Pages[page].Images;
+                    for (var i = 0; i < images.Count && paths.Count < limit; i++)
+                    {
+                        var image = images[reverse ? images.Count - 1 - i : i];
+                        if (y + image.Rect.Top < end && y + image.Rect.Bottom > start) Add(image.Path);
+                    }
+                }
             }
         }
-        _imagePrefetchCancellation?.Cancel();
-        _imagePrefetchCancellation?.Dispose();
-        var cancellation = new CancellationTokenSource();
-        _imagePrefetchCancellation = cancellation;
-        _ = Task.Run(() =>
-        {
-            for (var index = 0; index < paths.Count; index++)
-            {
-                if (cancellation.IsCancellationRequested) return;
-                var path = paths[index];
-                try
-                {
-                    if (index >= visiblePathCount && !CanWarmComicImage(path)) continue;
-                    using var imagePins = PinImages([path]);
-                    ResolveImage(path);
-                    if (warmCrop && index < visiblePathCount && !cancellation.IsCancellationRequested)
-                        ImageCropDetector.GetCachedImageCropBox(path);
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException) { }
-            }
-        }, cancellation.Token);
+    }
+
+    internal static IEnumerable<int> ImageLookaheadPages(int page, int step, int direction, bool manga)
+    {
+        var adjacent = page + direction * step;
+        yield return adjacent;
+        if (step == 2) yield return adjacent + 1;
+        else if (manga) yield return adjacent + direction;
+        if (manga) yield return page - direction * step;
     }
 
     private IReadOnlyList<SKRect>? SelectionBandsFor(LayoutPage page)

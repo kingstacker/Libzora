@@ -638,6 +638,7 @@ public sealed partial class XhtmlChapterLoader
         MarginBottomEm = source.MarginBottomEm,
         MarginLeftEm = source.MarginLeftEm,
         MarginRightEm = source.MarginRightEm,
+        Box = source.Box,
         PaddingLeftEm = source.PaddingLeftEm,
         PaddingRightEm = source.PaddingRightEm,
         BorderLeftEm = source.BorderLeftEm,

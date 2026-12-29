@@ -70,6 +70,7 @@ struct NativeReaderAdvancedTypography: View {
                         }
                         .pickerStyle(.segmented)
                         .fixedSize()
+                        .disabled(store.preferences.readerTypographyMode == 1)
                         .accessibilityIdentifier("typography.alignment")
                     }
 

@@ -109,11 +109,14 @@ public sealed partial class XhtmlChapterLoader
                 TrackId(element);
                 var quoteHints = ResolveHints(element);
                 var quoteStart = _blocks.Count;
-                var quoteContext = ctx.AsQuote(quoteHints);
+                var quoteContext = ctx.WithContainerHints(quoteHints).AsQuote(quoteHints);
                 WalkFlow(element, quoteContext);
                 FlushParagraph(quoteContext);
                 ApplyContainerPageBreaks(quoteStart, quoteHints);
                 break;
+            case "aside":
+            case "section":
+            case "article":
             case "div":
                 FlushParagraph(ctx);
                 TrackId(element);
@@ -144,8 +147,9 @@ public sealed partial class XhtmlChapterLoader
                 TrackId(element);
                 var figureHints = ResolveHints(element);
                 var figureStart = _blocks.Count;
-                WalkFlow(element, ctx);
-                FlushParagraph(ctx);
+                var figureContext = ctx.WithContainerHints(figureHints);
+                WalkFlow(element, figureContext);
+                FlushParagraph(figureContext);
                 LinkFigureCaptions(figureStart);
                 ApplyContainerPageBreaks(figureStart, figureHints);
                 break;

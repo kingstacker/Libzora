@@ -211,6 +211,13 @@ public static class ReaderFontDefaults
     }
 }
 
+public enum ReaderTypographyMode
+{
+    Smart = 0,
+    Original = 1,
+    Clean = 2,
+}
+
 public sealed record ReaderLayoutSettings(
     double FontScale = ReaderLayoutDefaults.DefaultFontScale,
     double LineHeight = 1.8,
@@ -223,6 +230,9 @@ public sealed record ReaderLayoutSettings(
 {
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ReaderTypographyMode TypographyMode { get; init; }
 
     // Keep this as an initialized property instead of a new positional
     // constructor parameter. Older JSON settings do not contain the field;

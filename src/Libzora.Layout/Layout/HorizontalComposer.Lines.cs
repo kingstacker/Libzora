@@ -97,7 +97,7 @@ internal sealed partial class HorizontalComposer
                 for (var index = shrinkStart; index < end; index++)
                 {
                     var cell = Cells[index];
-                    if (cell.IsSpace)
+                    if (IsWordSpace(Cells, index))
                     {
                         totalShrinkCap += Math.Max(0f, cell.Advance - minSpaceWidth);
                     }
@@ -114,7 +114,7 @@ internal sealed partial class HorizontalComposer
                 for (var index = shrinkStart; index < end; index++)
                 {
                     var cell = Cells[index];
-                    if (cell.IsSpace)
+                    if (IsWordSpace(Cells, index))
                     {
                         var room = Math.Max(0f, cell.Advance - minSpaceWidth);
                         var delta = room * shrinkFraction;
@@ -148,12 +148,10 @@ internal sealed partial class HorizontalComposer
 
             var latinGlyphs = 0;
             var inkGlyphs = 0;
-            var totalGlyphs = 0;
             for (var index = start; index < end; index++)
             {
                 var cell = Cells[index];
                 var glyphCount = Math.Max(1, cell.Glyphs.Length);
-                totalGlyphs += cell.JustifyAsUnit ? 1 : glyphCount;
                 if (cell.IsSpace)
                 {
                     continue;
@@ -175,7 +173,7 @@ internal sealed partial class HorizontalComposer
                 var spaceCount = 0;
                 for (var index = start; index < end; index++)
                 {
-                    if (Cells[index].IsSpace)
+                    if (IsWordSpace(Cells, index))
                     {
                         spaceCount++;
                     }
@@ -200,7 +198,7 @@ internal sealed partial class HorizontalComposer
                     for (var index = start; index < end; index++)
                     {
                         var cell = Cells[index];
-                        if (cell.IsSpace)
+                        if (IsWordSpace(Cells, index))
                         {
                             maxSpaceGain += Math.Max(0f, maxSpaceWidth - cell.Advance);
                         }
@@ -215,7 +213,7 @@ internal sealed partial class HorizontalComposer
                         for (var index = start; index < end; index++)
                         {
                             var cell = Cells[index];
-                            if (cell.IsSpace)
+                            if (IsWordSpace(Cells, index))
                             {
                                 var expansion = Math.Max(0f, maxSpaceWidth - cell.Advance);
                                 Cells[index] = cell with { Advance = cell.Advance + expansion };
@@ -242,7 +240,7 @@ internal sealed partial class HorizontalComposer
                     for (var index = start; index < end; index++)
                     {
                         var cell = Cells[index];
-                        if (cell.IsSpace)
+                        if (IsWordSpace(Cells, index))
                         {
                             var expansion = Math.Min(perSpace, Math.Max(0f, effectiveMaxSpace - cell.Advance));
                             Cells[index] = cell with { Advance = cell.Advance + expansion };
@@ -258,7 +256,7 @@ internal sealed partial class HorizontalComposer
                 for (var index = start; index < end; index++)
                 {
                     var cell = Cells[index];
-                    if (cell.IsSpace)
+                    if (IsWordSpace(Cells, index))
                     {
                         Cells[index] = cell with { Advance = cell.Advance + perSpace };
                         legacyAdded += perSpace;
@@ -269,64 +267,23 @@ internal sealed partial class HorizontalComposer
                 return legacyAdded >= extra - 0.01f;
             }
 
-            // Never stretch the gap before a footnote marker or closing/sentence
-            // punctuation (。，、；：！？）」』》】〕), or after opening punctuation
-            // (（「『《【〔), so marks stay attached to their host characters.
+            // Itemization already separates Han characters. Keep every shaped
+            // cell intact (including numeric runs and multi-glyph clusters).
             var gaps = 0;
-            for (var index = start; index < end; index++)
+            for (var index = start; index + 1 < end; index++)
             {
-                var cell = Cells[index];
-                var glyphCount = Math.Max(1, cell.Glyphs.Length);
-                if (!cell.JustifyAsUnit && glyphCount > 1)
-                {
-                    gaps += glyphCount - 1;
-                }
-                if (index + 1 < end && CanExpandGapBetween(cell, Cells[index + 1]))
-                {
-                    gaps++;
-                }
+                if (CanExpandGapBetween(index)) gaps++;
             }
-            if (gaps <= 0)
-            {
-                return true;
-            }
+            if (gaps == 0) return false;
 
             var perGap = extra / gaps;
-            if (perGap > fontSize * 0.55f)
-            {
-                return false;
-            }
+            if (perGap > fontSize * 0.25f) return false;
 
-            for (var index = start; index < end; index++)
+            for (var index = start; index + 1 < end; index++)
             {
+                if (!CanExpandGapBetween(index)) continue;
                 var cell = Cells[index];
-                var shiftedX = new float[cell.GlyphX.Length];
-                if (!cell.JustifyAsUnit)
-                {
-                    for (var i = 0; i < cell.GlyphX.Length; i++)
-                    {
-                        // Gaps inside a shaped cell belong in its local glyph
-                        // positions. The gap after a cell belongs in that
-                        // cell's advance, so PlaceLine does not count the same
-                        // distance twice when it advances to the next cell.
-                        shiftedX[i] = cell.GlyphX[i] + perGap * i;
-                    }
-                }
-                else
-                {
-                    // Markers and ruby bases stay intact. Justification adds
-                    // space after the unit, not between its own glyphs.
-                    Array.Copy(cell.GlyphX, shiftedX, cell.GlyphX.Length);
-                }
-
-                var glyphCount = Math.Max(1, cell.Glyphs.Length);
-                var gapsAfter = cell.JustifyAsUnit ? 0 : glyphCount - 1;
-                if (index + 1 < end && CanExpandGapBetween(cell, Cells[index + 1])) gapsAfter++;
-                Cells[index] = cell with
-                {
-                    GlyphX = shiftedX,
-                    Advance = cell.Advance + perGap * gapsAfter,
-                };
+                Cells[index] = cell with { Advance = cell.Advance + perGap };
             }
 
             _advance += extra;
@@ -335,7 +292,7 @@ internal sealed partial class HorizontalComposer
 
         internal static int CountMicroTrackGaps(LayoutCell cell)
         {
-            if (cell.IsSpace || cell.FootnoteMarker || cell.RubyAnnotation is not null || cell.ImagePath is not null)
+            if (cell.IsSpace || IsNumber(cell) || cell.FootnoteMarker || cell.RubyAnnotation is not null || cell.ImagePath is not null)
             {
                 return 0;
             }
@@ -369,7 +326,7 @@ internal sealed partial class HorizontalComposer
                 if (index + 1 < end
                     && !cell.IsSpace
                     && !Cells[index + 1].IsSpace
-                    && CanExpandGapBetween(cell, Cells[index + 1]))
+                    && CanExpandGapBetween(index))
                 {
                     gaps++;
                 }
@@ -388,7 +345,7 @@ internal sealed partial class HorizontalComposer
                 var afterGap = index + 1 < end
                     && !cell.IsSpace
                     && !Cells[index + 1].IsSpace
-                    && CanExpandGapBetween(cell, Cells[index + 1])
+                    && CanExpandGapBetween(index)
                     ? 1
                     : 0;
                 if (internalGaps == 0 && afterGap == 0)
@@ -426,10 +383,14 @@ internal sealed partial class HorizontalComposer
             return added;
         }
 
-        private static bool CanExpandGapBetween(LayoutCell left, LayoutCell right) =>
-            !KeepCellsTogether(left, right) && !right.FootnoteMarker
-            && !TypesetText.IsProhibitedAtLineStart(right.Text)
-            && !TypesetText.IsOpeningPunctuation(left.Text);
+        private bool CanExpandGapBetween(int index)
+        {
+            var left = Cells[index];
+            var right = Cells[index + 1];
+            return !KeepCellsTogether(left, right) && !IsTokenGap(Cells, index)
+                && !IsClosingMark(right) && !IsOpeningMark(left)
+                && !(IsClosingMark(left) && IsOpeningMark(right));
+        }
     }
 
     /// <summary>Accumulates consecutive compatible cells into one placed run.</summary>

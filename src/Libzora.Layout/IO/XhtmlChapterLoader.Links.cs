@@ -23,7 +23,9 @@ public sealed partial class XhtmlChapterLoader
         {
             var first = _blocks[index];
             var second = _blocks[index + 1];
-            if (first.Kind != BlockKind.Heading
+            if (first.Style.BlockBackground != second.Style.BlockBackground || first.Box != second.Box
+                || first.BorderLeftEm != second.BorderLeftEm
+                || first.Kind != BlockKind.Heading
                 || second.Kind != BlockKind.Heading
                 || first.Items.Count == 0
                 || second.Items.Count == 0
@@ -69,6 +71,8 @@ public sealed partial class XhtmlChapterLoader
                 MarginBottomEm = second.MarginBottomEm,
                 MarginLeftEm = first.MarginLeftEm,
                 MarginRightEm = first.MarginRightEm,
+                Box = first.Box,
+                BorderLeftEm = first.BorderLeftEm,
                 PaddingLeftEm = first.PaddingLeftEm,
                 PaddingRightEm = first.PaddingRightEm,
                 HeadingLevel = first.HeadingLevel > 0 && second.HeadingLevel > 0
@@ -144,9 +148,10 @@ public sealed partial class XhtmlChapterLoader
                 MarginBottomEm = first.MarginBottomEm,
                 MarginLeftEm = first.MarginLeftEm,
                 MarginRightEm = first.MarginRightEm,
+                Box = first.Box,
+                BorderLeftEm = first.BorderLeftEm,
                 PaddingLeftEm = first.PaddingLeftEm,
                 PaddingRightEm = first.PaddingRightEm,
-                BorderLeftEm = first.BorderLeftEm,
                 HeadingLevel = first.HeadingLevel,
                 PageBreakBefore = first.PageBreakBefore,
                 PageBreakAfter = second.PageBreakAfter,
@@ -231,6 +236,8 @@ public sealed partial class XhtmlChapterLoader
             MarginBottomEm = first.MarginBottomEm,
             MarginLeftEm = first.MarginLeftEm,
             MarginRightEm = first.MarginRightEm,
+            Box = first.Box,
+            BorderLeftEm = first.BorderLeftEm,
             PaddingLeftEm = first.PaddingLeftEm,
             PaddingRightEm = first.PaddingRightEm,
             FragmentIds = first.FragmentIds,
@@ -276,6 +283,7 @@ public sealed partial class XhtmlChapterLoader
         public float MarginBottomEm { get; private init; }
         public float MarginLeftEm { get; private init; }
         public float MarginRightEm { get; private init; }
+        public BlockBox Box { get; private init; }
         public float PaddingLeftEm { get; private init; }
         public float PaddingRightEm { get; private init; }
         public float BorderLeftEm { get; private init; }
@@ -396,8 +404,16 @@ public sealed partial class XhtmlChapterLoader
             return Math.Clamp(baseline * factor, 0.5f, 3f);
         }
 
-        public FlowContext WithContainerHints(CssHints hints) => this with
+        public FlowContext WithContainerHints(CssHints hints, bool root = false) => this with
         {
+            PaddingLeftEm = PaddingLeftEm + (root ? 0 : MarginOrZero(hints.PaddingLeftEm)),
+            PaddingRightEm = PaddingRightEm + (root ? 0 : MarginOrZero(hints.PaddingRightEm)),
+            BorderLeftEm = root ? 0 : Math.Max(BorderLeftEm, MarginOrZero(hints.BorderLeftEm)),
+            Box = root ? default : Box with
+            {
+                BorderRightEm = Math.Max(Box.BorderRightEm, MarginOrZero(hints.BorderRightEm)),
+                Colors = hints.Colors.Over(Box.Colors),
+            },
             Center = Center || hints.Center,
             AlignRight = AlignRight || hints.AlignRight,
             NoJustify = NoJustify || hints.NoJustify,
@@ -409,6 +425,8 @@ public sealed partial class XhtmlChapterLoader
                 : hints.LineHeightFactor,
             BaseStyle = MergeTextHints(BaseStyle, hints) with
             {
+                BlockBackground = !root && hints.BackgroundColor is { Alpha: > 0 } ? hints.BackgroundColor : BaseStyle.BlockBackground,
+                BlockInk = hints.TextColor ?? BaseStyle.BlockInk,
                 FontSizeFactor = ScaleFontSize(BaseStyle.FontSizeFactor, hints.FontSizeFactor),
                 VerticalTextCombineLimit = hints.VerticalTextCombineLimit >= 0
                     ? hints.VerticalTextCombineLimit
@@ -451,7 +469,7 @@ public sealed partial class XhtmlChapterLoader
                 Kind = kind,
                 ElementId = elementId,
                 HeadingLevel = isHeading ? headingLevel : 0,
-                Center = isHeading || hints.Center || (IsCaption && !hints.AlignRight && !hints.NoJustify),
+                Center = hints.Center || ((isHeading || IsCaption) && !hints.AlignRight && !hints.NoJustify),
                 AlignRight = AlignRight || hints.AlignRight,
                 NoJustify = NoJustify || hints.NoJustify || preserveWs,
                 Justify = !isHeading && !hints.Center && !hints.NoJustify && !NoJustify && !preserveWs && !IsCaption,
@@ -466,14 +484,19 @@ public sealed partial class XhtmlChapterLoader
                 MarginBottomEm = MarginOrZero(hints.MarginBottomEm),
                 MarginLeftEm = MarginOrZero(hints.MarginLeftEm),
                 MarginRightEm = MarginOrZero(hints.MarginRightEm),
-                PaddingLeftEm = MarginOrZero(hints.PaddingLeftEm),
-                PaddingRightEm = MarginOrZero(hints.PaddingRightEm),
+                PaddingLeftEm = PaddingLeftEm + MarginOrZero(hints.PaddingLeftEm),
+                PaddingRightEm = PaddingRightEm + MarginOrZero(hints.PaddingRightEm),
+                Box = new BlockBox(MarginOrZero(hints.PaddingTopEm), MarginOrZero(hints.PaddingBottomEm),
+                    MarginOrZero(hints.BorderTopEm), Math.Max(Box.BorderRightEm, MarginOrZero(hints.BorderRightEm)),
+                    MarginOrZero(hints.BorderBottomEm), hints.Colors.Over(Box.Colors)),
                 BorderLeftEm = borderLeftEm,
                 PageBreakBefore = hints.PageBreakBefore,
                 PageBreakAfter = hints.PageBreakAfter,
                 KeepWithNext = isHeading || hints.PageBreakAfterAvoid,
                 BaseStyle = MergeTextHints(isHeading ? BaseStyle with { Bold = true } : BaseStyle, hints) with
                 {
+                    BlockBackground = hints.BackgroundColor is { Alpha: > 0 } ? hints.BackgroundColor : BaseStyle.BlockBackground,
+                    BlockInk = hints.TextColor ?? BaseStyle.BlockInk,
                     FontSizeFactor = ScaleFontSize(BaseStyle.FontSizeFactor, effectiveHeadingScale),
                     VerticalTextCombineLimit = hints.VerticalTextCombineLimit >= 0
                         ? hints.VerticalTextCombineLimit

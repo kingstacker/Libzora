@@ -23,6 +23,7 @@ public partial class ReaderPage
         string sourcePath,
         string format,
         Task<IReadOnlyList<ReaderBookmark>> bookmarksTask,
+        Task fontsTask,
         CancellationToken cancellationToken)
     {
         _isPdf = false;
@@ -74,10 +75,14 @@ public partial class ReaderPage
                 BlackBackground = false
             };
         }
-        var syncedPrefs = currentPrefs.WithMangaSettings(_bookFile!.Id, resolvedManga);
-        if (syncedPrefs != currentPrefs)
+        // Chapter preparation and manga detection do not depend on the font index.
+        await fontsTask;
+        currentPrefs = _shell.Preferences.Current;
+        if (!currentPrefs.TryGetMangaSettings(_bookFile!.Id, out var storedManga) || storedManga != resolvedManga
+            || currentPrefs.MangaMode != resolvedManga.Enabled || currentPrefs.MangaDirection != resolvedManga.Direction
+            || currentPrefs.MangaAutoCrop != resolvedManga.AutoCrop || currentPrefs.MangaBlackBackground != resolvedManga.BlackBackground)
         {
-            _shell.Preferences.Update(_ => syncedPrefs);
+            _shell.Preferences.Update(value => value.WithMangaSettings(_bookFile.Id, resolvedManga));
         }
         _mangaSettingsInitialized = true;
         _layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
@@ -157,8 +162,6 @@ public partial class ReaderPage
         _readerHost = host;
         AttachNativePresentationFrameHost();
         RefreshReaderAppearance();
-        host.SetPowerSavingMode(IsPowerSavingActive);
-        host.SetAppearance(new ReaderAppearanceSettings { Theme = CurrentTheme });
         host.WebMessageReceived += OnReaderWebMessage;
         host.LayoutCompleted += OnReaderLayoutCompleted;
         ReaderHostSlot.Content = host.View;
@@ -188,7 +191,10 @@ public partial class ReaderPage
         var composeOffset = restore?.ContentPosition is { TextOffset: >= 0 } saved
             ? saved.TextOffset
             : (int?)null;
-        var allowPartialCompose = restore is null || composeOffset is not null;
+        // A legacy zero position with no fragment is just the chapter start.
+        // Image anchors and nonzero legacy coordinates still need the full layout.
+        var allowPartialCompose = restore is null || composeOffset is not null
+            || (restore is { ScrollPosition: 0, ContentPosition: null } && string.IsNullOrWhiteSpace(restore.Fragment));
         SyncScrollNextChapterPath(host, _chapterIndex);
         if (!await NavigateEpubAsync(
                 host, target, cancellationToken, composeOffset,
@@ -278,8 +284,6 @@ public partial class ReaderPage
         AttachNativePresentationFrameHost();
         _mangaSettingsInitialized = false;
         RefreshReaderAppearance();
-        host.SetPowerSavingMode(IsPowerSavingActive);
-        host.SetAppearance(new ReaderAppearanceSettings { Theme = CurrentTheme });
         host.WebMessageReceived += OnReaderWebMessage;
         ReaderHostSlot.Content = host.View;
 

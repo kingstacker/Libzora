@@ -553,10 +553,15 @@ internal sealed partial class IOSNativeFrontend
                         _shell.StartNativeServices();
                         _ = RefreshMemberPerksAsync(force: true);
                     }
-                    await _readerCacheWarmup.SetEnabledAsync(_shell.Preferences.Current.PrecacheOnImport);
-                    UpdateReaderCacheWarmupState();
-                    _shell.UiLanguage?.Refresh();
-                    _shell.ApplyThemeMode();
+                    var savedPreferences = _shell.Preferences.Current;
+                    if (previous.PrecacheOnImport != savedPreferences.PrecacheOnImport)
+                    {
+                        await _readerCacheWarmup.SetEnabledAsync(savedPreferences.PrecacheOnImport);
+                        UpdateReaderCacheWarmupState();
+                    }
+                    if (previous.UiLanguage != savedPreferences.UiLanguage || previous.UiFont != savedPreferences.UiFont)
+                        _shell.UiLanguage?.Refresh();
+                    if (previous.ThemeMode != savedPreferences.ThemeMode) _shell.ApplyThemeMode();
                     _widgetSnapshots.Schedule();
                     // Language and interface-font changes refresh chrome through the event;
                     // they must not reflow or reopen the current book.
@@ -568,7 +573,7 @@ internal sealed partial class IOSNativeFrontend
                             OnboardingAccepted = _shell.Preferences.Current.OnboardingAccepted,
                             PrecacheOnImport = _shell.Preferences.Current.PrecacheOnImport
                         }) != _shell.Preferences.Current)
-                        await currentReader.NativeApplySettingsAsync();
+                        await currentReader.NativeApplySettingsAsync(allowConcurrentTypography: true);
                 }
                 finally { _readerGate.Release(); }
                 return _shell.Preferences.Current;

@@ -208,6 +208,8 @@ public partial class ReaderPage : UserControl
     private static ReaderLayoutSettings BuildLayoutForViewport(MobilePreferences preferences, bool isLandscape)
     {
         var mangaMode = preferences.MangaMode;
+        var typography = mangaMode ? ReaderTypographyMode.Smart : MobilePreferences.NormalizeTypographyMode(preferences.ReaderTypographyMode);
+        var original = typography == ReaderTypographyMode.Original;
         var verticalScrollManga = mangaMode && preferences.MangaDirection == (int)MobileMangaDirection.VerticalScroll;
         var verticalWriting = !mangaMode && preferences.ReaderVerticalWriting;
         var twoPageMode = !mangaMode && !verticalWriting && isLandscape && preferences.ReaderTwoPageInLandscape;
@@ -224,7 +226,8 @@ public partial class ReaderPage : UserControl
             VerticalWriting: verticalWriting,
             TwoPageMode: twoPageMode)
         {
-            ParagraphSpacing = preferences.ReaderParagraphSpacing,
+            TypographyMode = typography,
+            ParagraphSpacing = original ? 0 : preferences.ReaderParagraphSpacing,
             MangaMode = mangaMode,
             MangaAutoCrop = mangaMode && preferences.MangaAutoCrop
         });
@@ -233,19 +236,19 @@ public partial class ReaderPage : UserControl
         return normalized with
         {
             // Compact spacing makes paragraph lines follow the normal line pitch.
-            ParagraphSpacingMatchesLineHeight = normalized.ParagraphSpacing <= 0,
-            OverridePublisherLineHeight = true,
-            OverridePublisherParagraphSpacing = true,
-            NaturalLatinTypography = true,
+            ParagraphSpacingMatchesLineHeight = !original && normalized.ParagraphSpacing <= 0,
+            OverridePublisherLineHeight = !original,
+            OverridePublisherParagraphSpacing = !original,
+            NaturalLatinTypography = !original,
             HyphenateEnglish = preferences.ReaderHyphenation,
             AvoidWidowsAndOrphans = preferences.ReaderAvoidWidowsAndOrphans,
-            AlignLeft = preferences.ReaderAlignLeft,
+            AlignLeft = !original && preferences.ReaderAlignLeft,
             CjkLatinSpacing = preferences.ReaderCjkLatinSpacing,
             LatinFontFamily = string.IsNullOrWhiteSpace(preferences.ReaderLatinFontFamily)
                 || string.Equals(preferences.ReaderLatinFontFamily, "auto", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : preferences.ReaderLatinFontFamily,
-            ParagraphIndent = preferences.ReaderParagraphIndent,
+            ParagraphIndent = preferences.LoadParagraphIndent,
             BodyPadding = mangaMode ? 0 : Math.Clamp(preferences.ReaderBodyPadding, 16, 64),
             // The footer shares the normal bottom paper margin. When hidden,
             // let text use that strip, retaining a small inset inside the safe area.
@@ -306,7 +309,6 @@ public partial class ReaderPage : UserControl
             // must not block opening a book.
             var fontsTask = WarmFontIndexAsync(_lifetime.Token);
             await _shell.EnsureReaderDataAsync();
-            await fontsTask;
             if (!File.Exists(path) && await TryDownloadAsync(_bookFile) is { } downloaded) path = downloaded;
             if (!File.Exists(path))
             {
@@ -318,13 +320,14 @@ public partial class ReaderPage : UserControl
             var format = _bookFile.Format.Trim().TrimStart('.').ToLowerInvariant();
             if (format == "pdf")
             {
+                await fontsTask;
                 await OpenPdfAsync(path, bookmarksTask, _lifetime.Token);
                 return;
             }
 
             if (format is "epub" or "azw3" or "mobi" or "txt")
             {
-                await OpenEpubAsync(path, format, bookmarksTask, _lifetime.Token);
+                await OpenEpubAsync(path, format, bookmarksTask, fontsTask, _lifetime.Token);
                 return;
             }
 

@@ -324,8 +324,11 @@ public partial class ReaderPage
 
     private async void OnReaderSettingsChanged() => await ApplyReaderSettingsAsync();
 
-    private async Task ApplyReaderSettingsAsync()
+    private long _readerSettingsRevision;
+
+    private async Task ApplyReaderSettingsAsync(bool allowConcurrentTypography = false)
     {
+        if (_disposed) return;
         if (_mangaSettingsInitialized && !_isPdf && _bookFile is not null)
         {
             var current = _shell.Preferences.Current;
@@ -336,10 +339,11 @@ public partial class ReaderPage
                 AutoCrop = current.MangaAutoCrop,
                 BlackBackground = current.MangaBlackBackground
             };
-            var updated = current.WithMangaSettings(_bookFile.Id, bookManga);
-            if (updated != current)
+            // WithMangaSettings clones the dictionary. Compare the entry first
+            // so every typography tap does not write the preferences file twice.
+            if (!current.TryGetMangaSettings(_bookFile.Id, out var stored) || stored != bookManga)
             {
-                _shell.Preferences.Update(_ => updated);
+                _shell.Preferences.Update(value => value.WithMangaSettings(_bookFile.Id, bookManga));
             }
         }
 
@@ -360,31 +364,45 @@ public partial class ReaderPage
             RefreshPositionLabels();
             return;
         }
+        var typographyOnly = _usesNativeFrontend && _ready && _readerHost is NativeReaderHost
+            && !layout.MangaMode && layout == (_layout with { FontScale = layout.FontScale, LineHeight = layout.LineHeight });
         _layout = layout;
+        var revision = ++_readerSettingsRevision;
         if (_readerHost is not IReaderConfiguredHost configured)
         {
             RefreshPositionLabels();
             return;
         }
+        var applying = ApplyReaderLayoutAsync(configured, layout, typographyOnly, revision, _readerNavigationGeneration);
+        // Swift serializes preference writes. Acknowledge a size/spacing edit once
+        // dispatched so the next tap can supersede the host's composition worker.
+        if (!allowConcurrentTypography || !typographyOnly) await applying;
+    }
+
+    private async Task ApplyReaderLayoutAsync(IReaderConfiguredHost configured, ReaderLayoutSettings layout,
+        bool typographyOnly, long revision, long navigation)
+    {
+        bool Current() => !_disposed && revision == _readerSettingsRevision && navigation == _readerNavigationGeneration
+            && ReferenceEquals(configured, _readerHost);
         try
         {
-            if (_readerHost is NativeReaderHost epubHost)
+            if (typographyOnly && configured is NativeReaderHost prose)
             {
-                SyncScrollNextChapterPath(epubHost, _chapterIndex);
+                await prose.ConfigureTypographyAsync(layout);
             }
-            // The host owns the live position, including while an earlier reflow is pending.
-            await configured.Configure(
-                _layout,
-                _epubPosition,
-                fragment: null,
-                restoreFromProgress: false,
-                showVerticalDebugBoxes: false);
+            else
+            {
+                if (configured is NativeReaderHost epubHost) SyncScrollNextChapterPath(epubHost, _chapterIndex);
+                await configured.Configure(layout, _epubPosition, fragment: null,
+                    restoreFromProgress: false, showVerticalDebugBoxes: false);
+            }
+            if (!Current()) return;
             UpdateEpubLabels();
             _tts?.NotifyLayoutChanged();
         }
         catch (Exception exception)
         {
-            _shell.ShowToast(UiText.Localize(exception.Message));
+            if (Current()) _shell.ShowToast(UiText.Localize(exception.Message));
         }
     }
 

@@ -433,7 +433,8 @@ public partial class ReaderPage
         ClearFootnoteNavigation();
         return MoveChapterAsync(Math.Sign(direction));
     }
-    public Task NativeApplySettingsAsync() => ApplyReaderSettingsAsync();
+    public Task NativeApplySettingsAsync(bool allowConcurrentTypography = false) =>
+        ApplyReaderSettingsAsync(allowConcurrentTypography);
 
     public void NativeSetAppAppearance(bool dark, int revision)
     {

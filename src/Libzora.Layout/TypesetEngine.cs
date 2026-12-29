@@ -44,6 +44,7 @@ public sealed class TypesetEngine : IDisposable
         int? stopAfterTextOffset = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        content = ChapterTypography.Apply(content, options, cancellationToken);
         using var composition = _fonts.BeginComposition();
         var context = new ComposerContext
         {

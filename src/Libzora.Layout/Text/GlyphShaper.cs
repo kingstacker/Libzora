@@ -193,6 +193,8 @@ public sealed partial class TypesetFontLibrary : IDisposable
             if (_faces.Remove(key, out var entry))
             {
                 _order.RemoveAt(index);
+                _automaticFaces.Remove(key);
+                InvalidateFallbacksLocked();
                 released.Add(entry);
             }
         }
@@ -218,8 +220,10 @@ public sealed partial class TypesetFontLibrary : IDisposable
     /// </summary>
     public IReadOnlyList<string> FallbackCandidates => _fallbackCandidates;
 
-    public TypesetFontLibrary(string mainFontPath, IEnumerable<string>? fallbackFontPaths = null)
+    public TypesetFontLibrary(string mainFontPath, IEnumerable<string>? fallbackFontPaths = null,
+        bool enableSystemFallback = false)
     {
+        _enableSystemFallback = enableSystemFallback;
         MainFontPath = mainFontPath;
         Register(mainFontPath);
         if (fallbackFontPaths is not null)
@@ -343,6 +347,7 @@ public sealed partial class TypesetFontLibrary : IDisposable
 
             _faces[path] = entry;
             _order.Add(path);
+            InvalidateFallbacksLocked();
             return true;
         }
     }
@@ -380,34 +385,31 @@ public sealed partial class TypesetFontLibrary : IDisposable
             return null;
         }
 
+        return CreatePlatformEntry(typeface, explicitKey ?? SystemFontKey(trimmed), int.MaxValue);
+    }
+
+    private static FontFaceEntry? CreatePlatformEntry(SKTypeface typeface, string key, int maxBytes)
+    {
         try
         {
             var upem = typeface.UnitsPerEm;
             using var stream = typeface.OpenStream(out var ttcIndex);
-            if (upem <= 0 || stream is null || stream.Length is <= 0 or > int.MaxValue)
+            if (upem <= 0 || stream is null || stream.Length <= 0 || stream.Length > maxBytes)
             {
                 typeface.Dispose();
                 return null;
             }
 
             var length = (int)stream.Length;
-            var bytes = new byte[length];
+            // Read directly into blob-owned memory. A large TTC must not also
+            // occupy a temporary managed array while the reader is paginating.
             stream.Rewind();
-            if (stream.Read(bytes, length) != length)
-            {
-                typeface.Dispose();
-                return null;
-            }
-
-            // HarfBuzzSharp's Blob.FromStream pins the managed array only for
-            // the duration of that call, then hands HarfBuzz a pointer the GC
-            // may move. Copy the face into unmanaged memory that the blob owns
-            // and frees when the face is disposed.
             var data = Marshal.AllocHGlobal(length);
             HarfBuzzSharp.Blob? blob = null;
             try
             {
-                Marshal.Copy(bytes, 0, data, length);
+                if (stream.Read(data, length) != length)
+                    throw new EndOfStreamException();
                 blob = new HarfBuzzSharp.Blob(
                     data, length, MemoryMode.ReadOnly, () => Marshal.FreeHGlobal(data));
                 var face = new Face(blob, ttcIndex);
@@ -415,7 +417,7 @@ public sealed partial class TypesetFontLibrary : IDisposable
                 font.SetScale(upem, upem);
                 return new FontFaceEntry
                 {
-                    Path = explicitKey ?? SystemFontKey(trimmed),
+                    Path = key,
                     Blob = blob,
                     Face = face,
                     Font = font,
@@ -478,6 +480,7 @@ public sealed partial class TypesetFontLibrary : IDisposable
                 return false;
             }
 
+            if (MainFontPath != fontPath) InvalidateFallbacksLocked();
             MainFontPath = fontPath;
             return true;
         }
@@ -525,6 +528,8 @@ public sealed partial class TypesetFontLibrary : IDisposable
             MonospaceFontPath = null;
             _faces.Clear();
             _order.Clear();
+            _automaticFaces.Clear();
+            InvalidateFallbacksLocked();
         }
 
         foreach (var entry in entries)
@@ -554,7 +559,7 @@ public sealed class ShapedText
 /// same output regardless of platform, which is the basis of cross-platform
 /// pagination equality.
 /// </summary>
-public sealed class GlyphShaper
+public sealed partial class GlyphShaper
 {
     private readonly TypesetFontLibrary _library;
 
@@ -567,6 +572,9 @@ public sealed class GlyphShaper
     // the vertical counterpart.
     private static readonly Feature ProportionedFeature = Feature.Parse("palt");
     private static readonly Feature VerticalProportionedFeature = Feature.Parse("vpal");
+
+    private static readonly Feature[] HorizontalFeatures = [ProportionedFeature];
+    private static readonly Feature[] VerticalFeatures = [VerticalFeature, VerticalProportionedFeature];
 
     public GlyphShaper(TypesetFontLibrary library)
     {
@@ -609,56 +617,18 @@ public sealed class GlyphShaper
             return true;
         }
 
-        if (!string.Equals(primary, _library.MainFontPath, StringComparison.OrdinalIgnoreCase))
+        var fallback = ResolveFallback(text, primary, vertical, shaped, fontSize, out var retry);
+        if (fallback is not null)
         {
-            var mainRetry = Shape(text, 0, text.Length, _library.MainFontPath, fontSize, vertical);
-            if (!mainRetry.ContainsNotdef)
-            {
-                fontPath = _library.MainFontPath;
-                shaped = mainRetry;
-                return true;
-            }
+            fontPath = fallback;
+            shaped = retry ?? Shape(text, 0, text.Length, fallback, fontSize, vertical);
+            return !shaped.ContainsNotdef;
         }
 
-        foreach (var fallback in _library.FontPaths)
-        {
-            if (string.Equals(fallback, primary, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(fallback, _library.MainFontPath, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            // Styled variants (bold/italic) are chosen explicitly, not as generic
-            // glyph fallbacks for unrelated regular characters.
-            if (TypesetFontLibrary.IsStyledVariantKey(fallback))
-            {
-                continue;
-            }
-
-            var retry = Shape(text, 0, text.Length, fallback, fontSize, vertical);
-            if (!retry.ContainsNotdef)
-            {
-                fontPath = fallback;
-                shaped = retry;
-                return true;
-            }
-        }
-
-        foreach (var candidate in _library.FallbackCandidates)
-        {
-            if (!_library.TryEnsureFont(candidate))
-            {
-                continue;
-            }
-
-            var retry = Shape(text, 0, text.Length, candidate, fontSize, vertical);
-            if (!retry.ContainsNotdef)
-            {
-                fontPath = candidate;
-                shaped = retry;
-                return true;
-            }
-        }
+        // Preserve the mathematical ratio when available. A colon has the same
+        // UTF-16 width, so the display fallback keeps all source clusters intact.
+        if (text.Contains('∶'))
+            return TryShapeWithFallback(text.Replace('∶', ':'), fontSize, vertical, primary, out fontPath, out shaped);
 
         fontPath = primary;
         return false;
@@ -670,7 +640,11 @@ public sealed class GlyphShaper
         int length,
         string fontPath,
         float fontSize,
-        bool vertical = false)
+        bool vertical = false) =>
+        ShapeCore(text, start, length, fontPath, fontSize, vertical, rejectMissing: false)!;
+
+    private ShapedText? ShapeCore(string text, int start, int length, string fontPath,
+        float fontSize, bool vertical, bool rejectMissing)
     {
         if (length <= 0)
         {
@@ -692,16 +666,15 @@ public sealed class GlyphShaper
         buffer.AddUtf16(text.AsSpan(start, length));
         buffer.GuessSegmentProperties();
         buffer.Direction = vertical ? Direction.TopToBottom : Direction.LeftToRight;
-        if (vertical)
+        font.Shape(buffer, vertical ? VerticalFeatures : HorizontalFeatures);
+        var infos = buffer.GetGlyphInfoSpan();
+        if (rejectMissing)
         {
-            font.Shape(buffer, new[] { VerticalFeature, VerticalProportionedFeature });
+            // Reject incomplete fallback faces before allocating five output arrays.
+            foreach (var info in infos)
+                if (info.Codepoint == 0) return null;
         }
-        else
-        {
-            font.Shape(buffer, new[] { ProportionedFeature });
-        }
-        var infos = buffer.GlyphInfos.ToArray();
-        var positions = buffer.GlyphPositions.ToArray();
+        var positions = buffer.GetGlyphPositionSpan();
         var count = infos.Length;
         var glyphIds = new ushort[count];
         var clusters = new int[count];
@@ -746,7 +719,7 @@ public sealed class GlyphShaper
     public ushort GetVerticalGlyphId(string text, string fontPath, out bool isNotdef)
     {
         var shaped = Shape(text, 0, text.Length, fontPath, 1000f, vertical: true);
-        isNotdef = shaped.GlyphIds.Length == 0 || shaped.GlyphIds[0] == 0;
+        isNotdef = shaped.GlyphIds.Length == 0 || shaped.ContainsNotdef;
         return shaped.GlyphIds.Length == 0 ? (ushort)0 : shaped.GlyphIds[0];
     }
 
@@ -805,7 +778,7 @@ public sealed class GlyphShaper
     public bool Covers(string fontPath, string text)
     {
         var shaped = Shape(text, 0, text.Length, fontPath, 1000f, vertical: false);
-        return shaped.GlyphIds.Length > 0 && shaped.GlyphIds[0] != 0;
+        return shaped.GlyphIds.Length > 0 && !shaped.ContainsNotdef;
     }
 
 }

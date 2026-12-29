@@ -78,6 +78,7 @@ internal static class ReaderTablePreviewRenderer
             WritingMode = TypesetWritingMode.HorizontalTb,
             BaseFontSize = 16f * (float)settings.FontScale,
             LineHeight = (float)settings.LineHeight,
+            TypographyMode = settings.TypographyMode,
             ParagraphIndent = settings.ParagraphIndent,
             ParagraphSpacingEm = (float)settings.ParagraphSpacing,
             ParagraphSpacingMatchesLineHeight = settings.ParagraphSpacingMatchesLineHeight,

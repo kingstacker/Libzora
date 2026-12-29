@@ -60,7 +60,7 @@ internal sealed partial class HorizontalComposer
                 return false;
             }
 
-            if (cell.IsSpace)
+            if (IsWordSpace(cells, i))
             {
                 spaceCount++;
             }
@@ -116,10 +116,11 @@ internal sealed partial class HorizontalComposer
         for (var i = 0; i < n; i++)
         {
             var c = cells[i];
+            var wordSpace = IsWordSpace(cells, i);
             prefixAdv[i + 1] = prefixAdv[i] + c.Advance;
-            prefixSpaces[i + 1] = prefixSpaces[i] + (c.IsSpace ? 1 : 0);
+            prefixSpaces[i + 1] = prefixSpaces[i] + (wordSpace ? 1 : 0);
             prefixStretchCap[i + 1] = prefixStretchCap[i]
-                + (c.IsSpace ? Math.Max(0f, maxSpaceWidth - c.Advance) : 0f);
+                + (wordSpace ? Math.Max(0f, maxSpaceWidth - c.Advance) : 0f);
             prefixTrackGaps[i + 1] = prefixTrackGaps[i] + LineBox.CountMicroTrackGaps(c);
         }
 
@@ -138,7 +139,7 @@ internal sealed partial class HorizontalComposer
             var cell = cells[i];
             if (cell.IsSpace)
             {
-                if (i > start && !cells[i - 1].IsSpace)
+                if (i > start && !cells[i - 1].IsSpace && IsWordSpace(cells, i))
                 {
                     var next = i + 1;
                     while (next < end && cells[next].IsSpace) next++;
@@ -156,7 +157,8 @@ internal sealed partial class HorizontalComposer
             if (i + 1 < end
                 && !cells[i + 1].IsSpace
                 && !cells[i + 1].FootnoteMarker
-                && !IsClosingMark(cells[i + 1]))
+                && !IsClosingMark(cells[i + 1])
+                && !IsTokenGap(cells, i))
             {
                 if (cell.IsLatinWord
                     && cell.Text.Length > 1

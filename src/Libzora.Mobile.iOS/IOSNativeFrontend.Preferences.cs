@@ -32,6 +32,7 @@ internal sealed partial class IOSNativeFrontend
         ReaderParagraphSpacing = double.IsFinite(value.ReaderParagraphSpacing)
             ? Math.Clamp(value.ReaderParagraphSpacing, 0, ReaderLayoutDefaults.MaxParagraphSpacing) : ReaderLayoutDefaults.DefaultParagraphSpacing,
         ReaderBodyPadding = double.IsFinite(value.ReaderBodyPadding) ? Math.Clamp(value.ReaderBodyPadding, 16, 64) : 24,
+        ReaderPageTabMode = MobilePreferences.NormalizePageTabMode(value.ReaderPageTabMode),
         ReaderHighlightStyle = MobilePreferences.NormalizeReaderHighlightStyle(value.ReaderHighlightStyle),
         ReaderHighlightColor = MobilePreferences.NormalizeReaderHighlightColor(value.ReaderHighlightColor),
         PreviewTxtImport = value.PreviewTxtImport,

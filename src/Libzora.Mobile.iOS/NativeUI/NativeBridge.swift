@@ -70,6 +70,7 @@ struct MobilePreferences: Codable, Equatable {
     var readerLineHeight = 1.75
     var readerParagraphSpacing = 0.0
     var readerBodyPadding = 24.0
+    var readerPageTabMode = 0
     var readerParagraphIndent = false
     var readerHyphenation = true
     var readerAlignLeft = false
@@ -542,6 +543,7 @@ final class NativeStore: ObservableObject {
             else { perform { try await self.refreshLibrary() } }
         case "confirm": if let prompt = event.prompt { self.prompt = prompt; NativeAlerts.confirm(prompt, store: self) }
         case "confirmDismissed": if let id = event.id { NativeAlerts.dismissPrompt(id); if prompt?.id == id { prompt = nil } }
+        case "readerPageTabs": session.pageTabs.visible = event.pageTabs ?? []
         case "readerDialog": session.dialog = event.dialog
         case "readerMedia": session.media = event.media
         case "readerFootnote":

@@ -122,6 +122,92 @@ public sealed class FishAudioSchedulingTests
         }
     }
 
+    [Fact]
+    public async Task DownloadYieldsToPlaybackAndSharesWorkAcrossPlaybackSessions()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        var foreground = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var background = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var downloadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        using var client = new HttpClient(new Handler(async _ =>
+        {
+            var gate = Interlocked.Increment(ref requests) == 1 ? foreground : background;
+            if (gate == background) downloadStarted.TrySetResult();
+            await gate.Task;
+            return AudioResponse();
+        }));
+        using var engine = new FishAudioTtsEngine(() => "test-only-placeholder", client);
+        using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+        using var cancelJob = new CancellationTokenSource();
+        try
+        {
+            var current = queue.GetOrCreateForPlaybackAsync(Item("正在播放。"));
+            var next = Item("缓存中的章节。");
+            var download = queue.GetOrCreateForOfflineAsync(next, cancelJob.Token);
+            Assert.Null(queue.GetPendingTask(next));
+            foreground.SetResult();
+            Assert.True((await current.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
+            await downloadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, Volatile.Read(ref requests));
+
+            // A new session must neither drain nor cancel the download. The
+            // foreground adopts it, so canceling the job must not resend text.
+            await queue.BeginSessionAsync().WaitAsync(TimeSpan.FromSeconds(1));
+            var playback = queue.GetOrCreateForPlaybackAsync(next);
+            cancelJob.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.False(playback.IsCompleted);
+            background.SetResult();
+            Assert.True((await playback.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
+            Assert.Equal(2, Volatile.Read(ref requests));
+        }
+        finally
+        {
+            foreground.TrySetResult();
+            background.TrySetResult();
+            cancelJob.Cancel();
+            await queue.StopAsync();
+            TestHelpers.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task CancelingDownloadWaitingOnPrefetchDoesNotCancelOrDuplicateIt()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        using var client = new HttpClient(new Handler(async _ =>
+        {
+            Interlocked.Increment(ref requests);
+            await release.Task;
+            return AudioResponse();
+        }));
+        using var engine = new FishAudioTtsEngine(() => "test-only-placeholder", client);
+        using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+        using var cancelJob = new CancellationTokenSource();
+        try
+        {
+            var item = Item("同一段预读和缓存。");
+            queue.Prefetch([item]);
+            var pending = queue.GetPendingTask(item);
+            Assert.NotNull(pending);
+            var download = queue.GetOrCreateForOfflineAsync(item, cancelJob.Token);
+            cancelJob.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(2)));
+            release.SetResult();
+            Assert.True((await pending.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
+            Assert.Equal(1, Volatile.Read(ref requests));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await queue.StopAsync();
+            TestHelpers.TryDelete(root);
+        }
+    }
+
     private static TtsQueueItem Item(string text) => new("book", "chapter",
         new TtsTextSegment(0, text.Length, text), new TtsOptions { Provider = FishAudioTtsEngine.ProviderId });
 

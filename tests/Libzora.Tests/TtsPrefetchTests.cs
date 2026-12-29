@@ -75,6 +75,48 @@ public sealed class TtsPrefetchTests
         finally { TestHelpers.TryDelete(root); }
     }
 
+    [Fact]
+    public async Task PlaybackDoesNotResubmitAnAdoptedDownloadAfterPermanentFailure()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            using var engine = new ControlledEngine();
+            using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+            var item = Item("下载失败。");
+            var download = queue.GetOrCreateForOfflineAsync(item, CancellationToken.None);
+            await engine.Started(item.Segment.Text);
+            var playback = queue.GetOrCreateForPlaybackAsync(item);
+            engine.Fail(item.Segment.Text);
+            Assert.False((await download.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
+            Assert.False((await playback.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess);
+            Assert.Equal(1, engine.Calls(item.Segment.Text));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitCancellationOrQueueDisposalDrainsAnUnsharedDownload(bool dispose)
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            using var engine = new ControlledEngine();
+            using var queue = new TtsPlaybackQueue(engine, new TtsCacheManager(root));
+            using var job = new CancellationTokenSource();
+            var item = Item("取消下载。");
+            var download = queue.GetOrCreateForOfflineAsync(item, job.Token);
+            await engine.Started(item.Segment.Text);
+            if (dispose) queue.Dispose(); else job.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Null(queue.TryGetCachedPath(item));
+            Assert.Equal(1, engine.Calls(item.Segment.Text));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
     private static TtsQueueItem Item(string text) => new("book", "chapter", new TtsTextSegment(0, text.Length, text), new TtsOptions { Provider = FishAudioTtsEngine.ProviderId });
 
     private sealed class ControlledEngine : ITtsEngine

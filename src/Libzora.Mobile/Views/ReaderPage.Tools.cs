@@ -795,6 +795,7 @@ public partial class ReaderPage
         if (_disposed) return;
         var clamped = double.IsFinite(speed) ? Math.Clamp(Math.Round(speed, 1), 0.5, 2.0) : 1.0;
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
+        if (settings.Speed != clamped) NativeCancelSpeechCache();
         settings.Speed = clamped;
         await _modules.Reader.TtsSettings.SaveAsync(settings, _lifetime.Token);
         _speechSpeed = settings.Speed;
@@ -835,6 +836,8 @@ public partial class ReaderPage
     public async Task NativeReloadSpeechSettingsAsync(bool recreateEngine = false)
     {
         if (_disposed) return;
+        // A job may have been admitted while the settings write was awaiting I/O.
+        NativeCancelSpeechCache();
         if (recreateEngine)
         {
             await NativeStopSpeechAsync();

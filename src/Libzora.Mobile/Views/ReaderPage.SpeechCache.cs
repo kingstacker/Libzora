@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia.Threading;
 using Libzora.ApplicationServices;
 using Libzora.ApplicationServices.Tts;
 using Libzora.Core;
@@ -35,6 +36,27 @@ public partial class ReaderPage
         }).ToArray();
     }
 
+    public Task<long> NativeBookAudioBytesAsync(CancellationToken token)
+    {
+        var book = _bookFile?.Id.ToString("N");
+        return book is null ? Task.FromResult(0L) : Task.Run(() => _modules.Reader.TtsCache.GetBookAudioBytes(book, token), token);
+    }
+
+    public Task NativeDeleteSpeechCacheAsync(int? chapterIndex, TtsSettings settings, string provider, CancellationToken token)
+    {
+        if (_disposed || _bookFile is null || !NativeSpeechCacheIndexReady || NativeSpeechCacheIsPlaybackActive
+            || NativeGetSpeechCacheState().Running)
+            throw new InvalidOperationException(UiText.Get("请先停止听书和缓存任务。"));
+        var book = _bookFile.Id.ToString("N");
+        var revision = _bookFile.Sha256;
+        var cache = _modules.Reader.TtsCache;
+        if (chapterIndex is null) return Task.Run(() => cache.DeleteBookAsync(book, token), token);
+        var chapter = SpeechCacheChapters().SingleOrDefault(item => item.Index == chapterIndex)
+            ?? throw new InvalidOperationException(UiText.Get("选中的章节不可用。"));
+        return Task.Run(() => TtsService.DeleteOfflineChapterAsync(cache, book, chapter.Key,
+            settings, provider, revision, token), token);
+    }
+
     public int NativeSpeechCacheCurrentChapter => _chapterIndex;
     public bool NativeSpeechCacheIndexReady
         => _epubPreparationSession is not { } session
@@ -65,43 +87,93 @@ public partial class ReaderPage
         => _speechPreparing || _speechRestarting
            || _tts is { State: not (TtsPlaybackState.Stopped or TtsPlaybackState.Error) };
 
-    public void NativeStartSpeechCache(IReadOnlyList<int> chapterIds, TtsSettings settings, ITtsEngine engine)
+    private bool _speechCacheExclusive;
+    public bool NativeSpeechCacheBlocksPlayback
     {
-        var engineTransferred = false;
-        try
+        get { lock (_speechCacheGate) return _speechCacheExclusive && _speechCacheState.Running; }
+    }
+
+    // iOS live speech and file rendering both use AVSpeech. Fish instead
+    // shares a player-owned queue, even if the download starts before playback.
+    public bool NativeSpeechCacheRequiresStop(string provider)
+        => provider != FishAudioTtsEngine.ProviderId && NativeSpeechCacheIsPlaybackActive;
+
+    public void NativeStartSpeechCache(IReadOnlyList<int> chapterIds, TtsSettings settings, string provider,
+        Func<ITtsEngine> createEngine, Func<CancellationToken, Task> validateConfiguration, bool stopPlayback = false)
+    {
+        var book = _bookFile?.Id.ToString("N");
+        var revision = _bookFile?.Sha256;
+        var document = _epubDocument;
+        if (_disposed || _isPdf || book is null || document is null)
+            throw new InvalidOperationException(UiText.Get("当前书籍不支持章节缓存。"));
+        if (chapterIds.Count is 0 or > TtsService.OfflineMaximumChapters
+            || chapterIds.Count != chapterIds.Distinct().Count())
+            throw new InvalidOperationException(UiText.Get("请选择 1 至 20 个不同的章节。"));
+        if (!NativeSpeechCacheIndexReady)
+            throw new InvalidOperationException(UiText.Get("目录还在准备，请稍后刷新。"));
+        var readable = SpeechCacheChapters().ToDictionary(chapter => chapter.Index);
+        var chapters = chapterIds.Select(index => readable.TryGetValue(index, out var chapter)
+            ? chapter : throw new InvalidOperationException(UiText.Get("选中的章节不可用。"))).ToArray();
+        if (NativeSpeechCacheRequiresStop(provider) && !stopPlayback)
+            throw new InvalidOperationException(UiText.Get("请先停止听书，再缓存章节。"));
+
+        var indent = _layout.ParagraphIndent;
+        var language = document.Language;
+        var shared = provider == FishAudioTtsEngine.ProviderId;
+        var playbackRevision = _speechNavigationRestartRevision;
+        Task BeforeSynthesis(CancellationToken token) => Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            var book = _bookFile?.Id.ToString("N");
-            var revision = _bookFile?.Sha256;
-            var document = _epubDocument;
-            if (_disposed || _isPdf || book is null || document is null)
-                throw new InvalidOperationException(UiText.Get("当前书籍不支持章节缓存。"));
-            if (chapterIds.Count is 0 or > TtsService.OfflineMaximumChapters
-                || chapterIds.Count != chapterIds.Distinct().Count())
-                throw new InvalidOperationException(UiText.Get("请选择 1 至 20 个不同的章节。"));
-            if (!NativeSpeechCacheIndexReady)
-                throw new InvalidOperationException(UiText.Get("目录还在准备，请稍后刷新。"));
+            token.ThrowIfCancellationRequested();
+            await validateConfiguration(token);
+            token.ThrowIfCancellationRequested();
+            if (_disposed || !ReferenceEquals(document, _epubDocument) || !NativeSpeechCacheIndexReady)
+                throw new InvalidOperationException(UiText.Get("选中的章节不可用。"));
+            if (!NativeSpeechCacheRequiresStop(provider)) return;
+            if (!stopPlayback || playbackRevision != _speechNavigationRestartRevision)
+                throw new InvalidOperationException(UiText.Get("请先停止听书，再缓存章节。"));
+            _tts?.RememberPositionForOfflineCache();
+            await NativeStopSpeechAsync();
+            token.ThrowIfCancellationRequested();
+            await SaveProgressSoonAsync(force: true);
+            await validateConfiguration(token);
+            token.ThrowIfCancellationRequested();
             if (NativeSpeechCacheIsPlaybackActive)
                 throw new InvalidOperationException(UiText.Get("请先停止听书，再缓存章节。"));
+        });
 
-            var readable = SpeechCacheChapters().ToDictionary(chapter => chapter.Index);
-            var chapters = chapterIds.Select(index => readable.TryGetValue(index, out var chapter)
-                ? chapter : throw new InvalidOperationException(UiText.Get("选中的章节不可用。"))).ToArray();
-            var indent = _layout.ParagraphIndent;
-            var language = document.Language;
-            lock (_speechCacheGate)
-            {
-                if (_speechCacheCancellation is not null)
-                    throw new InvalidOperationException(UiText.Get("已有章节正在缓存。"));
-                var job = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                _speechCacheCancellation = job;
-                _speechCacheState = new(true, 0, chapters.Length, null, chapters[0].Index);
-                _ = Task.Run(() => CacheSpeechChaptersAsync(book, revision, chapters, indent, language, settings, engine, job));
-                engineTransferred = true;
-            }
-        }
-        finally
+        lock (_speechCacheGate)
         {
-            if (!engineTransferred) engine.Dispose();
+            if (_speechCacheCancellation is not null)
+                throw new InvalidOperationException(UiText.Get("已有章节正在缓存。"));
+            var tts = SpeechCacheService(provider, createEngine, shared);
+            var job = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            _speechCacheCancellation = job;
+            _speechCacheExclusive = !shared;
+            _speechCacheState = new(true, 0, chapters.Length, null, chapters[0].Index);
+            _ = Task.Run(() => CacheSpeechChaptersAsync(book, revision, chapters, indent, language,
+                settings, tts, shared, job, BeforeSynthesis));
+        }
+    }
+
+    private TtsService SpeechCacheService(string provider, Func<ITtsEngine> createEngine, bool shared)
+    {
+        if (shared && _tts is { } player)
+            return player.EngineId == provider ? player
+                : throw new InvalidOperationException(UiText.Get("朗读设置已更改，请重新确认缓存。"));
+        var engine = createEngine();
+        try
+        {
+            if (engine.Id != provider)
+                throw new InvalidOperationException(UiText.Get("朗读设置已更改，请重新确认缓存。"));
+            if (!shared) return new TtsService(engine, _modules.Reader.TtsCache, null, static () => null);
+            var createPlayer = _shell.Services.CreateTtsPlayer
+                ?? throw new InvalidOperationException(UiText.Get("这台设备不支持朗读"));
+            return _tts = CreateSpeech(engine, createPlayer());
+        }
+        catch
+        {
+            engine.Dispose();
+            throw;
         }
     }
 
@@ -111,15 +183,14 @@ public partial class ReaderPage
     }
 
     private async Task CacheSpeechChaptersAsync(string book, string? revision, SpeechCacheInput[] chapters,
-        bool indent, string? language, TtsSettings settings, ITtsEngine engine, CancellationTokenSource job)
+        bool indent, string? language, TtsSettings settings, TtsService tts, bool shared,
+        CancellationTokenSource job, Func<CancellationToken, Task> beforeSynthesis)
     {
         var token = job.Token;
         string? error = null;
         try
         {
-            using var network = new SystemTtsNetworkMonitor();
-            using var tts = new TtsService(engine, _modules.Reader.TtsCache, null, static () => null,
-                networkMonitor: network);
+            using var ownedService = shared ? null : tts;
             using var operation = MobileDataCoordinator.TryBeginOperation()
                 ?? throw new InvalidOperationException(UiText.Get("当前书籍不支持章节缓存。"));
             var documents = new List<ReaderTtsDocument>(chapters.Length);
@@ -155,7 +226,7 @@ public partial class ReaderPage
                             Completed = completed,
                             WorkingChapterId = completed < chapters.Length ? chapters[completed].Index : null
                         };
-            }, token).ConfigureAwait(false);
+            }, token, beforeSynthesis).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception)

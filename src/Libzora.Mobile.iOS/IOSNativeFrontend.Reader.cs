@@ -39,7 +39,12 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {
-        if (command is "reader.speechCacheStatus" or "reader.speechCacheStart" or "reader.speechCacheCancel")
+        if (command == "reader.speechCacheJob")
+        {
+            var job = _reader?.NativeGetSpeechCacheState();
+            return Data(("running", job?.Running ?? false), ("completed", job?.Completed ?? 0), ("total", job?.Total ?? 0));
+        }
+        if (command is "reader.speechCacheStatus" or "reader.speechCacheStart" or "reader.speechCacheCancel" or "reader.speechCacheDelete")
             return await DispatchSpeechCacheAsync(command, args, token);
         if (command == "reader.aiInfo")
         {
@@ -135,7 +140,7 @@ internal sealed partial class IOSNativeFrontend
             using (session)
             {
                 session.Token.ThrowIfCancellationRequested();
-                if (reader.NativeGetSpeechCacheState().Running)
+                if (reader.NativeSpeechCacheBlocksPlayback)
                     throw new InvalidOperationException(UiText.Get("请先取消章节缓存，或等缓存完成后再听书。"));
                 if (command == "reader.speech") await reader.NativeToggleSpeechAsync(session.Token);
                 else await reader.NativeSpeakSelectionAsync(session.Token);

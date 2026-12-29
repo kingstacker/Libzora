@@ -270,24 +270,29 @@ internal sealed class TtsCacheMetadataStore
         }
     }
 
-    public async Task DeleteEntryByRelativePathAsync(
-        string relativePath,
-        CancellationToken cancellationToken = default)
+    public Task DeleteEntryByRelativePathAsync(string relativePath, CancellationToken cancellationToken = default)
+        => DeleteEntriesByRelativePathAsync([relativePath], cancellationToken);
+
+    internal async Task DeleteEntriesByRelativePathAsync(IEnumerable<string> relativePaths,
+        CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!File.Exists(_databasePath)) return;
             await using var connection = await OpenInitializedConnectionAsync(cancellationToken).ConfigureAwait(false);
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = "DELETE FROM TtsAudioCacheEntries WHERE RelativePath = $relativePath;";
-            cmd.Parameters.AddWithValue("$relativePath", relativePath);
-            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            // A chapter can contain thousands of segments. Avoid reopening the database
+            // per segment and stay below SQLite's parameter limit on older systems.
+            foreach (var batch in relativePaths.Chunk(256))
+            {
+                using var cmd = connection.CreateCommand();
+                var parameters = Enumerable.Range(0, batch.Length).Select(i => "$path" + i).ToArray();
+                cmd.CommandText = $"DELETE FROM TtsAudioCacheEntries WHERE RelativePath IN ({string.Join(",", parameters)});";
+                for (var i = 0; i < batch.Length; i++) cmd.Parameters.AddWithValue(parameters[i], batch[i]);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
-        finally
-        {
-            _gate.Release();
-        }
+        finally { _gate.Release(); }
     }
 
     public async Task DeleteEntryAsync(

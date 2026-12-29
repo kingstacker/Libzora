@@ -507,13 +507,13 @@ internal sealed partial class IOSNativeFrontend
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.ai.consent.destination.v1");
                 return Data();
             case "settings.speech.revoke":
+                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.SpeechKey);
                 CancelSpeechPreview();
                 if (_reader is { } reading)
                 {
                     reading.NativeCancelSpeechCache();
                     await reading.NativeStopSpeechAsync();
                 }
-                NSUserDefaults.StandardUserDefaults.RemoveObject(IOSReaderPrivacy.SpeechKey);
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.fishPreview.v1");
                 return Data();

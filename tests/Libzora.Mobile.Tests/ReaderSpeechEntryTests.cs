@@ -14,9 +14,10 @@ namespace Libzora.Mobile.Tests;
 public sealed class ReaderSpeechEntryTests(MobileUiSession session)
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task ToolbarDirectlyStartsOrReportsFailureWithoutASettingsSheet(bool fail)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public Task ToolbarDirectlyStartsOrReportsFailureWithoutASettingsSheet(bool fail, bool cacheWhilePlaying)
         => session.Session.Dispatch(async () =>
         {
             var root = Path.Combine(Path.GetTempPath(), "libzora-mobile-speech-entry-" + Guid.NewGuid().ToString("N"));
@@ -45,7 +46,9 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
             Set(reader, "_started", true);
             Set(reader, "_ready", true);
             Set(reader, "_bookFile", file);
-            Set(reader, "_epubDocument", new EpubReaderDocument(root, [chapter], [], ["合成章节"]));
+            var nextChapter = Path.Combine(root, "next.xhtml");
+            await File.WriteAllTextAsync(nextChapter, "<html><body><p>这是尚未播放的测试章节。</p></body></html>");
+            Set(reader, "_epubDocument", new EpubReaderDocument(root, [chapter, nextChapter], [], ["合成章节", "缓存章节"]));
             reader.FindControl<ContentControl>("ReaderHostSlot")!.Content = host;
             var window = new Window { Width = 390, Height = 844, Content = reader };
             try
@@ -79,7 +82,12 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
                 {
                     Assert.True(player.Started);
                     Assert.Equal(TtsPlaybackState.Playing, reader.GetNativeState().SpeechState);
-                    Assert.Equal("saved-mobile-voice", Get<Libzora.ApplicationServices.Tts.TtsService>(reader, "_tts").Settings.Voice);
+                    var speech = Get<Libzora.ApplicationServices.Tts.TtsService>(reader, "_tts");
+                    Assert.Equal("saved-mobile-voice", speech.Settings.Voice);
+                    if (cacheWhilePlaying)
+                    {
+                        await VerifyExclusiveDownloadAsync(reader, speech);
+                    }
                     await reader.NativeToggleSpeechAsync();
                     await Render();
                     Assert.Equal(TtsPlaybackState.Stopped, reader.GetNativeState().SpeechState);
@@ -97,6 +105,44 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
             }
             return true;
         }, CancellationToken.None);
+
+    private static async Task VerifyExclusiveDownloadAsync(ReaderPage reader, Libzora.ApplicationServices.Tts.TtsService speech)
+    {
+        static async Task WaitUntilAsync(Func<bool> ready)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!ready() && DateTime.UtcNow < deadline) await Task.Delay(20);
+            Assert.True(ready());
+        }
+
+        void Start(int[] chapters, bool confirmed, bool valid = true) => reader.NativeStartSpeechCache(
+            chapters, speech.Settings, LocalSystemTtsEngine.ProviderId, () => new OfflineEngine(false),
+            _ => valid ? Task.CompletedTask : throw new InvalidOperationException("configuration changed"), confirmed);
+
+        Assert.True(reader.NativeSpeechCacheRequiresStop(LocalSystemTtsEngine.ProviderId));
+        Assert.False(reader.NativeSpeechCacheRequiresStop(FishAudioTtsEngine.ProviderId));
+        Assert.Throws<InvalidOperationException>(() => Start([1], false));
+        Assert.Throws<InvalidOperationException>(() => Start([1, 1], true));
+        Assert.Throws<InvalidOperationException>(() => Start([100], true));
+        Assert.False(reader.NativeGetSpeechCacheState().Running);
+        Start([1], true, valid: false);
+        await WaitUntilAsync(() => !reader.NativeGetSpeechCacheState().Running);
+        Assert.NotNull(reader.NativeGetSpeechCacheState().Error);
+        Assert.Equal(TtsPlaybackState.Playing, speech.State);
+
+        await speech.SkipSegmentAsync(1);
+        await WaitUntilAsync(() => speech.State == TtsPlaybackState.Playing && speech.SegmentIndex == 2);
+        Start([1], true);
+        Assert.True(reader.NativeSpeechCacheBlocksPlayback);
+        await WaitUntilAsync(() => !reader.NativeGetSpeechCacheState().Running);
+        Assert.Null(reader.NativeGetSpeechCacheState().Error);
+        Assert.Equal(1, reader.NativeGetSpeechCacheState().Completed);
+        Assert.Equal(TtsPlaybackState.Stopped, speech.State);
+        Assert.False(reader.NativeSpeechCacheBlocksPlayback);
+        await reader.NativeToggleSpeechAsync();
+        await WaitUntilAsync(() => speech.State == TtsPlaybackState.Playing);
+        Assert.Equal(2, speech.SegmentIndex);
+    }
 
     private static void Set(object target, string name, object? value) => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
     private static T Get<T>(object target, string name) => (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;

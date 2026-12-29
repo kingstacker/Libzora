@@ -6,6 +6,40 @@ namespace Libzora.Tests;
 
 public sealed class TtsOfflineChapterCacheTests
 {
+    [Fact]
+    public async Task RemovingChapterPreservesSharedAudioAndOtherBooks()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var options = new TtsOptions { AudioFormat = "wav" };
+            var source = Path.Combine(root, "sample.wav");
+            File.WriteAllBytes(source, [1, 2]);
+            var shared = await cache.WriteAsync("book", "0", "shared", options, source);
+            File.WriteAllBytes(source, [3]);
+            var unique = await cache.WriteAsync("book", "0", "unique", options, source);
+            var other = await cache.WriteAsync("other", "0", "unique", options, source);
+            await cache.MarkChapterPreparedAsync("book", "0", options, [shared, unique], default, "first");
+            await cache.MarkChapterPreparedAsync("book", "0", options, [shared], default, "second");
+            Assert.Equal(3, cache.GetBookAudioBytes("book", default));
+            Assert.Equal(1, cache.GetBookAudioBytes("other", default));
+            using (cache.PinFile(unique))
+                await Assert.ThrowsAsync<IOException>(() => cache.DeletePreparedChapterAsync("book", "0", options, "first", default));
+            Assert.True(cache.IsChapterPrepared("book", "0", options, "first"));
+            await cache.DeletePreparedChapterAsync("book", "0", options, "first", default);
+            Assert.False(cache.IsChapterPrepared("book", "0", options, "first"));
+            Assert.True(cache.IsChapterPrepared("book", "0", options, "second"));
+            Assert.False(File.Exists(unique));
+            Assert.True(File.Exists(other));
+            Assert.Null(await cache.TryGetMetadataAsync("book", "0", "unique", options));
+            Assert.NotNull(await cache.TryGetMetadataAsync("book", "0", "shared", options));
+            Assert.NotNull(await cache.TryGetMetadataAsync("other", "0", "unique", options));
+            Assert.Equal(2, cache.GetBookAudioBytes("book", default));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
     private static ReaderTtsDocument Document(string chapter, string text, int offset = 0)
         => new("book:" + chapter, text, offset, static (_, _) => Task.CompletedTask, static () => { },
             BookKey: "book", ChapterKey: chapter, Language: "en", HasNextChapter: false);
@@ -64,6 +98,36 @@ public sealed class TtsOfflineChapterCacheTests
             File.Delete(playedPath);
             Assert.False(Prepared("0", settings));
             Assert.True(Prepared("2", settings));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task ExclusivePlayerIsStoppedOnlyAfterFullValidationAndOnlyForMissingAudio()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var engine = new FixtureEngine();
+            using var service = new TtsService(engine, new TtsCacheManager(root), null, static () => null);
+            var first = Document("0", "The first sentence. The next sentence.");
+            var calls = 0;
+            Task BeforeSynthesis(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                calls++;
+                return Task.CompletedTask;
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PrepareOfflineChaptersAsync(
+                [first, Document("1", "   ")], Settings(), beforeSynthesis: BeforeSynthesis));
+            Assert.Empty(engine.Options);
+            Assert.Equal(0, calls);
+            await service.PrepareOfflineChaptersAsync([first], Settings(), beforeSynthesis: BeforeSynthesis);
+            Assert.Equal(1, calls);
+            var generated = engine.Options.Count;
+            await service.PrepareOfflineChaptersAsync([first], Settings(), beforeSynthesis: BeforeSynthesis);
+            Assert.Equal(1, calls);
+            Assert.Equal(generated, engine.Options.Count);
         }
         finally { TestHelpers.TryDelete(root); }
     }

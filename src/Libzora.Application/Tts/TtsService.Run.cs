@@ -47,6 +47,7 @@ public sealed partial class TtsService : IDisposable
                     throw new InvalidOperationException("当前阅读位置之后没有可朗读的正文。");
                 }
 
+                if (firstDocument && selection is null) document = ResumeAfterOfflineCache(document);
                 var preparedSegments = selection is null ? GetPreparedChapterSegments(document, loopSettings) : null;
                 var segments = preparedSegments ?? BuildSegments(
                     document,

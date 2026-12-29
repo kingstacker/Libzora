@@ -54,6 +54,59 @@ public sealed partial class TtsCacheManager
         finally { DeleteFileQuietly(temporary); }
     }
 
+    public long GetBookAudioBytes(string book, CancellationToken token)
+    {
+        long bytes = 0;
+        try
+        {
+            foreach (var file in EnumerateCacheFiles(Path.Combine(CacheRoot, "book_" + ShortHash(book))))
+            {
+                token.ThrowIfCancellationRequested();
+                try { bytes += new FileInfo(file).Length; }
+                catch (FileNotFoundException) { } // concurrent eviction
+            }
+        }
+        catch (DirectoryNotFoundException) { }
+        return bytes;
+    }
+
+    public async Task DeletePreparedChapterAsync(string book, string chapter, TtsOptions options,
+        string revision, CancellationToken token)
+    {
+        var marker = PreparedMarkerPath(book, chapter, options, revision);
+        var folder = Path.GetDirectoryName(marker)!;
+        var extension = "." + TtsOptions.Normalize(options).AudioFormat;
+        await _capacityGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(marker)) return;
+            if (!IsChapterPrepared(book, chapter, options, revision)) return;
+            var names = File.ReadAllLines(marker).ToHashSet(StringComparer.Ordinal);
+            // The same audio can be referenced by another revision or voice preset.
+            foreach (var other in Directory.EnumerateFiles(folder, "*.chapter-ready"))
+            {
+                token.ThrowIfCancellationRequested();
+                if (other == marker) continue;
+                if (new FileInfo(other).Length > MaximumPreparedManifestBytes) throw new InvalidDataException();
+                names.ExceptWith(File.ReadLines(other));
+            }
+            var files = names.Where(name => IsPreparedName(name, extension))
+                .Select(name => Path.Combine(folder, name)).ToArray();
+            if (files.Any(IsPinned)) throw new IOException();
+            token.ThrowIfCancellationRequested();
+            File.Delete(marker);
+            foreach (var file in files)
+            {
+                UntrackKnownCachedPath(file);
+                File.Delete(file);
+                DeleteFileQuietly(file + ".timing.json");
+            }
+            await _metadata.DeleteEntriesByRelativePathAsync(files.Select(file => Path.GetRelativePath(CacheRoot, file)),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        finally { _capacityGate.Release(); }
+    }
+
     private string PreparedMarkerPath(string book, string chapter, TtsOptions options, string revision)
     {
         var anchor = GetCachePath(book, chapter, "libzora-offline-chapter-v1:" + revision, options);

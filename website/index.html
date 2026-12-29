@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#faf9f5" />
     <meta
       name="description"
       content="Libzora 是一款开源桌面电子书阅读器，支持 Windows、macOS 和 Linux。整理本地书库，阅读和批注电子书，向 Kindle 传书。"
@@ -38,7 +38,7 @@
     <link rel="icon" type="image/png" href="assets/libzora.png?v=20261113" />
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=20261113" />
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
-    <link rel="stylesheet" href="styles.css?v=20261216-community" />
+    <link rel="stylesheet" href="styles.css?v=20261229-editorial" />
     <title>Libzora — 个人电子书与 Kindle 工作台</title>
     <script type="application/ld+json">
       {
@@ -89,7 +89,6 @@
           <a href="#product" data-i18n="navProduct">产品</a>
           <a href="#features" data-i18n="navFeatures">功能</a>
           <a href="#plans" data-i18n="navMembership">会员</a>
-          <a href="#downloads" data-i18n="navDownload">下载</a>
           <a href="#changelog" data-i18n="navChangelog">更新日志</a>
           <a href="#about" data-i18n="navAbout">关于</a>
         </nav>
@@ -117,6 +116,7 @@
             <span data-i18n="headerGitHub">GitHub</span>
             <span aria-hidden="true">↗</span>
           </a>
+          <a class="header-download" href="#downloads" data-jump-downloads data-i18n="navDownload">下载</a>
           <button
             class="menu-toggle"
             id="menu-toggle"
@@ -223,25 +223,38 @@
           </div>
 
           <figure class="hero-shot">
-            <div class="preview-pages" id="preview-pages" aria-live="polite">
-              <picture>
-                <source
-                  srcset="assets/library.webp?v=20261116-platform1"
-                  data-srcset-zh="assets/library.webp?v=20261116-platform1"
-                  data-srcset-en="assets/library-en.webp?v=20261116-platform1"
-                  type="image/webp" />
-                <img
-                  src="assets/library.png?v=20261116-platform1"
-                  data-src-zh="assets/library.png?v=20261116-platform1"
-                  data-src-en="assets/library-en.png?v=20261116-platform1"
-                  alt="Libzora macOS 书库界面，展示六本公版书"
-                  data-i18n-alt="libraryAlt"
-                  width="1294"
-                  height="800"
-                  fetchpriority="high"
-                  decoding="async"
-                />
-              </picture>
+            <div class="preview-stage">
+              <div class="preview-pages" id="preview-pages" aria-live="polite">
+                <picture>
+                  <source
+                    srcset="assets/library.webp?v=20261116-platform1"
+                    data-srcset-zh="assets/library.webp?v=20261116-platform1"
+                    data-srcset-en="assets/library-en.webp?v=20261116-platform1"
+                    type="image/webp" />
+                  <img
+                    src="assets/library.png?v=20261116-platform1"
+                    data-src-zh="assets/library.png?v=20261116-platform1"
+                    data-src-en="assets/library-en.png?v=20261116-platform1"
+                    alt="Libzora macOS 书库界面，展示六本公版书"
+                    data-i18n-alt="libraryAlt"
+                    width="1294"
+                    height="800"
+                    fetchpriority="high"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+              <button
+                class="preview-zoom-btn"
+                id="preview-zoom-btn"
+                type="button"
+                aria-label="放大查看界面截图"
+                data-i18n-label="featureGuidePreviewZoom"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M9.5 2.5H13.5V6.5M13.5 2.5L9 7M6.5 13.5H2.5V9.5M2.5 13.5L7 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
             </div>
             <template id="preview-sources">
               <picture>
@@ -324,12 +337,16 @@
               <p class="body-copy" data-i18n="featureGuidePrivacyBody">书籍和阅读记录默认保存在本机。开启同步并设置密钥后，同步内容会先在设备上加密，只有持有同一密钥的设备可以解密。密钥不会上传。iOS 的 AI 问答和在线听书不属于同步，相关数据另行征得同意后才会发往服务商。</p>
               <p class="guide-access" data-i18n="featureGuidePrivacyAccess">同步密钥留在设备上</p>
             </div>
-            <img class="guide-art" src="assets/guide/privacy.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+            <div class="guide-featured-media">
+              <img class="guide-art" src="assets/guide/privacy.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+            </div>
           </article>
 
-          <div class="guide-grid">
+          <div class="guide-grid guide-grid-desktop">
             <article class="guide-card">
-              <img class="guide-art" src="assets/guide/library.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-art-frame">
+                <img class="guide-art" src="assets/guide/library.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              </div>
               <div class="guide-copy">
                 <p class="label"><span class="label-num" aria-hidden="true">02</span><span data-i18n="featureGuideLibrary">书库管理</span></p>
                 <h3 data-i18n="featureGuideLibraryTitle">把文件变成书架。</h3>
@@ -338,7 +355,9 @@
               </div>
             </article>
             <article class="guide-card">
-              <img class="guide-art" src="assets/guide/kindle.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-art-frame">
+                <img class="guide-art" src="assets/guide/kindle.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              </div>
               <div class="guide-copy">
                 <p class="label"><span class="label-num" aria-hidden="true">03</span><span data-i18n="featureGuideKindle">Kindle 双向同步</span></p>
                 <h3 data-i18n="featureGuideKindleTitle">书和笔记，来回都能带。</h3>
@@ -347,7 +366,9 @@
               </div>
             </article>
             <article class="guide-card">
-              <img class="guide-art" src="assets/guide/reader.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-art-frame">
+                <img class="guide-art" src="assets/guide/reader.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              </div>
               <div class="guide-copy">
                 <p class="label"><span class="label-num" aria-hidden="true">04</span><span data-i18n="featureGuideReader">阅读器</span></p>
                 <h3 data-i18n="featureGuideReaderTitle">按自己的节奏读。</h3>
@@ -356,7 +377,9 @@
               </div>
             </article>
             <article class="guide-card">
-              <img class="guide-art" src="assets/guide/ai.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              <div class="guide-art-frame">
+                <img class="guide-art" src="assets/guide/ai.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+              </div>
               <div class="guide-copy">
                 <p class="label"><span class="label-num" aria-hidden="true">05</span><span data-i18n="featureGuideAI">AI 问答</span></p>
                 <h3 data-i18n="featureGuideAITitle">读不懂的段落，问一问。</h3>
@@ -364,26 +387,66 @@
                 <p class="guide-access" data-i18n="featureGuideAIAccess">需自备 AI 服务 · 供应商可能收费</p>
               </div>
             </article>
-            <article class="guide-card">
-              <img class="guide-art" src="assets/guide/speech.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
-              <div class="guide-copy">
-                <p class="label"><span class="label-num" aria-hidden="true">06</span><span data-i18n="featureGuideSpeech">AI 听书</span></p>
-                <h3 data-i18n="featureGuideSpeechTitle">读累了，就听一会儿。</h3>
-                <p class="body-copy" data-i18n="featureGuideSpeechBody">iOS 系统语音免费，在本机合成，不上传正文。会员可选 Fish Audio 在线语音，需自备 API Key；朗读片段和语音设置会发送给 Fish Audio。</p>
-                <p class="guide-access" data-i18n="featureGuideSpeechAccess">iOS Beta · 系统语音免费 / 在线语音需会员</p>
-              </div>
-            </article>
-            <article class="guide-card">
-              <img class="guide-art" src="assets/guide/companion.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
-              <div class="guide-copy">
-                <p class="label"><span class="label-num" aria-hidden="true">07</span><span data-i18n="featureGuideCompanion">阅读伙伴</span></p>
-                <h3 data-i18n="featureGuideCompanionTitle">读一点，陪它长一点。</h3>
-                <p class="body-copy" data-i18n="featureGuideCompanionBody">默认小树会随累计阅读时长成长，也可放到 iOS 主屏幕小组件。会员可换猫、狗、狐狸，或梅兰竹菊等植物。</p>
-                <p class="guide-access" data-i18n="featureGuideCompanionAccess">iOS Beta · 小树免费 / 更多形象需会员</p>
-              </div>
-            </article>
           </div>
-          <p class="guide-note" data-i18n="featureGuideArtNote">导览图为功能插画，首屏展示真实界面。iOS 功能目前处于 Beta 测试。</p>
+
+          <div class="guide-mobile-showcase">
+            <div class="guide-mobile-head">
+              <p class="label" data-i18n="featureGuideMobileKicker">iOS 伴侣体验 · Beta</p>
+              <h3 data-i18n="featureGuideMobileHeading">把书房装进口袋。</h3>
+              <p class="body-copy" data-i18n="featureGuideMobileLead">桌面端整理书库，移动端随身听书与陪伴阅读。iOS 版本目前处于 Beta 测试，暂未开放公开下载。</p>
+            </div>
+
+            <div class="guide-mobile-body">
+              <figure class="ios-device-stage">
+                <button
+                  class="ios-device-frame"
+                  id="ios-preview-zoom"
+                  type="button"
+                  aria-label="放大查看界面截图"
+                  data-i18n-label="featureGuidePreviewZoom"
+                >
+                  <img
+                    class="ios-device-screen"
+                    src="assets/ios-library.webp"
+                    data-src-zh="assets/ios-library.webp"
+                    data-src-en="assets/ios-library-en.webp"
+                    alt="Libzora iOS 书库界面，展示六本公版书"
+                    data-i18n-alt="featureGuideIosAlt"
+                    width="1179"
+                    height="2556"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </button>
+              </figure>
+
+              <div class="guide-mobile-cards">
+                <article class="guide-card guide-card-horizontal">
+                  <div class="guide-art-frame">
+                    <img class="guide-art" src="assets/guide/speech.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+                  </div>
+                  <div class="guide-copy">
+                    <p class="label"><span class="label-num" aria-hidden="true">06</span><span data-i18n="featureGuideSpeech">AI 听书</span></p>
+                    <h3 data-i18n="featureGuideSpeechTitle">读累了，就听一会儿。</h3>
+                    <p class="body-copy" data-i18n="featureGuideSpeechBody">iOS 系统语音免费，在本机合成，不上传正文。会员可选 Fish Audio 在线语音，需自备 API Key；朗读片段和语音设置会发送给 Fish Audio。</p>
+                    <p class="guide-access" data-i18n="featureGuideSpeechAccess">iOS Beta · 系统语音免费 / 在线语音需会员</p>
+                  </div>
+                </article>
+                <article class="guide-card guide-card-horizontal">
+                  <div class="guide-art-frame">
+                    <img class="guide-art" src="assets/guide/companion.svg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+                  </div>
+                  <div class="guide-copy">
+                    <p class="label"><span class="label-num" aria-hidden="true">07</span><span data-i18n="featureGuideCompanion">阅读伙伴</span></p>
+                    <h3 data-i18n="featureGuideCompanionTitle">读一点，陪它长一点。</h3>
+                    <p class="body-copy" data-i18n="featureGuideCompanionBody">默认小树会随累计阅读时长成长，也可放到 iOS 主屏幕小组件。会员可换猫、狗、狐狸，或梅兰竹菊等植物。</p>
+                    <p class="guide-access" data-i18n="featureGuideCompanionAccess">iOS Beta · 小树免费 / 更多形象需会员</p>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </div>
+          <p class="guide-note" data-i18n="featureGuideArtNote">导览图为功能插画，首屏与移动端展示真实界面。iOS 功能目前处于 Beta 测试。</p>
         </div>
       </section>
 
@@ -391,7 +454,7 @@
         <span id="membership" class="legacy-plan-anchor" aria-hidden="true"></span>
         <div class="wrap">
           <div class="section-head">
-            <p class="label" data-i18n="membershipKicker">MEMBERSHIP</p>
+            <p class="label" data-i18n="membershipKicker">会员方案</p>
             <h2 id="plans-heading" data-i18n="membershipPreviewTitle">选择适合你的方案</h2>
             <p class="lead" data-i18n="membershipPreviewLead">国际区套餐预告。暂未开放购买或领取试用。</p>
           </div>
@@ -425,11 +488,15 @@
           </div>
 
           <div class="region-panel" id="region-panel-international" role="tabpanel" aria-labelledby="region-tab-international" tabindex="0">
-            <p class="region-notice" data-i18n="membershipPreviewInternational">以下为美国区计划价格。其他地区以当地购买渠道公布的价格为准。</p>
-            <p class="plan-promo-window" data-i18n="membershipPreviewPromoWindow">计划在正式上线后的前 30 天开放首发优惠，具体日期待定。</p>
+            <div class="membership-notice-strip">
+              <p class="region-notice" data-i18n="membershipPreviewInternational">以下为美国区计划价格。其他地区以当地购买渠道公布的价格为准。</p>
+              <p class="plan-promo-window" data-i18n="membershipPreviewPromoWindow">计划在正式上线后的前 30 天开放首发优惠，具体日期待定。</p>
+            </div>
             <div class="plans">
               <article class="plan" data-membership-plan="free">
-                <h3 class="plan-name" data-i18n="membershipPreviewFreeName">Free 免费版</h3>
+                <div class="plan-head">
+                  <h3 class="plan-name" data-i18n="membershipPreviewFreeName">Free 免费版</h3>
+                </div>
                 <p class="plan-price">US$0</p>
                 <p class="plan-period" data-i18n="planFreePeriod">永久免费</p>
                 <ul class="plan-features">
@@ -439,10 +506,14 @@
                 </ul>
               </article>
 
-              <article class="plan" data-membership-plan="trial">
-                <h3 class="plan-name" data-i18n="membershipPreviewTrialName">7 天试用</h3>
-                <p class="plan-price">US$0</p>
-                <p class="plan-period" data-i18n="membershipPreviewTrialTagline">体验 Pro 功能，不自动续费</p>
+              <article class="plan plan-trial" data-membership-plan="trial">
+                <div class="plan-trial-intro">
+                  <div class="plan-trial-title-row">
+                    <h3 class="plan-name" data-i18n="membershipPreviewTrialName">7 天试用</h3>
+                    <p class="plan-price">US$0</p>
+                  </div>
+                  <p class="plan-period" data-i18n="membershipPreviewTrialTagline">体验 Pro 功能，不自动续费</p>
+                </div>
                 <ul class="plan-features">
                   <li data-i18n="membershipPreviewProFeatures">Pro 功能</li>
                   <li data-i18n="membershipPreviewTrialCloud">官云启用时，试用期内含 500 MB 官方云空间</li>
@@ -451,7 +522,10 @@
               </article>
 
               <article class="plan plan-featured" data-membership-plan="pro">
-                <h3 class="plan-name" data-i18n="membershipPreviewLifetimeName">Pro 永久买断</h3>
+                <div class="plan-head">
+                  <h3 class="plan-name" data-i18n="membershipPreviewLifetimeName">Pro 永久买断</h3>
+                  <span class="plan-badge" data-i18n="membershipPreviewRecommendedBadge">推荐 · 一次买断</span>
+                </div>
                 <p class="plan-price">US$39.99</p>
                 <p class="plan-period" data-i18n="membershipPreviewLifetimePeriod">计划正式价 · 一次买断</p>
                 <p class="plan-offer" data-i18n="membershipPreviewProOffer">计划首发价 US$29.99</p>
@@ -560,9 +634,11 @@
                 </table>
               </div>
             </details>
-            <p class="compare-note" data-i18n="membershipPreviewStorage">Pro 的多端同步使用自备 S3、WebDAV，或受支持 Apple 设备自己的 iCloud；不含官方云空间。Fish Audio 使用自备 API Key，第三方费用另计。</p>
-            <p class="compare-note" data-i18n="membershipPreviewExpiry">试用需主动领取，每个符合条件的账号一次。官云试用空间随试用一起到期。</p>
-            <p class="compare-note" data-i18n="compareCompatibilityNote">USB Kindle 双向批注同步的兼容范围因设备型号和书籍格式而异。</p>
+            <div class="compare-notes">
+              <p class="compare-note" data-i18n="membershipPreviewStorage">Pro 的多端同步使用自备 S3、WebDAV，或受支持 Apple 设备自己的 iCloud；不含官方云空间。Fish Audio 使用自备 API Key，第三方费用另计。</p>
+              <p class="compare-note" data-i18n="membershipPreviewExpiry">试用需主动领取，每个符合条件的账号一次。官云试用空间随试用一起到期。</p>
+              <p class="compare-note" data-i18n="compareCompatibilityNote">USB Kindle 双向批注同步的兼容范围因设备型号和书籍格式而异。</p>
+            </div>
           </div>
 
           <div class="region-panel" id="region-panel-china" role="tabpanel" aria-labelledby="region-tab-china" tabindex="0" hidden>
@@ -577,7 +653,7 @@
       <section class="section changelog" id="changelog">
         <div class="wrap changelog-grid">
           <div class="section-head">
-            <p class="label" data-i18n="changelogKicker">CHANGELOG</p>
+            <p class="label" data-i18n="changelogKicker">更新日志</p>
             <h2 data-i18n="changelogTitle">版本更新</h2>
             <a
               class="link-arrow changelog-full"
@@ -689,10 +765,10 @@
         </div>
       </section>
 
-      <section class="section" id="faq">
+      <section class="section faq" id="faq">
         <div class="wrap faq-grid">
           <div class="section-head">
-            <p class="label" data-i18n="faqKicker">BEFORE YOU START</p>
+            <p class="label" data-i18n="faqKicker">开始之前</p>
             <h2 data-i18n="faqTitle">常见问题</h2>
           </div>
           <div class="faq-list">
@@ -724,7 +800,7 @@
       <section class="section about" id="about">
         <div class="wrap">
           <div class="section-head">
-            <p class="label label-brand" data-i18n="aboutKicker">About Libzora</p>
+            <p class="label label-brand" data-i18n="aboutKicker">关于 Libzora</p>
             <h2 data-i18n="aboutTitle">一起做一款更好的阅读器。</h2>
             <p class="lead" data-i18n="aboutBody">Libzora 按 GPL-3.0 协议开放源码。欢迎在 GitHub 查看代码、提出建议，或告诉我们哪本书的排版还不够好。</p>
           </div>
@@ -735,13 +811,16 @@
           </ul>
           <div class="about-actions">
             <a
-              class="button button-quiet"
+              class="contact-card"
               href="https://github.com/kingstacker/Libzora"
               target="_blank"
               rel="noreferrer"
             >
-              <span data-i18n="aboutSource">查看 GitHub 项目</span>
-              <span aria-hidden="true">↗</span>
+              <span class="contact-card-copy">
+                <span class="contact-card-label" data-i18n="aboutSource">查看 GitHub 项目</span>
+                <strong class="contact-card-value">kingstacker/Libzora</strong>
+              </span>
+              <span class="contact-card-icon" aria-hidden="true">↗</span>
             </a>
             <button
               class="contact-card"
@@ -753,6 +832,12 @@
                 <span class="contact-card-label" data-i18n="qqGroupLabel">QQ 用户群</span>
                 <strong class="contact-card-value">1109898894</strong>
               </span>
+              <span class="contact-card-icon contact-card-copy-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3" />
+                  <path d="M10.5 5.5V3.5C10.5 2.95 10.05 2.5 9.5 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5V9.5C2.5 10.05 2.95 10.5 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.3" />
+                </svg>
+              </span>
             </button>
             <a class="contact-card" href="https://t.me/LibzoraCommunity" target="_blank" rel="noopener noreferrer">
               <span class="contact-card-copy">
@@ -761,6 +846,7 @@
                 </span>
                 <strong class="contact-card-value">@LibzoraCommunity</strong>
               </span>
+              <span class="contact-card-icon" aria-hidden="true">↗</span>
             </a>
             <a class="contact-card" href="mailto:support@libzora.org">
               <span class="contact-card-copy">
@@ -769,6 +855,7 @@
                 </span>
                 <strong class="contact-card-value">support@libzora.org</strong>
               </span>
+              <span class="contact-card-icon" aria-hidden="true">↗</span>
             </a>
             <div
               class="copy-toast"
@@ -778,9 +865,38 @@
               aria-atomic="true"
             ></div>
           </div>
+
+          <div class="closing-cta">
+            <div class="closing-cta-copy">
+              <p class="label"><span class="version-tag" data-version>v1.1.7</span><span class="closing-cta-dot" aria-hidden="true">·</span><span data-i18n="aboutPoint1">Windows / macOS / Linux</span></p>
+              <h3 data-i18n="downloadTitle">选一个平台，开始建立你的书库。</h3>
+            </div>
+            <div class="closing-cta-actions">
+              <a class="button button-on-dark" href="#downloads" data-jump-downloads>
+                <span data-i18n="heroDownload">下载 Libzora</span>
+                <span aria-hidden="true">↑</span>
+              </a>
+            </div>
+          </div>
         </div>
       </section>
     </main>
+
+    <dialog class="lightbox" id="screenshot-lightbox" aria-modal="true">
+      <div class="lightbox-shell">
+        <div class="lightbox-bar">
+          <p class="lightbox-caption" id="lightbox-caption"></p>
+          <div class="lightbox-controls">
+            <button class="lightbox-btn" id="lightbox-prev" type="button" aria-label="上一张截图" data-i18n-label="featureGuideLightboxPrev">←</button>
+            <button class="lightbox-btn" id="lightbox-next" type="button" aria-label="下一张截图" data-i18n-label="featureGuideLightboxNext">→</button>
+            <button class="lightbox-btn lightbox-close" id="lightbox-close" type="button" aria-label="关闭预览" data-i18n-label="featureGuideLightboxClose">✕</button>
+          </div>
+        </div>
+        <div class="lightbox-stage">
+          <img class="lightbox-image" id="lightbox-image" alt="" />
+        </div>
+      </div>
+    </dialog>
 
     <footer class="site-footer">
       <div class="wrap">
@@ -801,6 +917,6 @@
       </div>
     </footer>
 
-    <script src="app.js?v=20261215-plans8" defer></script>
+    <script src="app.js?v=20261229-editorial" defer></script>
   </body>
 </html>

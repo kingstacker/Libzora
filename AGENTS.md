@@ -10,7 +10,7 @@ Instructions for human contributors and AI coding agents (Claude Code, Codex, Cu
   - Personal, low-risk changes (such as copy, comments, small styling changes, or a single small bug fix) may be committed and pushed directly to `dev`.
   - Features, larger changes or refactors, any changes to CI workflows, dependencies (`*.csproj`, `Directory.Build.*`, `nuget.config`, or lockfiles), signing, or releases, and all agent- or bot-generated changes must start on a branch created from `dev` and be merged into `dev` through a PR.
   - Batch related small requests on one branch and in one PR instead of opening a separate PR for each request.
-  - **`master`** is the protected release branch (triggers `.github/workflows/release.yml`). Only merge `dev` into `master` when preparing a release.
+  - **`master`** is the protected release branch (stable release requires a separate manual dispatch of `.github/workflows/release.yml`; see [the release guide](docs/client-release.md)). Only merge `dev` into `master` when preparing a release.
 
 ## Current development scope (until the version is stable)
 

@@ -1,8 +1,7 @@
 # iOS 开发、真机构建与自动化测试
 
 本文记录 `Libzora.Mobile.iOS` 的真机构建、签名、安装、启动和自动化测试流程。
-默认目标是从仓库直接生成可安装到已连接 iPhone 的 Debug 包，并使用真实触摸
-验证界面，不使用 iPhone 镜像。
+**当前真机入口**：使用 [Beta 构建指南](ios-testflight.md) 中的 `scripts/build-ios-full-beta.py --debug-device` 流程，选择与 Beta 容器匹配的主应用和小组件描述文件。脚本默认只校验；指定新的外部输出目录后才生成签名包。安装和覆盖已有应用前须另行确认。
 
 从 2026-11-07 起默认前端是 SwiftUI，构建、架构和仓库内的原生界面测试见
 [ios-native-frontend.md](ios-native-frontend.md)。下文 2026-11-06 的真机测试记录
@@ -25,7 +24,7 @@ dotnet workload --version # 10.0.405
 这不代表下方历史真机验证已在新工具链上重新执行；仍须检查当前 Xcode、
 签名和目标设备条件，不要直接复用历史构建的验证结论。
 
-## 当前验证环境
+## 历史验证环境
 
 以下是 2026-11-06 在 iPhone 16 + Xcode 26.5 上验证通过的流程。设备 ID、
 Team ID、签名身份和描述文件 UUID 只应保存在本机环境，每次换机器、证书过期或
@@ -89,7 +88,9 @@ XCUITest runner 使用另一个描述文件：
 iOS Team Provisioning Profile: <BUNDLE_ID>.uitests.xctrunner
 ```
 
-## 构建真机包
+## 历史真机构建记录
+
+> 下列直接调用 `dotnet build` 的示例记录旧版验证环境，未选择现在要求的账号构建通道，不能用作当前真机打包命令。开发直装和 TestFlight 均按 [Beta 构建指南](ios-testflight.md) 操作。
 
 原有界面和新 SwiftUI 前端均已完成 Debug 真机构建；SwiftUI 前端已于 2026-11-08
 使用同一正式 Bundle 覆盖安装并启动。
@@ -156,7 +157,9 @@ Release 包仍受描述文件有效期限制，不等同于 App Store 发行包�
 
 ## 安装、启动和查看日志
 
-安装：
+开发直装时，将 `APP` 设为本次 `--debug-device --out` 输出目录下实际生成的 `Libzora.Mobile.iOS.app` 的完整路径，`BUNDLE_ID` 设为 `com.kingstacker.libzora`。安装和后续图标检查都使用这份已验签的包。
+
+确认目标设备及覆盖安装后执行安装命令。
 
 ```bash
 xcrun devicectl device install app \
@@ -195,7 +198,6 @@ xcrun devicectl device info apps --device "$DEVICE_ID" \
 构建包中的图标配置：
 
 ```bash
-APP="src/Libzora.Mobile.iOS/bin/Debug/net10.0-ios/ios-arm64/Libzora.Mobile.iOS.app"
 plutil -p "$APP/Info.plist" | rg 'CFBundleIcon|CFBundleDisplayName' -C 1
 find "$APP" -maxdepth 1 \( -iname 'Libzora*png' -o -name 'Assets.car' \) -print
 xcrun assetutil --info "$APP/Assets.car" | rg 'IconImageStack|IconGroup|Libzora_Assets/Mark'
@@ -415,9 +417,9 @@ rg -n "LIBZORA_UI_|LIBZORA-TEST|Diagnostic|OpenCompletion" \
 
 1. 删除所有临时诊断入口和日志。
 2. 运行 `git diff --check`。
-3. 重新构建 `ios-arm64` 真机包。
-4. 使用 `devicectl` 安装覆盖旧版本。
-5. 执行最终包稳定 XCUITest 四件套。
+3. 按 [Beta 构建指南](ios-testflight.md) 重新构建 `ios-arm64` 开发直装包。
+4. 确认覆盖安装后，使用 `devicectl` 安装已验签的新包。
+5. 按当前前端选择 XCUITest 用例。前文的四项稳定用例针对原有界面。
 6. 测试结束后执行普通启动，让 App 留在手机上：
 
 ```bash

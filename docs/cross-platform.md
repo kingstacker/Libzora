@@ -16,17 +16,16 @@ and MTP devices through the bundled libmtp stack.
 - macOS stores its wrapping key in the login Keychain.
 - Windows continues to use DPAPI and its existing data layout.
 
-## Plans and cross-device sync
+## Cross-device sync
 
-The **Free / Trial / Lifetime** plans apply across supported platforms. Free includes full local reading and library management, USB Kindle features, plugins, and your own AI APIs, subject to each platform's device support. Trial is a **7-day free trial, once per account**, claimed explicitly by the user rather than activated on registration or sign-in. Lifetime costs **¥88 once**, is permanent, and needs no renewals.
-
-An active Trial or Lifetime unlocks cross-device books, reading progress, bookmarks, and annotations through **your own S3 / WebDAV**. Every account permits up to **6 simultaneously signed-in devices**. You provide the storage and pay its storage and traffic costs. No plan provides official cloud storage or official cloud sync; the account service handles identity and feature entitlements only and does not receive your books. Trial expiry disables only paid sync features and does not delete your own storage data or local library.
-
-China and International accounts, entitlements, local libraries, and sync namespaces remain isolated. Use matching regional settings on devices meant to sync together; account sessions, storage credentials, and encryption keys remain locally protected and are excluded from library backups. See [account service](account-server.md), [encrypted backups](backup-encryption.md), and [snapshot compatibility](s3-snapshot-compatibility.md).
-
-Lifetime entitlements bind directly to the regional account. Protected administrators grant permanent access based on external authorization; clients can only refresh and validate it, not grant themselves access. Purchase and enablement methods follow actual channel announcements; refresh entitlements after enablement. The existing 7-day and ¥88 rules do not imply an available purchase channel, automatic payment, or payment gateway. The service retains only necessary account/recovery, region isolation, 6-device/session security, trial, entitlement validation/expiry, deactivation, and protected admin grant/revocation/audit functions, with authentication and CSRF. Products/orders/payments, activation-code generation/redemption/management, official-cloud objects/quotas/usage, feedback screenshot uploads, and cloud cleanup are removed from the active service.
-
-Historical paid time-limited entitlements keep their original expiry and do not become permanent. Self-service closure becomes password-and-typed-confirmation account deactivation with session revocation; necessary license/audit records remain, so it is not server-data deletion. Local and user-provided storage data remain. Existing databases, ledgers, historical redeemed codes, and cloud files are not migrated or deleted by this change. Historical codes and ledgers are retained only for necessary read-only compatibility, not renewed redemption.
+Desktop S3 and WebDAV connections transfer directly to the user's storage.
+Keep China and International libraries, credentials and remote prefixes separate.
+Apple builds with the required signing and container configuration also support
+[iCloud](icloud-sync.md). S3, WebDAV and iCloud use the [v6 snapshot contract](s3-snapshot-compatibility.md).
+[Official cloud](official-cloud-delta.md) is a separate international service,
+uses v7 and never falls back to another provider or region. Availability depends
+on the build and service. See [account and device checks](account-server.md)
+and [encrypted backups](backup-encryption.md).
 
 ## macOS feature parity
 
@@ -61,8 +60,9 @@ The macOS head matches the Windows build beyond device access:
   cleanup. The account annotation database is read before `My Clippings.txt`.
 - Custom shortcuts accept Command (`Meta`) as well as Control, and the TTS
   cache uses `~/Library/Caches/Libzora/tts`.
-- The MCP server is published self-contained into `Contents/MacOS/mcp` and uses
-  libmtp plus mounted storage for device tools.
+- The MCP server shares the desktop app's bundled .NET runtime. Each payload
+  keeps `mcp/Libzora.McpServer` as a relative symlink to the executable.
+  Device tools use libmtp and mounted storage.
 - `scripts/uninstall-macos.sh` removes the bundle, library, settings, backups,
   caches and Keychain entry; pass `--keep-data` to remove only the app. See
   [macos-uninstall.md](macos-uninstall.md).
@@ -85,14 +85,20 @@ the SDK's Mono runtime with a vulnerable version. The existing CI desktop jobs
 restore only the desktop solution after their NuGet cache step; no mobile CI or
 release trigger is added.
 
+For a local preview, use a prerelease suffix and a fresh output directory. A plain `X.Y.Z` selects production accounts. Run only the pair for your platform; on Intel Macs substitute `osx-x64`.
+
 ```sh
 dotnet --version # must print 10.0.405
 dotnet workload restore Libzora.sln
 dotnet workload --version # must print 10.0.405
+
+# Linux x64
 dotnet build src/Libzora.Desktop.Linux/Libzora.Desktop.Linux.csproj -c Release
+bash scripts/build-linux-release.sh 1.1.9-dev.1 "$(mktemp -d)" linux-x64
+
+# macOS Apple Silicon
 dotnet build src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj -c Release
-bash scripts/build-linux-release.sh 1.1.3 artifacts/linux linux-x64
-bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
+bash scripts/build-macos-release.sh 1.1.9-dev.1 "$(mktemp -d)" osx-arm64
 ```
 
 macOS release packaging also requires Xcode 26 or newer to compile the layered
@@ -146,7 +152,7 @@ WebKit when `libWPEWebKit-2.0.so.1` is installed. Ubuntu 22.04 does not package
 that WPE 2.0 ABI, so the `.deb` remains installable there through the
 WebKitGTK 4.1 fallback.
 
-Windows and macOS read-aloud use installed local system voices only. Windows
+Windows and macOS read-aloud use installed local system voices by default. Windows
 uses SAPI through the built-in Windows PowerShell host; macOS uses `/usr/bin/say`.
 Both generate PCM WAV files for the shared cache and existing in-process players.
 No book text is uploaded and no Python/edge-tts environment is installed on those
@@ -156,8 +162,7 @@ packs (Kokoro v1.1-zh int8/fp32 and MeloTTS zh/en) from the pinned GitHub Releas
 verify their SHA-256 and run them fully offline; nothing is downloaded until the
 user chooses a pack. Linux retains its existing online edge-tts integration.
 
-The Settings > Diagnostics page performs the same local checks at runtime and
-shows the detected WebView library, writable data paths, bundled PDF parser,
+**Settings → Integrations & diagnostics → Runtime environment checks** shows the detected WebView library, writable data paths, bundled PDF parser,
 Calibre, TTS and Kindle service. PDFium native assets ship for Windows, Linux
 and macOS. PDF pages and first-page covers use the same renderer; its text
 geometry drives selection, underlines, highlights and editable comments.
@@ -190,9 +195,9 @@ generate changelog entries, and missing or mismatched changelog sections do not
 block them. Their update manifests leave `body` and `body_en` empty; their GitHub
 pre-release pages retain only build identification and download/checksum
 instructions. This fixed distribution description is not a generated change list,
-and GitHub's automatic release-note generation is not enabled. Explicitly choosing
-a pre-release tag in `Release` or `Windows Release` follows the same no-changelog
-policy; their stable-tag paths still read the prepared bilingual version sections.
+and GitHub's automatic release-note generation is not enabled. `Release` and
+`Windows Release` require `deployment=production` and a reviewed plan matching
+an exact `vX.Y.Z` tag. Use `Development Build` for pre-releases.
 
 Only a dedicated stable-release preparation branch updates `CHANGELOG.md` and
 `CHANGELOG.en.md`: review the actual changes merged since the previous stable
@@ -200,7 +205,7 @@ release and summarize them once in matching version sections, preserving release
 history and incorporating any existing unreleased entries without losing them.
 Ordinary feature and bug-fix branches must not edit either changelog or append
 `未发布` / `Unreleased` entries. Merge the preparation PR into `dev` before the
-maintainer merges `dev` into `master`. The stable `Release` GitHub Actions workflow
+maintainer merges `dev` into `master`. The maintainer then [manually dispatches the stable release](client-release.md) with the reviewed plan and digest. The workflow
 reads the prepared version sections for its release notes and update manifest,
 and still builds and verifies every platform before publishing. It pins all builds
 and release notes to one immutable source commit, and creates the stable tag only
@@ -219,9 +224,9 @@ A cache miss is normal and the first successful run populates it. Package publis
 already builds the platform head, so CI does not run an extra standalone head
 build immediately beforehand.
 
-Quick test coverage is unchanged. Portable test projects run in separate steps
-and result directories; Windows keeps its solution-wide test run. Both have
-console progress, TRX results and a five-minute hang diagnostic (`--blame-hang`).
+The `Linux validation` workflow runs portable, platform-common and UI smoke tests
+in separate steps and result directories. Each uses console progress, TRX results
+and a five-minute hang diagnostic (`--blame-hang`).
 Each test step has a 15-minute limit. Failed jobs upload test
 results and any diagnostic dumps as non-release artifacts retained for seven
 days. Linux validation cancels superseded runs for the same PR/ref; stable
@@ -261,9 +266,10 @@ validated and installed locally with `calibre-customize`. Preserve upstream
 runtime licenses and provide the corresponding source materials for retained
 third-party components with distributed releases.
 
-GitHub Actions signs macOS releases with Developer ID, notarizes and staples the
-app, installer and final DMG, and verifies Gatekeeper acceptance before uploading
-release assets. Development Build uses this path on `dev` and `master`. A complete
+GitHub Actions signs the app, installer and final DMG with Developer ID, submits
+the DMG containing both bundles for notarization, staples the ticket to the DMG
+and verifies Gatekeeper acceptance before uploading release assets.
+Development Build uses this path on `dev` and `master`. A complete
 build on `dev` publishes a pre-release automatically. Other branches support
 ad-hoc artifact previews. The maintainer can also sign existing Actions artifacts
 locally with `scripts/sign-macos-build.sh`.
@@ -281,5 +287,5 @@ unsigned-executable-memory and library-validation exceptions required by the
 .NET runtime and the bundled libmtp/libusb. The build script signs nested
 Mach-O images from the inside out and applies entitlements to the real
 executables; it no longer relies on the deprecated `--deep` signing shortcut.
-Both macOS workflows run the portable test projects and launch the packaged
-bundle for a 20-second smoke test.
+Both macOS workflows install the packaged app into a temporary directory and
+launch it for a 20-second smoke test.

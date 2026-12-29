@@ -4,7 +4,7 @@
 
 iPhone、iPad 和 macOS 提供 **iCloud** 同步。Windows、Linux 继续使用 S3 或 WebDAV，不会连接 CloudKit 私有库。
 
-1. 在设备的系统设置中登入 Apple 账户，在 Libzora 登入具有同步权益的账号。有效的 7 天试用与永久会员均可使用同步。
+1. 在设备的系统设置中登入 Apple 账户，在 Libzora 登录同一区域的账号。请确认构建支持 iCloud，且当前设备通过[同步校验](account-server.md)。
 2. 在「备份与恢复」设置同步加密密钥。其他设备使用同一 Apple 账户、同一 Libzora 账号及区域、同一个密钥。
 3. 在「同步」选择 **iCloud** 并打开开关。不需要输入目录前缀、服务器地址或 Apple 密码。不开启“同步时下载书籍文件”时，先同步书目，打开书籍时再下载正文；iOS 长按已同步书籍菜单可通过「移除本机下载」校验云端副本后仅释放本机空间。
 
@@ -22,7 +22,16 @@ iOS、iPadOS 和 macOS 共同使用 Apple 私有 CloudKit 数据库中的 **V2 �
 
 ## Apple 配置
 
-- 在同一个 Apple Developer team，将 iOS App ID 及 macOS App ID 关联同一个 iCloud 容器，启用 CloudKit，使用带该能力的描述文件。
-- CloudKit Development 验证 iPhone / macOS 同一测试账号往返（含移入回收站、冷重装恢复、永久删除立即释放云端文件、共享文件保留及离线旧端防复活），以及换账号、错密钥、断网、大文件及取消。模拟器、模拟传输层和无描述文件的 Mac 构建不能代替签名真机测试。
+- 在同一 Apple Developer Team 下，将同一业务环境的 iOS 和 macOS 应用关联到对应的 CloudKit 容器，使用带相应能力的描述文件。Beta 与生产容器分离。开发直装默认使用 Beta 容器的 Development 数据库，TestFlight 使用该容器的 Production 数据库，两者不能互测。详见[通道与签名](ios-testflight.md)。
 - CloudKit schema 为 `LibzoraObject`（`spaceKey`、`objectKey`: String，`payload`: Asset）。在 Development 验证记录和字段后，经发布确认再部署 schema；部署并不会把测试账号的数据带到 Production。[Apple：部署 CloudKit schema](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema)
 - iOS 真机签名及小组件权限参考 [iOS 开发](ios-development.md)；macOS Developer ID、公证和嵌入描述文件参考 [macOS 签名与公证](macos-notarization.md)。
+
+## 验证
+
+使用获准的隔离测试账号、合成书籍和两台签名设备。先核对容器和 CloudKit 数据库环境；模拟器、模拟传输层和无描述文件的 Mac 构建不能代替真机验收。
+
+1. 双向同步书籍、阅读位置和批注，验证仅同步书目时能按需下载。
+2. 将测试书移入回收站，在另一端核对条目、正文可用性及恢复结果。
+3. 在隔离测试库确认永久删除后同步，核对无引用对象的回收结果及共享文件仍可读。
+4. 让保留旧书目的离线设备重新同步，确认已彻底清理的书籍不会重新出现。
+5. 覆盖账号切换、错密钥、断网、大文件和取消，确认不会跨账号写入或错误覆盖远端快照。

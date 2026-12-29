@@ -1,6 +1,6 @@
 # iOS sync access and staged StoreKit purchases
 
-The product is a one-time, non-consumable unlock of Libzora's own cross-device synchronization, **not** a subscription or a sale of iCloud space. Local reading and backups stay free. Storage and traffic are the user's responsibility. All iOS builds require a signed-in Libzora account with a verified active seven-day trial or lifetime access for iCloud, S3 and WebDAV. Both unlock exactly the same sync features. Checking access never claims a trial. This does not change desktop or Android policy.
+The sync buyout is a one-time, non-consumable purchase, not a sale of iCloud space. Local reading and encrypted backups remain independent of sync. For iCloud, S3 and WebDAV, iOS verifies the signed-in account, active device and source of access. A trial or lifetime unlock does not by itself confer paid official storage. Checking access never claims a trial. Desktop policy is independent.
 
 ## Release contract
 
@@ -24,7 +24,7 @@ Observed sign-out, a changed session or loss of rights cancels queued and runnin
 
 The authenticated device response must identify the same account, region, active device and session at the standard endpoint. An active device and active feature rights are required for both plans:
 - A permanent tier has no current feature deadline. Existing permanent grants may omit purchase-source flags or retain a historical trial date.
-- A trial must have an explicit seven-day claim, already started, and a live server feature deadline no later than its end. A trial offer or historical timed plan alone is not a claim. The same deadline applies to ongoing work, and queued operations revalidate before contacting storage. A verified upgrade to lifetime supersedes the trial deadline. No local grace period or automatic enrollment is added.
+- A trial requires an explicit claim, a start time in the past or present and a live feature deadline no later than the original expiry. For current device replies, validate `trialDays` (1–30) against the claim interval and the current session. Full Beta also checks the matching Beta access response. The seven-day fallback applies only to legacy replies without `trialDays`. A trial offer or historical timed plan alone is not a claim. The same deadline applies to ongoing work, and queued operations revalidate before contacting storage. A verified upgrade to lifetime supersedes the trial deadline. No local grace period or automatic enrollment is added.
 
 The isolated Full Beta service may also certify a paid Cloud functional source
 in a fresh device response. The client binds that proof to the exact session;

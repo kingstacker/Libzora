@@ -6,6 +6,8 @@ SHA-256 位于 `src/Libzora.Infrastructure/ThirdParty/Notices/manifest.json`。
 清单合并已恢复的不同平台依赖和缓存中的 SDK 运行时包，不代表某一个安装包
 实际使用了其中全部依赖。
 
+`THIRD-PARTY-NOTICES.md` 中的 `ThirdParty/…` 链接相对于安装包内目录。浏览源码时，请从 [ThirdParty 源目录](../src/Libzora.Infrastructure/ThirdParty/) 查阅对应文件，勿将发布清单的链接改成仓库路径。
+
 ## 本次补齐的材料
 
 - `ThirdParty/MdxParser/encrypt/MiniLZO.cs` 恢复原始 LZO 1996–2011 年版权、

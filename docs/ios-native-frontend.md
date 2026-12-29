@@ -134,31 +134,26 @@ Swift 与 C# 通过同一进程内的 C ABI 传递 JSON 请求、结果和状态
   普通轻点仍直接阅读；有多个格式时继续最近阅读的有效文件，批注跳转始终使用批注所属文件。
   书库设置可开启“导入 TXT 时预览并调整规则”，默认关闭，关闭时继续自动识别导入。
 - 收藏夹：创建、重命名、添加/移出书籍、清空、合并和解散。
-- 阅读资料与统计：书签/划线/笔记、按位置打开、导出、阅读时长、每日数据和勋章。
-- 我的：外观、S3/WebDAV 同步、参数导入/导出、AI、邮箱、备份、回收站、词典、关于和问题反馈。
+- 阅读资料与统计：书签/划线/笔记、按位置打开、导出、阅读时长、每日数据和勋章。阅读数据按 UTC 日期统计，周视图从周一开始，月视图按实际天数显示，年视图按 12 个月汇总。切换周期不改变累计时长。
+- 我的：外观、同步与存储、参数导入/导出、AI、邮箱、备份、回收站、词典、关于和问题反馈。
 - 阅读器：原生工具栏、进度、目录、正文搜索、排版/PDF 缩放、朗读、批注、词典、翻译和 AI。
 
 同步继续使用 `MobileSync` 的并发控制和删除确认流程；备份/恢复继续使用
 `MobileDataCoordinator` 的数据操作屏障。恢复完成后会阻止继续操作并提示重启。
 用户账号与同步设置的登录、退出、保存和立即同步按钮位于列表内容末尾，随页面滚动，
 不再固定在底部安全区；登录状态切换后账号页回到顶部，显示用户名和会员状态。
-同步仅支持用户自备 S3 / WebDAV。登录或刷新会员权益不会创建官方云连接，也不会覆盖
-已保存的自备连接和密钥；旧官方配置会关闭，确认自备目标并保存后才可恢复同步。
-“我的 → 关于 → 问题反馈”打开原生支持说明页，无登录门槛、正文表单、截图选择、日志附加或
-提交操作。用户可主动打开外部公开的 GitHub Issues，应用不会自动打开、附加或上传内容。
+可选目标包括自备 S3 / WebDAV、[iCloud](icloud-sync.md) 和按环境开放的[官方云](official-cloud-delta.md)。登录不自动开启同步。iOS 在传输前核验账号、设备及连接归属；本地阅读和加密备份不依赖云连接。官方云容量和只读导出期限按服务端状态显示，不能从本地购买记录推断。
 
-会员只展示 Free、试用订阅和买断订阅：Free 保留本地阅读、书库、自配 AI 与本地加密备份；
-用户主动领取一次固定 7 天试用，试用与买断均只解锁自备 S3 / WebDAV 同步。
-买断权益直接绑定账号，由受保护的服务端管理员依据合法授权开通，客户端仅刷新和实时验证；
-无激活码、商品目录、购买订单或支付命令，不宣称真实购买渠道已接入。
-试用到期只停用同步权益，不删除本地书库或自备存储数据；历史有效限时权益保持原到期时间。
+“我的 → 问题反馈”可复制支持邮箱、打开 GitHub Issues、预览和分享本机诊断日志。无需登录，不会自动附加或上传内容。
 
-登录后的账号页显示头像、用户名、区域、会员徽标与有效期，以及刷新、退出和设备管理。
-已登录设备按当前设备优先、最近活跃排序，显示名额、平台、活跃时间与“退出此设备”操作；
-没有官方云空间或流量统计卡。登录与注册信息位于页面顶部，区域仅在未登录表单中切换。
-账号页保留注册邮箱验证和忘记密码，通过 8 位邮箱验证码验证或恢复账号；
-限时权益到期前 30、7、1 天的提醒以账号页横幅显示，永久权益无到期提醒。
-会员方案标注当前区域，两区域账号、权益和会话保持独立，客户端不能自行授予或跨区转移权益。
+国际区按服务端策略开放注册，邮箱注册确认成功才登录。新验证码为 6 位，已投递的旧 8 位码在原有效期内兼容。账号页提供资料、安全与设备管理。试用须主动领取，天数以服务端返回为准。切换账号或区域后不得沿用旧权限。详见[账号与设备](account-server.md)及 [StoreKit 验证](ios-storekit-sync.md)。
+
+### 阅读位置与批注
+
+- 文字书可从选区或已有批注添加页边贴。按原文位置定位，排版设置提供自动、展开、色条和隐藏模式；切换显示不重新分页。贴纸按区域和书籍文件保存在本机，不参与同步或 `.libzora` 备份。漫画与 PDF 不显示该入口。
+- 漫画 EPUB 支持智能双页和条漫滚动。切换布局或恢复阅读时，用原图出现序号和图内比例定位，而不是使用屏幕切片序号。
+- PDF 支持缩略图、批注列表、跳转历史与页码校正。跨页选区按页保存，在一个事务内写入，笔记正文只保留在首段。点击编辑器外部收起键盘但保留草稿；删除需二次确认。
+
 书签的 `BookFileId`、章节路径、fragment 和 `ReaderContentPosition` 会完整传过原生桥接层，
 按位置打开时优先使用对应文件，不会把 PDF 的位置应用到 EPUB。跳转原注前会强制保存正文
 返回点；足注浏览仍累计阅读时间，但不把注释章节写为正文进度。零秒保存也会更新书库进度。
@@ -293,9 +288,11 @@ python3 -I tests/Libzora.Mobile.iOS.UITests/run-tests.py \
 MSBuild 自动调用 `NativeUI/build-native-ui.sh`，按目标架构编译并链接 Swift 静态库。
 最低系统版本为 iOS 15；iOS 26 的控件材质由系统提供。
 
-Intel 模拟器 Debug：
+Intel 模拟器 Debug（在仓库根目录执行）：
 
 ```bash
+dotnet workload restore Libzora.sln
+dotnet workload restore Libzora.Mobile.sln
 dotnet build src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj \
   -c Debug -r iossimulator-x64 -p:UseSharedCompilation=false
 ```
@@ -308,8 +305,7 @@ Apple Silicon 将 RID 改成 `iossimulator-arm64`。
 src/Libzora.Mobile.iOS/bin/Debug/net10.0-ios/iossimulator-x64/Libzora.Mobile.iOS.app
 ```
 
-真机使用 `ios-arm64`，签名、安装和启动见 [ios-development.md](ios-development.md)。
-原生 Swift 编译脚本也支持 `ios-arm64`，但模拟器通过不能代替真机验证。
+真机使用 `ios-arm64`。开发直装和 TestFlight 按 [Beta 构建指南](ios-testflight.md) 打包，安装和启动见 [iOS 开发指南](ios-development.md#安装启动和查看日志)。模拟器通过不能代替真机验证。
 
 必要时可以显式构建原有界面：
 
@@ -324,17 +320,10 @@ dotnet build src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj \
 `src/Libzora.Mobile.iOS/bin/Debug/ios-legacy-verify/Libzora.Mobile.iOS.app`。
 使用独立中间目录和输出目录，避免两个前端混用 Registrar 和构建缓存。
 
-同一构建还会生成并嵌入 `LibzoraWidgets.appex`，提供继续阅读、今日阅读、
-书架、阅读数据和最近摘录五个桌面小组件。数据通过 App Group
-`group.com.kingstacker.libzora` 共享，真机签名要求主应用和扩展的 profile
-都包含该组。关闭小组件可加 `-p:EnableWidgets=false`。完整说明见
-[widgets.md](widgets.md)。
+默认构建还会嵌入 `LibzoraWidgets.appex`，在 iOS 17 及以上提供「继续阅读」「阅读数据」「阅读之树」三个[小组件](widgets.md)。主应用和扩展通过 App Group `group.com.kingstacker.libzora` 共享数据，真机签名要求两份描述文件都包含该组。
 
-iCloud 同步默认启用编译支持，真机 profile 还须包含
-`iCloud.com.kingstacker.libzora` 的 CloudDocuments 能力；该容器与 macOS 端共用。
-可单独设置 `-p:EnableICloud=false` 保留小组件，或设置 `-p:EnableWidgets=false` 仅保留 iCloud；
-构建会按开关选择对应的签名权限文件，并保留显式传入的 `CodesignEntitlements`。
-无描述文件的诊断构建需同时设置 `-p:EnableWidgets=false -p:EnableICloud=false`，此时不请求这两项权限。
+iCloud 同步默认启用编译支持。真机描述文件需匹配当前构建的 CloudKit 和 iCloud Documents 权限。Beta 与正式版使用独立容器，只有同容器、同数据库环境的 iOS 和 macOS 构建才能互测，见[通道对照表](ios-testflight.md)。
+模拟器诊断构建可用 `-p:EnableICloud=false` 或 `-p:EnableWidgets=false` 分别关闭对应能力。Full Beta 真机构建要求同时启用 SwiftUI、小组件和 iCloud，主应用使用 `Entitlements.FullBeta.plist`。
 容器、签名和双设备验证步骤见 [iCloud 同步](icloud-sync.md)。
 
 ## 回归测试
@@ -380,7 +369,8 @@ python3 -I tests/Libzora.Mobile.iOS.UITests/prepare-ios-safety-preview.py --app 
 python3 -I tests/Libzora.Mobile.iOS.UITests/run-tests.py --simulator "$SIMULATOR_ID" --results /tmp/libzora-ios-safety-results \
   --suite NativeDataSafetyUITests --only testRestoreButtonRespondsToOrdinaryTouch \
   --only testFailedReflectionLoadCannotOverwriteAndCanRetry --only testMaterialsDeleteCancellationAndFailureKeepTheRecord \
-  --only testManualStatusAndBookFileActionsAreConnected --only testTxtRulesPreviewAndCancellation
+  --only testManualStatusUpdatesBookDetailLabel --only testChooseReadingFormatOpensTheSelectedFile \
+  --only testExportBookOpensTheSystemShareSheet --only testTxtRulesPreviewAndCancellation
 ```
 
 故障注入和 TXT 夹具链接仅用于 Debug 隔离测试；Release 不提供这些入口。
@@ -509,12 +499,11 @@ python3 -I tests/Libzora.Mobile.iOS.UITests/run-tests.py \
 纸张留白用例由运行器截图后逐列取色核对；选择用例检查点击正文只取消选择；
 目录用例检查当前章节可见；阅读资料用例先载入资料页，再划线并确认新条目显示日期。
 账号与会员用例需要隔离的本地中国区和国际区权益验证服务，用 `--only` 单独运行；
-免费试用用例确认新账号不会自动领取，只有打开领取开关后才开通 7 天试用并锁定开关。
-试用与买断只解锁自备 S3 / WebDAV 同步，不显示官方云空间或流量额度。
+验证新账号不会自动领取试用，用户确认的天数须与服务端一致。把试用、永久授权和官方云容量分开验证；不能用旧的固定天数夹具推断线上资格。
 `testAccountMembershipDevicesAndRightsRefresh` 检查 Free 账号刷新后不会自行获得永久权益、
 无激活码或订单入口，以及设备会话撤销；默认套件仍跳过会创建临时账号的用例。
 
-问题反馈页面显示支持邮箱，并保留 GitHub Issues 链接和 QQ 群，不需要账号服务、相册照片或登录。
+问题反馈页面显示支持邮箱和 GitHub Issues 链接，不显示桌面端的 QQ 群。`testDiagnosticPreviewCancelAndClear` 覆盖日志预览、取消分享与确认清空。
 `testAboutShowsFeedbackGuideWithoutSignInOrUploadControls` 检查邮箱和现有渠道可见且无正文、截图、日志上传控件，
 不会打开外部链接或真实提交内容。旧反馈上传用例及桥接命令已退役，详见[问题反馈与本地日志](feedback.md)。
 
@@ -548,7 +537,9 @@ xcrun simctl uninstall "$SIMULATOR_ID" com.kingstacker.libzora.readermediaprevie
 
 CoreSimulator 覆盖安装时可能迁移数据目录，验证数据保留应比较文件内容，不依赖容器路径不变。
 
-## 验证范围
+## 历史验证范围
+
+下列结果仅对应各段注明的构建与设备，不代表当前分支或其他平台已通过相同验证。
 
 2026-11-15，1.1.3（Build 12）最终把长按预览改为应用自己的覆盖层：只放大封面、书名和作者，
 不再经过系统 context menu，因此没有系统预览的白色底板、圆角卡片和边缘弧形。预览以原书卡

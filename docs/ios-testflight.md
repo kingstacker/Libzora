@@ -33,7 +33,7 @@
 
 ## 2. 一键打包与打包前静态校验
 
-以下两条命令只校验构建策略，不打包。版本号仅为示例：
+先按 [iOS 开发指南](ios-development.md#构建前恢复锁定的工具链) 恢复工具链。以下命令均不打包。前两条分别校验开发直装和 TestFlight 的构建策略，第三条检查构建通道组合。版本号和构建号仅为示例。
 
 ```bash
 python3 -I scripts/build-ios-full-beta.py --version 1.1.8 --build 29 --debug-device
@@ -47,7 +47,7 @@ python3 -I scripts/test-ios-beta-modes.py
 - **TestFlight 内测**：设置 `APPLE_IOS_SIGNING_IDENTITY`、`APPLE_IOS_PROVISIONING_PROFILE` 和 `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`，使用分发证书及 App Store 描述文件。第二条命令追加 `--audit-archive-only --out /path/to/new-audit-folder` 只生成验签归档。核实 Beta 容器 Production schema 后，改用 `--archive-internal-only --beta-schema-confirmed --out /path/to/new-export-folder`，仅导出带 Xcode 内测标记的 IPA。先实测 Beta 服务与私有库读写，再决定是否上传。
 - 上面两组描述文件均须已安装，可提供文件路径或 UUID。输出目录须在仓库外且尚不存在。旧 QA 仅保留为独立诊断夹具，不是新的发布渠道。
 - **受邀公测**：当前没有对外分发入口。公测权益由 Beta 服务端邀请及期限决定，不能把仅限内测的 IPA 用于外部测试。
-- **正式包**：仅在确认正式发布计划后，按 [发布流程](client-release.md) 使用历史脚本名加显式 `--app-store` 参数。它不是 TestFlight 的入口。
+- **正式包**：仅在确认正式发布计划后，按 [发布流程](client-release.md) 使用 `scripts/build-ios-testflight.sh --app-store`。该脚本仅用于 App Store 正式包。
 
 ## 3. 出口加密合规（Export Compliance）
 

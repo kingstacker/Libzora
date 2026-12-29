@@ -84,6 +84,10 @@ internal static class IOSFishAudioSettings
         return Encoding.UTF8.GetString(data.ToArray());
     }
 
+    // Invalidate open download confirmations without hashing or exposing the key.
+    private static int _keyRevision;
+    public static int KeyRevision => Volatile.Read(ref _keyRevision);
+
     public static void SaveKey(string key)
     {
         // An empty password field means keep the saved key, never expose it to Swift.
@@ -100,6 +104,7 @@ internal static class IOSFishAudioSettings
         }
         if (status != SecStatusCode.Success)
             throw new SecretStoreUnavailableException("无法保存 Fish Audio 安全凭据，请解锁设备后重试。");
+        Interlocked.Increment(ref _keyRevision);
     }
 
 #if DEBUG

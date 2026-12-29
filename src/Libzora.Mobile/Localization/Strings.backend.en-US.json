@@ -1,4 +1,7 @@
 {
+  "未能清理听书缓存，请稍后重试。": "Could not clear the audio cache. Please try again later.",
+  "请稍后重试。": "Try again later.",
+  "请先停止听书和缓存任务。": "Stop playback and caching first.",
   "头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。": "Avatars and companion names share a limit of 10 changes per day. Try again after 00:00 UTC.",
   "官方云连接超时，请检查网络或代理设置后重试。": "The official cloud connection timed out. Check your network or proxy settings and try again.",
   "无法解析官方云服务器地址，请检查网络或代理设置。": "Cannot resolve the official cloud server address. Check your network or proxy settings.",

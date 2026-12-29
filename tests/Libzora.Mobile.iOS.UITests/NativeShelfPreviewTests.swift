@@ -244,35 +244,33 @@ final class NativeShelfPreviewTests: XCTestCase {
                 settle()
             }
             capture("\(prefix)-\(appearance)-idle")
-            app.buttons["reader.听书"].tap()
-            if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
+            app.openIdleSpeechPanel()
+            capture("\(prefix)-\(appearance)-speech-panel-idle")
+            app.buttons["reader.speech.play"].tap()
+            app.acceptSpeechConsentIfNeeded()
             let pause = app.buttons["reader.speech.pause"]
             XCTAssertTrue(pause.waitForExistence(timeout: 20))
-            // Starting playback hides ordinary chrome. Reveal it before comparing
-            // the three distinct surfaces, then reopen speech if it auto-docked.
+            capture("\(prefix)-\(appearance)-speech-panel-playing")
+            app.collapseActiveSpeechPanel()
+            let dock = app.buttons["reader.speech.dock"]
             if !search.exists {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
             }
-            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(search.waitForExistence(timeout: 5) && search.isHittable)
             XCTAssertTrue(app.buttons["reader.目录"].isHittable)
-            let dock = app.buttons["reader.speech.dock"]
-            // Always begin this capture with a fresh expansion. An existing
-            // expanded bar may be just milliseconds away from its dock deadline.
-            XCTAssertTrue(dock.waitForExistence(timeout: 8))
-            dock.tap()
-            XCTAssertTrue(pause.exists)
-            capture("\(prefix)-\(appearance)-playing-three-bars")
+            XCTAssertTrue(dock.isHittable)
+            capture("\(prefix)-\(appearance)-playing-dock")
             search.tap()
             let query = app.textFields["reader.search.query"]
             XCTAssertTrue(query.waitForExistence(timeout: 10))
             query.typeText("xyz-no-match\n")
             settle()
-            expandSpeechControls()
-            capture("\(prefix)-\(appearance)-search-three-bars")
+            capture("\(prefix)-\(appearance)-search-during-playback")
             app.buttons["reader.search.close"].tap()
-            expandSpeechControls()
-            app.buttons["reader.speech.stop"].tap()
-            XCTAssertTrue(wait { !pause.exists && !dock.exists })
+            XCTAssertTrue(dock.waitForExistence(timeout: 5) && dock.isHittable)
+            dock.tap()
+            XCTAssertTrue(pause.waitForExistence(timeout: 5))
+            app.stopReaderSpeech()
             compareSelectionGlass(prefix: "\(prefix)-\(appearance)")
             if !app.buttons["reader.close"].exists {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
@@ -310,15 +308,6 @@ final class NativeShelfPreviewTests: XCTestCase {
         capture("\(prefix)-selection-palette")
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
         XCTAssertTrue(wait { !bar.exists })
-    }
-
-    private func expandSpeechControls() {
-        let pause = app.buttons["reader.speech.pause"]
-        let dock = app.buttons["reader.speech.dock"]
-        XCTAssertTrue(wait {
-            if dock.exists { dock.tap() }
-            return pause.exists
-        }, "Playback must remain reachable while ordinary reader chrome is visible.")
     }
 
     private func compareReaderGlass(prefix: String) {

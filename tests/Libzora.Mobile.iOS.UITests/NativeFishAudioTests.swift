@@ -46,15 +46,13 @@ final class NativeFishAudioTests: XCTestCase {
         let next = app.buttons["下一章或下一页"]
         if next.exists && next.isHittable { next.tap() }
         reveal(listen, app: app)
-        XCTAssertTrue(listen.waitForExistence(timeout: 5))
-        listen.tap()
-        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
-        let dock = app.buttons["reader.speech.dock"]
+        app.openIdleSpeechPanel()
+        app.buttons["reader.speech.play"].tap()
+        app.acceptSpeechConsentIfNeeded()
         let pause = app.buttons["reader.speech.pause"]
         // The pause icon also exists while generating. Only a successful pause
         // proves the shared service actually reached Playing (not merely waiting).
         XCTAssertTrue(wait(100) {
-            if dock.exists && dock.isHittable { dock.tap() }
             if pause.exists && pause.isHittable && pause.label == "暂停朗读" { pause.tap() }
             return pause.exists && pause.label == "继续朗读"
         }, "Fish Audio must produce playable audio, not just a generating toolbar.")
@@ -62,8 +60,7 @@ final class NativeFishAudioTests: XCTestCase {
         pause.tap()
         XCTAssertTrue(wait(5) { pause.label == "暂停朗读" })
         capture("Fish-Audio-中文朗读", app: app)
-        app.buttons["reader.speech.stop"].tap()
-        XCTAssertTrue(wait(10) { !pause.exists && !dock.exists })
+        app.stopReaderSpeech()
     }
 
     func testCloudSynthesisNoticeIsOnlyShownForFishAudio() {
@@ -163,10 +160,11 @@ final class NativeFishAudioTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reader.page"].waitForExistence(timeout: 40))
         let listen = app.buttons["reader.听书"]
         reveal(listen, app: app)
-        XCTAssertTrue(listen.exists && listen.isHittable)
+        app.openIdleSpeechPanel()
+        let play = app.buttons["reader.speech.play"]
         print("LIBZORA_TTS_CLICK_UNIX_MS:\(Int64(Date().timeIntervalSince1970 * 1000))")
-        listen.tap()
-        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
+        play.tap()
+        app.acceptSpeechConsentIfNeeded()
         XCTAssertTrue(app.buttons["reader.speech.pause"].waitForExistence(timeout: 10))
         // Ten 800ms tone files; allow synthesis and platform scheduling overhead.
         RunLoop.current.run(until: Date().addingTimeInterval(14))
@@ -176,8 +174,6 @@ final class NativeFishAudioTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let dock = app.buttons["reader.speech.dock"]
-        if dock.exists && dock.isHittable { dock.tap() }
         let stop = app.buttons["reader.speech.stop"]
         if stop.exists && stop.isHittable { stop.tap() }
     }

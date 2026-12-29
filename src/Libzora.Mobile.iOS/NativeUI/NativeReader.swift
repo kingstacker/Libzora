@@ -64,7 +64,9 @@ struct NativeReaderPage: View {
     @State private var searchComposing = false
     @State private var pendingSearch: Task<Void, Never>?
     @State private var searchCursor = NativeReaderSearchCursor()
-    @State private var speechExpanded = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var speechPlayerPresented = false
+    @State private var speechCacheJob: NativeSpeechCacheJob?
     @State private var footnoteCardHeight: CGFloat = 140
     @State private var showingHighlightPalette = false
     @State private var suppressNextHighlightTap = false
@@ -118,7 +120,7 @@ struct NativeReaderPage: View {
     private let footerHeight: CGFloat = 24
     private var reader: ReaderSnapshot { session.state }
     private var supportsSpeechCache: Bool { reader.ready && !reader.isPdf && !reader.isManga }
-    private var speechActive: Bool { reader.speechState != 0 && reader.speechState != 4 }
+    private var speechBarVisible: Bool { reader.speechActive || speechCacheJob != nil }
     private var footerFont: Font {
         reader.isPdf
             ? NativeTheme.font(11.5, relativeTo: .caption2)
@@ -361,7 +363,7 @@ struct NativeReaderPage: View {
                         .padding(.bottom, safeInsets.bottom)
                         .padding(.leading, safeInsets.leading)
                         .allowsHitTesting(openTransition == nil && !showingSearchResults && !jumpingToSearch)
-                        .accessibilityHidden(showingSearchResults)
+                        .accessibilityHidden(showingSearchResults || speechPlayerPresented)
                     if showingSearchResults {
                         Button(action: dismissSearchResults) {
                             Color.black.opacity(0.08)
@@ -374,11 +376,13 @@ struct NativeReaderPage: View {
                     if entryInteractive {
                         statusBarBackdrop(height: statusBarBackdropHeight, width: fullSize.width)
                             .zIndex(9)
-                        topChromeOverlay(
-                            safeInsets: safeInsets,
-                            readingViewportWidth: readingViewportWidth,
-                            openTransition: openTransition)
-                            .zIndex(10)
+                        if !speechPlayerPresented {
+                            topChromeOverlay(
+                                safeInsets: safeInsets,
+                                readingViewportWidth: readingViewportWidth,
+                                openTransition: openTransition)
+                                .zIndex(10)
+                        }
                         bottomChromeOverlay(
                             safeInsets: safeInsets,
                             readingViewportWidth: readingViewportWidth,
@@ -770,7 +774,7 @@ struct NativeReaderPage: View {
                                height: NativeSelectionToolbarLayout.height)
                         .position(NativeSelectionToolbarLayout.position(bounds: bounds,
                             in: geometry.size, chromeVisible: reader.chromeVisible,
-                            speechVisible: speechActive && speechExpanded, bottomInset: readerBottomInset))
+                            speechVisible: speechBarVisible, bottomInset: readerBottomInset))
 
                     if showingHighlightPalette && bounds?.blocksMarkup != true {
                         NativeSelectionHighlightBar(
@@ -788,7 +792,7 @@ struct NativeReaderPage: View {
                         )
                         .position(NativeSelectionToolbarLayout.palettePosition(bounds: bounds,
                             in: geometry.size, chromeVisible: reader.chromeVisible,
-                            speechVisible: speechActive && speechExpanded, bottomInset: readerBottomInset))
+                            speechVisible: speechBarVisible, bottomInset: readerBottomInset))
                     }
                 }
             }
@@ -1070,11 +1074,15 @@ struct NativeReaderPage: View {
             .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
             .frame(maxWidth: .infinity)
     }
+    private func openSpeechPlayer() {
+        if searching { closeSearch() }
+        dismissFootnote()
+        assistantInputFocused = false
+        speechPlayerPresented = true
+    }
+
     @ViewBuilder private var speechTool: some View {
-        let button = tool(speechActive ? L("停止") : L("听书"), "headphones",
-                          identifier: speechActive ? "reader.停止" : "reader.听书") {
-            run(speechActive ? "speechStop" : "speech")
-        }
+        let button = tool(L("听书"), "headphones", identifier: "reader.听书", action: openSpeechPlayer)
         if supportsSpeechCache {
             button.contextMenu {
                 Button { panel = .speechCache } label: {
@@ -1226,7 +1234,7 @@ struct NativeReaderPage: View {
                                       close: { self.panel = nil })
         case .typography: NativeTypography(store: store, isPdf: reader.isPdf)
         case .speech: NativeSpeechSettings(store: store, close: { self.panel = nil })
-        case .speechCache: NativeReaderSpeechCache(store: store)
+        case .speechCache: NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech })
         case .assistant: NativeAssistant(
             store: store,
             chat: session.aiChat(for: book.id),
@@ -1385,19 +1393,17 @@ struct NativeReaderPage: View {
             if openTransition == nil {
                 // Toasts sit above whichever reader toolbars are showing instead of covering them.
                 NativeToast(message: store.toast, bottomInset: 12)
-                if speechActive {
-                    NativeReaderSpeechControls(state: reader.speechState, status: reader.speechStatus,
-                        speed: reader.speechSpeed,
-                        sleepMinutesRemaining: reader.speechSleepMinutesRemaining,
-                        sleepAfterChapter: reader.speechSleepAfterChapter,
-                        suspended: panel != nil || showingSearchResults || (assistantOpen && !docksAssistantSidebar), expanded: $speechExpanded,
-                        setSpeed: { next in run("speechSpeed", ["speed": next]) },
-                        setSleepTimer: { mins, afterChapter in run("speechSleep", ["minutes": mins, "afterChapter": afterChapter]) },
-                        settings: { panel = .speech }, offline: supportsSpeechCache ? { panel = .speechCache } : nil, pause: { run("speechPause") }, stop: { run("speechStop") })
+                if speechPlayerPresented || speechBarVisible {
+                    NativeReaderSpeechControls(
+                        store: store, reader: reader, book: book, cacheJob: speechCacheJob,
+                        presented: speechPlayerPresented, showingSettings: panel == .speech,
+                        expand: openSpeechPlayer, collapse: { speechPlayerPresented = false },
+                        contents: { panel = .toc }, settings: { panel = .speech },
+                        offline: supportsSpeechCache ? { panel = .speechCache } : nil)
                 }
-                if reader.chromeVisible && reader.ready {
+                if !speechPlayerPresented && reader.chromeVisible && reader.ready {
                     bottomBar
-                } else if footerVisible && reader.ready {
+                } else if !speechPlayerPresented && footerVisible && reader.ready {
                     Color.clear
                         .frame(height: footerHeight)
                         .allowsHitTesting(false)
@@ -1409,6 +1415,17 @@ struct NativeReaderPage: View {
         .padding(.top, safeInsets.top)
         .padding(.bottom, safeInsets.bottom)
         .padding(.leading, safeInsets.leading)
+        .padding(.trailing, safeInsets.trailing)
+        .background {
+            if speechPlayerPresented {
+                Color.black.opacity(0.14)
+                    .contentShape(Rectangle())
+                    .onTapGesture { speechPlayerPresented = false }
+                    .accessibilityHidden(true)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: speechPlayerPresented)
+        .modifier(NativeSpeechCacheObserver(store: store, showingCache: panel == .speechCache, job: $speechCacheJob))
     }
 
     @ViewBuilder
@@ -1563,7 +1580,7 @@ struct NativeReaderPage: View {
     private var keyboardPagingEnabled: Bool {
         reader.ready && !closing && !searching && !showingSearchResults
             && noteRequest == nil && dictionaryTerm == nil && session.media == nil
-            && panel == nil && !assistantInputFocused && (!assistantOpen || docksAssistantSidebar)
+            && panel == nil && !speechPlayerPresented && !assistantInputFocused && (!assistantOpen || docksAssistantSidebar)
     }
 
     @ViewBuilder
@@ -1577,7 +1594,7 @@ struct NativeReaderPage: View {
                 Button("") { run("turn", ["direction": 1]) }
                     .keyboardShortcut(.space, modifiers: [])
             }
-            if reader.ready && !closing && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
+            if reader.ready && !closing && !speechPlayerPresented && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
                 Button("") { openSearchResults(focus: true) }
                     .keyboardShortcut("f", modifiers: .command)
             }
@@ -1600,6 +1617,7 @@ struct NativeReaderPage: View {
     private func handleEscapeShortcut() {
         if searching || showingSearchResults { closeSearch(); return }
         if panel != nil { panel = nil; return }
+        if speechPlayerPresented { speechPlayerPresented = false; return }
         if assistantOpen { assistantOpen = false; return }
         if session.footnote != nil { dismissFootnote(); return }
         if reader.selectedText != nil { run("clearSelection"); return }

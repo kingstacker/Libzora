@@ -2,6 +2,7 @@
 using System.Net.NetworkInformation;
 using System.Text.Json;
 using AVFoundation;
+using Foundation;
 using Libzora.ApplicationServices.Tts;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -13,6 +14,8 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
+    private bool _deletingSpeechCache;
+
     private sealed record SpeechCacheConfiguration(
         TtsSettings Settings, bool Online, string Provider, string EngineName,
         string ModelName, string VoiceName, string Id, string? Notice);
@@ -65,7 +68,8 @@ internal sealed partial class IOSNativeFrontend
         // The ID binds the UI's explicit action to precisely the configuration
         // it displayed. It intentionally contains no credential or book text.
         var id = _shell.Modules.Reader.TtsCache.GetCacheKey("libzora-chapter-configuration-v1:" + _readerSessionId
-            + ":" + (_reader?.NativeSpeechCacheIndexReady ?? false),
+            + ":" + (_reader?.NativeSpeechCacheIndexReady ?? false) + ":" + settings.MaxCharactersPerRequest
+            + ":" + (fish ? IOSFishAudioSettings.KeyRevision : 0),
             settings.ToOptions() with { Provider = provider, Language = settings.VoiceCulture });
         return new SpeechCacheConfiguration(settings, fish, provider, fish ? "Fish Audio" : UiText.Get("系统语音"),
             modelName, voiceName, id, notice);
@@ -77,17 +81,20 @@ internal sealed partial class IOSNativeFrontend
         var job = reader.NativeGetSpeechCacheState();
         var notice = chapters.Length == 0 ? UiText.Get("当前书籍不支持章节缓存。")
             : !reader.NativeSpeechCacheIndexReady ? UiText.Get("目录还在准备，请稍后刷新。")
-            : reader.NativeSpeechCacheIsPlaybackActive ? UiText.Get("请先停止听书，再缓存章节。")
             : config.Notice;
+        var canSelect = chapters.Length > 0 && reader.NativeSpeechCacheIndexReady && !job.Running && !_deletingSpeechCache;
+        var canStart = canSelect && notice is null;
         return Data(("available", chapters.Length > 0), ("engineName", config.EngineName),
             ("modelName", config.ModelName), ("voiceName", config.VoiceName),
             ("onlineEngine", config.Online), ("configurationId", config.Id),
             ("chapters", chapters),
             ("playbackActive", reader.NativeSpeechCacheIsPlaybackActive),
+            ("canSelect", canSelect), ("requiresStop", canStart && reader.NativeSpeechCacheRequiresStop(config.Provider)),
             ("workingChapterId", job.WorkingChapterId),
+            ("cachedBytes", job.Running ? (long?)null : await reader.NativeBookAudioBytesAsync(token)),
             ("maxChapters", TtsService.OfflineMaximumChapters),
             ("currentChapterId", reader.NativeSpeechCacheCurrentChapter),
-            ("canStart", notice is null && !job.Running),
+            ("canStart", canStart),
             ("running", job.Running), ("completed", job.Completed), ("total", job.Total),
             ("error", job.Error), ("notice", notice));
     }
@@ -101,6 +108,33 @@ internal sealed partial class IOSNativeFrontend
             reader.NativeCancelSpeechCache();
 
         var config = await GetSpeechCacheConfigurationAsync(session.Token);
+        if (command == "reader.speechCacheDelete")
+        {
+            if (!ReferenceEquals(reader, _reader) || !Flag(args, "confirmed")
+                || config.Id != Text(args, "expectedConfigurationId", ""))
+                throw new InvalidOperationException(UiText.Get("朗读设置已更改，请重新确认缓存。"));
+            var all = Flag(args, "allVoices");
+            if (all == args.TryGetProperty("chapterIndex", out var chapter)
+                || (!all && (chapter.ValueKind != JsonValueKind.Number || !chapter.TryGetInt32(out _))))
+                throw new InvalidOperationException(UiText.Get("选中的章节不可用。"));
+            await _readerGate.WaitAsync(session.Token);
+            try
+            {
+                session.Token.ThrowIfCancellationRequested();
+                _deletingSpeechCache = true;
+                await reader.NativeDeleteSpeechCacheAsync(all ? null : Number(args, "chapterIndex", -1),
+                    config.Settings, config.Provider, session.Token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
+            {
+                throw new InvalidOperationException(UiText.Get("未能清理听书缓存，请稍后重试。"));
+            }
+            finally
+            {
+                _deletingSpeechCache = false;
+                _readerGate.Release();
+            }
+        }
         if (command != "reader.speechCacheStart") return await SpeechCacheSnapshotAsync(reader, config, session.Token);
 
         if (config.Notice is { } notice) throw new InvalidOperationException(notice);
@@ -117,19 +151,22 @@ internal sealed partial class IOSNativeFrontend
         session.Token.ThrowIfCancellationRequested();
         // Consent can take time; do not dispatch text using a newly chosen
         // provider, model, voice, reader or online state after that await.
-        var fresh = await GetSpeechCacheConfigurationAsync(session.Token);
-        if (!ReferenceEquals(reader, _reader) || fresh.Id != config.Id || fresh.Notice is not null)
-            throw new InvalidOperationException(fresh.Notice ?? UiText.Get("朗读设置已更改，请重新确认缓存。"));
-        if (fresh.Online) RequireMemberPerks();
-        ITtsEngine engine = fresh.Online ? IOSFishAudioSettings.CreateEngine()
-            : new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"), requireExactVoice: true);
-        if (engine.Id != fresh.Provider)
+        async Task ValidateConfigurationAsync(CancellationToken ct)
         {
-            engine.Dispose();
-            throw new InvalidOperationException(UiText.Get("朗读设置已更改，请重新确认缓存。"));
+            var fresh = await GetSpeechCacheConfigurationAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(reader, _reader) || fresh.Id != config.Id || fresh.Notice is not null
+                || !NSUserDefaults.StandardUserDefaults.BoolForKey(IOSReaderPrivacy.SpeechKey))
+                throw new InvalidOperationException(fresh.Notice ?? UiText.Get("朗读设置已更改，请重新确认缓存。"));
+            if (fresh.Online) RequireMemberPerks();
+            if (_deletingSpeechCache) throw new InvalidOperationException(UiText.Get("请稍后重试。"));
         }
-        reader.NativeStartSpeechCache(selected, fresh.Settings, engine);
-        return await SpeechCacheSnapshotAsync(reader, fresh, session.Token);
+        await ValidateConfigurationAsync(session.Token);
+        reader.NativeStartSpeechCache(selected, config.Settings, config.Provider,
+            () => config.Online ? IOSFishAudioSettings.CreateEngine()
+                : new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"), requireExactVoice: true),
+            ValidateConfigurationAsync, stopPlayback: Flag(args, "stopPlayback"));
+        return await SpeechCacheSnapshotAsync(reader, config, session.Token);
     }
 }
 #endif

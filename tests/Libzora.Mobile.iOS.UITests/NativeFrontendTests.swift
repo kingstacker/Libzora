@@ -63,12 +63,16 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         close.tap()
         reveal(listen)
-        listen.tap()
+        app.openIdleSpeechPanel()
+        let play = app.buttons["reader.speech.play"]
+        play.tap()
         choose("听书隐私授权", "取消")
-        XCTAssertTrue(listen.waitForExistence(timeout: 5))
-        XCTAssertFalse(pause.exists)
+        app.assertIdleSpeechPanel()
+        app.buttons["reader.speech.collapse"].tap()
+        reveal(listen)
         XCTAssertEqual(before, progress.label)
-        listen.tap()
+        app.openIdleSpeechPanel()
+        play.tap()
         choose("听书隐私授权", "同意并继续")
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
 
@@ -116,9 +120,10 @@ final class ReaderFeaturePrivacyTests: XCTestCase {
         book.tap()
         XCTAssertTrue(position.waitForExistence(timeout: 15))
         reveal(listen)
-        listen.tap()
+        app.openIdleSpeechPanel()
+        play.tap()
         choose("听书隐私授权", "取消")
-        XCTAssertFalse(pause.exists)
+        app.assertIdleSpeechPanel()
     }
 }
 
@@ -182,8 +187,12 @@ final class NativeFrontendTests: XCTestCase {
         if vividMemberTests.contains(where: { name.contains($0) }) {
             app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
         }
-        if name.contains("testReaderOfflineCacheChapterSelectionAndCancellation") {
-            app.launchArguments += ["--libzora-test-speech-cache"]
+        if name.contains("testReaderOfflineCachePlaying") {
+            app.launchArguments += ["--libzora-test-speech-cache-playing"]
+        }
+        if name.contains("testReaderOfflineCache") {
+            // A previous playback test may have granted consent in this preview bundle.
+            app.launchArguments += ["--libzora-test-speech-cache", "-libzora.privacy.speech.v2", "NO"]
         }
         if name.contains("testOfflineBackupKey") {
             app.launchArguments += ["-libzora.network.choice.v1", "offline"]
@@ -352,6 +361,78 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(waitUntil { !self.app.buttons["书籍详情"].exists && book.isHittable })
     }
 
+    private func assertOfflineCacheLoaded() {
+        let config = app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch
+        XCTAssertTrue(config.waitForExistence(timeout: 8))
+        XCTAssertTrue(config.label.contains("S2 Pro"))
+        XCTAssertTrue(config.label.contains("Fixture Voice"))
+        XCTAssertFalse(app.alerts["听书隐私授权"].exists, "Reading status alone must not prompt.")
+    }
+
+    private func openOfflineCacheFromSpeechPanel() throws {
+        try openBook(containing: "Native UI EPUB")
+        app.openIdleSpeechPanel()
+        let cache = app.buttons["reader.speech.cache"]
+        XCTAssertTrue(cache.isHittable)
+        cache.tap()
+        assertOfflineCacheLoaded()
+    }
+
+    func testReaderOfflineCacheOpensWithoutPlaybackOrConsent() throws {
+        try openOfflineCacheFromSpeechPanel()
+        let start = app.buttons["reader.speech.cache.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertFalse(app.buttons["reader.speech.cache.cancel"].exists)
+        XCTAssertFalse(app.buttons["reader.speech.cache.stopPlayback"].exists)
+        XCTAssertFalse(app.buttons["reader.speech.pause"].exists)
+        attachScreenshot("离线听书-未播放时浏览缓存")
+        app.navigationBars.buttons["关闭"].tap()
+        app.assertIdleSpeechPanel()
+    }
+
+    func testReaderOfflineCachePlayingKeepsSelectionUntilStopConfirmed() throws {
+        try openOfflineCacheFromSpeechPanel()
+        let chapter = app.buttons["reader.speech.cache.chapter.1"]
+        let start = app.buttons["reader.speech.cache.start"]
+        XCTAssertTrue(chapter.isEnabled)
+        chapter.tap()
+        start.tap()
+        let confirmation = app.alerts["停止听书并缓存？"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["取消"].tap()
+        XCTAssertTrue(chapter.isSelected && start.isEnabled)
+        XCTAssertFalse(app.buttons["reader.speech.cache.cancel"].exists)
+        start.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        // iOS 26 exposes the alert action and its nested label as two buttons.
+        let confirm = confirmation.buttons.matching(identifier: "reader.speech.cache.stopPlayback").firstMatch
+        XCTAssertTrue(confirm.isHittable)
+        confirm.tap()
+        XCTAssertTrue(app.buttons["reader.speech.cache.cancel"].waitForExistence(timeout: 5))
+    }
+
+    func testReaderOfflineCacheChapterDeletionRequiresConfirmation() throws {
+        try openOfflineCacheFromSpeechPanel()
+        let filter = app.segmentedControls["reader.speech.cache.filter"]
+        filter.buttons["已缓存"].tap()
+        let delete = app.buttons["reader.speech.cache.delete.0"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["reader.speech.cache.chapter.1"].exists)
+        let confirmation = app.alerts["删除本章缓存？"]
+        delete.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["取消"].tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5) && delete.isHittable)
+        delete.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["删除"].tap()
+        XCTAssertTrue(app.staticTexts["当前音色暂无缓存"].waitForExistence(timeout: 5))
+        filter.buttons["全部"].tap()
+        XCTAssertTrue(waitUntil { self.app.buttons["reader.speech.cache.chapter.0"].isEnabled })
+        XCTAssertFalse(app.alerts["听书隐私授权"].exists)
+    }
+
     func testReaderOfflineCacheChapterSelectionAndCancellation() throws {
         try openBook(containing: "Native UI EPUB")
         let listen = app.buttons["reader.听书"]
@@ -361,14 +442,7 @@ final class NativeFrontendTests: XCTestCase {
         let menuAction = identifier.exists ? identifier : app.buttons["离线听书"]
         XCTAssertTrue(menuAction.waitForExistence(timeout: 5))
         menuAction.tap()
-
-        let page = app.navigationBars["离线听书"]
-        XCTAssertTrue(page.waitForExistence(timeout: 8))
-        let config = app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch
-        XCTAssertTrue(config.waitForExistence(timeout: 8))
-        XCTAssertTrue(config.label.contains("S2 Pro"))
-        XCTAssertTrue(config.label.contains("Fixture Voice"))
-        XCTAssertFalse(app.alerts["听书隐私授权"].exists, "Reading status alone must not prompt.")
+        assertOfflineCacheLoaded()
 
         let start = app.buttons["reader.speech.cache.start"]
         let alreadyCached = app.buttons["reader.speech.cache.chapter.0"]
@@ -378,9 +452,16 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse(start.isEnabled)
         XCTAssertTrue((alreadyCached.value as? String ?? "").contains("已可离线播放"))
         XCTAssertFalse(alreadyCached.isEnabled)
+        app.buttons["reader.speech.cache.quick.5"].tap()
+        XCTAssertTrue(first.isSelected && second.isSelected, "Quick selection must respect the two-chapter fixture limit.")
+        app.buttons["reader.speech.cache.quick.clear"].tap()
+        XCTAssertFalse(start.isEnabled)
+        if !second.isHittable || !third.exists {
+            app.scrollViews.containing(.button, identifier: "reader.speech.cache.voice").firstMatch.swipeUp()
+        }
         first.tap()
         second.tap()
-        XCTAssertFalse(third.isEnabled)
+        XCTAssertTrue(third.exists && !third.isEnabled)
         XCTAssertTrue(start.label.contains("发送并缓存"))
         XCTAssertTrue(start.label.contains("2"))
         start.tap()
@@ -398,53 +479,49 @@ final class NativeFrontendTests: XCTestCase {
         attachScreenshot("离线听书-选中章节已缓存")
     }
 
-    func testSpeechControlsAutoDockAndRemainUsable() throws {
+    func testSpeechPanelCollapsesAndResumesPlaybackControls() throws {
         try openBook(containing: "银河系漫游指南")
         let dock = app.buttons["reader.speech.dock"]
         let pause = app.buttons["reader.speech.pause"]
-        let stop = app.buttons["reader.speech.stop"]
-        app.buttons["reader.听书"].tap()
-        if app.alerts["听书隐私授权"].waitForExistence(timeout: 1) { app.alerts["听书隐私授权"].buttons["同意并继续"].tap() }
+        app.openIdleSpeechPanel()
+        attachScreenshot("听书-等待播放")
+        app.buttons["reader.speech.play"].tap()
+        app.acceptSpeechConsentIfNeeded()
         XCTAssertTrue(pause.waitForExistence(timeout: 15))
         attachScreenshot("朗读-展开")
-        XCTAssertTrue(dock.waitForExistence(timeout: 8), "Speech progress must not keep the controls expanded.")
-        XCTAssertFalse(pause.exists)
+        app.collapseActiveSpeechPanel()
         XCTAssertGreaterThanOrEqual(dock.frame.width, 44)
-        XCTAssertLessThanOrEqual(dock.frame.width, 48)
-        XCTAssertEqual(dock.frame.maxX, app.windows.firstMatch.frame.maxX, accuracy: 1)
-        attachScreenshot("朗读-自动收边")
+        XCTAssertGreaterThanOrEqual(dock.frame.height, 44)
+        attachScreenshot("朗读-手动收起")
 
         dock.tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 2))
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
         pause.tap()
         XCTAssertTrue(waitUntil { pause.label == "继续朗读" })
-        XCTAssertTrue(dock.waitForExistence(timeout: 8), "Pause must restart the docking delay.")
+        app.collapseActiveSpeechPanel()
         XCTAssertEqual(dock.value as? String, "已暂停")
         dock.tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 2))
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        XCTAssertEqual(pause.label, "继续朗读")
         app.buttons["reader.speech.settings"].tap()
         let settings = app.navigationBars["朗读设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        RunLoop.current.run(until: Date().addingTimeInterval(5))
-        settings.buttons["完成"].tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 2), "Controls must stay expanded while settings are open.")
+        settings.buttons["关闭"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        XCTAssertEqual(pause.label, "继续朗读")
         pause.tap()
         XCTAssertTrue(waitUntil { pause.label == "暂停朗读" })
-        stop.tap()
-        XCTAssertTrue(waitUntil { !pause.exists && !dock.exists })
+        app.stopReaderSpeech()
 
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        let listen = app.buttons["reader.听书"]
-        XCTAssertTrue(listen.waitForExistence(timeout: 5))
-        listen.tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 15), "A new playback session must start expanded.")
-        XCTAssertTrue(dock.waitForExistence(timeout: 8))
+        XCTAssertTrue(toggleReaderChrome(until: app.buttons["reader.听书"]))
+        app.openIdleSpeechPanel()
+        app.buttons["reader.speech.play"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 15), "A new session must reuse the playback grant.")
+        app.collapseActiveSpeechPanel()
         dock.tap()
-        XCTAssertTrue(stop.waitForExistence(timeout: 2))
-        stop.tap()
-        XCTAssertTrue(waitUntil { !pause.exists && !dock.exists })
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        app.stopReaderSpeech()
+        XCTAssertTrue(toggleReaderChrome(until: app.buttons["reader.close"]))
         app.buttons["reader.close"].tap()
     }
 
@@ -3116,6 +3193,44 @@ final class WidgetHomeScreenProbe: XCTestCase {
 }
 
 extension XCUIApplication {
+    func openIdleSpeechPanel() {
+        let listen = buttons["reader.听书"]
+        XCTAssertTrue(listen.waitForExistence(timeout: 5) && listen.isHittable)
+        listen.tap()
+        assertIdleSpeechPanel()
+    }
+
+    func assertIdleSpeechPanel() {
+        let play = buttons["reader.speech.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5) && play.isHittable)
+        XCTAssertTrue(buttons["reader.speech.settings"].isHittable)
+        XCTAssertFalse(alerts["听书隐私授权"].exists)
+        XCTAssertFalse(buttons["reader.speech.pause"].exists)
+        XCTAssertFalse(buttons["reader.speech.dock"].exists)
+    }
+
+    func acceptSpeechConsentIfNeeded() {
+        let prompt = alerts["听书隐私授权"]
+        if prompt.waitForExistence(timeout: 2) { prompt.buttons["同意并继续"].tap() }
+    }
+
+    func collapseActiveSpeechPanel() {
+        buttons["reader.speech.collapse"].tap()
+        let dock = buttons["reader.speech.dock"]
+        XCTAssertTrue(dock.waitForExistence(timeout: 5) && dock.isHittable)
+        XCTAssertFalse(buttons["reader.speech.pause"].exists)
+    }
+
+    func stopReaderSpeech() {
+        buttons["reader.speech.stop"].tap()
+        XCTAssertTrue(buttons["reader.speech.pause"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(buttons["reader.speech.dock"].exists)
+        if buttons["reader.speech.play"].exists {
+            buttons["reader.speech.collapse"].tap()
+            XCTAssertTrue(buttons["reader.speech.play"].waitForNonExistence(timeout: 5))
+        }
+    }
+
     // Only for empty isolated preview bundles. iOS owns network access.
     func prepareSyncPreview() {
         XCTAssertFalse(buttons["network.allow"].exists)

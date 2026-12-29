@@ -6,6 +6,33 @@ namespace Libzora.ApplicationServices.Tts;
 
 public sealed partial class TtsService
 {
+    private (string Document, int Viewport, int Segment)? _offlineResume;
+
+    // The viewport points to the top of the page, not necessarily the spoken
+    // sentence. Remember it only for the next start in this same viewport.
+    public void RememberPositionForOfflineCache()
+    {
+        var doc = _documentAccessor();
+        lock (_gate)
+        {
+            if (doc is not null && !_isSelectionPlayback && _currentDocumentKey == doc.Key
+                && _currentSegments is { } segments && (uint)_currentSegmentIndex < (uint)segments.Count)
+                _offlineResume = (doc.Key, doc.StartOffset, segments[_currentSegmentIndex].Start);
+        }
+    }
+
+    private ReaderTtsDocument ResumeAfterOfflineCache(ReaderTtsDocument document)
+    {
+        lock (_gate)
+        {
+            var resume = _offlineResume;
+            _offlineResume = null;
+            return resume is { } position && document.Key == position.Document
+                && document.StartOffset == position.Viewport && position.Segment < document.Text.Length
+                ? document with { StartOffset = position.Segment } : document;
+        }
+    }
+
     public const int OfflineMaximumChapters = 20;
     public const int OfflineMaximumCharacters = 120_000;
     public const long OfflineMaximumBatchBytes = 512L * 1024 * 1024;
@@ -15,6 +42,11 @@ public sealed partial class TtsService
         => cache.IsChapterPrepared(book, chapter, BuildOptionsForProvider(settings, provider),
             OfflineRevision(settings, bookRevision));
 
+    public static Task DeleteOfflineChapterAsync(TtsCacheManager cache, string book, string chapter,
+        TtsSettings settings, string provider, string? bookRevision, CancellationToken token)
+        => cache.DeletePreparedChapterAsync(book, chapter, BuildOptionsForProvider(settings, provider),
+            OfflineRevision(settings, bookRevision), token);
+
     private static string OfflineRevision(TtsSettings settings, string? bookRevision)
         => (bookRevision ?? "") + ":" + settings.MaxCharactersPerRequest.ToString(CultureInfo.InvariantCulture);
 
@@ -23,7 +55,8 @@ public sealed partial class TtsService
     /// Each completed chapter is published atomically, independently of later chapters.
     /// </summary>
     public async Task PrepareOfflineChaptersAsync(IReadOnlyList<ReaderTtsDocument> documents,
-        TtsSettings settings, Action<int>? progress = null, CancellationToken cancellationToken = default)
+        TtsSettings settings, Action<int>? progress = null, CancellationToken cancellationToken = default,
+        Func<CancellationToken, Task>? beforeSynthesis = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_engine is null || _queue is null)
@@ -68,7 +101,16 @@ public sealed partial class TtsService
                     var path = cached ?? _cache.GetCachePath(book, chapter, segment.Text, item.Options);
                     if (!audio.Add(path)) continue;
                     pins.Add(_cache.PinFile(path));
-                    var result = await _queue.GetOrCreateAsync(item, cancellationToken).ConfigureAwait(false);
+                    // A stale picker may include already cached content. Only
+                    // stop an incompatible player on the first actual miss.
+                    if (cached is null && beforeSynthesis is not null)
+                    {
+                        await beforeSynthesis(cancellationToken).ConfigureAwait(false);
+                        beforeSynthesis = null;
+                    }
+                    var result = cached is not null
+                        ? await _queue.ReadPreparedAudioAsync(item, cancellationToken).ConfigureAwait(false)
+                        : await _queue.GetOrCreateForOfflineAsync(item, cancellationToken).ConfigureAwait(false);
                     if (!result.IsSuccess || !string.Equals(result.AudioPath, path, StringComparison.Ordinal))
                         throw new InvalidOperationException(result.ErrorMessage ?? "部分缓存音频不可用。");
                     totalBytes = checked(totalBytes + new FileInfo(path).Length);

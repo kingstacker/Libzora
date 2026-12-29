@@ -1,317 +1,495 @@
 import SwiftUI
-import UIKit
 
-/// Keep playback reachable without leaving a full toolbar over the page.
-/// Only interactions restart the delay; speech progress can update freely.
+extension ReaderSnapshot {
+    var speechActive: Bool { speechState != 0 && speechState != 4 }
+    var speechPaused: Bool { speechState == 3 }
+}
+
+struct NativeSpeechCacheJob: Decodable, Equatable {
+    let running: Bool
+    let completed: Int
+    let total: Int
+
+    var status: String {
+        total > 0 ? L("正在缓存：{0} / {1} 章", completed, total) : L("正在准备章节缓存…")
+    }
+}
+
+/// The cache sheet owns its detailed snapshot. Once it closes, only follow the
+/// current job, without enumerating chapters or waking the reader when idle.
+struct NativeSpeechCacheObserver: ViewModifier {
+    let store: NativeStore
+    let showingCache: Bool
+    @Binding var job: NativeSpeechCacheJob?
+    @State private var needsRefresh = false
+
+    func body(content: Content) -> some View {
+        content.task(id: showingCache) {
+            if showingCache {
+                needsRefresh = true
+                return
+            }
+            guard needsRefresh || job != nil else { return }
+            do {
+                while !Task.isCancelled {
+                    let current: NativeSpeechCacheJob = try await store.request("reader.speechCacheJob")
+                    guard !Task.isCancelled else { return }
+                    if needsRefresh { needsRefresh = false }
+                    guard current.running else { job = nil; return }
+                    if job != current { job = current }
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            } catch {
+                if !Task.isCancelled { job = nil }
+            }
+        }
+    }
+}
+
+/// Presentation is independent of playback. Only the central play button can
+/// start a session; collapsing the player never changes the audio state.
 struct NativeReaderSpeechControls: View {
-    @Environment(\.locale) private var uiLocale
-    let state: Int
-    let status: String
-    let speed: Double
-    let sleepMinutesRemaining: Int
-    let sleepAfterChapter: Bool
-    let suspended: Bool
-    @Binding var expanded: Bool
-    let setSpeed: (Double) -> Void
-    let setSleepTimer: (Int, Bool) -> Void
+    let store: NativeStore
+    let reader: ReaderSnapshot
+    let book: LibraryBook
+    let cacheJob: NativeSpeechCacheJob?
+    let presented: Bool
+    let showingSettings: Bool
+    let expand: () -> Void
+    let collapse: () -> Void
+    let contents: () -> Void
     let settings: () -> Void
     let offline: (() -> Void)?
-    let pause: () -> Void
-    let stop: () -> Void
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.locale) private var uiLocale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // This SwiftUI tree is embedded in UIKit. Its scenePhase can remain
-    // inactive even while the reader is visible, so use UIKit's lifecycle.
-    @State private var appActive = UIApplication.shared.applicationState == .active
-    @State private var interaction = 0
-    @State private var showingSleepMenu = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @GestureState private var dragOffset: CGFloat = 0
+    @State private var previewProgress: Double?
+    @State private var starting = false
+    @State private var idleSpeed: Double?
+    @State private var voiceName = ""
+    @State private var showingSpeeds = false
+    @State private var showingTimer = false
 
-    private static let quickSpeeds: [Double] = [0.8, 1.0, 1.2, 1.5, 1.8, 2.0]
-
-    private struct DockRequest: Equatable {
-        let interaction: Int
-        let armed: Bool
-    }
-
-    private var dockRequest: DockRequest {
-        DockRequest(interaction: interaction,
-                    armed: expanded && !suspended && !showingSleepMenu && appActive)
+    private var speed: Double { reader.speechActive ? reader.speechSpeed : idleSpeed ?? reader.speechSpeed }
+    private var progress: Double { previewProgress ?? min(100, max(0, reader.progress)) }
+    private var timerBadge: String? {
+        if reader.speechSleepAfterChapter { return L("本章") }
+        if reader.speechSleepMinutesRemaining > 0 { return L("{0} 分钟", reader.speechSleepMinutesRemaining) }
+        return nil
     }
 
     var body: some View {
         let _ = uiLocale
-
-        ZStack(alignment: .trailing) {
-            if expanded {
-                toolbar
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
-                    .frame(maxWidth: .infinity)
-                    .transition(transition)
+        Group {
+            if presented {
+                player
+                    .offset(y: reduceMotion ? 0 : dragOffset)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             } else {
-                dock.transition(transition)
+                miniBar.transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .frame(height: 48)
+        .buttonStyle(NativeGlassToolbarButtonStyle())
+        .padding(.horizontal, 8)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: expanded)
-        .onAppear {
-            appActive = UIApplication.shared.applicationState == .active
-            expanded = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            appActive = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            appActive = false
-        }
-        .task(id: dockRequest) {
-            guard dockRequest.armed else { return }
-            do { try await Task.sleep(nanoseconds: 4_000_000_000) }
-            catch { return }
-            guard !Task.isCancelled, dockRequest.armed else { return }
-            expanded = false
-        }
     }
 
-    private var transition: AnyTransition {
-        reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    private var playerBody: some View {
+        VStack(spacing: 14) {
+            bookSummary
+            progressControl
+            transport
+            Divider()
+            tools
+            if let offline { cacheButton(offline) }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
     }
 
-    private func cycleNextSpeed() -> Double {
-        let current = Self.quickSpeeds.firstIndex { abs($0 - speed) < 0.08 }
-            ?? Self.quickSpeeds.firstIndex(of: 1.0)
-            ?? 1
-        return Self.quickSpeeds[(current + 1) % Self.quickSpeeds.count]
-    }
-
-    private var sleepBadge: String? {
-        if sleepAfterChapter { return L("本章") }
-        if sleepMinutesRemaining > 0 { return "\(sleepMinutesRemaining)m" }
-        return nil
-    }
-
-    private var toolbar: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "headphones")
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            Text(status)
-                .font(NativeTheme.font(12, relativeTo: .caption))
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("reader.speech.status")
-            Button {
-                interaction += 1
-                setSpeed(cycleNextSpeed())
-            } label: {
-                Text("\(speed, specifier: "%.1f")×")
-                    .font(NativeTheme.font(12, relativeTo: .caption).monospacedDigit())
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 38, minHeight: 44)
-                    .contentShape(Rectangle())
+    private var player: some View {
+        VStack(spacing: 0) {
+            header
+            if #available(iOS 16.0, *) {
+                ViewThatFits(in: .vertical) {
+                    playerBody.fixedSize(horizontal: false, vertical: true)
+                    ScrollView(showsIndicators: false) { playerBody }
+                }
+            } else {
+                ScrollView(showsIndicators: false) { playerBody }
+                    .frame(maxHeight: typeSize.isAccessibilitySize ? nil : 480)
             }
-            .accessibilityLabel(L("切换朗读倍速"))
-            .accessibilityIdentifier("reader.speech.speed")
-            Button {
-                interaction += 1
-                showingSleepMenu = true
-            } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "moon.zzz")
-                        .font(.system(size: 14, weight: .regular))
-                    if let badge = sleepBadge {
-                        Text(badge)
-                            .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
+        }
+        .modifier(NativeLiquidGlassSurface.readerToolbar(
+            shape: RoundedRectangle(cornerRadius: 30, style: .continuous), compact: true))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, collapse)
+        .accessibilityIdentifier("reader.speech.player")
+        .task(id: showingSettings) {
+            guard !showingSettings else { return }
+            // The reader snapshot only loads saved speed on first playback.
+            // Reading settings does not preview a voice or synthesize text.
+            guard let snapshot: SpeechSnapshot = try? await store.request("settings.speech.get"),
+                  !Task.isCancelled else { return }
+            idleSpeed = snapshot.settings.speed
+            if snapshot.provider == "fish-audio" {
+                voiceName = (snapshot.fishVoices + snapshot.customVoices)
+                    .first(where: { $0.id == snapshot.fishVoice }).map { L($0.name) } ?? "Fish Audio"
+            } else {
+                voiceName = snapshot.voices.first(where: { $0.id == snapshot.systemVoice })?.name
+                    ?? (snapshot.detectedLanguage == "en" ? L("系统默认（英文）") : L("系统默认（中文）"))
+            }
+        }
+        .onChange(of: reader.speechSpeed) { idleSpeed = $0 }
+        .onDisappear { previewProgress = nil }
+    }
+
+    private var header: some View {
+        ZStack(alignment: .top) {
+            Capsule().fill(NativeTheme.ink.opacity(0.22)).frame(width: 36, height: 5)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                iconButton("chevron.down", L("收起朗读控制"), "reader.speech.collapse", action: collapse)
+                Text(L("听书"))
+                    .font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if reader.speechActive { stopButton }
+                iconButton("slider.horizontal.3", L("朗读设置"), "reader.speech.settings", action: settings)
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 9)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($dragOffset) { value, offset, _ in offset = max(0, value.translation.height) }
+            .onEnded { value in
+                if value.translation.height > 64 || value.predictedEndTranslation.height > 145 { collapse() }
+            })
+    }
+
+    private var bookSummary: some View {
+        HStack(spacing: 16) {
+            BookCover(book: book, width: typeSize.isAccessibilitySize ? 54 : 76)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(book.title)
+                    .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
+                    .lineLimit(2)
+                if !reader.chapter.isEmpty {
+                    Text(reader.chapter)
+                        .font(NativeTheme.font(16, relativeTo: .body))
+                        .lineLimit(2)
+                        .accessibilityIdentifier("reader.speech.chapter")
+                }
+                if !book.authors.isEmpty {
+                    Text(book.authors)
+                        .font(NativeTheme.font(13, relativeTo: .footnote))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var progressControl: some View {
+        VStack(spacing: 0) {
+            Slider(value: Binding(get: { progress }, set: { previewProgress = $0 }), in: 0...100, onEditingChanged: { editing in
+                guard !editing, let target = previewProgress else { return }
+                previewProgress = nil
+                run("seek", ["progress": target])
+            })
+            .accessibilityLabel(L("阅读进度"))
+            .accessibilityIdentifier("reader.speech.progress")
+            HStack(spacing: 8) {
+                Text(reader.speechActive ? reader.speechStatus : (voiceName.isEmpty ? L("阅读进度") : voiceName))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("reader.speech.status")
+                Spacer(minLength: 0)
+                Text("\(progress, specifier: "%.1f")%").layoutPriority(1)
+            }
+            .font(NativeTheme.font(13, relativeTo: .footnote).monospacedDigit())
+            .foregroundStyle(NativeTheme.secondary)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 0) {
+            iconButton("backward.end.fill", L("上一章或上一页"), "reader.speech.previousChapter") {
+                run("chapter", ["direction": -1])
+            }
+            Spacer(minLength: 0)
+            skipButton(previous: true)
+            Spacer(minLength: 0)
+            Button(action: togglePlayback) {
+                ZStack {
+                    Circle().fill(NativeTheme.ink)
+                    if starting && !reader.speechActive {
+                        ProgressView().tint(NativeTheme.surface)
+                    } else {
+                        Image(systemName: playbackSymbol)
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(NativeTheme.surface)
                     }
                 }
-                .foregroundStyle(sleepBadge == nil ? NativeTheme.ink : Color.accentColor)
-                .padding(.horizontal, 4)
-                .frame(minWidth: 36, minHeight: 44)
+                .frame(width: 66, height: 66)
+                .contentShape(Circle())
+            }
+            .disabled(starting && !reader.speechActive)
+            .accessibilityLabel(playbackLabel)
+            .accessibilityIdentifier(reader.speechActive ? "reader.speech.pause" : "reader.speech.play")
+            Spacer(minLength: 0)
+            skipButton(previous: false)
+            Spacer(minLength: 0)
+            iconButton("forward.end.fill", L("下一章或下一页"), "reader.speech.nextChapter") {
+                run("chapter", ["direction": 1])
+            }
+        }
+        .frame(maxWidth: 380)
+    }
+
+    private func skipButton(previous: Bool) -> some View {
+        let index = reader.speechSegmentIndex
+        let enabled = reader.speechActive && index > 0 && (previous ? index > 1 : index < reader.speechSegmentCount)
+        return iconButton(previous ? "gobackward" : "goforward", previous ? L("上一段") : L("下一段"),
+                          previous ? "reader.speech.previous" : "reader.speech.next", size: 23) {
+            run("speechSkip", ["direction": previous ? -1 : 1])
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+    }
+
+    private var tools: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 2 : 4)
+        return LazyVGrid(columns: columns, spacing: 10) {
+            Button(action: contents) {
+                toolLabel(L("目录")) { Image(systemName: "list.bullet") }
+            }
+            .accessibilityIdentifier("reader.speech.contents")
+            Button(action: settings) {
+                toolLabel(L("音色")) { Image(systemName: "waveform") }
+            }
+            .accessibilityValue(voiceName)
+            .accessibilityIdentifier("reader.speech.voice")
+            Button { showingSpeeds = true } label: {
+                toolLabel(L("倍速")) {
+                    Text("\(speed, specifier: "%.1f")×").monospacedDigit().minimumScaleFactor(0.7)
+                }
+            }
+            .accessibilityLabel(L("切换朗读倍速"))
+            .accessibilityValue(Text("\(speed, specifier: "%.1f")×"))
+            .accessibilityIdentifier("reader.speech.speed")
+            .modifier(NativeSpeechPicker(isPresented: $showingSpeeds, title: L("朗读语速"), options: speedOptions))
+            Button { showingTimer = true } label: {
+                toolLabel(timerBadge ?? L("定时")) {
+                    Image(systemName: timerBadge == nil ? "moon.zzz" : "moon.zzz.fill")
+                }
+            }
+            .accessibilityLabel(L("睡眠定时"))
+            .accessibilityValue(timerBadge ?? "")
+            .accessibilityIdentifier("reader.speech.sleep")
+            .modifier(NativeSpeechPicker(isPresented: $showingTimer, title: L("睡眠定时"), options: timerOptions))
+        }
+    }
+
+    private func toolLabel<Icon: View>(_ title: String, @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(spacing: 4) {
+            icon().font(.system(size: 19, weight: .medium)).frame(height: 24)
+            Text(title).font(NativeTheme.font(13, relativeTo: .footnote))
+                .foregroundStyle(NativeTheme.secondary).lineLimit(2).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
+    }
+
+    private func cacheButton(_ open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle").font(.system(size: 21))
+                Text(L("离线缓存")).font(NativeTheme.font(16).weight(.medium))
+                Spacer(minLength: 0)
+                if let cacheJob { cacheProgress(cacheJob) }
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(NativeTheme.secondary)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 10)
+            .frame(minHeight: 50)
+            .background(NativeTheme.ink.opacity(0.065), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("reader.speech.cache")
+    }
+
+    private var miniBar: some View {
+        HStack(spacing: 0) {
+            Button(action: expand) {
+                HStack(spacing: 10) {
+                    BookCover(book: book, width: 25, height: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(reader.chapter.isEmpty ? book.title : reader.chapter)
+                            .font(NativeTheme.font(14, relativeTo: .subheadline).weight(.medium))
+                        Text(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
+                            .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
+                            .foregroundStyle(NativeTheme.secondary)
+                            .accessibilityIdentifier("reader.speech.status")
+                    }
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .modifier(NativeSpeechSleepPicker(
-                isPresented: $showingSleepMenu,
-                sleepAfterChapter: sleepAfterChapter,
-                sleepMinutesRemaining: sleepMinutesRemaining,
-                select: { minutes, afterChapter in
-                    interaction += 1
-                    showingSleepMenu = false
-                    setSleepTimer(minutes, afterChapter)
-                },
-                onDismiss: { interaction += 1 }
-            ))
-            .accessibilityLabel(L("睡眠定时"))
-            .accessibilityIdentifier("reader.speech.sleep")
-            if let offline {
-                Button {
-                    interaction += 1
-                    offline()
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 15, weight: .regular))
-                        .frame(width: 36, height: 44)
-                        .contentShape(Rectangle())
+            .accessibilityLabel(L("展开朗读控制"))
+            .accessibilityValue(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
+            .accessibilityHint(reader.chapter)
+            .accessibilityIdentifier("reader.speech.dock")
+            if let cacheJob, let offline {
+                Button(action: offline) {
+                    cacheProgress(cacheJob).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(L("离线听书"))
-                .accessibilityIdentifier("reader.speech.cache.open")
+                .accessibilityLabel(L("离线缓存"))
+                .accessibilityValue(cacheJob.status)
+                .accessibilityIdentifier("reader.speech.cache")
             }
-            Button {
-                interaction += 1
-                settings()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .regular))
-                    .frame(width: 38, height: 44)
-                    .contentShape(Rectangle())
+            if reader.speechActive {
+                iconButton(playbackSymbol, playbackLabel, "reader.speech.dock.pause", action: togglePlayback)
+                stopButton
             }
-            .accessibilityLabel(L("朗读设置"))
-            .accessibilityIdentifier("reader.speech.settings")
-            Button {
-                interaction += 1
-                pause()
-            } label: {
-                Image(systemName: state == 3 ? "play.fill" : "pause.fill")
-                    .frame(width: 40, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(state == 3 ? L("继续朗读") : L("暂停朗读"))
-            .accessibilityIdentifier("reader.speech.pause")
-            Button {
-                interaction += 1
-                stop()
-            } label: {
-                Image(systemName: "xmark").frame(width: 38, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(L("停止朗读"))
-            .accessibilityIdentifier("reader.speech.stop")
         }
-        .font(.system(size: 17, weight: .regular))
-        .buttonStyle(NativeGlassToolbarButtonStyle())
-        .padding(.leading, 14)
+        .padding(.leading, 15)
         .padding(.trailing, 6)
-        .frame(height: 48)
-        .background {
-            Color.clear
-                .contentShape(Capsule())
-                .onTapGesture { interaction += 1 }
-                .accessibilityHidden(true)
-        }
         .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.speech.bar")
     }
 
-    private var dock: some View {
-        Button {
-            interaction += 1
-            expanded = true
-        } label: {
-            dockIcon
-                .frame(width: 26, height: 42)
-                .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape(), compact: true))
-                .frame(width: 44, height: 48, alignment: .trailing)
-                .contentShape(Rectangle())
+    private func cacheProgress(_ job: NativeSpeechCacheJob) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
+            Text("\(job.completed)/\(job.total)")
+                .font(NativeTheme.font(12, relativeTo: .caption).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.75)
         }
-        .buttonStyle(NativeGlassToolbarButtonStyle())
-        .accessibilityLabel(L("展开朗读控制"))
-        .accessibilityValue(status)
-        .accessibilityIdentifier("reader.speech.dock")
+        .foregroundStyle(NativeTheme.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(job.status)
     }
 
-    @ViewBuilder
-    private var dockIcon: some View {
-        let icon = Image(systemName: state == 3 ? "pause.circle" : "waveform")
-            .font(.system(size: 15, weight: .regular))
-            .opacity(state == 3 ? 0.72 : 1)
-        if #available(iOS 17.0, *), !reduceMotion, state != 3 {
-            icon.symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
-        } else {
-            icon
+    private func iconButton(_ symbol: String, _ label: String, _ id: String, size: CGFloat = 18,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .medium))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private var stopButton: some View {
+        iconButton("stop.fill", L("停止朗读"), "reader.speech.stop", size: 16) { run("speechStop") }
+    }
+
+    private var playbackSymbol: String { reader.speechActive && !reader.speechPaused ? "pause.fill" : "play.fill" }
+    private var playbackLabel: String {
+        if !reader.speechActive { return L("开始朗读") }
+        return reader.speechPaused ? L("继续朗读") : L("暂停朗读")
+    }
+
+    private func togglePlayback() {
+        if reader.speechActive { run("speechPause"); return }
+        guard !starting else { return }
+        starting = true
+        store.perform {
+            defer { starting = false }
+            try await store.command("reader.speech")
+        }
+    }
+
+    private func run(_ command: String, _ args: [String: Any] = [:]) {
+        store.perform { try await store.command("reader.\(command)", args) }
+    }
+
+    private var speedOptions: [NativeSpeechOption] {
+        [0.8, 1.0, 1.2, 1.5, 1.8, 2.0].map { rate in
+            NativeSpeechOption(title: String(format: "%.1f×", rate), selected: abs(speed - rate) < 0.05) {
+                store.perform {
+                    try await store.command("reader.speechSpeed", ["speed": rate])
+                    idleSpeed = rate
+                }
+            }
+        }
+    }
+
+    private var timerOptions: [NativeSpeechOption] {
+        var options = [15, 30, 60].map { minutes in
+            NativeSpeechOption(title: L("{0} 分钟", minutes)) {
+                run("speechSleep", ["minutes": minutes, "afterChapter": false])
+            }
+        }
+        options.append(NativeSpeechOption(title: L("播完本章"), selected: reader.speechSleepAfterChapter) {
+            run("speechSleep", ["minutes": 0, "afterChapter": true])
+        })
+        if timerBadge != nil {
+            options.append(NativeSpeechOption(title: L("关闭定时"), destructive: true) {
+                run("speechSleep", ["minutes": 0, "afterChapter": false])
+            })
+        }
+        return options
     }
 }
 
-private struct NativeSpeechSleepPicker: ViewModifier {
+private struct NativeSpeechOption {
+    let title: String
+    var selected = false
+    var destructive = false
+    let action: () -> Void
+}
+
+private struct NativeSpeechPicker: ViewModifier {
     @Binding var isPresented: Bool
-    let sleepAfterChapter: Bool
-    let sleepMinutesRemaining: Int
-    let select: (Int, Bool) -> Void
-    let onDismiss: () -> Void
+    let title: String
+    let options: [NativeSpeechOption]
 
     func body(content: Content) -> some View {
         if #available(iOS 16.4, *) {
-            content
-                .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        sleepRow(L("15 分钟"), active: false) { select(15, false) }
-                        sleepRow(L("30 分钟"), active: false) { select(30, false) }
-                        sleepRow(L("60 分钟"), active: false) { select(60, false) }
-                        sleepRow(L("播完本章"), active: sleepAfterChapter) { select(0, true) }
-                        if sleepAfterChapter || sleepMinutesRemaining > 0 {
-                            Divider()
-                            Button(role: .destructive) { select(0, false) } label: {
-                                Text(L("关闭定时"))
-                                    .font(NativeTheme.font(15))
-                                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                                    .padding(.horizontal, 16)
-                                    .contentShape(Rectangle())
+            content.popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                VStack(spacing: 0) {
+                    ForEach(options, id: \.title) { option in
+                        if option.destructive { Divider() }
+                        Button {
+                            isPresented = false
+                            option.action()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(option.title).font(NativeTheme.font(15).monospacedDigit())
+                                Spacer(minLength: 8)
+                                if option.selected { Image(systemName: "checkmark") }
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(option.destructive ? Color.red : NativeTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(option.selected ? .isSelected : [])
                     }
-                    .padding(.vertical, 6)
-                    .frame(minWidth: 168)
-                    .presentationCompactAdaptation(.popover)
                 }
-                .onChange(of: isPresented) { open in
-                    if !open { onDismiss() }
-                }
+                .padding(.vertical, 6)
+                .frame(minWidth: 168)
+                .presentationCompactAdaptation(.popover)
+            }
         } else {
-            content
-                .confirmationDialog(L("睡眠定时"), isPresented: $isPresented, titleVisibility: .visible) {
-                    Button(L("15 分钟")) { select(15, false) }
-                    Button(L("30 分钟")) { select(30, false) }
-                    Button(L("60 分钟")) { select(60, false) }
-                    Button(L("播完本章")) { select(0, true) }
-                    if sleepAfterChapter || sleepMinutesRemaining > 0 {
-                        Button(L("关闭定时"), role: .destructive) { select(0, false) }
-                    }
-                }
-                .onChange(of: isPresented) { open in
-                    if !open { onDismiss() }
-                }
-        }
-    }
-
-    private func sleepRow(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(NativeTheme.font(15))
-                    .foregroundStyle(NativeTheme.ink)
-                Spacer(minLength: 8)
-                if active {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(NativeTheme.ink)
+            content.confirmationDialog(title, isPresented: $isPresented, titleVisibility: .visible) {
+                ForEach(options, id: \.title) { option in
+                    Button(option.title, role: option.destructive ? .destructive : nil, action: option.action)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .padding(.horizontal, 16)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct NativeSpeechDockShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
-                          cornerRadii: CGSize(width: 14, height: 14)).cgPath)
     }
 }

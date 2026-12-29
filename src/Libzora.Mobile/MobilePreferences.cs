@@ -122,6 +122,9 @@ public sealed record MobilePreferences
     /// or <c>system:Family</c> for a platform Latin face such as Georgia or Charter).
     /// </summary>
     public string ReaderLatinFontFamily { get; init; } = "auto";
+    public ReaderTypographyMode ReaderTypographyMode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LoadParagraphIndent => ReaderParagraphIndent || (!MangaMode && ReaderTypographyMode == ReaderTypographyMode.Original);
     public double ReaderLineHeight { get; init; } = 1.75;
     public double ReaderParagraphSpacing { get; init; } = ReaderLayoutDefaults.DefaultParagraphSpacing;
     /// <summary>Side margin of the reading column, in device-independent pixels.</summary>
@@ -213,6 +216,9 @@ public sealed record MobilePreferences
         _ when Enum.IsDefined(value) => value,
         _ => MobilePageAnimation.Push
     };
+
+    public static ReaderTypographyMode NormalizeTypographyMode(ReaderTypographyMode mode) =>
+        Enum.IsDefined(mode) ? mode : ReaderTypographyMode.Smart;
 
     public static int NormalizeFlowMode(int value) => value == 0 ? 0 : 1;
 
@@ -361,6 +367,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
                     OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, current.OnboardingAccepted),
                     UiLanguage = MobileUiLanguageService.NormalizePreference(current.UiLanguage),
                     UiFont = Enum.IsDefined(current.UiFont) ? current.UiFont : AppUiFont.KingHwaOldSong,
+                    ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(current.ReaderTypographyMode),
                     ReaderFlowMode = MobilePreferences.NormalizeFlowMode(current.ReaderFlowMode),
                     ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(current.ReaderPageAnimation),
                     ReaderProgressDisplay = MobilePreferences.NormalizeProgressDisplay(
@@ -410,6 +417,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
             OnboardingAccepted = Current.OnboardingAccepted || InstallationOnboardingState.IsCompleted(paths, changed.OnboardingAccepted),
             UiLanguage = MobileUiLanguageService.NormalizePreference(changed.UiLanguage),
             UiFont = Enum.IsDefined(changed.UiFont) ? changed.UiFont : AppUiFont.KingHwaOldSong,
+            ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(changed.ReaderTypographyMode),
             ReaderFlowMode = MobilePreferences.NormalizeFlowMode(changed.ReaderFlowMode),
             ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(changed.ReaderPageAnimation),
             ManualBookReadingStatuses = MobilePreferences.NormalizeManualReadingStatuses(changed.ManualBookReadingStatuses),

@@ -110,6 +110,12 @@ public sealed partial class NativeReaderHost
         var neighbors = chapterPath is null ? null : new PaginatedNeighbors(Path.GetFullPath(chapterPath),
             Target(previousPath, previousFragments, true), Target(nextPath, nextFragments, false));
         if (!SameWindow(_paginatedNeighbors, neighbors)) _paginatedAttemptedIdentities.Clear();
+        if (UseCachedScrollRendering && neighbors is not null && _content is { } current
+            && neighbors.Center != current.ChapterPath)
+        {
+            if (neighbors.Next?.Path == current.ChapterPath) _pagePixelPrewarmDirection = -1;
+            else if (neighbors.Previous?.Path == current.ChapterPath) _pagePixelPrewarmDirection = 1;
+        }
         _paginatedNeighbors = neighbors;
         if (neighbors is null)
         {
@@ -168,8 +174,10 @@ public sealed partial class NativeReaderHost
 
     private IEnumerable<PaginatedTarget> PaginatedTargets()
     {
-        if (_paginatedNeighbors?.Next is { } next) yield return next;
-        if (_paginatedNeighbors?.Previous is { } previous) yield return previous;
+        if (_paginatedNeighbors is not { } window) yield break;
+        var backward = UseCachedScrollRendering && _pagePixelPrewarmDirection < 0;
+        if ((backward ? window.Previous : window.Next) is { } first) yield return first;
+        if ((backward ? window.Next : window.Previous) is { } second) yield return second;
     }
 
     private void SchedulePaginatedPreload()
@@ -204,6 +212,7 @@ public sealed partial class NativeReaderHost
                 var token = work.Cancellation.Token;
                 token.ThrowIfCancellationRequested();
                 var content = NativeReaderChapterContentCache.Shared.Load(target.Path, settings.ParagraphIndent, null, token);
+                token.ThrowIfCancellationRequested();
                 if (EstimatePaginatedWeight(content, null) > PaginatedPreloadMaximumWeight) return null;
                 // Image-only EPUBs often store each sheet as its own chapter.
                 // Do not speculatively lay out a full album or scan all its borders.
@@ -223,9 +232,15 @@ public sealed partial class NativeReaderHost
                     var edge = target.Complete ? layout.Pages[^1] : layout.Pages[0];
                     if (edge.Images.Count != 1) return null;
                     var path = edge.Images[0].Path;
-                    if (!CanWarmComicImage(path)) return null;
                     using var pin = PinImages([path]);
-                    if (ResolveImage(path) is null) return null;
+                    bool cached;
+                    lock (ImageCacheLock) cached = ImageCache.ContainsKey(path);
+                    if (!cached)
+                    {
+                        if (!CanWarmComicImage(path)) return null;
+                        token.ThrowIfCancellationRequested();
+                        if (ResolveImage(path) is null) return null;
+                    }
                     token.ThrowIfCancellationRequested();
                 }
                 return new PaginatedChapter(identity, content, layout, EstimatePaginatedWeight(content, layout));
@@ -302,7 +317,12 @@ public sealed partial class NativeReaderHost
         _paginatedChapters.RemoveAll(entry => entry.Identity.Path == chapter.Identity.Path);
         _paginatedChapters.Add(chapter);
         while (_paginatedChapters.Count > 2 || _paginatedChapters.Sum(entry => entry.Weight) > PaginatedPreloadMaximumWeight)
-            _paginatedChapters.RemoveAt(0);
+        {
+            // If only one neighbor fits, keep the one in the direction of travel.
+            var preferred = UseCachedScrollRendering ? PaginatedTargets().FirstOrDefault()?.Path : null;
+            _paginatedChapters.RemoveAt(_paginatedChapters.Count > 1
+                && _paginatedChapters[0].Identity.Path == preferred ? 1 : 0);
+        }
         if (_layout is not null) RetainInstalledLayoutFonts();
     }
 

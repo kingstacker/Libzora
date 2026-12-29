@@ -61,6 +61,7 @@ public sealed partial class XhtmlChapterLoader
             MarginBottomEm = ctx.MarginBottomEm,
             MarginLeftEm = ctx.MarginLeftEm,
             MarginRightEm = ctx.MarginRightEm,
+            Box = ctx.Box,
             PaddingLeftEm = ctx.PaddingLeftEm,
             PaddingRightEm = ctx.PaddingRightEm,
             BorderLeftEm = ctx.BorderLeftEm,
@@ -81,6 +82,33 @@ public sealed partial class XhtmlChapterLoader
         {
             return;
         }
+
+        // Container padding and horizontal edges surround the group only once.
+        if (hints.BackgroundColor is { Alpha: > 0 } fill)
+        {
+            for (var i = startBlockIndex + 1; i < _blocks.Count; i++)
+            {
+                var previous = _blocks[i - 1];
+                var current = _blocks[i];
+                if (previous.Style.BlockBackground == fill && current.Style.BlockBackground == fill
+                    && previous.Kind == current.Kind && previous.ListLevel == current.ListLevel
+                    && previous.MarginLeftEm == current.MarginLeftEm && previous.MarginRightEm == current.MarginRightEm)
+                    current.Box = current.Box with { ConnectBefore = true };
+            }
+        }
+        var top = _blocks[startBlockIndex];
+        var bottom = _blocks[^1];
+        top.Box = top.Box with
+        {
+            PaddingTopEm = top.Box.PaddingTopEm + Positive(hints.PaddingTopEm),
+            BorderTopEm = Math.Max(top.Box.BorderTopEm, Positive(hints.BorderTopEm)),
+        };
+        bottom.Box = bottom.Box with
+        {
+            PaddingBottomEm = bottom.Box.PaddingBottomEm + Positive(hints.PaddingBottomEm),
+            BorderBottomEm = Math.Max(bottom.Box.BorderBottomEm, Positive(hints.BorderBottomEm)),
+        };
+        static float Positive(float value) => value > 0 ? Math.Min(value, 16f) : 0f;
 
         if (hints.PageBreakBefore)
         {
@@ -135,6 +163,7 @@ public sealed partial class XhtmlChapterLoader
         MarginBottomEm = source.MarginBottomEm,
         MarginLeftEm = source.MarginLeftEm,
         MarginRightEm = source.MarginRightEm,
+        Box = source.Box,
         PaddingLeftEm = source.PaddingLeftEm,
         PaddingRightEm = source.PaddingRightEm,
         BorderLeftEm = source.BorderLeftEm,

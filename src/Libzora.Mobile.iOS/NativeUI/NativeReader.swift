@@ -1702,7 +1702,7 @@ struct NativeTypography: View {
                 parts.append(String(key.dropFirst("system:".count)))
             }
         }
-        if store.preferences.readerAlignLeft { parts.append(L("左对齐")) }
+        if store.preferences.readerTypographyMode != 1 && store.preferences.readerAlignLeft { parts.append(L("左对齐")) }
         if store.preferences.readerPowerSavingMode == 2 { parts.append(L("省电")) }
         return parts.isEmpty ? L("默认") : parts.joined(separator: " · ")
     }
@@ -1824,6 +1824,13 @@ struct NativeTypography: View {
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.powerSaving")
                     }
                 } else {
+                    Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
+                        Text(L("智能排版")).tag(0)
+                        Text(L("原书排版")).tag(1)
+                        Text(L("纯净排版")).tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("typography.mode")
                     row(L("正文字体")) {
                         Button {
                             if let onOpenFontPicker { onOpenFontPicker() }
@@ -1863,7 +1870,7 @@ struct NativeTypography: View {
                     }
                     row(L("段间距")) {
                         Picker(L("段间距"), selection: preference(\.readerParagraphSpacing)) { Text(L("紧凑")).tag(0.0); Text(L("标准")).tag(0.5); Text(L("宽松")).tag(1.0) }
-                            .pickerStyle(.segmented).accessibilityIdentifier("typography.paragraphSpacing")
+                            .pickerStyle(.segmented).disabled(store.preferences.readerTypographyMode == 1).accessibilityIdentifier("typography.paragraphSpacing")
                     }
                     row(L("页边距")) {
                         Picker(L("页边距"), selection: preference(\.readerBodyPadding)) { Text(L("窄")).tag(16.0); Text(L("标准")).tag(24.0); Text(L("宽")).tag(36.0) }.pickerStyle(.segmented)
@@ -1871,7 +1878,7 @@ struct NativeTypography: View {
                     row(L("首行缩进")) {
                         Picker(L("首行缩进"), selection: preference(\.readerParagraphIndent)) {
                             Text(L("关")).tag(false); Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.indent")
+                        }.pickerStyle(.segmented).disabled(store.preferences.readerTypographyMode == 1).accessibilityIdentifier("typography.indent")
                     }
                     row(L("阅读模式")) {
                         Picker(L("阅读模式"), selection: preference(\.readerFlowMode)) { Text(L("翻页")).tag(1); Text(L("滚动")).tag(0) }

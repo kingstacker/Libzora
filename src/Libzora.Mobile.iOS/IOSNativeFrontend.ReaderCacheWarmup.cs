@@ -59,7 +59,7 @@ internal sealed partial class IOSNativeFrontend
         IReadOnlyList<ReadingDashboardBook> reading, CancellationTokenSource plan)
     {
         var token = plan.Token;
-        var indent = _shell.Preferences.Current.ReaderParagraphIndent;
+        var indent = _shell.Preferences.Current.LoadParagraphIndent;
         try
         {
             using var operation = MobileDataCoordinator.TryBeginOperation();
@@ -190,7 +190,7 @@ internal sealed partial class IOSNativeFrontend
         var targetPath = document.Chapters[Math.Clamp(restored?.ChapterIndex ?? 0, 0, document.Chapters.Count - 1)];
         var preferred = Array.IndexOf(readingChapters, targetPath);
         NativeReaderHost.PrewarmChapterContent(readingChapters,
-            _shell.Preferences.Current.ReaderParagraphIndent, token, Math.Max(0, preferred));
+            _shell.Preferences.Current.LoadParagraphIndent, token, Math.Max(0, preferred));
     }
 
     private async Task PauseReaderCacheMaintenanceAsync(bool discardPending = false)

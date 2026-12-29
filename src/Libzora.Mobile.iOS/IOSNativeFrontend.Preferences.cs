@@ -15,6 +15,7 @@ internal sealed partial class IOSNativeFrontend
         ThemeMode = Enum.IsDefined(value.ThemeMode) ? value.ThemeMode : MobileThemeMode.System,
         Sort = Enum.IsDefined(value.Sort) ? value.Sort : MobileBookSort.Recent,
         ReaderTheme = Enum.IsDefined(value.ReaderTheme) ? value.ReaderTheme : ReaderTheme.Classic,
+        ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(value.ReaderTypographyMode),
         ReaderFlowMode = MobilePreferences.NormalizeFlowMode(value.ReaderFlowMode),
         ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(value.ReaderPageAnimation),
         ReaderProgressDisplay = MobilePreferences.NormalizeProgressDisplay(value.ReaderProgressDisplay),

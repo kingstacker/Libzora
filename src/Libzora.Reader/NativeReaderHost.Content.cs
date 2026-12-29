@@ -76,6 +76,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return options.WritingMode == expected.WritingMode
             && Math.Abs(options.BaseFontSize - expected.BaseFontSize) < 0.01f
             && Math.Abs(options.LineHeight - expected.LineHeight) < 0.001f
+            && options.TypographyMode == expected.TypographyMode
             && options.ParagraphIndent == expected.ParagraphIndent
             && Math.Abs(options.ParagraphSpacingEm - expected.ParagraphSpacingEm) < 0.001f
             && options.ParagraphSpacingMatchesLineHeight == expected.ParagraphSpacingMatchesLineHeight

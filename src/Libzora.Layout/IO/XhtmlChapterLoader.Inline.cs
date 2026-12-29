@@ -185,7 +185,7 @@ public sealed partial class XhtmlChapterLoader
                 var inner = LinkContext(ctx, href, element);
                 if (inner.FootnoteHref is not null)
                     _footnoteReferenceFragmentIds.UnionWith(FragmentIds(element));
-                WalkInlineContent(element, inner);
+                AppendInlineElement(element, inner);
                 break;
             }
             default:
@@ -237,6 +237,10 @@ public sealed partial class XhtmlChapterLoader
         }
 
         var hints = ResolveHints(element);
+        var background = hints.BackgroundColor;
+        if (local == "mark") background ??= SkiaSharp.SKColors.Yellow;
+        if (background is { Alpha: > 0 }) style = style with { InlineBackground = background };
+        if (hints.TextColor is { } ink) style = style with { InlineInk = ink };
         if (hints.Bold)
         {
             style = style with { Bold = true };

@@ -16,10 +16,28 @@ internal sealed partial class HorizontalComposer
         var (selectionTop, selectionBottom) = ComputeLineSelectionBounds(line, baseline, lineTop, lineHeight, rubyGap);
         float penX = startX;
         RunAccumulator? run = null;
+        SKColor? background = null;
+        var backgroundStart = startX;
+        void FlushBackground()
+        {
+            if (background is not { Alpha: > 0 } || penX <= backgroundStart) return;
+            _pages.AddDecoration(new PlacedRect
+            {
+                Kind = DecorationKind.InlineBackground,
+                Fill = background,
+                Rect = new SKRect(backgroundStart, selectionTop, penX, selectionBottom),
+            });
+        }
 
         for (var cellIndex = 0; cellIndex < line.Cells.Count; cellIndex++)
         {
             var cell = line.Cells[cellIndex];
+            if (background != cell.Style.InlineBackground)
+            {
+                FlushBackground();
+                background = cell.Style.InlineBackground;
+                backgroundStart = penX;
+            }
             if (cellIndex == line.Cells.Count - 1 && cell.TrailingLetterSpacing != 0f)
                 cell = cell with { Advance = cell.Advance - cell.TrailingLetterSpacing, TrailingLetterSpacing = 0f };
             if (cell.ImagePath is not null)
@@ -132,6 +150,7 @@ internal sealed partial class HorizontalComposer
             penX += cell.Advance;
         }
 
+        FlushBackground();
         run?.Flush(_pages);
     }
 

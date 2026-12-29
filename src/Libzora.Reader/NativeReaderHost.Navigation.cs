@@ -66,6 +66,49 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             allowPartialCompose: allowPartialCompose);
     }
 
+    /// <summary>Compose through the visible text before finishing a long prose chapter.</summary>
+    public async Task ConfigureTypographyAsync(ReaderLayoutSettings settings)
+    {
+        if (_disposed) return;
+        if (_composePending || _content is null || _layout is not { Pages.Count: > 0 }
+            || _presentation != ReaderPresentation.Single || settings.MangaMode || settings.VerticalWriting
+            || PreservePageStartOnSettingsChange || HasLoadedFootnoteFragment
+            || settings != (_settings with { FontScale = settings.FontScale, LineHeight = settings.LineHeight }))
+        {
+            await Configure(settings, 0, null, false, false);
+            return;
+        }
+
+        var anchor = ViewportReadingPositionMatches() ? _viewportReadingAnchor : null;
+        anchor ??= CaptureViewportReadingAnchor();
+        if (anchor is not { TextOffset: >= 0, ImageIndex: null })
+        {
+            await Configure(settings, 0, null, false, false);
+            return;
+        }
+
+        CancelPendingPageClick();
+        var version = ++_configurationVersion;
+        _relayoutTimer?.Stop();
+        // A completion posted by the previous prefix may still be waiting for
+        // its first dispatcher turn. It must not cancel this new foreground pass.
+        ++_layoutCompletionSequence;
+        _layoutCompletionScheduled = false;
+        _layoutCompletionContent = null;
+        _layoutCompletionTask = null;
+        InvalidatePaginatedPreload();
+        _settings = settings;
+        _viewportReadingAnchor = anchor;
+        RememberViewportReadingPosition();
+        var stop = ResolveInitialComposeStop(_content, null, anchor, null);
+        await (RelayoutTask = RecomposeAsync(anchor, stopAfterTextOffset: stop));
+        if (_disposed || version != _configurationVersion || _installedLayoutSettings != settings) return;
+        if (_layout is { IsComplete: false }) PreservePositionForViewportChange();
+        // Reuse the normal pending-position, repaint and completion path. The
+        // host already has these settings, so Configure does not recompose.
+        await Configure(settings, 0, null, false, false);
+    }
+
     // ---- native surface API used by the MainWindow seams ------------------
 
     public bool IsNative => true;

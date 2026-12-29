@@ -93,7 +93,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var last = (int)Math.Floor((contentTop + visibleHeight) / pageHeight);
         // Include the preceding page: content can straddle a composed slice.
         var from = Math.Max(0, first - 1);
-        var to = Math.Min(_layout.Pages.Count - 1, Math.Max(first + 1, last));
+        // Preserve ink overhang at a slice boundary without visiting a full
+        // additional page for every 128-DIP tile inside a tall slice.
+        var nearBoundary = (first + 1) * pageHeight - (contentTop + visibleHeight) < 64;
+        var to = Math.Min(_layout.Pages.Count - 1, UseCachedScrollRendering && !nearBoundary
+            ? last : Math.Max(first + 1, last));
         if (to - from > 64) to = from + 64;
         for (var p = from; p <= to; p++)
             PaintPage(canvas, p, 0f, (float)(p * pageHeight - contentTop));
@@ -224,9 +228,12 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         bool includeTextOverlays,
         IReadOnlyList<TypesetAnnotationOverlay>? previewAnnotationOverlays = null)
     {
-        using var imagePins = PinImages(page.Images.Select(image => image.Path));
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
+        var cullImages = IsWebtoonScroll || UseCachedScrollRendering;
+        using var imagePins = page.Images.Count == 0 ? null : PinImages(page.Images
+            .Where(image => !cullImages || !canvas.QuickReject(image.Rect))
+            .Select(image => image.Path));
         var selectionBands = includeTextOverlays ? SelectionBandsFor(page) : null;
         var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : previewAnnotationOverlays;
         var searchBands = includeTextOverlays ? SearchBandsFor(page) : null;
@@ -235,7 +242,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var resumeMarker = includeTextOverlays ? ResumeMarkerFor(page) : null;
         lock (_engineGate)
         {
-            var painter = new TypesetPainter(Engine.Fonts, _paintTheme, ResolveImage);
+            var painter = new TypesetPainter(Engine.Fonts, _paintTheme,
+                _paintingSpeculativeTile ? ResolveWarmTileImage : ResolveImage);
             painter.Paint(
                 canvas,
                 page,
@@ -247,10 +255,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 focusedSearchBands: focusedSearchBands,
                 paintBackground: false,
                 resumeMarker: resumeMarker,
-                cullOffscreenImages: IsWebtoonScroll);
+                cullOffscreenImages: cullImages);
         }
 
         canvas.Restore();
+    }
+
+    private SKImage? ResolveWarmTileImage(string path)
+    {
+        // The visible paths are pinned for the duration of PaintLayoutPage.
+        lock (ImageCacheLock)
+            if (ImageCache.TryGetValue(path, out var entry)) return entry.Image;
+        _missingSpeculativeImage = true;
+        return null;
     }
 
     private TypesetFontLibrary FontsForPainting => Engine.Fonts;

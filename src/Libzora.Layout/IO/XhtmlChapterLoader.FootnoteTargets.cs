@@ -271,6 +271,8 @@ public sealed partial class XhtmlChapterLoader
         {
             Bold = hints.Bold || inline.Bold,
             Italic = hints.Italic || inline.Italic,
+            BackgroundColor = inline.BackgroundColor ?? hints.BackgroundColor,
+            TextColor = inline.TextColor ?? hints.TextColor,
             Center = hints.Center || inline.Center,
             AlignRight = hints.AlignRight || inline.AlignRight,
             NoJustify = hints.NoJustify || inline.NoJustify,
@@ -318,6 +320,9 @@ public sealed partial class XhtmlChapterLoader
             MarginRightEm = float.IsNaN(inline.MarginRightEm)
                 ? hints.MarginRightEm
                 : inline.MarginRightEm,
+            Colors = inline.Colors.Over(hints.Colors),
+            PaddingTopEm = float.IsNaN(inline.PaddingTopEm) ? hints.PaddingTopEm : inline.PaddingTopEm,
+            PaddingBottomEm = float.IsNaN(inline.PaddingBottomEm) ? hints.PaddingBottomEm : inline.PaddingBottomEm,
             PaddingLeftEm = float.IsNaN(inline.PaddingLeftEm)
                 ? hints.PaddingLeftEm
                 : inline.PaddingLeftEm,

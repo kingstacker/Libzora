@@ -77,6 +77,36 @@ public readonly record struct TypesetInlineStyle(
     /// </summary>
     public float FontSizeFactor { get; init; } = 1f;
 
+    // Most cells carry no publisher color. Share one immutable palette per
+    // styled span instead of copying four nullable colors into every cell.
+    private sealed record Palette(SKColor? BlockBackground = null, SKColor? BlockInk = null,
+        SKColor? InlineBackground = null, SKColor? InlineInk = null)
+    {
+        public static readonly Palette Empty = new();
+    }
+    private readonly Palette? _palette;
+
+    public SKColor? BlockBackground
+    {
+        get => _palette?.BlockBackground;
+        init { if (value != BlockBackground) _palette = (_palette ?? Palette.Empty) with { BlockBackground = value }; }
+    }
+    public SKColor? BlockInk
+    {
+        get => _palette?.BlockInk;
+        init { if (value != BlockInk) _palette = (_palette ?? Palette.Empty) with { BlockInk = value }; }
+    }
+    public SKColor? InlineBackground
+    {
+        get => _palette?.InlineBackground;
+        init { if (value != InlineBackground) _palette = (_palette ?? Palette.Empty) with { InlineBackground = value }; }
+    }
+    public SKColor? InlineInk
+    {
+        get => _palette?.InlineInk;
+        init { if (value != InlineInk) _palette = (_palette ?? Palette.Empty) with { InlineInk = value }; }
+    }
+
     /// <summary>Subscript content sits below the baseline and is scaled down.</summary>
     public bool Subscript { get; init; }
 
@@ -136,6 +166,7 @@ public sealed class InlineItem
 /// </summary>
 public sealed class ContentBlock
 {
+    internal BlockBox Box { get; set; }
     public BlockKind Kind { get; init; } = BlockKind.Paragraph;
     public string? ElementId { get; init; }
     /// <summary>All fragment ids contained by this block, including inline anchors.</summary>
@@ -240,6 +271,7 @@ public sealed class ChapterContent
 
 public sealed class TypesetLayoutOptions
 {
+    public Libzora.Core.ReaderTypographyMode TypographyMode { get; init; }
     public TypesetWritingMode WritingMode { get; init; } = TypesetWritingMode.HorizontalTb;
     /// <summary>Base body font size in device-independent pixels (1rem).</summary>
     public float BaseFontSize { get; init; } = 17f;
@@ -310,10 +342,14 @@ public enum DecorationKind
     Selection,
     Highlight,
     SearchMark,
+    BlockBackground,
+    InlineBackground,
+    BlockBorder,
 }
 
 public sealed class PlacedRect
 {
+    public SKColor? Fill { get; init; }
     public required DecorationKind Kind { get; init; }
     public required SKRect Rect { get; init; }
     /// <summary>Global body-text offset this decoration starts at, or -1 for structural rules.</summary>
@@ -480,4 +516,14 @@ public sealed class ChapterLayout
     /// background. Page ranges and fragment maps only cover the composed prefix.
     /// </summary>
     public bool IsComplete { get; init; } = true;
+}
+
+internal readonly record struct BlockBox(
+    float PaddingTopEm, float PaddingBottomEm, float BorderTopEm,
+    float BorderRightEm, float BorderBottomEm, BorderColors Colors, bool ConnectBefore = false);
+
+internal readonly record struct BorderColors(SKColor? Top, SKColor? Right, SKColor? Bottom, SKColor? Left)
+{
+    public BorderColors Over(BorderColors parent) => new(Top ?? parent.Top, Right ?? parent.Right,
+        Bottom ?? parent.Bottom, Left ?? parent.Left);
 }

@@ -50,6 +50,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         hash.Add(settings.FlowMode);
         hash.Add(settings.MangaMode);
         hash.Add(settings.MangaAutoCrop);
+        hash.Add(settings.TypographyMode);
         hash.Add(settings.ParagraphIndent);
         hash.Add(settings.ParagraphSpacing);
         hash.Add(settings.ParagraphSpacingMatchesLineHeight);
@@ -78,6 +79,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             persistent.AddInt(settings.FlowMode);
             persistent.AddBool(settings.MangaMode);
             persistent.AddBool(settings.MangaAutoCrop);
+            persistent.AddInt((int)settings.TypographyMode);
             persistent.AddBool(settings.ParagraphIndent);
             persistent.AddDouble(settings.ParagraphSpacing);
             persistent.AddBool(settings.ParagraphSpacingMatchesLineHeight);

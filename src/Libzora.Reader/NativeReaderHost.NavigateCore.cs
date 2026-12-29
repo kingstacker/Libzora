@@ -26,6 +26,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         || Math.Abs(settings.LineHeight - _settings.LineHeight) > 0.001
         || Math.Abs(settings.MaxWidth - _settings.MaxWidth) > 0.001
         || settings.VerticalWriting != _settings.VerticalWriting
+        || settings.TypographyMode != _settings.TypographyMode
         || settings.ParagraphIndent != _settings.ParagraphIndent
         || Math.Abs(settings.ParagraphSpacing - _settings.ParagraphSpacing) > 0.001
         || settings.ParagraphSpacingMatchesLineHeight != _settings.ParagraphSpacingMatchesLineHeight
@@ -512,8 +513,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     /// <summary>
     /// Faces bundled next to the reading font for glyphs the CJK face does not
-    /// cover. iOS cannot read the system font directory, so these are the only
-    /// fallbacks available on device.
+    /// cover. Try these before asking the platform to match missing glyphs.
     /// </summary>
     private static readonly string[] BundledFallbackFontFileNames =
     [
@@ -692,7 +692,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
         }
 
-        return new TypesetFontLibrary(main, fonts);
+        return new TypesetFontLibrary(main, fonts, enableSystemFallback: true);
     }
 
     private void SelectReaderMainFont(string? family)
@@ -805,6 +805,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             WritingMode = vertical ? TypesetWritingMode.VerticalRl : TypesetWritingMode.HorizontalTb,
             BaseFontSize = 16f * (float)settings.FontScale,
             LineHeight = (float)settings.LineHeight,
+            TypographyMode = settings.TypographyMode,
             ParagraphIndent = settings.ParagraphIndent,
             ParagraphSpacingEm = (float)settings.ParagraphSpacing,
             ParagraphSpacingMatchesLineHeight = settings.ParagraphSpacingMatchesLineHeight,

@@ -54,6 +54,7 @@ struct MobilePreferences: Codable, Equatable {
     var readerFontScale = 1.35
     var readerFontFamily = "京华老宋体"
     var readerLatinFontFamily = "auto"
+    var readerTypographyMode = 0
     var readerLineHeight = 1.75
     var readerParagraphSpacing = 0.0
     var readerBodyPadding = 24.0
@@ -775,7 +776,6 @@ final class NativeStore: ObservableObject {
     /// reader reflow complete asynchronously; older replies cannot undo a tap.
     func setPreferences(_ value: MobilePreferences) {
         guard value != preferences else { return }
-        let previous = preferences
         do { try preferenceEdits.select(value) }
         catch { failure = error.localizedDescription; return }
         let revision = preferenceRevision
@@ -795,16 +795,16 @@ final class NativeStore: ObservableObject {
             do {
                 // Send only user-edited fields; renderer-owned changes such as
                 // PDF pinch zoom must not be overwritten by a stale native copy.
+                let hadBadges = self.preferenceEdits.confirmed.showBookSyncStatus
                 let saved: MobilePreferences = try await self.request("preferences.save", ["preferences": self.preferenceEdits.changes])
                 try self.preferenceEdits.saved(saved, revision: revision)
                 self.preferences = self.preferenceEdits.value
                 self.updateOnboardingConfirmation()
-                if self.preferenceRevision == revision {
-                    // A second setting may have superseded the request that enabled badges.
-                    if saved.showBookSyncStatus || previous.showBookSyncStatus {
-                        do { try await self.refreshLibrary() }
-                        catch { if !Task.isCancelled { self.failure = error.localizedDescription } }
-                    }
+                // A newer tap may already be pending. Compare confirmed snapshots so
+                // a badge toggle still refreshes once, even if that tap edits typography.
+                if saved.showBookSyncStatus != hadBadges {
+                    do { try await self.refreshLibrary() }
+                    catch { if !Task.isCancelled { self.failure = error.localizedDescription } }
                 }
             } catch {
                 self.preferenceEdits.failed(revision: revision)

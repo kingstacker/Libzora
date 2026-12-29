@@ -21,7 +21,10 @@ public sealed partial class NativeReaderHost
     private int _scrollPrewarmTileIndex = int.MinValue;
     private ScrollScene? _scrollPrewarmScene;
     private bool _scrollPrewarmReady;
+    private bool _paintingSpeculativeTile;
+    private bool _missingSpeculativeImage;
     private double _lastTileScrollOffset;
+    private readonly List<(int Index, WriteableBitmap Bitmap)> _visibleScrollTiles = new(16);
     private int _tileScrollDirection = 1;
     private const int ScrollTileHeightDip = 128;
     private const long ScrollTileBudget = 32L * 1024 * 1024;
@@ -35,6 +38,7 @@ public sealed partial class NativeReaderHost
         _bitmapDirty = true;
         ++_scrollPaintRevision;
         ClearPaginatedPixels();
+        _scrollTilePrewarmTimer?.Stop();
         _scrollTiles?.Clear();
         _scrollRenderScene = null;
         _scrollPrewarmTileIndex = int.MinValue;
@@ -58,12 +62,16 @@ public sealed partial class NativeReaderHost
             _scrollPrewarmReady = false;
             return false;
         }
+        finally { _visibleScrollTiles.Clear(); }
     }
 
     private bool TryRenderCachedScrollCore(DrawingContext context)
     {
         if (!CanUseCachedScroll || _layout is null || _options is null
             || _disposed || Bounds.Width < 1 || Bounds.Height < 1) return false;
+        if (!_settings.MangaMode && (_prosePrefetchRevision != _continuousRunwayVersion
+            || _prosePrefetchSlice != (int)Math.Floor(_scrollOffset * 2 / Math.Max(1, ScrollPageHeight))))
+            PrefetchVisibleImages();
         var scale = CurrentScaling;
         var pixelWidth = Math.Max(1, (int)Math.Ceiling(Bounds.Width * scale));
         var tilePixels = Math.Max(1, (int)Math.Floor(ScrollTileHeightDip * scale));
@@ -80,13 +88,13 @@ public sealed partial class NativeReaderHost
             Bounds.Width, ScrollPageHeight, scale, _paintTheme, _scrollPaintRevision, _continuousRunwayVersion);
         _scrollTiles ??= new NativeReaderScrollTileCache(ScrollTileBudget);
         _scrollTiles.BeginDraw(scene, first, last);
+        var sameChapter = ReferenceEquals(_scrollRenderScene?.Layout, _layout);
         _scrollRenderScene = scene;
-        var visibleTiles = new List<(int Index, WriteableBitmap Bitmap)>(last - first + 1);
         for (var index = first; index <= last; index++)
         {
             var tile = _scrollTiles.Get(index) ?? CreateScrollTile(index, scene, pixelWidth, tilePixels);
             if (tile is null) return false;
-            visibleTiles.Add((index, tile));
+            _visibleScrollTiles.Add((index, tile));
         }
         // The legacy whole-screen bitmap is retained until the compositor has
         // consumed any draw operation that still references it.
@@ -97,7 +105,7 @@ public sealed partial class NativeReaderHost
         }
         using (context.PushClip(new Rect(Bounds.Size)))
         {
-            foreach (var (index, tile) in visibleTiles)
+            foreach (var (index, tile) in _visibleScrollTiles)
             {
                 var top = index * tileHeight - _scrollOffset;
                 // Each texture includes one physical pixel of bleed; clip its
@@ -107,7 +115,7 @@ public sealed partial class NativeReaderHost
             }
         }
         var moved = _scrollOffset != _lastTileScrollOffset;
-        if (moved) _tileScrollDirection = _scrollOffset > _lastTileScrollOffset ? 1 : -1;
+        if (moved && sameChapter) _tileScrollDirection = _scrollOffset > _lastTileScrollOffset ? 1 : -1;
         _lastTileScrollOffset = _scrollOffset;
         var prewarmIndex = _tileScrollDirection > 0 ? last + 1 : first - 1;
         // One speculative neighbour is painted inside a render pass (never a
@@ -121,9 +129,18 @@ public sealed partial class NativeReaderHost
         _scrollTilePrewarmTimer?.Stop();
         // With only enough space for visible tiles, never schedule an idle
         // redraw loop. A failed speculative draw waits for another real frame.
-        if (!_scrollTiles.Contains(prewarmIndex) && _scrollTiles.CanStore(bytes))
+        if (!PowerSavingMode && !_scrollTiles.Contains(prewarmIndex) && _scrollTiles.CanStore(bytes)
+            && (_tileScrollDirection > 0
+                ? prewarmIndex * tileHeight < MaxContinuousScrollOffset + Bounds.Height
+                : (prewarmIndex + 1) * tileHeight > ContinuousPreviousRunwayStartY))
         {
-            if (ready) CreateScrollTile(prewarmIndex, scene, pixelWidth, tilePixels);
+            if (ready)
+            {
+                _paintingSpeculativeTile = true;
+                _missingSpeculativeImage = false;
+                try { CreateScrollTile(prewarmIndex, scene, pixelWidth, tilePixels); }
+                finally { _paintingSpeculativeTile = false; }
+            }
             else QueueScrollTilePrewarm(prewarmIndex, scene);
         }
         _bitmapDirty = false;
@@ -150,7 +167,9 @@ public sealed partial class NativeReaderHost
                 PaintScrollContent(surface.Canvas, index * height - 1 / scene.Scale, height + 2 / scene.Scale);
                 surface.Canvas.Flush();
             }
-            if (_scrollTiles.Store(index, bitmap, bytes)) return bitmap;
+            // A cold image must be resolved on a real paint. Never cache its placeholder.
+            if ((!_paintingSpeculativeTile || !_missingSpeculativeImage)
+                && _scrollTiles.Store(index, bitmap, bytes)) return bitmap;
         }
         catch
         {
@@ -176,7 +195,7 @@ public sealed partial class NativeReaderHost
             _scrollTilePrewarmTimer.Tick += (_, _) =>
             {
                 _scrollTilePrewarmTimer?.Stop();
-                if (_disposed || !CanUseCachedScroll
+                if (_disposed || PowerSavingMode || !CanUseCachedScroll
                     || _scrollTiles is null || _scrollPrewarmTileIndex == int.MinValue
                     || _scrollTiles.Contains(_scrollPrewarmTileIndex)) return;
                 // Never allocate or paint from the timer: mark the neighbour

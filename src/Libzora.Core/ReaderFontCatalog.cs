@@ -1,9 +1,8 @@
 namespace Libzora.Core;
 
 /// <summary>
-/// One optional reader body font. The catalog is code, not a remote manifest,
-/// so the local/remote switch is one constant and the app can render the list
-/// before any network request.
+/// The built-in catalog lets the reader list optional fonts offline and verify
+/// the exact bytes of each download before installation.
 /// </summary>
 public sealed record ReaderFontCatalogEntry(
     string Id,
@@ -26,16 +25,12 @@ public static class ReaderFontCatalog
     public const string LocalBaseUrl = "local://Assets/Fonts/catalog/";
 
     /// <summary>
-    /// Production font host. Set this once the files are uploaded, for example
-    /// <c>https://cdn.example.com/libzora/reader-fonts/</c>. The remote
-    /// directory must contain the exact file names below plus the license
-    /// files under <c>licenses/</c>.
+    /// Public R2 custom domain. Publish changed files and licenses under a new
+    /// version prefix so older clients can still download their pinned bytes.
     /// </summary>
-    public const string RemoteBaseUrl = "";
+    public const string RemoteBaseUrl = "https://fonts.libzora.org/v1/";
 
-    public static string BaseUrl => string.IsNullOrWhiteSpace(RemoteBaseUrl)
-        ? LocalBaseUrl
-        : RemoteBaseUrl;
+    public static string BaseUrl => RemoteBaseUrl;
 
     public static IReadOnlyList<ReaderFontCatalogEntry> Entries { get; } =
     [

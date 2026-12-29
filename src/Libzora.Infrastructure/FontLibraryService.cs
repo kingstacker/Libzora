@@ -11,7 +11,8 @@ public sealed class FontLibraryService
     private static readonly SemaphoreSlim CatalogInstallGate = new(1, 1);
     private static readonly HttpClient DownloadClient = new(new HttpClientHandler
     {
-        AllowAutoRedirect = true,
+        AllowAutoRedirect = false,
+        UseCookies = false,
     })
     {
         Timeout = TimeSpan.FromMinutes(10),
@@ -108,41 +109,7 @@ public sealed class FontLibraryService
         var temporary = destination + ".download";
         try
         {
-            var url = ReaderFontCatalog.ResolveUrl(entry);
-            if (ReaderFontCatalog.ResolveLocalPath(url) is { } localPath)
-            {
-                if (!File.Exists(localPath))
-                {
-                    throw new FileNotFoundException("字体文件尚未部署到本地目录。", localPath);
-                }
-
-                await using var input = File.OpenRead(localPath);
-                await using var output = File.Create(temporary);
-                await input.CopyToAsync(output, cancellationToken);
-            }
-            else if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-            {
-                using var response = await DownloadClient.GetAsync(
-                    url,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
-                response.EnsureSuccessStatusCode();
-                var total = response.Content.Headers.ContentLength;
-                if (entry.Bytes > 0 && total is > 0 && total != entry.Bytes)
-                {
-                    throw new InvalidDataException("字体文件大小与目录记录不一致。");
-                }
-
-                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
-                await using var output = File.Create(temporary);
-                await input.CopyToAsync(output, cancellationToken);
-            }
-            else
-            {
-                throw new InvalidDataException("字体下载地址无效。");
-            }
-
+            await FetchCatalogFontAsync(entry, temporary, cancellationToken);
             Validate(entry, temporary);
             File.Move(temporary, destination, true);
         }
@@ -165,6 +132,44 @@ public sealed class FontLibraryService
         await SaveAsync(manifest, cancellationToken);
         Publish(manifest);
         return item;
+    }
+
+    private static async Task FetchCatalogFontAsync(
+        ReaderFontCatalogEntry entry, string path, CancellationToken cancellationToken)
+    {
+#if DEBUG
+        var localPath = ReaderFontCatalog.ResolveLocalPath(ReaderFontCatalog.LocalBaseUrl + entry.FileName);
+        if (File.Exists(localPath))
+        {
+            await using var local = File.OpenRead(localPath);
+            await using var copy = File.Create(path);
+            await local.CopyToAsync(copy, cancellationToken);
+            return;
+        }
+#endif
+        // ResponseHeadersRead ends the HttpClient timeout before the body arrives.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(DownloadClient.Timeout);
+        using var response = await DownloadClient.GetAsync(
+            ReaderFontCatalog.ResolveUrl(entry), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is long total && total != entry.Bytes)
+        {
+            throw new InvalidDataException("字体文件大小与目录记录不一致。");
+        }
+
+        await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
+        await using var output = File.Create(path);
+        var buffer = new byte[64 * 1024];
+        int count;
+        while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
+        {
+            if (output.Position + count > entry.Bytes)
+            {
+                throw new InvalidDataException("字体文件大小与目录记录不一致。");
+            }
+            await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
+        }
     }
 
     private static void Validate(ReaderFontCatalogEntry entry, string path)

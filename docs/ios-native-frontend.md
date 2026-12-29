@@ -234,8 +234,11 @@ iOS 左右分页另有阅读会话内的双向排版窗口：当前章就绪后�
 楷体等，只保留包含常用简体汉字的字面）和可下载字体（思源宋体、霞鹜文楷、
 朱雀仿宋、思源黑体，均为 SIL OFL 1.1）。系统字体的字节由
 `SKTypeface.OpenStream()` 在内存中交给 HarfBuzz，不读取系统字体目录。下载目录
-定义在 `ReaderFontCatalog`：Debug 构建把 `src/Libzora.App/Assets/Fonts/catalog`
-打进应用包，Release 从 `RemoteBaseUrl` 下载并在安装前校验大小和 SHA-256。
+由 `ReaderFontCatalog` 定义。客户端按需从 `https://fonts.libzora.org/v1/` 下载，
+Debug 构建优先使用 `src/Libzora.App/Assets/Fonts/catalog` 中已打包的可选字体。
+安装前校验大小、SHA-256 和字体格式。公开字体使用独立的 R2 桶，许可证放在同版本的
+`licenses/` 下并随应用分发。更新字体时先发布新版本目录，再更新客户端地址、大小和
+摘要，保留旧目录供旧版客户端下载。
 偏好只保存稳定键（`system:<Family>` 或 `catalog:<id>`）；iOS 更新会改变应用容器
 路径，所以绝对路径只存在于内存注册表，每次启动由 `FontLibraryService` 从清单重建。
 切换字体会在新布局安装完成后释放上一款系统字体占用的内存（苹方 TTC 约 59 MB）；

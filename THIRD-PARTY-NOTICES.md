@@ -27,10 +27,10 @@ replace the font author's original custom license or certify that record as an o
 Libzora's reading settings can install optional body fonts on demand. Each
 font is distributed under the SIL Open Font License 1.1, which permits free
 commercial use, requires that the license text travel with the font, and
-reserves the font names for their authors. Debug builds carry the files in
-`Assets/Fonts/catalog`; release builds download them from the configured font
-host and verify the pinned size and SHA-256 before installation. The original
-license texts are bundled at `Assets/Fonts/catalog/licenses/`.
+reserves the font names for their authors. Libzora downloads these fonts from
+`https://fonts.libzora.org/v1/` on request. Debug builds can also use local
+copies in `Assets/Fonts/catalog`. Libzora verifies each font's size and SHA-256
+before installation and bundles the licenses at `Assets/Fonts/catalog/licenses/`.
 
 | Font | Upstream | License | Copyright / attribution |
 | --- | --- | --- | --- |

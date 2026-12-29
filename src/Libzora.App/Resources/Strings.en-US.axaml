@@ -2085,6 +2085,10 @@ Book excerpts:
     <x:String x:Key="Ui.Reader.AnnotationNoteLabel">Annotation</x:String>
     <x:String x:Key="Ui.Reader.AnnotationNoteClose">Close annotation note</x:String>
     <x:String x:Key="Ui.Reader.Layout">Layout</x:String>
+    <x:String x:Key="Ui.Reader.TypographyMode">Layout Style</x:String>
+    <x:String x:Key="Ui.Reader.TypographySmart">Smart</x:String>
+    <x:String x:Key="Ui.Reader.TypographyOriginal">Original</x:String>
+    <x:String x:Key="Ui.Reader.TypographyClean">Clean</x:String>
     <x:String x:Key="Ui.Reader.AdvancedTypography">Advanced typography settings</x:String>
     <x:String x:Key="Ui.Reader.ReadingAids">Reading aids</x:String>
     <x:String x:Key="Ui.Auto.E39749D197606F9F">Zoom out</x:String>
@@ -3753,7 +3757,15 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Storage.Breakdown">Breakdown</x:String>
     <x:String x:Key="Ui.Storage.Clearable">Clearable Cache</x:String>
     <x:String x:Key="Ui.Storage.Clear">Clear Cache</x:String>
-    <x:String x:Key="Ui.Storage.ClearHelp">Clears layout cache and logs without affecting books, annotations, dictionaries, or covers.</x:String>
+    <x:String x:Key="Ui.Storage.ClearHelp">Clears reading and format conversion caches and logs. Offline audio, books, annotations, dictionaries, and covers are kept.</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheMode">Reading Cache Mode</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheSmart">Smart</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheCompact">Compact</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCachePerformance">Performance</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheHelp">Smart mode balances reading speed and storage use.</x:String>
+    <x:String x:Key="Ui.Auto.497F6C04BB16BDB0">Reading Cache &amp; Logs</x:String>
+    <x:String x:Key="Ui.Auto.D0D3595B5773869C">Audio Cache</x:String>
+    <x:String x:Key="Ui.Auto.32CA57DDE320BCB1">Clear reading and format conversion caches and logs? Offline audio, books, annotations, dictionaries, covers, and temporary import files will be kept.</x:String>
     <x:String x:Key="Ui.Storage.Refresh">Refresh</x:String>
     <x:String x:Key="Ui.Auto.42108F67D937C830">Cache &amp; Covers</x:String>
     <x:String x:Key="Ui.Auto.8DC2C83D9953810F">Backups &amp; Trash</x:String>

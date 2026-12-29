@@ -505,6 +505,42 @@ public sealed class NativeFrontendContractTests
     }
 
     [Theory]
+    [InlineData(0, ReaderCacheMode.Smart)]
+    [InlineData(1, ReaderCacheMode.Compact)]
+    [InlineData(2, ReaderCacheMode.Performance)]
+    [InlineData(-1, ReaderCacheMode.Smart)]
+    [InlineData(99, ReaderCacheMode.Smart)]
+    public void ReaderCacheModeRoundTripsThroughNativeEditsAndLocalStore(int raw, ReaderCacheMode expected)
+    {
+        var root = Directory.CreateTempSubdirectory("libzora-cache-preferences-");
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var file = Path.Combine(paths.Root, "mobile-preferences.json");
+            File.WriteAllText(file, """{"PrecacheOnImport":false,"ReaderFontScale":1.45}""");
+            var store = new MobilePreferencesStore(paths);
+            store.Load();
+            Assert.Equal(ReaderCacheMode.Smart, store.Current.ReaderCacheMode);
+
+            using var edit = JsonDocument.Parse($$"""{"readerCacheMode":{{raw}}}""");
+            store.UpdateAndSave(current => Read(edit.RootElement, current, IOSNativeJsonContext.Default.MobilePreferences));
+            using var encoded = JsonDocument.Parse(Serialize(store.Current));
+            Assert.Equal((int)expected, encoded.RootElement.GetProperty("readerCacheMode").GetInt32());
+            var restored = new MobilePreferencesStore(paths);
+            restored.Load();
+            Assert.Equal(expected, restored.Current.ReaderCacheMode);
+            Assert.False(restored.Current.PrecacheOnImport);
+            Assert.Equal(1.45, restored.Current.ReaderFontScale);
+
+            File.WriteAllText(file, $$"""{"ReaderCacheMode":{{raw}},"PrecacheOnImport":false}""");
+            restored.Load();
+            Assert.Equal(expected, restored.Current.ReaderCacheMode);
+            Assert.False(restored.Current.PrecacheOnImport);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
     [InlineData(MobileReaderProgressDisplay.Pages)]
     [InlineData(MobileReaderProgressDisplay.Chapters)]
     [InlineData(MobileReaderProgressDisplay.BookTimeRemaining)]

@@ -308,6 +308,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         SetMangaAutoScroll(false);
         _longPress.Cancel();
         ClearPaginatedPixels();
+        if (UseCachedProseScrollRendering) RetireScrollTiles();
         CancelPendingPageClick();
         ++_configurationVersion;
         _paginatedNeighbors = null;
@@ -383,11 +384,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _tableTextRanges.Clear();
         _speechHighlight = null;
         InvalidateSpeechTextSnapshot();
+        ClearScrollPixels();
         _scrollTiles?.Dispose();
         _scrollTiles = null;
-        _scrollTilePrewarmTimer?.Stop();
         _scrollTilePrewarmTimer = null;
-        _scrollRenderScene = null;
         _bitmap?.Dispose();
         _bitmap = null;
     }

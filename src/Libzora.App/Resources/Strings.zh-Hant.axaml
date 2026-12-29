@@ -2084,6 +2084,10 @@
     <x:String x:Key="Ui.Reader.AnnotationNoteLabel">註記</x:String>
     <x:String x:Key="Ui.Reader.AnnotationNoteClose">關閉批註便籤</x:String>
     <x:String x:Key="Ui.Reader.Layout">排版</x:String>
+    <x:String x:Key="Ui.Reader.TypographyMode">排版模式</x:String>
+    <x:String x:Key="Ui.Reader.TypographySmart">智慧排版</x:String>
+    <x:String x:Key="Ui.Reader.TypographyOriginal">原書排版</x:String>
+    <x:String x:Key="Ui.Reader.TypographyClean">純淨排版</x:String>
     <x:String x:Key="Ui.Reader.AdvancedTypography">高級排版設定</x:String>
     <x:String x:Key="Ui.Reader.ReadingAids">閱讀輔助</x:String>
     <x:String x:Key="Ui.Auto.E39749D197606F9F">縮小頁面</x:String>
@@ -3748,7 +3752,15 @@
     <x:String x:Key="Ui.Storage.Breakdown">儲存明細</x:String>
     <x:String x:Key="Ui.Storage.Clearable">可清理快取</x:String>
     <x:String x:Key="Ui.Storage.Clear">清理快取</x:String>
-    <x:String x:Key="Ui.Storage.ClearHelp">清理閱讀排版快取與日誌，不會影響書籍、批註、詞典和封面。</x:String>
+    <x:String x:Key="Ui.Storage.ClearHelp">清理閱讀快取、格式轉換快取和日誌，保留離線聽書、書籍、註記、字典和封面。</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheMode">閱讀快取策略</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheSmart">智慧</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheCompact">低佔用</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCachePerformance">高效能</x:String>
+    <x:String x:Key="Ui.Storage.ReaderCacheHelp">智慧模式兼顧閱讀速度和儲存空間。</x:String>
+    <x:String x:Key="Ui.Auto.497F6C04BB16BDB0">閱讀快取與日誌</x:String>
+    <x:String x:Key="Ui.Auto.D0D3595B5773869C">聽書快取</x:String>
+    <x:String x:Key="Ui.Auto.32CA57DDE320BCB1">確定清理閱讀快取、格式轉換快取和日誌嗎？離線聽書、書籍、註記、字典、封面及匯入暫存檔都會保留。</x:String>
     <x:String x:Key="Ui.Storage.Refresh">重新整理</x:String>
     <x:String x:Key="Ui.Auto.42108F67D937C830">快取與封面</x:String>
     <x:String x:Key="Ui.Auto.8DC2C83D9953810F">備份與回收站</x:String>

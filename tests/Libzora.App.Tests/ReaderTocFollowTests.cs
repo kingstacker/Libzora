@@ -108,6 +108,54 @@ public sealed class ReaderTocFollowTests(SettingsUiSession session)
         Detach(scope);
     });
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public Task RapidMetricChangesCancelStaleCompositionAndKeepTheReadingAnchor(int flow, bool spread) => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var initial = new ReaderLayoutSettings(FlowMode: flow, TwoPageMode: spread);
+        using var host = await LoadBook(scope, initial);
+        var anchor = new ReaderContentPosition { TextOffset = 4231 };
+        Assert.True(host.RestoreContentPosition(anchor));
+        var before = host.CaptureContentPosition()!.TextOffset;
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        host.PaginatedComposeStarting = (_, _, token) =>
+        {
+            if (started.TrySetResult(token)) release.Wait(TimeSpan.FromSeconds(10), token);
+        };
+        try
+        {
+            var first = initial with { FontScale = 1.55 };
+            scope.Set("_readerLayout", first);
+            using var firstEdit = new CancellationTokenSource();
+            var pending = scope.Call<Task>("ApplyReaderLayoutToHostsAsync", firstEdit.Token);
+            var obsolete = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            firstEdit.Cancel();
+            var latest = first with { LineHeight = 2.1, BodyPadding = 40 };
+            scope.Set("_readerLayout", latest);
+            var replacement = scope.Call<Task>("ApplyReaderLayoutToHostsAsync", CancellationToken.None);
+            Assert.True(obsolete.IsCancellationRequested);
+            await Task.WhenAll(pending, replacement).WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.Equal(latest, NativeField<ReaderLayoutSettings>(host, "_installedLayoutSettings"));
+            Assert.True(host.IsLayoutComplete);
+            Assert.True(host.IsContentPositionVisible(anchor));
+            Assert.Equal(before, host.CaptureContentPosition()!.TextOffset);
+            Assert.Equal(1, scope.Field<int>("_readerBookPageCountSequence"));
+            var (width, height) = scope.Call<(double, double)>("GetReaderPageCountMeasure");
+            Assert.Equal(spread ? host.Bounds.Width / 2 : host.Bounds.Width, width);
+            Assert.Equal(host.PageCount, host.GetCurrentChapterPageCountFor(latest, width, height)?.PageCount);
+        }
+        finally
+        {
+            release.Set();
+            host.PaginatedComposeStarting = null;
+            Detach(scope);
+        }
+    });
+
     [Fact]
     public Task ReturningAcrossAChapterBoundarySelectsItsFinalSubchapter() => Run(async () =>
     {

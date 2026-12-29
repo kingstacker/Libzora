@@ -43,6 +43,7 @@ public partial class MainWindow
             AutoBackupEnabled = AutoBackupCheck.IsChecked == true,
             DeleteAnnotationsWhenDeletingBook = DeleteBookAnnotationsCheck.IsChecked == true,
             AutoBackupRetention = AutoBackupRetentionBox.Value is { } retention ? (int)retention : 5,
+            ReaderCacheMode = (ReaderCacheMode)ReaderCacheModeBox.SelectedIndex,
             AutoGenerateEpubAndAzw3OnImport = AutoGenerateReaderFormatsCheck.IsChecked == true,
             CollectionsMutuallyExclusive = CollectionsMutuallyExclusiveCheck.IsChecked != false,
             AiEnabled = AiEnabledCheck.IsChecked != false,
@@ -105,6 +106,7 @@ public partial class MainWindow
                 _pendingUpdateVersion = null;
                 HideUpdateBadge();
             }
+            var cacheModeChanged = _appSettings.ReaderCacheMode != settings.ReaderCacheMode;
             var autoConnectChanged = _appSettings.AutoConnectDevice != settings.AutoConnectDevice;
             var networkEnabled = !_appSettings.NetworkEnabled && settings.NetworkEnabled;
             _appSettings = settings;
@@ -115,6 +117,14 @@ public partial class MainWindow
             UpdateOfficialCloudChangeListener();
             await _appSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
             _appSettingsSavedVersion = version;
+            if (cacheModeChanged)
+            {
+                (_readerActiveHost as NativeReaderHost)?.SetCacheMode(settings.ReaderCacheMode);
+                (_readerPreloadHost as NativeReaderHost)?.SetCacheMode(settings.ReaderCacheMode);
+                await StopDesktopReaderPruneAsync();
+                _nextDesktopReaderPrune = 0;
+                ScheduleDesktopReaderPrune();
+            }
             Environment.SetEnvironmentVariable("LIBZORA_CALIBRE_CONVERT",
                 string.IsNullOrWhiteSpace(settings.CalibrePath) ? null : settings.CalibrePath,
                 EnvironmentVariableTarget.Process);

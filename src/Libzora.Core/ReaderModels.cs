@@ -231,7 +231,7 @@ public sealed record ReaderLayoutSettings(
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; init; }
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ReaderTypographyMode TypographyMode { get; init; }
 
     // Keep this as an initialized property instead of a new positional
@@ -445,6 +445,7 @@ public static class ReaderLayoutDefaults
         var verticalWriting = !settings.MangaMode && settings.VerticalWriting;
         return settings with
         {
+            TypographyMode = Enum.IsDefined(settings.TypographyMode) ? settings.TypographyMode : ReaderTypographyMode.Smart,
             FontScale = fontScale,
             LineHeight = lineHeight,
             MaxWidth = maxWidth,

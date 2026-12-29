@@ -38,20 +38,35 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             CancelImagePrefetch();
             ClearMangaImages();
-            if (IsScroll && !manga && !UseCachedScrollRendering) return;
+            if (IsScroll && !manga && !UseScrollPaintOptimizations) return;
         }
+        if (_backgrounded || (!manga && SuspendCacheWarmup)) return;
         if (_layout is not { Pages.Count: > 0 } layout) return;
 
-        var paths = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var panels = manga ? new List<PlacedImage>() : null;
+        var paths = new List<string>();
+        var dimensions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var scale = CurrentScaling * _mangaZoom;
+        var budget = DecodedImageBudget;
+        var epoch = ImageCacheEpoch;
         var limit = manga ? int.MaxValue : ImageCacheCapacity / 2;
         void Add(PlacedImage image)
         {
-            if (paths.Count >= limit || string.IsNullOrWhiteSpace(image.Path)) return;
-            if (panels is not null) panels.Add(image);
-            else if (!seen.Add(image.Path)) return;
-            paths.Add(image.Path);
+            var path = image.Path;
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (panels is not null)
+            {
+                if (paths.Count >= limit) return;
+                panels.Add(image);
+                paths.Add(path);
+                return;
+            }
+            if (!dimensions.ContainsKey(path))
+            {
+                if (paths.Count >= limit) return;
+                paths.Add(path);
+            }
+            dimensions[path] = Math.Max(dimensions.GetValueOrDefault(path), ImageDimension(image, scale));
         }
         void AddPage(int index)
         {
@@ -87,7 +102,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var visiblePathCount = paths.Count;
         var rapid = manga && UpdateMangaMotion(pageHeight);
         limit = Math.Min(limit, visiblePathCount + (rapid ? 6 : 4));
-        if (!PowerSavingMode)
+        if (!PowerSavingMode && !SuspendCacheWarmup)
         {
             if (IsScroll)
             {
@@ -118,8 +133,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
         if (paths.Count == 0) return;
+        // The composer already resolved auto-crop when it built SourceCrop. Do not
+        // run a second, potentially full-size crop decode on the prefetch worker.
         lock (ImageCacheLock)
-            if (paths.TrueForAll(ImageCache.ContainsKey)) return;
+            if (paths.TrueForAll(path => HasImageLocked(path, dimensions[path], budget))) return;
         _imagePrefetchCancellation = new CancellationTokenSource();
         var token = _imagePrefetchCancellation.Token;
         _ = Task.Run(async () =>
@@ -131,19 +148,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     token.ThrowIfCancellationRequested();
                     var path = paths[index];
-                    try
-                    {
-                        using var pin = PinImages([path]);
-                        bool cached;
-                        lock (ImageCacheLock) cached = ImageCache.ContainsKey(path);
-                        if (!cached)
-                        {
-                            if (index >= visiblePathCount && !CanWarmComicImage(path)) continue;
-                            token.ThrowIfCancellationRequested();
-                            ResolveImage(path);
-                        }
-                    }
-                    catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException)) { }
+                    if (epoch != ImageCacheEpoch) return;
+                    using var pin = PinImages([path]);
+                    ResolveDecodedImage(path, dimensions[path], budget, warmEpoch: epoch,
+                        neighbour: index >= visiblePathCount, token: token);
                 }
             }
             finally { _imagePrefetchGate.Release(); }

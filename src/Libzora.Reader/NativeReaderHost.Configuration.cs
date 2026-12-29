@@ -52,6 +52,18 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public bool Vertical => _settings.VerticalWriting;
 
+    // Slider edits do not change the source, anchors, annotations or presentation.
+    // Never supersede a chapter load, an indent reparse or a change of reading mode.
+    internal bool CanReflowProseMetrics(ReaderLayoutSettings next, bool debug) =>
+        !_disposed && !_composePending && _layout is { IsComplete: true, Pages.Count: > 0 }
+        && !HasLoadedFootnoteFragment && !next.MangaMode && !next.VerticalWriting
+        && debug == _showVerticalDebugBoxes && next.ParagraphIndent == _loadedParagraphIndent
+        && SettingsChanged(next) && next == (_settings with
+        {
+            FontScale = next.FontScale, LineHeight = next.LineHeight,
+            MaxWidth = next.MaxWidth, BodyPadding = next.BodyPadding
+        });
+
     /// <summary>
     /// Applies reader settings and restores a content anchor. The numeric
     /// scroll position remains a fallback for callers with legacy records.
@@ -92,6 +104,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             readingAnchor = CaptureViewportReadingAnchor();
             anchorPageStart = readingAnchor is { TextOffset: >= 0, ImageIndex: null };
         }
+        // Keep an exact saved offset (which may be mid-page) through a burst of
+        // metric changes, even if the next edit arrives before this pass installs.
+        var rememberAnchor = readingAnchor is not null && CanReflowProseMetrics(settings, showVerticalDebugBoxes);
         var restoreZoom = settings.MangaMode != _settings.MangaMode || settings.FlowMode != _settings.FlowMode
             || settings.MangaZoom != _settings.MangaZoom || settings.MangaFitMode != _settings.MangaFitMode
             || settings.TwoPageMode != _settings.TwoPageMode;
@@ -101,6 +116,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _settings = settings;
         _showVerticalDebugBoxes = showVerticalDebugBoxes;
         if (restoreZoom) RestoreMangaZoom();
+        if (rememberAnchor)
+        {
+            _viewportReadingAnchor = readingAnchor;
+            RememberViewportReadingPosition();
+        }
 
         var companionNeeded = IsSpread && settings.MangaMode
             && (_spread is null || !ReferenceEquals(_spread.Document, _spreadDocument));

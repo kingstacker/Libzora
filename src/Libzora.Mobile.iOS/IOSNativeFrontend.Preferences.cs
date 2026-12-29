@@ -37,6 +37,7 @@ internal sealed partial class IOSNativeFrontend
         ReaderHighlightColor = MobilePreferences.NormalizeReaderHighlightColor(value.ReaderHighlightColor),
         PreviewTxtImport = value.PreviewTxtImport,
         PrecacheOnImport = value.PrecacheOnImport,
+        ReaderCacheMode = MobilePreferences.NormalizeReaderCacheMode(value.ReaderCacheMode),
         ManualBookReadingStatuses = MobilePreferences.NormalizeManualReadingStatuses(value.ManualBookReadingStatuses),
         PreferencesSchemaVersion = Math.Max(value.PreferencesSchemaVersion, MobilePreferences.CurrentPreferencesSchemaVersion),
         OnboardingAccepted = value.OnboardingAccepted

@@ -68,6 +68,25 @@ public sealed class NativeReaderChapterContentCacheTests : IDisposable
     }
 
     [Fact]
+    public void ChangingBudgetEvictsOldestAndPressureTrimDoesNotDisableFutureHits()
+    {
+        var cache = new NativeReaderChapterContentCache();
+        var path = Write("one");
+        var otherPath = Write("two");
+        var first = cache.Load(path, false, null, default);
+        var bytes = cache.Snapshot.RetainedWeight;
+        cache.Load(otherPath, false, null, default);
+        Assert.Same(first, cache.Load(path, false, null, default));
+        cache.SetBudget(bytes);
+        Assert.Equal((1, bytes), cache.Snapshot);
+        Assert.Same(first, cache.Load(path, false, null, default));
+        cache.Trim(0);
+        Assert.Equal((0, 0), cache.Snapshot);
+        Assert.NotSame(first, cache.Load(path, false, null, default));
+        Assert.Equal((1, bytes), cache.Snapshot);
+    }
+
+    [Fact]
     public void CancellationStillAppliesToCacheHits()
     {
         var cache = new NativeReaderChapterContentCache();

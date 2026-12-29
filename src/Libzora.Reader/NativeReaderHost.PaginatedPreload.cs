@@ -184,7 +184,7 @@ public sealed partial class NativeReaderHost
 
     private void SchedulePaginatedPreload()
     {
-        if (!CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
+        if (SuspendCacheWarmup || !CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
             || _layout is not { IsComplete: true } || _options is null || _content is null
             || _paginatedNeighbors is null || _paginatedNeighbors.Center != _content.ChapterPath
             || _backgroundCompletionActive) return;

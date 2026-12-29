@@ -106,6 +106,7 @@ public sealed record MobilePreferences
     public bool PreviewTxtImport { get; init; }
     /// <summary>Prepare local reader caches after import while no reader is active.</summary>
     public bool PrecacheOnImport { get; init; } = true;
+    public ReaderCacheMode ReaderCacheMode { get; init; } = ReaderCacheMode.Smart;
     /// <summary>Explicit status choices; metadata remains authoritative when another device changes it.</summary>
     public Dictionary<string, int>? ManualBookReadingStatuses { get; init; }
     public bool CollectionsView { get; init; }
@@ -251,6 +252,9 @@ public sealed record MobilePreferences
         _ when Enum.IsDefined(value) => value,
         _ => MobilePageAnimation.Push
     };
+
+    public static ReaderCacheMode NormalizeReaderCacheMode(ReaderCacheMode mode) =>
+        Enum.IsDefined(mode) ? mode : ReaderCacheMode.Smart;
 
     public static ReaderTypographyMode NormalizeTypographyMode(ReaderTypographyMode mode) =>
         Enum.IsDefined(mode) ? mode : ReaderTypographyMode.Smart;
@@ -415,6 +419,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
                     OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, current.OnboardingAccepted),
                     UiLanguage = MobileUiLanguageService.NormalizePreference(current.UiLanguage),
                     UiFont = Enum.IsDefined(current.UiFont) ? current.UiFont : AppUiFont.KingHwaOldSong,
+                    ReaderCacheMode = MobilePreferences.NormalizeReaderCacheMode(current.ReaderCacheMode),
                     ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(current.ReaderTypographyMode),
                     ReaderFlowMode = MobilePreferences.NormalizeFlowMode(current.ReaderFlowMode),
                     ReaderPageTabMode = MobilePreferences.NormalizePageTabMode(current.ReaderPageTabMode),
@@ -466,6 +471,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
             OnboardingAccepted = Current.OnboardingAccepted || InstallationOnboardingState.IsCompleted(paths, changed.OnboardingAccepted),
             UiLanguage = MobileUiLanguageService.NormalizePreference(changed.UiLanguage),
             UiFont = Enum.IsDefined(changed.UiFont) ? changed.UiFont : AppUiFont.KingHwaOldSong,
+            ReaderCacheMode = MobilePreferences.NormalizeReaderCacheMode(changed.ReaderCacheMode),
             ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(changed.ReaderTypographyMode),
             ReaderFlowMode = MobilePreferences.NormalizeFlowMode(changed.ReaderFlowMode),
             ReaderPageTabMode = MobilePreferences.NormalizePageTabMode(changed.ReaderPageTabMode),

@@ -362,6 +362,7 @@ public partial class MainWindow
         StartReaderOpenTransition(card, requestedFile);
         try
         {
+            await StopDesktopReaderPruneAsync();
             await OpenBookCoreAsync(card, requestedFile, restoreProgress, initialLocation);
             if (_openReaderInZenMode && ReaderRoot.IsVisible && !_readerZenMode)
             {

@@ -130,11 +130,23 @@ internal sealed partial class IOSNativeFrontend
             if (shell.Services.BackgroundWork is { } background) background.Run(() => PauseReaderAndPublishWidgetsAsync(reader));
             else _ = PauseReaderAndPublishWidgetsAsync(reader);
         }));
+        // Do not purge for transient interruptions such as Control Center.
+        void TrimCaches(bool backgrounded)
+        {
+            if (_reader is { } reader) reader.TrimReaderCaches(backgrounded);
+            else NativeReaderHost.TrimSharedReaderCaches(clearAll: true);
+        }
+        _observers.Add(UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) =>
+        {
+            PauseWarmupForMemoryWarning();
+            TrimCaches(backgrounded: false);
+        }));
         _observers.Add(UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
         {
             checkAccountsOnActivation = true;
             shell.SetRealtimeSyncForeground(false);
             PauseReaderSurfaceRendering(_reader);
+            TrimCaches(backgrounded: true);
             shell.RequestBackgroundPendingSync();
         }));
 
@@ -562,6 +574,8 @@ internal sealed partial class IOSNativeFrontend
                         await _readerCacheWarmup.SetEnabledAsync(savedPreferences.PrecacheOnImport);
                         UpdateReaderCacheWarmupState();
                     }
+                    if (previous.ReaderCacheMode != savedPreferences.ReaderCacheMode)
+                        await ApplyReaderCacheModeAsync();
                     if (previous.UiLanguage != savedPreferences.UiLanguage || previous.UiFont != savedPreferences.UiFont)
                         _shell.UiLanguage?.Refresh();
                     if (previous.ThemeMode != savedPreferences.ThemeMode) _shell.ApplyThemeMode();

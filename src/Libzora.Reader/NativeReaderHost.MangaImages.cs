@@ -135,7 +135,8 @@ public sealed partial class NativeReaderHost
         var memory = GC.GetGCMemoryInfo();
         var pressure = memory.HighMemoryLoadThresholdBytes > 0
             && memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes * 0.9;
-        var budget = MangaImageBudget(OperatingSystem.IsIOS(), PowerSavingMode, memory.TotalAvailableMemoryBytes, pressure);
+        var budget = Math.Min(ImageBudget(ReadingCacheMode, true, OperatingSystem.IsIOS()),
+            MangaImageBudget(OperatingSystem.IsIOS(), PowerSavingMode, memory.TotalAvailableMemoryBytes, pressure));
         var single = IsSpread ? SingleMangaTransform(_pageIndex) : null;
         var scale = window.Scale * window.Zoom * MangaFit(_pageIndex).Scale * (single?.Scale ?? 1);
         var requests = new List<MangaRequest>();

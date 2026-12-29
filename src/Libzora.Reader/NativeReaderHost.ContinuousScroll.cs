@@ -204,7 +204,7 @@ public sealed partial class NativeReaderHost
     private void PreloadPreviousContinuousChapter()
     {
         _previousChapterPreviewCts?.Cancel();
-        if (!UsesContinuousChapterScroll || _content is null || _options is null) return;
+        if (SuspendCacheWarmup || !UsesContinuousChapterScroll || _content is null || _options is null) return;
         var paths = _scrollPreviousChapterPaths.Length > 0
             ? _scrollPreviousChapterPaths
             : string.IsNullOrWhiteSpace(_scrollPreviousChapterPath) ? Array.Empty<string>() : [_scrollPreviousChapterPath];

@@ -133,6 +133,7 @@ public partial class MainWindow
             finally
             {
                 Interlocked.Exchange(ref _readerCloseInProgress, 0);
+                ScheduleDesktopReaderPrune();
                 if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
                 {
                     // An in-flight pass schedules newer writes in its finally block.
@@ -355,6 +356,8 @@ public partial class MainWindow
         ReleaseReaderHost(activeHost, ReaderActiveHostSlot);
         if (!ReferenceEquals(activeHost, preloadHost))
             ReleaseReaderHost(preloadHost, ReaderPreloadHostSlot);
+        if (activeHost is NativeReaderHost || preloadHost is NativeReaderHost)
+            NativeReaderHost.TrimSharedReaderCaches(clearAll: _appSettings.ReaderCacheMode == ReaderCacheMode.Compact);
     }
 
     private void ReleaseReaderHost(IReaderHost? host, ContentControl slot)

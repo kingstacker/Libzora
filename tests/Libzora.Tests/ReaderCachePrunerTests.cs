@@ -1,3 +1,4 @@
+using Libzora.Core;
 using Libzora.Infrastructure;
 using SkiaSharp;
 using Xunit;
@@ -6,6 +7,93 @@ namespace Libzora.Tests;
 
 public sealed class ReaderCachePrunerTests
 {
+    [Theory]
+    [InlineData(ReaderCacheMode.Smart, 512, 16, 150, 5)]
+    [InlineData(ReaderCacheMode.Compact, 256, 8, 75, 2)]
+    [InlineData(ReaderCacheMode.Performance, 1024, 24, 300, 8)]
+    [InlineData((ReaderCacheMode)99, 512, 16, 150, 5)]
+    public void BudgetsUseBinaryMegabytesAndFallbackToSmart(ReaderCacheMode mode,
+        int desktopMiB, int desktopBooks, int mobileMiB, int mobileBooks)
+    {
+        var desktop = ReaderCachePruner.DesktopBudget(mode);
+        var mobile = ReaderCachePruner.MobileBudget(mode);
+        Assert.Equal(desktopMiB * 1024L * 1024, desktop.MaximumBytes);
+        Assert.Equal(desktopBooks, desktop.MaximumBooks);
+        Assert.Equal(mobileMiB * 1024L * 1024, mobile.MaximumBytes);
+        Assert.Equal(mobileBooks, mobile.MaximumBooks);
+    }
+
+    [Fact]
+    public void IncompleteAndBusyEntriesSurviveOrphanAndZeroBudgetPasses()
+    {
+        using var fixture = new PrunerFixture();
+        var hash = MakeHash('c');
+        var dir = fixture.EpubDir(hash);
+        var interrupted = fixture.WriteRelative($"data/reader-cache/{hash}/partial.xhtml", 5);
+        var fresh = fixture.WriteRelative($"data/reader-cache/{MakeHash('a')}/chapter.xhtml", 10);
+        var current = fixture.WriteRelative($"data/reader-cache/format-conversions/v4-azw3-{hash}.epub", 11);
+        var temp = fixture.WriteRelative($"data/reader-cache/format-conversions/.v4-azw3-{hash}-{Guid.NewGuid():N}.tmp.epub", 12);
+        var stale = DateTime.UtcNow.AddHours(-1);
+        Directory.SetLastWriteTimeUtc(dir, stale);
+        File.SetLastWriteTimeUtc(temp, stale);
+        var options = new ReaderCachePruneOptions(0, 0, new HashSet<string>());
+        using (ReaderCachePruner.Protect(dir))
+        using (ReaderCachePruner.Protect(current))
+        {
+            using (ReaderCachePruner.Protect(dir)) { }
+            var result = ReaderCachePruner.Prune(fixture.Paths, options);
+            Assert.Equal(0, result.FreedBytes);
+            Assert.True(File.Exists(interrupted));
+            Assert.True(File.Exists(current));
+            Assert.True(File.Exists(temp));
+        }
+        ReaderCachePruner.Prune(fixture.Paths, options);
+        Assert.False(File.Exists(interrupted));
+        Assert.False(File.Exists(current));
+        Assert.False(File.Exists(temp));
+        Assert.True(File.Exists(fresh));
+    }
+
+    [Fact]
+    public void GeneratedEpubHashSurvivesSourceCatalogMismatchButStillCountsTowardsBudget()
+    {
+        using var fixture = new PrunerFixture();
+        var hash = MakeHash('a');
+        fixture.CreateExtractedBook(hash, bytes: 1000, ageMinutes: 120);
+        var options = ReaderCachePruner.DesktopBudget(ReaderCacheMode.Smart) with
+        {
+            KnownBookHashes = new HashSet<string> { MakeHash('b') }, PruneUnknownExtractions = false
+        };
+        ReaderCachePruner.Prune(fixture.Paths, options);
+        Assert.True(Directory.Exists(fixture.EpubDir(hash)));
+        ReaderCachePruner.Prune(fixture.Paths, options with { MaximumBytes = 0 });
+        Assert.False(Directory.Exists(fixture.EpubDir(hash)));
+    }
+
+    [Fact]
+    public void OnlyManagedEntriesInActiveRegionAreRemoved()
+    {
+        using var fixture = new PrunerFixture();
+        var hash = MakeHash('b');
+        fixture.CreateExtractedBook(hash, bytes: 15, ageMinutes: 20);
+        var regional = AccountRegionPaths.ForRegion(fixture.Paths, AccountRegion.International);
+        var paths = new[]
+        {
+            fixture.WriteRelative($"regions/international/data/reader-cache/{hash}/chapter.xhtml", 10),
+            fixture.WriteRelative("data/library/original.epub", 10),
+            fixture.WriteRelative("data/dictionaries/dict.mdx", 10),
+            fixture.WriteRelative("data/reader-cache/offline-audio/part.mp3", 10),
+            fixture.WriteRelative("data/reader-cache/format-conversions/other.epub", 10),
+            fixture.WriteRelative($"data/reader-cache/format-conversions/v1-other-{hash}.epub", 10),
+            fixture.WriteRelative("data/reader-cache/format-conversions/other.ready", 10)
+        };
+        File.SetLastWriteTimeUtc(paths[^1], DateTime.UtcNow.AddDays(-2));
+        ReaderCachePruner.Prune(fixture.Paths, new ReaderCachePruneOptions(0, 0));
+        Assert.False(Directory.Exists(fixture.EpubDir(hash)));
+        Assert.True(Directory.Exists(regional.ReaderCache));
+        Assert.All(paths, path => Assert.True(File.Exists(path)));
+    }
+
     [Fact]
     public void PruneRemovesOrphansStaleVersionsAndEnforcesBookAndByteLimits()
     {
@@ -55,6 +143,22 @@ public sealed class ReaderCachePrunerTests
         Assert.True(result.RemovedEpubDirectories >= 3);
         Assert.Equal(2, result.RemovedFormatConversions);
         Assert.True(result.FreedBytes > 0);
+    }
+
+    [Fact]
+    public void PruneRefusesSymlinkInRegionalParent()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var fixture = new PrunerFixture();
+        using var external = new PrunerFixture();
+        var hash = MakeHash('a');
+        var linked = external.WriteRelative($"international/data/reader-cache/{hash}/chapter.xhtml", 20);
+        Directory.CreateDirectory(fixture.Paths.Root);
+        Directory.CreateSymbolicLink(Path.Combine(fixture.Paths.Root, "regions"), external.Paths.Root);
+        var region = AccountRegionPaths.ForRegion(fixture.Paths, AccountRegion.International);
+        var result = ReaderCachePruner.Prune(region, new ReaderCachePruneOptions(0, 0));
+        Assert.True(result.SkippedUnsafeRoot);
+        Assert.True(File.Exists(linked));
     }
 
     [Fact]

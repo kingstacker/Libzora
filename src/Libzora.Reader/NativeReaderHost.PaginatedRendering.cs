@@ -35,7 +35,7 @@ public sealed partial class NativeReaderHost
     private sealed record PagePixelScene(ChapterLayout Layout, Size Size, double Scale, long Revision);
 
     private PagePixelScene? GetPagePixelScene(double scale) =>
-        UseCachedPaginatedRendering && !_disposed && !IsScroll && !_settings.MangaMode
+        UseCachedPaginatedRendering && AllowRasterCache && !_disposed && !IsScroll && !_settings.MangaMode
         && !_composePending && _layout is { Pages.Count: > 0 } && _options is not null
         && _mangaZoom <= 1.01 && Bounds.Width >= 1 && Bounds.Height >= 1
             ? new(_layout, Bounds.Size, scale, _scrollPaintRevision)
@@ -59,7 +59,7 @@ public sealed partial class NativeReaderHost
         var scene = GetPagePixelScene(scale);
         var bytes = (long)pixelWidth * pixelHeight * 4;
         if (scene is null || _bitmap is null || bytes > int.MaxValue) return false;
-        _pagePixels ??= new NativeReaderPagePixelCache();
+        _pagePixels ??= new NativeReaderPagePixelCache(ReadingCacheMode == Core.ReaderCacheMode.Compact ? 16 * MiB : 32 * MiB);
         if (!_pagePixels.CanStore(bytes))
         {
             ClearPaginatedPixels();
@@ -112,14 +112,44 @@ public sealed partial class NativeReaderHost
         return _pagePixels.Store(page, pixels) ? pixels : null;
     }
 
+    private int? PaginatedPixelPrewarmTarget()
+    {
+        if (PowerSavingMode || SuspendCacheWarmup || ReadingCacheMode == Core.ReaderCacheMode.Compact
+            || _pagePixelScene is not { } scene || _pagePixels is not { } cache
+            || cache.Snapshot.Count == 3 || !cache.Contains(_pageIndex)
+            || !Equals(scene, GetPagePixelScene(CurrentScaling))) return null;
+
+        var direction = _pagePixelPrewarmDirection;
+        var preferred = _pageIndex + direction * PageStep;
+        if (CanTurn(direction) && !cache.Contains(preferred)) return preferred;
+
+        var opposite = _pageIndex - direction * PageStep;
+        if (!CanTurn(-direction) || cache.Contains(opposite)) return null;
+        if (cache.Contains(preferred))
+        {
+            // After a seek or visual reset both neighbours may be cold. Only fill
+            // the third slot if it cannot evict the preferred page.
+            var frameBytes = (long)_bitmapPixelWidth * _bitmapPixelHeight * 4;
+            if (!cache.CanAddWithoutEviction(frameBytes)) return null;
+            // Avoid a synchronous image decode for this extra idle paint.
+            var pages = scene.Layout.Pages;
+            if (pages[opposite].Images.Count != 0
+                || (IsSpread && opposite + 1 < pages.Count && pages[opposite + 1].Images.Count != 0)) return null;
+        }
+        return opposite;
+    }
+
     private void QueuePaginatedPixelPrewarm()
     {
-        if (_pagePixelScene is not { } scene || !Equals(scene, GetPagePixelScene(CurrentScaling))) return;
         // An unrelated redraw must not keep postponing or restarting prewarm.
-        if (_pagePixelPrewarmOrigin == _pageIndex && _pagePixelPrewarmTimer?.IsEnabled == true) return;
+        if (_pagePixelPrewarmTimer?.IsEnabled == true)
+        {
+            if (_pagePixelPrewarmOrigin == _pageIndex) return;
+            _pagePixelPrewarmTimer.Stop();
+        }
+        if (PaginatedPixelPrewarmTarget() is null) return;
         _pagePixelPrewarmOrigin = _pageIndex;
         _pagePixelPrewarmTimer ??= CreatePaginatedPixelPrewarmTimer();
-        _pagePixelPrewarmTimer.Stop();
         _pagePixelPrewarmTimer.Start();
     }
 
@@ -133,19 +163,14 @@ public sealed partial class NativeReaderHost
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            if (_pagePixelScene is not { } scene || _pageIndex != _pagePixelPrewarmOrigin
-                || !Equals(scene, GetPagePixelScene(CurrentScaling)) || _pagePixels is null) return;
-            // Never change the live page index/progress to paint a neighbour.
-            var target = _pageIndex + _pagePixelPrewarmDirection * PageStep;
-            if (target < 0 || target >= scene.Layout.Pages.Count)
-                target = _pageIndex - _pagePixelPrewarmDirection * PageStep;
-            if (target < 0 || target >= scene.Layout.Pages.Count || _pagePixels.Contains(target)
-                || (!scene.Layout.IsComplete && IsSpread && target + 1 >= scene.Layout.Pages.Count)) return;
+            if (_pageIndex != _pagePixelPrewarmOrigin || _pagePixelScene is not { } scene
+                || PaginatedPixelPrewarmTarget() is not { } target) return;
             try
             {
-                var width = (int)Math.Ceiling(scene.Size.Width * scene.Scale);
-                var height = (int)Math.Ceiling(scene.Size.Height * scene.Scale);
-                CreatePaginatedPixels(target, scene, width, height);
+                // One paint per idle interval. A turn cancels the second pass
+                // without ever changing the live page or reading position.
+                if (CreatePaginatedPixels(target, scene, _bitmapPixelWidth, _bitmapPixelHeight) is not null)
+                    QueuePaginatedPixelPrewarm();
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {

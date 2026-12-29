@@ -36,6 +36,19 @@ public sealed class ReaderAppearanceSettingsTests
         Assert.True(value.FibersEnabled);
     }
 
+    [Theory]
+    [InlineData("{}", ReaderCacheMode.Smart)]
+    [InlineData("{\"ReaderCacheMode\":-1}", ReaderCacheMode.Smart)]
+    [InlineData("{\"ReaderCacheMode\":99}", ReaderCacheMode.Smart)]
+    [InlineData("{\"ReaderCacheMode\":1}", ReaderCacheMode.Compact)]
+    [InlineData("{\"ReaderCacheMode\":2}", ReaderCacheMode.Performance)]
+    public void ReaderCacheModeIsLocalAndDefaultsToSmart(string json, ReaderCacheMode expected)
+    {
+        var settings = AppSettings.Normalize(JsonSerializer.Deserialize<AppSettings>(json));
+        Assert.Equal(expected, settings.ReaderCacheMode);
+        Assert.False(S3SyncService.HaveSyncedAppSettingsChanged(settings, settings with { ReaderCacheMode = ReaderCacheMode.Smart }));
+    }
+
     [Fact]
     public void TurningPaperOffRetainsIndependentFiberAndStrengthPreferences()
     {

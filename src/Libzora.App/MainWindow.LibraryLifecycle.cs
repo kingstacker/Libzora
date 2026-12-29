@@ -175,55 +175,78 @@ public partial class MainWindow
         }
     }
 
-    private int _desktopReaderMaintenanceStarted;
+    private CancellationTokenSource? _desktopReaderPruneCancellation;
+    private Task _desktopReaderPrune = Task.CompletedTask;
+    private long _nextDesktopReaderPrune;
+    private bool _desktopReaderCatalogChecked;
 
-    /// <summary>
-    /// Warms the shared native font pool and prunes stale/oversized reader
-    /// cache directories after startup settles so the first book opens faster
-    /// and desktop cache growth remains bounded.
-    /// </summary>
     private void ScheduleDesktopReaderMaintenance()
     {
-        if (Interlocked.Exchange(ref _desktopReaderMaintenanceStarted, 1) != 0) return;
         var token = _lifetimeCancellation.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(1500), token).ConfigureAwait(false);
+                await Task.Delay(1500, token).ConfigureAwait(false);
                 NativeReaderHost.WarmSharedFontLibrary();
-                token.ThrowIfCancellationRequested();
-
-                var allBooks = await _library.SearchAsync(cancellationToken: token).ConfigureAwait(false);
-                var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var book in allBooks)
-                {
-                    foreach (var file in book.Files)
-                    {
-                        if (!string.IsNullOrWhiteSpace(file.Sha256))
-                            knownHashes.Add(file.Sha256);
-                    }
-                }
-
-                var protectedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (_readerBookFile?.Sha256 is { Length: > 0 } activeSha)
-                    protectedHashes.Add(activeSha);
-
-                ReaderCachePruner.Prune(
-                    _paths,
-                    new ReaderCachePruneOptions(
-                        MaximumBytes: ReaderCachePruner.DefaultDesktopMaximumBytes,
-                        MaximumBooks: ReaderCachePruner.DefaultDesktopMaximumBooks,
-                        KnownBookHashes: knownHashes,
-                        ProtectedBookHashes: protectedHashes),
-                    token);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch
-            {
-                // Startup font warmup and cache pruning are best-effort.
-            }
+            catch { /* Optional font discovery. */ }
         }, token);
+        ScheduleDesktopReaderPrune();
+    }
+
+    private void ScheduleDesktopReaderPrune()
+    {
+        if (!_stage3Ready || _applicationShuttingDown || _lifetimeCancellation.IsCancellationRequested
+            || !_desktopReaderPrune.IsCompleted) return;
+        _desktopReaderPruneCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        _desktopReaderPrune = PruneDesktopReaderCacheAsync(_desktopReaderPruneCancellation.Token);
+    }
+
+    private async Task StopDesktopReaderPruneAsync()
+    {
+        _desktopReaderPruneCancellation?.Cancel();
+        await _desktopReaderPrune;
+    }
+
+    private async Task PruneDesktopReaderCacheAsync(CancellationToken token)
+    {
+        try
+        {
+            // Coalesce rapid closes into one trailing pass. Reading can cancel
+            // both the delay and the scan, even before _readerBookFile is set.
+            var delay = Math.Max(1500L, _nextDesktopReaderPrune - Environment.TickCount64);
+            await Task.Delay(TimeSpan.FromMilliseconds(delay), token);
+            if (_bookOpenInProgress != 0 || _readerBookFile is not null || _readerCloseInProgress != 0
+                || _dataRootMigrationInProgress || _backupBusy || _storageUsageBusy || _readingDataResetBusy) return;
+            var options = ReaderCachePruner.DesktopBudget(_appSettings.ReaderCacheMode);
+            await Task.Run(async () =>
+            {
+                // Only the first idle pass needs a full library query. Later
+                // closes enforce the disk limits without rebuilding the catalog.
+                if (!_desktopReaderCatalogChecked)
+                {
+                    var books = await _library.SearchAsync(cancellationToken: token).ConfigureAwait(false);
+                    var files = books.SelectMany(book => book.Files);
+                    options = options with
+                    {
+                        KnownBookHashes = files.Select(file => file.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                        PruneUnknownExtractions = !files.Any(file => file.Sha256.Length != 64
+                            || file.Format.TrimStart('.').ToLowerInvariant() is "azw3" or "mobi" or "txt")
+                    };
+                }
+                ReaderCachePruner.Prune(_paths, options, token);
+            }, token);
+            _desktopReaderCatalogChecked = true;
+            _nextDesktopReaderPrune = Environment.TickCount64 + (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch { /* Disk maintenance is best-effort. */ }
+        finally
+        {
+            _desktopReaderPruneCancellation?.Dispose();
+            _desktopReaderPruneCancellation = null;
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

@@ -60,7 +60,7 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json?v=20261215-plans8`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=20261229-editorial`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
       if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading)) {
@@ -512,6 +512,13 @@ function setupPreview() {
     if (reducedMotion.matches) settleAnimation();
   });
   buttons.forEach((button, index) => {
+    button.addEventListener("keydown", event => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      const nextIndex = (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[nextIndex].focus();
+      buttons[nextIndex].click();
+    });
     button.addEventListener("click", async () => {
       pending?.remove();
       pending = null;
@@ -567,6 +574,85 @@ function setupPreview() {
     });
   });
   selector.hidden = false;
+
+  // Editorial Lightbox for inspecting hero & iOS screenshots at full size.
+  const lightbox = document.querySelector("#screenshot-lightbox");
+  const lightboxImage = document.querySelector("#lightbox-image");
+  const lightboxCaption = document.querySelector("#lightbox-caption");
+  const lightboxPrev = document.querySelector("#lightbox-prev");
+  const lightboxNext = document.querySelector("#lightbox-next");
+  const lightboxClose = document.querySelector("#lightbox-close");
+  const zoomBtn = document.querySelector("#preview-zoom-btn");
+  const iosZoomBtn = document.querySelector("#ios-preview-zoom");
+
+  if (lightbox && lightboxImage && typeof lightbox.showModal === "function") {
+    let galleryMode = "hero";
+    let galleryIndex = 0;
+
+    const getHeroItem = index => {
+      const pic = pictures[index];
+      const img = pic?.querySelector("img");
+      const suffix = document.documentElement.lang.startsWith("zh") ? "Zh" : "En";
+      const src = img?.dataset[`src${suffix}`] || img?.src || "";
+      const alt = (img?.dataset.i18nAlt && currentCopy[img.dataset.i18nAlt]) || img?.alt || "";
+      const label = buttons[index]?.textContent?.trim() || "";
+      return { src, alt, caption: label ? `${label} — ${alt}` : alt };
+    };
+
+    const renderLightbox = () => {
+      const isHero = galleryMode === "hero";
+      if (lightboxPrev) lightboxPrev.hidden = !isHero;
+      if (lightboxNext) lightboxNext.hidden = !isHero;
+      if (isHero) {
+        const item = getHeroItem(galleryIndex);
+        lightboxImage.src = item.src;
+        lightboxImage.alt = item.alt;
+        if (lightboxCaption) lightboxCaption.textContent = item.caption;
+      } else {
+        const iosImg = iosZoomBtn?.querySelector("img");
+        const suffix = document.documentElement.lang.startsWith("zh") ? "Zh" : "En";
+        const src = (iosImg?.dataset[`src${suffix}`] || iosImg?.src || "").replace(/\.webp$/, ".png");
+        const alt = (iosImg?.dataset.i18nAlt && currentCopy[iosImg.dataset.i18nAlt]) || iosImg?.alt || "";
+        lightboxImage.src = src;
+        lightboxImage.alt = alt;
+        if (lightboxCaption) lightboxCaption.textContent = alt;
+      }
+    };
+
+    const openHeroLightbox = () => {
+      galleryMode = "hero";
+      galleryIndex = shownIndex;
+      renderLightbox();
+      if (!lightbox.open) lightbox.showModal();
+    };
+
+    const openIosLightbox = () => {
+      galleryMode = "ios";
+      renderLightbox();
+      if (!lightbox.open) lightbox.showModal();
+    };
+
+    const stepGallery = delta => {
+      if (galleryMode !== "hero") return;
+      galleryIndex = (galleryIndex + delta + pictures.length) % pictures.length;
+      renderLightbox();
+      buttons[galleryIndex]?.click();
+    };
+
+    pages.addEventListener("click", openHeroLightbox);
+    zoomBtn?.addEventListener("click", openHeroLightbox);
+    iosZoomBtn?.addEventListener("click", openIosLightbox);
+    lightboxPrev?.addEventListener("click", () => stepGallery(-1));
+    lightboxNext?.addEventListener("click", () => stepGallery(1));
+    lightboxClose?.addEventListener("click", () => lightbox.close());
+    lightbox.addEventListener("click", event => {
+      if (event.target === lightbox) lightbox.close();
+    });
+    lightbox.addEventListener("keydown", event => {
+      if (event.key === "ArrowLeft") { event.preventDefault(); stepGallery(-1); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); stepGallery(1); }
+    });
+  }
 }
 
 function setupNavigation() {
@@ -613,6 +699,8 @@ function setupQQGroupCopy() {
     const copy = currentCopy;
     try {
       await navigator.clipboard.writeText("1109898894");
+      button.classList.add("is-copied");
+      window.setTimeout(() => button.classList.remove("is-copied"), 1800);
       showStatus(copy.qqGroupCopied);
     } catch {
       showStatus(copy.qqGroupCopyFailed, true);
@@ -676,6 +764,24 @@ function setupMembershipRegions() {
   });
 }
 
+function setupJumpToDownloads() {
+  const downloads = document.querySelector("#downloads");
+  if (!downloads) return;
+  document.querySelectorAll("[data-jump-downloads]").forEach(trigger => {
+    trigger.addEventListener("click", event => {
+      event.preventDefault();
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+      downloads.classList.remove("is-highlighted");
+      void downloads.offsetWidth;
+      downloads.classList.add("is-highlighted");
+      const recommended = downloads.querySelector(".platform-download.is-recommended summary")
+        || downloads.querySelector(".platform-download summary");
+      window.setTimeout(() => recommended?.focus({ preventScroll: true }), reduced ? 0 : 420);
+    });
+  });
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   await applyLanguage(getStoredLanguage(), { persist: false });
   markRecommendedPlatform();
@@ -684,6 +790,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupQQGroupCopy();
   setupMembershipRegions();
   setupPlatformDownloads();
+  setupJumpToDownloads();
   setupLanguagePicker();
 
   document.querySelector("#language-select")?.addEventListener("change", async (event) => {

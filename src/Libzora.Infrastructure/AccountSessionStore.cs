@@ -163,12 +163,35 @@ internal sealed class AccountSessionStore(AppPaths paths, ISecretProtector prote
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private Dictionary<AccountRegion, RegionalAccountConnection> ReadConnections(PersistedAccountSettings settings)
+    internal async Task<RegionalAccountConnection?> RetryLockedSessionAsync(AccountRegion region,
+        RegionalAccountConnection pending, CancellationToken token)
+    {
+        // Re-read the current record and its revocation markers, never cached ciphertext.
+        // A different selection or authentication cannot finish this cold-start read.
+        try
+        {
+            var settings = await ReadSettingsAsync(token);
+            if (settings is null || settings.ActiveRegion is { } selected && selected != region) return null;
+            var latest = ReadConnections(settings, region).GetValueOrDefault(region);
+            if (latest is null || latest.ServerUrl != pending.ServerUrl
+                || latest.AuthenticationRevision != pending.AuthenticationRevision
+                || pending.AuthenticationRevision is null && latest.Revision != pending.Revision) return null;
+            return latest;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return pending; // An inaccessible file is still inconclusive.
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private Dictionary<AccountRegion, RegionalAccountConnection> ReadConnections(PersistedAccountSettings settings,
+        AccountRegion? onlyRegion = null)
     {
         var connections = new Dictionary<AccountRegion, RegionalAccountConnection>();
         foreach (var item in settings.Connections ?? [])
         {
-            if (item is null || !Enum.IsDefined(item.Region)) continue;
+            if (item is null || !Enum.IsDefined(item.Region) || onlyRegion is { } region && item.Region != region) continue;
             string server;
             try
             {

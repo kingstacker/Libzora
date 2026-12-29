@@ -133,17 +133,20 @@ public partial class MainWindow
             finally
             {
                 Interlocked.Exchange(ref _readerCloseInProgress, 0);
-                if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy)
+                if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
                 {
+                    // An in-flight pass schedules newer writes in its finally block.
+                    // Clear the reading delay before it computes that next deadline.
+                    var now = DateTimeOffset.UtcNow;
+                    _localSyncChanges.FlushDataDebounce(now);
                     if (_pendingRemoteSyncAfterReader)
                     {
                         _pendingRemoteSyncAfterReader = false;
                         _ = RunRemotePushS3SyncAsync();
                     }
-                    else if (HasPendingS3LocalChanges || _lastS3SyncAt is null
-                        || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30))
+                    else if (!_s3SyncBusy && (HasPendingS3LocalChanges || _lastS3SyncAt is null
+                        || now - _lastS3SyncAt >= TimeSpan.FromSeconds(30)))
                     {
-                        _localSyncChanges.FlushDataDebounce(DateTimeOffset.UtcNow);
                         _ = RunLifecycleS3SyncAsync();
                     }
                 }

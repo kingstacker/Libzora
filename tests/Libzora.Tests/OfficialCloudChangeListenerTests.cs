@@ -9,8 +9,10 @@ namespace Libzora.Tests;
 
 public sealed class OfficialCloudChangeListenerTests
 {
-    [Fact]
-    public async Task ListenerDeliversRemoteChangesFiltersOwnEchoAndStopsOnForbidden()
+    [Theory]
+    [InlineData(false)] // Clean EOF after an ordinary first connection.
+    [InlineData(true)]  // The first successful connection follows a failed open.
+    public async Task ListenerCatchesUpOnlyOnRetryAndFiltersOwnEcho(bool failFirstOpen)
     {
         var root = Path.Combine(Path.GetTempPath(), $"libzora-sse-listener-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -23,7 +25,7 @@ public sealed class OfficialCloudChangeListenerTests
 
             var received = new ConcurrentQueue<OfficialCloudChangeSignal>();
             var remoteReceived = new TaskCompletionSource<OfficialCloudChangeSignal>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var catchUpAttempts = new ConcurrentQueue<int>();
             var streamOpens = 0;
 
             using var listener = new OfficialCloudChangeListener(
@@ -37,6 +39,14 @@ public sealed class OfficialCloudChangeListenerTests
                 {
                     var attempt = Interlocked.Increment(ref streamOpens);
                     if (attempt == 1)
+                    {
+                        if (failFirstOpen) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(": keepalive\n\n", Encoding.UTF8, "text/event-stream")
+                        });
+                    }
+                    if (attempt == 2)
                     {
                         var sse = new StringBuilder()
                             .Append("event: ready\n")
@@ -55,26 +65,19 @@ public sealed class OfficialCloudChangeListenerTests
                         };
                         return Task.FromResult(response);
                     }
-                    if (attempt == 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                    {
-                        Content = new StringContent(": keepalive\n\n", Encoding.UTF8, "text/event-stream")
-                    });
-                    // Subsequent attempt returns 403 -> listener stops cleanly without looping.
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-                }, onReconnected: () => reconnected.TrySetResult());
+                }, onReconnected: () => catchUpAttempts.Enqueue(Volatile.Read(ref streamOpens)));
 
             var scope = new AccountChangeScope(Guid.NewGuid(), AccountRegion.International, "https://sandbox.example.invalid", 1);
             var localDevice = Guid.Parse("11111111-1111-1111-1111-111111111111").ToString("D");
             listener.Configure(active: true, scope: scope, localDeviceId: localDevice);
 
-            var signal = await remoteReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var signal = await remoteReceived.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(2L, signal.Seq);
             Assert.Equal("snapshot", signal.Reason);
             Assert.Equal("22222222222222222222222222222222", signal.SourceDeviceId);
             Assert.Single(received);
-
-            await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(8));
-            Assert.True(streamOpens >= 2);
+            Assert.Equal(2, Assert.Single(catchUpAttempts));
 
             // Configure(false) stops listener immediately.
             listener.Configure(active: false, scope: null, localDeviceId: null);

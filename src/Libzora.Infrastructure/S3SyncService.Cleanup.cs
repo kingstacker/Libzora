@@ -175,22 +175,30 @@ public sealed partial class S3SyncService : ISyncService
                 .Where(purge => purge.BookFileId is not null)
                 .Select(purge => purge.BookFileId!.Value)
                 .ToHashSet();
-            var affectedPeers = freshRemotes.Where(snapshot =>
+            (deviceObjects, blobObjects) = PartitionRevisionedObjects(after.Objects, devicePrefix, blobPrefixes);
+            // The purge fence mutates snapshots in place. Keep pinned heads intact for
+            // reference accounting and never force an archive by correcting them.
+            var protectedDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in deviceObjects)
+                if (item.Protected && TryReadSnapshotDeviceId(settings, item.Key, out var protectedId))
+                    protectedDevices.Add(protectedId);
+            var mutablePeers = freshRemotes.Where(snapshot => !protectedDevices.Contains(snapshot.DeviceId)).ToArray();
+            var affectedPeers = mutablePeers.Where(snapshot =>
                 snapshot.Books.Any(book => purgeBookIds.Contains(book.Id))
                 || snapshot.Files.Any(file => purgeBookIds.Contains(file.BookId)
                     && (wholeBookPurgeIds.Contains(file.BookId) || purgeFileIds.Contains(file.Id)))
                 || (snapshot.TrashItems ?? []).Any(item => purgeBookIds.Contains(item.BookId)))
                 .Select(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var oldReferences = freshRemotes.ToDictionary(snapshot => snapshot.DeviceId,
+            var oldReferences = mutablePeers.ToDictionary(snapshot => snapshot.DeviceId,
                 snapshot => CollectReferencedBlobKeys(settings, [snapshot]), StringComparer.OrdinalIgnoreCase);
-            EnforceTerminalPurgeFence(freshRemotes, purges);
+            EnforceTerminalPurgeFence(mutablePeers, purges);
             if (client is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true })
             {
                 // Re-encrypt the authenticated peer snapshot with only the terminal-purged
                 // rows removed. Keep every unrelated row and field. Its own ETag condition
                 // rejects a concurrently published restore/new book; a new list pins the result.
                 var corrected = false;
-                foreach (var remote in freshRemotes)
+                foreach (var remote in mutablePeers)
                     if (!oldReferences[remote.DeviceId].SetEquals(CollectReferencedBlobKeys(settings, [remote])))
                     {
                         remote.TerminalPurges = purges.ToArray();
@@ -200,7 +208,6 @@ public sealed partial class S3SyncService : ISyncService
                 if (corrected) continue;
             }
 
-            (deviceObjects, blobObjects) = PartitionRevisionedObjects(after.Objects, devicePrefix, blobPrefixes);
             var freshSnapshotsByDevice = BuildSnapshotsByDevice(freshRemotes, localDeviceId);
             initialSnapshots = freshSnapshotsByDevice;
 
@@ -355,7 +362,7 @@ public sealed partial class S3SyncService : ISyncService
         var deletedSnapshots = new HashSet<string>(StringComparer.Ordinal);
         var retiredKeys = new List<string>();
         foreach (var remoteObject in deviceObjects
-                     .Where(item => item.Key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)
+                     .Where(item => !item.Protected && item.Key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)
                          && item.LastModified is { } modified
                          && modified <= retiredBefore)
                      .OrderBy(item => item.LastModified))

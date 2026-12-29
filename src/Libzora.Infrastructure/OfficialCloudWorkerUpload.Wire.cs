@@ -99,29 +99,58 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     private async Task CompleteAsync(AccountChangeScope scope, Guid id, long bytes, CancellationToken token)
     {
+        var remainingWait = MaxRecoveryWait;
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 using var response = await ControlAsync(scope, HttpMethod.Post, "uploads/complete",
                     EncodeControl(new CloudWorkerId(id), CloudWorkerJson.Default.CloudWorkerId), token);
-                RequireStatus(response);
+                RequireStatus(response, reconcilingCompletion: attempt > 0);
                 if (response.StatusCode != HttpStatusCode.NoContent || !IsStrongObjectETag(response.Headers.ETag?.ToString()))
                     throw InvalidWire();
                 return;
             }
-            catch (TransientUploadException) when (!token.IsCancellationRequested)
+            catch (TransientUploadException error) when (!token.IsCancellationRequested)
             {
-                // Lost acknowledgement or 409 not-ready: reconcile once with the
-                // account-bound control plane; never publish from a Worker receipt.
-                var state = await StatusAsync(scope, id, bytes, token);
-                if (state.State == "ready") return;
-                if (attempt > 0 || state.CompletedParts!.Length != state.PartCount) throw;
+                // A not-ready response can leave a 30s completion lease. Respect
+                // Retry-After before even querying status. Never resend the parts.
+                while (true)
+                {
+                    if (error.RetryAfter is { } retry)
+                    {
+                        var wait = RecoveryWait(retry, attempt);
+                        if (wait > remainingWait) throw;
+                        await Task.Delay(wait, _clock, token);
+                        remainingWait -= wait;
+                    }
+                    var state = await StatusAsync(scope, id, bytes, token);
+                    if (state.State == "ready") return;
+                    if (attempt >= (error.RetryAfter is null ? 1 : 4)) throw;
+                    if (state.CompletedParts!.Length == state.PartCount) break;
+                    if (error.RetryAfter is null || state.State != "pending") throw;
+                    // A part receipt can still be settling. Poll within the same
+                    // retry budget instead of completing a known-incomplete upload.
+                    attempt++;
+                }
             }
         }
     }
 
-    internal static void RequireStatus(HttpResponseMessage response)
+    private static readonly TimeSpan MaxRecoveryWait = TimeSpan.FromMinutes(1);
+    private static TimeSpan RecoveryWait(TimeSpan minimum, int attempt)
+    {
+        var backoff = TimeSpan.FromSeconds(2 << Math.Min(3, attempt));
+        return backoff > minimum ? backoff : minimum;
+    }
+
+    private sealed class MultipartRecoveryPendingException(TimeSpan retryAfter)
+        : IOException(UiText.Get("云端对象正在处理，请稍后重试。"))
+    {
+        internal TimeSpan RetryAfter { get; } = retryAfter;
+    }
+
+    internal static void RequireStatus(HttpResponseMessage response, bool reconcilingCompletion = false)
     {
         if (response.IsSuccessStatusCode) return;
         SoftwareLog.ErrorWithoutMessage("sync.official.response", null, ("status", (int)response.StatusCode));
@@ -132,8 +161,15 @@ internal sealed partial class OfficialCloudWorkerUpload
         TimeSpan? delay = retry?.Delta ?? (retry?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
         if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
 
-        // No automatic retry that would ignore a server-provided delay. A caller
-        // can schedule a later explicit resume; the checkpoint remains intact.
+        // These are per-upload waits, not an account-wide throttle. A true 429
+        // or an unrelated conflict still follows the normal backoff path.
+        if (response.StatusCode == HttpStatusCode.Conflict)
+        {
+            if (code == "cloud_multipart_recovery_pending")
+                throw new MultipartRecoveryPendingException(delay ?? TimeSpan.Zero);
+            if (delay is not null && (code == "cloud_upload_not_ready" || reconcilingCompletion && code == "cloud_object_busy"))
+                throw new TransientUploadException(UiText.Get("云端对象正在处理，请稍后重试。"), delay);
+        }
         if (response.StatusCode == HttpStatusCode.TooManyRequests ||
             delay is not null && (int)response.StatusCode >= 400 && response.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
             throw new SyncRateLimitedException(code switch

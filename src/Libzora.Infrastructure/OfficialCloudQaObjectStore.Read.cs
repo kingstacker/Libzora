@@ -332,7 +332,7 @@ internal sealed partial class OfficialCloudQaObjectStore
 }
 
 internal sealed record OfficialCloudQaList(OfficialCloudQaRow[]? Objects, string? NextCursor);
-internal sealed record OfficialCloudQaRow(string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag);
+internal sealed record OfficialCloudQaRow(string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag, bool Protected = false);
 internal sealed record CloudDeltaPageWire(long? Cursor, bool? ResetRequired, CloudDeltaChangeWire[]? Changes);
 internal sealed record CloudDeltaChangeWire(long? Sequence, string? Key, bool? Deleted, string? CommitId = null);
 

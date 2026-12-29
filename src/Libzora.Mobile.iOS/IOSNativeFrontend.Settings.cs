@@ -18,6 +18,9 @@ internal sealed partial class IOSNativeFrontend
         Guid.Parse(Text(args, "expectedAccountId")), (AccountRegion)args.GetProperty("expectedRegion").GetInt32(),
         Text(args, "expectedServerUrl"), args.GetProperty("expectedSessionGeneration").GetInt64());
 
+    private static object AccountLogoutResult(bool revoked) => Data(("success", revoked),
+        ("message", revoked ? UiText.Get("已退出登录。") : UiText.Get("已在本机退出；服务器暂时不可用，远端会话将在到期后失效。")));
+
     private async Task<object> DispatchSettingsAsync(string command, JsonElement args, CancellationToken token)
     {
         if (command == "settings.speech.preview.stop")
@@ -146,8 +149,8 @@ internal sealed partial class IOSNativeFrontend
                     Guid.Parse(Text(args, "accountId")), (AccountRegion)args.GetProperty("region").GetInt32(), token,
                     ExpectedAccountScope(args));
             case "settings.account.logout":
-                var revoked = await modules.Accounts.Service.SignOutAsync(token);
-                return Data(("message", revoked ? UiText.Get("已退出登录。") : UiText.Get("已在本机退出；服务器暂时不可用，远端会话将在到期后失效。")));
+                var revoked = await modules.Accounts.Service.SignOutAsync(token, expectedScope: ExpectedAccountScope(args));
+                return AccountLogoutResult(revoked);
             case "settings.account.profile":
             {
                 AppleSignInCredential? credential = null;
@@ -317,7 +320,7 @@ internal sealed partial class IOSNativeFrontend
                 await modules.Accounts.Membership.ClaimTrialAsync(token, trialScope, displayedDays);
                 return MembershipSnapshot(await modules.Accounts.Membership.RefreshAsync(token, trialScope), DateTimeOffset.UtcNow);
             case "settings.membership.kick":
-                await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token);
+                await modules.Accounts.Membership.KickAsync(Guid.Parse(Text(args, "deviceId")), token, expectedScope: ExpectedAccountScope(args));
                 return Data(("message", UiText.Get("设备已退出登录。")));
 #if DEBUG
             case "settings.developer.toggle":

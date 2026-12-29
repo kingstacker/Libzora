@@ -13,10 +13,8 @@ public sealed partial class AppBackupService
 {
     private void MoveCurrentDataToRollback(string rollbackRoot, ImportJournal journal)
     {
-        foreach (var name in ManagedImportPaths)
+        foreach (var name in ReplacementPaths(journal))
         {
-            if (name == S3SyncSettingsPath && _accountScopedSync) continue;
-            if (name == ReadingMaterialCoversDirectory && !journal.ReplaceReadingMaterialCovers) continue;
             var source = Path.Combine(_paths.Data, name);
             if (!File.Exists(source) && !Directory.Exists(source)) continue;
             var backup = Path.Combine(rollbackRoot, name);

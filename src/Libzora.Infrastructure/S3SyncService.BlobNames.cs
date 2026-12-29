@@ -16,13 +16,21 @@ public sealed partial class S3SyncService
         IReadOnlyList<S3SyncSnapshot> remotes, bool createIfMissing)
     {
         if (settings.EncryptionKey.Length == 0) return;
+        var salts = CollectBlobNamingSalts(remotes, state, createIfMissing);
+        _blobNamingSession = new(salts, salts.Select(salt =>
+            CreateBlobNamingMaterial(settings.EncryptionKey, "LIBZORA-CUSTOM-OBJECTS3|" + salt)).ToArray());
+    }
+
+    private static string[] CollectBlobNamingSalts(IReadOnlyList<S3SyncSnapshot> snapshots,
+        S3SyncState? state = null, bool createIfMissing = false)
+    {
         // A custom store has no account ID. Keep its random salt in encrypted
         // snapshots, not in a key-derived public path or an overwriteable singleton
         // salt file. Union handles simultaneous first-device syncs without losing
         // either namespace; all later devices select the same canonical salt.
-        var sources = remotes.SelectMany(snapshot => snapshot.BlobNamingSalts ?? [])
-            .Concat(state.LastUploadedSnapshot?.BlobNamingSalts ?? [])
-            .Concat(state.PendingBlobNamingSalts ?? []);
+        var sources = snapshots.SelectMany(snapshot => snapshot.BlobNamingSalts ?? [])
+            .Concat(state?.LastUploadedSnapshot?.BlobNamingSalts ?? [])
+            .Concat(state?.PendingBlobNamingSalts ?? []);
         var salts = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var salt in sources)
         {
@@ -33,8 +41,7 @@ public sealed partial class S3SyncService
         }
         if (salts.Count == 0 && createIfMissing)
             salts.Add(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
-        _blobNamingSession = new(salts.ToArray(), salts.Select(salt =>
-            CreateBlobNamingMaterial(settings.EncryptionKey, "LIBZORA-CUSTOM-OBJECTS3|" + salt)).ToArray());
+        return salts.ToArray();
     }
 
     private BlobNamingMaterial CreateBlobNamingMaterial(string passphrase, string identity)

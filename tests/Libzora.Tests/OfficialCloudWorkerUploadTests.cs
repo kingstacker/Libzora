@@ -482,6 +482,7 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
         public bool AdvertiseWorker { get; init; } = true;
         public string? Fault { get; set; }
         public bool PauseSecond { get; set; }
+        public Func<string, string?, HttpResponseMessage?>? OnControl { get; set; }
         public bool PreservePendingInitialization { get; init; }
         public bool HonorRequestedPartBytes { get; init; }
         public int? LastRequestedPartBytes { get; private set; }
@@ -533,6 +534,9 @@ public sealed partial class OfficialCloudWorkerUploadTests : IDisposable
                 Assert.Empty(request.Content.Headers.ContentEncoding);
                 Assert.False(request.Headers.TransferEncodingChunked ?? false);
             }
+            if (OnControl is { } intercept && intercept(request.RequestUri.AbsolutePath,
+                    request.Content is null ? null : await request.Content.ReadAsStringAsync(token)) is { } reply)
+                return reply;
             switch (request.RequestUri.AbsolutePath)
             {
                 case "/api/cloud-sync/status":

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Libzora.Core;
 
 namespace Libzora.Infrastructure;
@@ -11,8 +12,11 @@ public enum CloudRestoreMode { Merge, Replace, Selected, AdoptLatest }
 
 public sealed partial class S3SyncService
 {
+    private sealed record RestoredPreference(PreferenceGroup Group, S3SyncAppSettings App, S3AppSettingStamp Stamp);
+    private sealed record RestoredAppVersions(string DeviceId, string StorageIdentity, Dictionary<string, S3AppSettingStamp> Versions);
     private sealed record PreparedRestore(string Archive, string Digest, string SettingsDigest,
-        LocalSyncPreflight Revision, List<LocalFileTarget> Targets, List<S3SyncLocalFileProof> Files, S3SyncSettings Owner);
+        LocalSyncPreflight Revision, List<LocalFileTarget> Targets, List<S3SyncLocalFileProof> Files,
+        S3SyncStoredSettings Target, AccountChangeScope? Scope, List<RestoredPreference> Preferences);
     private PreparedRestore? _preparedRestore;
 
     public async Task<AppBackupImportResult> ImportPreparedCloudRestoreAsync(AppBackupService backups,
@@ -23,20 +27,70 @@ public sealed partial class S3SyncService
         {
             var pending = _preparedRestore;
             if (pending is null || pending.Archive != Path.GetFullPath(archive)) throw HistoryChanged();
-            var result = await backups.ImportValidatedAsync(archive, async ct =>
+            var restore = new AppBackupService.CloudRestoreImport(_paths.Data, async ct =>
             {
-                await RequireCurrentOwnerAsync(pending.Owner, ct);
+                // Import holds both the root writer lock and SettingsWriteLock.
+                var current = await _appSettingsStore.LoadAsync(ct);
                 if (await Hashing.Sha256Async(archive, ct) != pending.Digest
                     || await ReadLocalSyncPreflightAsync(ct) != pending.Revision
-                    || await TryReadCurrentSettingsDigestAsync(ct) != pending.SettingsDigest)
+                    || ComputeSyncedSettingsDigest(ProjectAppSettings(current)) != pending.SettingsDigest)
                     throw LateRestoreEdit();
                 var observed = await ObserveLocalFilesAsync(pending.Targets, pending.Files, ct);
                 if (observed is null || !LocalFileProofsEqual(pending.Files, observed)) throw LateRestoreEdit();
-            }, token, progress);
+                return RestorePreferences(pending, current);
+            }, ct => AcquireRestoreOwnerAsync(pending.Target, pending.Scope, ct));
+            var result = await backups.ImportValidatedAsync(archive, restore, token, progress);
             _preparedRestore = null;
             return result;
         }
         finally { _syncGate.Release(); }
+    }
+
+    private async Task<IDisposable?> AcquireRestoreOwnerAsync(S3SyncStoredSettings target, AccountChangeScope? scope,
+        CancellationToken token)
+    {
+        var saved = await _settingsStore.LoadAsync(token, initializeIfMissing: false);
+        if (saved.Suspended || !saved.Settings.Enabled || saved.DeviceId != target.DeviceId
+            || !SameSavedProfile(saved.Settings, target.Settings)) throw HistoryChanged();
+        if (_accounts is null) return null;
+        if (scope is null || scope.Region != _dataRegion || scope.AccountId != target.Settings.AccountUserId
+            || scope.Region != target.Settings.AccountRegion || scope.ServerUrl != target.Settings.AccountServerUrl)
+            throw HistoryChanged();
+        return await _accounts.AcquireCloudRestoreScopeAsync(scope, token);
+    }
+
+    // A historical replacement can intentionally restore an older value (including a
+    // default). Compare versions only among the cloud heads, never against scratch
+    // defaults or this device's pre-restore preference timestamps.
+    private static List<RestoredPreference> SelectRestorePreferences(IReadOnlyList<S3SyncSnapshot> snapshots)
+    {
+        var result = new List<RestoredPreference>();
+        foreach (var group in PreferenceGroups)
+        {
+            RestoredPreference? winner = null;
+            foreach (var snapshot in snapshots)
+            {
+                if (snapshot.Settings is not { } settings || group.Digest(settings.App) is not { } digest) continue;
+                var stamp = ReadStamp(settings, group.Name, digest, snapshot.DeviceId);
+                if (winner is null || stamp.WinsOver(winner.Stamp)) winner = new(group, settings.App, stamp);
+            }
+            if (winner is not null) result.Add(winner);
+        }
+        return result;
+    }
+
+    private AppBackupService.RestoredPreferences RestorePreferences(PreparedRestore pending, AppSettings current)
+    {
+        if (pending.Preferences.Count == 0) return new(null, null, null);
+        var merged = current;
+        foreach (var preference in pending.Preferences) merged = preference.Group.Apply(merged, preference.App);
+        merged = AppSettings.Normalize(merged);
+        var versions = new RestoredAppVersions(pending.Target.DeviceId, BuildStorageIdentity(pending.Target.Settings),
+            pending.Preferences.ToDictionary(p => p.Group.Name, p => p.Stamp, StringComparer.Ordinal));
+        var ticks = versions.Versions.Values.Max(stamp => S3SyncVersion.PhysicalTicks(stamp.Version, default));
+        return new(HaveSyncedAppSettingsChanged(current, merged) ? merged : null,
+            ticks > DateTimeOffset.UnixEpoch.UtcTicks ? new DateTimeOffset(ticks, TimeSpan.Zero) : null,
+            JsonSerializer.Serialize(versions, JsonOptions));
     }
 
     private static InvalidOperationException LateRestoreEdit() => new(UiText.Get("本机已有新修改，未覆盖书库。请刷新历史快照。"));
@@ -95,9 +149,14 @@ public sealed partial class S3SyncService
             context.View.SharedBytes, context.NeedsLocalRestore, context.View.Items.Select(item =>
                 new CloudVersion(item.Id, item.CreatedAt, item.Kind, item.Bytes)).ToArray())), token);
 
-    public async Task PinCloudVersionAsync(S3SyncStoredSettings target, CancellationToken token = default)
+    public async Task PinCloudVersionAsync(S3SyncStoredSettings target, CancellationToken token = default,
+        Func<S3SyncResult, Task>? onSyncApplied = null)
     {
+        if (target.Suspended || target.Settings is not { Enabled: true, Provider: SyncProvider.OfficialCloud }) throw HistoryChanged();
         var result = await SyncAsync(target.DeviceId, target.Settings, cancellationToken: token);
+        // Sync has committed local changes and released its gate. Notify the UI
+        // before pinning can fail, including when only part of the sync completed.
+        if (onSyncApplied is not null) await onSyncApplied(result);
         if (result.IsPartial) throw HistoryChanged();
         await WithHistoryAsync(target, async context =>
         {
@@ -173,17 +232,28 @@ public sealed partial class S3SyncService
                 || !string.Equals(existing.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))) throw HistoryChanged();
         result.Books = result.Books.UnionBy(old.Books.Where(b => chosen.Contains(b.Id)), b => b.Id).ToList();
         result.Files = result.Files.UnionBy(old.Files.Where(f => chosen.Contains(f.BookId)), f => f.Id).ToList();
-        result.Annotations = result.Annotations.UnionBy(old.Annotations.Where(x => chosen.Contains(x.BookId)), x => x.Id).ToList();
+        // Annotations outlive library membership, even on older snapshots without archived metadata.
+        result.Annotations = result.Annotations.UnionBy(old.Annotations.Where(x => selected is null || x.BookId == selected), x => x.Id).ToList();
+        if (selected is null)
+        {
+            var archived = result.Annotations.Select(x => x.BookId).ToHashSet();
+            archived.ExceptWith(result.Books.Select(x => x.Id));
+            result.ReadingMaterialBooks = result.ReadingMaterialBooks.UnionBy(
+                old.ReadingMaterialBooks.Where(x => archived.Contains(x.Id)), x => x.Id).ToList();
+        }
         result.Bookmarks = result.Bookmarks.UnionBy(old.Bookmarks.Where(x => chosen.Contains(x.BookId)), x => x.Id).ToList();
         result.BookReflections = result.BookReflections.UnionBy(old.BookReflections.Where(x => chosen.Contains(x.BookId)), x => x.BookId).ToList();
-        result.Progress = result.Progress.UnionBy(old.Progress.Where(x => chosen.Contains(x.BookId)), x => x.BookFileId).ToList();
+        if (current.ReadingDataReset == old.ReadingDataReset)
+        {
+            result.Progress = result.Progress.UnionBy(old.Progress.Where(x => chosen.Contains(x.BookId)), x => x.BookFileId).ToList();
+            result.ReadingStats = result.ReadingStats.UnionBy(old.ReadingStats.Where(x => chosen.Contains(x.BookId)), x => x.BookFileId).ToList();
+        }
         result.Layouts = result.Layouts.UnionBy(old.Layouts.Where(x => chosen.Contains(x.BookId)), x => x.BookFileId).ToList();
-        result.ReadingStats = result.ReadingStats.UnionBy(old.ReadingStats.Where(x => chosen.Contains(x.BookId)), x => x.BookFileId).ToList();
         var memberships = old.CollectionItems.Where(x => chosen.Contains(x.BookId)).ToList();
         var shelves = memberships.Select(x => x.CollectionId).ToHashSet();
         result.Collections = result.Collections.UnionBy(old.Collections.Where(x => shelves.Contains(x.Id)), x => x.Id).ToList();
         result.CollectionItems = result.CollectionItems.UnionBy(memberships, x => (x.BookId, x.CollectionId)).ToList();
-        result.BlobNamingSalts = (current.BlobNamingSalts ?? []).Union(old.BlobNamingSalts ?? []).Order(StringComparer.Ordinal).ToArray();
+        result.BlobNamingSalts = CollectBlobNamingSalts([current, old]);
         result.ReadingMaterialBooks.RemoveAll(x => chosen.Contains(x.Id));
         var live = GetSnapshotEntityVersions(result);
         result.Tombstones.RemoveAll(x => live.ContainsKey(VersionKey(x.EntityType, NormalizeTombstoneKey(x.EntityType, x.Key))));
@@ -239,7 +309,7 @@ public sealed partial class S3SyncService
             Directory.CreateDirectory(_paths.Backups);
             await new AppBackupService(paths, protector).ExportEncryptedAsync(
                 Path.Combine(_paths.Backups,$"before-cloud-restore-{Guid.NewGuid():N}.libzora"),
-                context.Target.Settings.EncryptionKey,context.Token);
+                context.Target.Settings.EncryptionKey, context.Token, libraryOnly: true);
 
             void CopyDirectory(string from, string to)
             {
@@ -271,13 +341,28 @@ public sealed partial class S3SyncService
             if (!Enum.IsDefined(mode) || context.View.Cursor != cursor || context.View.Epoch != epoch
                 || adopt != context.NeedsLocalRestore || (mode == CloudRestoreMode.Selected) != selected.HasValue
                 || File.Exists(archive)) throw HistoryChanged();
+            _preparedRestore = null;
+            AccountChangeScope? scope = null;
+            if (_accounts is not null)
+            {
+                var account = await _accounts.GetStatusAsync(cancellationToken: ct);
+                if (!account.IsLoggedIn || account.RequiresDataRestart) throw HistoryChanged();
+                scope = new(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+                using var owner = await AcquireRestoreOwnerAsync(context.Target, scope, ct);
+            }
             S3SyncSnapshot? desired = null;
             if (!adopt)
             {
                 await RequireConvergedHistoryAsync(context);
                 var old = await ReadVersionAsync(context, source);
-                desired = mode == CloudRestoreMode.Replace ? CloneCloudDeltaSnapshot(old)
-                    : MergeHistory(context.State.LastUploadedSnapshot!, old, selected);
+                var current = context.State.LastUploadedSnapshot!;
+                if (mode == CloudRestoreMode.Replace)
+                {
+                    desired = CloneCloudDeltaSnapshot(old);
+                    // Retain newer namespaces for revision-pinned cleanup after protection versions expire.
+                    desired.BlobNamingSalts = CollectBlobNamingSalts([current, old]);
+                }
+                else desired = MergeHistory(current, old, selected);
                 desired.DeviceId = context.State.DeviceId;
                 desired.CreatedAt = DateTimeOffset.UtcNow;
                 ValidateCloudDeltaSnapshot(desired);
@@ -285,7 +370,6 @@ public sealed partial class S3SyncService
             // Capture local inputs before downloading. The eventual import
             // rechecks them under its exclusive data lock, including the file
             // contents and preferences not tracked by SQLite.
-            _preparedRestore = null;
             await using (var db = await OpenDatabaseConnectionAsync(ct)) await EnsureLocalMutationTrackingAsync(db, ct);
             var localView = adopt ? await CaptureSnapshotAsync(context.State.DeviceId, context.State.Tombstones, ct)
                 : context.State.LastUploadedSnapshot!;
@@ -304,9 +388,11 @@ public sealed partial class S3SyncService
                 var protector = new NoStoredSecrets();
                 var engine = new S3SyncService(paths, protector, _providers);
                 var download = settings with { DownloadBookFilesOnSync = true };
-                await engine.ReadBackupSnapshotsAsync(context.Store, download, ct, selected: desired);
+                List<RestoredPreference> preferences = [];
+                await engine.ReadBackupSnapshotsAsync(context.Store, download, ct, selected: desired,
+                    restorePreferences: snapshots => preferences = SelectRestorePreferences(snapshots));
                 await engine.SetLibraryEpochAsync(DeltaScope(settings), adopt ? epoch : checked(epoch + 1), ct);
-                await new AppBackupService(paths, protector).ExportEncryptedAsync(archive, settings.EncryptionKey, ct);
+                await new AppBackupService(paths, protector).ExportEncryptedAsync(archive, settings.EncryptionKey, ct, libraryOnly: true);
                 if (await ReadLocalSyncPreflightAsync(ct) != revision || await TryReadCurrentSettingsDigestAsync(ct) != digest)
                     throw HistoryChanged();
                 if (desired is not null)
@@ -317,7 +403,7 @@ public sealed partial class S3SyncService
                     await UploadSnapshotAsync(context.Store, settings, desired, ct);
                 }
                 _preparedRestore = new(Path.GetFullPath(archive), await Hashing.Sha256Async(archive, ct), digest,
-                    revision, targets, observed, settings);
+                    revision, targets, observed, context.Target, scope, preferences);
                 return true;
             }
             finally { scratch.Delete(recursive: true); }

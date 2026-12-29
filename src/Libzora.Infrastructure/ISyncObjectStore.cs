@@ -72,6 +72,8 @@ public interface ISyncRevisionedCleanupStore
 public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified, long? SizeBytes = null)
 {
     public string? ETag { get; init; }
+    /// <summary>Cleanup must read this head and retain its references without rewriting or retiring it.</summary>
+    public bool Protected { get; init; }
     internal bool HasVersion => !string.IsNullOrWhiteSpace(ETag) && !ETag.StartsWith("W/", StringComparison.OrdinalIgnoreCase);
 }
 

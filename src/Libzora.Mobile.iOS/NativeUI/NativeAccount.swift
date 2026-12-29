@@ -40,7 +40,8 @@ struct NativeAccountPage: View {
     @State private var appleLinkSheetMode: NativeAppleLinkSheet.Mode?
     @State private var appleStatus = ""
     @State private var appleStatusIsError = false
-    @State private var confirmSignOut = false
+    @State private var signOutScope: NativeAccountScope?
+    @State private var accountLoadGeneration = 0
     @State private var showingEditProfile = false
     @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
@@ -57,7 +58,6 @@ struct NativeAccountPage: View {
     @State private var loading = true
     @State private var signingOut = false
     @State private var status = ""
-    @State private var signOutTask: Task<Void, Never>?
     @State private var emailTask: Task<Void, Never>?
 
     private var emailCountdownDeadline: Date? {
@@ -89,11 +89,13 @@ struct NativeAccountPage: View {
             title: store.account?.isLoggedIn == true ? L("用户账号") : "",
             backIdentifier: "account.back"
         )
-        .alert(L("退出登录？"), isPresented: $confirmSignOut) {
-            Button(L("退出登录"), role: .destructive) { signOut() }
+        .alert(L("退出登录？"),
+               isPresented: Binding(get: { signOutScope != nil }, set: { if !$0 { signOutScope = nil } }),
+               presenting: signOutScope) { scope in
+            Button(L("退出登录"), role: .destructive) { signOut(scope) }
                 .accessibilityIdentifier("account.logout.confirm")
             Button(L("取消"), role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(L("退出后将暂停当前账号的云端同步，本机书库和阅读进度不受影响。"))
         }
         .sheet(item: $appleLinkSheetMode) { mode in
@@ -156,7 +158,8 @@ struct NativeAccountPage: View {
             emailStatus = ""; emailStatusIsError = false
             appleStatus = ""; appleStatusIsError = false
             appleLinkSheetMode = nil
-            confirmSignOut = false
+            signOutScope = nil
+            status = ""
         }
         .onAppear {
             let state = UIApplication.shared.applicationState
@@ -169,7 +172,6 @@ struct NativeAccountPage: View {
             membershipForeground.observe(.didEnterBackground)
         }
         .onDisappear {
-            signOutTask?.cancel()
             emailTask?.cancel()
             emailBusy = false
         }
@@ -193,8 +195,13 @@ struct NativeAccountPage: View {
                 restartNotice
                 NativeMembershipSections(store: store, membershipReads: membershipReads, cloudPurchase: store.cloudPurchase,
                     membershipReadKey: key, paidCatalogAvailable: catalogAvailable,
-                    onSignOut: { confirmSignOut = true },
-                    onRefreshAccount: { Task { await loadRemovalOptions() } },
+                    onSignOut: { signOutScope = account.scope },
+                    onRefreshAccount: {
+                        guard !Task.isCancelled, account.scope == store.account?.scope, !signingOut else { return }
+                        async let options: Void = loadRemovalOptions()
+                        await load()
+                        await options
+                    },
                     signingOut: signingOut, accountStatus: status) {
                     accountSecuritySection
                 }
@@ -356,30 +363,51 @@ struct NativeAccountPage: View {
     }
 
     private func load() async {
+        accountLoadGeneration += 1
+        let generation = accountLoadGeneration
+        let account = store.account
+        status = ""
         defer { loading = false }
         do {
             try await store.reloadAccount(validate: true)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == accountLoadGeneration, !signingOut else { return }
             try? await store.reloadAccount()
+            guard !Task.isCancelled, generation == accountLoadGeneration, !signingOut,
+                  account?.scope == store.account?.scope, account?.region == store.account?.region,
+                  account?.sessionGeneration == store.account?.sessionGeneration else { return }
             status = error.localizedDescription
         }
     }
 
-    private func signOut() {
-        guard !signingOut else { return }
+    private func signOut(_ scope: NativeAccountScope) {
+        guard !signingOut, store.account?.scope == scope else { return }
         emailTask?.cancel()
         emailBusy = false
         signingOut = true; status = ""
-        signOutTask = Task {
+        // Replacing the signed-in form must not cancel the pending revocation reply.
+        Task {
             defer { signingOut = false }
+            guard !Task.isCancelled, store.account?.scope == scope else { return }
             do {
-                let _: MessageResult = try await store.request("settings.account.logout")
+                let result: MessageResult = try await store.request("settings.account.logout", scope.bridgeArguments)
+                if !Task.isCancelled, result.success == false, acceptsSignOutReply(scope) {
+                    store.showToast(result.message)
+                }
                 try await store.reloadAccount()
-                guard !Task.isCancelled else { return }
-                status = ""
-            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            } catch {
+                guard !Task.isCancelled, acceptsSignOutReply(scope) else { return }
+                status = error.localizedDescription
+            }
         }
+    }
+
+    // Local sign-out is published before the server responds. A later login must
+    // never receive a previous session's warning or error.
+    private func acceptsSignOutReply(_ scope: NativeAccountScope) -> Bool {
+        guard let current = store.account else { return false }
+        return current.scope == scope || (!current.isLoggedIn && current.region == scope.region
+            && current.serverUrl == scope.serverUrl && current.sessionGeneration == scope.sessionGeneration + 1)
     }
 
     @ViewBuilder private var accountSecuritySection: some View {

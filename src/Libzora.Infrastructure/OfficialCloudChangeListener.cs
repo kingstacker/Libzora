@@ -142,12 +142,12 @@ public sealed class OfficialCloudChangeListener : IDisposable
         try { token = owner.Token; } catch (ObjectDisposedException) { return; }
         var origin = new Uri(OfficialCloudEndpoints.Control(_accounts.OfficialCloudUsesSandbox) + "/");
         var attempt = 0;
-        var hadConnected = false;
 
         try
         {
             var localAccountDeviceId = await TryGetLocalAccountDeviceIdAsync(token).ConfigureAwait(false);
-            while (!token.IsCancellationRequested)
+            // Both a failed initial open and a clean EOF leave a gap in the event stream.
+            for (var isRetry = false; !token.IsCancellationRequested; isRetry = true)
             {
                 var connectedAt = DateTimeOffset.UtcNow;
                 var stopLoop = false;
@@ -167,13 +167,11 @@ public sealed class OfficialCloudChangeListener : IDisposable
 
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
+                        token.ThrowIfCancellationRequested();
                         connectedAt = DateTimeOffset.UtcNow;
-                        // A clean EOF also leaves a gap in the event stream.
-                        var wasReconnect = hadConnected;
-                        hadConnected = true;
                         attempt = 0;
                         _isConnected = true;
-                        if (wasReconnect)
+                        if (isRetry)
                         {
                             try { _onReconnected?.Invoke(); }
                             catch { }

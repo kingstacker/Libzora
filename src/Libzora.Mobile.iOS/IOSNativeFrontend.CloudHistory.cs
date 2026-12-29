@@ -30,7 +30,11 @@ internal sealed partial class IOSNativeFrontend
         if (_reader is not null) throw new InvalidOperationException(UiText.Get("请先返回书库"));
         if (command == "settings.sync.history.pin")
         {
-            await service.PinCloudVersionAsync(target, token);
+            await service.PinCloudVersionAsync(target, token, result =>
+            {
+                OnNativeSyncApplied(result);
+                return Task.CompletedTask;
+            });
             return Data();
         }
         var id = Guid.Parse(Text(args, "id"));

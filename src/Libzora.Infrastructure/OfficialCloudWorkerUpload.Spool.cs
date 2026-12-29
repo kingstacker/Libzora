@@ -51,7 +51,10 @@ internal sealed partial class OfficialCloudWorkerUpload
 
     // Immutable encrypted blob names are HMAC-bound to their source hash.
     // A new encryption nonce must not prevent resuming that exact old envelope.
-    internal async Task<Guid?> FindCheckpointAsync(AccountChangeScope scope, string key, bool createOnly, string? ifMatch, CancellationToken token)
+    internal async Task<Guid?> FindCheckpointAsync(AccountChangeScope scope, string key, bool createOnly, string? ifMatch, CancellationToken token) =>
+        (await FindCheckpointInfoAsync(scope, key, createOnly, ifMatch, token))?.OperationId;
+
+    internal async Task<CloudWorkerResume?> FindCheckpointInfoAsync(AccountChangeScope scope, string key, bool createOnly, string? ifMatch, CancellationToken token)
     {
         if (!Directory.Exists(_spool)) return null;
         RejectLink(_spool);
@@ -66,8 +69,7 @@ internal sealed partial class OfficialCloudWorkerUpload
             try
             {
                 using var lease = OpenLease(directory);
-                _ = await ReadManifestAsync(directory, scope, id, key, createOnly, ifMatch, token);
-                return id;
+                return await ReadManifestAsync(directory, scope, id, key, createOnly, ifMatch, token);
             }
             catch (Exception error) when (error is IOException or InvalidDataException) { }
         }
@@ -146,12 +148,28 @@ internal sealed partial class OfficialCloudWorkerUpload
         CloudWorkerResume manifest, string key, bool createOnly, string? ifMatch, int? preferredPartBytes, CancellationToken token)
     {
         bool? includeFirstPart = preferredPartBytes is > 0 && manifest.Bytes <= preferredPartBytes ? true : null;
-        using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
-            EncodeControl(new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch, preferredPartBytes, includeFirstPart),
-                CloudWorkerJson.Default.CloudWorkerInit), token);
-        var status = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
-        await SaveManifestAsync(directory, manifest with { UploadId = status.UploadId }, token);
-        return status;
+        var request = new CloudWorkerInit(manifest.OperationId, key, manifest.Bytes, createOnly, ifMatch, preferredPartBytes, includeFirstPart);
+        var remainingWait = MaxRecoveryWait;
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var init = await ControlAsync(scope, HttpMethod.Post, "uploads/init",
+                    EncodeControl(request, CloudWorkerJson.Default.CloudWorkerInit), token);
+                var status = await ReadStatusAsync(init, manifest.Bytes, expectedId: null, token);
+                await SaveManifestAsync(directory, manifest with { UploadId = status.UploadId }, token);
+                return status;
+            }
+            catch (MultipartRecoveryPendingException error) when (attempt < 5)
+            {
+                // Cover the server's 45s observation window without creating a
+                // second operation. Only a verified terminal view permits that.
+                var wait = RecoveryWait(error.RetryAfter, attempt);
+                if (wait > remainingWait) throw;
+                await Task.Delay(wait, _clock, token);
+                remainingWait -= wait;
+            }
+        }
     }
 
     private string OperationDirectory(Guid id) => Path.Combine(_spool, id.ToString("N"));
@@ -325,4 +343,7 @@ internal sealed partial class OfficialCloudWorkerUpload
 }
 
 internal sealed record CloudWorkerResume(int Version, Guid OperationId, string BoundOperation, string CipherSha256,
-    long Bytes, DateTimeOffset CreatedAt, Guid? UploadId);
+    long Bytes, DateTimeOffset CreatedAt, Guid? UploadId, string? DeltaCommitFingerprint = null)
+{
+    internal static string CommitFingerprint(string commit) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(commit)));
+}

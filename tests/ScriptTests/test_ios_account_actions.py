@@ -14,10 +14,11 @@ NATIVE = ROOT / "src/Libzora.Mobile.iOS/NativeUI"
 class IOSAccountActionsTests(unittest.TestCase):
     def test_logout_uses_alert_and_keeps_explicit_confirmation(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
-        self.assertIn('.alert(L("退出登录？"), isPresented: $confirmSignOut)', account)
+        self.assertIn('onSignOut: { signOutScope = account.scope }', account)
         self.assertNotIn('.confirmationDialog(L("退出登录？")', account)
         alert = account.split('.alert(L("退出登录？")', 1)[1].split('.sheet(item:', 1)[0]
-        self.assertIn('role: .destructive) { signOut() }', alert)
+        self.assertIn('presenting: signOutScope) { scope in', alert)
+        self.assertIn('role: .destructive) { signOut(scope) }', alert)
         self.assertIn('accessibilityIdentifier("account.logout.confirm")', alert)
         self.assertIn('Button(L("取消"), role: .cancel) {}', alert)
         self.assertIn("本机书库和阅读进度不受影响。", alert)
@@ -34,10 +35,16 @@ class IOSAccountActionsTests(unittest.TestCase):
 
     def test_successful_logout_does_not_populate_login_status(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
-        logout = account.split('private func signOut()', 1)[1].split(
+        logout = account.split('private func signOut(_ scope: NativeAccountScope)', 1)[1].split(
             '@ViewBuilder private var accountSecuritySection', 1)[0]
         self.assertIn('signingOut = true; status = ""', logout)
-        self.assertIn('let _: MessageResult = try await store.request("settings.account.logout")', logout)
+        self.assertIn('store.account?.scope == scope', logout)
+        self.assertIn('store.request("settings.account.logout", scope.bridgeArguments)', logout)
+        self.assertIn('result.success == false, acceptsSignOutReply(scope)', logout)
+        self.assertIn('store.showToast(result.message)', logout)
+        bridge = (NATIVE.parent / 'IOSNativeFrontend.Settings.cs').read_text(encoding='utf-8')
+        self.assertIn('SignOutAsync(token, expectedScope: ExpectedAccountScope(args))', bridge)
+        self.assertIn('("success", revoked)', bridge)
         self.assertNotIn('status = result.message', logout)
         self.assertNotIn('正在退出', logout)
         self.assertIn('status = error.localizedDescription', logout)
@@ -77,7 +84,23 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('暂时无法确认官方云订阅状态。', membership)
         self.assertIn('account.deletion.open', account)
         self.assertIn('removal.serverDisabled != true', account)
-        self.assertIn('onRefreshAccount: { Task { await loadRemovalOptions() } }', account)
+
+    def test_manual_refresh_revalidates_profile_and_keeps_other_reads(self):
+        membership = (NATIVE / 'NativeMembership.swift').read_text(encoding='utf-8')
+        self.assertIn('refresh: refreshAccount, signOut: onSignOut', membership)
+        refresh = membership.split('private func refreshAccount()', 1)[1].split('private func refresh()', 1)[0]
+        self.assertIn('requestMembershipRead()', refresh)
+        self.assertIn('async let devices: Void = refresh()', refresh)
+        self.assertIn('await onRefreshAccount()', refresh)
+        account = (NATIVE / 'NativeAccount.swift').read_text(encoding='utf-8')
+        callback = account.split('onRefreshAccount: {', 1)[1].split('signingOut: signingOut', 1)[0]
+        self.assertIn('loadRemovalOptions()', callback)
+        self.assertIn('await load()', callback)
+        load = account.split('private func load() async', 1)[1].split('private func signOut(', 1)[0]
+        self.assertIn('status = ""', load)
+        self.assertIn('store.reloadAccount(validate: true)', load)
+        self.assertIn('account?.scope == store.account?.scope', load)
+        self.assertIn('status = error.localizedDescription', load)
 
     def test_export_rows_keep_their_hit_targets_and_safety_guards(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
@@ -97,7 +120,15 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('.confirmationDialog(L("踢出设备？")', membership)
         self.assertIn('.alert(confirmationAlert?.title ?? "",', membership)
         self.assertIn('accessibilityIdentifier("membership.kick.confirm")', membership)
-        self.assertIn('Button(L("退出登录"), role: .destructive) { kick(device) }', membership)
+        self.assertIn('confirmationAlert = .kick(device, scope: scope)', membership)
+        self.assertIn('Button(L("退出登录"), role: .destructive) { kick(device, scope: scope) }', membership)
+        kick = membership.split('private func kick(', 1)[1].split('struct NativePlanBadge', 1)[0]
+        self.assertIn('detailsScope == scope, store.account?.scope == scope', kick)
+        self.assertIn('var arguments = scope.bridgeArguments', kick)
+        self.assertIn('arguments["deviceId"] = device.deviceId', kick)
+        self.assertIn('store.request("settings.membership.kick", arguments)', kick)
+        bridge = (NATIVE.parent / 'IOSNativeFrontend.Settings.cs').read_text(encoding='utf-8')
+        self.assertIn('KickAsync(Guid.Parse(Text(args, "deviceId")), token, expectedScope: ExpectedAccountScope(args))', bridge)
         self.assertIn('Text(L("“{0}”会退出登录并释放设备名额。", device.name))', membership)
         self.assertIn('membership.retained.export.confirm', membership)
         self.assertIn('case .kick: return L("踢出设备？")', membership)

@@ -295,12 +295,20 @@ public sealed partial class S3SyncService : ISyncService
         CancellationToken cancellationToken)
     {
         var markerPath = GetPendingBaselineResetPath();
-        var markerTemporaryPath = markerPath + ".tmp";
-        await File.WriteAllTextAsync(
-            markerTemporaryPath,
-            DateTimeOffset.UtcNow.ToString("O"),
-            cancellationToken);
-        SettingsFile.Publish(markerTemporaryPath, markerPath);
+        RestoredAppVersions? restored = null;
+        if (File.Exists(markerPath))
+        {
+            // Keep the import's marker intact across retries. Older and portable
+            // imports only wrote a timestamp, without any preference provenance.
+            var marker = await File.ReadAllTextAsync(markerPath, cancellationToken);
+            if (marker.StartsWith('{')) restored = JsonSerializer.Deserialize<RestoredAppVersions>(marker, JsonOptions);
+        }
+        else
+        {
+            var markerTemporaryPath = markerPath + ".tmp";
+            await File.WriteAllTextAsync(markerTemporaryPath, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
+            SettingsFile.Publish(markerTemporaryPath, markerPath);
+        }
 
         await ClearRecordedDeletionTimesAsync(cancellationToken);
         // A portable restore replaces the shared local library. Clear every
@@ -330,6 +338,15 @@ public sealed partial class S3SyncService : ISyncService
             RemoteBookIds = [],
             RemoteOnlyFileHashes = []
         }, cancellationToken);
+        // Only the original connection may inherit the restored field versions.
+        // No old snapshot, deletion watermark or cache survives the replacement.
+        if (restored is { Versions.Count: > 0, StorageIdentity.Length: > 0 } && restored.DeviceId == deviceId)
+            await SaveStateAsync(new S3SyncState
+            {
+                DeviceId = deviceId,
+                StorageIdentity = restored.StorageIdentity,
+                PendingAppVersions = restored.Versions
+            }, cancellationToken);
         try { File.Delete(markerPath); }
         catch (FileNotFoundException) { }
     }

@@ -123,6 +123,102 @@ public sealed partial class AccountSessionPersistenceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ColdStartRetriesOnlyTheLockedSessionWhenKeychainUnlocks(bool validate)
+    {
+        var validations = 0;
+        using var http = new HttpClient(new Handler(request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/session")) return Session(request);
+            validations++;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new AccountSessionInfo(
+                _user with { Username = "refreshed_reader" }, DateTimeOffset.UtcNow.AddDays(7),
+                AccountRegion.International), AccountJsonContext.Default.AccountSessionInfo) };
+        }));
+        using var first = Create(http);
+        await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "synthetic-passphrase");
+        var before = await File.ReadAllBytesAsync(FilePath);
+        _protector.Unavailable = true;
+        using var cold = Create(http);
+        var locked = await cold.GetStatusAsync();
+        Assert.False(locked.IsLoggedIn);
+        Assert.Equal(locked, await cold.GetStatusAsync());
+        Assert.Equal(before, await File.ReadAllBytesAsync(FilePath));
+        Assert.Equal(0, validations);
+
+        AccountStatus? published = null;
+        cold.StatusChanged += (_, status) => published = status;
+        _protector.Unavailable = false;
+        var restored = await cold.GetStatusAsync(validateSession: validate);
+        Assert.Equal(_user.Id, restored.User!.Id);
+        Assert.Equal(validate ? "refreshed_reader" : _user.Username, restored.User.Username);
+        Assert.True(restored.SessionGeneration > locked.SessionGeneration);
+        Assert.Equal(restored, published);
+        Assert.Equal(restored, await cold.GetStatusAsync());
+        Assert.Equal(validate ? 1 : 0, validations);
+        if (!validate) Assert.Equal(before, await File.ReadAllBytesAsync(FilePath));
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("external")]
+    [InlineData("replacement")]
+    [InlineData("selection")]
+    [InlineData("marker")]
+    public async Task ColdStartCannotResumeAfterSignOutOrAccountSelection(string change)
+    {
+        using var http = new HttpClient(new Handler(request => Session(request)));
+        using var first = Create(http);
+        await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "synthetic-passphrase");
+        _protector.Unavailable = true;
+        using var cold = Create(http);
+        Assert.False((await cold.GetStatusAsync()).IsLoggedIn);
+        if (change == "local")
+        {
+            Assert.False(await cold.SignOutAsync());
+            Assert.Empty(Entry(AccountRegion.International)["protectedSession"]!.GetValue<string>());
+        }
+        else if (change == "marker")
+        {
+            var revision = Entry(AccountRegion.International)["authenticationRevision"]!.GetValue<string>();
+            new AccountSessionStore(_paths, _protector).MarkCleared(AccountRegion.International, revision);
+            ForgetProcessRevocation();
+        }
+        else if (change == "selection")
+            await first.SelectRegionAsync(AccountRegion.China);
+        else
+            await first.SignOutAsync(revokeRemote: false);
+
+        _protector.Unavailable = false;
+        if (change == "replacement")
+            await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "synthetic-passphrase");
+        var before = await File.ReadAllBytesAsync(FilePath);
+        Assert.False((await cold.GetStatusAsync()).IsLoggedIn);
+        Assert.False((await cold.GetStatusAsync(validateSession: true)).IsLoggedIn);
+        Assert.Equal(before, await File.ReadAllBytesAsync(FilePath));
+    }
+
+    [Fact]
+    public async Task ConfirmationsCannotCrossAReauthenticationEvenWhenTheBearerIsReused()
+    {
+        using var http = new HttpClient(new Handler(request =>
+        {
+            Assert.EndsWith("/login", request.RequestUri!.AbsolutePath);
+            return Session(request);
+        }));
+        using var accounts = Create(http);
+        var original = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "synthetic-passphrase");
+        var scope = new AccountChangeScope(_user.Id, original.Region, original.ServerUrl, original.SessionGeneration);
+        var replacement = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "synthetic-passphrase");
+        Assert.True(replacement.SessionGeneration > original.SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => accounts.SignOutAsync(expectedScope: scope));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new DeviceMembershipService(accounts)
+            .KickAsync(Guid.NewGuid(), expectedScope: scope));
+        Assert.Equal(replacement, await accounts.GetStatusAsync());
+    }
+
+    [Theory]
     [InlineData("select-current")]
     [InlineData("select-other")]
     [InlineData("refresh")]

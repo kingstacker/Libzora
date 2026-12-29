@@ -124,6 +124,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     private sealed class DuplexQaFixture(bool sandbox = true)
     {
         public bool SafeReclamation { get; init; }
+        public string? ProtectedHead { get; set; }
         public bool LoseReclamationResponse { get; set; }
         public int Reclaims { get; private set; }
         public Dictionary<string, string[]> References { get; } = new(StringComparer.Ordinal);
@@ -180,7 +181,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 request.Headers.Contains("X-Libzora-Retention-Export"));
             if (SafeReclamation && path == "/api/cloud-sync/cleanup/list")
                 return Reply(new { revision = Revision, objects = Published.OrderBy(x => x.Key).Select(x =>
-                    new { key = x.Key, bytes = x.Value.Payload.LongLength, modifiedAt = DateTimeOffset.UtcNow, eTag = x.Value.ETag }).ToArray() });
+                    new { key = x.Key, bytes = x.Value.Payload.LongLength, modifiedAt = DateTimeOffset.UtcNow,
+                        eTag = x.Value.ETag, @protected = x.Key == ProtectedHead }).ToArray() });
             if (SafeReclamation && path == "/api/cloud-sync/cleanup/delete")
             {
                 var raw = await request.Content!.ReadAsStringAsync(token);

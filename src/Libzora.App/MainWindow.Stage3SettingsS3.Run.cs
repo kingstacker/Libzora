@@ -237,34 +237,7 @@ public partial class MainWindow
                     return true;
                 }, token);
             if (result is null) return false;
-            _s3DeletionConfirmationPending = false;
-            _lastS3SyncAt = DateTimeOffset.UtcNow;
-            _lastS3SyncResult = result;
-
-            // Refresh the active reader immediately before heavier library-wide
-            // refreshes when it wasn't already refreshed on early remote merge.
-            var skipOpenReader = earlyRefreshedReaderBookFileId is { } refreshedFileId
-                && _readerBookFile?.Id == refreshedFileId;
-            if (!skipOpenReader && ReaderRoot.IsVisible)
-                await RefreshOpenReaderAfterS3SyncAsync();
-
-            if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
-                await RefreshSettingsAfterS3SyncAsync(token);
-
-            if (result.Changed)
-            {
-                await RefreshLibraryAfterS3SyncAsync(token);
-            }
-            else
-            {
-                // A local book can become synced without changing any SQLite
-                // rows. Refresh just the badges in that case.
-                await RefreshBookSyncStatusesAsync(token);
-            }
-            // Sync applies remote reading data directly to SQLite, so the
-            // ReaderDataService change event is not raised. Refresh the
-            // visible reader-facing views after every completed sync.
-            await RefreshS3AffectedViewsAsync(skipOpenReader: true);
+            await RefreshAfterS3SyncAsync(result, token, earlyRefreshedReaderBookFileId);
             refreshAfterFailure = false;
             var warningMessage = result.Warning;
             var isPartial = result.IsPartial;
@@ -378,6 +351,33 @@ public partial class MainWindow
         }
 
         return succeeded;
+    }
+
+    private async Task RefreshAfterS3SyncAsync(S3SyncResult result, CancellationToken token,
+        Guid? earlyRefreshedReaderBookFileId = null)
+    {
+        _s3DeletionConfirmationPending = false;
+        _lastS3SyncAt = DateTimeOffset.UtcNow;
+        _lastS3SyncResult = result;
+
+        // Refresh the active reader before heavier library-wide work unless
+        // the early remote merge has already updated it.
+        var skipOpenReader = earlyRefreshedReaderBookFileId is { } refreshedFileId
+            && _readerBookFile?.Id == refreshedFileId;
+        if (!skipOpenReader && ReaderRoot.IsVisible)
+            await RefreshOpenReaderAfterS3SyncAsync();
+
+        if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
+            await RefreshSettingsAfterS3SyncAsync(token);
+
+        if (result.Changed)
+            await RefreshLibraryAfterS3SyncAsync(token);
+        else
+            // A local book can become synced without changing any SQLite rows.
+            await RefreshBookSyncStatusesAsync(token);
+
+        // Remote writes bypass the ReaderDataService change event.
+        await RefreshS3AffectedViewsAsync(skipOpenReader: true);
     }
 
     private async Task RefreshLibraryAfterS3SyncAsync(CancellationToken cancellationToken)

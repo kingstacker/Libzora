@@ -54,6 +54,23 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     }
 
     [Fact]
+    public async Task CleanupListingPreservesHeadProtectionAcrossRegionalMapping()
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, v7: true, generation: 0, cursor: 2);
+        const string pinned = "devices/11111111111111111111111111111111/snapshot.bin";
+        const string other = "devices/22222222222222222222222222222222/snapshot.bin";
+        fixture.Remote.Published[OfficialObjectNamespace + pinned] = new(Guid.NewGuid(), new byte[96]);
+        fixture.Remote.Published[OfficialObjectNamespace + other] = new(Guid.NewGuid(), new byte[96]);
+        fixture.Remote.ProtectedHead = OfficialObjectNamespace + pinned;
+        var regional = new RegionalSyncObjectStore(fixture.Store, fixture.Accounts, AccountRegion.International);
+
+        var listing = await regional.ListObjectsWithRevisionAsync("libzora/", default);
+
+        Assert.True(Assert.Single(listing.Objects, item => item.Key == "libzora/" + pinned).Protected);
+        Assert.False(Assert.Single(listing.Objects, item => item.Key == "libzora/" + other).Protected);
+    }
+
+    [Fact]
     public async Task V7SnapshotPublicationRefusesAnUnstagedCommit()
     {
         await using var fixture = await DeltaTransportFixture.CreateAsync(_root, v7: true, generation: 0, cursor: 4);

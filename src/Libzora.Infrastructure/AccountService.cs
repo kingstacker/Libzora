@@ -281,13 +281,15 @@ public sealed partial class AccountService : IDisposable
         var saved = await _store.SaveAsync(region, updated, cancellationToken, newAuthentication: false, updateConnection: false,
             selectRegion: true);
         connection = ResolveConnection(region, saved.GetValueOrDefault(region));
-        if (_region != region || _session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id)
+        if (_region != region || _session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id
+            || connection.Session is not null && _connections.GetValueOrDefault(region)?.AuthenticationRevision != connection.AuthenticationRevision)
         {
             LocalGrantEnding?.Invoke(null, null);
             _pendingRegistration = null;
             _pendingPasswordReset = null;
             AdvanceAccountSession();
         }
+        _lockedSession = null;
         _localClearPending = false;
         _connections = saved; _region = region;
         _serverUrl = connection.ServerUrl; _session = connection.Session;
@@ -541,41 +543,6 @@ public sealed partial class AccountService : IDisposable
         EnsureSuccess(response, context);
     }
 
-    private async Task LoadAsync(CancellationToken token)
-    {
-        if (_localClearPending)
-        {
-            try { _connections = await _store.SaveAsync(_region, _connections, token, newAuthentication: false); _localClearPending = false; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException) { }
-        }
-        if (!_loaded)
-        {
-            (_region, _connections) = await _store.LoadAsync(token);
-            foreach (var region in _connections.Keys.ToArray())
-                _connections[region] = ResolveConnection(region, _connections[region]);
-            var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
-            _connections[_region] = connection;
-            _serverUrl = connection.ServerUrl; _session = connection.Session;
-            AdvanceAccountSession();
-            _loaded = true;
-        }
-        if (_session is { } session)
-        {
-            var malformed = session.User is null || session.Region != _region || session.Token is not { Length: 43 }
-                || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
-                || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username);
-            if (malformed || session.ExpiresAt <= _clock.GetUtcNow())
-                await InvalidateAsync(token, expiredNaturally: !malformed);
-        }
-        if (_session is null)
-        {
-            var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
-            _connections[_region] = connection;
-            _serverUrl = connection.ServerUrl;
-        }
-        _ = Status();
-    }
-
     private async Task RefreshMutationConnectionAsync(CancellationToken token)
     {
         // Coordinate the content revision before sending a mutation. Do not
@@ -617,6 +584,8 @@ public sealed partial class AccountService : IDisposable
     {
         if (connection is null || !AllowsAccountEndpoint(region, AccountValidation.ServerUri(connection.ServerUrl)))
             return new(DefaultEndpoint(region), null, true);
+        // Keep the original endpoint and revisions for a possible clear while locked.
+        if (connection.SecretUnavailable) return connection;
         var followsDefault = connection.UsesDefaultServerUrl
             ?? AccountServerEndpoints.IsLegacyDevelopmentDefault(region, connection.ServerUrl);
         // A stored token is always bound to its stored server, even if a release
@@ -644,8 +613,9 @@ public sealed partial class AccountService : IDisposable
                 LocalGrantEnding?.Invoke(null, null);
             var cleared = new RegionalAccountConnection(server, null, followsDefault, protectedSession: null, previous?.Revision, previous?.AuthenticationRevision);
             var updated = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = cleared };
-            if (_session is not null || _serverUrl != server)
+            if (_session is not null || _lockedSession is not null || _serverUrl != server)
                 AdvanceAccountSession();
+            _lockedSession = null;
             _connections = updated;
             _serverUrl = cleared.ServerUrl;
             _session = null;
@@ -688,9 +658,12 @@ public sealed partial class AccountService : IDisposable
         var next = new Dictionary<AccountRegion, RegionalAccountConnection>(_connections) { [_region] = connection };
         var saved = await _store.SaveAsync(_region, next, token, newAuthentication: newAuthentication, expectedConnection: previous);
         connection = ResolveConnection(_region, saved.GetValueOrDefault(_region));
+        _lockedSession = null;
         _localClearPending = false;
         if (_session?.User.Id != connection.Session?.User.Id || _serverUrl != connection.ServerUrl) LocalGrantEnding?.Invoke(null, null);
-        if (_session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id || _serverUrl != connection.ServerUrl)
+        // A new authentication also invalidates confirmations when a server reuses the token.
+        if (_session?.Token != connection.Session?.Token || _session?.User.Id != connection.Session?.User.Id || _serverUrl != connection.ServerUrl
+            || _connections.GetValueOrDefault(_region)?.AuthenticationRevision != connection.AuthenticationRevision)
             AdvanceAccountSession();
         _connections = saved;
         _serverUrl = connection.ServerUrl;
@@ -710,7 +683,8 @@ public sealed partial class AccountService : IDisposable
     {
         var status = new AccountStatus(_serverUrl, _session?.User, _session?.ExpiresAt, _region,
             _dataRegion is { } region && region != _region) { SessionGeneration = _sessionGeneration };
-        Volatile.Write(ref _statusSnapshot, status);
+        // A locked cold start is provisional. Even a local-only read after unlock must retry.
+        Volatile.Write(ref _statusSnapshot, _lockedSession is null ? status : null);
         return status;
     }
 

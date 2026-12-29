@@ -98,6 +98,7 @@ public sealed partial class SettingsTests
     private sealed class PortableSyncService : ISyncService
     {
         public int SyncCount { get; private set; }
+        public Task<S3SyncResult>? PendingSync { get; set; }
         public int FileDownloadCount { get; private set; }
         public S3SyncStoredSettings StoredSettings { get; set; } = new("test-device", new S3SyncSettings());
         public event EventHandler? RemoteSettingsApplied { add { } remove { } }
@@ -117,7 +118,10 @@ public sealed partial class SettingsTests
         }
         public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(string deviceId, S3SyncSettings settings, IReadOnlyCollection<Book> books, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyDictionary<Guid, BookSyncStatus>>(new Dictionary<Guid, BookSyncStatus>());
         public Task<S3SyncResult> SyncAsync(string deviceId, S3SyncSettings settings, IProgress<string>? progress = null, CancellationToken cancellationToken = default, S3SyncOptions? options = null)
-        { SyncCount++; return Task.FromResult(new S3SyncResult(1, 0, 0, 0, 0, false)); }
+        {
+            SyncCount++;
+            return PendingSync?.WaitAsync(cancellationToken) ?? Task.FromResult(new S3SyncResult(1, 0, 0, 0, 0, false));
+        }
         public Task InitializeDeletionTrackingAsync(CancellationToken cancellationToken = default, string? deviceId = null) => Task.CompletedTask;
     }
 

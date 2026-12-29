@@ -15,7 +15,7 @@ using Libzora.Mobile.Views.Sheets;
 namespace Libzora.Mobile.Views;
 
 /// <summary>
-/// Opening EPUB/PDF and chapter navigation.
+/// EPUB opening, chapter navigation and shared reader events.
 /// </summary>
 public partial class ReaderPage
 {
@@ -279,84 +279,6 @@ public partial class ReaderPage
         _epubDocument is { } document && index >= 0 && index < document.Chapters.Count
             ? Path.GetRelativePath(document.RootPath, document.Chapters[index]).Replace('\\', '/')
             : string.Empty;
-
-    private async Task OpenPdfAsync(
-        string path,
-        Task<IReadOnlyList<ReaderBookmark>> bookmarksTask,
-        CancellationToken cancellationToken)
-    {
-        _isPdf = true;
-        TypographyLabel.Text = UiText.Get("显示");
-        LoadingDetailText.Text = UiText.Get("正在渲染 PDF 页面…");
-        var annotationsRevision = _annotationRefreshRevision;
-        var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
-
-        var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
-        if (_jump is null) _lastSavedProgress = savedProgress;
-        var initialPage = Math.Max(1, (savedProgress?.ChapterIndex ?? 0) + 1);
-
-        var host = new NativePdfReaderHost { Focusable = false };
-        _readerHost = host;
-        AttachNativePresentationFrameHost();
-        _mangaSettingsInitialized = false;
-        RefreshReaderAppearance();
-        host.WebMessageReceived += OnReaderWebMessage;
-        ReaderHostSlot.Content = host.View;
-
-        _pdfPageCount = await host.PrepareDocumentAsync(path, cancellationToken);
-        if (_pdfPageCount <= 0) throw new InvalidOperationException("这个 PDF 没有可显示的页面。");
-        _bookmarks.AddRange(await bookmarksTask);
-        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
-        ApplyHostAnnotations(host);
-        // Sync global PdfZoom chip with this book's remembered zoom before applying.
-        var bookZoom = _shell.Preferences.Current.GetEffectivePdfZoom(_bookFile!.Id);
-        if (Math.Abs(_shell.Preferences.Current.PdfZoom - bookZoom) > 0.01)
-        {
-            _shell.Preferences.Update(value => value with { PdfZoom = bookZoom });
-        }
-
-        await host.SetDisplayModeAsync(DesiredPdfDisplayMode);
-        await host.SetFitModeAsync(DesiredPdfFitMode);
-        if (_shell.Preferences.Current.PdfAutoCrop)
-        {
-            await host.SetAutoCropMarginsAsync(true);
-        }
-        initialPage = Math.Clamp(initialPage, 1, _pdfPageCount);
-        if (_jump is null && savedProgress is not null)
-        {
-            var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile!.Id, cancellationToken);
-            if (syncedMarker is not null)
-            {
-                if (syncedMarker.PreviousLocalProgress is { } aheadLocal)
-                {
-                    initialPage = Math.Clamp(aheadLocal.ChapterIndex + 1, 1, _pdfPageCount);
-                    _pendingSyncedPositionConflict = (aheadLocal, syncedMarker);
-                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
-                }
-                else if (Math.Clamp(syncedMarker.ChapterIndex + 1, 1, _pdfPageCount) == initialPage)
-                {
-                    _activeSyncedMarker = syncedMarker with { ChapterIndex = initialPage - 1 };
-                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
-                }
-            }
-        }
-        var target = new Uri(new Uri(path).AbsoluteUri + $"#page={initialPage}");
-        if (!await host.NavigateAsync(target, cancellationToken))
-            throw new InvalidOperationException(host.LastError ?? "阅读器无法加载 PDF。");
-
-        await ApplyPdfZoomAsync(host);
-        host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
-        _pdfPage = host.PageNumber;
-        BuildPdfToc(host.CachedDocumentInfo);
-        UpdatePdfLabels();
-        LoadingPanel.IsVisible = false;
-        _ready = true;
-        if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
-        RequestNativePresentationFrame();
-        NotifyNativeState();
-        if (_pendingSyncedPositionConflict is not null)
-            _ = ResolvePendingSyncedPositionConflictAsync();
-    }
 
     private long _readerNavigationGeneration;
 
@@ -731,6 +653,14 @@ public partial class ReaderPage
                 UpdatePdfLabels();
                 _ = SaveProgressSoonAsync(force: false);
             }
+            else if (type.GetString() == "pdfHistory") NotifyNativeState();
+            else if (type.GetString() == "pdfPointAnnotation")
+            {
+                _tapConsumed = true;
+                CancelPendingDelayedTap();
+                StartPdfNote(root.GetProperty("page").GetInt32(), root.GetProperty("pageX").GetDouble(),
+                    root.GetProperty("pageY").GetDouble());
+            }
             else if (type.GetString() == "pdfLink")
             {
                 _tapConsumed = true;
@@ -746,7 +676,7 @@ public partial class ReaderPage
                     : null;
                 if (targetPage >= 1 && targetPage <= _pdfPageCount)
                 {
-                    _ = GoToPdfPageAsync(targetPage, targetTop);
+                    _ = GoToPdfPageAsync(targetPage, targetTop, left: ReadDouble(root, "left"));
                 }
                 else if (!string.IsNullOrWhiteSpace(uriText))
                 {

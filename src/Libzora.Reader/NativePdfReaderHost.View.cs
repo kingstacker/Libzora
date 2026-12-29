@@ -430,6 +430,7 @@ public sealed partial class NativePdfReaderHost
     {
         page = Math.Clamp(page, 1, Math.Max(1, PageCount));
         if (PageNumber == page) return;
+        ClearAnnotationSelection();
         PageNumber = page;
         if (_documentPath is not null) Source = new Uri(new Uri(_documentPath).AbsoluteUri + $"#page={page}");
         if (!preserveSelection) ClearSelection();

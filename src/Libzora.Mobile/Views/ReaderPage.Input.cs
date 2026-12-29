@@ -61,7 +61,7 @@ public partial class ReaderPage
                 _book.Id,
                 _bookFile.Id,
                 _isPdf ? $"{PdfPageChapterPrefix}{_pdfPage}" : ChapterPathAt(_chapterIndex),
-                null,
+                (_readerHost as NativePdfReaderHost)?.CaptureViewState(),
                 _isPdf ? Math.Max(0, _pdfPage - 1) : _chapterIndex,
                 _isPdf ? 0 : (int)Math.Clamp(_epubPosition, 0, int.MaxValue),
                 Math.Clamp(_overallProgress * 100, 0, 100),
@@ -128,6 +128,7 @@ public partial class ReaderPage
     {
         if (visible)
         {
+            _placingPdfNote = false;
             _longPress.Stop();
             _selectionArmed = false;
             _expectSelection = false;
@@ -336,7 +337,7 @@ public partial class ReaderPage
         _selectionArmed = false;
         _expectSelection = false;
         _tapConsumed = false;
-        if (MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
+        if (!_placingPdfNote && MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
             && CanUseCommittedEpubPosition())
         {
             _longPress.Start();
@@ -660,6 +661,14 @@ public partial class ReaderPage
         }
         else if (!_pressMoved && Math.Abs(dx) <= TapSlop && Math.Abs(dy) <= TapSlop)
         {
+            if (_placingPdfNote && _readerHost is NativePdfReaderHost placing)
+            {
+                CancelPendingDelayedTap();
+                placing.CancelPointerInteraction();
+                ConsumeSurfaceRelease(e);
+                placing.TryPlacePageNote(TranslateToHost(end));
+                return;
+            }
             var (viewportLeft, viewportWidth) = ResolveTapViewport();
             var ratio = MobileReaderPagingPolicy.TapRatio(end.X, viewportLeft, viewportWidth);
             // Like desktop, a fitted comic reserves its edges for paging, even on

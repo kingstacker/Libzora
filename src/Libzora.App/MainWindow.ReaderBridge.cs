@@ -134,6 +134,10 @@ public partial class MainWindow
                     UpdateReaderToolbar();
                     break;
                 case "selection":
+                    // Reflow and page activation send empty selection events; the
+                    // editor still owns its original quote, offsets and range set.
+                    if (_readerIsPdf && ReaderAnnotationInputPopup.IsOpen && _pdfEditorAnchor.HasValue
+                        && root.TryGetProperty("text", out var pdfText) && string.IsNullOrEmpty(pdfText.GetString())) break;
                     if (IsLinuxReaderTextFallbackActive())
                         break;
                     _readerPendingSelection = root.TryGetProperty("text", out var selection)

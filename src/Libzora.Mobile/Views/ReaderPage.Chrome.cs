@@ -137,6 +137,13 @@ public partial class ReaderPage
     private int CurrentTocIndex()
     {
         var current = _isPdf ? _pdfPage - 1 : _chapterIndex;
+        if (_isPdf && _hasPdfOutline && _readerHost is NativePdfReaderHost pdf)
+        {
+            var visible = pdf.NavigationTop + 0.005;
+            var index = _tocEntries.FindLastIndex(entry => entry.ChapterIndex < current
+                || entry.ChapterIndex == current && (entry.PdfTop ?? 0) <= visible);
+            if (index >= 0) return index;
+        }
         if (!_isPdf
             && _readerHost is NativeReaderHost host
             && host.GetCurrentNavigationFragment() is { Length: > 0 } fragment)

@@ -62,13 +62,18 @@ public sealed partial class NativePdfReaderHost
 {
     // PDF selection inverts the page. Keep only the selected runs and text,
     // not cached raster pages. Returning across an edge pops the prior extent.
-    private sealed record TouchSection(int Page, IReadOnlyList<PdfTextRange> Ranges, string Text);
-    private Stack<TouchSection>? _touchPages;
+    private Stack<PdfSelectionPart>? _touchPages;
     int IReaderTouchSelectionHost.SelectionInkRGB =>
         0xFFFFFF ^ (_palette.Page.R << 16 | _palette.Page.G << 8 | _palette.Page.B);
 
-    // The annotation schema has exactly one pdf:<page> and one local range set.
-    bool IReaderTouchSelectionHost.BlocksMarkup => _touchPages is { Count: > 0 };
+    public IReadOnlyList<PdfSelectionPart> GetSelectionParts()
+    {
+        if (_selectionEnd <= _selectionStart || !_pages.TryGetValue(_selectionPage, out var active)) return [];
+        var ranges = _selectionRanges ?? [new PdfTextRange(_selectionStart, _selectionEnd)];
+        var current = new PdfSelectionPart(_selectionPage, ranges, active.SelectionLayout.GetText(ranges));
+        return _touchPages is { Count: > 0 } pages
+            ? pages.Append(current).OrderBy(section => section.Page).ToArray() : [current];
+    }
 
     private IReadOnlyList<PdfTextRange>? TouchRangesOnPage(int page) =>
         _touchPages?.FirstOrDefault(section => section.Page == page)?.Ranges;
@@ -77,7 +82,7 @@ public sealed partial class NativePdfReaderHost
     {
         if (_touchPages is not { Count: > 0 } pages) return current;
         var previous = pages.Select(section => section.Text);
-        return string.Join("\n", pages.Peek().Page < PageNumber
+        return string.Join("\n", pages.Peek().Page < _selectionPage
             ? previous.Reverse().Append(current) : previous.Prepend(current));
     }
 

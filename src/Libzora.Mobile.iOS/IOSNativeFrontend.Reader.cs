@@ -175,8 +175,27 @@ internal sealed partial class IOSNativeFrontend
             var reader = _reader ?? throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
                 _readerCancellation?.Token ?? CancellationToken.None);
+            if (command.StartsWith("reader.pdf.", StringComparison.Ordinal)
+                && !string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                throw new OperationCanceledException();
             switch (command)
             {
+                case "reader.pdf.notes": return reader.NativePdfNotes();
+                case "reader.pdf.noteJump": await reader.NativeJumpPdfNoteAsync(Id(args, "id")); break;
+                case "reader.pdf.place": reader.NativePlacePdfNote(Flag(args, "enabled", false)); break;
+                case "reader.pdf.save":
+                    await reader.NativeSavePdfNoteAsync(Id(args, "id"), Text(args, "note"), OptionalText(args, "color"));
+                    break;
+                case "reader.pdf.history": await reader.NativePdfHistoryAsync(Number(args, "direction")); break;
+                case "reader.pdf.calibrate":
+                    await reader.NativeCalibratePdfAsync(Flag(args, "reset", false) ? null : Number(args, "page"));
+                    break;
+                case "reader.pdf.label": await reader.NativeJumpPdfLabelAsync(Text(args, "label")); break;
+                case "reader.pdf.thumbnail":
+                    var index = Number(args, "page");
+                    var thumb = await reader.NativePdfThumbnailAsync(index, session.Token);
+                    return Data(("image", thumb is null ? null : Convert.ToBase64String(thumb)),
+                        ("label", reader.NativePdfLabel(index)));
                 case "reader.snapshot":
                     if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                         return Data();

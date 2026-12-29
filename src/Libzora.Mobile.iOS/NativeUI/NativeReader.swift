@@ -27,6 +27,8 @@ private struct ReaderNoteRequest: Identifiable, Equatable {
     let id = UUID()
     let quote: String
     let annotationId: String?
+    let pageDraftId: String?
+    let isPageNote: Bool
     let initialNote: String
     let initialStyle: String
     let initialColor: String
@@ -647,12 +649,14 @@ struct NativeReaderPage: View {
         .onChange(of: session.dialog) { value in
             guard let value else { return }
             if searching { closeSearch() }
-            if value.kind == "annotation" {
+            if ["annotation", "pageNote", "editPageNote"].contains(value.kind) {
                 dialog = nil
                 panel = nil
                 beginNote(
                     value.text,
-                    annotationId: value.annotationId,
+                    annotationId: value.kind == "pageNote" ? nil : value.annotationId,
+                    pageDraftId: value.kind == "pageNote" ? value.annotationId : nil,
+                    isPageNote: value.kind != "annotation",
                     initial: value.note ?? "",
                     style: value.underlineStyle ?? store.preferences.readerHighlightStyle,
                     color: value.color ?? store.preferences.readerHighlightColor
@@ -766,6 +770,16 @@ struct NativeReaderPage: View {
         }
         .animation(.easeOut(duration: 0.16), value: reader.ready)
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.page")
+        .overlay(alignment: .top) {
+            if reader.pdfPlacingNote == true {
+                Button { run("pdf.place", ["enabled": false, "sessionId": appearanceSessionId]) } label: {
+                    Label(L("轻点页面添加批注，点此取消"), systemImage: "xmark.circle")
+                        .font(.callout).padding(.horizontal, 16).frame(minHeight: 44)
+                }.buttonStyle(.plain)
+                    .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
+                    .padding(.top, surfaceTop + 8).accessibilityIdentifier("reader.pdf.cancelNote")
+            }
+        }
         .overlay {
             GeometryReader { geometry in
                 if let text = reader.selectedText, panel == nil, noteRequest == nil, dictionaryTerm == nil, !showingSearchResults {
@@ -785,7 +799,7 @@ struct NativeReaderPage: View {
                             in: geometry.size, chromeVisible: reader.chromeVisible,
                             speechVisible: speechBarVisible, bottomInset: readerBottomInset))
 
-                    if showingHighlightPalette && bounds?.blocksMarkup != true {
+                    if showingHighlightPalette {
                         NativeSelectionHighlightBar(
                             currentStyle: NativeHighlightStyle.normalize(store.preferences.readerHighlightStyle),
                             currentColorHex: NativeHighlightPalette.normalizeHex(store.preferences.readerHighlightColor),
@@ -1031,6 +1045,17 @@ struct NativeReaderPage: View {
                         .contentShape(Rectangle())
                 }.disabled(!reader.ready).accessibilityLabel(L("搜索全书")).accessibilityIdentifier("reader.search")
             }
+            if reader.isPdf && !searching {
+                ForEach([-1, 1], id: \.self) { direction in
+                    Button { run("pdf.history", ["direction": direction, "sessionId": appearanceSessionId]) } label: {
+                        Image(systemName: direction < 0 ? "arrow.uturn.backward" : "arrow.uturn.forward")
+                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                    }
+                    .disabled((direction < 0 ? reader.pdfBack : reader.pdfForward) != true)
+                    .accessibilityLabel(direction < 0 ? L("返回上次位置") : L("前往下次位置"))
+                    .accessibilityIdentifier(direction < 0 ? "reader.pdf.back" : "reader.pdf.forward")
+                }
+            }
             Button { run("bookmark") } label: {
                 Image(systemName: reader.bookmark ? "bookmark.fill" : "bookmark").frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -1140,8 +1165,6 @@ struct NativeReaderPage: View {
     }
 
     private func selectionBar(_ text: String, width: CGFloat) -> some View {
-        let blocked = reader.selectionBounds?.blocksMarkup == true
-        let reason = blocked ? L("跨页 PDF 选区暂不支持划线和笔记。") : ""
         let actions = HStack(spacing: 0) {
             selectionAction(L("复制"), "doc.on.doc", identifier: "reader.复制") {
                 UIPasteboard.general.string = text; run("clearSelection"); store.showToast(L("已复制"), success: true)
@@ -1155,14 +1178,11 @@ struct NativeReaderPage: View {
                     applySelectionHighlight(style: style.rawValue, color: color)
                 },
                 onLongPress: {
-                    guard !blocked else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     showingHighlightPalette = true
                 }
             )
-            .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
             selectionAction(L("笔记"), "square.and.pencil", identifier: "reader.笔记", xOffset: 0.2, yOffset: -1.5) { beginNote(text) }
-                .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
             if !reader.isPdf && !reader.isManga {
                 selectionAction(L("页边贴"), "tag", identifier: "reader.pageTab.add") {
                     pageTabRequest = NativePageTabRequest(quote: text)
@@ -1299,6 +1319,8 @@ struct NativeReaderPage: View {
     private func beginNote(
         _ quote: String,
         annotationId: String? = nil,
+        pageDraftId: String? = nil,
+        isPageNote: Bool = false,
         initial: String = "",
         style: String? = nil,
         color: String? = nil
@@ -1311,6 +1333,8 @@ struct NativeReaderPage: View {
         noteRequest = ReaderNoteRequest(
             quote: quote,
             annotationId: annotationId,
+            pageDraftId: pageDraftId,
+            isPageNote: isPageNote,
             initialNote: initial,
             initialStyle: resolvedStyle,
             initialColor: resolvedColor
@@ -1508,7 +1532,11 @@ struct NativeReaderPage: View {
                 Color.black.opacity(0.06)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
-                    .onTapGesture { dismissNoteEditor() }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        // Tapping outside dismisses the keyboard, not the draft.
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
                 NativeFloatingNoteEditor(store: store, request: request, allowPageTab: !reader.isPdf && !reader.isManga,
                     addPageTab: {
                         pageTabRequest = NativePageTabRequest(quote: request.quote, annotationId: request.annotationId)
@@ -2324,7 +2352,6 @@ struct NativeReaderTocView: View {
     let close: () -> Void
     @State private var items: [ReaderToc] = []
     @State private var collapsed: Set<Int> = []
-    @State private var jumpPageInput = ""
     /// Large books can carry hundreds of entries; recomputing the outline on
     /// every body evaluation made every checkmark and layout pass O(n).
     @State private var parents: Set<Int> = []
@@ -2335,80 +2362,67 @@ struct NativeReaderTocView: View {
         rows = NativeReaderTocOutline.visibleRows(items, collapsed: collapsed)
     }
 
-    private func submitPdfJump() {
-        let digits = jumpPageInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let target = Int(digits), target >= 1 else { return }
-        store.perform { try await store.command("reader.pdfJumpPage", ["page": target]); close() }
+    private var outline: some View {
+        ScrollViewReader { proxy in
+            List(rows) { row in
+                let item = row.item
+                HStack(spacing: 0) {
+                    if row.hasChildren {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                if collapsed.contains(item.id) { collapsed.remove(item.id) }
+                                else { collapsed.insert(item.id) }
+                            }
+                        } label: {
+                            Image(systemName: collapsed.contains(item.id) ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 12, weight: .medium)).frame(width: 32, height: 44)
+                        }
+                        .accessibilityLabel(L("{0}{1}的子章节", collapsed.contains(item.id) ? L("展开") : L("收起"), item.title))
+                        .accessibilityIdentifier("reader.toc.toggle.\(item.id)")
+                    } else if !parents.isEmpty {
+                        Color.clear.frame(width: 32, height: 1)
+                    }
+                    Button {
+                        store.perform { try await store.command("reader.jump", ["id": item.id]); close() }
+                    } label: {
+                        HStack {
+                            Text(item.title).multilineTextAlignment(.leading).padding(.vertical, 8)
+                            Spacer(minLength: 12)
+                            if item.selected { Image(systemName: "checkmark") }
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("reader.toc.\(item.id)")
+                    .accessibilityAddTraits(item.selected ? .isSelected : [])
+                }
+                .padding(.leading, CGFloat(max(0, item.level) * 12)).buttonStyle(.borderless)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            .listStyle(.plain)
+            .modifier(NativeReaderTocMargins())
+            .onChange(of: items.count) { _ in
+                guard let current = items.first(where: \.selected) else { return }
+                DispatchQueue.main.async { proxy.scrollTo(current.id, anchor: .center) }
+            }
+        }
+        .onAppear {
+            if isPdf { loadOutline() }
+        }
+    }
+
+    private func loadOutline() {
+        store.perform {
+            items = try await store.request("reader.toc")
+            refreshOutline()
+        }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             if isPdf {
-                HStack(spacing: 10) {
-                    TextField(L("输入页码跳转"), text: $jumpPageInput)
-                        .keyboardType(.numberPad)
-                        .submitLabel(.go)
-                        .onSubmit { submitPdfJump() }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(NativeTheme.sunk, in: Capsule())
-                        .accessibilityIdentifier("reader.toc.pdfJumpInput")
-                    Button(L("跳转"), action: submitPdfJump)
-                        .font(NativeTheme.font(14))
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(NativeTheme.sunk, in: Capsule())
-                        .buttonStyle(.plain)
-                        .disabled(Int(jumpPageInput.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
-                        .accessibilityIdentifier("reader.toc.pdfJumpGo")
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-            }
-            ScrollViewReader { proxy in
-                List(rows) { row in
-                    let item = row.item
-                    HStack(spacing: 0) {
-                        if row.hasChildren {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    if collapsed.contains(item.id) { collapsed.remove(item.id) }
-                                    else { collapsed.insert(item.id) }
-                                }
-                            } label: {
-                                Image(systemName: collapsed.contains(item.id) ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: 12, weight: .medium)).frame(width: 32, height: 44)
-                            }
-                            .accessibilityLabel(L("{0}{1}的子章节", collapsed.contains(item.id) ? L("展开") : L("收起"), item.title))
-                            .accessibilityIdentifier("reader.toc.toggle.\(item.id)")
-                        } else if !parents.isEmpty {
-                            Color.clear.frame(width: 32, height: 1)
-                        }
-                        Button {
-                            store.perform { try await store.command("reader.jump", ["id": item.id]); close() }
-                        } label: {
-                            HStack {
-                                Text(item.title).multilineTextAlignment(.leading).padding(.vertical, 8)
-                                Spacer(minLength: 12)
-                                if item.selected { Image(systemName: "checkmark") }
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("reader.toc.\(item.id)")
-                        .accessibilityAddTraits(item.selected ? .isSelected : [])
-                    }
-                    .padding(.leading, CGFloat(max(0, item.level) * 12)).buttonStyle(.borderless)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-                .listStyle(.plain)
-                .modifier(NativeReaderTocMargins())
-                .onChange(of: items.count) { _ in
-                    guard let current = items.first(where: \.selected) else { return }
-                    DispatchQueue.main.async { proxy.scrollTo(current.id, anchor: .center) }
-                }
-            }
+                NativePdfNavigation(store: store, session: store.session, close: close) { outline }
+            } else { outline }
         }
         .background {
             NativeReaderPaperBackground(paper: paper, usesAmbient: usesAmbient, ambientOpacity: ambientOpacity)
@@ -2433,6 +2447,7 @@ struct NativeReaderTocView: View {
         }
         .onChange(of: collapsed) { _ in refreshOutline() }
         .task(id: store.uiLanguage) {
+            if isPdf { return }
             do {
                 items = try await store.request("reader.toc")
                 refreshOutline()
@@ -2620,6 +2635,7 @@ private struct NativeFloatingNoteEditor: View {
     @State private var style: NativeHighlightStyle
     @State private var colorHex: String
     @State private var busy = false
+    @State private var confirmingDelete = false
     @FocusState private var focused: Bool
 
     init(store: NativeStore, request: ReaderNoteRequest, allowPageTab: Bool,
@@ -2668,7 +2684,15 @@ private struct NativeFloatingNoteEditor: View {
                 .font(NativeTheme.font(13, relativeTo: .footnote))
                 .foregroundStyle(NativeTheme.secondary)
                 .lineLimit(2)
-            NativeHighlightStyleColorPickerRow(style: $style, colorHex: $colorHex)
+            if request.isPageNote {
+                HStack(spacing: 6) {
+                    ForEach(NativeHighlightPalette.colors) { option in
+                        NativeHighlightColorSwatch(option: option, isSelected: option.hex == colorHex, size: 17) {
+                            colorHex = option.hex
+                        }
+                    }
+                }
+            } else { NativeHighlightStyleColorPickerRow(style: $style, colorHex: $colorHex) }
             TextEditor(text: $note)
                 .font(NativeTheme.font(15, relativeTo: .body))
                 .modifier(NativeScrollContentBackgroundHidden())
@@ -2681,7 +2705,13 @@ private struct NativeFloatingNoteEditor: View {
                 .accessibilityIdentifier("reader.note.text")
             HStack(spacing: 16) {
                 if isEditing {
-                    Button(L("删除"), role: .destructive, action: delete)
+                    Button {
+                        focused = false
+                        confirmingDelete = true
+                    } label: {
+                        Text(L("删除")).foregroundStyle(.red)
+                            .frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                         .disabled(busy)
                         .accessibilityIdentifier("reader.note.delete")
                 }
@@ -2701,12 +2731,40 @@ private struct NativeFloatingNoteEditor: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(busy ? 0.5 : 1)
-                .disabled(busy)
+                .disabled(busy || (request.isPageNote && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 .accessibilityIdentifier("reader.note.save")
             }
         }
         .padding(16)
+        .contentShape(Rectangle())
         .modifier(NativeFloatingSurface())
+        .disabled(confirmingDelete || busy)
+        .accessibilityHidden(confirmingDelete)
+        .overlay {
+            if confirmingDelete {
+                VStack(spacing: 18) {
+                    Text(L("删除批注")).font(.headline)
+                    Text(L("删除后无法恢复，确定删除这条阅读资料吗？"))
+                        .font(.callout).multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button {
+                            confirmingDelete = false
+                            focused = true
+                        } label: {
+                            Text(L("取消")).frame(maxWidth: .infinity, minHeight: 44)
+                                .background(NativeTheme.sunk, in: Capsule()).contentShape(Capsule())
+                        }.accessibilityIdentifier("reader.note.keep")
+                        Button(action: delete) {
+                            Text(L("删除")).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Color.red, in: Capsule()).contentShape(Capsule())
+                        }.accessibilityIdentifier("reader.note.confirmDelete")
+                    }.buttonStyle(.plain).disabled(busy)
+                }
+                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(NativeTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+            }
+        }
         .onAppear {
             // Focus once the card is in the hierarchy, so the keyboard rises
             // for direct typing without covering the editor.
@@ -2724,11 +2782,13 @@ private struct NativeFloatingNoteEditor: View {
             "style": style.rawValue,
             "color": style == .marker || colorHex != "#000000" ? colorHex : "#000000"
         ]
-        if let annotationId = request.annotationId { args["id"] = annotationId }
+        if let annotationId = request.annotationId ?? request.pageDraftId { args["id"] = annotationId }
+        args["sessionId"] = store.session.appearanceSessionId
+        let command = request.pageDraftId != nil ? "reader.pdf.save"
+            : request.annotationId == nil ? "reader.annotate" : "reader.annotationEdit"
         store.perform {
             defer { busy = false }
-            try await store.command(
-                request.annotationId == nil ? "reader.annotate" : "reader.annotationEdit", args)
+            try await store.command(command, args)
             close()
         }
     }

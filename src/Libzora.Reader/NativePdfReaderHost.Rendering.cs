@@ -43,6 +43,15 @@ public sealed partial class NativePdfReaderHost
             Math.Clamp(local.Y / Math.Max(1, size.Height), 0, 1));
     }
 
+    public bool TryPlacePageNote(Point point)
+    {
+        var page = PageAtPoint(point);
+        if (page == 0) return false;
+        ActivatePage(page);
+        EmitPointAnnotation(page, point);
+        return true;
+    }
+
     private void EmitPointAnnotation(int pageNumber, Point point)
     {
         var normalized = GetNormalizedPagePoint(pageNumber, point);
@@ -559,7 +568,7 @@ public sealed partial class NativePdfReaderHost
         context.DrawEllipse(null, new Pen(new SolidColorBrush(Colors.White), 1), point, 3.2, 3.2);
     }
 
-    private int PageAtPoint(Point point) => VisiblePageNumbers.FirstOrDefault(page => GetPageBounds(page).Contains(point));
+    private int PageAtPoint(Point point) => VisiblePageNumbers.FirstOrDefault(page => GetVisiblePageFrame(page).Contains(point));
     private int HitOffset(int pageNumber, Point point, bool nearest, bool readingOrder = false)
     {
         var content = GetPageContent(pageNumber);

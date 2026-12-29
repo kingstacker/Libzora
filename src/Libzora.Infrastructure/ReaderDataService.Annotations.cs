@@ -130,43 +130,54 @@ public sealed partial class ReaderDataService
         UpdatedAt = DateTimeOffset.Parse(reader.GetString(14))
     };
 
-    public async Task SaveAnnotationAsync(ReaderAnnotation annotation, CancellationToken cancellationToken = default)
+    public Task SaveAnnotationAsync(ReaderAnnotation annotation, CancellationToken cancellationToken = default) =>
+        SaveAnnotationsAsync([annotation], cancellationToken);
+
+    // Each PDF page keeps its own v6-compatible offsets. Never leave a partial selection on disk.
+    public async Task SaveAnnotationsAsync(IReadOnlyList<ReaderAnnotation> annotations, CancellationToken cancellationToken = default)
     {
+        if (annotations.Count == 0) return;
         using var processLease = await AppDataProcessLock.AcquireAsync(_paths, cancellationToken);
         await _databaseGate.WaitAsync(cancellationToken);
         try
         {
             await using var connection = await OpenConnectionAsync(cancellationToken);
-            var command = connection.CreateCommand();
-            command.CommandText = """
-                INSERT INTO ReaderAnnotations (
-                    Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                    SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt)
-                VALUES (
-                    $id, $bookId, $bookFileId, $chapterPath, $fragment, $startOffset, $endOffset,
-                    $selectedText, $prefix, $suffix, $color, $underlineStyle, $note, $createdAt, $updatedAt)
-                ON CONFLICT(Id) DO UPDATE SET
-                    ChapterPath=$chapterPath, Fragment=$fragment, StartOffset=$startOffset, EndOffset=$endOffset,
-                    SelectedText=$selectedText, Prefix=$prefix, Suffix=$suffix, Color=$color,
-                    UnderlineStyle=$underlineStyle,
-                    Note=$note, UpdatedAt=$updatedAt;
-                """;
-            command.Parameters.AddWithValue("$id", annotation.Id.ToString());
-            command.Parameters.AddWithValue("$bookId", annotation.BookId.ToString());
-            command.Parameters.AddWithValue("$bookFileId", annotation.BookFileId.ToString());
-            command.Parameters.AddWithValue("$chapterPath", annotation.ChapterPath);
-            command.Parameters.AddWithValue("$fragment", (object?)annotation.Fragment ?? DBNull.Value);
-            command.Parameters.AddWithValue("$startOffset", annotation.StartOffset);
-            command.Parameters.AddWithValue("$endOffset", annotation.EndOffset);
-            command.Parameters.AddWithValue("$selectedText", annotation.SelectedText);
-            command.Parameters.AddWithValue("$prefix", annotation.Prefix);
-            command.Parameters.AddWithValue("$suffix", annotation.Suffix);
-            command.Parameters.AddWithValue("$color", annotation.Color);
-            command.Parameters.AddWithValue("$underlineStyle", annotation.UnderlineStyle);
-            command.Parameters.AddWithValue("$note", annotation.Note);
-            command.Parameters.AddWithValue("$createdAt", annotation.CreatedAt.ToString("O"));
-            command.Parameters.AddWithValue("$updatedAt", annotation.UpdatedAt.ToString("O"));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            using var transaction = connection.BeginTransaction();
+            foreach (var annotation in annotations)
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO ReaderAnnotations (
+                        Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
+                        SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt)
+                    VALUES (
+                        $id, $bookId, $bookFileId, $chapterPath, $fragment, $startOffset, $endOffset,
+                        $selectedText, $prefix, $suffix, $color, $underlineStyle, $note, $createdAt, $updatedAt)
+                    ON CONFLICT(Id) DO UPDATE SET
+                        ChapterPath=$chapterPath, Fragment=$fragment, StartOffset=$startOffset, EndOffset=$endOffset,
+                        SelectedText=$selectedText, Prefix=$prefix, Suffix=$suffix, Color=$color,
+                        UnderlineStyle=$underlineStyle,
+                        Note=$note, UpdatedAt=$updatedAt;
+                    """;
+                command.Parameters.AddWithValue("$id", annotation.Id.ToString());
+                command.Parameters.AddWithValue("$bookId", annotation.BookId.ToString());
+                command.Parameters.AddWithValue("$bookFileId", annotation.BookFileId.ToString());
+                command.Parameters.AddWithValue("$chapterPath", annotation.ChapterPath);
+                command.Parameters.AddWithValue("$fragment", (object?)annotation.Fragment ?? DBNull.Value);
+                command.Parameters.AddWithValue("$startOffset", annotation.StartOffset);
+                command.Parameters.AddWithValue("$endOffset", annotation.EndOffset);
+                command.Parameters.AddWithValue("$selectedText", annotation.SelectedText);
+                command.Parameters.AddWithValue("$prefix", annotation.Prefix);
+                command.Parameters.AddWithValue("$suffix", annotation.Suffix);
+                command.Parameters.AddWithValue("$color", annotation.Color);
+                command.Parameters.AddWithValue("$underlineStyle", annotation.UnderlineStyle);
+                command.Parameters.AddWithValue("$note", annotation.Note);
+                command.Parameters.AddWithValue("$createdAt", annotation.CreatedAt.ToString("O"));
+                command.Parameters.AddWithValue("$updatedAt", annotation.UpdatedAt.ToString("O"));
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            transaction.Commit();
             NotifyDataChanged(LocalDataChangeKind.Annotation);
         }
         finally

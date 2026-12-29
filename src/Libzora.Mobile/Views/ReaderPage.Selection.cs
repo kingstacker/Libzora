@@ -116,8 +116,6 @@ public partial class ReaderPage
     private void ShowSelection(ReaderSelection selection)
     {
         var chapterPath = CurrentChapterPath;
-        var overlaps = _annotations.Any(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
-            && selection.Start < item.EndOffset && selection.End > item.StartOffset);
         _selection = selection;
         if (_usesNativeFrontend)
         {
@@ -125,6 +123,8 @@ public partial class ReaderPage
             NotifyNativeState();
             return;
         }
+        var overlaps = _annotations.Any(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
+            && selection.Start < item.EndOffset && selection.End > item.StartOffset);
         SelectionHighlightButton.IsVisible = !overlaps;
         SelectionNoteButton.IsVisible = !overlaps;
         SelectionLayer.IsVisible = true;
@@ -228,25 +228,28 @@ public partial class ReaderPage
         }, initialText: annotation.Note, placeholder: UiText.Get("写下你的想法")), ThemeScope.RequestedThemeVariant);
     }
 
-    private async Task SaveAnnotationAsync(ReaderAnnotation annotation)
+    private Task SaveAnnotationAsync(ReaderAnnotation annotation) => SaveAnnotationBatchAsync([annotation]);
+
+    private async Task SaveAnnotationBatchAsync(ReaderAnnotation[] batch)
     {
-        using var operation = MobileDataCoordinator.TryBeginOperation();
-        if (operation is null) return;
         try
         {
-            annotation.UpdatedAt = DateTimeOffset.UtcNow;
-            await _modules.Reader.Data.SaveAnnotationAsync(annotation, _lifetime.Token);
+            using var operation = MobileDataCoordinator.TryBeginOperation()
+                ?? throw new InvalidOperationException(UiText.Get("操作失败"));
+            var now = DateTimeOffset.UtcNow;
+            foreach (var annotation in batch) annotation.UpdatedAt = now;
+            await _modules.Reader.Data.SaveAnnotationsAsync(batch, _lifetime.Token);
+            if (_disposed) return;
             ++_annotationRefreshRevision;
-            _annotations.RemoveAll(item => item.Id == annotation.Id);
-            _annotations.Add(annotation);
+            var ids = batch.Select(a => a.Id).ToHashSet();
+            _annotations.RemoveAll(item => ids.Contains(item.Id));
+            _annotations.AddRange(batch);
             ApplyHostAnnotations();
             if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
             ClearSelection();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
+        catch (OperationCanceledException) when (!_usesNativeFrontend && _lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (!_usesNativeFrontend)
         {
             _shell.ShowToast(UiText.Get("保存失败：{0}", UiText.Localize(exception.Message)));
         }
@@ -257,7 +260,9 @@ public partial class ReaderPage
         if (_annotations.Find(item => item.Id == id) is not { } annotation) return;
         if (_usesNativeFrontend)
         {
-            NativeDialogRequested?.Invoke(new NativeReaderDialog("annotation", UiText.Get("批注"), annotation.DisplayQuote,
+            var pageNote = _isPdf && ReaderPdfPointAnchor.TryParse(annotation.Fragment, out _, out _);
+            NativeDialogRequested?.Invoke(new NativeReaderDialog(pageNote ? "editPageNote" : "annotation", UiText.Get("批注"),
+                pageNote ? FormatPdfPageTitle(PdfMarkup.Page(annotation.ChapterPath)) : annotation.DisplayQuote,
                 annotation.Id, annotation.Note, annotation.UnderlineStyle, annotation.Color));
             return;
         }
@@ -273,12 +278,18 @@ public partial class ReaderPage
             {
                 if (choice.Tag is true)
                 {
-                    PromptNote(annotation);
+                    PromptNote(annotation.Copy());
                     return;
                 }
                 _shell.HideSheet();
-                _ = DeleteAnnotationAsync(annotation);
+                _ = ConfirmAnnotationDeleteAsync(annotation);
             }), ThemeScope.RequestedThemeVariant);
+    }
+
+    private async Task ConfirmAnnotationDeleteAsync(ReaderAnnotation annotation)
+    {
+        if (await _shell.ConfirmAsync(UiText.Get("删除"), UiText.Get("删除后无法恢复，确定删除这条阅读资料吗？"), UiText.Get("删除")))
+            await DeleteAnnotationAsync(annotation);
     }
 
     private int _annotationRefreshRevision;

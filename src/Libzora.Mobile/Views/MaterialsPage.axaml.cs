@@ -124,7 +124,7 @@ public partial class MaterialsPage : UserControl
                         annotation.Note,
                         $"{(hasNote ? "笔记" : "划线")} · {annotation.UpdatedAt.LocalDateTime:yyyy/MM/dd}",
                         annotation.UpdatedAt,
-                        new ReaderProgressRow(book.Id, file.Id, annotation.ChapterPath, null, ChapterIndexOf(annotation),
+                        new ReaderProgressRow(book.Id, file.Id, annotation.ChapterPath, ChapterIndexOf(annotation) >= 0 ? annotation.Fragment : null, ChapterIndexOf(annotation),
                             0, 0, 1, annotation.UpdatedAt)
                         {
                             ContentPosition = new ReaderContentPosition { TextOffset = annotation.StartOffset }

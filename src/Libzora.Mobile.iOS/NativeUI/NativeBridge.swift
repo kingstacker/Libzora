@@ -144,6 +144,11 @@ struct ReaderSnapshot: Decodable, Equatable {
     var ready = false
     var chromeVisible = false
     var isPdf = false
+    var pdfPage: Int?
+    var pdfPageCount: Int?
+    var pdfBack: Bool?
+    var pdfForward: Bool?
+    var pdfPlacingNote: Bool?
     var title = ""
     var chapter = ""
     var position = ""

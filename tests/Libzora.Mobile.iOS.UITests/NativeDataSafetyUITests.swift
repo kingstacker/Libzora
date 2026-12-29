@@ -166,6 +166,9 @@ final class NativeDataSafetyUITests: XCTestCase {
         let delete = app.buttons["reader.note.delete"]
         XCTAssertTrue(delete.waitForExistence(timeout: 10), app.debugDescription)
         delete.tap()
+        let confirm = app.buttons["reader.note.confirmDelete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
         XCTAssertTrue(wait { !editor.exists })
         capture("正文批注删除后")
         closeReader()

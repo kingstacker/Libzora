@@ -27,7 +27,8 @@ public static class ReaderAnnotationExport
         }
 
         var ordered = annotations
-            .OrderBy(annotation => annotation.ChapterPath, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(annotation => PdfMarkup.Page(annotation.ChapterPath))
+            .ThenBy(annotation => annotation.ChapterPath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(annotation => annotation.StartOffset)
             .ThenBy(annotation => annotation.CreatedAt)
             .ToArray();
@@ -65,7 +66,8 @@ public static class ReaderAnnotationExport
         }
 
         var ordered = annotations
-            .OrderBy(annotation => annotation.ChapterPath, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(annotation => PdfMarkup.Page(annotation.ChapterPath))
+            .ThenBy(annotation => annotation.ChapterPath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(annotation => annotation.StartOffset)
             .ThenBy(annotation => annotation.CreatedAt)
             .ToArray();

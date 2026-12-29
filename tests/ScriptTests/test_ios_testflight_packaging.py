@@ -286,6 +286,25 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
                         self.assertEqual(len(errors), 1, errors)
                         self.assertIn(key, errors[0])
 
+    def test_production_rejects_beta_widget_container_and_internal_export(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(IPA_VERIFIER, '_verify_signature_and_entitlements'):
+            app = self._create_valid_synthetic_app(Path(tmp))
+            path = app / 'Info.plist'
+            info = plistlib.loads(path.read_bytes())
+            info.update(LibzoraAccountDeployment='production', NSUbiquitousContainers={IPA_VERIFIER.ICLOUD_CONTAINER: {}})
+            def verify(**overrides):
+                path.write_bytes(plistlib.dumps(dict(info, **overrides)))
+                return IPA_VERIFIER.verify_app_bundle(app, expect_icloud=True, check_macho=False)
+            self.assertEqual([], verify())
+            self.assertTrue(verify(TFInternalTestingOnly=True))
+            self.assertTrue(verify(LibzoraAccountDeployment='full-beta'))
+            self.assertTrue(verify(NSUbiquitousContainers={IPA_VERIFIER.BETA_ICLOUD_CONTAINER: {}}))
+            widget = app / 'PlugIns/LibzoraWidgets.appex/Info.plist'
+            metadata = plistlib.loads(widget.read_bytes())
+            metadata['LibzoraAccountDeployment'] = 'full-beta'
+            widget.write_bytes(plistlib.dumps(metadata))
+            self.assertTrue(any('widget snapshot' in message for message in verify()))
+
     def test_ipa_verifier_catches_bundle_regressions(self):
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = self._create_valid_synthetic_app(Path(tmp))

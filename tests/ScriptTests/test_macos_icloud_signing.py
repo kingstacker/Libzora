@@ -65,6 +65,13 @@ class MacOSICloudSigningTests(unittest.TestCase):
         self.assertEqual("Production", app["com.apple.developer.icloud-container-environment"])
         self.assertEqual([SIGNING.CONTAINER], app["com.apple.developer.ubiquity-container-identifiers"])
 
+    def test_early_profile_check_requires_the_selected_team_and_container(self):
+        SIGNING.check_signing_scope(self.profile, 'production', 'ABCDEFGHIJ')
+        with self.assertRaises(ValueError):
+            SIGNING.check_signing_scope(self.profile, 'production', 'KLMNOPQRST')
+        with self.assertRaises(ValueError):
+            SIGNING.check_signing_scope(self.profile, 'full-beta', 'ABCDEFGHIJ')
+
     def test_beta_and_production_emit_exactly_one_container_for_dual_profiles(self):
         beta = SIGNING.BETA_CONTAINER
         with self.assertRaisesRegex(ValueError, re.escape(beta)):

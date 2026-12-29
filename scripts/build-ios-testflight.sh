@@ -74,8 +74,14 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Version must contain three numeric components (X.Y.Z): $version" >&2
   exit 2
 fi
-if [[ ! "$build_number" =~ ^[0-9]+$ ]]; then
+if [[ ! "$build_number" =~ ^[1-9][0-9]{0,8}$ ]]; then
   echo "Build number must be a positive integer: $build_number" >&2
+  exit 2
+fi
+
+python3 -I "$repo_root/scripts/check-beta-config.py"
+if [[ -e "$output_dir/Libzora-${version}-${build_number}-ios.ipa" || -L "$output_dir/Libzora-${version}-${build_number}-ios.ipa" ]]; then
+  echo "Choose a new output directory or build number. Refusing to replace an IPA." >&2
   exit 2
 fi
 
@@ -93,7 +99,7 @@ if [[ -z "$signing_identity" ]]; then
       head -n 1
   )"
 fi
-if [[ -z "$signing_identity" ]]; then
+if [[ "$signing_identity" != "Apple Distribution: "* ]]; then
   echo "Missing Apple Distribution signing identity. Set APPLE_IOS_SIGNING_IDENTITY or install an Apple Distribution certificate in your keychain." >&2
   exit 2
 fi
@@ -224,7 +230,11 @@ dotnet run --file "$repo_root/scripts/verify-third-party.cs" -- \
   --configuration Release
 
 final_ipa="$output_dir/$ipa_name"
-cp -f "$staging_ipa" "$final_ipa"
+python3 -I - "$staging_ipa" "$final_ipa" <<'PY'
+import shutil, sys
+with open(sys.argv[1], 'rb') as source, open(sys.argv[2], 'xb') as target:
+    shutil.copyfileobj(source, target)
+PY
 
 release_device_out="$repo_root/src/Libzora.Mobile.iOS/bin/Release/net10.0-ios/ios-arm64"
 if compgen -G "$release_device_out/*.dSYM" >/dev/null; then

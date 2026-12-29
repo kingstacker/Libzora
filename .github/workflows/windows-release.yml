@@ -1,101 +1,34 @@
-name: Windows Release
+name: Windows packages
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      deployment:
-        description: "Use production only after reviewing an explicit release plan"
-        required: true
-        type: choice
-        options: [sandbox, production]
-        default: sandbox
-      release_plan:
-        description: "Exact JSON from scripts/client-release.py"
-        required: true
+      version:
         type: string
-      plan_sha256:
-        description: "Full SHA-256 of the reviewed release plan"
         required: true
-        type: string
-      tag:
-        description: "留空根据所选分支的开发版本发布稳定版，或指定版本标签"
-        required: false
-        type: string
+      retention:
+        type: number
+        default: 14
 
 permissions:
-  contents: write
-
-concurrency:
-  group: windows-release-${{ inputs.tag }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.deployment == 'production'
-    environment: client-production
-    name: Build and publish Windows release
+  windows:
     runs-on: windows-2022
     timeout-minutes: 90
     env:
-      RELEASE_TAG: ${{ inputs.tag }}
+      PACKAGE_VERSION: ${{ inputs.version }}
       RELEASE_DIR: ${{ github.workspace }}\artifacts\github-release
 
     steps:
-      - name: Check out selected revision
+      - name: Check out immutable release sources
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - name: Resolve version and release tag
-        id: version
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TAG)) {
-            [xml]$props = Get-Content Directory.Build.props -Raw
-            $developmentVersion = [string]$props.Project.PropertyGroup.Version
-            if ($developmentVersion -notmatch '^(\d+\.\d+\.\d+)-dev\.\d+(?:\.\d+)?$') {
-              throw '所选分支必须包含 X.Y.Z-dev.N 开发版本'
-            }
-            $env:RELEASE_TAG = "v$($Matches[1])"
-            if (git tag --list $env:RELEASE_TAG) { throw '稳定版标签已存在；如需重建请显式指定标签' }
-          }
-          "RELEASE_TAG=$env:RELEASE_TAG" >> $env:GITHUB_ENV
-          if ($env:RELEASE_TAG -notmatch '^v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
-            throw "版本标签必须符合 vX.Y.Z 或 vX.Y.Z-prerelease：$env:RELEASE_TAG"
-          }
-          "version=$($Matches.version)" >> $env:GITHUB_OUTPUT
-
-          $existingTag = git tag --list $env:RELEASE_TAG
-          if ($existingTag -eq $env:RELEASE_TAG) {
-            git checkout --detach "refs/tags/$env:RELEASE_TAG"
-            "tag_exists=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "tag_exists=false" >> $env:GITHUB_OUTPUT
-          }
-
-      - name: Require independently protected production environment
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const {data} = await github.rest.repos.getEnvironment({
-              ...context.repo, environment_name: 'client-production'
-            });
-            const reviewed = data.protection_rules?.some(rule =>
-              rule.type === 'required_reviewers' && rule.prevent_self_review === true &&
-              Array.isArray(rule.reviewers) && rule.reviewers.length > 0);
-            if (!reviewed) throw new Error('Configure client-production required reviewers and prevent self-review before publishing');
-      - name: Verify immutable Windows release plan
-        shell: pwsh
-        env:
-          RELEASE_PLAN: ${{ inputs.release_plan }}
-          RELEASE_PLAN_SHA256: ${{ inputs.plan_sha256 }}
-        run: |
-          $source = (git rev-parse HEAD).Trim()
-          $env:RELEASE_PLAN | python -I scripts/client-release.py verify-ci --digest $env:RELEASE_PLAN_SHA256 --sha $source --tag $env:RELEASE_TAG --channel windows-stable
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid or expired Windows production release plan' }
-
-      # Resolve/check out the tag first so the SDK and cache match its sources.
-      - name: Set up .NET
+      - name: Set up repository .NET SDK
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -121,142 +54,16 @@ jobs:
         shell: pwsh
         run: |
           .\scripts\Build-Release.ps1 `
-            -Version '${{ steps.version.outputs.version }}' `
+            -Version $env:PACKAGE_VERSION `
             -OutputRoot $env:RELEASE_DIR
-
-      - name: Generate bilingual release notes
-        if: ${{ !contains(steps.version.outputs.version, '-') }}
-        shell: pwsh
-        run: |
-          $version = '${{ steps.version.outputs.version }}'
-          $notesPath = Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md'
-          $notesEnglishPath = Join-Path $env:RUNNER_TEMP 'libzora-release-notes.en.md'
-
-          function Get-ReleaseSection([string] $path, [string] $releaseVersion) {
-            if (-not (Test-Path -LiteralPath $path)) { return '' }
-            $lines = @(Get-Content -LiteralPath $path)
-            $headingPattern = '^##\s+\[?v?' + [regex]::Escape($releaseVersion) + '\]?(?:\s|$)'
-            $start = -1
-            for ($index = 0; $index -lt $lines.Count; $index++) {
-              if ($lines[$index] -match $headingPattern) {
-                $start = $index + 1
-                break
-              }
-            }
-            if ($start -lt 0) { return '' }
-            $end = $lines.Count
-            for ($index = $start; $index -lt $lines.Count; $index++) {
-              if ($lines[$index] -match '^##\s+') {
-                $end = $index
-                break
-              }
-            }
-            if ($end -le $start) { return '' }
-            return (($lines[$start..($end - 1)] -join [Environment]::NewLine).Trim())
-          }
-
-          $changelogZh = Get-ReleaseSection 'CHANGELOG.md' $version
-          $changelogEn = Get-ReleaseSection 'CHANGELOG.en.md' $version
-          if ([string]::IsNullOrWhiteSpace($changelogZh)) {
-            $changelogZh = "## 更新内容`n`nLibzora $version。"
-          }
-
-          $body = "<!-- libzora-release-notes:zh-CN -->`n## 中文`n$changelogZh"
-          if (-not [string]::IsNullOrWhiteSpace($changelogEn)) {
-            $body += "`n`n<!-- libzora-release-notes:en-US -->`n## English`n$changelogEn"
-          }
-          Set-Content -LiteralPath $notesPath -Value $body -Encoding utf8NoBOM
-          Set-Content -LiteralPath $notesEnglishPath -Value $changelogEn -Encoding utf8NoBOM
-
-      - name: Recheck Windows release plan before publication
-        shell: pwsh
-        env:
-          RELEASE_PLAN: ${{ inputs.release_plan }}
-          RELEASE_PLAN_SHA256: ${{ inputs.plan_sha256 }}
-        run: |
-          $source = (git rev-parse HEAD).Trim()
-          $env:RELEASE_PLAN | python -I scripts/client-release.py verify-ci --digest $env:RELEASE_PLAN_SHA256 --sha $source --tag $env:RELEASE_TAG --channel windows-stable
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid or expired Windows production release plan' }
-
-      - name: Create release tag
-        if: steps.version.outputs.tag_exists == 'false'
-        shell: pwsh
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a $env:RELEASE_TAG -m "Libzora $env:RELEASE_TAG"
-          git push origin "refs/tags/$env:RELEASE_TAG"
-
-      - name: Create or update Windows GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $version = '${{ steps.version.outputs.version }}'
-          $setupName = "Libzora-$version-win-x64-setup.exe"
-          $checksumName = "SHA256SUMS.txt"
-          $setupFile = Get-Item -LiteralPath (Join-Path $env:RELEASE_DIR $setupName)
-          $checksumFile = Get-Item -LiteralPath (Join-Path $env:RELEASE_DIR $checksumName)
-          $downloadBase = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
-          $body = ''
-          $bodyEnglish = ''
-          $notesArgs = @('--notes', '开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt.')
-          if ($version -notmatch '-') {
-            $notesPath = Join-Path $env:RUNNER_TEMP 'libzora-release-notes.md'
-            $body = Get-Content -LiteralPath $notesPath -Raw
-            $bodyEnglish = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'libzora-release-notes.en.md') -Raw
-            $notesArgs = @('--notes-file', $notesPath)
-          }
-          $manifest = [ordered]@{
-            tag_name = $env:RELEASE_TAG
-            html_url = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG"
-            body = $body
-            body_en = $bodyEnglish
-            draft = $false
-            prerelease = $version -match '-'
-            assets = @(
-              [ordered]@{
-                name = $setupName
-                browser_download_url = "$downloadBase/$setupName"
-                size = $setupFile.Length
-              },
-              [ordered]@{
-                name = $checksumName
-                browser_download_url = "$downloadBase/$checksumName"
-                size = $checksumFile.Length
-              }
-            )
-          }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content `
-            -LiteralPath (Join-Path $env:RELEASE_DIR 'update-manifest.json') `
-            -Encoding utf8NoBOM
-          $assets = @(Get-ChildItem -File $env:RELEASE_DIR | ForEach-Object { $_.FullName })
-          $releaseArgs = @(
-            $env:RELEASE_TAG,
-            "--repo", $env:GITHUB_REPOSITORY,
-            "--title", "Libzora $env:RELEASE_TAG",
-            "--verify-tag"
-          )
-          if ($version -match '-') { $releaseArgs += "--prerelease" }
-
-          $releases = gh release list --repo $env:GITHUB_REPOSITORY --limit 1000 --json tagName |
-            ConvertFrom-Json
-          $releaseExists = $null -ne ($releases | Where-Object { $_.tagName -eq $env:RELEASE_TAG })
-          if ($releaseExists) {
-            gh release upload $env:RELEASE_TAG $assets --clobber --repo $env:GITHUB_REPOSITORY
-            gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY @notesArgs
-          } else {
-            gh release create @releaseArgs $assets @notesArgs
-          }
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Libzora-${{ steps.version.outputs.version }}-win-x64
+          name: Libzora-${{ inputs.version }}-win-x64
           path: |
             ${{ env.RELEASE_DIR }}/*.exe
             ${{ env.RELEASE_DIR }}/*.zip
-            ${{ env.RELEASE_DIR }}/SHA256SUMS.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.retention }}
           compression-level: 0

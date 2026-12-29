@@ -14,10 +14,21 @@ public sealed partial class AccountService
     // The old Apple-only and R2-only sandboxes share this host. Probe without
     // credentials before the first real request; reject unmarked replies even
     // after a successful probe. The marker selects a route, not authorization.
-    private async Task<HttpResponseMessage> SendControlAsync(HttpRequestMessage request, CancellationToken token)
+    private async Task<HttpResponseMessage> SendControlAsync(HttpRequestMessage request, CancellationToken token,
+        HttpClient? transport = null)
     {
-        if (!FullBeta) return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        if (request.RequestUri is not { IsAbsoluteUri: true } uri || uri.UserInfo != ""
+        var client = transport ?? _http;
+        // A shared client must never supply routing headers implicitly, including on retries.
+        if (client.DefaultRequestHeaders.Contains(BetaHeader) || _http.DefaultRequestHeaders.Contains(BetaHeader)
+            || !FullBeta && request.Headers.Contains(BetaHeader))
+            throw new HttpRequestException("Unexpected default account route.");
+        if (!FullBeta) return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (request.RequestUri is not { IsAbsoluteUri: true } uri || uri.UserInfo != "" || uri.Fragment != ""
+            || uri.Scheme != Uri.UriSchemeHttps || request.Headers.Host is not null
+            || client.DefaultRequestHeaders.Host is not null || _http.DefaultRequestHeaders.Host is not null
+            || _http.DefaultRequestHeaders.Authorization is not null || _http.DefaultRequestHeaders.Contains("Cookie")
+            || !request.Headers.TryGetValues("X-Libzora-Region", out var regions)
+            || !regions.SequenceEqual(["international"])
             || uri.GetLeftPart(UriPartial.Authority) != AccountServerEndpoints.AppleStoreKitSandboxServerUrl
             || !(uri.AbsolutePath.StartsWith("/api/accounts/", StringComparison.Ordinal)
                 || uri.AbsolutePath.StartsWith("/api/cloud-sync/", StringComparison.Ordinal))
@@ -33,7 +44,7 @@ public sealed partial class AccountService
         // The CAPTCHA retry copies headers from the first attempt.
         request.Headers.Remove(BetaHeader);
         request.Headers.Add(BetaHeader, "1");
-        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (IsBetaResponse(response)) return response;
         Volatile.Write(ref _betaRouteVerified, 0);
         var statusCode = (int)response.StatusCode;

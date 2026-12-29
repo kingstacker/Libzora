@@ -260,6 +260,11 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SignInAsync(Sandbox, "fixture_reader", AccountHttpHandler.TestPassword));
         Assert.Empty(transport.Paths);
+        client.DefaultRequestHeaders.Add("X-Libzora-Full-Beta", "1");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SignInAsync(Production, "fixture_reader", AccountHttpHandler.TestPassword));
+        Assert.Empty(transport.Paths);
+        client.DefaultRequestHeaders.Remove("X-Libzora-Full-Beta");
         await service.SignInAsync(Production, "fixture_reader", AccountHttpHandler.TestPassword);
         Assert.True(File.Exists(Path.Combine(_paths.Data, "account-session-production.json")));
         Assert.False(File.Exists(Path.Combine(_paths.Data, "account-session.json")));
@@ -302,6 +307,11 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             beta.SignInAsync(Production, "fixture_reader", AccountHttpHandler.TestPassword));
         Assert.Empty(transport.Paths);
+        client.DefaultRequestHeaders.Host = "api.libzora.org";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            beta.SignInAsync(Sandbox, "fixture_reader", AccountHttpHandler.TestPassword));
+        Assert.Empty(transport.Paths);
+        client.DefaultRequestHeaders.Host = null;
         transport.SkipBetaMarker = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             beta.SignInAsync(Sandbox, "fixture_reader", AccountHttpHandler.TestPassword));
@@ -317,6 +327,11 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
             storeKitEnvironment: "sandbox")).AppleStoreKitLifetime);
         Assert.True((await beta.GetOfficialCloudStorageAsync(scope, default)).SyncAvailable);
         await beta.RequireOfficialCloudUploadScopeAsync(scope, new Uri(Sandbox), default);
+        transport.SkipBetaMarker = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => beta.OpenOfficialCloudEventsAsync(scope, new Uri(Sandbox), default));
+        transport.SkipBetaMarker = false;
+        using var events = await beta.OpenOfficialCloudEventsAsync(scope, new Uri(Sandbox), default);
+        Assert.Equal(new[] { "/api/cloud-sync/events", "/api/accounts/full-beta", "/api/cloud-sync/events" }, transport.Paths.TakeLast(3));
         await Assert.ThrowsAsync<SyncAuthExpiredException>(() =>
             beta.RequireOfficialCloudUploadScopeAsync(scope, new Uri(Production), default));
         Assert.True(File.Exists(Path.Combine(_paths.Data, AccountRegionPaths.FullBetaSessionFile)));
@@ -349,6 +364,7 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal(expectedOrigin, request.RequestUri!.GetLeftPart(UriPartial.Authority));
+            Assert.Equal("international", Assert.Single(request.Headers.GetValues("X-Libzora-Region")));
             Assert.Equal(AccountServerEndpoints.IsFullBetaBuild, request.Headers.Contains("X-Libzora-Full-Beta"));
             if (AccountServerEndpoints.IsFullBetaBuild)
                 Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Libzora-Full-Beta")));
@@ -391,6 +407,8 @@ public sealed class ProductionAccountBoundaryTests : IDisposable
                 if (ReceiptState is not null) reply.Headers.Add("X-Libzora-StoreKit-Transaction-State", ReceiptState);
                 return Task.FromResult(reply);
             }
+            if (path == "/api/cloud-sync/events")
+                return Task.FromResult(Mark(new(HttpStatusCode.OK)));
             if (path == "/api/cloud-sync/status")
                 return Task.FromResult(Json(new
                 {

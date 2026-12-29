@@ -149,6 +149,13 @@ def prepare(base: dict, profile: dict | None, *, beta: bool = False) -> tuple[di
     return runtime, app
 
 
+def check_signing_scope(profile: dict, mode: str, team_id: str | None) -> None:
+    # Refuse a mismatched profile before dependency builds or notarization requests.
+    _, app = prepare({}, profile, beta=mode == "full-beta")
+    if team_id and app["com.apple.developer.team-identifier"] != team_id:
+        raise ValueError("Developer ID and provisioning profile must belong to the same team.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path)
@@ -177,6 +184,9 @@ def main() -> None:
             explicit_team_id=args.team_id,
         )
         if args.print_widget_app_group:
+            if profile is not None and args.account_mode:
+                team = extract_team_id(None, signing_identity=args.signing_identity, explicit_team_id=args.team_id)
+                check_signing_scope(profile, args.account_mode, team)
             print(app_group)
 
         app_outputs_requested = any(x is not None for x in (args.base, args.runtime_output, args.app_output))

@@ -100,7 +100,7 @@ fi
 
 widget_app_group="$(
   python3 -I "$repo_root/scripts/prepare-macos-icloud-signing.py" \
-    --print-widget-app-group \
+    --print-widget-app-group --account-mode "$account_deployment" \
     ${profile_args[@]+"${profile_args[@]}"} \
     --signing-identity "$signing_identity" \
     --team-id "${APPLE_TEAM_ID:-}" \

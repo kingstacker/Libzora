@@ -33,6 +33,8 @@
 
 ## 2. 一键打包与打包前静态校验
 
+从 [Release](client-release.md) 填写 `ios_build` 可生成绑定提交的 `scripts/package-ios.py` 本机命令。默认只预检，追加 `--out` 才打包。正式版使用独立的交互确认，要求开启 Apple 登录、iCloud 和小组件。
+
 先按 [iOS 开发指南](ios-development.md#构建前恢复锁定的工具链) 恢复工具链。以下命令均不打包。前两条分别校验开发直装和 TestFlight 的构建策略，第三条检查构建通道组合。版本号和构建号仅为示例。
 
 ```bash

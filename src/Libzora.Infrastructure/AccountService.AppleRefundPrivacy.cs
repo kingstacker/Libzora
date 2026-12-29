@@ -61,10 +61,8 @@ public sealed partial class AccountService
             // resends a write, follows redirects, or accepts a Beta reply without its route marker.
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            using var response = FullBeta
-                ? await SendControlAsync(request, deadline.Token)
-                : await (_ownsHttp ? AppleRefundPrivacyHttp.Value : _http)
-                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await SendControlAsync(request, deadline.Token,
+                !FullBeta && _ownsHttp ? AppleRefundPrivacyHttp.Value : _http);
             if (response.StatusCode == HttpStatusCode.NotFound && consented is null)
                 return new(false, false, policyVersion);
             await EnsureAccountChangeSuccessAsync(response, deadline.Token);

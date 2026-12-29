@@ -17,8 +17,8 @@ requesting review.
 
 Merging into `master` or pushing a tag does **not** publish a release. The
 maintainer must explicitly dispatch the stable [Release workflow](.github/workflows/release.yml)
-with `deployment=production`, the reviewed `desktop-stable` plan JSON and its
-SHA-256 digest. Publication requires independent approval in `client-production`.
+with `deployment=production`, `mode=publish`, the exact version and its confirmation.
+Review the generated plan and checksums before the repository owner approves in `client-production`. The owner may approve their own dispatch.
 See the [release guide](docs/client-release.md). Keep development PRs on `dev`.
 
 ## Workflow
@@ -164,7 +164,7 @@ repository's license.
 - **开发 PR 的目标分支是 `dev`**。如果误开到了 `master`，提交审查前把 base 改为 `dev`。
 - `master` 是受保护的发布分支，只由维护者在发版时从 `dev` 合并；合并或推送标签不会自动发版。
   正式发布须按[发布指南](docs/client-release.md)手动触发 Release，选择 `deployment=production`，
-  提交已审查的 `desktop-stable` 计划 JSON 及其 SHA-256 摘要，并通过 `client-production` 环境的独立审批。
+  填写版本、`mode=publish` 和对应确认词，核对自动生成的计划及产物摘要，由仓库所有者在 `client-production` 手动批准，允许本人发起并审批。
 - PR 请保持改动聚焦，行为变化要补测试；本地运行相关构建和测试。纯文档改动无需构建应用。
 - 需要适配时，维护者会直接向你的 PR 分支补提交（请保持 **Allow edits by
   maintainers** 开启），然后通过 GitHub 合并，保留作者署名和 PR 关联。

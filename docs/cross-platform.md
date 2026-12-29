@@ -183,21 +183,13 @@ OCR is not included. PDF page notes can be anchored to arbitrary normalized page
 positions. PDF zoom and the position within a page are restored without changing
 EPUB typography preferences.
 
-The `Development Build` GitHub Actions workflow runs only when manually
-dispatched. It chooses the next development version based on the latest stable
-release (or a manually supplied base version). Its `platform` input defaults to
-`all`, building Windows, Linux and macOS packages. A complete build on `dev`
-publishes a GitHub pre-release tagged with the
-development version. Selecting `windows`, `linux` or `macos` builds only that
-platform and keeps its artifacts for seven days without publishing an incomplete
-Release. Development builds and pre-releases do not read, validate, maintain or
-generate changelog entries, and missing or mismatched changelog sections do not
-block them. Their update manifests leave `body` and `body_en` empty; their GitHub
-pre-release pages retain only build identification and download/checksum
-instructions. This fixed distribution description is not a generated change list,
-and GitHub's automatic release-note generation is not enabled. `Release` and
-`Windows Release` require `deployment=production` and a reviewed plan matching
-an exact `vX.Y.Z` tag. Use `Development Build` for pre-releases.
+The manual `Development Build` workflow produces preview artifacts only.
+Choose `all`, `windows`, `linux` or `macos`. The shared Windows job is callable
+only by workflows. Use [Release](client-release.md) for desktop distribution.
+Choose Beta on `dev` with `X.Y.Z-dev.N` or production on `master` with `X.Y.Z`.
+The default is a read-only preflight. Packaging includes macOS notarization.
+Publishing a Beta produces a GitHub pre-release with download and checksum
+instructions and empty update manifest notes. No changelog is required for Beta.
 
 Only a dedicated stable-release preparation branch updates `CHANGELOG.md` and
 `CHANGELOG.en.md`: review the actual changes merged since the previous stable
@@ -205,14 +197,13 @@ release and summarize them once in matching version sections, preserving release
 history and incorporating any existing unreleased entries without losing them.
 Ordinary feature and bug-fix branches must not edit either changelog or append
 `未发布` / `Unreleased` entries. Merge the preparation PR into `dev` before the
-maintainer merges `dev` into `master`. The maintainer then [manually dispatches the stable release](client-release.md) with the reviewed plan and digest. The workflow
+maintainer merges `dev` into `master`. The maintainer then [manually dispatches the stable release](client-release.md) and reviews the generated plan and checksums. The workflow
 reads the prepared version sections for its release notes and update manifest,
 and still builds and verifies every platform before publishing. It pins all builds
 and release notes to one immutable source commit, and creates the stable tag only
 after all builds, smoke tests and artifact
 preparation succeed. A failed build can retry the same unconsumed version with a
-fix; explicitly rebuilding an existing tag uses its original commit and never
-moves the tag.
+fix. Existing tags and releases block publication.
 
 All desktop workflows select the exact SDK from the checked-out revision's
 `global.json`, reuse an already installed matching SDK, and cache NuGet packages
@@ -269,8 +260,7 @@ third-party components with distributed releases.
 GitHub Actions signs the app, installer and final DMG with Developer ID, submits
 the DMG containing both bundles for notarization, staples the ticket to the DMG
 and verifies Gatekeeper acceptance before uploading release assets.
-Development Build uses this path on `dev` and `master`. A complete
-build on `dev` publishes a pre-release automatically. Other branches support
+Development Build uses this path on `dev` and `master` for Beta previews only. Other branches support
 ad-hoc artifact previews. The maintainer can also sign existing Actions artifacts
 locally with `scripts/sign-macos-build.sh`.
 

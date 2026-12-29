@@ -127,6 +127,7 @@ public sealed partial class EpubReaderPreparationService
 
         var cacheRoot = Path.GetFullPath(Path.Combine(_paths.ReaderCache, cacheKey));
         EnsureContainedPath(_paths.ReaderCache, cacheRoot);
+        using var protection = ReaderCachePruner.Protect(cacheRoot);
         Directory.CreateDirectory(cacheRoot);
 
         var extractionReadyPath = Path.Combine(cacheRoot, ExtractionReadyFileName);
@@ -456,6 +457,7 @@ public sealed partial class EpubReaderPreparationService
 
             async Task<EpubReaderDocument> RunStage2Async(CancellationToken ct)
             {
+                using var stageProtection = ReaderCachePruner.Protect(cacheRoot);
                 const int backgroundBatchSize = 24;
                 while (remainingIndex < entriesInOrder.Count)
                 {

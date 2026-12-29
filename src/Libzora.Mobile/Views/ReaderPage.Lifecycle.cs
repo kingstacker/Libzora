@@ -92,6 +92,8 @@ public partial class ReaderPage
                     epub.SetPreviewAnnotations([]);
                 }
                 _readerHost.Dispose();
+                if (_readerHost is NativeReaderHost)
+                    NativeReaderHost.TrimSharedReaderCaches(clearAll: _shell.Preferences.Current.ReaderCacheMode == ReaderCacheMode.Compact);
                 _readerHost = null;
             }
             ReaderHostSlot.Content = null;
@@ -123,8 +125,16 @@ public partial class ReaderPage
         return SaveProgressSoonAsync(force: true);
     }
 
+    public void TrimReaderCaches(bool backgrounded)
+    {
+        ClearFootnoteTablePreviewCache();
+        if (_readerHost is NativeReaderHost host) host.TrimReaderCaches(backgrounded);
+        else NativeReaderHost.TrimSharedReaderCaches(clearAll: true);
+    }
+
     public void Resume()
     {
+        (_readerHost as NativeReaderHost)?.ResumeReaderCaches();
         _isReaderForeground = true;
         CancelSurfaceGesture(clearTouches: true);
         if (_ready && !_listeningClock.IsPlaying)

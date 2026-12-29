@@ -96,7 +96,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         // Preserve ink overhang at a slice boundary without visiting a full
         // additional page for every 128-DIP tile inside a tall slice.
         var nearBoundary = (first + 1) * pageHeight - (contentTop + visibleHeight) < 64;
-        var to = Math.Min(_layout.Pages.Count - 1, UseCachedScrollRendering && !nearBoundary
+        var to = Math.Min(_layout.Pages.Count - 1, UseScrollPaintOptimizations && !nearBoundary
             ? last : Math.Max(first + 1, last));
         if (to - from > 64) to = from + 64;
         for (var p = from; p <= to; p++)
@@ -230,10 +230,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
-        var cullImages = IsWebtoonScroll || UseCachedScrollRendering;
-        using var imagePins = page.Images.Count == 0 ? null : PinImages(page.Images
-            .Where(image => !cullImages || !canvas.QuickReject(image.Rect))
-            .Select(image => image.Path));
+        var cullImages = IsWebtoonScroll || UseScrollPaintOptimizations || _mangaZoom > 1.01;
+        Dictionary<string, int>? requests = null;
+        if (page.Images.Count > 0)
+        {
+            var scale = canvas.TotalMatrix.ScaleX; // includes device scale and manga zoom
+            requests = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var image in page.Images)
+            {
+                if (cullImages && canvas.QuickReject(image.Rect)) continue;
+                requests[image.Path] = Math.Max(requests.GetValueOrDefault(image.Path), ImageDimension(image, scale));
+            }
+        }
+        using var imagePins = requests is null ? null : PinImages(requests.Keys);
         var selectionBands = includeTextOverlays ? SelectionBandsFor(page) : null;
         var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : previewAnnotationOverlays;
         var searchBands = includeTextOverlays ? SearchBandsFor(page) : null;
@@ -242,8 +251,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var resumeMarker = includeTextOverlays ? ResumeMarkerFor(page) : null;
         lock (_engineGate)
         {
-            var painter = new TypesetPainter(Engine.Fonts, _paintTheme,
-                _paintingSpeculativeTile ? ResolveWarmTileImage : ResolveImage);
+            var painter = new TypesetPainter(Engine.Fonts, _paintTheme, requests is null ? null : ResolvePlacedImage);
             painter.Paint(
                 canvas,
                 page,
@@ -259,149 +267,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         canvas.Restore();
-    }
 
-    private SKImage? ResolveWarmTileImage(string path)
-    {
-        // The visible paths are pinned for the duration of PaintLayoutPage.
-        lock (ImageCacheLock)
-            if (ImageCache.TryGetValue(path, out var entry)) return entry.Image;
-        _missingSpeculativeImage = true;
-        return null;
+        SKImage? ResolvePlacedImage(string path)
+        {
+            if (!requests!.TryGetValue(path, out var dimension)) return null;
+            var image = ResolveDecodedImage(path, dimension, DecodedImageBudget, cachedOnly: _paintingSpeculativeTile);
+            if (image is null && _paintingSpeculativeTile) _missingSpeculativeImage = true;
+            return image;
+        }
     }
 
     private TypesetFontLibrary FontsForPainting => Engine.Fonts;
-
-    // All callers pin their paths until they have finished painting or warming.
-    // Share a decode when a fast turn overtakes prefetch without holding the
-    // cache lock during file IO or making unrelated images wait.
-    private static readonly Dictionary<string, Lazy<SKImage?>> PendingImageDecodes = new(StringComparer.OrdinalIgnoreCase);
-
-    private static SKImage? ResolveImage(string path)
-    {
-        Lazy<SKImage?> decode;
-        lock (ImageCacheLock)
-        {
-            if (ImageCache.TryGetValue(path, out var cached))
-            {
-                ImageCache[path] = (cached.Image, ++_imageCacheTick);
-                return cached.Image;
-            }
-            if (!PendingImageDecodes.TryGetValue(path, out decode!))
-                PendingImageDecodes[path] = decode = new(() => DecodeAndCacheImage(path));
-        }
-        try { return decode.Value; }
-        finally
-        {
-            lock (ImageCacheLock)
-                if (PendingImageDecodes.GetValueOrDefault(path) == decode)
-                    PendingImageDecodes.Remove(path);
-        }
-    }
-
-    private static SKImage? DecodeAndCacheImage(string path)
-    {
-        SKImage? image;
-        try
-        {
-            image = DecodeImageScaled(path);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            Console.WriteLine($"[Libzora] image decode failed {path}: {exception.Message}");
-            return null;
-        }
-        if (image is null) return null;
-
-        lock (ImageCacheLock)
-        {
-            ImageCache[path] = (image, ++_imageCacheTick);
-            _decodedImageBytes += (long)image.Width * image.Height * 4;
-            TrimImageCacheLocked();
-        }
-        return image;
-    }
-
-    internal static IDisposable PinImages(IEnumerable<string> paths)
-    {
-        var pinned = paths
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (pinned.Length == 0) return EmptyImagePin.Instance;
-
-        lock (ImageCacheLock)
-        {
-            foreach (var path in pinned)
-            {
-                ImagePins.TryGetValue(path, out var count);
-                ImagePins[path] = count + 1;
-            }
-        }
-        return new ImagePin(pinned);
-    }
-
-    // Some codecs (e.g. PNG) ignore the requested subsampling dimensions.
-    // Do not decode an oversized scan just to prepare an optional neighbour.
-    private static bool CanWarmComicImage(string path)
-    {
-        using var codec = SKCodec.Create(path);
-        if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0
-            || (long)codec.Info.Width * codec.Info.Height > 16_000_000) return false;
-        var target = ScaledImageInfo(codec, codec.Info, ImageDecodeMaxDimension);
-        return (long)target.Width * target.Height * 4 <= MobileImageBudget / 4;
-    }
-
-    private static long _decodedImageBytes;
-    private const long MobileImageBudget = 64L * 1024 * 1024;
-
-    private static void TrimImageCacheLocked()
-    {
-        while (ImageCache.Count > ImageCacheCapacity || OperatingSystem.IsIOS() && _decodedImageBytes > MobileImageBudget)
-        {
-            string? oldestKey = null;
-            var oldestUse = long.MaxValue;
-            foreach (var entry in ImageCache)
-            {
-                if (ImagePins.ContainsKey(entry.Key) || entry.Value.UsedAt >= oldestUse) continue;
-                oldestUse = entry.Value.UsedAt;
-                oldestKey = entry.Key;
-            }
-            if (oldestKey is null || !ImageCache.Remove(oldestKey, out var stale)) break;
-            _decodedImageBytes -= (long)stale.Image.Width * stale.Image.Height * 4;
-            stale.Image.Dispose();
-        }
-    }
-
-    private sealed class ImagePin(string[] paths) : IDisposable
-    {
-        private string[]? _paths = paths;
-
-        public void Dispose()
-        {
-            var released = Interlocked.Exchange(ref _paths, null);
-            if (released is null) return;
-            lock (ImageCacheLock)
-            {
-                foreach (var path in released)
-                {
-                    if (!ImagePins.TryGetValue(path, out var count)) continue;
-                    if (count <= 1) ImagePins.Remove(path);
-                    else ImagePins[path] = count - 1;
-                }
-                TrimImageCacheLocked();
-            }
-        }
-    }
-
-    private sealed class EmptyImagePin : IDisposable
-    {
-        public static readonly EmptyImagePin Instance = new();
-
-        public void Dispose()
-        {
-        }
-    }
 
     /// <summary>
     /// Decodes an illustration into an Avalonia <see cref="WriteableBitmap"/>
@@ -433,104 +309,107 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return output;
     }
 
-    /// <summary>
-    /// Decode at the size the page can actually show. A 4000px scan used to be
-    /// decoded in full on the UI thread and then scaled down per frame.
-    /// </summary>
-    private static SKImage? DecodeImageScaled(string path)
+    // Lightboxes and popovers decode independently of a thumbnail already
+    // cached for the page. Always honour their explicit maximum dimension.
+    private static SKBitmap? DecodeSkBitmap(string path, int maxDimension) =>
+        DecodeBitmap(path, maxDimension, (OperatingSystem.IsIOS() ? 32L : 64L) * MiB, false, out _);
+
+    internal static SKImageInfo FitImageInfo(SKSizeI source, int maxDimension, long maxBytes)
     {
-        using var bitmap = DecodeSkBitmap(path, ImageDecodeMaxDimension);
-        if (bitmap is null) return null;
-        // An immutable bitmap lets Skia share its pixel storage with the cached
-        // image. The image keeps that storage alive after disposal of the bitmap.
-        bitmap.SetImmutable();
-        return SKImage.FromBitmap(bitmap);
+        var pixels = Math.Max(1L, maxBytes / 4);
+        var edge = Math.Clamp(maxDimension, 1L, pixels);
+        var scale = Math.Min(1d, Math.Min(edge / (double)Math.Max(source.Width, source.Height),
+            Math.Sqrt(pixels / ((double)source.Width * source.Height))));
+        return new SKImageInfo(Math.Max(1, (int)Math.Floor(source.Width * scale)),
+            Math.Max(1, (int)Math.Floor(source.Height * scale)), SKColorType.Bgra8888, SKAlphaType.Premul);
     }
 
-    private static SKBitmap? DecodeSkBitmap(string path, int maxDimension)
+    private static SKBitmap? DecodeBitmap(string path, int dimension, long maxBytes, bool neighbour, out SKSizeI source)
     {
-        SKCodecResult scaledResult = default;
+        source = default;
         try
         {
             using var stream = File.OpenRead(path);
             using var codec = SKCodec.Create(stream);
-            if (codec is null) return null;
-            var source = codec.Info;
-            if (source.Width <= 0 || source.Height <= 0) return null;
+            if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
+            source = new SKSizeI(codec.Info.Width, codec.Info.Height);
+            var target = FitImageInfo(source, dimension, maxBytes);
+            if (neighbour && (long)target.Width * target.Height * 4 > maxBytes / 2) return null;
 
-            var target = ScaledImageInfo(codec, source, maxDimension);
-            var bitmap = new SKBitmap(target);
-            scaledResult = codec.GetPixels(target, bitmap.GetPixels());
-            if (scaledResult is SKCodecResult.Success or SKCodecResult.IncompleteInput)
-                return bitmap;
-            bitmap.Dispose();
+            var scale = Math.Max(target.Width, target.Height) / (float)Math.Max(source.Width, source.Height);
+            // JPEG subsampling is discrete. Ask for the next step up, not the
+            // nearest smaller raster, so a zoomed page is never upscaled twice.
+            if (codec.EncodedFormat == SKEncodedImageFormat.Jpeg) scale = MathF.Ceiling(scale * 8) / 8;
+            var supported = codec.GetScaledDimensions(scale);
+            if (supported.Width <= 0 || supported.Height <= 0) return null;
+            var native = new SKImageInfo(supported.Width, supported.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            var full = new SKImageInfo(source.Width, source.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            // Guard both allocations, including the first decode: PNG and some
+            // other codecs report the full source even for thumbnail requests.
+            var scratchBytes = neighbour ? Math.Min(maxBytes, 16L * MiB) : (OperatingSystem.IsIOS() ? 64L : 128L) * MiB;
+            if ((long)native.Width * native.Height > scratchBytes / 4)
+                return neighbour ? null : DecodeScanlineBands(codec, native, target);
+            var bitmap = DecodeRaster(codec, native);
+            if (bitmap is null && supported != source)
+            {
+                if ((long)full.Width * full.Height > scratchBytes / 4)
+                    return neighbour ? null : DecodeScanlineBands(codec, full, target);
+                bitmap = DecodeRaster(codec, full);
+            }
+            if (bitmap is null || bitmap.Width == target.Width && bitmap.Height == target.Height) return bitmap;
+            using (bitmap)
+                return bitmap.Resize(target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Console.WriteLine($"[Libzora] scaled image decode failed {path}: {exception.Message}");
             return null;
         }
+    }
 
-        // Progressive JPEGs (and several other codecs) only support a limited
-        // set of subsampled sizes. Decode at full size as a fallback, then scale
-        // once in Skia rather than leaving a blank frame.
+    // A codec that cannot subsample may still offer sequential access. Never
+    // fall back to an unbounded full raster if neither operation is supported.
+    internal static SKBitmap? DecodeScanlineBands(SKCodec codec, SKImageInfo native, SKImageInfo target)
+    {
+        if (native.Width > 262144 || (long)native.Width * native.Height > 128L * MiB
+            || codec.StartScanlineDecode(native) != SKCodecResult.Success) return null;
+        var rows = Math.Min(native.Height, 4 * MiB / native.RowBytes);
+        using var buffer = new SKBitmap(native.WithSize(native.Width, rows));
+        using var input = buffer.PeekPixels();
+        SKBitmap? bitmap = new(target);
         try
         {
-            using var stream = File.OpenRead(path);
-            using var codec = SKCodec.Create(stream);
-            if (codec is null) return null;
-            var source = codec.Info;
-            if (source.Width <= 0 || source.Height <= 0) return null;
-            if ((long)source.Width * source.Height > 80_000_000)
+            using var output = bitmap.PeekPixels();
+            var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
+            for (var y = 0; y < native.Height; y += rows)
             {
-                Console.WriteLine($"[Libzora] image too large to decode {path}: {source.Width}x{source.Height} ({scaledResult})");
-                return null;
+                var count = Math.Min(rows, native.Height - y);
+                if (codec.GetScanlines(buffer.GetPixels(), count, buffer.RowBytes) != count) return null;
+                var top = codec.ScanlineOrder == SKCodecScanlineOrder.BottomUp ? native.Height - y - count : y;
+                var start = (int)((long)top * target.Height / native.Height);
+                var end = (int)((long)(top + count) * target.Height / native.Height);
+                if (end <= start) continue;
+                using var from = input.ExtractSubset(new SKRectI(0, 0, native.Width, count));
+                using var to = output.ExtractSubset(new SKRectI(0, start, target.Width, end));
+                if (from is null || to is null || !from.ScalePixels(to, sampling)) return null;
             }
-
-            var sourceInfo = new SKImageInfo(
-                source.Width,
-                source.Height,
-                SKColorType.Bgra8888,
-                SKAlphaType.Premul);
-            using var bitmap = new SKBitmap(sourceInfo);
-            var result = codec.GetPixels(sourceInfo, bitmap.GetPixels());
-            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
-            {
-                Console.WriteLine($"[Libzora] image decode failed {path}: {result} (scaled: {scaledResult})");
-                return null;
-            }
-
-            var target = FitImageInfo(source, maxDimension);
-            return bitmap.Resize(
-                target,
-                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            var decoded = bitmap;
+            bitmap = null;
+            return decoded;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        finally { bitmap?.Dispose(); }
+    }
+
+    private static SKBitmap? DecodeRaster(SKCodec codec, SKImageInfo info)
+    {
+        SKBitmap? bitmap = new(info);
+        try
         {
-            Console.WriteLine($"[Libzora] image decode failed {path}: {exception.Message}");
-            return null;
+            var result = codec.GetPixels(info, bitmap.GetPixels());
+            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
+            var decoded = bitmap;
+            bitmap = null;
+            return decoded;
         }
-    }
-
-    private static SKImageInfo ScaledImageInfo(SKCodec codec, SKImageInfo source, int maxDimension)
-    {
-        var requested = FitImageInfo(source, maxDimension);
-        var supported = codec.GetScaledDimensions(
-            Math.Min(requested.Width / (float)source.Width, requested.Height / (float)source.Height));
-        return new SKImageInfo(
-            Math.Max(1, supported.Width),
-            Math.Max(1, supported.Height),
-            SKColorType.Bgra8888,
-            SKAlphaType.Premul);
-    }
-
-    private static SKImageInfo FitImageInfo(SKImageInfo source, int maxDimension)
-    {
-        var scale = Math.Min(1d, maxDimension / (double)Math.Max(source.Width, source.Height));
-        return new SKImageInfo(
-            Math.Max(1, (int)Math.Round(source.Width * scale)),
-            Math.Max(1, (int)Math.Round(source.Height * scale)),
-            SKColorType.Bgra8888,
-            SKAlphaType.Premul);
+        finally { bitmap?.Dispose(); }
     }
 }

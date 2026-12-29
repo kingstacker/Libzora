@@ -238,7 +238,7 @@ public sealed class ReaderAppearanceTests(SettingsUiSession session)
             FontScale = 1.47,
             LineHeight = 2.1
         };
-        scope.Set("_readerLayout", perBookLayout);
+        scope.Call("SetReaderBaseLayout", perBookLayout);
         scope.Call("ChangeReaderAppearance",
             globalSettings.ReaderAppearance with { Theme = ReaderTheme.Beige });
         await scope.Field<Task>("_readerAppearanceSaveTask");

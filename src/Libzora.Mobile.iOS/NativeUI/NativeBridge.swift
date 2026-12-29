@@ -38,6 +38,8 @@ struct MobilePreferences: Codable, Equatable {
     var stackBookSeries = true
     var previewTxtImport: Bool? = false
     var precacheOnImport: Bool? = true
+    /// 0 = Smart, 1 = Compact, 2 = Performance. Older snapshots omit this field.
+    var readerCacheMode: Int? = 0
     var manualBookReadingStatuses: [String: Int]?
     var collectionsView = false
     var pdfZoom = 1.0

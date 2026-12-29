@@ -3469,8 +3469,20 @@
                                             <TextBlock x:Name="StorageUsageTotalText" Grid.Column="1" FontSize="18" FontWeight="SemiBold" Text="—" />
                                         </Grid>
                                         <Grid x:Name="StorageUsageBar" Height="12" ClipToBounds="True" Background="{DynamicResource PressedBrush}" />
-                                        <TextBlock Text="{DynamicResource Ui.Storage.Breakdown}" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="StorageUsageBreakdownTitle" Text="{DynamicResource Ui.Storage.Breakdown}" FontWeight="SemiBold" />
                                         <StackPanel x:Name="StorageUsageRows" Spacing="7" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="{DynamicResource Ui.Storage.ReaderCacheMode}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{DynamicResource Ui.Storage.ReaderCacheHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <local:LocalizedComboBox x:Name="ReaderCacheModeBox" Grid.Column="1" Width="160" SelectedIndex="0" VerticalAlignment="Center" FontSize="14"
+                                                                     AutomationProperties.Name="{DynamicResource Ui.Storage.ReaderCacheMode}">
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCacheSmart}" />
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCacheCompact}" />
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCachePerformance}" />
+                                            </local:LocalizedComboBox>
+                                        </Grid>
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" ToolTip.Tip="{DynamicResource Ui.Storage.ClearHelp}">
                                             <StackPanel Spacing="3">
                                                 <TextBlock Text="{DynamicResource Ui.Storage.Clearable}" />
@@ -6924,6 +6936,26 @@
                                     <StackPanel x:Name="ReaderTextLayoutPanel" Spacing="14">
                                         <TextBlock Text="{DynamicResource Ui.Reader.Layout}" Classes="readerSettingsSection" />
                                         <StackPanel x:Name="ReaderCommonTypographyPanel" Spacing="14">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{DynamicResource Ui.Reader.TypographyMode}" FontSize="12" />
+                                                <UniformGrid Columns="3" Rows="1" Margin="-3,0">
+                                                    <RadioButton x:Name="ReaderTypographySmartOption" Classes="readerThemeOption" GroupName="ReaderTypography"
+                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographySmart}"
+                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographySmart}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderTypographyOriginalOption" Classes="readerThemeOption" GroupName="ReaderTypography"
+                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographyOriginal}"
+                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographyOriginal}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderTypographyCleanOption" Classes="readerThemeOption" GroupName="ReaderTypography"
+                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographyClean}"
+                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographyClean}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </StackPanel>
                                             <StackPanel Spacing="5">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                     <TextBlock Text="{DynamicResource Ui.Auto.F71561B5AF0ABCED}" FontSize="12" VerticalAlignment="Center" />
@@ -6962,7 +6994,7 @@
                                                 </Grid>
                                                 <Slider x:Name="ReaderBodyPaddingSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.93DCCA57490B4267}" Minimum="24" Maximum="160" TickFrequency="8" IsSnapToTickEnabled="True" Value="68" ValueChanged="ReaderLayoutSettingChanged" />
                                             </StackPanel>
-                                            <StackPanel Spacing="6">
+                                            <StackPanel x:Name="ReaderParagraphSpacingPanel" Spacing="6">
                                                 <TextBlock Text="{DynamicResource Ui.Reader.ParagraphSpacing}" FontSize="12" />
                                                 <UniformGrid Columns="3" Rows="1" Margin="-3,0">
                                                     <RadioButton x:Name="ReaderParagraphSpacingTightOption" Classes="readerThemeOption"
@@ -6999,7 +7031,7 @@
                                                         <ComboBoxItem Content="{DynamicResource Ui.Reader.LatinFontAuto}" Tag="auto" />
                                                     </ComboBox>
                                                 </StackPanel>
-                                                <StackPanel Spacing="6">
+                                                <StackPanel x:Name="ReaderTextAlignmentPanel" Spacing="6">
                                                     <TextBlock Text="{DynamicResource Ui.Reader.TextAlignment}" FontSize="12" />
                                                     <UniformGrid Columns="2" Rows="1" Margin="-3,0">
                                                         <RadioButton x:Name="ReaderAlignJustifyOption" Classes="readerThemeOption"

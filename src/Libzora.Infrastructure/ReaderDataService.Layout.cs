@@ -81,6 +81,9 @@ public sealed partial class ReaderDataService
 
         var additions = new (string Name, string Definition)[]
         {
+            ("TypographyMode", "INTEGER NOT NULL DEFAULT 0"),
+            ("ParagraphSpacing", "REAL NOT NULL DEFAULT 0"),
+            ("AlignLeft", "INTEGER NOT NULL DEFAULT 0"),
             ("UseBookOverride", "INTEGER NOT NULL DEFAULT 0"),
             ("AppearanceTheme", "INTEGER NOT NULL DEFAULT 0"),
             ("AppearancePaperEnabled", "INTEGER NOT NULL DEFAULT 0"),
@@ -235,25 +238,14 @@ public sealed partial class ReaderDataService
         await using var connection = await OpenConnectionAsync(cancellationToken);
         var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent
+            SELECT FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft
             FROM ReaderLayoutSettings
             WHERE BookFileId = $bookFileId;
             """;
         command.Parameters.AddWithValue("$bookFileId", bookFileId.ToString());
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
-        return new ReaderLayoutSettings(
-            reader.GetDouble(0),
-            reader.GetDouble(1),
-            reader.GetDouble(2),
-            reader.GetDouble(3),
-            reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
-            reader.GetInt32(5),
-            reader.GetInt32(6) != 0,
-            reader.GetInt32(7) != 0)
-        {
-            ParagraphIndent = reader.GetInt32(8) != 0
-        };
+        return ReadLayoutSettings(reader);
     }
 
     public async Task SaveLayoutSettingsAsync(
@@ -271,28 +263,21 @@ public sealed partial class ReaderDataService
             command.CommandText = """
                 INSERT INTO ReaderLayoutSettings (
                     BookFileId, BookId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                    FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent, LayoutUpdatedAt, UpdatedAt)
+                    FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft, LayoutUpdatedAt, UpdatedAt)
                 VALUES (
                     $bookFileId, $bookId, $fontScale, $lineHeight, $maxWidth, $bodyPadding,
-                    $fontFamily, $flowMode, $verticalWriting, $twoPageMode, $paragraphIndent, $updatedAt, $updatedAt)
+                    $fontFamily, $flowMode, $verticalWriting, $twoPageMode, $paragraphIndent, $typographyMode, $paragraphSpacing, $alignLeft, $updatedAt, $updatedAt)
                 ON CONFLICT(BookFileId) DO UPDATE SET
                     BookId=$bookId, FontScale=$fontScale, LineHeight=$lineHeight,
                     MaxWidth=$maxWidth, BodyPadding=$bodyPadding, FontFamily=$fontFamily,
                     FlowMode=$flowMode, VerticalWriting=$verticalWriting,
                     TwoPageMode=$twoPageMode, ParagraphIndent=$paragraphIndent,
+                    TypographyMode=$typographyMode, ParagraphSpacing=$paragraphSpacing, AlignLeft=$alignLeft,
                     LayoutUpdatedAt=$updatedAt, UpdatedAt=$updatedAt;
                 """;
             command.Parameters.AddWithValue("$bookFileId", bookFileId.ToString());
             command.Parameters.AddWithValue("$bookId", bookId.ToString());
-            command.Parameters.AddWithValue("$fontScale", settings.FontScale);
-            command.Parameters.AddWithValue("$lineHeight", settings.LineHeight);
-            command.Parameters.AddWithValue("$maxWidth", settings.MaxWidth);
-            command.Parameters.AddWithValue("$bodyPadding", settings.BodyPadding);
-            command.Parameters.AddWithValue("$fontFamily", string.IsNullOrWhiteSpace(settings.FontFamily) ? DBNull.Value : settings.FontFamily);
-            command.Parameters.AddWithValue("$flowMode", settings.FlowMode);
-            command.Parameters.AddWithValue("$verticalWriting", settings.VerticalWriting ? 1 : 0);
-            command.Parameters.AddWithValue("$twoPageMode", settings.TwoPageMode ? 1 : 0);
-            command.Parameters.AddWithValue("$paragraphIndent", settings.ParagraphIndent ? 1 : 0);
+            AddLayoutParameters(command, settings);
             command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
             await command.ExecuteNonQueryAsync(cancellationToken);
             NotifyDataChanged(LocalDataChangeKind.ReadingLayout);
@@ -314,7 +299,7 @@ public sealed partial class ReaderDataService
         {
             command.CommandText = """
                 SELECT FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode,
-                       VerticalWriting, TwoPageMode, ParagraphIndent
+                       VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft
                 FROM ReaderLayoutSettings
                 WHERE BookId = $bookId
                 ORDER BY CASE WHEN BookFileId = $bookFileId THEN 0 ELSE 1 END,
@@ -401,12 +386,12 @@ public sealed partial class ReaderDataService
                 upsert.CommandText = """
                     INSERT INTO ReaderLayoutSettings (
                         BookFileId, BookId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                        FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
+                        FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft,
                         UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
                         AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt)
                     VALUES (
                         $bookFileId, $bookId, $fontScale, $lineHeight, $maxWidth, $bodyPadding,
-                        $fontFamily, $flowMode, $verticalWriting, $twoPageMode, $paragraphIndent,
+                        $fontFamily, $flowMode, $verticalWriting, $twoPageMode, $paragraphIndent, $typographyMode, $paragraphSpacing, $alignLeft,
                         $useBookOverride, $theme, $paperEnabled, $paperStrength, $fibersEnabled,
                         $profileUpdatedAt, $layoutUpdatedAt, $updatedAt)
                     ON CONFLICT(BookFileId) DO UPDATE SET
@@ -420,6 +405,9 @@ public sealed partial class ReaderDataService
                         VerticalWriting = excluded.VerticalWriting,
                         TwoPageMode = excluded.TwoPageMode,
                         ParagraphIndent = excluded.ParagraphIndent,
+                        TypographyMode = excluded.TypographyMode,
+                        ParagraphSpacing = excluded.ParagraphSpacing,
+                        AlignLeft = excluded.AlignLeft,
                         UseBookOverride = excluded.UseBookOverride,
                         AppearanceTheme = excluded.AppearanceTheme,
                         AppearancePaperEnabled = excluded.AppearancePaperEnabled,
@@ -458,7 +446,15 @@ public sealed partial class ReaderDataService
         reader.GetInt32(6) != 0,
         reader.GetInt32(7) != 0)
     {
-        ParagraphIndent = reader.GetInt32(8) != 0
+        ParagraphIndent = reader.GetInt32(8) != 0,
+        TypographyMode = reader.GetInt32(9) switch
+        {
+            (int)ReaderTypographyMode.Original => ReaderTypographyMode.Original,
+            (int)ReaderTypographyMode.Clean => ReaderTypographyMode.Clean,
+            _ => ReaderTypographyMode.Smart
+        },
+        ParagraphSpacing = reader.GetDouble(10),
+        AlignLeft = reader.GetInt32(11) != 0
     };
 
     private static bool LayoutsEqual(ReaderLayoutSettings left, ReaderLayoutSettings right) =>
@@ -470,7 +466,10 @@ public sealed partial class ReaderDataService
         && left.FlowMode == right.FlowMode
         && left.VerticalWriting == right.VerticalWriting
         && left.TwoPageMode == right.TwoPageMode
-        && left.ParagraphIndent == right.ParagraphIndent;
+        && left.ParagraphIndent == right.ParagraphIndent
+        && left.TypographyMode == right.TypographyMode
+        && Math.Abs(left.ParagraphSpacing - right.ParagraphSpacing) < 0.0001
+        && left.AlignLeft == right.AlignLeft;
 
     private static async Task<ReaderLayoutSettings?> ReadLayoutSettingsForBookFileAsync(
         SqliteConnection connection,
@@ -480,7 +479,7 @@ public sealed partial class ReaderDataService
     {
         using var select = connection.CreateCommand();
         select.Transaction = transaction;
-        select.CommandText = "SELECT FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent FROM ReaderLayoutSettings WHERE BookFileId = $bookFileId;";
+        select.CommandText = "SELECT FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft FROM ReaderLayoutSettings WHERE BookFileId = $bookFileId;";
         select.Parameters.AddWithValue("$bookFileId", bookFileId.ToString());
         await using var reader = await select.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadLayoutSettings(reader) : null;
@@ -509,11 +508,14 @@ public sealed partial class ReaderDataService
         command.Parameters.AddWithValue("$lineHeight", layout.LineHeight);
         command.Parameters.AddWithValue("$maxWidth", layout.MaxWidth);
         command.Parameters.AddWithValue("$bodyPadding", layout.BodyPadding);
-        command.Parameters.AddWithValue("$fontFamily", layout.FontFamily);
+        command.Parameters.AddWithValue("$fontFamily", string.IsNullOrWhiteSpace(layout.FontFamily) ? DBNull.Value : layout.FontFamily);
         command.Parameters.AddWithValue("$flowMode", layout.FlowMode);
         command.Parameters.AddWithValue("$verticalWriting", layout.VerticalWriting ? 1 : 0);
         command.Parameters.AddWithValue("$twoPageMode", layout.TwoPageMode ? 1 : 0);
         command.Parameters.AddWithValue("$paragraphIndent", layout.ParagraphIndent ? 1 : 0);
+        command.Parameters.AddWithValue("$typographyMode", (int)layout.TypographyMode);
+        command.Parameters.AddWithValue("$paragraphSpacing", layout.ParagraphSpacing);
+        command.Parameters.AddWithValue("$alignLeft", layout.AlignLeft ? 1 : 0);
     }
 
     // ------------------------------------------------------------------

@@ -202,10 +202,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private double ScrollPageHeight =>
         _options?.ViewportHeight is > 1 ? _options.ViewportHeight : Math.Max(1.0, Bounds.Height);
 
-    // Only the current chapter and its two neighbors need metrics. Published
-    // layouts are replaced on reflow/completion, so old entries cannot describe
-    // the new viewport or retain an unbounded history of parsed chapters.
-    private readonly List<(ChapterLayout Layout, double PageHeight, int PageCount, double Height)> _continuousHeightCache = [];
+    // A height hint must not keep an entire superseded chapter layout alive.
+    private readonly List<(WeakReference<ChapterLayout> Layout, double PageHeight, int PageCount, double Height)> _continuousHeightCache = [];
     private readonly object _continuousHeightCacheGate = new();
 
     private double ComputeContinuousContentHeight() => ComputeContinuousContentHeight(_layout);
@@ -218,15 +216,15 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             foreach (var entry in _continuousHeightCache)
             {
-                if (ReferenceEquals(entry.Layout, layout) && entry.PageHeight == pageHeight
-                    && entry.PageCount == layout.Pages.Count) return entry.Height;
+                if (entry.PageHeight == pageHeight && entry.PageCount == layout.Pages.Count
+                    && entry.Layout.TryGetTarget(out var cached) && ReferenceEquals(cached, layout)) return entry.Height;
             }
         }
         var height = MeasureContinuousContentHeight(layout, pageHeight);
         lock (_continuousHeightCacheGate)
         {
             if (_continuousHeightCache.Count >= 8) _continuousHeightCache.RemoveAt(0);
-            _continuousHeightCache.Add((layout, pageHeight, layout.Pages.Count, height));
+            _continuousHeightCache.Add((new(layout), pageHeight, layout.Pages.Count, height));
         }
         return height;
     }

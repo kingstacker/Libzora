@@ -134,7 +134,10 @@ public sealed class ReaderProductivityTests
                 VerticalWriting: true,
                 TwoPageMode: true)
             {
-                ParagraphIndent = false
+                ParagraphIndent = false,
+                TypographyMode = ReaderTypographyMode.Original,
+                ParagraphSpacing = 1,
+                AlignLeft = true
             };
             await service.SaveLayoutSettingsAsync(bookId, fileId, settings);
 
@@ -149,6 +152,15 @@ public sealed class ReaderProductivityTests
             Assert.True(restored.VerticalWriting);
             Assert.True(restored.TwoPageMode);
             Assert.False(restored.ParagraphIndent);
+            Assert.Equal(ReaderTypographyMode.Original, restored.TypographyMode);
+            Assert.Equal(1, restored.ParagraphSpacing);
+            Assert.True(restored.AlignLeft);
+
+            var profile = new ReaderBookLayoutProfile(bookId, fileId, true,
+                settings with { TypographyMode = ReaderTypographyMode.Clean }, new());
+            await service.SaveBookLayoutProfileAsync(profile);
+            var reopened = await new ReaderDataService(paths).GetBookLayoutProfileAsync(bookId, fileId);
+            Assert.Equal(ReaderBookLayoutProfile.Normalize(profile), reopened);
 
             // A book with no saved settings still resolves to the default record.
             Assert.Null(await service.GetLayoutSettingsAsync(Guid.NewGuid()));
@@ -203,6 +215,9 @@ public sealed class ReaderProductivityTests
             var migrated = await service.GetLayoutSettingsAsync(fileId);
             Assert.NotNull(migrated);
             Assert.True(migrated!.ParagraphIndent);
+            Assert.Equal(ReaderTypographyMode.Smart, migrated.TypographyMode);
+            Assert.Equal(0, migrated.ParagraphSpacing);
+            Assert.False(migrated.AlignLeft);
         }
         finally { TestHelpers.TryDelete(root); }
     }

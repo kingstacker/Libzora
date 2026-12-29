@@ -43,6 +43,7 @@ internal sealed class NativeReaderPagePixelCache(long maximumBytes = 32L * 1024 
     // A cache that cannot hold both the visible page and a neighbour only adds
     // copying overhead. Large windows fall back to the existing single bitmap.
     internal bool CanStore(long bytes) => bytes > 0 && bytes <= maximumBytes / 2;
+    internal bool CanAddWithoutEviction(long bytes) => CanStore(bytes) && bytes <= maximumBytes - _bytes;
 
     internal bool Store(int page, byte[] pixels)
     {

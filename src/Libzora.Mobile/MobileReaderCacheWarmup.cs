@@ -13,11 +13,17 @@ public sealed class MobileReaderCacheWarmup(Func<Guid, CancellationToken, Task> 
     private bool _disposed;
     public int PendingCount { get { lock (_gate) return _pending.Count; } }
 
-    public void Enqueue(IEnumerable<Guid> books)
+    public void Enqueue(IEnumerable<Guid> books, bool replacePending = false)
     {
         lock (_gate)
         {
             if (_disposed || !_enabled) return;
+            if (replacePending)
+            {
+                // Preserve the running item's deduplication until it drains.
+                foreach (var id in _pending) _known.Remove(id);
+                _pending.Clear();
+            }
             foreach (var id in books)
             {
                 if (_pending.Count >= maximumPending) break;
@@ -40,13 +46,16 @@ public sealed class MobileReaderCacheWarmup(Func<Guid, CancellationToken, Task> 
         }
     }
 
-    public async Task PauseAsync()
+    public async Task PauseAsync(Guid? waitOnlyForBook = null)
     {
         Task? worker;
         lock (_gate)
         {
             _paused = true;
             _runCancellation?.Cancel();
+            // The worker removes its current item from pending and keeps it
+            // in known until it has finished touching that book's resources.
+            if (waitOnlyForBook is { } id && (!_known.Contains(id) || _pending.Contains(id))) return;
             worker = _worker;
         }
         if (worker is not null) await worker.ConfigureAwait(false);

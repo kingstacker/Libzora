@@ -1,10 +1,17 @@
+using Libzora.Core;
+
 namespace Libzora.Infrastructure;
 
 public sealed record ReaderCachePruneOptions(
     long MaximumBytes,
     int MaximumBooks,
     IReadOnlySet<string>? KnownBookHashes = null,
-    IReadOnlySet<string>? ProtectedBookHashes = null);
+    IReadOnlySet<string>? ProtectedBookHashes = null)
+{
+    // Desktop conversions extract under the generated EPUB hash, which is
+    // different from the library's original file hash. LRU limits still apply.
+    public bool PruneUnknownExtractions { get; init; } = true;
+}
 
 public sealed record ReaderCachePruneResult(
     int RemovedEpubDirectories,
@@ -20,11 +27,52 @@ public sealed record ReaderCachePruneResult(
 /// </summary>
 public static class ReaderCachePruner
 {
-    public const long DefaultMobileMaximumBytes = 300L * 1024 * 1024;
-    public const int DefaultMobileMaximumBooks = 8;
-    public const long DefaultDesktopMaximumBytes = 1024L * 1024 * 1024;
-    public const int DefaultDesktopMaximumBooks = 24;
-    private static readonly TimeSpan StaleTempConversionAge = TimeSpan.FromMinutes(10);
+    public const long DefaultMobileMaximumBytes = 150L * 1024 * 1024;
+    public const int DefaultMobileMaximumBooks = 5;
+    public const long DefaultDesktopMaximumBytes = 512L * 1024 * 1024;
+    public const int DefaultDesktopMaximumBooks = 16;
+    private static readonly TimeSpan IncompleteEntryGrace = TimeSpan.FromMinutes(10);
+
+    public static ReaderCachePruneOptions DesktopBudget(ReaderCacheMode mode) => mode switch
+    {
+        ReaderCacheMode.Compact => new(DefaultDesktopMaximumBytes / 2, DefaultDesktopMaximumBooks / 2),
+        ReaderCacheMode.Performance => new(1024L * 1024 * 1024, 24),
+        _ => new(DefaultDesktopMaximumBytes, DefaultDesktopMaximumBooks)
+    };
+
+    public static ReaderCachePruneOptions MobileBudget(ReaderCacheMode mode) => mode switch
+    {
+        ReaderCacheMode.Compact => new(DefaultMobileMaximumBytes / 2, DefaultMobileMaximumBooks / 2),
+        ReaderCacheMode.Performance => new(300L * 1024 * 1024, 8),
+        _ => new(DefaultMobileMaximumBytes, DefaultMobileMaximumBooks)
+    };
+
+    // Preparation can outlive its reader (progressive extraction), or run for a
+    // plugin without a reader. Serialize the final deletion with registration,
+    // never the potentially long size scan or the preparation itself.
+    private static readonly Dictionary<string, int> ActivePaths = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static IDisposable Protect(string path)
+    {
+        lock (ActivePaths)
+            ActivePaths[path] = ActivePaths.GetValueOrDefault(path) + 1;
+        return new Preparation(path);
+    }
+
+    private sealed class Preparation(string path) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            lock (ActivePaths)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (--ActivePaths[path] == 0) ActivePaths.Remove(path);
+            }
+        }
+    }
 
     public static ReaderCachePruneResult Prune(
         AppPaths paths,
@@ -35,7 +83,7 @@ public static class ReaderCachePruner
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (IsReparsePoint(paths.Root) || IsReparsePoint(paths.Data) || IsReparsePoint(paths.ReaderCache))
+        if (HasUnsafeRoot(paths))
             return new ReaderCachePruneResult(0, 0, 0, SkippedUnsafeRoot: true);
 
         if (!Directory.Exists(paths.ReaderCache))
@@ -47,8 +95,10 @@ public static class ReaderCachePruner
         var removedConversions = 0;
         long freedBytes = 0;
 
+        var cacheRoot = Path.GetFullPath(paths.ReaderCache);
+        var staleCutoff = DateTime.UtcNow - IncompleteEntryGrace;
         var epubCandidates = new List<CacheEntry>();
-        foreach (var directory in SafeEnumerateDirectories(paths.ReaderCache))
+        foreach (var directory in SafeEnumerateDirectories(cacheRoot))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (IsReparsePoint(directory)) continue;
@@ -56,10 +106,17 @@ public static class ReaderCachePruner
             if (!IsSha256Hex(name)) continue;
 
             var hash = name.ToLowerInvariant();
+            lock (ActivePaths)
+                if (ActivePaths.ContainsKey(directory)) continue;
+            var marker = Path.Combine(directory, EpubReaderPreparationService.ExtractionReadyMarkerFileName);
+            if (IsReparsePoint(marker)) continue;
+            // An incomplete directory must also stay out of the orphan and LRU passes.
+            if (!File.Exists(marker) && Directory.GetLastWriteTimeUtc(directory) >= staleCutoff) continue;
             var isProtected = protectedHashes is not null && protectedHashes.Contains(hash);
             var size = MeasureDirectoryBytes(directory, cancellationToken);
-            var isOrphan = known is not null && !known.Contains(hash);
-            var isStaleVersion = !isProtected && IsStaleEpubExtraction(directory, hash);
+            cancellationToken.ThrowIfCancellationRequested();
+            var isOrphan = options.PruneUnknownExtractions && known is not null && !known.Contains(hash);
+            var isStaleVersion = !isProtected && IsStaleEpubExtraction(marker, hash);
 
             if (!isProtected && (isOrphan || isStaleVersion))
             {
@@ -83,45 +140,48 @@ public static class ReaderCachePruner
         }
 
         var conversionCandidates = new List<CacheEntry>();
-        var formatDir = Path.Combine(paths.ReaderCache, "format-conversions");
+        var formatDir = Path.Combine(cacheRoot, "format-conversions");
         if (Directory.Exists(formatDir) && !IsReparsePoint(formatDir))
         {
-            var staleCutoff = DateTime.UtcNow - StaleTempConversionAge;
             foreach (var file in SafeEnumerateFiles(formatDir))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (IsReparsePoint(file)) continue;
                 var fileName = Path.GetFileName(file);
-                if (fileName.EndsWith(".ready", StringComparison.OrdinalIgnoreCase))
+                var isReady = fileName.EndsWith(".ready", StringComparison.OrdinalIgnoreCase);
+                var isTemp = fileName.EndsWith(".tmp.epub", StringComparison.OrdinalIgnoreCase);
+                if (isReady) fileName = fileName[..^".ready".Length];
+                if (isTemp)
                 {
-                    var target = file[..^".ready".Length];
-                    if (!File.Exists(target))
-                        TryDeleteFileSafe(file, out _);
-                    continue;
+                    var stem = fileName[..^".tmp.epub".Length];
+                    var separator = stem.LastIndexOf('-');
+                    if (!stem.StartsWith('.') || separator <= 1 || !Guid.TryParseExact(stem[(separator + 1)..], "N", out _))
+                        continue;
+                    fileName = stem[1..separator] + ".epub";
                 }
 
-                if (fileName.EndsWith(".tmp.epub", StringComparison.OrdinalIgnoreCase))
+                var isCurrent = ReaderFormatCacheService.IsCurrentFormatConversionFileName(fileName, out var hash);
+                if (hash is null) continue;
+                var target = Path.Combine(formatDir, fileName);
+                var isProtected = protectedHashes?.Contains(hash) == true;
+                lock (ActivePaths)
                 {
-                    try
+                    if (ActivePaths.ContainsKey(target)) continue;
+                    if (isReady || isTemp)
                     {
-                        var info = new FileInfo(file);
-                        if (info.LastWriteTimeUtc < staleCutoff && TryDeleteFileSafe(file, out var tmpLen))
+                        if (!isProtected && (isTemp || !File.Exists(target)) && File.GetLastWriteTimeUtc(file) < staleCutoff
+                            && TryDeleteFileSafe(file, out var bytes))
                         {
-                            removedConversions++;
-                            freedBytes += tmpLen;
+                            if (isTemp) removedConversions++;
+                            freedBytes += bytes;
                         }
+                        continue;
                     }
-                    catch { }
-                    continue;
                 }
-
-                if (!fileName.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
-                    continue;
 
                 var sidecar = file + ".ready";
-                var isCurrent = ReaderFormatCacheService.IsCurrentFormatConversionFileName(fileName, out var hash);
-                var isProtected = hash is not null && protectedHashes is not null && protectedHashes.Contains(hash);
-                var isOrphan = hash is not null && known is not null && !known.Contains(hash);
+                if (IsReparsePoint(sidecar)) continue;
+                var isOrphan = known is not null && !known.Contains(hash);
 
                 if (!isProtected && (!isCurrent || isOrphan))
                 {
@@ -248,18 +308,37 @@ public static class ReaderCachePruner
     private static bool IsSha256Hex(string? value) =>
         value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private static bool IsStaleEpubExtraction(string directory, string expectedHash)
+    // Manual cleanup also sees temporary files and sidecars. If any writer owns
+    // this reader root, defer the deletion instead of guessing their filenames.
+    internal static bool TryClearIdleFile(string readerRoot, FileInfo file)
     {
-        var marker = Path.Combine(directory, EpubReaderPreparationService.ExtractionReadyMarkerFileName);
-        if (!File.Exists(marker))
+        lock (ActivePaths)
         {
-            // Incomplete or interrupted extraction older than 10 minutes can be reclaimed.
-            try
-            {
-                return Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow - StaleTempConversionAge;
-            }
-            catch { return false; }
+            if (ActivePaths.Keys.Any(path => path.StartsWith(readerRoot, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            file.Delete();
+            return true;
         }
+    }
+
+    internal static bool HasUnsafeRoot(AppPaths paths)
+    {
+        // Check the intermediate regions/ directory as well as the active root.
+        var installation = Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.InstallationRoot));
+        var current = new DirectoryInfo(paths.ReaderCache);
+        while (current is not null)
+        {
+            if (IsReparsePoint(current.FullName)) return true;
+            if (string.Equals(current.FullName, installation,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
+            current = current.Parent;
+        }
+        return true;
+    }
+
+    private static bool IsStaleEpubExtraction(string marker, string expectedHash)
+    {
+        if (!File.Exists(marker)) return true;
 
         try
         {
@@ -328,21 +407,24 @@ public static class ReaderCachePruner
                         if ((attrs & FileAttributes.Directory) != 0) pending.Push(entry);
                         else total += new FileInfo(entry).Length;
                     }
-                    catch { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         return total;
     }
 
     private static long DeleteFileWithSidecar(string filePath, string? sidecarPath)
     {
-        if (!TryDeleteFileSafe(filePath, out var bytes))
-            return -1;
-        if (!string.IsNullOrEmpty(sidecarPath) && TryDeleteFileSafe(sidecarPath, out var sidecarBytes))
-            bytes += sidecarBytes;
-        return bytes;
+        lock (ActivePaths)
+        {
+            if (ActivePaths.ContainsKey(filePath) || !TryDeleteFileSafe(filePath, out var bytes))
+                return -1;
+            if (!string.IsNullOrEmpty(sidecarPath) && TryDeleteFileSafe(sidecarPath, out var sidecarBytes))
+                bytes += sidecarBytes;
+            return bytes;
+        }
     }
 
     private static bool TryDeleteFileSafe(string path, out long deletedBytes)
@@ -362,9 +444,12 @@ public static class ReaderCachePruner
     {
         try
         {
-            if (!Directory.Exists(path) || IsReparsePoint(path)) return false;
-            Directory.Delete(path, recursive: true);
-            return true;
+            lock (ActivePaths)
+            {
+                if (ActivePaths.ContainsKey(path) || !Directory.Exists(path) || IsReparsePoint(path)) return false;
+                Directory.Delete(path, recursive: true);
+                return true;
+            }
         }
         catch { return false; }
     }

@@ -41,8 +41,18 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
         scope.Set("_readerDocument", mangaDoc);
         scope.Set("_readerBookCard", mangaCard);
         scope.Set("_readerBookFile", mangaFile);
+        var settings = scope.Field<AppSettings>("_appSettings");
+        scope.Set("_appSettings", settings with
+        {
+            DefaultReaderLayout = settings.DefaultReaderLayout with { TypographyMode = ReaderTypographyMode.Original }
+        });
         await scope.Call<Task>("InitializeReaderInteractionAsync", mangaDoc, CancellationToken.None);
+        // Give the real settings popup a visible, measured placement target.
+        scope.Get<Control>("LibraryRoot").IsVisible = false;
+        scope.Get<Control>("ReaderRoot").IsVisible = true;
+        scope.Call("ApplyReaderPanelLayout");
         await Render();
+        Assert.Equal(ReaderTypographyMode.Smart, scope.Field<ReaderLayoutSettings>("_readerLayout").TypographyMode);
 
         Assert.True(scope.Property<bool>("IsReaderMangaMode"));
         Assert.True(scope.Property<bool>("IsReaderRightToLeftPaging"));
@@ -61,13 +71,17 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
 
         // Toggle pure black background on and verify pure black #000000 canvas.
         scope.Get<ToggleSwitch>("ReaderMangaBlackBgCheck").IsChecked = true;
+        await Until(() => ((ISolidColorBrush)scope.Window.Resources["ReaderPageBrush"]!).Color == Colors.Black);
         await Render();
         Assert.True(scope.Property<bool>("IsReaderMangaBlackCanvas"));
         Assert.Equal(Colors.Black, ((ISolidColorBrush)scope.Window.Resources["ReaderPageBrush"]!).Color);
 
         // Toggle manga mode off: prose typography controls return with default BodyPadding intact.
         scope.Get<ToggleSwitch>("ReaderMangaModeCheck").IsChecked = false;
+        await Until(() => scope.Get<Control>("ReaderTextLayoutPanel").IsVisible);
         await Render();
+        Assert.Equal(ReaderTypographyMode.Original, scope.Field<ReaderLayoutSettings>("_readerLayout").TypographyMode);
+        Assert.True(scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked);
         Assert.False(scope.Property<bool>("IsReaderMangaMode"));
         Assert.True(scope.Get<Control>("ReaderTextLayoutPanel").IsVisible);
         Assert.False(scope.Get<Control>("ReaderMangaOptionsPanel").IsVisible);
@@ -80,6 +94,7 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
         Assert.False(savedManga.Enabled);
 
         scope.Get<Popup>("ReaderLayoutSettingsPopup").IsOpen = false;
+        await ReaderTests.Render();
         _ = img1;
         _ = img2;
     });
@@ -168,6 +183,8 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
 
         // Switch via toolbar flow menu to Webtoon vertical scroll.
         scope.Call("ReaderFlowModeItem_Click", scope.Get<MenuItem>("ReaderScrollModeItem"), new RoutedEventArgs());
+        // The async menu handler persists the choice before configuring the host.
+        await Until(() => !host.IsPaginated && scope.Field<SemaphoreSlim>("_readerLayoutGate").CurrentCount == 1);
         await Render();
         Assert.True(scope.Property<bool>("IsReaderMangaVerticalScroll"));
         Assert.Equal(0, scope.Field<ReaderLayoutSettings>("_readerLayout").FlowMode);
@@ -292,7 +309,13 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
         return path;
     }
 
-    private Task Run(Func<Task> action) => session.Session.Dispatch(action, CancellationToken.None);
+    // Select the async overload, not Dispatch<Task>(Func<Task>), which can
+    // reset the dispatcher while the popup and its save are still running.
+    private Task Run(Func<Task> action) => session.Session.Dispatch<bool>(async () =>
+    {
+        await action();
+        return true;
+    }, CancellationToken.None);
 
     private static async Task Render()
     {

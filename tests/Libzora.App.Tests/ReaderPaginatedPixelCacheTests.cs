@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Libzora.Core;
 using Libzora.Layout;
 using SkiaSharp;
@@ -125,6 +126,26 @@ public sealed class ReaderPaginatedPixelCacheTests(SettingsUiSession session, IT
     });
 
     [Fact]
+    public Task HiddenPeerDropsRasterHistoryButRetainsItsBoundaryAndProgress() => Run((_, host) =>
+    {
+        host.UseCachedPaginatedRendering = true;
+        Draw(host);
+        Assert.True(host.TurnPage(1));
+        var original = Capture(host);
+        var before = host.CaptureContentPosition();
+        var cache = Field<NativeReaderPagePixelCache>(host, "_pagePixels");
+        Assert.Equal(2, cache.Snapshot.Count);
+        host.SetHiddenPeer(true);
+        Assert.Equal(original, Capture(host));
+        Assert.Equal((0, 0L), cache.Snapshot);
+        host.SetHiddenPeer(false);
+        Assert.Equal(original, Capture(host));
+        Assert.Equal(1, cache.Snapshot.Count);
+        Assert.Equal(before, host.CaptureContentPosition());
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task IdlePrewarmDoesNotChangeProgressAndNextTurnDoesNotPaint() => Run(async (scope, host) =>
     {
         host.UseCachedPaginatedRendering = true;
@@ -149,6 +170,75 @@ public sealed class ReaderPaginatedPixelCacheTests(SettingsUiSession session, IT
         await Task.Delay(700);
         Assert.Equal((0, 0L), cache.Snapshot);
     });
+
+    [Theory]
+    [InlineData(false, -1)]
+    [InlineData(true, 1)]
+    public Task ColdInteriorPageWarmsDirectionThenReverseOnSeparateIdleTicks(bool spread, int direction) => Run(async (_, host) =>
+    {
+        host.SeekToBoundary(toEnd: direction < 0);
+        Assert.True(host.TurnPage(direction));
+        Assert.True(host.CanTurn(direction));
+        host.UseCachedPaginatedRendering = true;
+        Draw(host);
+        var page = host.CurrentPage;
+        var progress = host.CaptureContentPosition();
+        var delta = direction * (spread ? 2 : 1);
+        var cache = Field<NativeReaderPagePixelCache>(host, "_pagePixels");
+        var timer = Field<DispatcherTimer>(host, "_pagePixelPrewarmTimer");
+        await NextTick(timer);
+        Assert.True(cache.Contains(page + delta));
+        Assert.False(cache.Contains(page - delta));
+        await NextTick(timer);
+        Assert.True(cache.Contains(page - delta));
+        Assert.True(cache.Contains(page + delta));
+        Assert.Equal(3, cache.Snapshot.Count);
+        Assert.Equal(progress, host.CaptureContentPosition());
+        Draw(host);
+        Assert.False(timer.IsEnabled);
+        var paints = cache.PaintCount;
+        Assert.True(host.TurnPage(-direction));
+        Draw(host);
+        Assert.Equal(paints, cache.PaintCount);
+    }, new(TwoPageMode: spread));
+
+    [Fact]
+    public Task TwoFrameBudgetKeepsPreferredNeighbourAndPowerSavingCancelsIdlePaint() => Run(async (_, host) =>
+    {
+        host.SeekToRatio(0.5);
+        Draw(host);
+        var bytes = (long)Field<int>(host, "_bitmapPixelWidth") * Field<int>(host, "_bitmapPixelHeight") * 4;
+        var cache = new NativeReaderPagePixelCache(2 * bytes);
+        typeof(NativeReaderHost).GetField("_pagePixels", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, cache);
+        host.UseCachedPaginatedRendering = true;
+        Draw(host);
+        var page = host.CurrentPage;
+        var timer = Field<DispatcherTimer>(host, "_pagePixelPrewarmTimer");
+        await NextTick(timer);
+        Assert.True(cache.Contains(page + 1));
+        Assert.True(cache.Contains(page));
+        Assert.Equal((2, 2 * bytes), cache.Snapshot);
+        Draw(host);
+        Assert.False(timer.IsEnabled);
+
+        Assert.True(host.TurnPage(1));
+        Draw(host);
+        Assert.True(timer.IsEnabled);
+        host.SetPowerSavingMode(true);
+        Draw(host);
+        Assert.False(timer.IsEnabled);
+        Assert.Equal(1, cache.Snapshot.Count);
+    });
+
+    private static async Task NextTick(DispatcherTimer timer)
+    {
+        Assert.True(timer.IsEnabled);
+        var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnTick(object? sender, EventArgs args) => tick.TrySetResult();
+        timer.Tick += OnTick;
+        try { await tick.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { timer.Tick -= OnTick; }
+    }
 
     [Fact]
     public Task ResizingAndChangingChaptersCannotReuseOldPagePixels() => Run(async (scope, host) =>

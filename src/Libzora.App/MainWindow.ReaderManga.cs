@@ -68,30 +68,29 @@ public partial class MainWindow
         _readerDetectedMangaDirection = MangaReadingDirection.RightToLeft;
     }
 
-    private ReaderLayoutSettings GetBaseReaderLayout() =>
-        IsReaderMangaMode
-            ? NormalizeReaderLayoutForPlatform(_readerBaseLayout)
-            : NormalizeReaderLayoutForPlatform(_readerLayout);
-
-    internal static ReaderLayoutSettings BuildEffectiveProseLayout(ReaderLayoutSettings normalizedBase) =>
-        normalizedBase with
+    internal static ReaderLayoutSettings BuildEffectiveProseLayout(ReaderLayoutSettings normalizedBase)
+    {
+        var original = normalizedBase.TypographyMode == ReaderTypographyMode.Original;
+        return normalizedBase with
         {
             MangaMode = false,
             MangaAutoCrop = false,
             MangaRightToLeft = false,
-            ParagraphSpacingMatchesLineHeight = normalizedBase.ParagraphSpacing <= 0,
-            OverridePublisherLineHeight = true,
-            OverridePublisherParagraphSpacing = true,
-            NaturalLatinTypography = true
+            ParagraphIndent = original || normalizedBase.ParagraphIndent,
+            ParagraphSpacing = original ? 0 : normalizedBase.ParagraphSpacing,
+            AlignLeft = !original && normalizedBase.AlignLeft,
+            ParagraphSpacingMatchesLineHeight = !original && normalizedBase.ParagraphSpacing <= 0,
+            OverridePublisherLineHeight = !original,
+            OverridePublisherParagraphSpacing = !original,
+            NaturalLatinTypography = !original
         };
+    }
 
     private ReaderLayoutSettings BuildEffectiveReaderLayout(ReaderLayoutSettings baseLayout)
     {
         var normalizedBase = NormalizeReaderLayoutForPlatform(baseLayout);
-        if (_readerIsPdf || !_readerMangaSettings.Enabled)
-        {
-            return BuildEffectiveProseLayout(normalizedBase);
-        }
+        if (_readerIsPdf) return normalizedBase with { TypographyMode = ReaderTypographyMode.Smart };
+        if (!_readerMangaSettings.Enabled) return BuildEffectiveProseLayout(normalizedBase);
 
         var verticalScroll = _readerMangaSettings.Direction == MangaReadingDirection.VerticalScroll;
         return normalizedBase with
@@ -102,6 +101,7 @@ public partial class MainWindow
             BodyPadding = 0,
             BodyBottomPadding = 0,
             MangaMode = true,
+            TypographyMode = ReaderTypographyMode.Smart,
             MangaAutoCrop = _readerMangaSettings.AutoCrop,
             MangaRightToLeft = _readerMangaSettings.Direction == MangaReadingDirection.RightToLeft
         };
@@ -194,15 +194,8 @@ public partial class MainWindow
 
     private async Task ApplyReaderMangaSettingsChangeAsync(MangaBookSettings next, bool persist = true)
     {
-        if (!IsReaderMangaMode && next.Enabled)
-        {
-            _readerBaseLayout = NormalizeReaderLayoutForPlatform(_readerLayout with
-            {
-                MangaMode = false,
-                MangaAutoCrop = false,
-                MangaRightToLeft = false
-            });
-        }
+        if (!IsReaderMangaMode && next.Enabled && CancelPendingReaderLayoutApply())
+            await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
 
         var normalized = MangaBookSettings.Normalize(next);
         _readerMangaSettings = normalized;

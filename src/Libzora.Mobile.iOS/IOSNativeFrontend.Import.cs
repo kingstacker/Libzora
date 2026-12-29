@@ -104,9 +104,8 @@ internal sealed partial class IOSNativeFrontend
         var result = await Task.Run(() => _shell.Modules.Library.Books.ImportAsync(chosenFiles,
             cancellationToken: token, txtImportRules: rules,
             conflictResolver: conflict => ChooseImportConflictAsync(conflict, token)), token);
-        UpdateReaderCacheWarmupState();
-        _readerCacheWarmup.Enqueue(result.Items.Where(item => item.Succeeded && item.BookId is not null)
-            .Select(item => item.BookId!.Value));
+        // The post-import shelf refresh schedules new books through the same
+        // bounded, versioned plan as recent reads, even for large batches.
         batch.RecordFailures(result);
         if (batch.Failures.Count == 0)
         {

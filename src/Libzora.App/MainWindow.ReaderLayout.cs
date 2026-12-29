@@ -127,22 +127,77 @@ public partial class MainWindow
         }
     }
 
+    private sealed record ReaderMetricPass(NativeReaderHost Host, Uri? Source, Task Work, CancellationToken Token);
+    private ReaderMetricPass? _readerMetricPass;
+    private long _readerLayoutRequest;
+
+    private bool CanReflowReaderMetrics(NativeReaderHost host) =>
+        !_readerIsPdf && _readerRestoredProgress is null && _readerNavigationCancellation is null
+        && !IsLinuxReaderTextFallbackActive() && host.CanReflowProseMetrics(_readerLayout, ShouldShowReaderVerticalDebugBoxes());
+
+    private ReaderMetricPass StartReaderMetricPass(NativeReaderHost current, CancellationToken token)
+    {
+        // Keep the desktop chapter complete for arbitrary seeks, speech and reverse
+        // turns. Like mobile, let the native host cancel a superseded composition.
+        // The source is unchanged: keep annotations and the synced resume marker.
+        var debug = ShouldShowReaderVerticalDebugBoxes();
+        var work = current.Configure(_readerLayout, 0, null, false, debug);
+        if (HiddenReaderHost is NativeReaderHost hidden && !ReferenceEquals(hidden, current)
+            && hidden.CanReflowProseMetrics(_readerLayout, debug))
+            work = Task.WhenAll(work, hidden.Configure(_readerLayout, 0, null, false, debug));
+        return _readerMetricPass = new(current, current.Source, work, token);
+    }
+
     private async Task ApplyReaderLayoutToHostsAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Only another slider/zoom edit on the same document may replace a running
+        // pass. The original gate owner waits for the last pass before publishing
+        // counts, search state and the close checkpoint.
+        if (_readerMetricPass is { } live && ReferenceEquals(live.Host, CurrentReaderHost)
+            && live.Source == live.Host.Source && CanReflowReaderMetrics(live.Host))
+        {
+            await StartReaderMetricPass(live.Host, cancellationToken).Work;
+            return;
+        }
+
+        var request = ++_readerLayoutRequest;
         await _readerLayoutGate.WaitAsync(cancellationToken);
         try
         {
+            if (request != _readerLayoutRequest) return;
             ResetReaderContinuousEdgeTracking();
             var currentHost = CurrentReaderHost;
-            var scrollState = currentHost is not null
+            var scrollState = currentHost is not null and not IReaderConfiguredHost
                 ? await CaptureReaderScrollStateAsync(currentHost)
                 : null;
-            var hosts = new[] { _readerActiveHost, _readerPreloadHost }
-                .Where(host => host is not null)
-                .Cast<IReaderHost>()
-                .Distinct()
-                .ToArray();
-            await Task.WhenAll(hosts.Select(host => ConfigureReaderHostAsync(host, cancellationToken)));
+            if (currentHost is NativeReaderHost native && CanReflowReaderMetrics(native))
+            {
+                try
+                {
+                    var pass = StartReaderMetricPass(native, cancellationToken);
+                    await pass.Work;
+                    while (_readerMetricPass is { } latest && !ReferenceEquals(latest, pass))
+                    {
+                        pass = latest;
+                        await pass.Work;
+                    }
+                    if (pass.Source != native.Source) return;
+                    // A replacement invalidates the previous slider's debounce token.
+                    cancellationToken = pass.Token;
+                }
+                finally
+                {
+                    _readerMetricPass = null;
+                }
+            }
+            else
+            {
+                var hosts = new[] { _readerActiveHost, _readerPreloadHost }.OfType<IReaderHost>().Distinct();
+                await Task.WhenAll(hosts.Select(host => ConfigureReaderHostAsync(host, cancellationToken)));
+            }
+            if (cancellationToken.IsCancellationRequested || request != _readerLayoutRequest
+                || !ReferenceEquals(currentHost, CurrentReaderHost)) return;
             if (IsLinuxReaderTextFallbackActive())
             {
                 // The visible Linux vertical surface is Avalonia-owned, so

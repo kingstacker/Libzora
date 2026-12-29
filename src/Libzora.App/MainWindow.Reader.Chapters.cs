@@ -292,6 +292,8 @@ public partial class MainWindow
 
         var activeSlot = _readerShowingPreload ? ReaderPreloadHostSlot : ReaderActiveHostSlot;
         var hiddenSlot = _readerShowingPreload ? ReaderActiveHostSlot : ReaderPreloadHostSlot;
+        (hiddenSlot.Content as NativeReaderHost)?.SetHiddenPeer(true);
+        (activeSlot.Content as NativeReaderHost)?.SetHiddenPeer(false);
         // Native webviews are HWND-backed. Opacity and ZIndex alone only affect
         // the Avalonia wrapper; the hidden child window can still cover the
         // visible chapter and consume input. Toggle actual visibility as well,

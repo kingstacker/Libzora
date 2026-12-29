@@ -36,23 +36,34 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _imagePrefetchCancellation?.Cancel();
         _imagePrefetchCancellation?.Dispose();
         _imagePrefetchCancellation = null;
+        if (SuspendCacheWarmup) return;
         var manga = _settings.MangaMode;
-        if (IsScroll && !manga && !UseCachedScrollRendering) return;
+        if (IsScroll && !manga && !UseScrollPaintOptimizations) return;
         if (_layout is not { Pages.Count: > 0 } layout) return;
 
         var paths = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dimensions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var scale = CurrentScaling * _mangaZoom;
+        var budget = DecodedImageBudget;
+        var epoch = ImageCacheEpoch;
         var limit = ImageCacheCapacity / 2;
-        void Add(string path)
+        void Add(PlacedImage image)
         {
-            if (paths.Count < limit && !string.IsNullOrWhiteSpace(path) && seen.Add(path)) paths.Add(path);
+            var path = image.Path;
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (!dimensions.ContainsKey(path))
+            {
+                if (paths.Count >= limit) return;
+                paths.Add(path);
+            }
+            dimensions[path] = Math.Max(dimensions.GetValueOrDefault(path), ImageDimension(image, scale));
         }
         void AddPage(int index)
         {
             if (index < 0 || index >= layout.Pages.Count) return;
             foreach (var image in layout.Pages[index].Images)
             {
-                Add(image.Path);
+                Add(image);
                 if (paths.Count >= limit) break;
             }
         }
@@ -76,7 +87,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             AddPage(_pageIndex);
             if (IsSpread) AddPage(_pageIndex + 1);
             if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
-                foreach (var image in companion.Pages[0].Images) Add(image.Path);
+                foreach (var image in companion.Pages[0].Images) Add(image);
         }
         var visiblePathCount = paths.Count;
         limit = Math.Min(limit, visiblePathCount + 4);
@@ -94,12 +105,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
         }
         if (paths.Count == 0) return;
-        var warmCrop = manga && _settings.MangaAutoCrop;
-        if (!warmCrop)
-        {
-            lock (ImageCacheLock)
-                if (paths.TrueForAll(ImageCache.ContainsKey)) return;
-        }
+        // The composer already resolved auto-crop when it built SourceCrop. Do not
+        // run a second, potentially full-size crop decode on the prefetch worker.
+        lock (ImageCacheLock)
+            if (paths.TrueForAll(path => HasImageLocked(path, dimensions[path], budget))) return;
         _imagePrefetchCancellation = new CancellationTokenSource();
         var token = _imagePrefetchCancellation.Token;
         _ = Task.Run(async () =>
@@ -111,21 +120,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     token.ThrowIfCancellationRequested();
                     var path = paths[index];
-                    try
-                    {
-                        using var pin = PinImages([path]);
-                        bool cached;
-                        lock (ImageCacheLock) cached = ImageCache.ContainsKey(path);
-                        if (!cached)
-                        {
-                            if (index >= visiblePathCount && !CanWarmComicImage(path)) continue;
-                            token.ThrowIfCancellationRequested();
-                            ResolveImage(path);
-                        }
-                        if (warmCrop && index < visiblePathCount && !token.IsCancellationRequested)
-                            ImageCropDetector.GetCachedImageCropBox(path);
-                    }
-                    catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException)) { }
+                    if (epoch != ImageCacheEpoch) return;
+                    using var pin = PinImages([path]);
+                    ResolveDecodedImage(path, dimensions[path], budget, warmEpoch: epoch,
+                        neighbour: index >= visiblePathCount, token: token);
                 }
             }
             finally { _imagePrefetchGate.Release(); }
@@ -172,7 +170,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     for (var i = 0; i < images.Count && paths.Count < limit; i++)
                     {
                         var image = images[reverse ? images.Count - 1 - i : i];
-                        if (y + image.Rect.Top < end && y + image.Rect.Bottom > start) Add(image.Path);
+                        if (y + image.Rect.Top < end && y + image.Rect.Bottom > start) Add(image);
                     }
                 }
             }

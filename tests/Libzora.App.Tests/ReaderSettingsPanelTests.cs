@@ -39,7 +39,7 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         Assert.Equal(new[] { "ReaderBookScopePanel", "ReaderTextLayoutPanel", "ReaderAppearancePanel",
             "ReaderReadingAidsPanel", "ReaderMangaSection", "ReaderAppearanceSaveStatus" }, sections.Select(control => control.Name));
         var common = scope.Get<StackPanel>("ReaderCommonTypographyPanel");
-        var commonControls = new[] { "ReaderFontScaleSlider", "ReaderFontFamilyBox", "ReaderLineHeightSlider",
+        var commonControls = new[] { "ReaderTypographySmartOption", "ReaderFontScaleSlider", "ReaderFontFamilyBox", "ReaderLineHeightSlider",
             "ReaderBodyPaddingSlider", "ReaderParagraphSpacingTightOption" };
         Assert.Equal(commonControls.Length, common.Children.Count);
         for (var index = 0; index < commonControls.Length; index++)
@@ -65,6 +65,7 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
     [Theory]
     [InlineData("zh-CN")]
     [InlineData("en-US")]
+    [InlineData("zh-Hant")]
     [InlineData("de-DE")]
     [InlineData("pt-BR")]
     public Task CloseAndResetStayReachableWhileScrollingInSmallWindows(string language) => Run(async () =>
@@ -125,7 +126,7 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         scope.Get<ToggleSwitch>("ReaderAvoidWidowsCheck").IsChecked = true;
         scope.Get<ToggleSwitch>("ReaderHyphenationCheck").IsChecked = false;
         expander.IsExpanded = false;
-        // A common change reads the entire form, including collapsed controls.
+        // A common change must retain the previous edits in the collapsed section.
         scope.Get<Slider>("ReaderFontScaleSlider").Value = 1.6;
         scope.Get<Button>("ReaderLayoutCloseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(async () =>
@@ -151,6 +152,149 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         });
         Assert.False(expander.IsExpanded);
         Assert.False(scope.Get<RadioButton>("ReaderAlignLeftOption").IsChecked);
+        Detach(scope);
+    });
+
+    [Fact]
+    public Task OriginalUsesPublisherLayoutWithoutOverwritingOtherModes() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        using var host = await ReaderAppearanceTests.LoadChapter(scope, new());
+        Open(scope);
+        var store = new AppSettingsStore(scope.Paths);
+        var smart = scope.Get<RadioButton>("ReaderTypographySmartOption");
+        var original = scope.Get<RadioButton>("ReaderTypographyOriginalOption");
+        var clean = scope.Get<RadioButton>("ReaderTypographyCleanOption");
+        Assert.True(smart.IsChecked);
+        scope.Get<Expander>("ReaderAdvancedTypographyExpander").IsExpanded = true;
+        await Task.Delay(260);
+        await ReaderTests.Render();
+        var spacing = scope.Get<RadioButton>("ReaderParagraphSpacingLooseOption");
+        var left = scope.Get<RadioButton>("ReaderAlignLeftOption");
+        var indent = scope.Get<ToggleSwitch>("ReaderParagraphIndentCheck");
+        spacing.IsChecked = true;
+        left.IsChecked = true;
+        original.IsChecked = true;
+        Assert.False(spacing.IsEffectivelyEnabled);
+        Assert.False(left.IsEffectivelyEnabled);
+        Assert.False(indent.IsEffectivelyEnabled);
+        Assert.True(scope.Get<Slider>("ReaderLineHeightSlider").IsEffectivelyEnabled);
+        scope.Get<Slider>("ReaderLineHeightSlider").Value = 2;
+        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout.TypographyMode == ReaderTypographyMode.Original);
+        var effective = scope.Field<ReaderLayoutSettings>("_readerLayout");
+        Assert.Equal(ReaderTypographyMode.Original, effective.TypographyMode);
+        Assert.True(effective.ParagraphIndent);
+        Assert.Equal(0, effective.ParagraphSpacing);
+        Assert.False(effective.AlignLeft);
+        Assert.False(effective.ParagraphSpacingMatchesLineHeight);
+        Assert.False(effective.OverridePublisherLineHeight);
+        Assert.False(effective.OverridePublisherParagraphSpacing);
+        Assert.False(effective.NaturalLatinTypography);
+        scope.Get<Popup>("ReaderLayoutSettingsPopup").IsOpen = false;
+        await scope.Call<Task>("ChangeReaderFontAsync", 0.1);
+        scope.Call("ReaderFlowModeItem_Click", new MenuItem { Tag = "double" }, new RoutedEventArgs());
+        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout.TwoPageMode);
+        var saved = (await store.LoadAsync()).DefaultReaderLayout;
+        Assert.Equal(ReaderTypographyMode.Original, saved.TypographyMode);
+        Assert.Equal(1, saved.ParagraphSpacing);
+        Assert.True(saved.AlignLeft);
+        Assert.False(saved.ParagraphIndent);
+        Open(scope);
+        Assert.True(original.IsChecked);
+        Assert.True(spacing.IsChecked);
+        Assert.True(left.IsChecked);
+        Assert.False(indent.IsChecked);
+        clean.IsChecked = true;
+        Assert.True(spacing.IsEffectivelyEnabled);
+        Assert.True(indent.IsEnabled);
+        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout.TypographyMode == ReaderTypographyMode.Clean);
+        effective = scope.Field<ReaderLayoutSettings>("_readerLayout");
+        Assert.Equal(ReaderTypographyMode.Clean, effective.TypographyMode);
+        Assert.False(effective.ParagraphIndent);
+        Assert.Equal(1, effective.ParagraphSpacing);
+        Assert.True(effective.AlignLeft);
+        Assert.True(effective.OverridePublisherLineHeight);
+        Assert.True(effective.OverridePublisherParagraphSpacing);
+        Assert.True(effective.NaturalLatinTypography);
+        scope.Get<Button>("ReaderLayoutResetButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout == new ReaderLayoutSettings());
+        Assert.True(smart.IsChecked);
+        Detach(scope);
+    });
+
+    [Fact]
+    public Task EndingSessionCancelsQueuedTypographyChanges() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        using var host = await ReaderAppearanceTests.LoadChapter(scope, new());
+        var readerSession = scope.Field<Libzora.ApplicationServices.ReaderSession>("_readerSession");
+        readerSession.Begin(CancellationToken.None);
+        Open(scope);
+        scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked = true;
+        var pending = scope.Field<CancellationTokenSource>("_readerLayoutApplyCancellation").Token;
+        scope.Get<RadioButton>("ReaderTypographyCleanOption").IsChecked = true;
+        Assert.True(pending.IsCancellationRequested);
+        var last = scope.Field<CancellationTokenSource>("_readerLayoutApplyCancellation").Token;
+        readerSession.Begin(CancellationToken.None);
+        Assert.True(last.IsCancellationRequested);
+        await Until(() => Task.FromResult(scope.Field<CancellationTokenSource?>("_readerLayoutApplyCancellation") is null));
+        Assert.Equal(ReaderTypographyMode.Smart, scope.Field<ReaderLayoutSettings>("_readerLayout").TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, (await new AppSettingsStore(scope.Paths).LoadAsync()).DefaultReaderLayout.TypographyMode);
+        readerSession.End();
+        Detach(scope);
+    });
+
+    [Fact]
+    public Task QueuedToolbarZoomCannotSaveIntoTheNextSession() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var readerSession = scope.Field<Libzora.ApplicationServices.ReaderSession>("_readerSession");
+        readerSession.Begin(CancellationToken.None);
+        var gate = scope.Field<SemaphoreSlim>("_readerLayoutGate");
+        await gate.WaitAsync();
+        try
+        {
+            var zoom = scope.Call<Task>("ChangeReaderFontAsync", 0.1);
+            Assert.False(zoom.IsCompleted);
+            readerSession.Begin(CancellationToken.None);
+            await zoom.WaitAsync(TimeSpan.FromSeconds(3));
+            var saved = await new AppSettingsStore(scope.Paths).LoadAsync();
+            Assert.Equal(ReaderLayoutDefaults.DefaultFontScale, saved.DefaultReaderLayout.FontScale);
+        }
+        finally
+        {
+            gate.Release();
+            readerSession.End();
+        }
+    });
+
+    [Fact]
+    public Task ChangingScopeDuringDebounceSavesGlobalAndResetRestoresItsControls() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        using var host = await ReaderAppearanceTests.LoadChapter(scope, new());
+        var book = new Book { Id = Guid.NewGuid(), Title = "Typography" };
+        var file = new BookFile { Id = Guid.NewGuid(), BookId = book.Id, Format = "epub", RelativePath = "layout.epub" };
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+        scope.Set("_readerBookCard", card);
+        scope.Set("_readerBookFile", file);
+        await scope.Call<Task>("LoadReaderBookProfileAsync", CancellationToken.None);
+        Open(scope);
+        scope.Get<RadioButton>("ReaderParagraphSpacingNormalOption").IsChecked = true;
+        scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked = true;
+        await scope.Call<Task>("SetReaderBookOverrideAsync", true);
+        var reader = scope.Field<ReaderDataService>("_readerData");
+        scope.Get<RadioButton>("ReaderTypographyCleanOption").IsChecked = true;
+        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.Layout.TypographyMode == ReaderTypographyMode.Clean);
+        var global = (await new AppSettingsStore(scope.Paths).LoadAsync()).DefaultReaderLayout;
+        Assert.Equal(ReaderTypographyMode.Original, global.TypographyMode);
+        Assert.Equal(0.5, global.ParagraphSpacing);
+        scope.Get<Button>("ReaderLayoutResetButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.UseBookOverride == false);
+        Assert.True(scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked);
+        Assert.True(scope.Get<RadioButton>("ReaderParagraphSpacingNormalOption").IsChecked);
+        Assert.False(scope.Get<RadioButton>("ReaderParagraphSpacingNormalOption").IsEffectivelyEnabled);
+        Assert.Equal(global, scope.Field<ReaderLayoutSettings>("_readerBaseLayout"));
         Detach(scope);
     });
 
@@ -194,13 +338,17 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         var common = scope.Get<StackPanel>("ReaderCommonTypographyPanel");
         var advanced = scope.Get<Expander>("ReaderAdvancedTypographyExpander");
         Assert.True(common.IsEffectivelyVisible);
+        var original = new ReaderLayoutSettings { TypographyMode = ReaderTypographyMode.Original };
         scope.Set("_readerMangaSettings", new MangaBookSettings { Enabled = true, Direction = MangaReadingDirection.VerticalScroll });
         scope.Call("SyncReaderMangaControls");
+        Assert.Equal(ReaderTypographyMode.Smart, scope.Call<ReaderLayoutSettings>("BuildEffectiveReaderLayout", original).TypographyMode);
+        Assert.False(scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsEffectivelyVisible);
         Assert.False(common.IsEffectivelyVisible);
         Assert.False(advanced.IsEffectivelyVisible);
         Assert.True(scope.Get<StackPanel>("ReaderMangaOptionsPanel").IsEffectivelyVisible);
         Assert.False(scope.Get<StackPanel>("ReaderMangaSpreadPanel").IsEffectivelyVisible);
         scope.Set("_readerIsPdf", true);
+        Assert.Equal(ReaderTypographyMode.Smart, scope.Call<ReaderLayoutSettings>("BuildEffectiveReaderLayout", original).TypographyMode);
         scope.Call("SyncReaderAppearanceControls");
         scope.Call("SyncReaderBookScopeControls");
         Assert.False(common.IsEffectivelyVisible);

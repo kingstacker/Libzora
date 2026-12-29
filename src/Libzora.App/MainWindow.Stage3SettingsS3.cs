@@ -34,6 +34,7 @@ public partial class MainWindow
             DeleteBookAnnotationsCheck.IsChecked = _appSettings.DeleteAnnotationsWhenDeletingBook;
             AutoBackupCheck.IsChecked = _appSettings.AutoBackupEnabled;
             AutoBackupRetentionBox.Value = _appSettings.AutoBackupRetention;
+            ReaderCacheModeBox.SelectedIndex = (int)_appSettings.ReaderCacheMode;
             AutoGenerateReaderFormatsCheck.IsChecked = _appSettings.AutoGenerateEpubAndAzw3OnImport;
             CollectionsMutuallyExclusiveCheck.IsChecked = _appSettings.CollectionsMutuallyExclusive;
             NetworkEnabledCheck.IsChecked = _appSettings.NetworkEnabled;

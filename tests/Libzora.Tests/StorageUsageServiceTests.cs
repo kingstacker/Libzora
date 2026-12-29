@@ -26,9 +26,10 @@ public sealed class StorageUsageServiceTests
         Assert.False(snapshot.IsIncomplete);
         Assert.Equal(550, snapshot.TotalBytes);
         Assert.Equal(110, snapshot.ClearableCacheBytes);
-        Assert.Equal(220, snapshot.Categories.Single(x => x.Key == "cache").Bytes);
+        Assert.Equal(110, snapshot.Categories.Single(x => x.Key == "cache").Bytes);
+        Assert.Equal(60, snapshot.Categories.Single(x => x.Key == "covers").Bytes);
         Assert.Equal(170, snapshot.Categories.Single(x => x.Key == "backupsTrash").Bytes);
-        Assert.Equal(100, snapshot.Categories.Single(x => x.Key == "other").Bytes);
+        Assert.Equal(150, snapshot.Categories.Single(x => x.Key == "other").Bytes);
     }
 
     [Fact]
@@ -52,6 +53,21 @@ public sealed class StorageUsageServiceTests
         Assert.True(File.Exists(cover));
         Assert.True(File.Exists(backup));
         Assert.Equal(0, service.Measure().ClearableCacheBytes);
+    }
+
+    [Fact]
+    public void ManualCleanupYieldsToAnActivePreparation()
+    {
+        using var fixture = new StorageFixture();
+        var page = fixture.Write("data/reader-cache/current/chapter.xhtml", 1024);
+        var service = new StorageUsageService(fixture.Paths);
+        using (ReaderCachePruner.Protect(Path.GetDirectoryName(page)!))
+        {
+            Assert.False(service.ClearCache());
+            Assert.True(File.Exists(page));
+        }
+        Assert.True(service.ClearCache());
+        Assert.False(File.Exists(page));
     }
 
     [Fact]
@@ -80,13 +96,17 @@ public sealed class StorageUsageServiceTests
         Assert.True(File.Exists(outside));
     }
 
-    [Fact]
-    public void MeasuresAndClearsExternalTtsCacheDirectoryWhenProvided()
+    [Theory]
+    [InlineData("tts-cache")]
+    [InlineData("data/tts-cache")]
+    [InlineData("data/reader-cache/audio")]
+    public void ReaderCleanupMeasuresButNeverDeletesAudio(string relativeAudio)
     {
         using var fixture = new StorageFixture();
         var layout = fixture.Write("data/reader-cache/layout/page.dat", 40);
         var import = fixture.Write("data/reader-cache/import-staging/upload.dat", 50);
-        var ttsCacheRoot = Path.Combine(fixture.Paths.Root, "tts-cache");
+        var conversion = fixture.Write("data/reader-cache/format-conversions/result.epub", 90);
+        var ttsCacheRoot = Path.Combine(fixture.Paths.Root, relativeAudio);
         var ttsSegment = Path.Combine(ttsCacheRoot, "book1", "segment.mp3");
         Directory.CreateDirectory(Path.GetDirectoryName(ttsSegment)!);
         File.WriteAllBytes(ttsSegment, new byte[120]);
@@ -94,12 +114,15 @@ public sealed class StorageUsageServiceTests
         var service = new StorageUsageService(fixture.Paths, ttsCacheRoot);
         var snapshot = service.Measure();
 
-        Assert.Equal(210, snapshot.TotalBytes);
-        Assert.Equal(210, snapshot.Categories.Single(x => x.Key == "cache").Bytes);
-        Assert.Equal(160, snapshot.ClearableCacheBytes);
+        Assert.Equal(300, snapshot.TotalBytes);
+        Assert.Equal(40, snapshot.Categories.Single(x => x.Key == "cache").Bytes);
+        Assert.Equal(90, snapshot.Categories.Single(x => x.Key == "conversions").Bytes);
+        Assert.Equal(120, snapshot.Categories.Single(x => x.Key == "audio").Bytes);
+        Assert.Equal(130, snapshot.ClearableCacheBytes);
 
         Assert.True(service.ClearCache());
-        Assert.False(File.Exists(ttsSegment));
+        Assert.True(File.Exists(ttsSegment));
+        Assert.False(File.Exists(conversion));
         Assert.False(File.Exists(layout));
         Assert.True(File.Exists(import));
         Assert.Equal(0, service.Measure().ClearableCacheBytes);

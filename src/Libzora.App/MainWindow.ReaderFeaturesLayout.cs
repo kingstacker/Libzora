@@ -165,32 +165,7 @@ public partial class MainWindow
         ReaderVerticalWritingCheck.Content = OperatingSystem.IsLinux()
             ? T("竖排排版（自绘单页）")
             : T("竖排排版（仅支持单页）");
-        _suppressReaderLayoutChange = true;
-        try
-        {
-            var baseLayout = GetBaseReaderLayout();
-            PopulateReaderFontOptions(baseLayout.FontFamily, baseLayout.LatinFontFamily);
-            ReaderFontScaleSlider.Value = baseLayout.FontScale;
-            ReaderLineHeightSlider.Value = baseLayout.LineHeight;
-            ReaderMaxWidthSlider.Value = baseLayout.MaxWidth;
-            ReaderBodyPaddingSlider.Value = baseLayout.BodyPadding;
-            SelectReaderParagraphSpacing(baseLayout.ParagraphSpacing);
-            SelectReaderTextAlignment(baseLayout.AlignLeft);
-            ReaderVerticalWritingCheck.IsChecked = baseLayout.VerticalWriting;
-            ReaderParagraphIndentCheck.IsChecked = baseLayout.ParagraphIndent;
-            ReaderHyphenationCheck.IsChecked = baseLayout.HyphenateEnglish;
-            ReaderCjkLatinSpacingCheck.IsChecked = baseLayout.CjkLatinSpacing;
-            ReaderAvoidWidowsCheck.IsChecked = baseLayout.AvoidWidowsAndOrphans;
-            SelectReaderFontFamily(baseLayout.FontFamily);
-            SelectReaderLatinFontFamily(baseLayout.LatinFontFamily);
-            SelectReaderFlowMode(_readerLayout.FlowMode, _readerLayout.TwoPageMode);
-            SelectReaderPageAnimation(_readerPageAnimation);
-        }
-        finally
-        {
-            _suppressReaderLayoutChange = false;
-        }
-        UpdateReaderLayoutSliderLabels();
+        SyncReaderLayoutControls(_readerBaseLayout);
         ReaderLayoutSettingsPopup.PlacementTarget = ReaderRoot;
         ReaderLayoutSettingsPopup.Placement = PlacementMode.AnchorAndGravity;
         ReaderLayoutSettingsPopup.PlacementAnchor = PopupAnchor.TopLeft;
@@ -202,6 +177,47 @@ public partial class MainWindow
         ReaderAdvancedTypographyExpander.IsExpanded = false;
         ReaderSettingsScroll.Offset = default;
         ReaderLayoutSettingsPopup.IsOpen = true;
+    }
+
+    private void SyncReaderLayoutControls(ReaderLayoutSettings baseLayout)
+    {
+        _suppressReaderLayoutChange = true;
+        try
+        {
+            PopulateReaderFontOptions(baseLayout.FontFamily, baseLayout.LatinFontFamily);
+            ReaderFontScaleSlider.Value = baseLayout.FontScale;
+            ReaderLineHeightSlider.Value = baseLayout.LineHeight;
+            ReaderMaxWidthSlider.Value = baseLayout.MaxWidth;
+            ReaderBodyPaddingSlider.Value = baseLayout.BodyPadding;
+            ReaderTypographySmartOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Smart;
+            ReaderTypographyOriginalOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Original;
+            ReaderTypographyCleanOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Clean;
+            UpdateReaderTypographyControls(baseLayout.TypographyMode);
+            SelectReaderParagraphSpacing(baseLayout.ParagraphSpacing);
+            SelectReaderTextAlignment(baseLayout.AlignLeft);
+            ReaderVerticalWritingCheck.IsChecked = baseLayout.VerticalWriting;
+            ReaderParagraphIndentCheck.IsChecked = baseLayout.ParagraphIndent;
+            ReaderHyphenationCheck.IsChecked = baseLayout.HyphenateEnglish;
+            ReaderCjkLatinSpacingCheck.IsChecked = baseLayout.CjkLatinSpacing;
+            ReaderAvoidWidowsCheck.IsChecked = baseLayout.AvoidWidowsAndOrphans;
+            SelectReaderFontFamily(baseLayout.FontFamily);
+            SelectReaderLatinFontFamily(baseLayout.LatinFontFamily);
+            SyncReaderFlowMenu();
+            SyncReaderAnimationMenu();
+        }
+        finally
+        {
+            _suppressReaderLayoutChange = false;
+        }
+        UpdateReaderLayoutSliderLabels();
+    }
+
+    private void UpdateReaderTypographyControls(ReaderTypographyMode mode)
+    {
+        var enabled = mode != ReaderTypographyMode.Original;
+        ReaderParagraphSpacingPanel.IsEnabled = ReaderTextAlignmentPanel.IsEnabled = enabled;
+        ReaderParagraphSpacingPanel.Opacity = ReaderTextAlignmentPanel.Opacity = enabled ? 1 : 0.5;
+        ReaderParagraphIndentCheck.IsEnabled = enabled;
     }
 
     private void ReaderAdvancedTypographyExpander_Collapsed(object? sender, RoutedEventArgs e)
@@ -229,7 +245,12 @@ public partial class MainWindow
     // raises the event before sibling controls exist). Guard every layout
     // event handler so a partially-initialized panel can never be touched.
     private bool AreReaderLayoutControlsReady() =>
-        ReaderFontScaleSlider is not null
+        ReaderTypographySmartOption is not null
+        && ReaderTypographyOriginalOption is not null
+        && ReaderTypographyCleanOption is not null
+        && ReaderParagraphSpacingPanel is not null
+        && ReaderTextAlignmentPanel is not null
+        && ReaderFontScaleSlider is not null
         && ReaderLineHeightSlider is not null
         && ReaderMaxWidthSlider is not null
         && ReaderBodyPaddingSlider is not null
@@ -253,137 +274,131 @@ public partial class MainWindow
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
         UpdateReaderLayoutSliderLabels();
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with
+        {
+            FontScale = ReaderFontScaleSlider.Value,
+            LineHeight = ReaderLineHeightSlider.Value,
+            MaxWidth = ReaderMaxWidthSlider.Value,
+            BodyPadding = ReaderBodyPaddingSlider.Value
+        });
     }
 
     private void ReaderFontFamilyBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
+            || ReaderFontFamilyBox.SelectedItem is not ComboBoxItem { Tag: string family }) return;
+        ScheduleReaderLayoutApply(_readerBaseLayout with { FontFamily = family });
     }
 
     private void ReaderLatinFontFamilyBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
+            || ReaderLatinFontFamilyBox.SelectedItem is not ComboBoxItem { Tag: string family }) return;
+        ScheduleReaderLayoutApply(_readerBaseLayout with { LatinFontFamily = family });
+    }
+
+    private void ReaderTypographyOption_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
+            || sender is not RadioButton { IsChecked: true }) return;
+        var mode = sender == ReaderTypographyOriginalOption ? ReaderTypographyMode.Original :
+            sender == ReaderTypographyCleanOption ? ReaderTypographyMode.Clean : ReaderTypographyMode.Smart;
+        UpdateReaderTypographyControls(mode);
+        ScheduleReaderLayoutApply(_readerBaseLayout with { TypographyMode = mode });
     }
 
     private void ReaderParagraphSpacingOption_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
-            || sender is not RadioButton { IsChecked: true }) return;
-        ScheduleReaderLayoutApply();
+            || sender is not RadioButton { IsChecked: true, Tag: string tag }
+            || !double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)) return;
+        ScheduleReaderLayoutApply(_readerBaseLayout with { ParagraphSpacing = spacing });
     }
 
     private void ReaderTextAlignmentOption_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
             || sender is not RadioButton { IsChecked: true }) return;
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with { AlignLeft = sender == ReaderAlignLeftOption });
     }
 
     private void ReaderCjkLatinSpacingCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with { CjkLatinSpacing = ReaderCjkLatinSpacingCheck.IsChecked == true });
     }
 
-    private async void ReaderVerticalWritingCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
+    private void ReaderVerticalWritingCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        _readerLayoutApplyCancellation?.Cancel();
-        _readerLayoutApplyCancellation?.Dispose();
-        _readerLayoutApplyCancellation = null;
-
-        _readerBaseLayout = NormalizeReaderLayoutForPlatform(ReadReaderLayoutFromControls());
-        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
-        SyncReaderFlowMenu();
-        try
-        {
-            UpdateReaderZoomLabel();
-            await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-            await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
-        }
-        catch (OperationCanceledException) when (_readerSession.IsCancellationRequested)
-        {
-        }
-        catch
-        {
-        }
+        ScheduleReaderLayoutApply(_readerBaseLayout with { VerticalWriting = ReaderVerticalWritingCheck.IsChecked == true }, immediate: true);
     }
 
     private void ReaderParagraphIndentCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with { ParagraphIndent = ReaderParagraphIndentCheck.IsChecked == true });
     }
 
     private void ReaderHyphenationCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with { HyphenateEnglish = ReaderHyphenationCheck.IsChecked == true });
     }
 
     private void ReaderAvoidWidowsCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply();
+        ScheduleReaderLayoutApply(_readerBaseLayout with { AvoidWidowsAndOrphans = ReaderAvoidWidowsCheck.IsChecked == true });
     }
 
-    private void ScheduleReaderLayoutApply()
+    private bool CancelPendingReaderLayoutApply()
     {
-        _readerLayoutApplyCancellation?.Cancel();
-        _readerLayoutApplyCancellation?.Dispose();
-        _readerLayoutApplyCancellation = new CancellationTokenSource();
-        var token = _readerLayoutApplyCancellation.Token;
-        _ = Task.Run(async () =>
+        var pending = _readerLayoutApplyCancellation;
+        _readerLayoutApplyCancellation = null;
+        pending?.Cancel();
+        return pending is not null;
+    }
+
+    private void ScheduleReaderLayoutApply(ReaderLayoutSettings layout, bool immediate = false)
+    {
+        if (_readerIsPdf || IsReaderMangaMode) return;
+        CancelPendingReaderLayoutApply();
+        // Capture preferences now so closing the reader or switching scope within
+        // the debounce interval still saves exactly what the user selected.
+        _readerBaseLayout = NormalizeReaderLayoutForPlatform(layout);
+        _readerLayoutApplyCancellation = CancellationTokenSource.CreateLinkedTokenSource(ReaderToken);
+        _ = ApplyReaderLayoutAfterDelayAsync(_readerLayoutApplyCancellation, immediate);
+    }
+
+    private async Task ApplyReaderLayoutAfterDelayAsync(CancellationTokenSource pending, bool immediate)
+    {
+        var token = pending.Token;
+        try
         {
-            await Task.Delay(160);
+            if (!immediate) await Task.Delay(160, token);
+            token.ThrowIfCancellationRequested();
+            _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+            if (immediate) SyncReaderFlowMenu();
+            UpdateReaderZoomLabel();
+            await ApplyReaderLayoutToHostsAsync(token);
+            token.ThrowIfCancellationRequested();
+            await SaveCurrentReaderPreferencesAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
             if (token.IsCancellationRequested) return;
-            Dispatcher.UIThread.Post(async () =>
-            {
-                if (token.IsCancellationRequested) return;
-                try
-                {
-                    _readerBaseLayout = NormalizeReaderLayoutForPlatform(ReadReaderLayoutFromControls());
-                    _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
-                    _readerPageAnimation = GetSelectedReaderPageAnimation();
-                    UpdateReaderZoomLabel();
-                    await ApplyReaderLayoutToHostsAsync(_readerSession.GetTokenOr(CancellationToken.None));
-                    await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
-                }
-                catch
-                {
-                }
-            });
-        });
-    }
-
-    private ReaderLayoutSettings ReadReaderLayoutFromControls()
-    {
-        var latinTag = (ReaderLatinFontFamilyBox.SelectedItem as ComboBoxItem)?.Tag as string;
-        var latinFontFamily = string.IsNullOrWhiteSpace(latinTag)
-            || string.Equals(latinTag, "auto", StringComparison.OrdinalIgnoreCase)
-            ? null
-            : latinTag;
-        return new ReaderLayoutSettings(
-            ReaderFontScaleSlider.Value,
-            ReaderLineHeightSlider.Value,
-            ReaderMaxWidthSlider.Value,
-            ReaderBodyPaddingSlider.Value,
-            (ReaderFontFamilyBox.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty,
-            GetBaseReaderLayout().FlowMode,
-            ReaderVerticalWritingCheck.IsChecked == true,
-            GetBaseReaderLayout().TwoPageMode)
+            ReaderAppearanceSaveStatus.Text = T("保存失败：{0}", UiText.Localize(exception.Message));
+            ReaderAppearanceSaveStatus.IsVisible = true;
+        }
+        finally
         {
-            ParagraphIndent = ReaderParagraphIndentCheck.IsChecked == true,
-            ParagraphSpacing = ReadSelectedReaderParagraphSpacing(),
-            HyphenateEnglish = ReaderHyphenationCheck.IsChecked != false,
-            AlignLeft = ReaderAlignLeftOption.IsChecked == true,
-            CjkLatinSpacing = ReaderCjkLatinSpacingCheck.IsChecked != false,
-            LatinFontFamily = latinFontFamily,
-            AvoidWidowsAndOrphans = ReaderAvoidWidowsCheck.IsChecked == true
-        };
+            if (ReferenceEquals(_readerLayoutApplyCancellation, pending)) _readerLayoutApplyCancellation = null;
+            pending.Dispose();
+        }
     }
 
     private void ReaderLayoutSettingsCloseButton_Click(object? sender, RoutedEventArgs e)
@@ -391,9 +406,8 @@ public partial class MainWindow
 
     private async void ReaderLayoutResetButton_Click(object? sender, RoutedEventArgs e)
     {
-        _readerLayoutApplyCancellation?.Cancel();
-        _readerLayoutApplyCancellation?.Dispose();
-        _readerLayoutApplyCancellation = null;
+        if (_readerIsPdf) return;
+        CancelPendingReaderLayoutApply();
 
         if (IsReaderMangaMode)
         {
@@ -409,85 +423,15 @@ public partial class MainWindow
             return;
         }
 
-        if (CanUseReaderBookProfile && ReaderUsesBookOverride)
+        if (ReaderUsesBookOverride)
         {
-            var globalLayout = NormalizeReaderLayoutForPlatform(
-                _appSettings.DefaultReaderLayout);
-            _readerBookLayoutProfile = ReaderBookLayoutProfile.Normalize(
-                _readerBookLayoutProfile! with
-                {
-                    UseBookOverride = false,
-                    Layout = globalLayout,
-                    Appearance = ReaderAppearanceSettings.Normalize(
-                        _appSettings.ReaderAppearance)
-                });
-            _readerBaseLayout = globalLayout;
-            _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
-            _suppressReaderLayoutChange = true;
-            try
-            {
-                ReaderFontScaleSlider.Value = _readerLayout.FontScale;
-                ReaderLineHeightSlider.Value = _readerLayout.LineHeight;
-                ReaderMaxWidthSlider.Value = _readerLayout.MaxWidth;
-                ReaderBodyPaddingSlider.Value = _readerLayout.BodyPadding;
-                SelectReaderParagraphSpacing(_readerLayout.ParagraphSpacing);
-                SelectReaderTextAlignment(_readerLayout.AlignLeft);
-                ReaderVerticalWritingCheck.IsChecked = _readerLayout.VerticalWriting;
-                ReaderParagraphIndentCheck.IsChecked = _readerLayout.ParagraphIndent;
-                ReaderHyphenationCheck.IsChecked = _readerLayout.HyphenateEnglish;
-                ReaderCjkLatinSpacingCheck.IsChecked = _readerLayout.CjkLatinSpacing;
-                ReaderAvoidWidowsCheck.IsChecked = _readerLayout.AvoidWidowsAndOrphans;
-                PopulateReaderFontOptions(_readerLayout.FontFamily, _readerLayout.LatinFontFamily);
-                SelectReaderFontFamily(_readerLayout.FontFamily);
-                SelectReaderLatinFontFamily(_readerLayout.LatinFontFamily);
-                SelectReaderFlowMode(_readerLayout.FlowMode, _readerLayout.TwoPageMode);
-            }
-            finally
-            {
-                _suppressReaderLayoutChange = false;
-            }
-            UpdateReaderLayoutSliderLabels();
-            ApplyReaderAppearance();
-            SyncReaderAppearanceControls();
-            SyncReaderBookScopeControls();
-            await ApplyReaderLayoutToHostsAsync(ReaderToken);
-            // Turning the override off makes SaveCurrentReaderPreferencesAsync
-            // enter the global-settings branch. Persist the disabled per-book
-            // profile explicitly so reopening the book does not restore it.
-            await _readerData.SaveBookLayoutProfileAsync(
-                _readerBookLayoutProfile!,
-                CancellationToken.None);
+            await SetReaderBookOverrideAsync(false);
             return;
         }
 
-        _suppressReaderLayoutChange = true;
-        try
-        {
-            ReaderFontScaleSlider.Value = ReaderLayoutDefaults.DefaultFontScale;
-            ReaderLineHeightSlider.Value = ReaderLayoutDefaults.DefaultLineHeight;
-            ReaderMaxWidthSlider.Value = ReaderLayoutDefaults.DefaultMaxWidth;
-            ReaderBodyPaddingSlider.Value = ReaderLayoutDefaults.DefaultBodyPadding;
-            SelectReaderParagraphSpacing(ReaderLayoutDefaults.DefaultParagraphSpacing);
-            SelectReaderTextAlignment(false);
-            ReaderVerticalWritingCheck.IsChecked = false;
-            ReaderParagraphIndentCheck.IsChecked = false;
-            ReaderHyphenationCheck.IsChecked = true;
-            ReaderCjkLatinSpacingCheck.IsChecked = true;
-            ReaderAvoidWidowsCheck.IsChecked = false;
-            PopulateReaderFontOptions(ReaderFontDefaults.DefaultFamily, null);
-            SelectReaderFontFamily(ReaderFontDefaults.DefaultFamily);
-            SelectReaderLatinFontFamily(null);
-            SelectReaderFlowMode(1, false);
-            SelectReaderPageAnimation(ReaderAnimationFade);
-        }
-        finally
-        {
-            _suppressReaderLayoutChange = false;
-        }
-        UpdateReaderLayoutSliderLabels();
-        _readerBaseLayout = NormalizeReaderLayoutForPlatform(ReadReaderLayoutFromControls());
-        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+        SetReaderBaseLayout(new ReaderLayoutSettings { ExtensionData = _readerBaseLayout.ExtensionData });
         _readerPageAnimation = ReaderAnimationFade;
+        SyncReaderLayoutControls(_readerBaseLayout);
         UpdateReaderZoomLabel();
         await ApplyReaderLayoutToHostsAsync(ReaderToken);
         await SaveCurrentReaderPreferencesAsync(CancellationToken.None);
@@ -523,24 +467,6 @@ public partial class MainWindow
         ReaderParagraphSpacingTightOption.IsChecked = spacing <= 0.1;
         ReaderParagraphSpacingNormalOption.IsChecked = spacing is > 0.1 and < 0.8;
         ReaderParagraphSpacingLooseOption.IsChecked = spacing >= 0.8;
-    }
-
-    private double ReadSelectedReaderParagraphSpacing()
-    {
-        foreach (var option in new[]
-        {
-            ReaderParagraphSpacingTightOption,
-            ReaderParagraphSpacingNormalOption,
-            ReaderParagraphSpacingLooseOption
-        })
-        {
-            if (option.IsChecked == true
-                && double.TryParse(option.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
-            {
-                return parsed;
-            }
-        }
-        return ReaderLayoutDefaults.DefaultParagraphSpacing;
     }
 
     private void SelectReaderTextAlignment(bool alignLeft)
@@ -638,32 +564,6 @@ public partial class MainWindow
             ReaderLatinFontFamilyBox.Items.Clear();
             foreach (var item in latinItems) ReaderLatinFontFamilyBox.Items.Add(item);
         }
-    }
-
-    private (int FlowMode, bool TwoPageMode) GetSelectedReaderFlowMode()
-        => (_readerLayout.FlowMode, _readerLayout.TwoPageMode);
-
-    private void SelectReaderFlowMode(int flowMode, bool twoPageMode)
-    {
-        // The flow mode lives in the header menu (ReaderFlowButton); keep the
-        // menu state in sync when the layout settings panel is opened.
-        if (!IsReaderMangaMode)
-        {
-            _readerLayout = NormalizeReaderLayoutForPlatform(_readerLayout with
-            {
-                FlowMode = flowMode,
-                TwoPageMode = twoPageMode
-            });
-        }
-        SyncReaderFlowMenu();
-    }
-
-    private int GetSelectedReaderPageAnimation() => _readerPageAnimation;
-
-    private void SelectReaderPageAnimation(int animation)
-    {
-        _readerPageAnimation = animation;
-        SyncReaderAnimationMenu();
     }
 
     private void ReaderZenMinimalTocButton_Click(object? sender, RoutedEventArgs e)

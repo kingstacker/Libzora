@@ -182,7 +182,7 @@ public sealed partial class NativeReaderHost
 
     private void SchedulePaginatedPreload()
     {
-        if (!CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
+        if (SuspendCacheWarmup || !CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
             || _layout is not { IsComplete: true } || _options is null || _content is null
             || _paginatedNeighbors is null || _paginatedNeighbors.Center != _content.ChapterPath
             || _backgroundCompletionActive) return;
@@ -207,6 +207,9 @@ public sealed partial class NativeReaderHost
             var options = BuildOptions(settings, width, height, _showVerticalDebugBoxes,
                 new HashSet<string>(target.Fragments, StringComparer.Ordinal));
             var composeStarting = PaginatedComposeStarting;
+            var imageScale = CurrentScaling;
+            var imageBudget = DecodedImageBudget;
+            var imageEpoch = ImageCacheEpoch;
             work.Task = Task.Run(() =>
             {
                 var token = work.Cancellation.Token;
@@ -231,16 +234,7 @@ public sealed partial class NativeReaderHost
                     if (layout.Pages.Count == 0) return null;
                     var edge = target.Complete ? layout.Pages[^1] : layout.Pages[0];
                     if (edge.Images.Count != 1) return null;
-                    var path = edge.Images[0].Path;
-                    using var pin = PinImages([path]);
-                    bool cached;
-                    lock (ImageCacheLock) cached = ImageCache.ContainsKey(path);
-                    if (!cached)
-                    {
-                        if (!CanWarmComicImage(path)) return null;
-                        token.ThrowIfCancellationRequested();
-                        if (ResolveImage(path) is null) return null;
-                    }
+                    if (!WarmPaginatedImage(edge.Images[0], imageScale, imageBudget, imageEpoch, token)) return null;
                     token.ThrowIfCancellationRequested();
                 }
                 return new PaginatedChapter(identity, content, layout, EstimatePaginatedWeight(content, layout));

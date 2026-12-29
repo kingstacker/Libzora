@@ -92,6 +92,16 @@ public partial class MainWindow
             }
         }
 
+        if (_readerActiveHost is NativeReaderHost active)
+        {
+            active.SetCacheMode(_appSettings.ReaderCacheMode);
+            active.SetHiddenPeer(false);
+        }
+        if (_readerPreloadHost is NativeReaderHost peer)
+        {
+            peer.SetCacheMode(_appSettings.ReaderCacheMode);
+            peer.SetHiddenPeer(true);
+        }
         ReaderActiveHostSlot.IsVisible = true;
         ReaderActiveHostSlot.Opacity = 1;
         ReaderActiveHostSlot.IsHitTestVisible = true;

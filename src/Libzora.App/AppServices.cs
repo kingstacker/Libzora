@@ -34,4 +34,5 @@ public sealed record AppServices(
     IAppleSignInProvider? AppleSignInProvider = null,
     string? OfficialCloudQaCacheRoot = null,
     string? OfficialCloudCacheRoot = null,
-    bool UseOfficialCloudSandbox = false);
+    bool UseOfficialCloudSandbox = false,
+    ILocalFileChangeStampSource? LocalFileChangeStamps = null);

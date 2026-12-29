@@ -56,9 +56,9 @@ public sealed partial class S3SyncService
     private static bool ShouldApplyRemoteFileName(
         S3SyncBook remoteBook,
         Guid localBookId,
-        S3SyncSnapshot localSnapshot)
+        IReadOnlyDictionary<Guid, S3SyncBook> localSnapshotBooks)
     {
-        var localBook = localSnapshot.Books.FirstOrDefault(book => book.Id == localBookId);
+        localSnapshotBooks.TryGetValue(localBookId, out var localBook);
         return localBook is null
             || IsRowNewer(
                 remoteBook.SyncVersion, remoteBook.UpdatedAt,
@@ -314,6 +314,7 @@ public sealed partial class S3SyncService
     private async Task<LocalDatabaseIdentity> ReadLocalDatabaseIdentityAsync(CancellationToken cancellationToken)
     {
         var identity = new LocalDatabaseIdentity();
+        IdentityFullTableScans += 3;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
 
         using (var command = CreateCommand(connection, null, 
@@ -324,7 +325,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var book = new LocalBookIdentity(
                     ParseGuid(reader.GetString(0), "Books.Id"),
@@ -345,7 +346,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var file = new LocalFileIdentity(
                     ParseGuid(reader.GetString(0), "BookFiles.Id"),
@@ -361,7 +362,7 @@ public sealed partial class S3SyncService
         using (var command = CreateCommand(connection, null, "SELECT Id, Name, CreatedAt, UpdatedAt FROM BookCollections;"))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var collection = new LocalCollectionIdentity(
                     ParseGuid(reader.GetString(0), "BookCollections.Id"),

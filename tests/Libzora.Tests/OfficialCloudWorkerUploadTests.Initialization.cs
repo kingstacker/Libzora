@@ -21,12 +21,12 @@ public sealed partial class OfficialCloudWorkerUploadTests
         const string key = "regions/international/" + SnapshotKey;
         using (var first = Store())
         using (var input = new MemoryStream(old, false))
-            await Assert.ThrowsAnyAsync<IOException>(() => first.PutAsync(key, input, "application/octet-stream", default));
+            await Assert.ThrowsAnyAsync<IOException>(() => PutFixtureAsync(first, key, input));
         var operation = Assert.Single(fake.Operations);
         Assert.True(File.Exists(Path.Combine(Checkpoint(operation), "resume.json")));
         using (var second = Store())
         using (var input = new MemoryStream(current, false))
-            await second.PutAsync(key, input, "application/octet-stream", default);
+            await PutFixtureAsync(second, key, input);
         Assert.Equal(3, fake.InitCalls);
         Assert.Equal(operation, fake.Operations[1]); // Recover original operation, not a new pending key.
         Assert.NotEqual(operation, fake.Operations[2]);

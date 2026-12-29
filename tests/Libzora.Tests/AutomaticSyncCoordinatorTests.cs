@@ -51,6 +51,24 @@ public sealed class PreferenceBatchTests
     private static readonly DateTimeOffset Now = new(2026, 12, 14, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void DeltaReadingDeadlineDoesNotSlideOrDelayExitAndAnnotations()
+    {
+        var clock = new LocalSyncChanges();
+        clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now, true);
+        clock.MarkChanged(LocalDataChangeKind.ReadingStats, Now.AddSeconds(40), true);
+        Assert.Equal(TimeSpan.FromSeconds(5), clock.Delay(Now.AddSeconds(40)));
+        var captured = clock.BeginPass();
+        clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now.AddSeconds(46), true);
+        clock.MarkSynced(captured);
+        Assert.Equal(TimeSpan.FromSeconds(45), clock.Delay(Now.AddSeconds(46)));
+        clock.MarkChanged(LocalDataChangeKind.Annotation, Now.AddSeconds(47));
+        clock.MarkChanged(LocalDataChangeKind.ReadingProgress, Now.AddSeconds(47), true);
+        Assert.Equal(TimeSpan.FromMilliseconds(250), clock.Delay(Now.AddSeconds(47)));
+        clock.FlushDataDebounce(Now.AddSeconds(47));
+        Assert.Equal(TimeSpan.Zero, clock.Delay(Now.AddSeconds(47)));
+    }
+
+    [Fact]
     public void ConcurrentSettingsAreBatchedButCannotStarve()
     {
         var clock = new LocalSyncChanges();

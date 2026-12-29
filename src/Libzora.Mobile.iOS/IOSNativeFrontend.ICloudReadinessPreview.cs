@@ -26,7 +26,8 @@ internal sealed partial class IOSNativeFrontend
     private bool TryICloudReadinessPreview(string command, JsonElement args, out object result)
     {
         result = null!;
-        if (Foundation.NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora.nativepreview") return false;
+        var historyDemo = Foundation.NSBundle.MainBundle.BundleIdentifier == "com.kingstacker.libzora.nativepreview.history";
+        if (!historyDemo && Foundation.NSBundle.MainBundle.BundleIdentifier != "com.kingstacker.libzora.nativepreview") return false;
         var arguments = Foundation.NSProcessInfo.ProcessInfo.Arguments;
         var memberMode = arguments.FirstOrDefault(value => value.StartsWith("--libzora-test-cloud-sync=", StringComparison.Ordinal))
             ?.Split('=', 2)[1];
@@ -51,6 +52,22 @@ internal sealed partial class IOSNativeFrontend
             result = Data(("state", "available"), ("quotaBytes", 500_000_000L), ("remainingBytes", 500_000_000L),
                 ("usedBytes", 0L), ("pendingBytes", 0L), ("plan", "cloud"), ("syncOffered", true),
                 ("expiresAtMs", until), ("sessionExpiresAtMs", until), ("syncUntil", until));
+            return true;
+        }
+        if (historyDemo && cloud && command.StartsWith("settings.sync.history.", StringComparison.Ordinal))
+        {
+            // Isolated simulator UI fixture only: no stored account or request
+            // reaches a real cloud. Mutations are deliberately unavailable.
+            if (command == "settings.sync.history.list")
+                result = Data(("cursor",7L),("epoch",0L),("exclusiveBytes",2_500_000L),("needsLocalRestore",false),
+                    ("items", new[] { "manual", "auto", "protection" }.Select((kind,index) => Data(
+                        ("id",new Guid(index+1,0,0,new byte[8]).ToString("N")),("kind",kind),("bytes",1000L),
+                        ("timestamp",DateTimeOffset.UtcNow.AddHours(-index*3).ToUnixTimeMilliseconds()))).ToArray()));
+            else if (command == "settings.sync.history.preview")
+                result = Data(("id",Text(args,"id")),("cursor",7L),("epoch",0L),("added",1),("removed",0),("changed",1),
+                    ("annotations",12),("bookmarks",3),("books",new[] { Data(("id",Guid.Empty.ToString("N")),
+                        ("title","Synthetic book"),("missing",true)) }));
+            else throw new InvalidOperationException(UiText.Get("此页面使用合成数据，仅供界面预览。"));
             return true;
         }
         if (cloud && command == "settings.sync.reset.info")

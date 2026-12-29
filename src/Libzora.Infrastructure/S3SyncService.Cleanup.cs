@@ -25,7 +25,8 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSnapshot localSnapshot,
         S3SyncState state,
         IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool metadataFirst = false)
     {
         // Unknown data may reference blobs or encode deletion semantics we do
         // not understand. Leave retention/compaction to a reader that does.
@@ -41,7 +42,7 @@ public sealed partial class S3SyncService : ISyncService
         {
             return await CleanupRevisionPinnedRemoteStorageAsync(
                 client, revStore, settings, storageIdentity, localDeviceId,
-                localSnapshot, state, downloadedRemoteSnapshots, cancellationToken);
+                localSnapshot, state, downloadedRemoteSnapshots, cancellationToken, metadataFirst);
         }
 
         // An individual object's ETag cannot guard references in other objects.
@@ -61,7 +62,7 @@ public sealed partial class S3SyncService : ISyncService
             catch (SyncListingUnavailableException) { return null; }
             state.KnownUploadedBlobKeys.IntersectWith(present);
             state.LastRemoteCleanupAt = now;
-            await SaveStateAsync(state, cancellationToken);
+            await SaveStateMetadataOnlyAsync(state, cancellationToken);
         }
         if (client is S3SyncObjectStore s3Store)
             await s3Store.CleanupIncompleteMultipartUploadsAsync(TimeSpan.FromDays(180), cancellationToken);
@@ -78,16 +79,31 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSnapshot localSnapshot,
         S3SyncState state,
         IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool metadataFirst = false)
     {
         var initialSnapshots = BuildSnapshotsByDevice(downloadedRemoteSnapshots, localDeviceId);
-        await CompactTombstonesIfNeededAsync(
-            client, settings, localSnapshot, state,
-            initialSnapshots.Values.Append(localSnapshot).ToArray(),
-            cancellationToken);
-
         var pendingPurges = await ReadPendingTerminalPurgesAsync(cancellationToken);
         var localId = NormalizeDeviceId(localDeviceId);
+        if (!metadataFirst)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var retentionCutoff = now - TimeSpan.FromDays(365);
+            var retainedSnapshots = initialSnapshots.Values.Append(localSnapshot).ToArray();
+            var existingWatermark = retainedSnapshots
+                .Select(snapshot => snapshot.TombstonesPrunedBefore ?? DateTimeOffset.MinValue)
+                .DefaultIfEmpty(DateTimeOffset.MinValue)
+                .Max();
+            var hasCompactionCandidate = retainedSnapshots.Any(snapshot =>
+                (snapshot.Tombstones ?? []).Any(tombstone =>
+                    tombstone.DeletedAt > existingWatermark && tombstone.DeletedAt <= retentionCutoff));
+            if (!IsRemoteCleanupDue(state, now) && pendingPurges.Count == 0 && !hasCompactionCandidate)
+                return null;
+            await CompactTombstonesIfNeededAsync(
+                client, settings, localSnapshot, state,
+                retainedSnapshots,
+                cancellationToken);
+        }
         var rootPrefix = $"{settings.Prefix}/";
         var devicePrefix = $"{settings.Prefix}/devices/";
         var blobPrefixes = BlobPrefixes(settings).ToArray();
@@ -106,11 +122,17 @@ public sealed partial class S3SyncService : ISyncService
             }
 
             var (deviceObjects, blobObjects) = PartitionRevisionedObjects(before.Objects, devicePrefix, blobPrefixes);
-            if (!HasCandidateRevisionDeletions(settings, localId, localSnapshot, initialSnapshots,
+            var needsPeerRead = metadataFirst
+                && (deviceObjects.Any(item => !IsSnapshotKeyForDevice(item.Key, settings, localId)
+                        && item.LastModified <= DateTimeOffset.UtcNow - RetiredDeviceSnapshotRetention)
+                    || (localSnapshot.Tombstones ?? []).Any(item =>
+                        item.DeletedAt <= DateTimeOffset.UtcNow - TimeSpan.FromDays(365)));
+            if (!needsPeerRead && !HasCandidateRevisionDeletions(settings, localId, localSnapshot, initialSnapshots,
                     deviceObjects, blobObjects, pendingPurges))
             {
                 await MarkTerminalPurgesReclaimedIfNoDeletesNeededAsync(
                     settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+                await StampRemoteCleanupCompletedAsync(state, cancellationToken);
                 return null;
             }
 
@@ -133,11 +155,31 @@ public sealed partial class S3SyncService : ISyncService
                 continue;
             if (freshRemotes.Any(HasForwardCompatibleData))
                 return null;
+            InitializeBlobNamingSession(settings, state, freshRemotes, createIfMissing: false);
+            if (metadataFirst)
+            {
+                var previousWatermark = localSnapshot.TombstonesPrunedBefore;
+                await CompactTombstonesIfNeededAsync(client, settings, localSnapshot, state,
+                    freshRemotes.Append(localSnapshot).ToArray(), cancellationToken);
+                // Compaction publishes a mutable snapshot and advances the
+                // remote revision. Re-pin before any destructive operation.
+                if (previousWatermark != localSnapshot.TombstonesPrunedBefore) continue;
+            }
             var purges = MergeTerminalPurges([localSnapshot], freshRemotes);
-            var affectedPeers = freshRemotes.Where(snapshot => purges.Any(purge =>
-                snapshot.Books.Any(book => book.Id == purge.BookId)
-                || snapshot.Files.Any(file => file.BookId == purge.BookId && (purge.BookFileId is null || file.Id == purge.BookFileId))
-                || (snapshot.TrashItems ?? []).Any(item => item.BookId == purge.BookId)))
+            var purgeBookIds = purges.Select(purge => purge.BookId).ToHashSet();
+            var wholeBookPurgeIds = purges
+                .Where(purge => purge.BookFileId is null)
+                .Select(purge => purge.BookId)
+                .ToHashSet();
+            var purgeFileIds = purges
+                .Where(purge => purge.BookFileId is not null)
+                .Select(purge => purge.BookFileId!.Value)
+                .ToHashSet();
+            var affectedPeers = freshRemotes.Where(snapshot =>
+                snapshot.Books.Any(book => purgeBookIds.Contains(book.Id))
+                || snapshot.Files.Any(file => purgeBookIds.Contains(file.BookId)
+                    && (wholeBookPurgeIds.Contains(file.BookId) || purgeFileIds.Contains(file.Id)))
+                || (snapshot.TrashItems ?? []).Any(item => purgeBookIds.Contains(item.BookId)))
                 .Select(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var oldReferences = freshRemotes.ToDictionary(snapshot => snapshot.DeviceId,
                 snapshot => CollectReferencedBlobKeys(settings, [snapshot]), StringComparer.OrdinalIgnoreCase);
@@ -195,17 +237,26 @@ public sealed partial class S3SyncService : ISyncService
             {
                 await MarkTerminalPurgesReclaimedIfNoDeletesNeededAsync(
                     settings, pendingPurges, purgedBlobKeys, cancellationToken);
+                await StampRemoteCleanupCompletedAsync(state, cancellationToken);
                 return null;
             }
 
             try
             {
                 await ForgetUploadedBlobKeysAsync(state, keysToDelete, cancellationToken);
-                await revStore.DeleteBatchIfRevisionAsync(keysToDelete, after.Revision, cancellationToken);
+                if (settings.Provider == SyncProvider.OfficialCloud)
+                {
+                    // Retire covered heads before releasing their exclusive blobs.
+                    // Each conditional delete returns the revision for the next batch.
+                    var revision = after.Revision;
+                    var retiring = retiredSnapshotKeys.ToHashSet(StringComparer.Ordinal);
+                    foreach (var batch in keysToDelete.OrderByDescending(retiring.Contains).Chunk(10_000))
+                        revision = await revStore.DeleteBatchIfRevisionAsync(batch, revision, cancellationToken);
+                }
+                else await revStore.DeleteBatchIfRevisionAsync(keysToDelete, after.Revision, cancellationToken);
                 if (pendingPurges.Count > 0)
                     await MarkTerminalPurgesReclaimedAsync(settings, pendingPurges, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
-                state.LastRemoteCleanupAt = DateTimeOffset.UtcNow;
-                await SaveStateAsync(state, cancellationToken);
+                await StampRemoteCleanupCompletedAsync(state, cancellationToken);
                 return null;
             }
             catch (SyncConflictException)
@@ -221,11 +272,19 @@ public sealed partial class S3SyncService : ISyncService
         return null;
     }
 
+    private async Task StampRemoteCleanupCompletedAsync(
+        S3SyncState state,
+        CancellationToken cancellationToken)
+    {
+        state.LastRemoteCleanupAt = DateTimeOffset.UtcNow;
+        await SaveStateMetadataOnlyAsync(state, cancellationToken);
+    }
+
     private async Task ForgetUploadedBlobKeysAsync(S3SyncState state, IEnumerable<string> keys, CancellationToken token)
     {
         var changed = false;
         foreach (var key in keys) changed |= state.KnownUploadedBlobKeys.Remove(key);
-        if (changed) await SaveStateAsync(state, token);
+        if (changed) await SaveStateMetadataOnlyAsync(state, token);
     }
 
     private static (List<SyncObjectMetadata> DeviceObjects, List<SyncObjectMetadata> BlobObjects) PartitionRevisionedObjects(
@@ -329,6 +388,8 @@ public sealed partial class S3SyncService : ISyncService
         var referencedBlobKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var snapshot in list)
         {
+            if (snapshot.PublishedDeltaHead is { } head)
+                referencedBlobKeys.UnionWith(head.Segments.Select(segment => segment.Key));
             foreach (var hash in SyncEntities.SelectMany(entity => entity.Rows(snapshot))
                          .Select(row => row.BlobHash).Where(IsSha256))
                 referencedBlobKeys.UnionWith(BlobKeys(settings, hash!));
@@ -358,10 +419,18 @@ public sealed partial class S3SyncService : ISyncService
         localSnapshot.TombstonesPrunedBefore = compactedWatermark;
         state.LastUploadedSnapshot = localSnapshot;
         state.Tombstones = localSnapshot.Tombstones;
+        state.LocalProof = null;
         await SaveStateAsync(state, cancellationToken);
         using (await AppDataProcessLock.AcquireAsync(_paths, cancellationToken))
             await ClearRecordedDeletionTimesThroughAsync(compactedWatermark, cancellationToken);
         await UploadSnapshotAsync(client, settings, localSnapshot, cancellationToken);
+        if (localSnapshot.PublishedDeltaHead is { } compacted)
+        {
+            RememberDeltaHead(state, compacted, settings, client);
+            state.LastSnapshotContentHash = compacted.ContentHash;
+            state.LastSnapshotUploadAt = DateTimeOffset.UtcNow;
+            await SaveStateMetadataOnlyAsync(state, cancellationToken);
+        }
     }
 
     private static bool TryReadSnapshotDeviceId(
@@ -445,12 +514,15 @@ public sealed partial class S3SyncService : ISyncService
             .ToArray();
         if (versions.Length == 0) return existingWatermark;
 
+        var versionIndices = snapshots.Select(SnapshotEntityVersionIndex.Build).ToArray();
         var commonKeys = versions
-            .Where(group => group.Select(item => item.DeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() == snapshots.Count
-                && snapshots.All(snapshot => !ContainsEntityAtOrBefore(
-                    snapshot,
-                    group.Key,
-                    group.Max(item => item.DeletedAt))))
+            .Where(group =>
+            {
+                if (group.Select(item => item.DeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != snapshots.Count)
+                    return false;
+                var deletedAt = group.Max(item => item.DeletedAt);
+                return versionIndices.All(index => !index.ContainsEntityAtOrBefore(group.Key, deletedAt));
+            })
             .Select(group => group.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var oldestUnreplicated = versions

@@ -27,6 +27,7 @@
     <Compile Include="..\..\src\Libzora.App\LibraryDropImportPolicy.cs" Link="LibraryDropImportPolicy.cs" />
     <Compile Include="..\..\src\Libzora.App\AutoBackupRetentionPolicy.cs" Link="AutoBackupRetentionPolicy.cs" />
     <Compile Include="..\..\src\Libzora.App\ReadingMaterialCoverMatcher.cs" Link="ReadingMaterialCoverMatcher.cs" />
+    <Compile Include="../../src/Libzora.Platform.Common/LocalFileChangeStampSource.cs" Link="LocalFileChangeStampSource.cs" />
     <PackageReference Include="Avalonia" Version="12.1.1" />
     <Compile Include="..\..\src\Libzora.App\ReaderFeatureViewModels.cs" Link="ReaderFeatureViewModels.cs" />
     <Compile Include="..\..\src\Libzora.App\KreaderMarkdownTextBlock.cs" Link="KreaderMarkdownTextBlock.cs" />

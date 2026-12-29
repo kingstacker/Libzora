@@ -460,6 +460,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     private static InvalidDataException InvalidWire() => new("Invalid official cloud upload response.");
     private static InvalidDataException InvalidPayload() => new("Official cloud ciphertext no longer matches its local checkpoint.");
+    internal static bool IsTransientServiceError(IOException error) => error is TransientUploadException;
     private sealed class TransientUploadException(string message) : IOException(message);
 }
 

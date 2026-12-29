@@ -15,40 +15,81 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
+    private sealed class SnapshotEntityVersionIndex
+    {
+        public Dictionary<Guid, DateTimeOffset> BookVersions { get; } = [];
+        public Dictionary<Guid, DateTimeOffset> FileVersions { get; } = [];
+        public Dictionary<string, DateTimeOffset> EntityVersions { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public bool ContainsEntityAtOrBefore(string versionKey, DateTimeOffset deletedAt)
+        {
+            var separator = versionKey.IndexOf(':');
+            if (separator <= 0) return false;
+            var type = versionKey[..separator];
+            var rawKey = versionKey[(separator + 1)..];
+            if (type == "book" && Guid.TryParse(rawKey, out var bookId))
+                return BookVersions.TryGetValue(bookId, out var version) && version <= deletedAt;
+            if (type == "file" && Guid.TryParse(rawKey, out var fileId))
+                return FileVersions.TryGetValue(fileId, out var version) && version <= deletedAt;
+            return EntityVersions.TryGetValue(versionKey, out var liveVersion) && liveVersion <= deletedAt;
+        }
+
+        public static SnapshotEntityVersionIndex Build(S3SyncSnapshot snapshot)
+        {
+            var index = new SnapshotEntityVersionIndex();
+            void AddBook(Guid id, DateTimeOffset version) =>
+                index.BookVersions[id] = index.BookVersions.TryGetValue(id, out var existing) && existing < version
+                    ? existing : version;
+            void AddFile(Guid id, DateTimeOffset version) =>
+                index.FileVersions[id] = index.FileVersions.TryGetValue(id, out var existing) && existing < version
+                    ? existing : version;
+
+            foreach (var row in snapshot.Books) AddBook(row.Id, row.UpdatedAt);
+            foreach (var row in snapshot.Files)
+            {
+                AddBook(row.BookId, row.ModifiedAt);
+                AddFile(row.Id, row.ModifiedAt);
+            }
+            foreach (var row in snapshot.Annotations)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.BookReflections) AddBook(row.BookId, row.UpdatedAt);
+            foreach (var row in snapshot.Progress)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.Bookmarks)
+            {
+                AddBook(row.BookId, row.CreatedAt);
+                AddFile(row.BookFileId, row.CreatedAt);
+            }
+            foreach (var row in snapshot.Layouts)
+            {
+                var version = LayoutSyncVersion(row);
+                AddBook(row.BookId, version);
+                AddFile(row.BookFileId, version);
+            }
+            foreach (var row in snapshot.ReadingStats)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.CollectionItems) AddBook(row.BookId, row.AddedAt);
+            foreach (var (key, version) in GetSnapshotEntityVersions(snapshot))
+                index.EntityVersions[key] = version;
+            return index;
+        }
+    }
+
     private static bool ContainsEntityAtOrBefore(
         S3SyncSnapshot snapshot,
         string versionKey,
-        DateTimeOffset deletedAt)
-    {
-        var separator = versionKey.IndexOf(':');
-        if (separator <= 0) return false;
-        var type = versionKey[..separator];
-        var rawKey = versionKey[(separator + 1)..];
-        if (type == "book" && Guid.TryParse(rawKey, out var bookId))
-        {
-            return snapshot.Books.Any(row => row.Id == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Files.Any(row => row.BookId == bookId && row.ModifiedAt <= deletedAt)
-                || snapshot.Annotations.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.BookReflections.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Progress.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Bookmarks.Any(row => row.BookId == bookId && row.CreatedAt <= deletedAt)
-                || snapshot.Layouts.Any(row => row.BookId == bookId && LayoutSyncVersion(row) <= deletedAt)
-                || snapshot.ReadingStats.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.CollectionItems.Any(row => row.BookId == bookId && row.AddedAt <= deletedAt);
-        }
-        if (type == "file" && Guid.TryParse(rawKey, out var fileId))
-        {
-            return snapshot.Files.Any(row => row.Id == fileId && row.ModifiedAt <= deletedAt)
-                || snapshot.Annotations.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt)
-                || snapshot.Progress.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt)
-                || snapshot.Bookmarks.Any(row => row.BookFileId == fileId && row.CreatedAt <= deletedAt)
-                || snapshot.Layouts.Any(row => row.BookFileId == fileId && LayoutSyncVersion(row) <= deletedAt)
-                || snapshot.ReadingStats.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt);
-        }
-
-        return GetSnapshotEntityVersions(snapshot).TryGetValue(versionKey, out var liveVersion)
-            && liveVersion <= deletedAt;
-    }
+        DateTimeOffset deletedAt) =>
+        SnapshotEntityVersionIndex.Build(snapshot).ContainsEntityAtOrBefore(versionKey, deletedAt);
 
     private async Task<List<S3SyncSnapshot>> DownloadRemoteSnapshotsAsync(
         ISyncObjectStore client,
@@ -112,6 +153,7 @@ public sealed partial class S3SyncService : ISyncService
                 async Task<S3SyncSnapshot> DecodeValidatedAsync(byte[] bytes)
                 {
                     var decoded = await DecodeSnapshotAsync(bytes, settings.EncryptionKey, token);
+                    decoded = await ResolveCloudHeadAsync(client, settings, keysToRead[index].Key, decoded, token);
                     ValidateSnapshotCompatibility(decoded);
                     ReaderReadingDataReset.Validate(decoded.ReadingDataReset);
                     if (!Guid.TryParse(decoded.DeviceId, out var parsedDeviceId))

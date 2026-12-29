@@ -12,11 +12,30 @@ internal sealed class GuardedSyncObjectStore(
     SyncProviderCapabilities capabilities,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     bool retryThrottle = true)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
     private const int MaxRateLimitAttempts = 3;
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    public int DeltaProtocol => (inner as IOfficialCloudDeltaStore)?.DeltaProtocol ?? 0;
+    public long WriteEpoch => (inner as IOfficialCloudDeltaStore)?.WriteEpoch ?? 0;
+    public long RestoreEpoch => (inner as IOfficialCloudDeltaStore)?.RestoreEpoch ?? 0;
+    public void PrepareRestore(Guid source, long cursor) => ((IOfficialCloudDeltaStore)inner).PrepareRestore(source, cursor);
+    public async Task<CloudHistoryView> HistoryAsync(CloudHistoryAction? action, CancellationToken token)
+    {
+        var page = await ((IOfficialCloudDeltaStore)inner).HistoryAsync(action, token);
+        return page;
+    }
+    public long DeltaCursor => (inner as IOfficialCloudDeltaStore)?.DeltaCursor ?? 0;
+    public void SuggestSnapshotReferences(IEnumerable<string> keys) =>
+        (inner as IOfficialCloudDeltaStore)?.SuggestSnapshotReferences(keys);
+    public string? SnapshotVersionTag(string key) => (inner as IOfficialCloudDeltaStore)?.SnapshotVersionTag(key);
+    public void SetDeltaCommit(string key, string commitId) =>
+        ((IOfficialCloudDeltaStore)inner).SetDeltaCommit(key, commitId);
+
+    public Task<CloudDeltaPage> ReadDeltaChangesAsync(long after, CancellationToken token) =>
+        RetryAsync(ct => ((IOfficialCloudDeltaStore)inner).ReadDeltaChangesAsync(after, ct), token, retryTransientTimeout: true);
 
     public bool SupportsSnapshotReferences => inner is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true };
 

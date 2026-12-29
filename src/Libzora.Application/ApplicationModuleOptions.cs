@@ -15,6 +15,7 @@ public sealed record ApplicationModuleOptions
     public required IBookFormatConverter FormatConverter { get; init; }
     public IAppUpdateInstaller? UpdateInstaller { get; init; }
     public ISyncService? SyncService { get; init; }
+    public ILocalFileChangeStampSource? LocalFileChangeStamps { get; init; }
     public bool RequireSyncBuyout { get; init; }
     /// <summary>
     /// Optional provider registry. Platform heads can start from

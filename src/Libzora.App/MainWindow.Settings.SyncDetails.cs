@@ -53,6 +53,9 @@ public partial class MainWindow
             SyncDetailsTitleText.Text = T("同步详情");
             SyncDetailsLiveHeaderText.Text = T("正在同步");
             SyncDetailsLogHeaderText.Text = T("同步日志");
+            CloudHistoryButton.Content = T("历史快照");
+            CloudHistoryButton.IsVisible = _s3SyncStoredSettings.Settings is { Enabled: true, Provider: SyncProvider.OfficialCloud };
+            CloudHistoryButton.IsEnabled = !_s3SyncBusy && !_backupBusy && _appSettings.NetworkEnabled;
             SyncDetailsOkButton.Content = T("知道了");
             RenderSyncDetailsSummary(_lastS3SyncStatusSummary);
             RenderSyncDetailsLiveState();

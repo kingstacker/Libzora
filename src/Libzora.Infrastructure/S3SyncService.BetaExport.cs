@@ -102,7 +102,7 @@ public sealed partial class S3SyncService
         ISyncObjectStore store,
         S3SyncSettings settings,
         CancellationToken token,
-        IProgress<AppBackupProgress>? progress = null)
+        IProgress<AppBackupProgress>? progress = null, S3SyncSnapshot? selected = null)
     {
         progress?.Report(new AppBackupProgress(0, UiText.Get("正在准备官方云备份…"), IsIndeterminate: true));
         var snapshots = await ListSnapshotObjectsAsync(store, settings, token);
@@ -118,8 +118,9 @@ public sealed partial class S3SyncService
             var local = await CaptureSnapshotAsync(id, [], token);
             var state = await LoadStateAsync(id, BuildStorageIdentity(settings), token);
             StampLocalSettings(local.Settings!, null, id, state.PendingAppVersions);
-            var remotes = await DownloadRemoteSnapshotsAsync(store, settings, snapshots, BuildStorageIdentity(settings),
-                id, false, null, token);
+            List<S3SyncSnapshot> remotes = selected is not null ? [selected]
+                : await DownloadRemoteSnapshotsAsync(store, settings, snapshots, BuildStorageIdentity(settings),
+                    id, false, null, token);
             await ObserveRemoteVersionsAsync(remotes, id, null, token);
             InitializeBlobNamingSession(settings, state, remotes, createIfMissing: false);
 

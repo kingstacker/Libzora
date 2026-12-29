@@ -7,9 +7,17 @@ using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
-internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISyncRevisionedCleanupStore, ISyncSnapshotReferencesStore
+internal sealed partial class OfficialCloudQaObjectStore :
+    ISyncObjectStore, ISyncRevisionedCleanupStore, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
-    private bool _safeReclamation;
+    private volatile bool _safeReclamation;
+    private int _deltaProtocol;
+    private long _deltaCursor;
+    private readonly object _deltaStatusGate = new();
+    private readonly ConcurrentDictionary<string, string> _deltaCommits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _confirmedBlobKeys = new(StringComparer.Ordinal);
+    private const int MaxDeltaChanges = 500;
+    private const int MaxDeltaPageBytes = 8 * 1024 * 1024;
     private readonly ConcurrentDictionary<string, (string[] References, bool Compatible)> _snapshotReferences = new(StringComparer.Ordinal);
     public bool SupportsRevisionedCleanup => _safeReclamation && _exportOnly is null;
     private readonly Uri _controlOrigin;
@@ -31,7 +39,8 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
     private AccountChangeScope? _scope;
     private long _productDeadline;
     private readonly SemaphoreSlim _productGate = new(1, 1);
-    private readonly ConcurrentDictionary<string, IReadOnlySet<string>> _completeBlobListings = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (long Epoch, IReadOnlySet<string> Keys)> _completeBlobListings = new(StringComparer.Ordinal);
+    private long _completeBlobListingEpoch;
     private readonly AccountChangeScope? _exportOnly;
     private readonly RetainedCloudExportLease? _exportLease;
 
@@ -83,6 +92,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
             : OfficialCloudHttpPool.Isolated(downloadHandler);
         if (owner is not null)
         {
+            ApplyVerifiedDeltaStatus(verifiedCloud!, requireSyncAuthorization: true);
             _upload.UseVerifiedCapability(owner, max, end);
             _scope = owner;
             _productDeadline = end.UtcTicks;
@@ -125,11 +135,12 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
             if (_exportOnly != live) throw new SyncAuthExpiredException("Export account changed.");
             if (Volatile.Read(ref _productDeadline) == 0)
             {
-                var window = await _accounts.ReadCloudExportWindowAsync(live, token);
+                var (window, storage) = await _accounts.ReadCloudExportWindowWithStatusAsync(live, token);
                 if (_exportLease is not null && !window.RetentionOnly)
                     throw new SyncAuthExpiredException("Cloud export window changed.");
                 var end = _exportLease is { } lease && lease.AccessUntil < window.EndsAt
                     ? lease.AccessUntil : window.EndsAt;
+                ApplyVerifiedDeltaStatus(storage, requireSyncAuthorization: false);
                 Volatile.Write(ref _productDeadline, end.UtcTicks);
             }
             if (Volatile.Read(ref _productDeadline) <= _accounts.Clock.GetUtcNow().UtcTicks)
@@ -153,6 +164,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
                     if (!storage.SyncAvailable || !_accounts.TryGetCloudTransportProof(storage, out var owner, out var max, out var expires)
                         || owner != live || expires <= _accounts.Clock.GetUtcNow())
                         throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+                    ApplyVerifiedDeltaStatus(storage, requireSyncAuthorization: true);
                     _safeReclamation = storage.SafeReclamationSupported;
                     _upload.UseVerifiedCapability(live, max, expires);
                     Volatile.Write(ref _productDeadline, expires.UtcTicks);
@@ -177,6 +189,39 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
     }
 
     public Task TestWriteAsync(string prefix, CancellationToken token) => VerifyReadyAsync(token);
+
+    public int DeltaProtocol
+    {
+        get
+        {
+            lock (_deltaStatusGate)
+                return _deltaProtocol == 7 && _product && _safeReclamation ? 7 : 0;
+        }
+    }
+
+    public long DeltaCursor
+    {
+        get
+        {
+            lock (_deltaStatusGate)
+                return _deltaProtocol == 7 && _product && _safeReclamation ? _deltaCursor : 0;
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, byte> _missingHeads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _publishedTags = new(StringComparer.Ordinal);
+    public string? SnapshotVersionTag(string key) => _publishedTags.GetValueOrDefault(key) ?? _observedVersions.GetValueOrDefault(key);
+
+    public void SetDeltaCommit(string key, string commitId)
+    {
+        if (_exportOnly is not null) throw new InvalidOperationException("Cloud export is read-only.");
+        if (VerifiedDeltaProtocol() != 7)
+            throw new InvalidDataException("Official cloud delta protocol is not active.");
+        ValidateSnapshotKey(key);
+        if (!IsLowerHex32(commitId))
+            throw new InvalidDataException("Invalid official cloud delta commit.");
+        _deltaCommits[key] = commitId;
+    }
 
     public async Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken token) =>
         (await ListObjectsAsync(prefix, token)).Select(row => row.Key).ToArray();
@@ -218,8 +263,12 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
                 }
                 if (payload.NextCursor is null)
                 {
-                    if (IsImmutableBlob(prefix + new string('0', 64)))
-                        _completeBlobListings[prefix] = rows.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+                    if (prefix.StartsWith(ObjectNamespace + "objects/", StringComparison.Ordinal))
+                    {
+                        var epoch = Interlocked.Increment(ref _completeBlobListingEpoch);
+                        _completeBlobListings[prefix] =
+                            (epoch, rows.Select(row => row.Key).ToHashSet(StringComparer.Ordinal));
+                    }
                     return rows;
                 }
                 if (payload.NextCursor != cursor || objects.Length != 500) throw InvalidWire();
@@ -285,6 +334,7 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
         using var reply = await FetchAsync(scope, HttpMethod.Head, ObjectRoute(key), token);
         if (reply.StatusCode == HttpStatusCode.NotFound)
         {
+            if (IsSnapshotKey(key) && !refreshAfterOwnAbort) _missingHeads[key] = 0;
             if (refreshAfterOwnAbort && priorVersion is not null)
                 throw new IOException("An official cloud object version changed. Refresh and retry sync.");
             return null;
@@ -322,14 +372,21 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
         // on the server, avoiding a redundant HEAD RTT on every snapshot save).
         try
         {
-            var listedMissing = blob && _completeBlobListings.Any(list => key.StartsWith(list.Key, StringComparison.Ordinal)
-                && !list.Value.Contains(key));
-            var remote = listedMissing
+            var listedMissing = blob
+                && LatestCompleteBlobListing(key) is { } listed
+                && !listed.Contains(key);
+            // A head absent at preflight must stay create-only. Rechecking here
+            // could adopt a concurrent writer's new ETag without reading its data.
+            var remote = listedMissing || _missingHeads.ContainsKey(key)
                 ? null
                 : _observedObjects.TryGetValue(key, out var observed)
                     ? observed
                     : await HeadAsync(scope, key, token);
-            if (blob && remote is not null) return;
+            if (blob && remote is not null)
+            {
+                _confirmedBlobKeys[key] = 0;
+                return;
+            }
             var operation = await _upload.FindCheckpointAsync(scope, key, remote is null, remote?.ETag, token);
             // Blob keys name immutable content. A newer snapshot shares a
             // device key even when its contents differ; never resume stale
@@ -355,8 +412,13 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
                     await file.FlushAsync(ct);
                 }, token);
             }
+            Guid? registeredUpload = null;
             Func<Guid, CancellationToken, Task>? registerReferences = !blob && _safeReclamation
-                ? (uploadId, ct) => RegisterSnapshotReferencesAsync(scope, key, uploadId, ct)
+                ? async (uploadId, ct) =>
+                {
+                    await RegisterSnapshotReferencesAsync(scope, key, uploadId, ct);
+                    registeredUpload = uploadId;
+                }
                 : null;
             try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token, registerReferences); }
             catch (CloudUploadTerminatedException)
@@ -375,6 +437,16 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
             }
             _observedVersions.TryRemove(key, out _);
             _observedObjects.TryRemove(key, out _);
+            if (blob) _confirmedBlobKeys[key] = 0;
+            else if (IsSnapshotKey(key))
+            {
+                _missingHeads.TryRemove(key, out _);
+                _deltaCommits.TryRemove(key, out _);
+                // The server upload UUID, not the client operation ID, is the
+                // published ETag. Never infer it from a later, racing HEAD.
+                if (registeredUpload is { } id) _publishedTags[key] = $"\"{id:N}\"";
+                else _publishedTags.TryRemove(key, out _);
+            }
         }
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
     }
@@ -393,6 +465,9 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
             {
                 _observedVersions.TryRemove(key, out _);
                 _observedObjects.TryRemove(key, out _);
+                _confirmedBlobKeys.TryRemove(key, out _);
+                _deltaCommits.TryRemove(key, out _);
+                _completeBlobListings.Clear();
                 return;
             }
             OfficialCloudWorkerUpload.RequireStatus(response);
@@ -410,6 +485,74 @@ internal sealed partial class OfficialCloudQaObjectStore : ISyncObjectStore, ISy
         if (_observedVersions.GetOrAdd(key, eTag) != eTag)
             throw new IOException("An official cloud object version changed. Refresh and retry sync.");
     }
+
+    private int VerifiedDeltaProtocol()
+    {
+        lock (_deltaStatusGate)
+        {
+            if (_deltaProtocol == 0) return 0;
+            if (_deltaProtocol != 7 || !_product || !_safeReclamation)
+                throw new InvalidDataException("Official cloud delta protocol is unavailable.");
+            return 7;
+        }
+    }
+
+    private void ApplyVerifiedDeltaStatus(OfficialCloudStorageStatus status, bool requireSyncAuthorization)
+    {
+        lock (_deltaStatusGate)
+        {
+            if (status.DeltaCursor < 0)
+                throw new InvalidDataException("Invalid official cloud delta cursor.");
+            if (status.DeltaProtocol != 7)
+                throw new InvalidDataException("Official cloud requires protocol 7.");
+            if (!_product || !status.SafeReclamationSupported)
+                throw new InvalidDataException("Official cloud delta requires a product account and safe reclamation.");
+            if (status.SyncGeneration != _settings.OfficialCloudGeneration)
+                throw new InvalidOperationException(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"));
+            if (requireSyncAuthorization && !status.SyncAvailable)
+                throw new SyncQuotaExceededException("No active official cloud storage entitlement.");
+            if (_deltaProtocol == 7 && status.DeltaCursor < _deltaCursor)
+                throw new InvalidDataException("Official cloud delta cursor regressed.");
+            _safeReclamation = true;
+            if (_deltaProtocol == 7 && RestoreEpoch != status.RestoreEpoch) throw InvalidWire();
+            RestoreEpoch = status.RestoreEpoch;
+            _deltaCursor = status.DeltaCursor;
+            _deltaProtocol = 7;
+        }
+    }
+
+    private IReadOnlySet<string>? LatestCompleteBlobListing(string key)
+    {
+        (long Epoch, IReadOnlySet<string> Keys)? latest = null;
+        foreach (var (prefix, listing) in _completeBlobListings)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal)
+                || latest is not null && listing.Epoch <= latest.Value.Epoch)
+                continue;
+            latest = listing;
+        }
+        return latest?.Keys;
+    }
+
+    private static void ValidateSnapshotKey(string key)
+    {
+        ValidateKey(key);
+        const string prefix = ObjectNamespace + "devices/";
+        const string suffix = "/snapshot.bin";
+        if (!key.StartsWith(prefix, StringComparison.Ordinal) || !key.EndsWith(suffix, StringComparison.Ordinal)
+            || key.Length <= prefix.Length + suffix.Length)
+            throw new InvalidDataException("Official cloud snapshot key is outside the account scope.");
+        var device = key[prefix.Length..^suffix.Length];
+        if (device.Length > 128 || device.Contains('/'))
+            throw new InvalidDataException("Official cloud snapshot key is outside the account scope.");
+    }
+
+    private static bool IsLowerHex32(string? value) =>
+        value is { Length: 32 } && value.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static bool IsSnapshotKey(string key) =>
+        key.StartsWith(ObjectNamespace + "devices/", StringComparison.Ordinal)
+        && key.EndsWith("/snapshot.bin", StringComparison.Ordinal);
 
     private static string ObjectRoute(string key) => "object?key=" + Uri.EscapeDataString(key);
 

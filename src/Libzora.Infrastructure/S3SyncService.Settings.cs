@@ -380,6 +380,7 @@ public sealed partial class S3SyncService : ISyncService
             {
                 var payload = await DownloadObjectBytesAsync(client, key, cancellationToken);
                 var snapshot = await DecodeSnapshotAsync(payload, normalized.EncryptionKey, cancellationToken);
+                snapshot = await ResolveCloudHeadAsync(client, normalized, key, snapshot, cancellationToken);
                 ValidateSnapshotCompatibility(snapshot);
             }
             await client.TestWriteAsync(normalized.Prefix, cancellationToken);

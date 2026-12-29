@@ -12,14 +12,20 @@ public sealed partial class S3SyncService
         PropertyNameCaseInsensitive = true
     };
 
-    private static async Task CaptureTrashAndPurgesAsync(
+    private async Task CaptureTrashAndPurgesAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         S3SyncSnapshot snapshot,
         CancellationToken cancellationToken)
     {
         var trashItems = new List<S3SyncTrashItem>();
-        if (await TableExistsAsync(connection, transaction, "LibraryTrash", cancellationToken))
+        if (_captureBaseline is { } oldTrash && !HasJournalChanges("LibraryTrash"))
+        {
+            trashItems.AddRange(oldTrash.TrashItems ?? []);
+            foreach (var (key, path) in oldTrash.LocalTrashFilePaths) snapshot.LocalTrashFilePaths[key] = path;
+            foreach (var (key, path) in oldTrash.LocalTrashCoverPaths) snapshot.LocalTrashCoverPaths[key] = path;
+        }
+        else if (await TableExistsAsync(connection, transaction, "LibraryTrash", cancellationToken))
         {
             var hasCoverHash = await ColumnExistsAsync(connection, transaction, "LibraryTrash", "CoverSha256", cancellationToken);
             var sql = hasCoverHash
@@ -36,8 +42,9 @@ public sealed partial class S3SyncService
                   ORDER BY DeletedAt DESC;
                   """;
             using var command = CreateCommand(connection, transaction, sql);
+            SnapshotFullTableScans++;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 if (!Guid.TryParse(reader.GetString(0), out var id)
                     || !Guid.TryParse(reader.GetString(2), out var bookId)
@@ -157,15 +164,18 @@ public sealed partial class S3SyncService
         snapshot.TrashItems = trashItems.Count == 0 ? null : trashItems.ToArray();
 
         var purges = new List<S3SyncTerminalPurge>();
-        if (await TableExistsAsync(connection, transaction, "TerminalBookPurges", cancellationToken))
+        if (_captureBaseline is { } oldPurges && !HasJournalChanges("TerminalBookPurges"))
+            purges.AddRange(oldPurges.TerminalPurges ?? []);
+        else if (await TableExistsAsync(connection, transaction, "TerminalBookPurges", cancellationToken))
         {
             using var command = CreateCommand(connection, transaction, """
                 SELECT EntityKey, BookId, BookFileId, PurgedAt, CandidateBlobHashesJson
                 FROM TerminalBookPurges
                 ORDER BY PurgedAt DESC;
                 """);
+            SnapshotFullTableScans++;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var entityKey = reader.GetString(0);
                 if (string.IsNullOrWhiteSpace(entityKey) || !Guid.TryParse(reader.GetString(1), out var bookId))

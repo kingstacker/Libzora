@@ -200,9 +200,11 @@ public sealed partial class AppBackupService
         }
     }
 
-    public async Task<AppBackupImportResult> ImportAsync(
-        string sourcePath,
-        CancellationToken cancellationToken = default,
+    public Task<AppBackupImportResult> ImportAsync(string sourcePath, CancellationToken cancellationToken = default,
+        IProgress<AppBackupProgress>? progress = null) => ImportValidatedAsync(sourcePath, null, cancellationToken, progress);
+
+    internal async Task<AppBackupImportResult> ImportValidatedAsync(string sourcePath,
+        Func<CancellationToken, Task>? validateBeforeReplace, CancellationToken cancellationToken,
         IProgress<AppBackupProgress>? progress = null)
     {
         var encryptionKey = await RequireEncryptionKeyAsync(cancellationToken);
@@ -294,6 +296,9 @@ public sealed partial class AppBackupService
             if (hasReadingMaterialCovers) Directory.CreateDirectory(stagedReadingMaterialCoversPath);
             Directory.CreateDirectory(stagedTrashPath);
 
+            // A cloud restore can have spent minutes preparing its archive. The
+            // root writer lock is held here; do not erase edits made since preview.
+            if (validateBeforeReplace is not null) await validateBeforeReplace(cancellationToken);
             var baselineResetMarker = Path.Combine(_paths.Data, PendingSyncBaselineResetFileName);
             var previousBaselineMarker = File.Exists(baselineResetMarker)
                 ? await File.ReadAllTextAsync(baselineResetMarker, cancellationToken) : null;

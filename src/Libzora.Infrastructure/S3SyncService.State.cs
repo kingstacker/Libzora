@@ -100,10 +100,19 @@ public sealed partial class S3SyncService : ISyncService
         if (_statePartition == partition) return;
         _statePartition = partition;
         _baselineHash = null;
+        _savedBaselineSnapshot = null;
         _badgeState = null;
         _badgeIndex = null;
+        _baselineDocument = null;
+        lock (_replayBases) _replayBases.Clear();
     }
+    private sealed record BaselineDocument(string Path, string Hash, LocalFileChangeStamp Stamp, byte[] Json);
+    private BaselineDocument? _baselineDocument;
+    internal int BaselineCacheHits { get; private set; }
     private string? _baselineHash;
+    private S3SyncSnapshot? _savedBaselineSnapshot;
+    internal int BaselineSerializationCount { get; private set; }
+    internal int StateWriteCount { get; private set; }
 
     private sealed class BadgeIndex(S3SyncState state, string deviceId, string storageIdentity)
     {
@@ -194,7 +203,11 @@ public sealed partial class S3SyncService : ISyncService
             state.LocalFilePaths ??= [];
             state.LocalCoverPaths ??= [];
             state.LocalDeletionTimes ??= [];
+            state.LocalReadingMaterialCoverPaths ??= [];
+            state.LocalTrashFilePaths ??= [];
+            state.LocalTrashCoverPaths ??= [];
             _baselineHash = null;
+            _savedBaselineSnapshot = null;
             // The baseline is stored separately so the frequently rewritten
             // state file stays small. Older state files still carry the
             // snapshot inline; keep that as a fallback.
@@ -204,6 +217,14 @@ public sealed partial class S3SyncService : ISyncService
                 state.SnapshotWatermark = null;
             if (state.LastUploadedSnapshot is { } previous)
             {
+                previous.PublishedDeltaHead = state.DeltaHead;
+                previous.LocalMutationRevision = state.LocalSnapshotRevision;
+                previous.LocalMutationEpoch = state.LocalSnapshotEpoch;
+                previous.DeferredProgressBookFileId = state.DeferredProgressBookFileId;
+                foreach (var book in previous.ReadingMaterialBooks)
+                    book.LocalCoverPath = state.LocalReadingMaterialCoverPaths.GetValueOrDefault(book.Id);
+                foreach (var (key, path) in state.LocalTrashFilePaths) previous.LocalTrashFilePaths[key] = path;
+                foreach (var (key, path) in state.LocalTrashCoverPaths) previous.LocalTrashCoverPaths[key] = path;
                 previous.LocalFilePaths.Clear();
                 foreach (var (id, path) in state.LocalFilePaths)
                     previous.LocalFilePaths[id] = path;
@@ -215,7 +236,7 @@ public sealed partial class S3SyncService : ISyncService
             }
             return state;
         }
-        catch (Exception exception) when (exception is IOException or JsonException)
+        catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException)
         {
             return new S3SyncState { DeviceId = deviceId, StorageIdentity = storageIdentity };
         }
@@ -226,26 +247,37 @@ public sealed partial class S3SyncService : ISyncService
         if (!File.Exists(baselinePath)) return null;
         try
         {
-            await using var file = new FileStream(
-                baselinePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read | FileShare.Delete,
-                81920,
-                useAsync: true);
-            await using var gzip = new GZipStream(file, CompressionMode.Decompress);
-            using var buffer = new MemoryStream();
-            await gzip.CopyToAsync(buffer, cancellationToken);
-            var json = buffer.ToArray();
-            var hash = Convert.ToHexString(SHA256.HashData(json));
-            // The baseline and state are replaced separately. A crash between
-            // those writes must not pair a new baseline with an old watermark.
-            if (!string.Equals(hash, expectedHash, StringComparison.Ordinal)) return null;
+            cancellationToken.ThrowIfCancellationRequested();
+            var stamp = LocalFileChangeStamps?.Read(baselinePath);
+            byte[] json;
+            if (stamp is { Exists: true } && _baselineDocument is { } cached
+                && cached.Path == baselinePath && cached.Stamp == stamp && cached.Hash == expectedHash)
+            {
+                // Never hand out mutable instances across separate merge passes.
+                json = cached.Json;
+                BaselineCacheHits++;
+            }
+            else
+            {
+                await using var file = new FileStream(baselinePath, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete, 81920, useAsync: true);
+                await using var gzip = new GZipStream(file, CompressionMode.Decompress);
+                await using var limited = new SnapshotReadLimitStream(gzip, MaxSnapshotBytes);
+                using var buffer = new MemoryStream();
+                await limited.CopyToAsync(buffer, cancellationToken);
+                json = buffer.ToArray();
+                // State and baseline are replaced separately; reject a torn pair.
+                if (Convert.ToHexString(SHA256.HashData(json)) != expectedHash) return null;
+                _baselineDocument = stamp is { Exists: true } && json.Length <= MaxReplayCacheBytes
+                    && stamp == LocalFileChangeStamps?.Read(baselinePath)
+                    ? new(baselinePath, expectedHash, stamp, json) : null;
+            }
             var snapshot = JsonSerializer.Deserialize<S3SyncSnapshot>(json, JsonOptions);
             if (snapshot is not null)
             {
                 AdoptLegacyRatingFields(snapshot);
-                _baselineHash = hash;
+                _baselineHash = expectedHash;
+                _savedBaselineSnapshot = snapshot;
             }
             return snapshot;
         }
@@ -255,19 +287,36 @@ public sealed partial class S3SyncService : ISyncService
         }
     }
 
-    private async Task SaveStateAsync(S3SyncState state, CancellationToken cancellationToken)
+    private Task SaveStateAsync(S3SyncState state, CancellationToken cancellationToken) =>
+        SaveStateCoreAsync(state, cancellationToken, baselineUnchanged: false);
+
+    private Task SaveStateMetadataOnlyAsync(S3SyncState state, CancellationToken cancellationToken) =>
+        SaveStateCoreAsync(state, cancellationToken, baselineUnchanged: true);
+
+    private async Task SaveStateCoreAsync(
+        S3SyncState state,
+        CancellationToken cancellationToken,
+        bool baselineUnchanged)
     {
         _paths.EnsureDirectories();
         SelectStatePartition(state.StorageIdentity);
         Directory.CreateDirectory(StateDirectory);
         var snapshot = state.LastUploadedSnapshot;
-        state.BaselineHash = await SaveBaselineAsync(snapshot, cancellationToken);
+        state.BaselineHash = await SaveBaselineAsync(
+            snapshot, state.BaselineHash, baselineUnchanged, cancellationToken);
+        if (state.LocalProof is { BindBaselineOnSave: true } proof)
+        {
+            proof.BaselineHash = state.BaselineHash ?? string.Empty;
+            proof.BindBaselineOnSave = false;
+        }
+        if (snapshot is null) state.LocalProof = null;
 
         // Keep the frequently rewritten state file small; the full baseline
         // lives in its own gzipped file and is restored by LoadStateAsync.
         state.LastUploadedSnapshot = null;
         try
         {
+            StateWriteCount++;
             var temporaryPath = StatePath + ".tmp";
             await using (var stream = new FileStream(
                 temporaryPath,
@@ -293,19 +342,33 @@ public sealed partial class S3SyncService : ISyncService
 
     private async Task<string?> SaveBaselineAsync(
         S3SyncSnapshot? snapshot,
+        string? expectedHash,
+        bool baselineUnchanged,
         CancellationToken cancellationToken)
     {
         if (snapshot is null)
         {
             TryDeleteBaseline();
             _baselineHash = null;
+            _savedBaselineSnapshot = null;
             return null;
         }
 
+        if (baselineUnchanged
+            && expectedHash is not null
+            && string.Equals(expectedHash, _baselineHash, StringComparison.Ordinal)
+            && ReferenceEquals(snapshot, _savedBaselineSnapshot)
+            && File.Exists(BaselinePath))
+            return expectedHash;
+
+        BaselineSerializationCount++;
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions);
         var hash = Convert.ToHexString(SHA256.HashData(json));
         if (string.Equals(_baselineHash, hash, StringComparison.Ordinal) && File.Exists(BaselinePath))
+        {
+            _savedBaselineSnapshot = snapshot;
             return hash;
+        }
 
         var temporaryPath = BaselinePath + ".tmp";
         await using (var file = new FileStream(
@@ -321,16 +384,19 @@ public sealed partial class S3SyncService : ISyncService
         }
         await MoveFileWithRetryAsync(temporaryPath, BaselinePath, cancellationToken);
         _baselineHash = hash;
+        _savedBaselineSnapshot = snapshot;
         return hash;
     }
 
     private void TryDeleteBaseline()
     {
+        _baselineDocument = null;
         try
         {
             if (File.Exists(BaselinePath)) File.Delete(BaselinePath);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        _savedBaselineSnapshot = null;
     }
 }

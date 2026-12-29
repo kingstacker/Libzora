@@ -285,6 +285,8 @@ public sealed partial class S3SyncService
         progress?.Report(settings.DownloadBookFilesOnSync
             ? UiText.Get("正在准备书籍文件…")
             : UiText.Get("正在登记书籍文件元数据…"));
+        var localSnapshotBooks = new Dictionary<Guid, S3SyncBook>();
+        foreach (var book in localSnapshot.Books) localSnapshotBooks.TryAdd(book.Id, book);
         var fileDownloadRequests = new List<(string Hash, string AbsolutePath, string FileName, Guid BookId, long Size)>();
         foreach (var remoteFile in remoteFiles)
         {
@@ -313,7 +315,7 @@ public sealed partial class S3SyncService
             var relativePath = existing?.RelativePath;
             if (existing is not null
                 && remoteBooksById.TryGetValue(remoteFile.BookId, out var remoteBook)
-                && ShouldApplyRemoteFileName(remoteBook, localBookId, localSnapshot))
+                && ShouldApplyRemoteFileName(remoteBook, localBookId, localSnapshotBooks))
             {
                 relativePath = GetAvailableRemoteFilePath(
                     existing.RelativePath,
@@ -448,7 +450,7 @@ public sealed partial class S3SyncService
                 continue;
 
             var existing = localIdentity.BooksById.GetValueOrDefault(localBookId);
-            var localSnapshotBook = localSnapshot.Books.FirstOrDefault(book => book.Id == localBookId);
+            var localSnapshotBook = localSnapshotBooks.GetValueOrDefault(localBookId);
             var localCoverPath = localSnapshotBook?.LocalCoverPath ?? existing?.CoverPath;
             var remoteWins = localSnapshotBook is null
                 || IsRowNewer(
@@ -551,14 +553,8 @@ public sealed partial class S3SyncService
             // Network I/O may have taken minutes. Rebase against the current
             // database and deletion journal under the same writer transaction
             // that applies the merge, so a just-deleted row cannot be revived.
-            var currentLocal = await CaptureIncrementalDatabaseSnapshotAsync(
-                connection, transaction, localSnapshot.DeviceId, localSnapshot.Tombstones,
-                localSnapshot, localSnapshot.CreatedAt, DateTimeOffset.UtcNow, cancellationToken,
-                // A local edit whose wall clock moved backwards can fall behind
-                // the incremental cursor. Re-read the small non-annotation
-                // tables so such an edit still gets a new hybrid-clock version
-                // instead of being overwritten by an older remote row.
-                fullScanNonAnnotationTables: true);
+            var currentLocal = await CaptureCurrentMergeBaselineAsync(
+                connection, transaction, localSnapshot, cancellationToken);
             mergedBaseline = currentLocal;
             await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
             var clock = await S3SyncClock.LoadAsync(
@@ -605,10 +601,14 @@ public sealed partial class S3SyncService
                 snapshots);
             EnforceTerminalPurgeFence(snapshots.Prepend(currentLocal), activeTerminalPurges);
             RefilterRemoteRows();
+            var remoteFileByLocalId = new Dictionary<Guid, S3SyncBookFile>();
+            foreach (var file in remoteFiles)
+                if (fileMap.TryGetValue(file.Id, out var mappedFileId))
+                    remoteFileByLocalId.TryAdd(mappedFileId, file);
             foreach (var (id, prepared) in preparedFilesByLocalId.ToArray())
             {
-                var source = remoteFiles.FirstOrDefault(file => fileMap.GetValueOrDefault(file.Id) == id);
-                if (source is not null) preparedFilesByLocalId[id] = prepared with { Source = source };
+                if (remoteFileByLocalId.TryGetValue(id, out var source))
+                    preparedFilesByLocalId[id] = prepared with { Source = source };
                 else
                 {
                     preparedFilesByLocalId.Remove(id);

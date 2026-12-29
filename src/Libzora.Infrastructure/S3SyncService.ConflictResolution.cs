@@ -557,6 +557,7 @@ public sealed partial class S3SyncService
             return false;
 
         var sameRange = a.StartOffset == b.StartOffset && a.EndOffset == b.EndOffset;
+        if (!sameRange && (a.EndOffset <= b.StartOffset || b.EndOffset <= a.StartOffset)) return false;
         var quoteA = NormalizeQuote(a.SelectedText);
         var quoteB = NormalizeQuote(b.SelectedText);
         if (sameRange && (quoteA == quoteB || quoteA.Length == 0 || quoteB.Length == 0))

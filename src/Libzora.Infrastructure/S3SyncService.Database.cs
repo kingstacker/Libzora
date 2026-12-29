@@ -44,7 +44,13 @@ public sealed partial class S3SyncService
         string? deviceId = null)
     {
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
+        // Existing mutation triggers may fire during schema backfills. Repair a
+        // lost journal before those writes, then cover newly created tables.
+        if (_trackLocalMutations && !await IsMutationSchemaCurrentAsync(connection, null, cancellationToken)
+            && await TableExistsAsync(connection, null, LocalMutationTable, cancellationToken))
+            await EnsureLocalMutationTrackingAsync(connection, cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        if (_trackLocalMutations) await EnsureLocalMutationTrackingAsync(connection, cancellationToken);
         if (deviceId is not null)
         {
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);

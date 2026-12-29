@@ -29,7 +29,7 @@ public partial class MainWindow
         if (_lifetimeCancellation.IsCancellationRequested) return;
         _widgetSnapshots?.Schedule();
         if (kind != LocalDataChangeKind.Settings) _lastInProcessDataChangeUtc = DateTime.UtcNow;
-        _localSyncChanges.MarkChanged(kind, DateTimeOffset.UtcNow);
+        _localSyncChanges.MarkChanged(kind, DateTimeOffset.UtcNow, IsReaderOpenForSync && UseDeltaReadingSync);
         _s3DeletionConfirmationPending = false;
         _s3SyncCancelledByUser = false;
         if (kind == LocalDataChangeKind.Library) BroadcastLibraryChanged();
@@ -68,8 +68,11 @@ public partial class MainWindow
     private bool IsReaderOpenForSync =>
         _readerDocument is not null || _readerIsPdf;
 
+    private bool UseDeltaReadingSync =>
+        _s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud;
+
     private bool ShouldAutoSyncLocalChangesNow =>
-        HasPendingS3LocalChanges && (!IsReaderOpenForSync || _localSyncChanges.HasImmediateDataChanges);
+        HasPendingS3LocalChanges && (!IsReaderOpenForSync || _localSyncChanges.HasImmediateDataChanges || UseDeltaReadingSync);
 
     private bool IsAutomaticS3SyncReady()
     {

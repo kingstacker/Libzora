@@ -258,6 +258,11 @@ struct NativeSyncSettings: View {
                                     chevron: false, verticalPadding: 2)
                             }.disabled(transferBlocked).accessibilityIdentifier("sync.run")
                         }
+                        if selectedOfficial && savedEnabled {
+                            NavigationLink { NativeCloudHistory(store: store) } label: {
+                                NativeSettingsRow(title: L("历史快照"), verticalPadding: 2)
+                            }.disabled(transferBlocked).accessibilityIdentifier("sync.history")
+                        }
                         if !managed {
                             Button { perform("save") } label: {
                                 HStack {

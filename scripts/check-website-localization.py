@@ -41,7 +41,7 @@ def check(root: Path) -> int:
         missing = set(base) - set(catalog)
         deferred_website_copy = {
             key for key in missing
-            if language not in ACTIVE_LANGUAGES and key.startswith(("membershipPreview", "featureGuide"))
+            if language not in ACTIVE_LANGUAGES and key.startswith(("membershipPreview", "featureGuide", "edition"))
         }
         missing = sorted(missing - deferred_website_copy)
         extra = sorted(set(catalog) - set(base))

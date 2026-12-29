@@ -63,11 +63,11 @@ function mockFetch(h, code) {
   h.run(`fetchRelease = async (url) => { calls.push(url); ${code} };`);
 }
 
-test('all release assets and both source archives have a direct GitHub entry', () => {
+test('the site links desktop installers and both source archives but not Linux tarballs', () => {
   const h = harness();
   h.context.release = snapshot;
   const keys = new Set(h.links.map(link => link.dataset.downloadKey));
-  assert.equal(keys.size, 12);
+  assert.equal(keys.size, 10);
   assert(!keys.has('mac-auto'), 'An unknown Mac architecture must not silently choose ARM64');
   const urls = new Set();
   for (const link of h.links) {
@@ -78,7 +78,10 @@ test('all release assets and both source archives have a direct GitHub entry', (
     assert.equal(new URL(link.href).hostname, 'github.com');
     urls.add(link.href);
   }
-  for (const asset of snapshot.assets) assert(urls.has(asset.browser_download_url), asset.name);
+  for (const asset of snapshot.assets) {
+    const linuxArchive = /-linux-(x64|arm64)\.tar\.gz$/i.test(asset.name);
+    assert.equal(urls.has(asset.browser_download_url), !linuxArchive, asset.name);
+  }
   for (const extension of ['zip', 'tar.gz']) {
     assert(urls.has(`https://github.com/kingstacker/Libzora/archive/refs/tags/${snapshot.tag_name}.${extension}`));
   }
@@ -94,10 +97,13 @@ test('macOS matches DMG files and never confuses Intel with Apple Silicon', () =
   assert.equal((html.match(/id="downloads"/g) || []).length, 1);
 });
 
-test('Linux labels distinguish amd64 from ARM64 in both languages', () => {
+test('Linux offers only .deb packages and distinguishes amd64 from ARM64', () => {
   const h = harness();
-  for (const language of ['zh-CN', 'en-US']) {
+  assert.doesNotMatch(html, /linux-tar-|linuxTar(X64|Arm64)/);
+  for (const language of ['zh-CN', 'zh-Hant', 'en-US']) {
     const copy = JSON.parse(readFileSync(new URL(`../website/i18n/${language}.json`, import.meta.url), 'utf8'));
+    assert.equal(copy.heroPlatformLinuxNote, ".deb");
+    assert.doesNotMatch(copy.linuxNote, /tar\.gz/);
     assert.match(copy.linuxDebX64, /Intel \/ AMD.*x64/);
     assert.match(copy.linuxDebArm64, /ARM64/);
   }
@@ -179,11 +185,11 @@ test('the hero keeps four actual macOS captures distinct from the illustrated gu
   const pictures = [...html.matchAll(/<picture>([\s\S]*?)<\/picture>/g)].map(match => match[1]);
   assert.equal(pictures.length, 4);
   for (const [index, name] of ['library', 'reader', 'kindle', 'ai'].entries()) {
-    assert(pictures[index].includes(`assets/${name}.png?v=20261116-platform1`));
-    assert(pictures[index].includes(`assets/${name}.webp?v=20261116-platform1`));
-    assert(pictures[index].includes(`data-src-zh="assets/${name}.png?v=20261116-platform1"`));
-    assert(pictures[index].includes(`data-src-en="assets/${name}-en.png?v=20261116-platform1"`));
-    assert(pictures[index].includes(`data-srcset-en="assets/${name}-en.webp?v=20261116-platform1"`));
+    assert(pictures[index].includes(`assets/${name}.png?v=edition2`));
+    assert(pictures[index].includes(`assets/${name}.webp?v=edition2`));
+    assert(pictures[index].includes(`data-src-zh="assets/${name}.png?v=edition2"`));
+    assert(pictures[index].includes(`data-src-en="assets/${name}-en.png?v=edition2"`));
+    assert(pictures[index].includes(`data-srcset-en="assets/${name}-en.webp?v=edition2"`));
     assert(!/Windows 布局|Windows-layout/.test(pictures[index]));
   }
   assert(!html.includes('desktopPreviewCaption'));
@@ -209,8 +215,8 @@ test('the no-JavaScript build uses the same GitHub package URLs, never mirror UR
   ].join('\n'), script, snapshotPath], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   const urls = [...result.stdout.matchAll(/<li><a href="([^"]*)"/g)].map(([, url]) => url);
-  const packages = snapshot.assets.filter(asset => /\.(exe|zip|dmg|deb|tar\.gz)$/i.test(asset.name));
-  assert.equal(urls.length, 8);
+  const packages = snapshot.assets.filter(asset => /\.(exe|zip|dmg|deb)$/i.test(asset.name));
+  assert.equal(urls.length, 6);
   assert.deepEqual(urls.sort(), packages.map(asset => asset.browser_download_url).sort());
   assert(!result.stdout.includes('libzora.org/dl/'));
 });
@@ -266,11 +272,34 @@ test('deferred locales use current membership copy, not their obsolete offers', 
     assert.notEqual(simplifiedChinese[key], english[key], key);
   }
   assert.notEqual(japanese.regionInternational, english.regionInternational);
+  assert.equal(japanese.linuxNote, english.linuxNote);
+  assert.equal(japanese.heroPlatformLinuxNote, ".deb");
 });
 
-test('the feature guide has seven local illustrations and complete language fallbacks', async () => {
-  const names = [...html.matchAll(/src="assets\/guide\/(\w+)\.svg"/g)].map(match => match[1]);
-  assert.deepEqual(names, ['privacy', 'library', 'kindle', 'reader', 'ai', 'speech', 'companion']);
+test('the feature guide has localized desktop and iOS previews, illustrations and language fallbacks', async () => {
+  const guide = html.split('id="features"')[1]?.split('</section>')[0];
+  assert(guide);
+  assert.doesNotMatch(guide, /<picture\b/);
+  const buttons = [...guide.matchAll(/<button\b([^>]*)>\s*<img\b([^>]*)>\s*<\/button>/g)];
+  const screens = ['library', 'reader', 'kindle', 'ai', 'ios-reader', 'ios-library', 'ios-companion'];
+  assert.equal(buttons.length, screens.length);
+  screens.forEach((screen, index) => {
+    const [, button, image] = buttons[index];
+    const ios = screen.startsWith('ios-');
+    if (ios) assert.match(button, /class="ios-device-frame"/);
+    else assert(button.includes(`data-gallery-index="${index}"`), screen);
+    assert.match(image, /data-i18n-alt="[^"]+"/);
+    for (const lang of ['zh', 'en']) {
+      const file = `assets/${screen}${lang === 'en' ? '-en' : ''}${ios ? '' : '-1024'}.webp`;
+      const url = ios ? file : `${file}?v=edition2`;
+      assert(image.includes(`data-src-${lang}="${url}"`), url);
+      if (lang === 'zh') assert(image.includes(` src="${url}"`), url);
+      assert(existsSync(new URL(`../website/${file}`, import.meta.url)), file);
+    }
+  });
+  const names = [...guide.matchAll(/src="assets\/guide\/(\w+)\.svg"/g)].map(match => match[1]);
+  assert.deepEqual(names, ['speech', 'companion', 'privacy']);
+  assert(guide.indexOf('assets/ios-companion.webp') < guide.indexOf('assets/guide/speech.svg'));
   for (const name of names) {
     const svg = readFileSync(new URL(`../website/assets/guide/${name}.svg`, import.meta.url), 'utf8');
     assert.match(svg, /<svg.*viewBox="0 0 640 360"/s);
@@ -285,6 +314,9 @@ test('the feature guide has seven local illustrations and complete language fall
   const japanese = await h.run('loadTranslations("ja-JP")');
   const chinese = await h.run('loadTranslations("zh-CN")');
   const traditional = await h.run('loadTranslations("zh-Hant")');
+  for (const [, key] of guide.matchAll(/data-i18n(?:-alt|-label)?="([^"]+)"/g)) {
+    for (const copy of [english, chinese, traditional]) assert(copy[key]?.trim(), key);
+  }
   for (const key of Object.keys(english).filter(key => key.startsWith('featureGuide'))) {
     assert.equal(japanese[key], english[key], key);
     assert.notEqual(chinese[key], english[key], key);

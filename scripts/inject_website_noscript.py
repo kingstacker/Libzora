@@ -25,8 +25,6 @@ END = "<!-- libzora-noscript:end -->"
 LABELS = (
     ("win-x64-setup.exe", "Windows 安装包"),
     ("win-x64-portable.zip", "Windows 便携版"),
-    ("linux-arm64", "Linux arm64 压缩包"),
-    ("linux-x64", "Linux x64 压缩包"),
     ("amd64.deb", "Debian / Ubuntu amd64"),
     ("arm64.deb", "Debian / Ubuntu arm64"),
     ("osx-arm64", "macOS Apple 芯片"),
@@ -37,7 +35,6 @@ LABELS = (
 
 
 PACKAGE_EXT = (
-    ".tar.gz",
     ".tgz",
     ".zip",
     ".exe",

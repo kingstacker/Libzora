@@ -15,8 +15,6 @@ const assetMatchers = {
   "windows-portable": /-win-x64-portable\.zip$/i,
   "linux-deb-x64": /_amd64\.deb$/i,
   "linux-deb-arm64": /_arm64\.deb$/i,
-  "linux-tar-x64": /-linux-x64\.tar\.gz$/i,
-  "linux-tar-arm64": /-linux-arm64\.tar\.gz$/i,
   "mac-arm64": /-osx-arm64\.dmg$/i,
   "mac-x64": /-osx-x64\.dmg$/i,
   checksums: /^SHA256SUMS\.txt$/i,
@@ -60,15 +58,20 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json?v=20261229-editorial`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=edition2`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
-      if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading)) {
+      if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading || !copy.editionDesktop)) {
         // Deferred language catalogs retain their existing translations. New
         // launch details and guides fall back to English until localized.
         const english = await loadTranslations("en-US");
+        // Older catalogs still point visitors to Linux tarballs.
+        if (!copy.editionDesktop) {
+          copy.linuxNote = english.linuxNote;
+          copy.heroPlatformLinuxNote = english.heroPlatformLinuxNote;
+        }
         for (const [key, value] of Object.entries(english)) {
-          if ((key.startsWith("membershipPreview") || key.startsWith("featureGuide")) && !copy[key]) copy[key] = value;
+          if ((key.startsWith("membershipPreview") || key.startsWith("featureGuide") || key.startsWith("edition")) && !copy[key]) copy[key] = value;
         }
       }
       translationCache.set(language, copy);
@@ -248,18 +251,6 @@ function detectPlatform() {
   return null;
 }
 
-function markRecommendedPlatform() {
-  const detected = detectPlatform();
-  document.querySelectorAll("[data-platform]").forEach((card) => {
-    const unavailable = card.getAttribute("aria-disabled") === "true";
-    const recommended = !unavailable && detected && card.dataset.platform === detected;
-    card.classList.toggle("is-recommended", Boolean(recommended));
-    if (unavailable) return;
-    const badge = card.querySelector(".platform-badge");
-    if (badge) badge.hidden = !recommended;
-  });
-}
-
 function findReleaseAsset(key, assets) {
   const matcher = assetMatchers[key];
   return matcher ? assets.find((item) => matcher.test(item.name || "")) : undefined;
@@ -418,13 +409,13 @@ function setupLanguagePicker() {
   };
   const align = () => {
     const bounds = trigger.getBoundingClientRect();
-    const offset = Math.max(0, bounds.right - document.documentElement.clientWidth + 16);
+    const offset = bounds.right - Math.min(document.documentElement.clientWidth - 16, Math.max(bounds.right, 310));
     panel.style.setProperty("--language-offset", `${offset}px`);
     panel.style.setProperty("--language-width", `${Math.max(0, bounds.right - offset - 16)}px`);
     panel.style.setProperty("--language-height", `${Math.max(0, window.innerHeight - bounds.bottom - 24)}px`);
   };
   const open = () => {
-    document.querySelectorAll(".platform-download[open]").forEach(menu => { menu.open = false; });
+    document.querySelectorAll(".platform-download[open], .platform-picker[open]").forEach(menu => { menu.open = false; });
     document.querySelector("#main-nav")?.classList.remove("is-open");
     document.querySelector("#menu-toggle")?.setAttribute("aria-expanded", "false");
     panel.hidden = false;
@@ -483,183 +474,33 @@ function setupLanguagePicker() {
   window.addEventListener("scroll", () => close(), { passive: true });
 }
 
-// Keep the current page beneath the incoming page until it is decoded and opaque.
-function setupPreview() {
-  const pages = document.querySelector("#preview-pages");
-  const selector = document.querySelector(".preview-selector");
-  if (!pages || !selector) return;
-  const buttons = [...selector.querySelectorAll("button")];
-  const first = pages.querySelector("picture");
-  const templates = document.querySelector("#preview-sources")?.content;
-  const pictures = [first, ...Array.from(templates?.querySelectorAll("picture") || [])];
-  if (!first || pictures.length !== buttons.length) return;
-
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let shown = first;
-  let shownIndex = 0;
-  let pending = null;
-  let animation = null;
-  let backingPage = null;
-
-  function settleAnimation() {
-    animation?.classList.remove("is-entering");
-    backingPage?.remove();
-    animation = null;
-    backingPage = null;
-  }
-
-  reducedMotion.addEventListener("change", () => {
-    if (reducedMotion.matches) settleAnimation();
-  });
-  buttons.forEach((button, index) => {
-    button.addEventListener("keydown", event => {
-      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-      event.preventDefault();
-      const nextIndex = (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[nextIndex].focus();
-      buttons[nextIndex].click();
-    });
-    button.addEventListener("click", async () => {
-      pending?.remove();
-      pending = null;
-      if (shownIndex === index) return;
-
-      const incoming = pictures[index].cloneNode(true);
-      const previewImage = incoming.querySelector("img");
-      const language = document.documentElement.lang;
-      const suffix = language.startsWith("zh") ? "Zh" : "En";
-      const source = incoming.querySelector("source");
-      if (source?.dataset[`srcset${suffix}`]) source.srcset = source.dataset[`srcset${suffix}`];
-      if (previewImage.dataset[`src${suffix}`]) previewImage.src = previewImage.dataset[`src${suffix}`];
-      previewImage.alt = currentCopy[previewImage.dataset.i18nAlt] || previewImage.alt;
-      previewImage.loading = "eager";
-      previewImage.removeAttribute("fetchpriority");
-      incoming.classList.add("is-loading");
-      incoming.setAttribute("aria-hidden", "true");
-      pending = incoming;
-      pages.append(incoming);
-
-      try {
-        await previewImage.decode();
-      } catch {
-        incoming.remove();
-        if (pending === incoming) pending = null;
-        return;
-      }
-      if (pending !== incoming) return;
-      pending = null;
-      if (document.documentElement.lang !== language) {
-        incoming.remove();
-        return;
-      }
-
-      settleAnimation();
-      const previous = shown;
-      shown = incoming;
-      shownIndex = index;
-      previous.setAttribute("aria-hidden", "true");
-      incoming.classList.remove("is-loading");
-      incoming.removeAttribute("aria-hidden");
-      buttons.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
-      if (reducedMotion.matches) {
-        previous.remove();
-        return;
-      }
-      backingPage = previous;
-      animation = incoming;
-      incoming.addEventListener("animationend", () => {
-        if (animation === incoming) settleAnimation();
-      }, { once: true });
-      incoming.classList.add("is-entering");
-    });
-  });
-  selector.hidden = false;
-
-  // Editorial Lightbox for inspecting hero & iOS screenshots at full size.
-  const lightbox = document.querySelector("#screenshot-lightbox");
-  const lightboxImage = document.querySelector("#lightbox-image");
-  const lightboxCaption = document.querySelector("#lightbox-caption");
-  const lightboxPrev = document.querySelector("#lightbox-prev");
-  const lightboxNext = document.querySelector("#lightbox-next");
-  const lightboxClose = document.querySelector("#lightbox-close");
-  const zoomBtn = document.querySelector("#preview-zoom-btn");
-  const iosZoomBtn = document.querySelector("#ios-preview-zoom");
-
-  if (lightbox && lightboxImage && typeof lightbox.showModal === "function") {
-    let galleryMode = "hero";
-    let galleryIndex = 0;
-
-    const getHeroItem = index => {
-      const pic = pictures[index];
-      const img = pic?.querySelector("img");
-      const suffix = document.documentElement.lang.startsWith("zh") ? "Zh" : "En";
-      const src = img?.dataset[`src${suffix}`] || img?.src || "";
-      const alt = (img?.dataset.i18nAlt && currentCopy[img.dataset.i18nAlt]) || img?.alt || "";
-      const label = buttons[index]?.textContent?.trim() || "";
-      return { src, alt, caption: label ? `${label} — ${alt}` : alt };
-    };
-
-    const renderLightbox = () => {
-      const isHero = galleryMode === "hero";
-      if (lightboxPrev) lightboxPrev.hidden = !isHero;
-      if (lightboxNext) lightboxNext.hidden = !isHero;
-      if (isHero) {
-        const item = getHeroItem(galleryIndex);
-        lightboxImage.src = item.src;
-        lightboxImage.alt = item.alt;
-        if (lightboxCaption) lightboxCaption.textContent = item.caption;
-      } else {
-        const iosImg = iosZoomBtn?.querySelector("img");
-        const suffix = document.documentElement.lang.startsWith("zh") ? "Zh" : "En";
-        const src = (iosImg?.dataset[`src${suffix}`] || iosImg?.src || "").replace(/\.webp$/, ".png");
-        const alt = (iosImg?.dataset.i18nAlt && currentCopy[iosImg.dataset.i18nAlt]) || iosImg?.alt || "";
-        lightboxImage.src = src;
-        lightboxImage.alt = alt;
-        if (lightboxCaption) lightboxCaption.textContent = alt;
-      }
-    };
-
-    const openHeroLightbox = () => {
-      galleryMode = "hero";
-      galleryIndex = shownIndex;
-      renderLightbox();
-      if (!lightbox.open) lightbox.showModal();
-    };
-
-    const openIosLightbox = () => {
-      galleryMode = "ios";
-      renderLightbox();
-      if (!lightbox.open) lightbox.showModal();
-    };
-
-    const stepGallery = delta => {
-      if (galleryMode !== "hero") return;
-      galleryIndex = (galleryIndex + delta + pictures.length) % pictures.length;
-      renderLightbox();
-      buttons[galleryIndex]?.click();
-    };
-
-    pages.addEventListener("click", openHeroLightbox);
-    zoomBtn?.addEventListener("click", openHeroLightbox);
-    iosZoomBtn?.addEventListener("click", openIosLightbox);
-    lightboxPrev?.addEventListener("click", () => stepGallery(-1));
-    lightboxNext?.addEventListener("click", () => stepGallery(1));
-    lightboxClose?.addEventListener("click", () => lightbox.close());
-    lightbox.addEventListener("click", event => {
-      if (event.target === lightbox) lightbox.close();
-    });
-    lightbox.addEventListener("keydown", event => {
-      if (event.key === "ArrowLeft") { event.preventDefault(); stepGallery(-1); }
-      else if (event.key === "ArrowRight") { event.preventDefault(); stepGallery(1); }
-    });
-  }
-}
-
 function setupNavigation() {
   const toggle = document.querySelector("#menu-toggle");
   const nav = document.querySelector("#main-nav");
   if (!toggle || !nav) return;
 
+  const links = [...nav.querySelectorAll('a[href^="#"]')];
+  const sections = links.map(link => document.querySelector(link.hash));
+  let active = -1;
+  const indicateSection = () => {
+    const atEnd = Math.ceil(window.scrollY + innerHeight) >= document.documentElement.scrollHeight;
+    const next = atEnd ? links.length - 1 : Math.max(0,
+      sections.findLastIndex(section => section.getBoundingClientRect().top <= innerHeight * 0.3));
+    if (active === next) return;
+    links[active]?.removeAttribute("aria-current");
+    links[next].setAttribute("aria-current", "location");
+    active = next;
+  };
+  indicateSection();
+  window.addEventListener("scroll", indicateSection, { passive: true });
+  new ResizeObserver(indicateSection).observe(document.body);
+
+  document.addEventListener("click", event => {
+    if (!nav.contains(event.target) && !toggle.contains(event.target)) {
+      nav.classList.remove("is-open");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+  });
   toggle.addEventListener("click", () => {
     const isOpen = nav.classList.toggle("is-open");
     toggle.setAttribute("aria-expanded", String(isOpen));
@@ -709,26 +550,57 @@ function setupQQGroupCopy() {
 }
 
 function setupPlatformDownloads() {
-  const menus = [...document.querySelectorAll(".platform-download")];
+  // Move the original links, not clones: release refreshes and the no-JS
+  // fallback always refer to exactly one copy of each installer.
+  const downloads = document.querySelector("#downloads");
+  const picker = downloads.querySelector(".platform-picker");
+  const list = picker.querySelector(".platform-list");
+  const label = picker.querySelector("[data-i18n]");
+  const platforms = [...downloads.querySelectorAll("[data-platform]")];
+  const narrow = matchMedia("(max-width: 600px)");
+  const detected = detectPlatform();
+  function arrange() {
+    const primary = !narrow.matches && platforms.find(item => item.dataset.platform === detected);
+    picker.open = false;
+    for (const item of platforms) {
+      item.open = false;
+      item.classList.toggle("is-recommended", item === primary);
+      if (item === primary) picker.before(item);
+      else list.append(item);
+    }
+    picker.classList.toggle("is-recommended", !primary);
+    label.dataset.i18n = primary ? "editionOther" : "editionDesktop";
+    label.textContent = currentCopy[label.dataset.i18n] || (primary ? "其他平台" : "下载桌面版");
+    picker.hidden = false;
+  }
+  arrange();
+  narrow.addEventListener("change", arrange);
+
+  const menus = [picker, ...platforms, document.querySelector(".release-download")];
   const positionMenu = menu => {
+    if (list.contains(menu)) return;
     const panel = menu.querySelector(".download-menu");
     panel.style.transform = "";
     const bounds = panel.getBoundingClientRect();
-    const shift = Math.max(20 - bounds.left, Math.min(0, window.innerWidth - 20 - bounds.right));
+    const shift = Math.max(16 - bounds.left, Math.min(0, document.documentElement.clientWidth - 16 - bounds.right));
     panel.style.transform = `translateX(${shift}px)`;
   };
   menus.forEach(menu => menu.addEventListener("toggle", () => {
     if (!menu.open) return;
-    menus.forEach(other => { if (other !== menu) other.open = false; });
+    menus.forEach(other => {
+      if (!other.contains(menu) && !menu.contains(other)) other.open = false;
+    });
     positionMenu(menu);
   }));
   window.addEventListener("resize", () => menus.filter(menu => menu.open).forEach(positionMenu));
-  document.addEventListener("click", event => {
-    menus.forEach(menu => { if (!menu.contains(event.target)) menu.open = false; });
+  const closeOutside = event => menus.forEach(menu => {
+    if (!menu.contains(event.target)) menu.open = false;
   });
+  document.addEventListener("click", closeOutside);
+  document.addEventListener("focusin", closeOutside);
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    const menu = menus.find(item => item.open);
+    const menu = menus.findLast(item => item.open);
     if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
   });
 }
@@ -775,8 +647,7 @@ function setupJumpToDownloads() {
       downloads.classList.remove("is-highlighted");
       void downloads.offsetWidth;
       downloads.classList.add("is-highlighted");
-      const recommended = downloads.querySelector(".platform-download.is-recommended summary")
-        || downloads.querySelector(".platform-download summary");
+      const recommended = downloads.querySelector(".is-recommended > summary");
       window.setTimeout(() => recommended?.focus({ preventScroll: true }), reduced ? 0 : 420);
     });
   });
@@ -784,7 +655,6 @@ function setupJumpToDownloads() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   await applyLanguage(getStoredLanguage(), { persist: false });
-  markRecommendedPlatform();
   setupNavigation();
   setupPreview();
   setupQQGroupCopy();
@@ -795,7 +665,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.querySelector("#language-select")?.addEventListener("change", async (event) => {
     await applyLanguage(event.target.value);
-    markRecommendedPlatform();
     if (latestRelease) {
       const status = document.querySelector("#release-status")?.dataset.i18n;
       renderRelease(latestRelease);

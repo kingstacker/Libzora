@@ -15,6 +15,52 @@ namespace Libzora.Ui.Tests;
 public sealed class PdfPointAnnotationTests(SettingsUiSession session)
 {
     [Fact]
+    public Task CrossPageEditorOwnsItsAnchorsAndCancelDeleteRestoresTheDraft() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var library = new SqliteBookLibraryService(scope.Paths, new BookMetadataService());
+        await library.ImportAsync([PdfFixture.Write(scope.Paths.ReaderCache)]);
+        var book = Assert.Single(await library.SearchAsync());
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+        await scope.Call<Task>("OpenPdfReaderAsync", card, book.Files[0], library.GetAbsoluteFilePath(book.Files[0]));
+        var pdf = scope.Field<NativePdfReaderHost>("_readerActiveHost");
+        await scope.Call<Task>("SetReaderPdfDisplayModeAsync", PdfReaderDisplayMode.TwoPage);
+        await pdf.SetFitModeAsync(PdfReaderFitMode.Page);
+        await ReaderTests.Render();
+        var offset = pdf.GetPageContent(1)!.Text.IndexOf("First", StringComparison.Ordinal);
+        var start = pdf.GetRangeBounds(1, offset, offset + 1).Single();
+        var end = pdf.GetRangeBounds(2, 10, 11).Single();
+        var a = pdf.TranslatePoint(new Point(start.Left, start.Center.Y), scope.Window)!.Value;
+        var b = pdf.TranslatePoint(new Point(end.Right + 1, end.Center.Y), scope.Window)!.Value;
+        scope.Window.MouseDown(a, MouseButton.Left);
+        scope.Window.MouseMove(b);
+        scope.Window.MouseUp(b, MouseButton.Left);
+        Assert.Equal(2, pdf.GetSelectionParts().Count);
+        scope.Call("ShowReaderAnnotationInputPopup");
+        pdf.ClearSelection(); // reflow before the user saves
+        await scope.Call<Task>("SaveReaderAnnotationAsync", "Across the spread", "marker", "#FFD54F");
+        var notes = scope.Window.ReaderAnnotations.OrderBy(n => n.ChapterPath).ToArray();
+        Assert.Equal(2, notes.Length);
+        Assert.Equal("pdf:page:1", notes[0].ChapterPath);
+        Assert.Contains("First page cover", notes[0].SelectedText);
+        Assert.Equal("Across the spread", notes[0].Note);
+        Assert.Equal("pdf:page:2", notes[1].ChapterPath);
+        Assert.Contains("Chapter Two", notes[1].SelectedText);
+        Assert.Empty(notes[1].Note);
+        scope.Call("EditReaderPdfAnnotation", notes[0]);
+        var input = scope.Get<TextBox>("ReaderAnnotationInputBox");
+        input.Text = "Still editing";
+        scope.Call("ReaderAnnotationInputDeleteButton_Click", null, new Avalonia.Interactivity.RoutedEventArgs());
+        Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        scope.Get<Button>("ConfirmationCancelButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var popup = scope.Get<Popup>("ReaderAnnotationInputPopup");
+        for (var i = 0; i < 30 && !popup.IsOpen; i++) await ReaderTests.Render();
+        Assert.True(popup.IsOpen);
+        Assert.Equal("Still editing", input.Text);
+        Assert.Equal(2, scope.Window.ReaderAnnotations.Count);
+    });
+
+    [Fact]
     public Task RightClickShowsDeleteMenuAndDeleteKeyRemovesHighlight() => Run(async () =>
     {
         await using var scope = await ReaderTestWindow.Create();
@@ -41,16 +87,30 @@ public sealed class PdfPointAnnotationTests(SettingsUiSession session)
         Assert.NotNull(menu);
         var deleteItem = Assert.Single(menu!.Items.OfType<MenuItem>(), item => (string?)item.Tag == "delete");
         deleteItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.Single(scope.Window.ReaderAnnotations);
+        scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (var i = 0; i < 30 && scope.Window.ReaderAnnotations.Count > 0; i++)
             await ReaderTests.Render();
         Assert.Empty(scope.Window.ReaderAnnotations);
 
-        // Delete key removes a selected highlight directly as well.
+        // Keyboard deletion must confirm too.
         pdf.SelectRange(0, 6);
         await scope.Call<Task>("SaveReaderAnnotationAsync", "Delete me again", null, null);
         var second = Assert.Single(scope.Window.ReaderAnnotations);
+        await scope.Call<Task>("SetReaderPdfDisplayModeAsync", PdfReaderDisplayMode.SinglePage);
+        pdf.SelectAnnotation(second.Id);
+        await scope.Call<Task>("NavigatePdfPageAsync", 3, CancellationToken.None, true);
+        Assert.Null(pdf.SelectedAnnotationId);
+        pdf.HandleReaderKey(new KeyEventArgs { Key = Key.Delete });
+        Assert.False(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.Single(scope.Window.ReaderAnnotations);
+        await scope.Call<Task>("NavigatePdfPageAsync", 2, CancellationToken.None, true);
         pdf.SelectAnnotation(second.Id);
         pdf.HandleReaderKey(new KeyEventArgs { Key = Key.Delete });
+        Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.Single(scope.Window.ReaderAnnotations);
+        scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (var i = 0; i < 30 && scope.Window.ReaderAnnotations.Count > 0; i++)
             await ReaderTests.Render();
         Assert.Empty(scope.Window.ReaderAnnotations);
@@ -84,7 +144,9 @@ public sealed class PdfPointAnnotationTests(SettingsUiSession session)
         Assert.False(scope.Get<Popup>("ReaderAnnotationInputPopup").IsOpen);
 
         pdf.HandleReaderKey(new KeyEventArgs { Key = Key.Delete });
-        Assert.False(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        Assert.Single(scope.Window.ReaderAnnotations);
+        scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (var i = 0; i < 30 && scope.Window.ReaderAnnotations.Count > 0; i++)
             await ReaderTests.Render();
         Assert.Empty(scope.Window.ReaderAnnotations);
@@ -178,12 +240,11 @@ public sealed class PdfPointAnnotationTests(SettingsUiSession session)
         var noteButton = scope.Get<Button>("ReaderPdfPointNoteButton");
         Assert.IsType<Avalonia.Controls.Shapes.Path>(noteButton.Content);
         await scope.Call<Task>("NavigatePdfPageAsync", 2, CancellationToken.None, true);
-        pdf.SetPointAnnotationMode(true);
         var localPoint = new Point(pdf.PageBounds.Left + pdf.PageBounds.Width * 0.82,
             pdf.PageBounds.Top + pdf.PageBounds.Height * 0.25);
         var screenPoint = pdf.TranslatePoint(localPoint, scope.Window)!.Value;
-        scope.Window.MouseDown(screenPoint, MouseButton.Left);
-        scope.Window.MouseUp(screenPoint, MouseButton.Left);
+        scope.Window.MouseDown(screenPoint, MouseButton.Right);
+        scope.Window.MouseUp(screenPoint, MouseButton.Right);
 
         Assert.True(scope.Get<Popup>("ReaderAnnotationInputPopup").IsOpen);
         scope.Get<TextBox>("ReaderAnnotationInputBox").Text = "结果区域旁的研究备注";

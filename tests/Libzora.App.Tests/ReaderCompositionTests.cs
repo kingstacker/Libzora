@@ -135,7 +135,7 @@ public sealed partial class SettingsTests
         await library.ImportAsync([path]);
         var book = Assert.Single(await library.SearchAsync());
         using var card = new BookCardViewModel(book, scope.Paths.Data);
-        await scope.Call<Task>("OpenPdfReaderAsync", card, book.Files[0], library.GetAbsoluteFilePath(book.Files[0]));
+        await scope.Call<Task>("OpenPdfReaderAsync", card, book.Files[0], library.GetAbsoluteFilePath(book.Files[0]), null);
         Assert.True(scope.Get<Control>("ReaderRoot").IsVisible);
         var host = Assert.IsType<PortablePdfHost>(scope.Field<IReaderHost>("_readerActiveHost"));
         Assert.True(host.Prepared);

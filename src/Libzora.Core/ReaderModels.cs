@@ -18,6 +18,8 @@ public sealed class ReaderAnnotation
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    public ReaderAnnotation Copy() => (ReaderAnnotation)MemberwiseClone();
+
     public string DisplayQuote => FormatDisplayQuote(SelectedText);
     public string DisplayNote => string.IsNullOrWhiteSpace(Note) ? UiText.Get("仅划线") : Note;
 

@@ -291,7 +291,16 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
                 await editor.PrepareTurnAsync(1);
                 Assert.True(editor.TurnSelection(false, 1));
                 Assert.Equal("乙丙丁\n春", host.GetSelectedTextForCopy());
-                Assert.True(editor.BlocksMarkup);
+                Assert.False(editor.BlocksMarkup);
+                var parts = host.GetSelectionParts();
+                Assert.Equal(new[] { "乙丙丁", "春" }, parts.Select(x => x.Text));
+                var batch = PdfMarkup.Split(new ReaderAnnotation { Note = "two pages", Color = "#00FF00" }, parts);
+                Assert.Equal(new[] { "pdf:page:1", "pdf:page:2" }, batch.Select(a => a.ChapterPath));
+                Assert.Equal((1, 4), (batch[0].StartOffset, batch[0].EndOffset));
+                Assert.Equal((0, 1), (batch[1].StartOffset, batch[1].EndOffset));
+                Assert.Equal("two pages", batch[0].Note);
+                Assert.Empty(batch[1].Note);
+                Assert.All(batch, part => Assert.Equal("#00FF00", part.Color));
                 Assert.True(editor.TouchHandles()!.Value.Start.Offscreen);
                 Assert.True(editor.MoveHandle(false, null, 1));
                 Assert.Equal("乙丙丁\n春夏", host.GetSelectedTextForCopy());
@@ -320,6 +329,171 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             finally { window.Close(); }
         }, CancellationToken.None);
 
+    [Fact]
+    public Task PdfPanningStillPicksNotesAndLinksButDraggingDoesNot() => session.Session.Dispatch<bool>(async () =>
+    {
+        using var host = new NativePdfReaderHost(new SelectionPdf());
+        var window = new Window { Width = 390, Height = 620, Content = host };
+        try
+        {
+            window.Show();
+            await Render();
+            Assert.True(await host.NavigateAsync(new Uri(Path.GetFullPath("selection.pdf"))));
+            await host.SetDisplayModeAsync(PdfReaderDisplayMode.Continuous);
+            await host.SetFitModeAsync(PdfReaderFitMode.Width);
+            await host.SetZoomAsync(2);
+            host.SetHandToolMode(true);
+            var note = new ReaderAnnotation { ChapterPath = "pdf:page:1", StartOffset = 2, EndOffset = 3 };
+            host.SetAnnotations([note]);
+            await Render();
+            var messages = new List<string>();
+            host.WebMessageReceived += (_, args) => messages.Add(args.Body!);
+            var target = host.TranslatePoint(host.GetRangeBounds(2, 3).Single().Center, window)!.Value;
+            window.MouseDown(target, MouseButton.Left);
+            window.MouseUp(target, MouseButton.Left);
+            Assert.Contains(messages, m => m.Contains(note.Id.ToString()));
+            var link = host.TranslatePoint(host.GetRangeBounds(3, 4).Single().Center, window)!.Value;
+            window.MouseDown(link, MouseButton.Left);
+            window.MouseUp(link, MouseButton.Left);
+            Assert.Contains(messages, m => m.Contains("pdfLink"));
+            messages.Clear();
+            var moved = target + new Vector(0, -55);
+            window.MouseDown(target, MouseButton.Left);
+            window.MouseMove(moved);
+            window.MouseUp(moved, MouseButton.Left);
+            Assert.DoesNotContain(messages, m => m.Contains(note.Id.ToString()) || m.Contains("pdfLink"));
+            host.SetPageNumberOffset(10);
+            var state = host.CaptureViewState();
+            var top = host.PageBounds.Top;
+            host.ScrollBy(70);
+            await host.RestoreMobilePositionAsync(state);
+            Assert.Equal(top, host.PageBounds.Top, 1);
+            Assert.Equal("11", host.GetPageLabel(1));
+            return true;
+        }
+        finally { window.Close(); }
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task PdfSpreadSupportsCrossPageDragAndHistory() => session.Session.Dispatch<bool>(async () =>
+    {
+        using var host = new NativePdfReaderHost(new SelectionPdf());
+        var window = new Window { Width = 1000, Height = 600, Content = host };
+        try
+        {
+            window.Show();
+            await Render();
+            var source = new Uri(Path.GetFullPath("selection.pdf"));
+            Assert.True(await host.NavigateAsync(source));
+            await host.SetDisplayModeAsync(PdfReaderDisplayMode.TwoPage);
+            await host.SetFitModeAsync(PdfReaderFitMode.Page);
+            await Render();
+            var a = host.GetRangeBounds(1, 1, 2).Single();
+            var b = host.GetRangeBounds(2, 1, 2).Single();
+            var first = host.TranslatePoint(new Point(a.Left + 1, a.Center.Y), window)!.Value;
+            var last = host.TranslatePoint(new Point(b.Right - 1, b.Center.Y), window)!.Value;
+            window.MouseDown(first, MouseButton.Left);
+            window.MouseMove(last);
+            window.MouseUp(last, MouseButton.Left);
+            Assert.Equal(new[] { "乙丙丁", "春夏" }, host.GetSelectionParts().Select(x => x.Text));
+            Assert.Equal(3, host.GetAdjacentPage(1));
+            Assert.True(await host.NavigateAsync(new Uri(source.AbsoluteUri + "#page=3")));
+            Assert.Empty(host.GetSelectionParts());
+            Assert.True(await host.NavigateMobileHistoryAsync(-1, CancellationToken.None));
+            Assert.Equal(1, host.PageNumber);
+            Assert.True(await host.NavigateMobileHistoryAsync(1, CancellationToken.None));
+            Assert.Equal(3, host.PageNumber);
+            return true;
+        }
+        finally { window.Close(); }
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task PdfNativePageNotesSpreadTurnsAndFailedEditsUseTheLiveReader() => session.Session.Dispatch<bool>(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("libzora-pdf-reader-").FullName;
+        var paths = new AppPaths(root);
+        var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
+            new UnavailableBookFormatConverter(), new NoFileImportSource());
+        using var modules = MobileComposition.Create(services);
+        await modules.Library.Books.InitializeAsync();
+        await modules.Reader.Data.InitializeAsync();
+        var preferences = new MobilePreferencesStore(paths);
+        preferences.Update(p => p with { PdfDisplayMode = 2, ReaderPageAnimation = MobilePageAnimation.None });
+        var shell = new MobileShell(modules, services, preferences);
+        var book = new Book { Id = Guid.NewGuid(), Title = "PDF" };
+        var file = new BookFile { BookId = book.Id, Id = Guid.NewGuid(), Format = "pdf", RelativePath = "test.pdf" };
+        var reader = new ReaderPage(book, modules, shell);
+        reader.UseNativeFrontend();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        void Set(string name, object value) => typeof(ReaderPage).GetField(name, flags)!.SetValue(reader, value);
+        using var host = new NativePdfReaderHost(new SelectionPdf()) { Focusable = false };
+        Set("_started", true);
+        Set("_bookFile", file);
+        Set("_readerHost", host);
+        Set("_isPdf", true);
+        Set("_pdfPageCount", 3);
+        reader.FindControl<ContentControl>("ReaderHostSlot")!.Content = host;
+        var handler = typeof(ReaderPage).GetMethod("OnReaderWebMessage", flags)!
+            .CreateDelegate<EventHandler<ReaderWebMessageReceivedEventArgs>>(reader);
+        host.WebMessageReceived += handler;
+        var window = new Window { Width = 1000, Height = 600, Content = reader };
+        try
+        {
+            window.Show();
+            await Render();
+            Assert.True(await host.NavigateAsync(new Uri(modules.Library.Books.GetAbsoluteFilePath(file))));
+            await host.SetDisplayModeAsync(PdfReaderDisplayMode.TwoPage);
+            await host.SetFitModeAsync(PdfReaderFitMode.Page);
+            Set("_ready", true);
+            await reader.TurnAsync(1);
+            Assert.Equal(3, reader.GetNativeState().PdfPage);
+            await reader.NativePdfHistoryAsync(-1);
+            Assert.Equal(1, reader.GetNativeState().PdfPage);
+            await reader.NativeCalibratePdfAsync(11);
+            Assert.Equal("12", reader.NativePdfLabel(2));
+            NativeReaderDialog? dialog = null;
+            reader.NativeDialogRequested += value => dialog = value;
+            reader.NativePlacePdfNote(true);
+            var point = host.TranslatePoint(host.GetPageBounds(2).Center, window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Assert.Equal("pageNote", dialog?.Kind);
+            var id = dialog!.AnnotationId!.Value;
+            await reader.NativeSavePdfNoteAsync(id, "remember", "#FFD54F");
+            await reader.NativeRefreshAnnotationsAsync();
+            var item = Assert.Single(reader.NativePdfNotes());
+            Assert.Equal(2, item.Page);
+            Assert.Equal("12", item.Label);
+            var saved = Assert.Single(await modules.Reader.Data.GetAnnotationsAsync(file.Id));
+            Assert.True(ReaderPdfPointAnchor.TryParse(saved.Fragment, out var x, out var y));
+            Assert.InRange(x, .49, .51);
+            Assert.InRange(y, .49, .51);
+            await reader.NativeJumpPdfPageAsync(3);
+            await reader.NativeJumpPdfNoteAsync(id);
+            Assert.Equal(2, host.PageNumber);
+            Assert.Equal(id, host.SelectedAnnotationId);
+            await reader.PauseAsync();
+            var progress = await modules.Reader.Data.GetProgressAsync(file.Id);
+            Assert.Equal(host.CaptureViewState(), progress!.Fragment);
+            using (var barrier = await MobileDataCoordinator.BeginRestoreAsync())
+            {
+                Assert.NotNull(barrier);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => reader.NativeEditAnnotationAsync(id, "unsaved"));
+                Assert.Equal("remember", Assert.Single(reader.NativePdfNotes()).Note);
+            }
+            return true;
+        }
+        finally
+        {
+            Set("_ready", false);
+            host.WebMessageReceived -= handler;
+            window.Close();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(root, true);
+        }
+    }, CancellationToken.None);
+
     private sealed class SelectionPdf : IPdfDocumentFactory, IPdfDocument
     {
         public IPdfDocument Open(string path) => this;
@@ -329,7 +503,8 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             pageNumber switch { 1 => "甲乙丙丁", 2 => "春夏秋冬", _ => "东西南北" };
         public PdfPageContent ReadPage(int pageNumber, CancellationToken cancellationToken = default) =>
             new(400, 400, ReadPageText(pageNumber), Enumerable.Range(0, 4)
-                .Select(i => new PdfTextGlyph(i, 1, new(0.2 + i * 0.06, 0.4, 0.06, 0.06))).ToArray());
+                .Select(i => new PdfTextGlyph(i, 1, new(0.2 + i * 0.06, 0.4, 0.06, 0.06))).ToArray())
+            { Links = [new PdfPageLink(new(0.38, 0.4, 0.06, 0.06), PageNumber: 2)] };
         public PdfRenderedPage RenderPage(int pageNumber, int maxWidth = 1600, int maxHeight = 2000,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public PdfRasterRegion RenderRegion(int pageNumber, int pagePixelWidth, int pagePixelHeight, int left, int top,

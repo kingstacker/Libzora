@@ -475,7 +475,10 @@ public sealed class PdfReaderTests(SettingsUiSession session)
         await scope.Call<Task>("NavigateToReaderAnnotationAsync", first);
         Assert.Equal(2, scope.Field<NativePdfReaderHost>("_readerActiveHost").PageNumber);
         scope.Call("ReaderAnnotationItemDeleteButton_Click", new Button { Tag = first }, new RoutedEventArgs());
-        await ReaderTests.Render();
+        Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var i = 0; i < 30 && scope.Window.ReaderAnnotations.Any(a => a.Id == first.Id); i++)
+            await ReaderTests.Render();
         Assert.DoesNotContain(scope.Window.ReaderAnnotations, item => item.Id == first.Id);
     });
 

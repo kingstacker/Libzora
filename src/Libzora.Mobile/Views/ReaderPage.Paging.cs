@@ -113,7 +113,8 @@ public partial class ReaderPage
                 && !(direction < 0 && cached.PaginatedChapterPreloadEnabled && cached.IsPaginated
                     && !_layout.MangaMode && cached.CurrentPage == 0 && !cached.IsNavigationPending)))
                 await EnsureLayoutCompleteAsync();
-            if (_isPdf && (_pdfPage + direction < 1 || _pdfPage + direction > _pdfPageCount))
+            var targetPage = (_readerHost as NativePdfReaderHost)?.GetAdjacentPage(direction) ?? _pdfPage;
+            if (_isPdf && targetPage == _pdfPage)
             {
                 ShowEdgeNotice(direction);
                 return;
@@ -142,7 +143,7 @@ public partial class ReaderPage
                 ClearActiveSyncedMarker();
                 if (_isPdf)
                 {
-                    await GoToPdfPageAsync(_pdfPage + direction, cancellationToken: transitionToken);
+                    await GoToPdfPageAsync(targetPage, cancellationToken: transitionToken, spreadTurn: true);
                     contentSwitched.TrySetResult();
                     return true;
                 }
@@ -255,7 +256,12 @@ public partial class ReaderPage
         PauseSpeechForManualNavigation();
         try
         {
-            if (_isPdf) await GoToPdfPageAsync(_pdfPage + direction);
+            if (_readerHost is NativePdfReaderHost pdf)
+            {
+                var target = pdf.GetAdjacentPage(direction);
+                if (target != _pdfPage) await GoToPdfPageAsync(target, spreadTurn: true);
+                else ShowEdgeNotice(direction);
+            }
             else if (_readerHost is NativeReaderHost host)
                 await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: false, direction);
             ScheduleSpeechRestartAfterNavigation();

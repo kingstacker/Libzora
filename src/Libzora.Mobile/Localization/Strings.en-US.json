@@ -1103,5 +1103,20 @@
   "正在加载书籍…": "Loading book…",
   "当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。": "This storage cannot prove safe reclamation. Remote files are retained; emptying Trash cannot release their cloud space.",
   "云端包含旧版或未知快照，请先更新相关设备并完成同步后再回收。": "Cloud snapshots from older or unknown versions prevent reclamation. Update the affected devices and sync before trying again.",
-  "云端引用或上传已变化，请重新同步后再回收。": "Cloud references or uploads changed. Sync again before reclaiming storage."
+  "云端引用或上传已变化，请重新同步后再回收。": "Cloud references or uploads changed. Sync again before reclaiming storage.",
+  "阅读导航": "Reading navigation",
+  "缩略图": "Thumbnails",
+  "校正页码": "Adjust page numbers",
+  "当前页的书页号": "Printed page number",
+  "恢复原页码": "Restore original numbering",
+  "输入文件第 {0} 页对应的印刷页码。": "Enter the printed page number for PDF page {0}.",
+  "书页": "Printed",
+  "文件页": "PDF",
+  "添加页面批注": "Add a page note",
+  "本书暂无批注": "No annotations in this book",
+  "返回上次位置": "Go back",
+  "前往下次位置": "Go forward",
+  "轻点页面添加批注，点此取消": "Tap the page to add a note. Tap here to cancel.",
+  "删除批注": "Delete annotation",
+  "应用": "Apply"
 }

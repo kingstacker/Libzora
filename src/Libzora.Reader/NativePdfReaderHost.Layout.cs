@@ -233,6 +233,29 @@ public sealed partial class NativePdfReaderHost
         PageNumberOffset = values.Length >= 8 && values[7] == 1 ? (int)values[6] : null;
     }
 
+    // Synced view states may come from a much wider desktop. Restore page metadata
+    // and normalized pan without overriding the mobile fit, spread policy or zoom.
+    public void RestoreMobilePageSettings(string? state)
+    {
+        var values = ParseViewState(state);
+        if (values is null) return;
+        Rotation = values.Length > 5 ? (int)values[5] : 0;
+        PageNumberOffset = values.Length >= 8 && values[7] == 1 ? (int)values[6] : null;
+    }
+
+    public async Task RestoreMobilePositionAsync(string? state)
+    {
+        var values = ParseViewState(state);
+        if (values is null || _layout is null) return;
+        RestoreMobilePageSettings(state);
+        RebuildLayout(preservePosition: false);
+        var page = _layout.Pages[PageNumber - 1];
+        SetPan(new(Math.Clamp(values[1], -2, 3) * page.Width,
+            page.Y - PdfReaderLayout.Margin + Math.Clamp(values[2], -2, 3) * page.Height),
+            trackPage: false, render: false);
+        await RefreshViewportAsync();
+    }
+
     public async Task RestoreViewStateAsync(string? state, int legacyScrollPosition = 0)
     {
         var values = ParseViewState(state);

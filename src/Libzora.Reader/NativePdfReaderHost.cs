@@ -281,6 +281,7 @@ public sealed partial class NativePdfReaderHost : Control, IReaderHost, IReaderP
             _viewportCancellation?.Cancel();
             ++_rasterVersion;
             var pageNumber = Math.Clamp(ReadTargetPage(uri), 1, PageCount);
+            ClearAnnotationSelection();
             _pointAnnotationMode = false;
             _handToolMode = false;
             _isPanning = false;

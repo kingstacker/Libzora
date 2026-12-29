@@ -143,6 +143,7 @@ public partial class ReaderPage
 
     private sealed record TocEntry(string Title, int ChapterIndex, string? Target, int Level)
     {
+        public double? PdfTop { get; init; }
         public string NavigationFragment { get; } = ResolveFragment(Target);
         private static string ResolveFragment(string? target) => Uri.TryCreate(target, UriKind.Absolute, out var uri)
             ? DecodeTocFragment(uri.Fragment) : string.Empty;

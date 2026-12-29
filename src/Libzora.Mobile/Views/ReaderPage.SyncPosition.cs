@@ -147,8 +147,7 @@ public partial class ReaderPage
             if (_isPdf)
             {
                 var page = Math.Clamp(target.ChapterIndex + 1, 1, Math.Max(1, _pdfPageCount));
-                double? top = TryParsePdfPanY(target.Fragment, out var panY) ? panY : null;
-                await GoToPdfPageAsync(page, top, _lifetime.Token);
+                await GoToPdfPageAsync(page, cancellationToken: _lifetime.Token, viewState: target.Fragment);
                 if (plantMarker is not null)
                 {
                     _activeSyncedMarker = plantMarker with { ChapterIndex = page - 1 };
@@ -225,7 +224,7 @@ public partial class ReaderPage
                 _book.Id,
                 _bookFile.Id,
                 $"{PdfPageChapterPrefix}{_pdfPage}",
-                _lastSavedProgress?.Fragment,
+                (_readerHost as NativePdfReaderHost)?.CaptureViewState(),
                 Math.Max(0, _pdfPage - 1),
                 0,
                 percent,

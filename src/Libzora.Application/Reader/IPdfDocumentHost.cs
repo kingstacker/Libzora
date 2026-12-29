@@ -64,6 +64,7 @@ public interface IPdfAnnotationsHost : IReaderAnnotationHost
 public interface IPdfTextHost : IReaderSelectionHost
 {
     string? SelectionFragment { get; }
+    IReadOnlyList<PdfSelectionPart> GetSelectionParts() => [];
     string GetSelectedTextForCopy();
     string GetSelectedTextForTranslation();
     void ScrollToOffset(int offset);

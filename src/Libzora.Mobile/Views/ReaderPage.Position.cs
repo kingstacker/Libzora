@@ -76,6 +76,8 @@ public partial class ReaderPage
         _positionPages = position;
         if (deferNativePresentation && _usesNativeFrontend && UsesContinuousChapterScroll && _ready)
         {
+            // Tabs track the page itself; the footer can lag behind fast scrolling.
+            NativePageTabsChanged?.Invoke();
             ScheduleScrollPositionPresentation();
             return;
         }

@@ -6,6 +6,7 @@ struct NativeEvent: Decodable {
     let type: String
     let message: String?
     let reader: ReaderSnapshot?
+    let pageTabs: [NativePageTab]?
     let prompt: NativePrompt?
     let preferences: MobilePreferences?
     let language: String?
@@ -46,6 +47,7 @@ struct NativeEvent: Decodable {
 @MainActor
 final class NativeReaderSession: ObservableObject {
     @Published var state = ReaderSnapshot()
+    let pageTabs = NativePageTabStream()
     @Published var dialog: ReaderDialog?
     @Published var media: ReaderMedia?
     @Published var footnote: ReaderFootnote?
@@ -82,6 +84,7 @@ final class NativeReaderSession: ObservableObject {
 
     func reset() {
         state = ReaderSnapshot()
+        pageTabs.reset()
         dialog = nil
         media = nil
         footnote = nil

@@ -570,6 +570,7 @@ internal sealed partial class IOSNativeFrontend
                         {
                             UiLanguage = _shell.Preferences.Current.UiLanguage,
                             UiFont = _shell.Preferences.Current.UiFont,
+                            ReaderPageTabMode = savedPreferences.ReaderPageTabMode,
                             OnboardingAccepted = _shell.Preferences.Current.OnboardingAccepted,
                             PrecacheOnImport = _shell.Preferences.Current.PrecacheOnImport
                         }) != _shell.Preferences.Current)
@@ -599,10 +600,33 @@ internal sealed partial class IOSNativeFrontend
                         UserRequestedDownload = Flag(args, "userRequestedDownload")
                     };
                     var sessionId = _readerSessionId;
+                    var page = _reader;
+                    NativePageTab[] visibleTabs = [];
+                    void UpdatePageTabs()
+                    {
+                        if (_reader != page) return;
+                        var tabs = page.NativeVisiblePageTabs();
+                        if (visibleTabs.Length == tabs.Count && (tabs.Count == 0 || visibleTabs.SequenceEqual(tabs))) return;
+                        visibleTabs = tabs.ToArray();
+                        // The editor shows a three-line excerpt. Never stream a full multi-page
+                        // selection across the bridge on every tick of a scroll gesture.
+                        var display = visibleTabs;
+                        for (var i = 0; i < visibleTabs.Length; i++)
+                        {
+                            var tab = visibleTabs[i];
+                            if (tab.Quote.Length <= 256) continue;
+                            if (ReferenceEquals(display, visibleTabs)) display = visibleTabs.ToArray();
+                            var end = char.IsHighSurrogate(tab.Quote[255]) ? 255 : 256;
+                            display[i] = tab with { Quote = tab.Quote[..end] };
+                        }
+                        Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", display)));
+                    }
+                    page.NativePageTabsChanged += UpdatePageTabs;
                     _reader.NativeStateChanged += state =>
                     {
                         if (_reader is { } active && string.Equals(_readerSessionId, sessionId, StringComparison.Ordinal))
                             _nowPlaying.Update(active, state, _shell.Modules.Paths);
+                        UpdatePageTabs();
                         Publish(Data(("type", "reader"), ("sessionId", sessionId), ("reader", state)));
                     };
                     _reader.NativeDialogRequested += dialog => Publish(Data(("type", "readerDialog"), ("sessionId", sessionId), ("dialog", dialog)));

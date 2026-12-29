@@ -46,6 +46,7 @@ struct NativeReaderPage: View {
     @State private var openingAssistant = false
     @State private var dialog: ReaderDialog?
     @State private var noteRequest: ReaderNoteRequest?
+    @State private var pageTabRequest: NativePageTabRequest?
     @State private var dictionaryTerm: String?
     @State private var keyboardHeight: CGFloat = 0
     @State private var selectedText = ""
@@ -346,6 +347,10 @@ struct NativeReaderPage: View {
                     // group so it spans the entire turning page, even before
                     // the first rendered frame is visible.
                     ambientOverlay(size: fullSize)
+                    if entryInteractive, openTransition == nil, surfaceFrameVisible {
+                        pageTabs(safeInsets: safeInsets, margin: CGFloat(bodyInset))
+                            .frame(width: fullSize.width, height: fullSize.height)
+                    }
                     if session.footnote != nil, panel == nil,
                        !showingSearchResults, reader.selectedText == nil {
                         Color.black.opacity(0.03)
@@ -492,6 +497,10 @@ struct NativeReaderPage: View {
         )
         .preferredColorScheme(readerColorScheme)
         .interactiveDismissDisabled(true)
+        .sheet(item: $pageTabRequest) { request in
+            NativeReaderPageTabSheet(store: store, session: session, sessionId: appearanceSessionId, request: request)
+                .preferredColorScheme(readerColorScheme)
+        }
         .sheet(item: sheetPanel) { panel in
             Group {
                 if panel == .typography {
@@ -1096,6 +1105,21 @@ struct NativeReaderPage: View {
         }
     }
 
+    @ViewBuilder
+    private func pageTabs(safeInsets: EdgeInsets, margin: CGFloat) -> some View {
+        if !reader.isPdf, !reader.isManga, reader.selectedText == nil, session.footnote == nil,
+           !searching, !showingSearchResults, !speechPlayerPresented, !closing {
+            NativeReaderPageTabs(stream: session.pageTabs, mode: store.preferences.readerPageTabMode,
+                chrome: reader.chromeVisible, margin: margin,
+                top: safeInsets.top + (reader.chromeVisible ? 60 : 4),
+                bottom: safeInsets.bottom + (reader.chromeVisible ? 128 : (footerVisible ? footerHeight : 4))
+                    + (speechBarVisible ? 60 : 0)) { tab in
+                pageTabRequest = NativePageTabRequest(quote: tab.quote, tab: tab)
+            }
+            .environment(\.colorScheme, readerColorScheme)
+        }
+    }
+
     private func selectionBar(_ text: String, width: CGFloat) -> some View {
         let blocked = reader.selectionBounds?.blocksMarkup == true
         let reason = blocked ? L("跨页 PDF 选区暂不支持划线和笔记。") : ""
@@ -1120,6 +1144,11 @@ struct NativeReaderPage: View {
             .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
             selectionAction(L("笔记"), "square.and.pencil", identifier: "reader.笔记", xOffset: 0.2, yOffset: -1.5) { beginNote(text) }
                 .disabled(blocked).opacity(blocked ? 0.35 : 1).accessibilityHint(reason)
+            if !reader.isPdf && !reader.isManga {
+                selectionAction(L("页边贴"), "tag", identifier: "reader.pageTab.add") {
+                    pageTabRequest = NativePageTabRequest(quote: text)
+                }
+            }
             selectionAction(L("搜索"), "magnifyingglass", identifier: "reader.搜索", xOffset: 0.17) {
                 store.perform {
                     try await store.command("reader.clearSelection")
@@ -1461,9 +1490,10 @@ struct NativeReaderPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                     .onTapGesture { dismissNoteEditor() }
-                NativeFloatingNoteEditor(store: store, request: request) {
-                    dismissNoteEditor()
-                }
+                NativeFloatingNoteEditor(store: store, request: request, allowPageTab: !reader.isPdf && !reader.isManga,
+                    addPageTab: {
+                        pageTabRequest = NativePageTabRequest(quote: request.quote, annotationId: request.annotationId)
+                    }, close: dismissNoteEditor)
                 // Match the reader chrome's side inset so the floating
                 // note card lines up with the top and bottom bars.
                 .frame(width: NativeAdaptiveLayout.noteWidth(viewportWidth: readingViewportWidth))
@@ -1892,6 +1922,12 @@ struct NativeTypography: View {
                     }
                     row(L("页边距")) {
                         Picker(L("页边距"), selection: preference(\.readerBodyPadding)) { Text(L("窄")).tag(16.0); Text(L("标准")).tag(24.0); Text(L("宽")).tag(36.0) }.pickerStyle(.segmented)
+                    }
+                    row(L("页边贴")) {
+                        Picker(L("页边贴"), selection: preference(\.readerPageTabMode)) {
+                            Text(L("自动")).tag(0); Text(L("展开")).tag(1)
+                            Text(L("色条")).tag(2); Text(L("隐藏")).tag(3)
+                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pageTabs")
                     }
                     row(L("首行缩进")) {
                         Picker(L("首行缩进"), selection: preference(\.readerParagraphIndent)) {
@@ -2557,6 +2593,8 @@ struct NativeReaderSearchResults: View {
 private struct NativeFloatingNoteEditor: View {
     @ObservedObject var store: NativeStore
     let request: ReaderNoteRequest
+    let allowPageTab: Bool
+    let addPageTab: () -> Void
     let close: () -> Void
     @State private var note: String
     @State private var style: NativeHighlightStyle
@@ -2564,9 +2602,12 @@ private struct NativeFloatingNoteEditor: View {
     @State private var busy = false
     @FocusState private var focused: Bool
 
-    init(store: NativeStore, request: ReaderNoteRequest, close: @escaping () -> Void) {
+    init(store: NativeStore, request: ReaderNoteRequest, allowPageTab: Bool,
+         addPageTab: @escaping () -> Void, close: @escaping () -> Void) {
         self.store = store
         self.request = request
+        self.allowPageTab = allowPageTab
+        self.addPageTab = addPageTab
         self.close = close
         _note = State(initialValue: request.initialNote)
         _style = State(initialValue: NativeHighlightStyle.normalize(request.initialStyle))
@@ -2581,6 +2622,17 @@ private struct NativeFloatingNoteEditor: View {
                 Text(L("批注"))
                     .font(NativeTheme.font(17, relativeTo: .headline))
                 Spacer(minLength: 0)
+                if isEditing && allowPageTab {
+                    Button {
+                        focused = false
+                        addPageTab()
+                    } label: {
+                        Label(L("页边贴"), systemImage: "tag")
+                            .font(NativeTheme.font(14, relativeTo: .subheadline))
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("reader.note.pageTab")
+                }
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 17, weight: .regular))

@@ -195,6 +195,16 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.footnoteJump": await reader.NativeJumpFootnoteAsync(); break;
                 case "reader.footnoteOpenMedia": await reader.NativeOpenFootnoteMediaAsync(); break;
                 case "reader.footnoteReturn": await reader.NativeReturnFromFootnoteAsync(); break;
+                case "reader.pageTabSave":
+                case "reader.pageTabDelete":
+                    if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
+                    if (command == "reader.pageTabDelete")
+                        await reader.NativeDeletePageTabAsync(Id(args, "id"));
+                    else
+                        await reader.NativeSavePageTabAsync(OptionalText(args, "id"), Text(args, "title"),
+                            Text(args, "color"), args.TryGetProperty("annotationId", out var anchor) ? anchor.GetGuid() : null);
+                    break;
                 case "reader.annotate":
                     await reader.NativeAnnotateAsync(
                         Text(args, "note"),

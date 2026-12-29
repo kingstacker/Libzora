@@ -1,7 +1,6 @@
 # 安装 macOS ad-hoc 版本
 
-这个 Libzora 版本使用 ad-hoc 签名，尚未经过 Apple 公证。虽然应用签名自身有效，
-但 macOS 通常仍会阻止从网络下载的应用直接启动。
+仅适用于自行构建或已确认来源的 **ad-hoc 预览包**，不适用于经过 Developer ID 签名与 Apple 公证的正式发行包。如果正式包被拦截，先核对下载来源和校验值；不要绕过系统安全检查。
 
 ## 安装步骤
 
@@ -9,15 +8,7 @@
 2. 按住 Control 点击该图标，选择“打开”，在弹窗中再次确认“打开”；安装器会自动将 `Libzora.app` 安装到“应用程序”并启动。
 3. 若安装时提示“无法打开”或仍被阻止，请在“系统设置 > 隐私与安全性”中找到对应提示并选择“仍要打开”。
 
-如果以上方法仍不可用，可在已打开 DMG 后或在安装完成后通过终端移除隔离标记：
-
-```sh
-xattr -dr com.apple.quarantine "/Volumes/Libzora/ .app"
-open "/Volumes/Libzora/ .app"
-```
-
-只应对从本项目官方 GitHub Release 页面下载的 Libzora 使用该命令。后续采用
-Developer ID 签名并经过 Apple 公证的版本将不再需要这些手动步骤。
+若仍无法打开，或系统提示应用已损坏、存在恶意软件，请停止安装，改用[官网下载页](https://libzora.org/#downloads)提供的正式版本。不要删除隔离标记或关闭 Gatekeeper。
 
 卸载应用并清理书库、设置和 Keychain 密钥：见
 [macos-uninstall.md](macos-uninstall.md)。

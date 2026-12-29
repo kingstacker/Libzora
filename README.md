@@ -6,52 +6,49 @@
 
 [简体中文](README.zh-CN.md) · **English**
 
-Libzora is a quiet, cross-platform ebook and Kindle manager built with Avalonia. It combines a local library, reading, annotations, AI assistance, format conversion, and two-way Kindle USB sync in one desktop app.
+Libzora is an open-source ebook reader and Kindle manager. Organize your local library, read and annotate books, and sync with a Kindle over USB on your computer. You can also read and listen on iPhone and iPad.
 
 ![Libzora library on macOS with six public-domain books](website/assets/library-en.webp?v=20261116-public-domain)
 
-The preview is captured from the macOS app and shows six public-domain books from the local public-domain collection using the English app UI.
+## Download and install
 
-## Platform status
+Choose a desktop package on the [download page](https://libzora.org/#downloads). [GitHub Releases](https://github.com/kingstacker/Libzora/releases) also lists release notes and checksums.
 
-| Platform | Status | Notes |
-| --- | --- | --- |
-| Windows | ✅ Released | Testing and bug fixes in progress |
-| macOS | ✅ Released | Testing and bug fixes in progress |
-| iOS | 🧪 TestFlight | Beta testing via TestFlight |
-| Android | 🚧 In development | Initial version in development |
-| Linux | ⏳ Pending testing | Full testing not yet done |
+| Platform | Which build to choose |
+| --- | --- |
+| Windows | Windows 11 x64. Choose the installer (`.exe`) or portable package (`.zip`). Both include the runtime. |
+| macOS | macOS 12 or later. Check **About This Mac** and choose the Apple Silicon or Intel DMG. |
+| Linux | Use `.deb` on Debian or Ubuntu, or `.tar.gz` on other distributions. For 64-bit Intel/AMD, choose `amd64` (`.deb`) or `x64` (`.tar.gz`). For 64-bit ARM, choose `arm64`. |
+| iPhone / iPad | Beta via TestFlight. No public download on the website yet. |
+| Android | No public download yet. |
+
+Desktop packages include a trimmed version of Calibre’s command-line converter packaged by Libzora, along with the KFX Input plugin. You don’t need to install the full Calibre app. For problems with reading, conversion, or device connections, start with **Settings → Integrations & diagnostics → Runtime environment checks**.
 
 ## Features
 
-- **Library** — Import EPUB, PDF, MOBI, AZW3, and TXT; TXT encoding and chapter/volume headings are detected automatically and converted to EPUB without Calibre. Manage metadata, covers, tags, collections, search, and reading status. When a book with the same title is imported, choose to add the format, keep it separately, or skip; deleted content goes to a recoverable trash first.
-- **Kreader** — Open EPUB, PDF, and DRM-free AZW3 in the app; AZW3 uses the built-in KF8 reader without Calibre. Paginated or scrolling reading, table of contents, bookmarks, search, annotations, typography settings, reading progress, and read-aloud on Windows, Linux, and macOS (Linux requires mpv, ffplay, VLC, or GStreamer; macOS uses the built-in afplay).
-- **PDF reading** — First-page library covers, continuous scrolling, single-page and two-page reading, fit-width/page controls, sharp zoom and 90° rotation. Supports selectable text, six underline/highlight styles, editable comments, and page annotations at arbitrary PDF positions through the page-note icon or right-click. Pages appear before full-book text indexing finishes; only visible regions are rendered at the screen's pixel density. Search, bookmarks and reading position use the same local reading data as EPUB. Scanned pages support viewing and page notes; OCR is not included.
-- **AI assistant** — Ask questions about the current book, summarize chapters, explain selections, and choose from discovered models through DeepSeek, OpenAI, or compatible endpoints. Requests use relevant local excerpts only.
+This list describes the development branch. Check the release notes for the features in your installed version.
+
+- **Library** — Import EPUB, PDF, MOBI, AZW3 and TXT. Organize covers, tags, collections and reading status. TXT import detects encoding and chapter headings. Add another format to an existing title, keep it separate, or skip it. Restore a book or a single format from the trash.
+- **Reading in Kreader** — Turn pages or scroll, navigate by chapter or bookmark, and search across a book. Open DRM-free MOBI and AZW3 files directly. On desktop, choose Smart, Original or Clean typography. On iOS, attach colored page tabs to selections or existing annotations. Tabs stay on that device and are excluded from sync and library backups.
+- **Comics and webtoons** — Detect comic EPUBs automatically or switch modes manually. Use smart two-page spreads or scroll through vertical strips. When you switch modes or reopen a book, Libzora resumes at the same position within the original image.
+- **PDF** — Read single pages, spreads or a continuous scroll, and fit a page or its width to the screen. Highlight text and take notes across pages, or pin a note anywhere on a page. Scans support page notes but not OCR.
+- **Read-aloud and storage** — Follow highlighted text while listening. Online voices send the text to be read and your voice settings to the speech provider. On desktop and iOS, choose a reading cache mode under **Storage**. Clearing the general cache leaves offline audio intact.
+- **AI assistant** — Ask about the current book, get a chapter summary or book overview, or explain a selection. On desktop, fetch the model list, choose a model and test the connection to DeepSeek, OpenAI or a compatible provider. Online requests send your question, relevant conversation history, book excerpts and any attached images to the selected provider.
 - **Kindle** — Detect USB/WPD/MTP devices; sync books, bookmarks, highlights, and notes in both directions between your computer and Kindle over USB. Preview differences before syncing, merge without automatically deleting either side's content, and roll back automatic Kindle annotation backups if needed. Also manage fonts and dictionaries and import `My Clippings.txt`.
-- **Tools and sync** — Calibre conversion, encrypted local backups, protected credentials, and cross-device sync with your own S3 / WebDAV or iCloud on iPhone, iPad, and macOS.
 
-## Download
+## Cross-device sync and backups
 
-Download the latest Windows, Linux, or macOS package from the [official site](https://libzora.org/#downloads); it automatically selects the latest stable release.
+Sync books, reading progress, bookmarks and annotations with your own S3 or WebDAV storage. Apple devices also support iCloud. If your app offers Libzora cloud storage, follow the prompts to set it up. Switching providers does not migrate your remote data.
 
-Backup download: [GitHub Releases](https://github.com/kingstacker/Libzora/releases).
-
-Calibre is required separately for format conversion. Official GitHub releases provide Windows, Linux, and macOS packages. macOS builds support macOS 12 or later on Intel and Apple Silicon; when Apple distribution credentials are not configured, the DMG is ad-hoc signed and the first launch needs the Gatekeeper steps in [docs/macos-adhoc-install.md](docs/macos-adhoc-install.md).
-
-The **Settings → Diagnostics** page checks the data directory, PDF parser, WebView, Calibre, TTS, and Kindle services, and is the first place to look for cross-platform issues. The library trash can restore a deleted book or a single format, and permanently purge items after confirmation; trash contents are included in local backups.
-
-## Cross-device sync
-
-Sync books, reading progress, bookmarks, and annotations with your own S3 / WebDAV storage, or use iCloud on iPhone, iPad, and macOS.
-
-Choose **S3** or **WebDAV** in **Settings → Data & sync → Cloud sync**, enter your own connection details, and select **Save settings**. Books and snapshots transfer directly between the client and your storage. Both providers retain their own addresses and credentials. Manual, startup, exit, and scheduled sync use the saved selection.
+On desktop, choose **S3** or **WebDAV** in **Settings → Data & backup → Cloud sync**, enter your own connection details, and select **Save settings**. Books and snapshots transfer directly between the client and your storage. Both providers retain their own addresses and credentials. Manual, startup, exit, and scheduled sync use the saved selection.
 
 On iPhone, iPad, or Mac, sign in to Libzora and set your sync encryption key. Then choose **iCloud** and turn on sync. Use the same Apple Account, Libzora account and region, and encryption key on each device. No path prefix is needed. See [iCloud sync](docs/icloud-sync.md).
 
 For WebDAV, enter the URL of an existing directory, such as `https://dav.example.com/dav/`, and credentials if required. Some services require an app password. Libzora creates a sync subdirectory named `libzora` by default; change it in Advanced options. The connection test verifies read/write access and removes its test file. The server must support standard PROPFIND, MKCOL, GET, PUT, MOVE, and DELETE operations. Completed uploads are published with MOVE so interrupted transfers do not replace existing snapshots.
 
-The sync subdirectory, encryption, scheduling, and transfer options are shared between providers within each region. Devices syncing the same directory need the same encryption key; use a new subdirectory when changing keys. Connection profile exports include only the selected provider's credentials. Existing `.libzora-s3.json` profiles remain supported; WebDAV profiles use `.libzora-webdav.json`.
+Use the same key on all devices syncing the same directory within a region. Choose a new directory when changing the key for your own storage. **Connection profiles can contain plaintext credentials.** Keep `.libzora-s3.json` and `.libzora-webdav.json` private and out of diagnostic reports.
+
+Download all book files before exporting a full backup. A local catalog with on-demand titles is not enough to create a complete backup.
 
 Every `.libzora` data backup is encrypted with the locally configured sync key, including books, reading records, and library metadata. Import and export first prompt you to set that key if it is missing, even when cloud sync is disabled. To restore on another device, configure the original key before importing. Backups exclude passwords, session credentials, and the key itself. The key is never uploaded or recovered by the server; forgetting it makes existing encrypted data unreadable. Older plaintext backup files are rejected. See [encrypted backup details](docs/backup-encryption.md).
 
@@ -95,31 +92,12 @@ dotnet test tests/Libzora.Tests/Libzora.Tests.csproj
 dotnet run --project src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj
 ```
 
-Linux uses the same commands with `Libzora.Desktop.Linux` in place of `Libzora.Desktop.MacOS`.
-
-Build a macOS app bundle for either architecture:
-
-```bash
-# Apple Silicon
-bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
-# Intel
-bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-x64
-# Universal (one package for both architectures)
-bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-universal
-```
-
-Every command works on either architecture: the bundled libmtp and libusb are built from source for the target (cross-compiled with the macOS SDK when it differs from the host), so an Intel Mac can produce the arm64 package and vice versa. CI uses `macos-26` for Apple Silicon and `macos-15-intel` for Intel, both pinned to Xcode 26.3; the ARM64 host image also matches the Icon Composer toolchain requirements.
-
-`osx-universal` produces a single `Libzora.app` that starts natively on both Intel and Apple Silicon. A self-contained .NET publish contains architecture-specific native and ReadyToRun assemblies that cannot be combined into one file set, so the bundle carries both complete payloads under `Contents/MacOS/x86_64` and `Contents/MacOS/arm64` and a universal launcher execs the matching one. Expect roughly twice the download size of a single-architecture package.
-
-The default test run skips expensive UI, rendering, and GC-stress cases while keeping core, platform, device, and a small UI smoke set. The skipped tests remain in the repository and can be enabled with `RunSlowTests=true`.
-
-Linux also requires WebKitGTK and Secret Service. See [cross-platform notes](docs/cross-platform.md) for platform packages and signing details. Mobile heads live in `Libzora.Mobile.sln`; see [mobile notes](docs/mobile-skeleton.md) for workloads and simulator commands.
+For Linux, replace `Libzora.Desktop.MacOS` with `Libzora.Desktop.Linux` in the macOS commands. Install WPE WebKit 2.0 or WebKitGTK 4.1, and make sure Secret Service and `secret-tool` are available. For audio playback, install mpv, ffplay, VLC or GStreamer. See the [desktop platform guide](docs/cross-platform.md) for dependencies and packaging and the [iOS guide](docs/ios-native-frontend.md) for simulator builds.
 
 ## Referenced technologies
 
 - **Feature references and tools** — [Calibre](https://github.com/kovidgoyal/calibre) and [KFX Input](https://www.mobileread.com/forums/showthread.php?t=291290).
-- **Runtime** — [Avalonia](https://github.com/AvaloniaUI/Avalonia), [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet), [EF Core](https://github.com/dotnet/efcore), and [PdfPig](https://github.com/UglyToad/PdfPig).
+- **Runtime** — [Avalonia](https://github.com/AvaloniaUI/Avalonia), [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet), [Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/), [PDFium](https://pdfium.googlesource.com/pdfium/), and [PdfPig](https://github.com/UglyToad/PdfPig).
 - **Testing** — [xUnit](https://github.com/xunit/xunit) and [VSTest](https://github.com/microsoft/vstest).
 
 ## Code contributors

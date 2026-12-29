@@ -4,7 +4,7 @@ Libzora 的 macOS DMG 支持 Developer ID 签名、Apple 公证和公证票据�
 GitHub Actions 可以自动完成构建、签名、公证、票据附加和发布。
 维护者也可以在本机登录钥匙串中完成签名和公证。
 
-## GitHub Actions 全自动发布
+## GitHub Actions 签名与发布
 
 在仓库 Settings → Secrets and variables → Actions 中配置以下 Secrets。
 文档仅记录名称和用途，凭据内容须通过 Secrets 设置页面或 GitHub CLI 的标准输入写入。
@@ -28,12 +28,13 @@ App Store Connect Team Key 在 Users and Access → Integrations 中创建，职
 一次启动后，工作流自动构建 Windows、Linux 和两个 macOS 架构，完成 Apple 公证后发布
 GitHub pre-release。选择 `platform=macos` 会生成已签名公证的两个 DMG 构建产物。
 `master` 分支的 Development Build 同样签名公证，其他分支用于 ad-hoc 构建预览。
-正式版按照贡献规范从 `dev` 合入 `master`，由 **Release** 工作流自动完成发布。
+正式版按照贡献规范从 `dev` 合入 `master`，合并或推送标签本身不会触发发布。维护者须按[发布指南](client-release.md)核对生产计划与摘要，再手动触发 **Release**。
 重打已有标签时，应用源码使用标签提交，凭据处理脚本使用固定的工作流提交。
 
 macOS runner 从 Secrets 建立临时私有钥匙串，验证公证 API 凭据并完成应用、安装器和 DMG
-签名。每次公证提交后立即记录 submission ID，自动等待 Apple 返回 `Accepted`，然后
-附加并验证票据。最终 DMG 通过 Gatekeeper 检查后进入发布产物。
+签名。Calibre 转换器在压缩前单独公证并附加票据。脚本提交最终 DMG 后立即记录
+submission ID，等待 Apple 返回 `Accepted`，再为 DMG 附加并验证票据。
+最终 DMG 通过 Gatekeeper 检查后进入发布产物。
 缺少凭据、签名失败或公证未通过会阻止发布。
 
 每个 macOS job 的时限为六小时。Apple 长时间排队或服务错误导致工作流失败时，
@@ -62,7 +63,8 @@ bash scripts/sign-macos-build.sh RUN_ID
 
 命令核对运行来源、提交和下载产物的 SHA-256，然后对原 DMG 中的应用和安装器重新签名，
 生成新 DMG 并完成 Apple 公证。最终的两个 DMG 和 `SHA256SUMS.txt` 位于
-`artifacts/macos-signed/<开发版版本>/`。发布时使用该目录里的文件。
+`artifacts/macos-signed/<开发版版本>/`。重签不会解压并重新公证内嵌的 Calibre 转换器。
+如需分发，请确认原构建已在压缩前完成转换器公证。
 需要核对提交时可设置 `LIBZORA_EXPECTED_COMMIT` 为完整 commit SHA。
 `--check` 可单独验证两个原始构建包。使用公证配置前先在本机完成账户验证。
 
@@ -70,7 +72,7 @@ bash scripts/sign-macos-build.sh RUN_ID
 `Libzora_DeveloperID.provisionprofile`，将主应用的 iCloud 授权带入最终包。
 可通过 `APPLE_ICLOUD_PROVISIONING_PROFILE` 指定其他文件，或设置
 `APPLE_REQUIRE_ICLOUD=1` 要求该文件必须存在。描述文件须为 macOS Developer ID 类型，
-授权 `io.github.kingstacker.libzora` 和 `iCloud.com.kingstacker.libzora`。
+授权 `io.github.kingstacker.libzora` 和与构建通道一致的容器。预发布包使用 `iCloud.com.kingstacker.libzora.beta`，正式包使用 `iCloud.com.kingstacker.libzora`，不得混用。
 
 带有 `LibzoraWidgetAppGroup` 元数据的新构建会在本机签名时写入团队前缀的共享组名。
 历史构建保留编译时的 `group.com.kingstacker.libzora`，并使用同一目录中的
@@ -82,8 +84,8 @@ Actions 下载遵循当前终端的代理配置。完整下载通过摘要校验
 `~/Library/Caches/Libzora/macOS Actions/<RUN_ID>/`，重试时会再次核对摘要并复用缓存。
 需要重复生成同一版本时，将另一个输出目录作为第二个参数传入。
 每个架构先分别完成 `Libzora.app`、安装器和最终 DMG 的签名，再将两个最终 DMG
-并行提交到 Apple 公证，公证通过后附加并验证票据；Apple 公证 DMG 时会递归校验内嵌的
-安装器、主应用和小组件。GitHub 发布步骤使用最终输出目录中的 DMG 和校验文件。
+依次提交到 Apple，并行等待公证结果，公证通过后附加并验证票据。Apple 公证 DMG 时会递归校验内嵌的
+安装器、主应用和小组件。脚本在本机生成 DMG 和校验文件，不会上传到 GitHub。
 
 换电脑时，签名私钥需要从旧 Mac 的钥匙串导出为加密 `.p12` 并转移到新 Mac。
 Apple 网站提供证书公钥和描述文件下载，原私钥的恢复依赖本机备份。
@@ -157,38 +159,37 @@ security find-identity -v -p codesigning
 
 ## 4. 本地手动验证
 
-本机先准备 Developer ID 证书和公证 profile。
+本机先准备 Developer ID 证书和公证 profile。下方使用预发布版本和匹配的 Beta 描述文件；不要用纯数字版本做开发预览。实际提交 Apple 公证前须取得授权。
 
 ```sh
 xcrun notarytool store-credentials "libzora-notary" \
   --apple-id "you@example.com" \
   --team-id "TEAMID"
 
+output="$(mktemp -d)"
 APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_NOTARY_PROFILE=libzora-notary \
+APPLE_REQUIRE_NOTARIZATION=1 \
 APPLE_ICLOUD_PROVISIONING_PROFILE="/absolute/path/Libzora.provisionprofile" \
 APPLE_REQUIRE_ICLOUD=1 \
-  bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
+  bash scripts/build-macos-release.sh 1.1.9-dev.1 "$output" osx-arm64
 ```
 
 脚本按以下步骤完成签名和公证。
 
-1. 用 hardened runtime + entitlements 签名所有 Mach-O。
-2. 生成并签名 `Libzora.app`。
-3. 构建并签名内嵌 `Libzora.app` 的单图标安装器 `Install Libzora.app`。
-4. 生成只包含居中 `Install Libzora.app` 图标的 DMG。
-5. 签名 DMG，并将其提交 Apple 公证（递归涵盖 DMG 与内嵌安装器、主应用和小组件），然后附加并验证票据。
-6. 对外层与内嵌 app 执行 `codesign --verify --deep --strict`。
+1. 在压缩前对 Calibre 转换器单独签名、公证并附加票据。
+2. 启用 hardened runtime，按各可执行文件所需权限签名小组件、嵌套代码和 `Libzora.app`。
+3. 构建并签名内嵌 `Libzora.app` 的安装器，对安装器和主应用执行 `codesign --verify --deep --strict`。
+4. 生成并签名 DMG。安装器目录名为 ` .app`，显示名称为 `Install Libzora` 或 `安装 Libzora`。
+5. 提交最终 DMG 供 Apple 公证，检查范围包括安装器、主应用和小组件。
+6. 为 DMG 附加并验证票据，再执行 Gatekeeper 检查。
 
 ## 5. 验证结果
 
 ```sh
-spctl -a -vvv -t exec /Applications/Libzora.app
-# accepted
-# source=Notarized Developer ID
-
-spctl -a -vvv -t open --context context:primary-signature Libzora-1.1.3-osx-arm64.dmg
-xcrun stapler validate Libzora-1.1.3-osx-arm64.dmg
+dmg="$output/Libzora-1.1.9-dev.1-osx-arm64.dmg"
+spctl -a -vvv -t open --context context:primary-signature "$dmg"
+xcrun stapler validate "$dmg"
 ```
 
 在未安装过 Libzora 的干净 Mac 上首次双击 DMG 并双击中间的安装图标自动安装到“应用程序”，应该不再出现

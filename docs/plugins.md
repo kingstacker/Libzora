@@ -14,7 +14,7 @@
 
 - 设置 → 插件 → **导入插件…**，选择 `.libzoraplugin` 文件。导入前会列出插件声明的权限，确认后才安装。
 - **默认关闭**：新安装的插件（包括随包插件）不会自动启用，需要用户在设置 → 插件中手动打开。开启前应用会提示插件由第三方提供，启用即表示用户理解并自行承担使用插件及其生成内容的责任。
-- 安装目录：程序根目录下的 `plugins/<插件 id>/`；插件自己的数据在 `plugin-data/<插件 id>/`。两者都不参与同步和备份。
+- 安装目录：当前区域的数据根目录（`AppPaths.Root`，不一定是程序安装目录）下的 `plugins/<插件 id>/`；插件自己的数据在 `plugin-data/<插件 id>/`。两者都不参与同步和备份。
 - 每个插件的开关、设置页、卸载按钮都在同一页。卸载会同时删除插件保存的数据。
 - 升级：再次导入同 id 的更高版本即可覆盖；导入较低版本会给出提示但允许安装。
 - **签名**：插件列表和安装确认框会显示来源——「随应用附带」「官方签名」「已签名：发布者」或「未签名」。已签名插件升级时如果换了签名密钥，确认框会给出醒目警告（可能是冒名包）。签名被篡改的包直接拒绝安装。详见下文“签名”。
@@ -434,7 +434,7 @@ const password = await libzora.secrets.get("password");   // 不存在时为 nul
 await libzora.secrets.remove("password");
 ```
 
-值用系统密钥库（Windows DPAPI / macOS Keychain）加密后保存在 `plugin-data/<id>/secrets.json`。换一台电脑或另一个系统账号无法解密，需要重新填写。
+值通过平台凭据保护机制（Windows DPAPI / macOS Keychain / Linux Secret Service）加密后保存在 `plugin-data/<id>/secrets.json`。换一台电脑或另一个系统账号无法解密，需要重新填写。
 
 ### 存储
 
@@ -745,7 +745,7 @@ dotnet run --project tools/Libzora.PluginTool -- pack examples/book-info -o dist
 # 或旧脚本：scripts/package-plugin.sh examples/book-info dist/
 ```
 
-打包时保证 `manifest.json` 位于压缩包根部，并排除 `.git`、`node_modules`、`.DS_Store` 等无关文件。然后在 设置 → 插件 → **导入插件…** 选择产物；确认权限后安装。安装后的副本在程序根目录的 `plugins/<id>/`，插件数据在 `plugin-data/<id>/`，两者都不参与同步和备份。
+打包时保证 `manifest.json` 位于压缩包根部，并排除 `.git`、`node_modules`、`.DS_Store` 等无关文件。然后在 设置 → 插件 → **导入插件…** 选择产物；确认权限后安装。安装后的副本在当前区域数据根目录的 `plugins/<id>/`，插件数据在 `plugin-data/<id>/`，两者都不参与同步和备份。
 
 ### 调试与排错
 

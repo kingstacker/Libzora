@@ -357,15 +357,19 @@ public sealed partial class S3SyncService : ISyncService
                 await SaveStateMetadataOnlyAsync(state, cancellationToken);
             }
 
-            if (deltaRun is not null && state.LastUploadedSnapshot is { } priorView
-                && Guid.TryParseExact(state.DeltaHeadETag?.Trim('"'), "N", out var priorId))
+            if (deltaRun is not null && ownSnapshotPresent && state.LastUploadedSnapshot is { } priorView)
             {
                 var oldBooks = priorView.Books.Select(book => book.Id).ToHashSet();
                 var newBooks = finalSnapshot.Books.Select(book => book.Id).ToHashSet();
                 if (oldBooks.Except(newBooks).Take(10).Count() == 10 || newBooks.Except(oldBooks).Take(10).Count() == 10)
                 {
-                    var history = await ((IOfficialCloudDeltaStore)client).HistoryAsync(null, cancellationToken);
-                    await ((IOfficialCloudDeltaStore)client).HistoryAsync(new(priorId,"protect",history.Cursor), cancellationToken);
+                    // A cursor reset clears the append baseline, not the remote head we just read.
+                    var delta = (IOfficialCloudDeltaStore)client;
+                    var tag = deltaRun.ReadOwn ? delta.SnapshotVersionTag(SnapshotKey(normalized, deviceId)) : state.DeltaHeadETag;
+                    if (!Guid.TryParseExact(tag?.Trim('"'), "N", out var priorId) || priorId == Guid.Empty)
+                        throw HistoryChanged();
+                    var history = await delta.HistoryAsync(null, cancellationToken);
+                    await delta.HistoryAsync(new(priorId, "protect", history.Cursor), cancellationToken);
                 }
             }
 
@@ -397,8 +401,8 @@ public sealed partial class S3SyncService : ISyncService
                     await PublishRecoveryAsync(client, normalized, recoverySalts, cancellationToken);
                 try
                 {
-                    await UploadSnapshotAsync(client, normalized, finalSnapshot, cancellationToken,
-                        allowReclamation: !hasUnknownSyncData, publicationState: state);
+                    await UploadSnapshotWithCommitRetryAsync(client, normalized, finalSnapshot, state,
+                        allowReclamation: !hasUnknownSyncData, cancellationToken);
                 }
                 catch (SyncConflictException) when (normalized.Provider == SyncProvider.OfficialCloud)
                 {

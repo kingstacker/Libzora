@@ -683,6 +683,52 @@ final class NativeAccountSecurityTests: XCTestCase {
         }
     }
 
+    func testOfflineLogoutWarnsAfterLocalSignOutWithoutSettingLoginError() {
+        app.terminate()
+        app.launchArguments.append("--libzora-test-offline-logout")
+        app.launch()
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let logout = app.buttons["account.logout"]
+        XCTAssertTrue(logout.waitForExistence(timeout: 15))
+        logout.tap()
+        let confirm = app.buttons["account.logout.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        let warning = app.staticTexts["feedback.toast.message"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+        XCTAssertTrue(warning.label.contains("远端会话将在到期后失效"))
+        XCTAssertTrue(app.buttons["account.submit"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["account.status"].exists)
+    }
+
+    func testManualRefreshUpdatesProfileAndClearsTransientError() {
+        app.terminate()
+        app.launchArguments.append("--libzora-test-account-refresh")
+        app.launch()
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.account"].tap()
+        let username = app.staticTexts["account.username"]
+        let verified = app.staticTexts["account.email.verified"]
+        let refresh = app.buttons["membership.refresh"]
+        let status = app.staticTexts["account.status"]
+        XCTAssertTrue(wait { username.exists && username.label.hasPrefix("reader_") && refresh.isHittable && refresh.isEnabled })
+        // Automatic validation on the profile tab is optional. Reach a successful
+        // snapshot before exercising the fixture's next failure and recovery.
+        if status.exists {
+            let initial = username.label
+            refresh.tap()
+            XCTAssertTrue(wait { username.label != initial && !status.exists && refresh.isEnabled })
+        }
+        let previous = username.label
+        let wasVerified = verified.exists
+        refresh.tap()
+        XCTAssertTrue(wait { status.exists && refresh.isEnabled })
+        XCTAssertEqual(username.label, previous)
+        refresh.tap()
+        XCTAssertTrue(wait { username.label != previous && !status.exists && verified.exists != wasVerified })
+    }
+
     func testAccountAvatarPickerSelectsAndRestoresDefault() {
         app.tabBars.buttons["我的"].tap()
         app.buttons["profile.account"].tap()

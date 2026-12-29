@@ -67,6 +67,77 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         foreach (var key in live) Assert.True(await a.Store.ExistsAsync(key, default));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DailyCleanupReadsExpiredHeadsForCompactionAndRetainsPinnedReferences(bool pinned)
+    {
+        var a = await CreateFixture(revisioned: true);
+        var b = await PeerFixture(a);
+        Assert.False((await b.Sync()).IsPartial);
+        var expired = DateTimeOffset.UtcNow.AddDays(-400);
+        var segment = Assert.Single((await b.State()).DeltaHead!.Segments).Key;
+        a.Store.InjectCopy(b.OwnKey, b.OwnKey, expired);
+        a.Store.InjectCopy(segment, segment, expired);
+        a.Store.ProtectedHead = b.OwnKey;
+
+        // B's independently created default collection has its own ID and version.
+        // Cover that row with a later deletion so B is otherwise redundant.
+        var collection = Assert.Single(await b.Library.GetCollectionSummariesAsync()).Collection.Id.ToString("N");
+        var deleted = Guid.NewGuid().ToString("N");
+        var coveredAt = DateTimeOffset.UtcNow;
+        await a.EditState(state =>
+        {
+            state.Tombstones.Add(new() { EntityType = "collection", Key = collection, DeletedAt = coveredAt });
+            state.Tombstones.Add(new() { EntityType = "book", Key = deleted, DeletedAt = expired });
+        });
+        void AssertDeletionsRetained(S3SyncState state) => Assert.Equal(
+            new[] { ("book", deleted, expired), ("collection", collection, coveredAt) },
+            state.Tombstones.OrderBy(t => t.DeletedAt).Select(t => (t.EntityType, t.Key, t.DeletedAt)));
+
+        // Only A has seen the expired deletion. B must block its compaction even when pinned.
+        Assert.False((await a.Sync()).IsPartial);
+        AssertDeletionsRetained(await a.State());
+        Assert.True(await a.Store.ExistsAsync(b.OwnKey, default));
+        Assert.True(await a.Store.ExistsAsync(segment, default));
+
+        if (!pinned) a.Store.ProtectedHead = null;
+        var orphan = segment[..^64] + new string('f', 64);
+        a.Store.Inject(orphan, [42], expired);
+        await a.EditState(state => state.LastRemoteCleanupAt = expired);
+        var reads = a.Store.Reads;
+        var captures = a.Engine.LocalSnapshotCaptureCount;
+        Assert.False((await a.Sync()).IsPartial);
+        Assert.Equal(captures, a.Engine.LocalSnapshotCaptureCount);
+        Assert.True(a.Store.Reads > reads);
+        AssertDeletionsRetained(await a.State());
+        Assert.Equal(pinned, await a.Store.ExistsAsync(b.OwnKey, default));
+        Assert.Equal(pinned, await a.Store.ExistsAsync(segment, default));
+        Assert.False(await a.Store.ExistsAsync(orphan, default));
+    }
+
+    [Fact]
+    public async Task TerminalPurgeDoesNotRewriteOrRetirePinnedPeerOrReleaseItsBook()
+    {
+        var a = await NewCloud();
+        var b = await PeerFixture(a);
+        Assert.False((await b.Sync()).IsPartial);
+        a.Store.ProtectedHead = b.OwnKey;
+        var original = a.Store.Ciphertext(b.OwnKey);
+        var references = a.Store.References[b.OwnKey];
+        var book = Assert.Single(await a.Library.SearchAsync());
+        await a.Library.DeleteAsync(book.Id);
+        await a.Library.PurgeTrashItemAsync(Assert.Single(await a.Library.GetTrashItemsAsync()).Id);
+        var orphan = references[0][..^64] + new string('f', 64);
+        a.Store.Inject(orphan, [42], DateTimeOffset.UtcNow.AddDays(-40));
+
+        Assert.False((await a.Sync()).IsPartial);
+        Assert.Empty(await a.Library.SearchAsync());
+        Assert.Equal(original, a.Store.Ciphertext(b.OwnKey));
+        foreach (var key in references) Assert.True(await a.Store.ExistsAsync(key, default));
+        Assert.False(await a.Store.ExistsAsync(orphan, default));
+    }
+
     [Fact]
     public async Task MissingProtocolIsRejectedBeforeFirstWrite()
     {

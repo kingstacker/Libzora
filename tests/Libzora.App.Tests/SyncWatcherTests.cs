@@ -101,6 +101,62 @@ public sealed partial class SettingsTests
         Assert.Equal(2, sync.SyncCount);
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ClosingReaderDuringSyncFlushesProgressAndQueuesOneFollowUp(bool pendingRemoteChange) => Run(async () =>
+    {
+        var sync = new PortableSyncService();
+        await using var scope = await TestWindow.Create(syncService: sync, initialAccountRegion: AccountRegion.International);
+        scope.Get<Avalonia.Controls.ToggleSwitch>("NetworkEnabledCheck").IsChecked = true;
+        Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
+        sync.StoredSettings = new("test-device", new S3SyncSettings
+        {
+            Provider = SyncProvider.OfficialCloud,
+            AccountRegion = AccountRegion.International,
+            ProviderChosenByUser = true,
+            EncryptionKey = Guid.NewGuid().ToString("N"),
+            Enabled = true,
+            AutomaticSyncEnabled = true
+        });
+        scope.Set("_s3SyncStoredSettings", sync.StoredSettings);
+        scope.Set("_readerIsPdf", true);
+        var changes = scope.Field<LocalSyncChanges>("_localSyncChanges");
+        var firstPass = new TaskCompletionSource<S3SyncResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sync.PendingSync = firstPass.Task;
+        var running = scope.Call<Task<bool>>("RunS3SyncAsync", true, CancellationToken.None);
+        try
+        {
+            await Until(() => sync.SyncCount == 1);
+            scope.Call("HandleLocalDataChanged", LocalDataChangeKind.ReadingProgress);
+            Assert.True(changes.Delay(DateTimeOffset.UtcNow) > TimeSpan.FromSeconds(30));
+            scope.Set("_pendingRemoteSyncAfterReader", pendingRemoteChange);
+            await scope.Call<Task>("CloseReaderCoreAsync", false);
+
+            Assert.Equal(TimeSpan.Zero, changes.Delay(DateTimeOffset.UtcNow));
+            Assert.True(changes.HasPendingChanges);
+            Assert.Equal(1, sync.SyncCount);
+            Assert.False(scope.Field<bool>("_pendingRemoteSyncAfterReader"));
+            Assert.Equal(pendingRemoteChange, scope.Field<bool>("_pendingRemoteSyncAfterCurrentSync"));
+        }
+        finally
+        {
+            sync.PendingSync = null;
+            firstPass.SetResult(new S3SyncResult(1, 0, 0, 0, 0, false));
+        }
+        Assert.True(await running);
+        if (!pendingRemoteChange)
+        {
+            var timer = scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer");
+            Assert.True(timer.IsEnabled);
+            Assert.True(timer.Interval <= TimeSpan.FromSeconds(1));
+            await scope.Call<Task>("RunPendingS3LocalChangeSyncAsync");
+        }
+        await Until(() => !changes.HasPendingChanges && !scope.Field<bool>("_s3SyncBusy"));
+        Assert.Equal(2, sync.SyncCount);
+        Assert.False(scope.Field<DispatcherTimer>("_s3LocalChangeSyncTimer").IsEnabled);
+    });
+
     [Fact]
     public Task RemotePushSyncBypassesRoutineCooldown_RunsWhileReading_AndCoalescesWhileBusy() => Run(async () =>
     {

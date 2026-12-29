@@ -258,7 +258,7 @@ internal sealed partial class OfficialCloudQaObjectStore :
                     var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
                     ObserveVersion(key, metadata.ETag);
                     _observedObjects[key] = metadata;
-                    rows.Add(new(key, modified, metadata.Bytes) { ETag = metadata.ETag });
+                    rows.Add(new(key, modified, metadata.Bytes) { ETag = metadata.ETag, Protected = item.Protected });
                     cursor = key;
                 }
                 if (payload.NextCursor is null)
@@ -387,7 +387,9 @@ internal sealed partial class OfficialCloudQaObjectStore :
                 _confirmedBlobKeys[key] = 0;
                 return;
             }
-            var operation = await _upload.FindCheckpointAsync(scope, key, remote is null, remote?.ETag, token);
+            var checkpoint = await _upload.FindCheckpointInfoAsync(scope, key, remote is null, remote?.ETag, token);
+            var operation = checkpoint?.OperationId;
+            var deltaCommit = _deltaCommits.GetValueOrDefault(key);
             // Blob keys name immutable content. A newer snapshot shares a
             // device key even when its contents differ; never resume stale
             // snapshot ciphertext or advance a new baseline on an old upload.
@@ -399,6 +401,14 @@ internal sealed partial class OfficialCloudQaObjectStore :
                 // only this reconciled mutable retry may replace the observation.
                 remote = await HeadAsync(scope, key, token, refreshAfterOwnAbort: true, priorVersion: remote?.ETag,
                     publishedUpload: published);
+                if (deltaCommit is not null && checkpoint?.DeltaCommitFingerprint == CloudWorkerResume.CommitFingerprint(deltaCommit))
+                {
+                    // The old upload may already own this ID, even if registration's
+                    // response was lost. A published head needs a fresh merge pass.
+                    if (published is not null)
+                        throw new SyncConflictException(UiText.Get("云端引用或上传已变化，请重新同步后再回收。"));
+                    throw DeltaCommitConflict();
+                }
                 operation = null;
             }
             if (operation is null)
@@ -416,13 +426,14 @@ internal sealed partial class OfficialCloudQaObjectStore :
             Func<Guid, CancellationToken, Task>? registerReferences = !blob && _safeReclamation
                 ? async (uploadId, ct) =>
                 {
-                    await RegisterSnapshotReferencesAsync(scope, key, uploadId, ct);
+                    await RegisterSnapshotReferencesAsync(scope, key, uploadId, deltaCommit, ct);
                     registeredUpload = uploadId;
                 }
                 : null;
-            try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token, registerReferences); }
+            try { await _upload.CommitAsync(scope, operation.Value, key, remote is null, remote?.ETag, token, registerReferences, deltaCommit); }
             catch (CloudUploadTerminatedException)
             {
+                if (registeredUpload is not null && deltaCommit is not null) throw DeltaCommitConflict();
                 // Commit removed only the terminal spool. Re-stage this caller's current
                 // ciphertext under a fresh operation; never loop on the old upload ID.
                 var replacement = await _upload.StageAsync(scope, key, remote is null, remote?.ETag, async (path, ct) =>
@@ -433,7 +444,7 @@ internal sealed partial class OfficialCloudQaObjectStore :
                     await input.CopyToAsync(file, ct);
                     await file.FlushAsync(ct);
                 }, token);
-                await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token, registerReferences);
+                await _upload.CommitAsync(scope, replacement, key, remote is null, remote?.ETag, token, registerReferences, deltaCommit);
             }
             _observedVersions.TryRemove(key, out _);
             _observedObjects.TryRemove(key, out _);

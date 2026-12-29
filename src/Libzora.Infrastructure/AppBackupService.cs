@@ -85,7 +85,7 @@ public sealed partial class AppBackupService
 
     // Isolated cloud exports reuse the in-memory user key without writing it to the scratch profile.
     internal async Task<AppBackupExportResult> ExportEncryptedAsync(string destinationPath, string encryptionKey,
-        CancellationToken cancellationToken, IProgress<AppBackupProgress>? progress = null)
+        CancellationToken cancellationToken, IProgress<AppBackupProgress>? progress = null, bool libraryOnly = false)
     {
         if (string.IsNullOrWhiteSpace(encryptionKey)) throw new SyncEncryptionKeyRequiredException();
         void Report(double fraction, string message, long? completedBytes = null, long? totalBytes = null, bool indeterminate = false) =>
@@ -109,7 +109,7 @@ public sealed partial class AppBackupService
             await NormalizeSnapshotPathsAsync(databaseSnapshotPath, cancellationToken);
             Report(0.06, "正在整理书籍文件…", indeterminate: true);
             var summary = await ReadLibrarySummaryAsync(databaseSnapshotPath, cancellationToken);
-            var settings = await BuildExportSettingsAsync(cancellationToken);
+            var settings = libraryOnly ? null : await BuildExportSettingsAsync(cancellationToken);
             var manifest = new BackupManifest
             {
                 Format = BackupFormat,
@@ -179,7 +179,7 @@ public sealed partial class AppBackupService
                     await AddFileEntryAsync(archive, file.Path, file.Entry, cancellationToken, expected,
                         onBytesCopied: bytes => ReportCopied(bytes));
                 }
-                await AddJsonEntryAsync(archive, SettingsEntryName, settings, cancellationToken);
+                if (settings is not null) await AddJsonEntryAsync(archive, SettingsEntryName, settings, cancellationToken);
             }
             ReportCopied(0, force: true);
             Report(0.97, "正在写入加密备份文件…", totalBytes > 0 ? totalBytes : null, totalBytes > 0 ? totalBytes : null);
@@ -203,11 +203,19 @@ public sealed partial class AppBackupService
     public Task<AppBackupImportResult> ImportAsync(string sourcePath, CancellationToken cancellationToken = default,
         IProgress<AppBackupProgress>? progress = null) => ImportValidatedAsync(sourcePath, null, cancellationToken, progress);
 
+    internal sealed record RestoredPreferences(AppSettings? App, DateTimeOffset? UpdatedAt, string? BaselineMarker);
+    internal sealed record CloudRestoreImport(string DataDirectory,
+        Func<CancellationToken, Task<RestoredPreferences>> ValidateAsync,
+        Func<CancellationToken, Task<IDisposable?>> AcquireOwnerAsync);
+
     internal async Task<AppBackupImportResult> ImportValidatedAsync(string sourcePath,
-        Func<CancellationToken, Task>? validateBeforeReplace, CancellationToken cancellationToken,
+        CloudRestoreImport? restore, CancellationToken cancellationToken,
         IProgress<AppBackupProgress>? progress = null)
     {
-        var encryptionKey = await RequireEncryptionKeyAsync(cancellationToken);
+        if (restore is not null && !string.Equals(Path.GetFullPath(restore.DataDirectory), Path.GetFullPath(_paths.Data),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidOperationException(UiText.Get("请先同步书库，再刷新历史快照。"));
+        var encryptionKey = await RequireEncryptionKeyAsync(cancellationToken, initializeIfMissing: restore is null);
         void Report(double fraction, string message) =>
             progress?.Report(new AppBackupProgress(fraction, message));
         Report(0, "正在读取备份文件…");
@@ -274,19 +282,22 @@ public sealed partial class AppBackupService
                 await staged.OpenAsync(cancellationToken);
                 await ReaderRecoveryEpoch.RotateForImportAsync(staged, cancellationToken);
             }
-            backupSettings = await ReadBackupSettingsAsync(
+            // A history archive comes from a scratch library. Its connection defaults
+            // must never replace, move or re-encrypt the device's protected profiles.
+            backupSettings = restore is not null ? null : await ReadBackupSettingsAsync(
                 Path.Combine(stagingRoot, SettingsEntryName.Replace('/', Path.DirectorySeparatorChar)),
                 cancellationToken);
-
+            using var settingsLease = restore is null ? null : await SettingsWriteLock.AcquireAsync(_paths, cancellationToken);
             var currentAiSettings = await _aiSettingsStore.LoadAsync(cancellationToken);
             var currentKindleEmailSettings = await _kindleEmailSettingsStore.LoadAsync(cancellationToken);
-            var currentS3Settings = await _s3SyncSettingsStore.LoadAsync(cancellationToken);
+            var currentS3Settings = await _s3SyncSettingsStore.LoadAsync(cancellationToken, initializeIfMissing: false);
             var importedAiSettings = BuildImportedAiSettings(backupSettings?.Ai, currentAiSettings);
             var importedKindleEmailSettings = BuildImportedKindleEmailSettings(
                 backupSettings?.KindleEmail,
                 currentKindleEmailSettings);
             // Account-bound connections and the local key never travel with a portable library.
-            var importedS3Settings = _accountScopedSync ? null : BuildImportedS3Settings(backupSettings?.S3, currentS3Settings);
+            var importedS3Settings = _accountScopedSync || backupSettings is null
+                ? null : BuildImportedS3Settings(backupSettings.S3, currentS3Settings);
 
             var stagedCoversPath = Path.Combine(stagingRoot, "covers");
             var stagedReadingMaterialCoversPath = Path.Combine(stagingRoot, ReadingMaterialCoversDirectory);
@@ -298,7 +309,7 @@ public sealed partial class AppBackupService
 
             // A cloud restore can have spent minutes preparing its archive. The
             // root writer lock is held here; do not erase edits made since preview.
-            if (validateBeforeReplace is not null) await validateBeforeReplace(cancellationToken);
+            var preferences = restore is null ? null : await restore.ValidateAsync(cancellationToken);
             var baselineResetMarker = Path.Combine(_paths.Data, PendingSyncBaselineResetFileName);
             var previousBaselineMarker = File.Exists(baselineResetMarker)
                 ? await File.ReadAllTextAsync(baselineResetMarker, cancellationToken) : null;
@@ -306,10 +317,13 @@ public sealed partial class AppBackupService
             var journal = new ImportJournal
             {
                 StagingDirectory = Path.GetFileName(stagingRoot),
-                OriginalPaths = ManagedImportPaths.Where(name => PathExists(Path.Combine(_paths.Data, name))).ToList(),
                 ReplaceReadingMaterialCovers = hasReadingMaterialCovers,
+                PreserveConnections = backupSettings is null,
+                PreserveSyncSettings = importedS3Settings is null,
+                ReplaceAppSettings = preferences?.App is not null,
                 PreviousBaselineResetMarker = previousBaselineMarker
             };
+            journal.OriginalPaths = ReplacementPaths(journal).Where(name => PathExists(Path.Combine(_paths.Data, name))).ToList();
             var retainRollback = false;
             var importCommitted = false;
             var replacementStarted = false;
@@ -321,31 +335,39 @@ public sealed partial class AppBackupService
                 // and completes the reset before detecting deletions.
                 await File.WriteAllTextAsync(
                     baselineResetMarker,
-                    DateTimeOffset.UtcNow.ToString("O"),
+                    preferences?.BaselineMarker ?? DateTimeOffset.UtcNow.ToString("O"),
                     cancellationToken);
                 await CreateDatabaseSnapshotAsync(
                     Path.Combine(rollbackRoot, "libzora.db"),
                     cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                journal.Phase = ImportPhase.Replacing;
-                await WriteImportJournalAsync(rollbackRoot, journal, cancellationToken);
-                replacementStarted = true;
                 Report(0.9, "正在还原书库…");
-                MoveCurrentDataToRollback(rollbackRoot, journal);
-                Directory.Move(stagedLibraryPath, _paths.Library);
-                Directory.Move(stagedCoversPath, _paths.Covers);
-                if (hasReadingMaterialCovers)
-                    Directory.Move(stagedReadingMaterialCoversPath, Path.Combine(_paths.Data, ReadingMaterialCoversDirectory));
-                Directory.Move(stagedTrashPath, _paths.Trash);
-                await ReplaceDatabaseFromSnapshotAsync(stagedDatabasePath, cancellationToken);
+                using (restore is null ? null : await restore.AcquireOwnerAsync(cancellationToken))
+                {
+                    journal.Phase = ImportPhase.Replacing;
+                    await WriteImportJournalAsync(rollbackRoot, journal, cancellationToken);
+                    replacementStarted = true;
+                    MoveCurrentDataToRollback(rollbackRoot, journal);
+                    Directory.Move(stagedLibraryPath, _paths.Library);
+                    Directory.Move(stagedCoversPath, _paths.Covers);
+                    if (hasReadingMaterialCovers)
+                        Directory.Move(stagedReadingMaterialCoversPath, Path.Combine(_paths.Data, ReadingMaterialCoversDirectory));
+                    Directory.Move(stagedTrashPath, _paths.Trash);
+                    await ReplaceDatabaseFromSnapshotAsync(stagedDatabasePath, cancellationToken);
 
-                await _aiSettingsStore.SaveAsync(importedAiSettings, cancellationToken);
-                await _kindleEmailSettingsStore.SaveAsync(importedKindleEmailSettings, cancellationToken);
-                if (importedS3Settings is not null)
-                    await _s3SyncSettingsStore.SaveAsync(currentS3Settings.DeviceId, importedS3Settings, cancellationToken);
-                journal.Phase = ImportPhase.Committed;
-                await WriteImportJournalAsync(rollbackRoot, journal, cancellationToken);
-                importCommitted = true;
+                    if (!journal.PreserveConnections)
+                    {
+                        await _aiSettingsStore.SaveAsync(importedAiSettings, cancellationToken);
+                        await _kindleEmailSettingsStore.SaveAsync(importedKindleEmailSettings, cancellationToken);
+                    }
+                    if (importedS3Settings is not null)
+                        await _s3SyncSettingsStore.SaveAsync(currentS3Settings.DeviceId, importedS3Settings, cancellationToken);
+                    if (preferences?.App is { } app)
+                        await new AppSettingsStore(_paths).SaveUnderLockAsync(app, cancellationToken, preferences.UpdatedAt);
+                    journal.Phase = ImportPhase.Committed;
+                    await WriteImportJournalAsync(rollbackRoot, journal, cancellationToken);
+                    importCommitted = true;
+                }
                 Report(1, "备份已恢复。");
 
                 return new AppBackupImportResult(
@@ -366,7 +388,7 @@ public sealed partial class AppBackupService
                         // Cancellation of the import must never cancel recovery.
                         await RestoreImportAsync(_paths, rollbackRoot, journal, CancellationToken.None);
                     }
-                    RestoreBaselineResetMarker(_paths, journal);
+                    if (!importCommitted) RestoreBaselineResetMarker(_paths, journal);
                 }
                 catch (Exception rollbackException)
                 {
@@ -391,9 +413,9 @@ public sealed partial class AppBackupService
     public async Task EnsureEncryptionConfiguredAsync(CancellationToken cancellationToken = default) =>
         _ = await RequireEncryptionKeyAsync(cancellationToken);
 
-    private async Task<string> RequireEncryptionKeyAsync(CancellationToken cancellationToken)
+    private async Task<string> RequireEncryptionKeyAsync(CancellationToken cancellationToken, bool initializeIfMissing = true)
     {
-        var stored = await _s3SyncSettingsStore.LoadAsync(cancellationToken);
+        var stored = await _s3SyncSettingsStore.LoadAsync(cancellationToken, initializeIfMissing);
         if (string.IsNullOrWhiteSpace(stored.Settings.EncryptionKey)) throw new SyncEncryptionKeyRequiredException();
         return stored.Settings.EncryptionKey;
     }

@@ -153,6 +153,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests : IDisposable
         public bool WeakVersions;
         public bool SupportsRevisionedCleanup { get; set; }
         public bool FailCleanup, ConflictCleanup;
+        public string? ProtectedHead { get; set; }
         public Func<Task>? BeforeHead, BeforeSnapshotPut;
         public void InjectCopy(string fromKey, string toKey, DateTimeOffset modified) =>
             _objects[toKey] = (_objects[fromKey].Data.ToArray(), modified);
@@ -162,7 +163,9 @@ public sealed partial class OfficialCloudPresenceOptimizationTests : IDisposable
             .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => new SyncObjectMetadata(pair.Key, pair.Value.Modified, pair.Value.Data.Length)
-                { ETag = (WeakVersions ? "W/" : "") + Convert.ToHexString(SHA256.HashData(pair.Value.Data)) })
+                { ETag = (WeakVersions ? "W/" : "") + (pair.Key.EndsWith("/snapshot.bin", StringComparison.Ordinal)
+                    ? $"\"{new Guid(SHA256.HashData(pair.Value.Data).AsSpan(0, 16)):N}\""
+                    : Convert.ToHexString(SHA256.HashData(pair.Value.Data))) })
             .ToArray();
         public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken token)
         {
@@ -182,7 +185,10 @@ public sealed partial class OfficialCloudPresenceOptimizationTests : IDisposable
         {
             RevisionLists++;
             if (FailCleanup) throw new IOException("Synthetic cleanup failure.");
-            return Task.FromResult(new SyncVersionedListing(_revision.ToString(), Metadata(prefix)));
+            var objects = Metadata(prefix);
+            if (ProtectedHead is not null)
+                objects = objects.Select(item => item with { Protected = item.Key == ProtectedHead }).ToArray();
+            return Task.FromResult(new SyncVersionedListing(_revision.ToString(), objects));
         }
         public Task<string> DeleteBatchIfRevisionAsync(IReadOnlyList<string> keys, string expectedRevision, CancellationToken token)
         {

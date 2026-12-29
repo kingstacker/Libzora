@@ -14,6 +14,24 @@ public sealed partial class S3SyncService
     private string DeltaOutboxPath(string scope, string device) =>
         Path.Combine(SnapshotCacheDirectory, SnapshotCacheStem(scope, device) + "-outbox.bin");
 
+    private async Task UploadSnapshotWithCommitRetryAsync(ISyncObjectStore store, S3SyncSettings settings,
+        S3SyncSnapshot snapshot, S3SyncState state, bool allowReclamation, CancellationToken token)
+    {
+        try
+        {
+            await UploadSnapshotAsync(store, settings, snapshot, token, allowReclamation, state);
+        }
+        catch (SyncConflictException error) when (settings.Provider == SyncProvider.OfficialCloud
+            && error.InnerException is OfficialCloudQaObjectStore.DeltaCommitAlreadyUsedException)
+        {
+            // The encrypted segment authenticates the ID. Rebuild it and its
+            // references exactly once, retaining the store's original ETag fence.
+            File.Delete(DeltaOutboxPath(DeltaScope(settings), snapshot.DeviceId));
+            snapshot.PublishedDeltaHead = null;
+            await UploadSnapshotAsync(store, settings, snapshot, token, allowReclamation, state);
+        }
+    }
+
     private async Task SaveDeltaOutboxAsync(string path, string? parent, CloudDeltaHead head,
         byte[] ciphertext, string encryptionKey, S3SyncSnapshot current, string? peers, CancellationToken token)
     {

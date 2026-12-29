@@ -102,7 +102,8 @@ public sealed partial class S3SyncService
         ISyncObjectStore store,
         S3SyncSettings settings,
         CancellationToken token,
-        IProgress<AppBackupProgress>? progress = null, S3SyncSnapshot? selected = null)
+        IProgress<AppBackupProgress>? progress = null, S3SyncSnapshot? selected = null,
+        Action<IReadOnlyList<S3SyncSnapshot>>? restorePreferences = null)
     {
         progress?.Report(new AppBackupProgress(0, UiText.Get("正在准备官方云备份…"), IsIndeterminate: true));
         var snapshots = await ListSnapshotObjectsAsync(store, settings, token);
@@ -174,7 +175,8 @@ public sealed partial class S3SyncService
                 var completed = current > 0 ? current : estimatedDownloadBytes;
                 progress.Report(new AppBackupProgress(0.75, UiText.Get("正在下载云端书籍…"), completed, completed));
             }
-            await ApplyRemoteSettingsAsync(local.Settings!, remotes, state, token);
+            if (restorePreferences is not null) restorePreferences(remotes);
+            else await ApplyRemoteSettingsAsync(local.Settings!, remotes, state, token);
             return estimatedDownloadBytes > 0;
         }
         finally { ResetEncryptionSession(); }

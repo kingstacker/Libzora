@@ -123,7 +123,8 @@ public sealed partial class S3SyncSettingsStore
                     || (!string.IsNullOrEmpty(persisted.ProtectedWebDavPassword) && settings.WebDavPassword.Length == 0)))
                 settings = settings with { Enabled = false };
 
-            if (!_readOnlyLegacy && !string.Equals(deviceId, persisted.DeviceId, StringComparison.Ordinal))
+            // Non-initializing reads can run under SettingsWriteLock during a guarded import.
+            if (initializeIfMissing && !_readOnlyLegacy && !string.Equals(deviceId, persisted.DeviceId, StringComparison.Ordinal))
                 await SaveFileAsync(deviceId, settings, cancellationToken, persisted.ActivationBinding, persisted.LibrarySyncConfirmed);
             return new S3SyncStoredSettings(deviceId, settings)
             {

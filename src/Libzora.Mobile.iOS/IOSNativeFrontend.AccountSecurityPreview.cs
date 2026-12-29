@@ -11,6 +11,7 @@ internal sealed partial class IOSNativeFrontend
     private AccountUser? _securityPreviewUser = new(Guid.NewGuid(), "security_preview",
         "security@example.invalid", true, AppleLinked: true, HasPassword: true);
     private bool _previewDeletionPending;
+    private int _previewAccountValidations;
     private string? _securityPreviewAvatar;
     private const string SecurityPreviewPassword = "fictional-ui-password";
 
@@ -21,6 +22,13 @@ internal sealed partial class IOSNativeFrontend
         switch (command)
         {
             case "settings.account.get":
+                if (_securityPreviewUser is not null && Flag(args, "validateSession")
+                    && Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-account-refresh"))
+                {
+                    var attempt = Interlocked.Increment(ref _previewAccountValidations);
+                    if (attempt % 2 == 0) throw new InvalidOperationException(UiText.Get("账号服务暂时不可用，请稍后重试。"));
+                    _securityPreviewUser = _securityPreviewUser with { Username = $"reader_{attempt}", EmailVerified = attempt % 4 == 1 };
+                }
                 if (PreviewDeletionEnabled && _securityPreviewUser is not null)
                     _securityPreviewUser = _securityPreviewUser with { AppleLinked = false };
                 return SecurityPreviewStatus();
@@ -84,9 +92,17 @@ internal sealed partial class IOSNativeFrontend
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
                 return Data(("message", AccountRemovalText.For(0).Disabled));
             case "settings.account.logout":
+            {
+                var scope = ExpectedAccountScope(args);
+                if (scope.AccountId != _securityPreviewUser?.Id || scope.Region != AccountRegion.International
+                    || scope.SessionGeneration != 0 || scope.ServerUrl != SecurityPreviewStatus().ServerUrl)
+                    throw new InvalidOperationException(UiText.Get("请求已取消。"));
                 _securityPreviewUser = null;
                 Publish(Data(("type", "accountChanged"), ("account", SecurityPreviewStatus())));
-                return Data(("message", UiText.Get("已退出登录。")));
+                var offline = Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-offline-logout");
+                if (offline) await Task.Delay(500); // Local sign-out reaches the view first.
+                return AccountLogoutResult(!offline);
+            }
             case "settings.membership.officialCloudStatus" when Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-cloud-usage"):
             {
                 var now = DateTimeOffset.UtcNow;
@@ -114,6 +130,7 @@ internal sealed partial class IOSNativeFrontend
         Foundation.NSProcessInfo.ProcessInfo.Arguments.Contains("--libzora-test-account-deletion");
 
     private AccountStatus SecurityPreviewStatus() => new("https://accounts.example.test", _securityPreviewUser,
-        _securityPreviewUser is null ? null : DateTimeOffset.UtcNow.AddDays(1), AccountRegion.International);
+        _securityPreviewUser is null ? null : DateTimeOffset.UtcNow.AddDays(1), AccountRegion.International)
+        { SessionGeneration = _securityPreviewUser is null ? 1 : 0 };
 }
 #endif

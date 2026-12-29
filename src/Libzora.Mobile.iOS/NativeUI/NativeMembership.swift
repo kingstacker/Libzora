@@ -7,7 +7,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     let membershipReadKey: NativeMembershipReadKey
     let paidCatalogAvailable: Bool
     var onSignOut: (() -> Void)?
-    var onRefreshAccount: (() -> Void)? = nil
+    let onRefreshAccount: () async -> Void
     var signingOut = false
     var accountStatus = ""
     @ViewBuilder var middleSections: () -> MiddleSections
@@ -22,7 +22,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     @State private var loadGeneration = 0
     @State private var task: Task<Void, Never>?
     private enum ConfirmationAlert {
-        case kick(AccountDevice)
+        case kick(AccountDevice, scope: NativeAccountScope)
         case exportCloud(scope: NativeAccountScope, end: Date, retained: Bool)
 
         var title: String {
@@ -193,7 +193,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                                         accountStatus: accountStatus,
                                         membershipBadge: headerBadge(at: headerNow),
                                         membershipExpiry: headerExpiry(at: headerNow),
-                                        refresh: { requestMembershipRead(); onRefreshAccount?(); perform { await refresh() } }, signOut: onSignOut)
+                                        refresh: refreshAccount, signOut: onSignOut)
                 }
             }
             Section {
@@ -268,7 +268,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 }
             }
             Section(devicesSectionHeader) {
-                if let details {
+                if let details, let scope = detailsScope, store.account?.scope == scope {
                     HStack(alignment: .center, spacing: 12) {
                         Text(deviceCapacity).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
                             .accessibilityIdentifier("membership.devices.capacity")
@@ -291,7 +291,8 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     }
                     ForEach(activeDevices) { device in
                         NativeDeviceRow(device: device, current: device.deviceId == details.currentDeviceId) {
-                            confirmationAlert = .kick(device)
+                            guard store.account?.scope == scope else { return }
+                            confirmationAlert = .kick(device, scope: scope)
                         }
                     }
                 } else if isMembershipFailed {
@@ -341,8 +342,8 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                isPresented: Binding(get: { confirmationAlert != nil }, set: { if !$0 { confirmationAlert = nil } }),
                presenting: confirmationAlert) { alert in
             switch alert {
-            case .kick(let device):
-                Button(L("退出登录"), role: .destructive) { kick(device) }
+            case .kick(let device, let scope):
+                Button(L("退出登录"), role: .destructive) { kick(device, scope: scope) }
                     .accessibilityIdentifier("membership.kick.confirm")
                 Button(L("取消"), role: .cancel) {}
             case .exportCloud(let scope, let end, let retained):
@@ -354,7 +355,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
             }
         } message: { alert in
             switch alert {
-            case .kick(let device):
+            case .kick(let device, _):
                 Text(L("“{0}”会退出登录并释放设备名额。", device.name))
             case .exportCloud:
                 Text(L("将从云端打包并导出加密备份文件，不会修改本机书库。"))
@@ -617,6 +618,16 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
     }
 
+    private func refreshAccount() {
+        guard !busy, !signingOut else { return }
+        requestMembershipRead()
+        perform {
+            async let devices: Void = refresh()
+            await onRefreshAccount()
+            await devices
+        }
+    }
+
     private func refresh() async {
         loadGeneration += 1
         let generation = loadGeneration
@@ -646,13 +657,14 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     }
 
     private func perform(_ operation: @escaping () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, let scope = store.account?.scope else { return }
         busy = true
         task = Task {
             defer { busy = false }
+            guard !Task.isCancelled, store.account?.scope == scope else { return }
             do { try await operation() }
             catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled, store.account?.scope == scope {
                     loadState = .unavailable
                     status = error.localizedDescription
                 }
@@ -660,12 +672,16 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
     }
 
-    private func kick(_ device: AccountDevice) {
+    private func kick(_ device: AccountDevice, scope: NativeAccountScope) {
         confirmationAlert = nil
+        guard !signingOut, detailsScope == scope, store.account?.scope == scope else { return }
         perform {
-            let _: MessageResult = try await store.request("settings.membership.kick", ["deviceId": device.deviceId])
+            var arguments = scope.bridgeArguments
+            arguments["deviceId"] = device.deviceId
+            let _: MessageResult = try await store.request("settings.membership.kick", arguments)
+            guard !Task.isCancelled, store.account?.scope == scope else { return }
             try await store.reloadAccount()
-            if store.account?.isLoggedIn == true { await refresh() }
+            if !Task.isCancelled, store.account?.scope == scope { await refresh() }
         }
     }
 }

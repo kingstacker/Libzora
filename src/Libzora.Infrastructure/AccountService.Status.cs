@@ -1,9 +1,70 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
 public sealed partial class AccountService
 {
+    // Only the active connection that was locked on first load can be retried.
+    // A successful selection, login or local clear supersedes this attempt.
+    private RegionalAccountConnection? _lockedSession;
+
+    private async Task LoadAsync(CancellationToken token)
+    {
+        if (_localClearPending)
+        {
+            try { _connections = await _store.SaveAsync(_region, _connections, token, newAuthentication: false); _localClearPending = false; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException) { }
+        }
+        var recovered = false;
+        if (!_loaded)
+        {
+            (_region, _connections) = await _store.LoadAsync(token);
+            if (_connections.GetValueOrDefault(_region) is { SecretUnavailable: true } locked)
+                _lockedSession = locked;
+            foreach (var region in _connections.Keys.ToArray())
+                _connections[region] = ResolveConnection(region, _connections[region]);
+            var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
+            _connections[_region] = connection;
+            _serverUrl = connection.ServerUrl; _session = connection.Session;
+            AdvanceAccountSession();
+            _loaded = true;
+        }
+        else if (_lockedSession is { } pending)
+        {
+            var latest = await _store.RetryLockedSessionAsync(_region, pending, token);
+            if (latest is not { SecretUnavailable: true }) _lockedSession = null;
+            if (latest?.Session is not null)
+            {
+                var connection = ResolveConnection(_region, latest);
+                _connections[_region] = connection;
+                _serverUrl = connection.ServerUrl;
+                _session = connection.Session;
+                _pendingRegistration = null;
+                _pendingPasswordReset = null;
+                AdvanceAccountSession();
+                recovered = true;
+            }
+        }
+        if (_session is { } session)
+        {
+            var malformed = session.User is null || session.Region != _region || session.Token is not { Length: 43 }
+                || !session.Token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
+                || session.User.Id == Guid.Empty || !AccountValidation.IsUsername(session.User.Username);
+            if (malformed || session.ExpiresAt <= _clock.GetUtcNow())
+                await InvalidateAsync(token, expiredNaturally: !malformed);
+        }
+        if (_session is null)
+        {
+            var connection = ResolveConnection(_region, _connections.GetValueOrDefault(_region));
+            _connections[_region] = connection;
+            _serverUrl = connection.ServerUrl;
+        }
+        if (recovered && _session is not null) NotifyStatusChanged();
+        else _ = Status();
+    }
+
     public async Task<AccountStatus> GetStatusAsync(bool validateSession = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

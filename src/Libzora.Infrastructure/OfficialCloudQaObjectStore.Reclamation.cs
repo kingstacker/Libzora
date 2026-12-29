@@ -91,22 +91,31 @@ internal sealed partial class OfficialCloudQaObjectStore
         }
     }
 
-    private async Task RegisterSnapshotReferencesAsync(AccountChangeScope scope, string key, Guid uploadId, CancellationToken token)
+    private async Task RegisterSnapshotReferencesAsync(AccountChangeScope scope, string key, Guid uploadId, string? deltaCommit, CancellationToken token)
     {
         if (!key.EndsWith("/snapshot.bin", StringComparison.Ordinal)) return; // recovery.bin is not a library snapshot.
         if (!_snapshotReferences.TryGetValue(key, out var references)) throw InvalidWire();
         var protocol = VerifiedDeltaProtocol();
-        var commitId = protocol == 7
-            ? _deltaCommits.TryGetValue(key, out var pending) && IsLowerHex32(pending)
-                ? pending : throw new InvalidDataException("Official cloud delta commit was not staged.")
-            : null;
+        if (protocol == 7 && !IsLowerHex32(deltaCommit))
+            throw new InvalidDataException("Official cloud delta commit was not staged.");
+        var commitId = protocol == 7 ? deltaCommit : null;
         using var content = ReclamationContent(new CloudReferencesWire(uploadId, references.References, references.Compatible,
             protocol == 7 ? 7 : null, commitId, RestoreEpoch == 0 ? null : RestoreEpoch,
             _restoreCursor, _restoreSource), CloudReclamationJson.Default.CloudReferencesWire);
         using var response = await _accounts.SendOfficialCloudUploadControlAsync(scope, _controlOrigin, HttpMethod.Post,
             "uploads/references", content, token, syncGeneration: _product ? _settings.OfficialCloudGeneration : null);
+        // Older checkpoints have no local commit binding. Only this precise
+        // registration failure permits rebuilding the encrypted delta in place.
+        if (protocol == 7 && response.StatusCode == HttpStatusCode.Conflict
+            && response.Headers.TryGetValues("X-Libzora-Error", out var codes) && codes.FirstOrDefault() == "cloud_delta_commit_conflict")
+            throw DeltaCommitConflict();
         RequireReclamationStatus(response);
     }
+
+    internal sealed class DeltaCommitAlreadyUsedException() : Exception("Cloud delta commit ID already bound to another upload.");
+
+    private static SyncConflictException DeltaCommitConflict() =>
+        new(UiText.Get("云端引用或上传已变化，请重新同步后再回收。"), new DeltaCommitAlreadyUsedException());
 
     public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken token)
     {
@@ -124,7 +133,7 @@ internal sealed partial class OfficialCloudQaObjectStore
                 throw InvalidWire();
             ValidateKey(key);
             var metadata = ValidateRemoteObject(item.Bytes, item.ETag);
-            rows.Add(new(key, modified, metadata.Bytes) { ETag = metadata.ETag });
+            rows.Add(new(key, modified, metadata.Bytes) { ETag = metadata.ETag, Protected = item.Protected });
         }
         return new(wire.Revision!, rows);
     }

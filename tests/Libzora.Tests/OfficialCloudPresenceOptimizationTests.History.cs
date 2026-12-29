@@ -11,9 +11,11 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         public long RestoreEpoch { get; private set; }
         public long WriteEpoch => _restoring ? RestoreEpoch + 1 : RestoreEpoch;
         public bool TrackHistory;
+        public Guid? ProtectedVersion { get; private set; }
         private bool _restoring;
         public Task<CloudHistoryView> HistoryAsync(CloudHistoryAction? action, CancellationToken token)
         {
+            if (action?.Action == "protect") ProtectedVersion = action.Id;
             if (action?.Action == "delete") _history.RemoveAll(x => x.Id == action.Id);
             return Task.FromResult(new CloudHistoryView(DeltaCursor, RestoreEpoch, 0, _history.ToArray()));
         }
@@ -32,14 +34,30 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
             {
                 if (!_objects.TryGetValue(item, out var prior)) continue;
                 var id = Guid.NewGuid();
-                var archived = $"libzora/history/{id:N}.bin";
+                var root = item[..item.LastIndexOf("/devices/", StringComparison.Ordinal)];
+                var archived = $"{root}/history/{id:N}.bin";
                 _objects[archived] = prior;
-                _history.Add(new(id, item.Split('/')[2], archived, prior.Modified, restoring ? "protection" : "auto", prior.Data.Length));
+                _history.Add(new(id, item.Split('/')[^2], archived, prior.Modified, restoring ? "protection" : "auto", prior.Data.Length));
                 if (restoring && item != key) _objects.Remove(item);
             }
             if (restoring) RestoreEpoch++;
             _restoring = false;
         }
+    }
+
+    [Fact]
+    public async Task CursorResetStillProtectsTheRemoteHeadBeforeBulkImport()
+    {
+        var a = await NewCloud();
+        var prior = Guid.ParseExact(a.Store.SnapshotVersionTag(a.OwnKey)!.Trim('"'), "N");
+        var files = Enumerable.Range(0, 10).Select(i => Path.Combine(_root, $"batch-{i}.txt")).ToArray();
+        foreach (var file in files) await File.WriteAllTextAsync(file, Path.GetFileName(file));
+        await a.Library.ImportAsync(files);
+        await a.EditState(state => state.DeltaCursor = 0);
+        a.Store.ForceReset = true;
+        Assert.False((await a.Sync()).IsPartial);
+        Assert.True(a.Store.FeedReads > 0);
+        Assert.Equal(prior, a.Store.ProtectedVersion);
     }
 
     [Fact]

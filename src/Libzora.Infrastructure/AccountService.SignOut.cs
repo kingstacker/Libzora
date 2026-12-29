@@ -15,7 +15,7 @@ public sealed partial class AccountService
             await LoadAsync(cancellationToken);
             if (expectedScope is not null && !MatchesAccountScope(expectedScope))
                 throw new InvalidOperationException(UiText.Get("请求已取消。"));
-            var revoked = true;
+            var revoked = _lockedSession is null; // An unreadable bearer cannot be revoked remotely.
             var previousSession = _session;
             // Stop in-flight and queued account-scoped work before waiting for
             // the network. An offline logout must pause sync immediately too.

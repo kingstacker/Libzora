@@ -73,7 +73,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     /// <summary>Resume the exact ciphertext staged by the engine, not a newly encrypted copy of the source.</summary>
     internal async Task CommitAsync(AccountChangeScope scope, Guid operationId, string key, bool createOnly, string? ifMatch,
-        CancellationToken cancellationToken, Func<Guid, CancellationToken, Task>? beforeUpload = null)
+        CancellationToken cancellationToken, Func<Guid, CancellationToken, Task>? beforeUpload = null, string? deltaCommit = null)
     {
         ValidateArguments(operationId, key, createOnly, ifMatch);
         using var lifetime = new ScopeWatch(_accounts, scope, cancellationToken);
@@ -110,7 +110,13 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     }
                 }
                 else
+                {
+                    // Persist the binding with the upload ID before references can
+                    // reach the server, including when their acknowledgement is lost.
+                    if (deltaCommit is not null)
+                        manifest = manifest with { DeltaCommitFingerprint = CloudWorkerResume.CommitFingerprint(deltaCommit) };
                     state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, preferredPartBytes, token);
+                }
                 // Snapshot references belong to the server upload row, not the client operation ID.
                 // Register only while the upload is still pending and before publishing it.
                 if (state.State == "pending" && beforeUpload is not null)
@@ -208,9 +214,14 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         attempt == 0 ? inlineGrant : null, token);
                     return;
                 }
-                catch (TransientUploadException) when (attempt < 2 && !token.IsCancellationRequested)
+                catch (TransientUploadException error) when (attempt < 2 && !token.IsCancellationRequested)
                 {
-                    MarkLinkSlow();
+                    if (error.RetryAfter is { } delay)
+                    {
+                        if (delay > MaxRecoveryWait) throw;
+                        await Task.Delay(delay, _clock, token);
+                    }
+                    else MarkLinkSlow();
                     var progress = await StatusAsync(scope, uploadId, bytes, token);
                     if (progress.CompletedParts!.Contains(number))
                     {
@@ -461,7 +472,10 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     private static InvalidDataException InvalidWire() => new("Invalid official cloud upload response.");
     private static InvalidDataException InvalidPayload() => new("Official cloud ciphertext no longer matches its local checkpoint.");
     internal static bool IsTransientServiceError(IOException error) => error is TransientUploadException;
-    private sealed class TransientUploadException(string message) : IOException(message);
+    private sealed class TransientUploadException(string message, TimeSpan? retryAfter = null) : IOException(message)
+    {
+        internal TimeSpan? RetryAfter { get; } = retryAfter;
+    }
 }
 
 internal sealed class CloudUploadTerminatedException() : IOException("Official cloud upload checkpoint expired.");

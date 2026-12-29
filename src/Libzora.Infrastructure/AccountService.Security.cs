@@ -16,6 +16,28 @@ public sealed partial class AccountService
             throw new InvalidOperationException("请先登录当前区域的账号。");
     }
 
+    // Serialize the final local replacement with sign-out, sign-in and region changes.
+    // Do not use the presentation status cache here or call account APIs while holding the lease.
+    internal async Task<IDisposable> AcquireCloudRestoreScopeAsync(AccountChangeScope scope, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            await LoadAsync(token);
+            if (scope.SessionGeneration is null || scope.Region != AccountRegion.International
+                || (_dataRegion is { } region && region != scope.Region) || !MatchesAccountScope(scope)
+                || _session is null || _session.ExpiresAt <= _clock.GetUtcNow())
+                throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+            return new RestoreScopeLease(_gate);
+        }
+        catch { _gate.Release(); throw; }
+    }
+
+    private sealed class RestoreScopeLease(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
     /// <summary>A purpose-bound digest for matching device-protected offline perks to the same session after restart.</summary>
     public async Task<string?> GetLocalPerksSessionBindingAsync(AccountChangeScope scope, CancellationToken token = default)
     {

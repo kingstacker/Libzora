@@ -260,9 +260,10 @@ public partial class ReaderPage
         if (_annotations.Find(item => item.Id == id) is not { } annotation) return;
         if (_usesNativeFrontend)
         {
-            var pageNote = _isPdf && ReaderPdfPointAnchor.TryParse(annotation.Fragment, out _, out _);
+            var pdfNote = _isPdf && ReaderPdfPointAnchor.TryParse(annotation.Fragment, out _, out _);
+            var pageNote = pdfNote || IsMangaMode && MangaPointAnchor.TryParse(annotation.Fragment, out _);
             NativeDialogRequested?.Invoke(new NativeReaderDialog(pageNote ? "editPageNote" : "annotation", UiText.Get("批注"),
-                pageNote ? FormatPdfPageTitle(PdfMarkup.Page(annotation.ChapterPath)) : annotation.DisplayQuote,
+                pdfNote ? FormatPdfPageTitle(PdfMarkup.Page(annotation.ChapterPath)) : annotation.DisplayQuote,
                 annotation.Id, annotation.Note, annotation.UnderlineStyle, annotation.Color));
             return;
         }

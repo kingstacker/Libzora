@@ -454,15 +454,15 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             Assert.Equal("12", reader.NativePdfLabel(2));
             NativeReaderDialog? dialog = null;
             reader.NativeDialogRequested += value => dialog = value;
-            reader.NativePlacePdfNote(true);
+            reader.NativePlacePageNote(true);
             var point = host.TranslatePoint(host.GetPageBounds(2).Center, window)!.Value;
             window.MouseDown(point, MouseButton.Left);
             window.MouseUp(point, MouseButton.Left);
             Assert.Equal("pageNote", dialog?.Kind);
             var id = dialog!.AnnotationId!.Value;
-            await reader.NativeSavePdfNoteAsync(id, "remember", "#FFD54F");
+            await reader.NativeSavePageNoteAsync(id, "remember", "#FFD54F");
             await reader.NativeRefreshAnnotationsAsync();
-            var item = Assert.Single(reader.NativePdfNotes());
+            var item = Assert.Single(reader.NativePageNotes());
             Assert.Equal(2, item.Page);
             Assert.Equal("12", item.Label);
             var saved = Assert.Single(await modules.Reader.Data.GetAnnotationsAsync(file.Id));
@@ -470,7 +470,7 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             Assert.InRange(x, .49, .51);
             Assert.InRange(y, .49, .51);
             await reader.NativeJumpPdfPageAsync(3);
-            await reader.NativeJumpPdfNoteAsync(id);
+            await reader.NativeJumpPageNoteAsync(id);
             Assert.Equal(2, host.PageNumber);
             Assert.Equal(id, host.SelectedAnnotationId);
             await reader.PauseAsync();
@@ -480,7 +480,7 @@ public sealed class ReaderLongPressSelectionTests(MobileUiSession session)
             {
                 Assert.NotNull(barrier);
                 await Assert.ThrowsAsync<InvalidOperationException>(() => reader.NativeEditAnnotationAsync(id, "unsaved"));
-                Assert.Equal("remember", Assert.Single(reader.NativePdfNotes()).Note);
+                Assert.Equal("remember", Assert.Single(reader.NativePageNotes()).Note);
             }
             return true;
         }

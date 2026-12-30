@@ -68,14 +68,14 @@ struct MobilePreferences: Codable, Equatable {
     var readerLatinFontFamily = "auto"
     var readerTypographyMode = 0
     var readerLineHeight = 1.75
-    var readerParagraphSpacing = 0.0
+    var readerParagraphSpacing = 0.5
     var readerBodyPadding = 24.0
     var readerPageTabMode = 0
     var readerParagraphIndent = false
     var readerHyphenation = true
     var readerAlignLeft = false
     var readerCjkLatinSpacing = true
-    var readerAvoidWidowsAndOrphans = false
+    var readerAvoidWidowsAndOrphans = true
     var readerVerticalWriting = false
     var readerFlowMode = 1
     var readerTwoPageInLandscape = true
@@ -148,7 +148,8 @@ struct ReaderSnapshot: Decodable, Equatable {
     var pdfPageCount: Int?
     var pdfBack: Bool?
     var pdfForward: Bool?
-    var pdfPlacingNote: Bool?
+    var verticalWriting: Bool?
+    var placingPageNote: Bool?
     var title = ""
     var chapter = ""
     var position = ""

@@ -75,11 +75,13 @@ public partial class ReaderPage
                 BlackBackground = false
             };
         }
+        if (OperatingSystem.IsIOS() && !resolvedManga.Enabled)
+            _publisherVertical = await Task.Run(() => EpubMangaDetector.PrefersVerticalText(session.InitialDocument), cancellationToken);
         // Chapter preparation and manga detection do not depend on the font index.
         await fontsTask;
         cancellationToken.ThrowIfCancellationRequested();
         ApplyInitialMangaSettings(bookFileId, resolvedManga);
-        _layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        _layout = ViewportLayout();
 
         var restore = ResolvePosition(savedProgress);
         if (_jump is null && restore is not null)
@@ -209,6 +211,8 @@ public partial class ReaderPage
                 contentPosition: restore.ContentPosition);
         }
 
+        if (IsMangaMode && MangaPointAnchor.TryParse(_jump?.Fragment, out var noteAnchor))
+            host.RevealMangaNote(noteAnchor);
         _bookmarks.AddRange(await bookmarksTask);
         await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
         ApplyHostAnnotations(host);
@@ -218,7 +222,7 @@ public partial class ReaderPage
         LoadingPanel.IsVisible = false;
         _ready = true;
         // Rotation while opening can arrive after the initial layout but before size events are enabled.
-        if (IsMangaMode && _layout.TwoPageMode != BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape()).TwoPageMode)
+        if (IsMangaMode && _layout.TwoPageMode != ViewportLayout().TwoPageMode)
             await ApplyReaderSettingsAsync();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
@@ -237,6 +241,12 @@ public partial class ReaderPage
         var currentPrefs = _shell.Preferences.Current;
         var hasStoredManga = currentPrefs.TryGetMangaSettings(bookFileId, out var storedManga);
         if (hasStoredManga) resolvedManga = storedManga;
+        if (OperatingSystem.IsIOS())
+            resolvedManga = new MobileMangaBookSettings
+            {
+                Enabled = resolvedManga.Enabled, Direction = resolvedManga.Direction, Zoom = resolvedManga.Zoom,
+                FitMode = resolvedManga.FitMode == 1 ? 1 : 0, TwoPageInLandscape = true
+            };
         var rememberManga = !hasStoredManga && resolvedManga.Enabled;
         if (rememberManga || currentPrefs.GetMangaSettings() != resolvedManga)
         {

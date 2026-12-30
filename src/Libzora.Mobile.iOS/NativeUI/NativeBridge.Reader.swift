@@ -373,7 +373,7 @@ extension NativeStore {
             isPdf: isPdfOnly,
             isManga: preferences.mangaMode,
             verticalWriting: preferences.readerVerticalWriting,
-            twoPageInLandscape: preferences.readerTwoPageInLandscape
+            twoPageInLandscape: preferences.readerTwoPageInLandscape && !isContinuousScroll
         )
         let readingWidth = NativeAdaptiveLayout.readerWidth(
             viewportWidth: contentWidth,

@@ -131,7 +131,7 @@ public partial class ReaderPage
             PauseSpeechForManualNavigation();
             var surface = CreateTransitionSurface();
             var animation = IsPowerSavingActive ? ReaderTransitionPlayer.AnimationNone
-                : ResolveTransitionAnimation(_shell.Preferences.Current.ReaderPageAnimation);
+                : ResolveTransitionAnimation(PageAnimation);
             var visualDirection = MobileReaderPagingPolicy.VisualDirection(
                 direction, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
             transitionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -156,7 +156,7 @@ public partial class ReaderPage
                 contentSwitched.TrySetResult();
                 return true;
             }, transitionToken, durationScale: MobileReaderPagingPolicy.PageAnimationDurationScale(
-                _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation));
+                _usesNativeFrontend, PageAnimation));
             _activeTransitionTask = transitionTask;
             // Unlock the next page turn once content has switched; settle its
             // remaining visual animation before the next navigation starts.

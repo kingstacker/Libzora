@@ -17,7 +17,8 @@ public sealed record NativeReaderState(
     public int PdfPageCount { get; init; }
     public bool PdfBack { get; init; }
     public bool PdfForward { get; init; }
-    public bool PdfPlacingNote { get; init; }
+    public bool VerticalWriting { get; init; }
+    public bool PlacingPageNote { get; init; }
     public NativeReaderSelectionBounds? SelectionBounds { get; init; }
     /// <summary>Changes only for ordinary navigation, never for a search-result jump or reflow.</summary>
     public long NavigationRevision { get; init; }
@@ -309,7 +310,7 @@ public partial class ReaderPage
             return;
         }
 
-        var desired = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        var desired = ViewportLayout();
         if (desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode)
         {
             _ = ApplyReaderSettingsAsync();
@@ -341,7 +342,8 @@ public partial class ReaderPage
             PdfPage = _pdfPage, PdfPageCount = _pdfPageCount,
             PdfBack = _readerHost is NativePdfReaderHost { CanNavigateBack: true },
             PdfForward = _readerHost is NativePdfReaderHost { CanNavigateForward: true },
-            PdfPlacingNote = _placingPdfNote,
+            VerticalWriting = !_isPdf && _layout.VerticalWriting,
+            PlacingPageNote = _placingPageNote,
             NavigationRevision = _nativeNavigationRevision,
             PresentationFrameReady = _nativePresentationFrameReady,
             PresentationFrameRevision = _nativePresentationFrameRevision,

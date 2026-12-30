@@ -310,28 +310,10 @@ struct NativeWelcomeView: View {
                         paperChip(label: L("跟随"), tag: -1, swatch: effectiveColorScheme == .dark ? Color(red: 14 / 255, green: 14 / 255, blue: 14 / 255) : .white)
                         paperChip(label: L("白"), tag: 0, swatch: .white)
                         paperChip(label: L("米"), tag: 1, swatch: Color(red: 244 / 255, green: 242 / 255, blue: 236 / 255))
-                        paperChip(label: L("绿"), tag: 2, swatch: Color(red: 238 / 255, green: 243 / 255, blue: 236 / 255))
                         paperChip(label: L("黑"), tag: 5, swatch: Color(red: 14 / 255, green: 14 / 255, blue: 14 / 255))
                     }
                 }
 
-                HStack(spacing: 12) {
-                    preferenceSegmentRow(
-                        title: L("排版方向"),
-                        options: [(false, L("横排")), (true, L("竖排"))],
-                        selection: store.preferences.readerVerticalWriting
-                    ) { value in
-                        updatePreference { $0.readerVerticalWriting = value }
-                    }
-
-                    preferenceSegmentRow(
-                        title: L("首行缩进"),
-                        options: [(false, L("关")), (true, L("开"))],
-                        selection: store.preferences.readerParagraphIndent
-                    ) { value in
-                        updatePreference { $0.readerParagraphIndent = value }
-                    }
-                }
             }
             .padding(16)
             .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

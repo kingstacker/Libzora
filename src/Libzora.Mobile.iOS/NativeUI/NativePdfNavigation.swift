@@ -11,20 +11,11 @@ struct NativePdfNavigation<Outline: View>: View {
     @State private var useLabel = false
     @State private var calibrating = false
     @State private var printed = ""
-    @State private var notes: [PdfNote]?
     @State private var revision = 0
     @State private var busy = false
     @State private var error: String?
 
-    private struct PdfNote: Decodable, Identifiable {
-        let id: String
-        let page: Int
-        let label: String
-        let quote: String
-        let note: String
-        let color: String
-    }
-
+    private var isManga: Bool { session.state.isManga }
     private var page: Int { session.state.pdfPage ?? 1 }
     private var count: Int { session.state.pdfPageCount ?? 0 }
     private var sessionID: String { session.appearanceSessionId }
@@ -35,18 +26,18 @@ struct NativePdfNavigation<Outline: View>: View {
         VStack(spacing: 0) {
             Picker(L("阅读导航"), selection: $tab) {
                 Text(L("目录")).tag(0)
-                Text(L("缩略图")).tag(1)
+                if !isManga { Text(L("缩略图")).tag(1) }
                 Text(L("批注")).tag(2)
             }
             .pickerStyle(.segmented).padding(.horizontal, 18).padding(.vertical, 8)
-            .accessibilityIdentifier("reader.pdf.tabs")
-            navigationBar
+            .accessibilityIdentifier(isManga ? "reader.manga.tabs" : "reader.pdf.tabs")
+            if !isManga { navigationBar }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20)
             }
             switch tab {
             case 1: thumbnails
-            case 2: annotations
+            case 2: NativePageNotes(store: store, session: session, isManga: isManga, close: close).id(revision)
             default: outline().id(revision)
             }
         }
@@ -102,47 +93,6 @@ struct NativePdfNavigation<Outline: View>: View {
         }.id(revision)
     }
 
-    private var annotations: some View {
-        VStack(spacing: 0) {
-            Button { navigate("reader.pdf.place", ["enabled": true]) } label: {
-                Label(L("添加页面批注"), systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityIdentifier("reader.pdf.addNote")
-            if let notes {
-                if notes.isEmpty {
-                    Text(L("本书暂无批注")).foregroundStyle(.secondary).frame(maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(notes) { item in
-                                Button { navigate("reader.pdf.noteJump", ["id": item.id]) } label: {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        RoundedRectangle(cornerRadius: 2)
-                                            .fill(NativeHighlightPalette.color(for: item.color) ?? .primary)
-                                            .frame(width: 3)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(item.label == String(item.page) ? L("第 {0} 页", item.page) : "\(item.label) · \(item.page)")
-                                                .font(.caption).foregroundStyle(.secondary)
-                                            if !item.quote.isEmpty { Text(item.quote).font(.callout).lineLimit(3) }
-                                            if !item.note.isEmpty { Text(item.note).font(.body).lineLimit(4) }
-                                        }.frame(maxWidth: .infinity, alignment: .leading)
-                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                    }.padding(.vertical, 14).contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                                Divider()
-                            }
-                        }.padding(.horizontal, 20)
-                    }
-                }
-            } else if error == nil { ProgressView().frame(maxHeight: .infinity) }
-        }
-        .task(id: revision) {
-            do {
-                let values: [PdfNote] = try await store.request("reader.pdf.notes", ["sessionId": sessionID])
-                if !Task.isCancelled { notes = values }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
-    }
-
     private func jump() {
         guard valid else { return }
         if useLabel { navigate("reader.pdf.label", ["label": target]) }
@@ -164,7 +114,7 @@ struct NativePdfNavigation<Outline: View>: View {
                 try await store.command(command, args.merging(["sessionId": id]) { _, new in new })
                 guard id == sessionID else { return }
                 if dismiss { close() }
-                else { revision += 1; notes = nil; useLabel = true; input = "" }
+                else { revision += 1; useLabel = true; input = "" }
             } catch { self.error = error.localizedDescription }
         }
     }

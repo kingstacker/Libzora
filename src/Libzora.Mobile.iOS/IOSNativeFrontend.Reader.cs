@@ -174,16 +174,17 @@ internal sealed partial class IOSNativeFrontend
             var reader = _reader ?? throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
                 _readerCancellation?.Token ?? CancellationToken.None);
-            if (command.StartsWith("reader.pdf.", StringComparison.Ordinal)
+            if ((command.StartsWith("reader.pdf.", StringComparison.Ordinal)
+                 || command.StartsWith("reader.pageNote.", StringComparison.Ordinal))
                 && !string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                 throw new OperationCanceledException();
             switch (command)
             {
-                case "reader.pdf.notes": return reader.NativePdfNotes();
-                case "reader.pdf.noteJump": await reader.NativeJumpPdfNoteAsync(Id(args, "id")); break;
-                case "reader.pdf.place": reader.NativePlacePdfNote(Flag(args, "enabled", false)); break;
-                case "reader.pdf.save":
-                    await reader.NativeSavePdfNoteAsync(Id(args, "id"), Text(args, "note"), OptionalText(args, "color"));
+                case "reader.pageNote.list": return reader.NativePageNotes();
+                case "reader.pageNote.jump": await reader.NativeJumpPageNoteAsync(Id(args, "id")); break;
+                case "reader.pageNote.place": reader.NativePlacePageNote(Flag(args, "enabled", false)); break;
+                case "reader.pageNote.save":
+                    await reader.NativeSavePageNoteAsync(Id(args, "id"), Text(args, "note"), OptionalText(args, "color"));
                     break;
                 case "reader.pdf.history": await reader.NativePdfHistoryAsync(Number(args, "direction")); break;
                 case "reader.pdf.calibrate":

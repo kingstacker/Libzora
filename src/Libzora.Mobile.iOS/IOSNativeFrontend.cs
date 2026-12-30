@@ -620,6 +620,7 @@ internal sealed partial class IOSNativeFrontend
                     _readerSessionId = Text(args, "sessionId");
                     _reader = new ReaderPage(book, _shell.Modules, _shell, jump, preferredFileId)
                     {
+                        ReduceMotion = () => UIAccessibility.IsReduceMotionEnabled,
                         UserRequestedDownload = Flag(args, "userRequestedDownload")
                     };
                     var sessionId = _readerSessionId;

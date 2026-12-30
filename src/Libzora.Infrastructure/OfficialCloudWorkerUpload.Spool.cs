@@ -86,6 +86,13 @@ internal sealed partial class OfficialCloudWorkerUpload
         var directory = OperationDirectory(id);
         using var lease = OpenLease(directory);
         var state = await ReadManifestAsync(directory, scope, id, key, createOnly, ifMatch, token);
+        CheckPartLease(state);
+        return await AbortLockedAsync(scope, directory, state, key, createOnly, ifMatch, token);
+    }
+
+    private async Task<Guid?> AbortLockedAsync(AccountChangeScope scope, string directory, CloudWorkerResume state,
+        string key, bool createOnly, string? ifMatch, CancellationToken token)
+    {
         if (state.UploadId is null)
         {
             // Init may already have reserved the mutable key even if its response
@@ -116,7 +123,12 @@ internal sealed partial class OfficialCloudWorkerUpload
             var terminal = false;
             try
             {
-                terminal = (await StatusAsync(scope, uploadId, state.Bytes, token, useServerTime: true)).State == "ready";
+                var status = await StatusAsync(scope, uploadId, state.Bytes, token, useServerTime: true);
+                // A damaged immutable payload is no reason to interrupt a live
+                // publication. Reconcile again later without staging a rival.
+                if (status.State == "completing" && createOnly && OfficialCloudQaObjectStore.IsImmutableBlob(key))
+                    throw new IOException(UiText.Get("云端对象正在处理，请稍后重试。"));
+                terminal = status.State == "ready";
                 if (terminal) published = uploadId;
             }
             catch (CloudUploadTerminatedException) { terminal = true; }
@@ -134,7 +146,7 @@ internal sealed partial class OfficialCloudWorkerUpload
                 RequireStatus(response);
                 if (response.StatusCode != System.Net.HttpStatusCode.NoContent) throw InvalidWire();
             }
-            if (code == "cloud_upload_completed")
+            if (response.StatusCode == System.Net.HttpStatusCode.Conflict && code == "cloud_upload_completed")
             {
                 DiscardContents(directory);
                 return uploadId;
@@ -205,8 +217,9 @@ internal sealed partial class OfficialCloudWorkerUpload
             RejectLink(path);
             return new(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: true);
         }
+        catch (FileNotFoundException) { throw new DamagedCiphertextException(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { throw InvalidPayload(); }
+        { throw new IOException("Could not read official cloud ciphertext."); }
     }
 
     private static void RejectLink(string path)
@@ -265,11 +278,12 @@ internal sealed partial class OfficialCloudWorkerUpload
     private static async Task<CipherHashes> HashCiphertextAsync(FileStream file, long expectedBytes, int partBytes, CancellationToken token)
     {
         if (expectedBytes > MaxObjectBytes) throw new SyncObjectTooLargeException("Official cloud ciphertext exceeds the upload limit.", expectedBytes, MaxObjectBytes);
-        if (expectedBytes < 48 || file.Length != expectedBytes || !IsValidPartBytes(partBytes)) throw InvalidPayload();
+        if (expectedBytes < 48 || !IsValidPartBytes(partBytes)) throw InvalidPayload();
+        if (file.Length != expectedBytes) throw new DamagedCiphertextException();
         var header = new byte[13];
         await FillSliceAsync(file, header, 0, token);
         if (!header.AsSpan().SequenceEqual("LIBZORA-SYNC1"u8) && !header.AsSpan().SequenceEqual("LIBZORA-SYNC3"u8))
-            throw InvalidPayload();
+            throw new DamagedCiphertextException();
 
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var part = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -299,12 +313,13 @@ internal sealed partial class OfficialCloudWorkerUpload
             while (!content.IsEmpty)
             {
                 var read = await RandomAccess.ReadAsync(file.SafeFileHandle, content, offset, token);
-                if (read == 0) throw InvalidPayload();
+                if (read == 0) throw new DamagedCiphertextException();
                 offset += read;
                 content = content[read..];
             }
         }
-        catch (IOException) { throw InvalidPayload(); }
+        catch (IOException error) when (error is not DamagedCiphertextException)
+        { throw new IOException("Could not read official cloud ciphertext."); }
     }
 
     private void PruneExpiredSpools()
@@ -343,7 +358,7 @@ internal sealed partial class OfficialCloudWorkerUpload
 }
 
 internal sealed record CloudWorkerResume(int Version, Guid OperationId, string BoundOperation, string CipherSha256,
-    long Bytes, DateTimeOffset CreatedAt, Guid? UploadId, string? DeltaCommitFingerprint = null)
+    long Bytes, DateTimeOffset CreatedAt, Guid? UploadId, string? DeltaCommitFingerprint = null, DateTimeOffset? PartRetryAt = null)
 {
     internal static string CommitFingerprint(string commit) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(commit)));
 }

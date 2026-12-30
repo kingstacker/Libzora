@@ -10,6 +10,43 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService
 {
+    private const string SelectLayoutRows = """
+        SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
+               FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
+               UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
+               AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt,
+               TypographyMode, ParagraphSpacing, AlignLeft
+        FROM ReaderLayoutSettings
+        """;
+
+    private static S3SyncLayout ReadSnapshotLayout(SqliteDataReader reader) => new()
+    {
+        BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
+        BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
+        FontScale = reader.GetDouble(2),
+        LineHeight = reader.GetDouble(3),
+        MaxWidth = reader.GetDouble(4),
+        BodyPadding = reader.GetDouble(5),
+        FontFamily = NullableString(reader, 6),
+        FlowMode = reader.GetInt32(7),
+        VerticalWriting = reader.GetInt32(8) != 0,
+        TwoPageMode = reader.GetInt32(9) != 0,
+        ParagraphIndent = reader.GetInt32(10) != 0,
+        UseBookOverride = reader.GetInt32(11) != 0,
+        AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
+            ? (ReaderTheme)reader.GetInt32(12)
+            : ReaderTheme.Classic,
+        AppearancePaperEnabled = reader.GetInt32(13) != 0,
+        AppearancePaperStrength = reader.GetDouble(14),
+        AppearanceFibersEnabled = reader.GetInt32(15) != 0,
+        ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
+        LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
+        UpdatedAt = ParseTimestamp(reader.GetString(18)),
+        TypographyMode = (ReaderTypographyMode)reader.GetInt32(19),
+        ParagraphSpacing = reader.GetDouble(20),
+        AlignLeft = reader.GetInt32(21) != 0
+    };
+
     private async Task<S3SyncSnapshot> CaptureDatabaseSnapshotAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -147,24 +184,7 @@ public sealed partial class S3SyncService
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await ReadSnapshotRowAsync(reader, cancellationToken))
-                snapshot.Annotations.Add(new S3SyncAnnotation
-                {
-                    Id = ParseGuid(reader.GetString(0), "ReaderAnnotations.Id"),
-                    BookId = ParseGuid(reader.GetString(1), "ReaderAnnotations.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(2), "ReaderAnnotations.BookFileId"),
-                    ChapterPath = reader.GetString(3),
-                    Fragment = NullableString(reader, 4),
-                    StartOffset = reader.GetInt32(5),
-                    EndOffset = reader.GetInt32(6),
-                    SelectedText = reader.GetString(7),
-                    Prefix = reader.GetString(8),
-                    Suffix = reader.GetString(9),
-                    Color = reader.GetString(10),
-                    UnderlineStyle = reader.GetString(11),
-                    Note = reader.GetString(12),
-                    CreatedAt = ParseTimestamp(reader.GetString(13)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(14))
-                });
+                snapshot.Annotations.Add(ReadAnnotationRow(reader));
         }
 
         using (var command = CreateSnapshotCommand(connection, transaction,
@@ -237,42 +257,11 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateSnapshotCommand(connection, transaction,
-            """
-            SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                   FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                   UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                   AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-            FROM ReaderLayoutSettings;
-            """
-            ))
+        using (var command = CreateSnapshotCommand(connection, transaction, SelectLayoutRows + ";"))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await ReadSnapshotRowAsync(reader, cancellationToken))
-                snapshot.Layouts.Add(new S3SyncLayout
-                {
-                    BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
-                    FontScale = reader.GetDouble(2),
-                    LineHeight = reader.GetDouble(3),
-                    MaxWidth = reader.GetDouble(4),
-                    BodyPadding = reader.GetDouble(5),
-                    FontFamily = NullableString(reader, 6),
-                    FlowMode = reader.GetInt32(7),
-                    VerticalWriting = reader.GetInt32(8) != 0,
-                    TwoPageMode = reader.GetInt32(9) != 0,
-                    ParagraphIndent = reader.GetInt32(10) != 0,
-                    UseBookOverride = reader.GetInt32(11) != 0,
-                    AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
-                        ? (ReaderTheme)reader.GetInt32(12)
-                        : ReaderTheme.Classic,
-                    AppearancePaperEnabled = reader.GetInt32(13) != 0,
-                    AppearancePaperStrength = reader.GetDouble(14),
-                    AppearanceFibersEnabled = reader.GetInt32(15) != 0,
-                    ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
-                    LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(18))
-                });
+                snapshot.Layouts.Add(ReadSnapshotLayout(reader));
         }
 
         using (var command = CreateSnapshotCommand(connection, transaction,
@@ -318,8 +307,9 @@ public sealed partial class S3SyncService
 
     /// <summary>
     /// Incremental counterpart of <see cref="CaptureDatabaseSnapshotAsync"/>.
-    /// Rows with an UpdatedAt column are read only when they changed after the
-    /// watermark; unchanged rows are reused from the previous snapshot.
+    /// Tables with reliable local update times can reuse rows from before the
+    /// watermark. Annotations may retain historic device timestamps and are
+    /// checked against the previous snapshot by value.
     /// BookFiles, CollectionItems, Bookmarks and ReadingStats are still read in
     /// full: they are small, and BookFiles/Bookmarks can be updated without an
     /// UpdatedAt column.
@@ -505,59 +495,27 @@ public sealed partial class S3SyncService
                 });
         }
 
-        var annotations = new List<S3SyncAnnotation>(
-            fullScanAnnotations ? 0 : baseline.Annotations.Count);
-        var annotationIndex = new Dictionary<Guid, int>();
-        if (!fullScanAnnotations)
+        // Kindle imports retain device time, even for edits made during a sync.
+        // Without a valid mutation journal neither UpdatedAt nor the remote IDs
+        // cover those writes. Read once in this transaction, including deletions
+        // and remote changes, and reuse identical rows without reserializing them.
+        var previousAnnotations = fullScanAnnotations ? null : baseline.Annotations.ToDictionary(row => row.Id);
+        snapshot.Annotations.EnsureCapacity(Math.Max(baseline.Annotations.Count, annotationIds?.Count ?? 0));
+        using (var command = CreateSnapshotCommand(connection, transaction, """
+            SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
+                   SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
+            FROM ReaderAnnotations;
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            foreach (var source in baseline.Annotations)
-            {
-                if (recorded.ContainsKey(VersionKey("annotation", source.Id))) continue;
-                annotationIndex[source.Id] = annotations.Count;
-                annotations.Add(source);
-            }
-        }
-        var annotationsSql = fullScanAnnotations
-            ? """
-              SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                     SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-              FROM ReaderAnnotations;
-              """
-            : """
-              SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                     SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-              FROM ReaderAnnotations WHERE UpdatedAt > $since;
-              """;
-        using (var command = CreateSnapshotCommand(connection, transaction, annotationsSql))
-        {
-            if (!fullScanAnnotations) AddParameter(command, "$since", sinceText);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await ReadSnapshotRowAsync(reader, cancellationToken))
-                OverlayAnnotation(ReadAnnotationRow(reader), annotations, annotationIndex);
-        }
-
-        // The converged capture must include remote annotations whose
-        // timestamps are older than the transaction start. Re-read exactly the
-        // IDs that were present in the downloaded snapshots.
-        if (!fullScanAnnotations && annotationIds is { Count: > 0 })
-        {
-            foreach (var chunk in annotationIds.Distinct().Chunk(500))
             {
-                var names = chunk.Select((_, index) => $"$id{index}").ToArray();
-                var sql = $"""
-                    SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                           SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-                    FROM ReaderAnnotations WHERE Id IN ({string.Join(", ", names)});
-                    """;
-                using var command = CreateSnapshotCommand(connection, transaction, sql);
-                for (var index = 0; index < chunk.Length; index++)
-                    AddParameter(command, names[index], chunk[index].ToString());
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                while (await ReadSnapshotRowAsync(reader, cancellationToken))
-                    OverlayAnnotation(ReadAnnotationRow(reader), annotations, annotationIndex);
+                var row = ReadAnnotationRow(reader);
+                snapshot.Annotations.Add(previousAnnotations is not null
+                    && previousAnnotations.TryGetValue(row.Id, out var old) && AnnotationFieldsEqual(row, old)
+                    ? old : row);
             }
         }
-        snapshot.Annotations = annotations;
 
         var reflections = new List<S3SyncBookReflection>(
             fullScanNonAnnotationTables ? 0 : baseline.BookReflections.Count);
@@ -655,10 +613,12 @@ public sealed partial class S3SyncService
                 });
         }
 
+        // A pre-upgrade baseline omitted typography, even for unchanged SQLite rows.
+        var scanLayouts = fullScanNonAnnotationTables || baseline.Layouts.Any(row => row.NeedsTypographyCapture);
         var layouts = new List<S3SyncLayout>(
-            fullScanNonAnnotationTables ? 0 : baseline.Layouts.Count);
+            scanLayouts ? 0 : baseline.Layouts.Count);
         var layoutIndex = new Dictionary<Guid, int>();
-        if (!fullScanNonAnnotationTables)
+        if (!scanLayouts)
         {
             foreach (var source in baseline.Layouts)
             {
@@ -667,52 +627,15 @@ public sealed partial class S3SyncService
                 layouts.Add(source);
             }
         }
-        var layoutsSql = fullScanNonAnnotationTables
-            ? """
-              SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                     FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                     UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                     AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-              FROM ReaderLayoutSettings;
-              """
-            : """
-              SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                     FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                     UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                     AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-              FROM ReaderLayoutSettings
-              WHERE UpdatedAt > $since OR (ProfileUpdatedAt IS NOT NULL AND ProfileUpdatedAt > $since);
-              """;
+        var layoutsSql = scanLayouts ? SelectLayoutRows + ";" : SelectLayoutRows +
+            " WHERE UpdatedAt > $since OR ProfileUpdatedAt > $since OR LayoutUpdatedAt > $since;";
         using (var command = CreateSnapshotCommand(connection, transaction, layoutsSql))
         {
-            if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
+            if (!scanLayouts) AddParameter(command, "$since", sinceText);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
-                var layout = new S3SyncLayout
-                {
-                    BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
-                    FontScale = reader.GetDouble(2),
-                    LineHeight = reader.GetDouble(3),
-                    MaxWidth = reader.GetDouble(4),
-                    BodyPadding = reader.GetDouble(5),
-                    FontFamily = NullableString(reader, 6),
-                    FlowMode = reader.GetInt32(7),
-                    VerticalWriting = reader.GetInt32(8) != 0,
-                    TwoPageMode = reader.GetInt32(9) != 0,
-                    ParagraphIndent = reader.GetInt32(10) != 0,
-                    UseBookOverride = reader.GetInt32(11) != 0,
-                    AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
-                        ? (ReaderTheme)reader.GetInt32(12)
-                        : ReaderTheme.Classic,
-                    AppearancePaperEnabled = reader.GetInt32(13) != 0,
-                    AppearancePaperStrength = reader.GetDouble(14),
-                    AppearanceFibersEnabled = reader.GetInt32(15) != 0,
-                    ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
-                    LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(18))
-                };
+                var layout = ReadSnapshotLayout(reader);
                 if (layoutIndex.TryGetValue(layout.BookFileId, out var index))
                     layouts[index] = layout;
                 else

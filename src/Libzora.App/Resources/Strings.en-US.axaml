@@ -4189,4 +4189,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.6920A9B07CACDAEC">Local cover files missing: {0}. Set the covers again, then sync.</x:String>
     <x:String x:Key="Ui.Auto.35B3410959C6E5A2">Book files that could not be restored safely: {0}. Check device storage and the cloud copies, then try again.</x:String>
     <x:String x:Key="Ui.Auto.A4072972161C7AD4">The account service is temporarily unavailable. Please try again later.</x:String>
+    <x:String x:Key="Ui.Auto.D94CA58B78C1CFAD">Official cloud sync is busy. Try again in {0} seconds.</x:String>
+    <x:String x:Key="Ui.Auto.B3FA945811552F15">An official cloud snapshot can reference up to {0} objects, including book files, covers, files in Trash and sync segments. Reduce the number of files and try again.</x:String>
+    <x:String x:Key="Ui.Auto.3564036B68F937EF">The remote file exceeded the declared response length and was not installed.</x:String>
+    <x:String x:Key="Ui.Auto.C0A86D42A13E219C">The cover in Trash has not been downloaded or failed verification. Sync and try again.</x:String>
 </ResourceDictionary>

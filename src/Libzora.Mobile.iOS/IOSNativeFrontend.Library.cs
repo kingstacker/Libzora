@@ -117,7 +117,15 @@ internal sealed partial class IOSNativeFrontend
                     ("id", item.Id), ("title", item.DisplayTitle), ("detail", UiText.Localize(item.KindLabel) + " · " + UiText.Localize(item.SizeLabel)),
                     ("deletedAt", item.DeletedAt))).ToArray();
             case "trash.status":
-                return Data(("pendingCloudPurgeCount", await library.GetPendingCloudPurgeCountAsync(token)));
+            {
+                var pending = await library.GetPendingCloudPurgeCountAsync(token);
+                var settings = pending > 0 && _shell.Modules.Sync.Service is S3SyncService service
+                    ? (await service.LoadLocalConnectionProfileAsync(token)).Settings : null;
+                var provider = settings is { Enabled: true, HasChosenCustomProvider: true } ? settings.Provider : (SyncProvider?)null;
+                return Data(("pendingCloudPurgeCount", pending),
+                    ("retainsCloudFiles", provider is SyncProvider.S3 or SyncProvider.WebDav),
+                    ("canReclaimCloudFiles", provider is SyncProvider.ICloud or SyncProvider.OfficialCloud));
+            }
             case "trash.restore":
                 await library.RestoreTrashItemAsync(Id(args, "id"), token);
                 break;

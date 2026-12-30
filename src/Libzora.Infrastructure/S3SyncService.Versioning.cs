@@ -40,8 +40,11 @@ public sealed partial class S3SyncService
         if (baseline is not null)
         {
             foreach (var entity in SyncEntities)
-            foreach (var row in entity.Rows(baseline))
-                baselineRows[VersionKey(entity.Type, row.Key)] = row.Value;
+            {
+                if (baseline.ReadingDataReset != snapshot.ReadingDataReset && IsResetReadingEntity(entity.Type)) continue;
+                foreach (var row in entity.Rows(baseline))
+                    baselineRows[VersionKey(entity.Type, row.Key)] = row.Value;
+            }
         }
 
         // Assign in row-timestamp order. The clock's physical component is a
@@ -87,6 +90,7 @@ public sealed partial class S3SyncService
             if (string.IsNullOrWhiteSpace(layout.LayoutPartVersion))
             {
                 layout.LayoutPartVersion = oldLayout is not null
+                    && !string.IsNullOrWhiteSpace(oldLayout.LayoutPartVersion)
                     && LayoutPartEqual(layout, oldLayout)
                     ? oldLayout.LayoutPartVersion
                     : clock.Next(LayoutPartTime(layout));
@@ -98,6 +102,7 @@ public sealed partial class S3SyncService
                 if (string.IsNullOrWhiteSpace(layout.ProfilePartVersion))
                 {
                     layout.ProfilePartVersion = oldLayout is not null
+                        && !string.IsNullOrWhiteSpace(oldLayout.ProfilePartVersion)
                         && ProfilePartEqual(layout, oldLayout)
                         ? oldLayout.ProfilePartVersion
                         : clock.Next(ProfilePartTime(layout));
@@ -291,6 +296,11 @@ public sealed partial class S3SyncService
         && left.VerticalWriting == right.VerticalWriting
         && left.TwoPageMode == right.TwoPageMode
         && left.ParagraphIndent == right.ParagraphIndent
+        // Upgrading an unchanged v6 projection must not mint a layout clock
+        // newer than a real edit already published by another device.
+        && (right.TypographyMode is null || left.TypographyMode == right.TypographyMode)
+        && (right.ParagraphSpacing is null || left.ParagraphSpacing == right.ParagraphSpacing)
+        && (right.AlignLeft is null || left.AlignLeft == right.AlignLeft)
         && left.LayoutUpdatedAt == right.LayoutUpdatedAt;
 
     private static bool ProfilePartEqual(S3SyncLayout left, S3SyncLayout right) =>

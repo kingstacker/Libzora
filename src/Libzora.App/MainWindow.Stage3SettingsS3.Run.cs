@@ -171,12 +171,7 @@ public partial class MainWindow
                         if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
                             return;
                         UpdateS3SyncLiveFileProgress(fileProgress);
-                        if (fileProgress.BookId is { } bookId && fileProgress.TotalBytes > 0)
-                        {
-                            var ratio = Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d);
-                            var isDownload = fileProgress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded;
-                            UpdateBookSyncTransferProgress(bookId, ratio, isDownload);
-                        }
+                        ApplyBookSyncProgress(fileProgress);
                     }
                     if (Dispatcher.UIThread.CheckAccess())
                         ApplyBookProgress();
@@ -426,6 +421,18 @@ public partial class MainWindow
         PopulateSettingsControlsCore(_s3SettingsDirty, preserveEmail);
         ApplyReaderAiSettingsToControls();
         _s3RemoteSettingsChanged = false;
+    }
+
+    internal void ApplyBookSyncProgress(S3SyncFileProgress progress)
+    {
+        if (progress.BookId is not { } bookId) return;
+        if (progress.BookUploadRatio is { } upload)
+            UpdateBookSyncTransferProgress(bookId, upload, isDownload: false);
+        else if (progress.TotalBytes > 0 && progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
+        {
+            var ratio = Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d);
+            UpdateBookSyncTransferProgress(bookId, ratio, isDownload: true);
+        }
     }
 
     private void UpdateBookSyncTransferProgress(Guid bookId, double? progress, bool isDownload)

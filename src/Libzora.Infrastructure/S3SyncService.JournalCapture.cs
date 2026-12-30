@@ -83,6 +83,14 @@ public sealed partial class S3SyncService
         foreach (var table in new[] { "ReaderReadingHistory", "S3SyncReadingTimeCounters", "S3SyncReadingDayCounters" })
             stats.UnionWith(changes.GetValueOrDefault(table) ?? []);
         changes["ReaderReadingStats"] = stats;
+        // The old projection never read these columns. Refresh only the affected
+        // rows even if no SQLite mutation has occurred since the client upgrade.
+        foreach (var layout in baseline.Layouts.Where(row => row.NeedsTypographyCapture))
+        {
+            if (!changes.TryGetValue("ReaderLayoutSettings", out var keys))
+                changes["ReaderLayoutSettings"] = keys = new(StringComparer.Ordinal);
+            keys.Add(layout.BookFileId.ToString());
+        }
         JournalCaptureCount++;
         S3SyncSnapshot delta;
         _captureJournal = changes; _captureBaseline = baseline;

@@ -94,6 +94,30 @@ int main(void)
         NSData *tooManyData = [NSJSONSerialization dataWithJSONObject:@{@"rev": @7, @"keys": tooMany} options:0 error:NULL];
         assert(!LZParseConditionalDeleteData(tooManyData, &condRev, &condKeys));
 
+        NSDictionary *(^parsePut)(NSArray *, id) = ^NSDictionary *(NSArray *groups, id tag) {
+            NSData *json = [NSJSONSerialization dataWithJSONObject:@{ @"key": k1, @"tag": tag, @"groups": groups }
+                                                            options:0 error:NULL];
+            return LZParseSnapshotPut([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
+        };
+        NSString *alternate = @"regions/international/libzora/objects/encrypted/other/body";
+        NSString *legacy = @"regions/international/libzora/objects/encrypted/v2/legacy";
+        NSDictionary *put = parsePut(@[@[alternate, k2], @[legacy]], @"read-tag");
+        assert([put[@"tag"] isEqual:@"read-tag"]);
+        assert(!LZSnapshotReferencesPresent(put[@"groups"], parsed)); // missing second body
+        NSMutableDictionary *fresh = [parsed mutableCopy];
+        fresh[legacy] = @{};
+        assert(LZSnapshotReferencesPresent(put[@"groups"], fresh)); // second alias is sufficient
+        [fresh removeObjectForKey:k2]; // cleanup won the manifest CAS
+        assert(!LZSnapshotReferencesPresent(put[@"groups"], fresh));
+        fresh[alternate] = @{};
+        assert(LZSnapshotReferencesPresent(put[@"groups"], fresh));
+        assert(parsePut(@[], @"")); // empty library, create-only
+        assert(!parsePut(@[@[]], @"tag"));
+        assert(!parsePut(@[@[k1]], @"tag"));
+        assert(!parsePut(@[@[@"regions/china/libzora/objects/encrypted/a"]], @"tag"));
+        assert(!parsePut(@[@[@"regions/international/libzora/objects/plain/a"]], @"tag"));
+        assert(!parsePut(@[@[k2]], NSNull.null));
+
         printf("CloudKitV2ManifestTests passed\n");
     }
     return 0;

@@ -26,8 +26,21 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncState state,
         IReadOnlyList<S3SyncSnapshot> downloadedRemoteSnapshots,
         CancellationToken cancellationToken,
-        bool metadataFirst = false)
+        bool metadataFirst = false,
+        Action<string>? reportRetention = null)
     {
+        async Task<string?> RetainedFilesAsync()
+        {
+            if ((await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0) return null;
+            var notice = UiText.Get("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。");
+            // S3 and WebDAV have completed the logical deletion. Retrying cannot
+            // add atomic reclamation support to the store.
+            if (reportRetention is null || settings.Provider is not (SyncProvider.S3 or SyncProvider.WebDav))
+                return notice;
+            reportRetention(notice);
+            return null;
+        }
+
         // Unknown data may reference blobs or encode deletion semantics we do
         // not understand. Leave retention/compaction to a reader that does.
         if (HasForwardCompatibleData(localSnapshot)
@@ -35,8 +48,7 @@ public sealed partial class S3SyncService : ISyncService
         // A provider may return a partial listing without failing. Never turn
         // that into snapshot retirement or object deletion.
         if (!ProviderCapabilities(settings).ReliableListing)
-            return (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0 ? null
-                : UiText.Get("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。");
+            return await RetainedFilesAsync();
 
         if (client is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true } revStore)
         {
@@ -64,10 +76,9 @@ public sealed partial class S3SyncService : ISyncService
             state.LastRemoteCleanupAt = now;
             await SaveStateMetadataOnlyAsync(state, cancellationToken);
         }
-        if (client is S3SyncObjectStore s3Store)
-            await s3Store.CleanupIncompleteMultipartUploadsAsync(TimeSpan.FromDays(180), cancellationToken);
-        return (await ReadPendingTerminalPurgesAsync(cancellationToken)).Count == 0 ? null
-            : UiText.Get("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。");
+        if (client is ISyncMultipartCleanupStore { SupportsMultipartCleanup: true } multipart)
+            await multipart.CleanupIncompleteMultipartUploadsAsync($"{settings.Prefix}/", TimeSpan.FromDays(180), cancellationToken);
+        return await RetainedFilesAsync();
     }
 
     private async Task<string?> CleanupRevisionPinnedRemoteStorageAsync(
@@ -461,44 +472,120 @@ public sealed partial class S3SyncService : ISyncService
         S3SyncSnapshot candidate,
         IReadOnlyList<S3SyncSnapshot> targets)
     {
+        if (HasForwardCompatibleData(candidate) || targets.Any(HasForwardCompatibleData)) return false;
+        // A stale device cannot acknowledge a reset, its live rows or its deletions.
+        if (candidate.ReadingDataReset is not null || candidate.Progress.Count != 0 || candidate.ReadingStats.Count != 0
+            || (candidate.Tombstones ?? []).Any(item => IsResetReadingEntity(item.EntityType)))
+            targets = targets.Where(target => target.ReadingDataReset == candidate.ReadingDataReset).ToArray();
         if (targets.Count == 0) return false;
-        if (HasForwardCompatibleData(candidate)) return false;
-        var targetLiveRows = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        var tombstoneVersions = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in targets)
-        {
-            foreach (var (key, version) in GetSnapshotEntityVersions(target))
-                if (!targetLiveRows.TryGetValue(key, out var existing) || version > existing)
-                    targetLiveRows[key] = version;
-            foreach (var tombstone in target.Tombstones ?? [])
-            {
-                var key = VersionKey(tombstone.EntityType, tombstone.Key);
-                if (!tombstoneVersions.TryGetValue(key, out var existing) || tombstone.DeletedAt > existing)
-                    tombstoneVersions[key] = tombstone.DeletedAt;
-            }
-        }
+        if (candidate.TombstonesPrunedBefore is { } floor
+            && !targets.Any(target => target.TombstonesPrunedBefore >= floor)) return false;
+        if ((candidate.BlobNamingSalts ?? []).Except(targets.SelectMany(target => target.BlobNamingSalts ?? []),
+                StringComparer.OrdinalIgnoreCase).Any() || !SettingsAreSubsumed(candidate, targets)) return false;
+
+        var tombstones = BuildTombstoneIndex(targets.SelectMany(target =>
+            FilterReadingTombstones(target.Tombstones ?? [], target.ReadingDataReset)));
+        if (!TrashAndPurgesAreSubsumed(candidate, targets, tombstones)) return false;
+        var targetLiveRows = new Dictionary<string, SyncEntityRow[]>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entity in SyncEntities)
         {
             var byKey = targets.SelectMany(entity.Rows)
                 .GroupBy(row => row.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
+            if (entity.TrackDeletion && candidate.Tombstones is { Count: > 0 })
+                foreach (var (key, rows) in byKey) targetLiveRows[VersionKey(entity.Type, key)] = rows;
             foreach (var source in entity.Rows(candidate))
             {
                 if (byKey.TryGetValue(source.Key, out var alternatives)
                     && alternatives.Any(target => target.Version >= source.Version
                         && SnapshotRowsEqual(target.Value, source.Value))) continue;
-                if (!source.DeletionKeys.Any(key => tombstoneVersions.TryGetValue(key, out var deletedAt)
-                    && deletedAt >= source.Version)) return false;
+                if (!source.DeletionKeys.Any(key => tombstones.TryGetValue(key, out var deletion)
+                    && deletion.DeletedAt >= source.Version && S3SyncVersion.Compare(deletion.SyncVersion, deletion.DeletedAt,
+                        ((S3SyncVersionedData)source.Value).SyncVersion, source.Version) >= 0)) return false;
             }
         }
 
         foreach (var tombstone in candidate.Tombstones ?? [])
         {
-            var key = VersionKey(tombstone.EntityType, tombstone.Key);
-            if (tombstoneVersions.TryGetValue(key, out var deletedAt) && deletedAt >= tombstone.DeletedAt) continue;
-            if (targetLiveRows.TryGetValue(key, out var liveVersion) && liveVersion > tombstone.DeletedAt) continue;
+            if (IsResetReadingEntity(tombstone.EntityType) && tombstone.ReadingDataResetId != candidate.ReadingDataReset?.Id)
+                return false;
+            var key = VersionKey(tombstone.EntityType, NormalizeTombstoneKey(tombstone.EntityType, tombstone.Key));
+            if (tombstones.TryGetValue(key, out var deletion) && deletion.DeletedAt >= tombstone.DeletedAt
+                && S3SyncVersion.Compare(deletion.SyncVersion, deletion.DeletedAt, tombstone.SyncVersion, tombstone.DeletedAt) >= 0) continue;
+            if (targetLiveRows.TryGetValue(key, out var rows) && rows.Any(row => row.Version > tombstone.DeletedAt
+                && S3SyncVersion.IsNewer(((S3SyncVersionedData)row.Value).SyncVersion, row.Version,
+                    tombstone.SyncVersion, tombstone.DeletedAt))) continue;
             return false;
+        }
+        return true;
+    }
+
+    private static bool TrashAndPurgesAreSubsumed(S3SyncSnapshot candidate, IReadOnlyList<S3SyncSnapshot> targets,
+        IReadOnlyDictionary<string, S3SyncTombstone> tombstones)
+    {
+        if (candidate.TerminalPurges is not { Length: > 0 } && candidate.TrashItems is not { Length: > 0 }) return true;
+        var purges = targets.SelectMany(target => target.TerminalPurges ?? [])
+            .ToLookup(item => item.EntityKey, StringComparer.OrdinalIgnoreCase);
+        foreach (var purge in candidate.TerminalPurges ?? [])
+        {
+            // A normal tombstone is not a permanent fence. Retain the complete
+            // set of reclamation candidates even when a newer purge exists.
+            var matches = purges[purge.EntityKey].Where(item => item.BookId == purge.BookId
+                && item.BookFileId == purge.BookFileId).ToArray();
+            if (!matches.Any(item => item.PurgedAt >= purge.PurgedAt)
+                || purge.CandidateBlobHashes.Except(matches.SelectMany(item => item.CandidateBlobHashes),
+                    StringComparer.OrdinalIgnoreCase).Any()) return false;
+        }
+
+        var trash = targets.SelectMany(target => target.TrashItems ?? []).ToLookup(item => item.Id);
+        foreach (var item in candidate.TrashItems ?? [])
+        {
+            // Moving a book to trash also emits a book tombstone. That alone
+            // cannot cover the last copy of its restorable files and metadata.
+            if (trash[item.Id].Any(other => SnapshotRowsEqual(item, other))
+                || IsTombstoned(tombstones, "trash", item.Id, item.DeletedAt, item.SyncVersion)
+                || purges[VersionKey("book", item.BookId)].Any(p => p.BookId == item.BookId && p.BookFileId is null)
+                || item.BookFileId is { } fileId && purges[VersionKey("file", fileId)]
+                    .Any(p => p.BookId == item.BookId && p.BookFileId == fileId)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    private static bool SettingsAreSubsumed(S3SyncSnapshot candidate, IReadOnlyList<S3SyncSnapshot> targets)
+    {
+        if (candidate.Settings is not { } source) return true;
+        if (!targets.Any(target => target.Settings is { } settings
+                && (settings.AppUpdatedAt ?? settings.UpdatedAt) >= (source.AppUpdatedAt ?? source.UpdatedAt))) return false;
+        // Decoded but no longer emitted: do not discard a peer's unique legacy configuration.
+        if (source.Ai is not null && !targets.Any(target => target.Settings is { Ai: not null } settings
+                && (settings.AiUpdatedAt ?? settings.UpdatedAt) >= (source.AiUpdatedAt ?? source.UpdatedAt)
+                && SnapshotRowsEqual(source.Ai, settings.Ai))) return false;
+        if (source.KindleEmail is not null && !targets.Any(target => target.Settings is { KindleEmail: not null } settings
+                && (settings.KindleEmailUpdatedAt ?? settings.UpdatedAt) >= (source.KindleEmailUpdatedAt ?? source.UpdatedAt)
+                && SnapshotRowsEqual(source.KindleEmail, settings.KindleEmail))) return false;
+
+        // Aggregate timestamps can advance on unrelated edits. Compare each
+        // complete portable group with the same value-bound clock used by merge.
+        foreach (var group in PreferenceGroups)
+        {
+            if (group.Digest(source.App) is not { } digest)
+            {
+                if (source.AppFieldVersions?.ContainsKey(group.Name) == true) return false;
+                continue;
+            }
+            var stamp = ReadStamp(source, group.Name, digest, candidate.DeviceId);
+            if (!targets.Any(target =>
+            {
+                if (target.Settings is not { } settings || group.Digest(settings.App) is not { } other) return false;
+                var current = ReadStamp(settings, group.Name, other, target.DeviceId);
+                // Defaults at the clock floor are not edits; the originating
+                // device may differ even when every portable value agrees.
+                if (S3SyncVersion.PhysicalTicks(current.Version, default) == 0)
+                    return other == digest && S3SyncVersion.PhysicalTicks(stamp.Version, default) == 0;
+                return current == stamp || string.CompareOrdinal(current.Version, stamp.Version) > 0;
+            })) return false;
         }
         return true;
     }
@@ -514,6 +601,7 @@ public sealed partial class S3SyncService : ISyncService
         var versions = snapshots
             .SelectMany(snapshot => (snapshot.Tombstones ?? []).Select(tombstone => (
                 Key: VersionKey(tombstone.EntityType, tombstone.Key),
+                ResetId: IsResetReadingEntity(tombstone.EntityType) ? tombstone.ReadingDataResetId : null,
                 DeviceId: NormalizeKnownDeviceId(snapshot.DeviceId),
                 tombstone.DeletedAt)))
             .Where(item => item.DeletedAt > existingWatermark)
@@ -525,7 +613,11 @@ public sealed partial class S3SyncService : ISyncService
         var commonKeys = versions
             .Where(group =>
             {
-                if (group.Select(item => item.DeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != snapshots.Count)
+                // The watermark is global. A mixed-generation key must keep
+                // every deletion until the retained heads agree on its reset.
+                var resetId = group.First().ResetId;
+                if (group.Any(item => item.ResetId != resetId)
+                    || group.Select(item => item.DeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != snapshots.Count)
                     return false;
                 var deletedAt = group.Max(item => item.DeletedAt);
                 return versionIndices.All(index => !index.ContainsEntityAtOrBefore(group.Key, deletedAt));

@@ -49,6 +49,13 @@ public interface ISyncSnapshotReferencesStore
     Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token);
 }
 
+/// <summary>Abort only outstanding multipart sessions under the mapped directory prefix.</summary>
+internal interface ISyncMultipartCleanupStore
+{
+    bool SupportsMultipartCleanup { get; }
+    Task<int> CleanupIncompleteMultipartUploadsAsync(string prefix, TimeSpan retention, CancellationToken cancellationToken);
+}
+
 public interface ISyncBatchDeleteStore
 {
     Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);

@@ -29,7 +29,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests : IDisposable
             Files = [new() { Id = id, Sha256 = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(file))), FileName = "book.txt" }] };
         snapshot.LocalFilePaths[id] = "book.txt";
         async Task Upload() => await (Task)typeof(S3SyncService).GetMethod("UploadLocalObjectsAsync", Hidden)!.Invoke(engine,
-            [store, settings, snapshot, state, new HashSet<string>(), null, CancellationToken.None])!;
+            [store, settings, snapshot, state, new HashSet<string>(), new HashSet<string>(), null, CancellationToken.None])!;
         await Upload();
         Assert.Equal(1, store.Lists); Assert.Equal(1, store.Puts); Assert.Single(state.KnownUploadedBlobKeys);
         await (Task)typeof(S3SyncService).GetMethod("SaveStateAsync", Hidden)!.Invoke(engine, [state, CancellationToken.None])!;

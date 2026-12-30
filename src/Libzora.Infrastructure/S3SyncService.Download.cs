@@ -105,7 +105,11 @@ public sealed partial class S3SyncService : ISyncService
         var keysToRead = snapshotObjects
             .Where(item => !skipOwnSnapshot || !IsSnapshotKeyForDevice(item.Key, settings, localDeviceId))
             .ToArray();
-        var cachePaths = keysToRead.Select(item => SnapshotCachePath(settings, storageIdentity, item)).ToArray();
+        // For a mutable self head, only the transport read can establish the
+        // version for a conditional replacement. Never seed it from a peer cache.
+        var cachePaths = keysToRead.Select(item => settings.Provider != SyncProvider.OfficialCloud
+            && IsSnapshotKeyForDevice(item.Key, settings, localDeviceId)
+                ? null : SnapshotCachePath(settings, storageIdentity, item)).ToArray();
         var results = new S3SyncSnapshot?[keysToRead.Length];
         var processed = 0;
         await Parallel.ForEachAsync(
@@ -156,7 +160,9 @@ public sealed partial class S3SyncService : ISyncService
                     decoded = await ResolveCloudHeadAsync(client, settings, keysToRead[index].Key, decoded, token);
                     ValidateSnapshotCompatibility(decoded);
                     ReaderReadingDataReset.Validate(decoded.ReadingDataReset);
-                    if (!Guid.TryParse(decoded.DeviceId, out var parsedDeviceId))
+                    if (!Guid.TryParse(decoded.DeviceId, out var parsedDeviceId)
+                        || (settings.Provider != SyncProvider.OfficialCloud
+                            && !IsSnapshotKeyForDevice(keysToRead[index].Key, settings, decoded.DeviceId)))
                         throw new InvalidDataException("同步快照缺少有效的设备 ID。");
                     decoded.DeviceId = parsedDeviceId.ToString("N");
                     decoded.Tombstones ??= [];

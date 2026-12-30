@@ -4184,4 +4184,8 @@
     <x:String x:Key="Ui.Auto.6920A9B07CACDAEC">有 {0} 個本機封面檔案遺失，請重新設定封面後同步。</x:String>
     <x:String x:Key="Ui.Auto.35B3410959C6E5A2">有 {0} 個書籍檔案無法安全還原。請檢查本機空間和雲端副本後重試。</x:String>
     <x:String x:Key="Ui.Auto.A4072972161C7AD4">帳號服務暫時無法使用，請稍後重試。</x:String>
+    <x:String x:Key="Ui.Auto.D94CA58B78C1CFAD">官方雲端同步暫時忙碌，請在 {0} 秒後再試。</x:String>
+    <x:String x:Key="Ui.Auto.B3FA945811552F15">官方雲端的單一快照最多可參照 {0} 個物件。書籍檔案、封面、回收桶中的檔案和同步資料區段均計入上限，請減少同步檔案後再試。</x:String>
+    <x:String x:Key="Ui.Auto.3564036B68F937EF">遠端檔案長度超過回應宣告的大小，已拒絕安裝。</x:String>
+    <x:String x:Key="Ui.Auto.C0A86D42A13E219C">回收桶中的封面尚未下載或驗證失敗，請同步後再試。</x:String>
 </ResourceDictionary>

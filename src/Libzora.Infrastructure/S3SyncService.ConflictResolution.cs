@@ -372,15 +372,32 @@ public sealed partial class S3SyncService
         && a.CoverHash == b.CoverHash
         && a.CoverFileName == b.CoverFileName;
 
-    private static S3SyncLayout MergeRemoteLayouts(IEnumerable<S3SyncLayout> variants)
+    private static bool NewerLayoutPart(S3SyncLayout candidate, S3SyncLayout current) =>
+        IsRowNewer(candidate.LayoutPartVersion, LayoutPartTime(candidate),
+            current.LayoutPartVersion, LayoutPartTime(current));
+
+    private static bool NewerProfilePart(S3SyncLayout candidate, S3SyncLayout current) =>
+        candidate.ProfileUpdatedAt is { } candidateTime && (current.ProfileUpdatedAt is not { } currentTime
+            || IsRowNewer(candidate.ProfilePartVersion, candidateTime, current.ProfilePartVersion, currentTime));
+
+    private static S3SyncLayout MergeRemoteLayouts(IEnumerable<S3SyncLayout> variants, S3SyncLayout? local)
     {
         var rows = variants.ToArray();
-        var layout = LatestVersioned(
-            rows, LayoutSyncVersion, item => item.LayoutPartVersion)!;
+        var layout = LatestVersioned(rows, LayoutPartTime, item => item.LayoutPartVersion)!;
         var profile = LatestVersioned(
             rows.Where(item => item.ProfileUpdatedAt is not null),
             item => item.ProfileUpdatedAt!.Value, item => item.ProfilePartVersion);
+        if (local is not null)
+        {
+            if (!NewerLayoutPart(layout, local)) layout = local;
+            if (profile is null || !NewerProfilePart(profile, local)) profile = local;
+            if (ReferenceEquals(layout, local) && ReferenceEquals(profile, local)) return local;
+        }
+
         var merged = CloneLayout(layout);
+        // A legacy row uses UpdatedAt as its layout timestamp. Freeze it before
+        // combining the row with an independently updated appearance profile.
+        merged.LayoutUpdatedAt = LayoutPartTime(layout);
         if (profile is not null)
         {
             CopyProfilePart(merged, profile);
@@ -388,29 +405,19 @@ public sealed partial class S3SyncService
             merged.SyncVersion = LatestVersioned(
                 new[] { layout, profile }, LayoutSyncVersion, item => item.SyncVersion)?.SyncVersion;
         }
-        return merged;
-    }
-
-    private static S3SyncLayout MergeLayoutRows(S3SyncLayout local, S3SyncLayout remote)
-    {
-        var layoutNewer = IsRowNewer(
-            remote.LayoutPartVersion, LayoutPartTime(remote),
-            local.LayoutPartVersion, LayoutPartTime(local));
-        var profileNewer = remote.ProfileUpdatedAt is not null
-            && (local.ProfileUpdatedAt is null
-                || IsRowNewer(
-                    remote.ProfilePartVersion, remote.ProfileUpdatedAt.Value,
-                    local.ProfilePartVersion, local.ProfileUpdatedAt.Value));
-        if (!layoutNewer && !profileNewer) return local;
-
-        var merged = CloneLayout(layoutNewer ? remote : local);
-        if (profileNewer) CopyProfilePart(merged, remote);
-        merged.LayoutPartVersion = layoutNewer ? remote.LayoutPartVersion : local.LayoutPartVersion;
-        merged.LayoutUpdatedAt = layoutNewer ? remote.LayoutUpdatedAt : local.LayoutUpdatedAt;
-        merged.ProfilePartVersion = profileNewer ? remote.ProfilePartVersion : local.ProfilePartVersion;
-        merged.ProfileUpdatedAt = profileNewer ? remote.ProfileUpdatedAt : local.ProfileUpdatedAt;
-        merged.UpdatedAt = Latest(local.UpdatedAt, remote.UpdatedAt);
-        merged.SyncVersion = remote.SyncVersion ?? local.SyncVersion;
+        if (merged.NeedsTypographyCapture || merged.ExtensionDataVersions is { Count: > 0 })
+        {
+            // A v6 writer may omit a field or forward it as opaque data. Its
+            // original field timestamp survives an unrelated layout edit.
+            var candidates = local is null ? rows : rows.Append(local);
+            S3SyncLayout? LatestWith(string field, Func<S3SyncLayout, bool> present) =>
+                LatestVersioned(candidates.Where(present),
+                    row => row.ExtensionDataVersions?.TryGetValue(field, out var stamp) == true ? stamp : LayoutPartTime(row),
+                    row => row.ExtensionDataVersions?.ContainsKey(field) == true ? null : row.LayoutPartVersion);
+            merged.TypographyMode = LatestWith(nameof(merged.TypographyMode), row => row.TypographyMode.HasValue)?.TypographyMode;
+            merged.ParagraphSpacing = LatestWith(nameof(merged.ParagraphSpacing), row => row.ParagraphSpacing.HasValue)?.ParagraphSpacing;
+            merged.AlignLeft = LatestWith(nameof(merged.AlignLeft), row => row.AlignLeft.HasValue)?.AlignLeft;
+        }
         return merged;
     }
 
@@ -440,6 +447,9 @@ public sealed partial class S3SyncService
             VerticalWriting = source.VerticalWriting,
             TwoPageMode = source.TwoPageMode,
             ParagraphIndent = source.ParagraphIndent,
+            TypographyMode = source.TypographyMode,
+            ParagraphSpacing = source.ParagraphSpacing,
+            AlignLeft = source.AlignLeft,
             UseBookOverride = source.UseBookOverride,
             AppearanceTheme = source.AppearanceTheme,
             AppearancePaperEnabled = source.AppearancePaperEnabled,

@@ -217,6 +217,33 @@ public sealed class CloudKitV2SyncTrashReclamationTests
     }
 
     [Fact]
+    public async Task AutomaticDownloadsRestoreEvictedICloudCopyWithoutAnotherDevice()
+    {
+        var zone = new FakeCloudKitV2Zone();
+        await using var device = await Device.CreateAsync(zone, downloadOnSync: false);
+        var added = await device.AddBookAsync();
+        await device.SyncAsync();
+        var book = Assert.Single(await device.Library.SearchAsync());
+        var path = Path.Combine(device.Paths.Data, Assert.Single(book.Files).RelativePath);
+        var stored = await device.Service.LoadSettingsAsync();
+        Assert.Equal(1, await device.Service.RemoveICloudBookLocalCopiesAsync(stored, book));
+        Assert.False((await device.SyncAsync()).IsPartial);
+        Assert.False(File.Exists(path));
+        Assert.Equal(1, (await device.Service.GetStatusAsync(device.Id, device.Settings)).PendingFileDownloadCount);
+
+        device.Settings = device.Settings with { DownloadBookFilesOnSync = true };
+        await device.Service.SaveSettingsAsync(device.Id, device.Settings);
+        var result = await device.SyncAsync();
+        Assert.False(result.IsPartial);
+        Assert.Equal(0, result.DeviceCount);
+        Assert.Equal(1, result.FilesDownloaded);
+        Assert.True(result.Changed);
+        Assert.Equal(added.Bytes, await File.ReadAllBytesAsync(path));
+        Assert.Equal(0, (await device.Service.GetStatusAsync(device.Id, device.Settings)).PendingFileDownloadCount);
+        Assert.Equal(0, (await device.SyncAsync()).FilesDownloaded);
+    }
+
+    [Fact]
     public async Task ProtocolV6LegacySnapshotWithoutTrashOrPurgesStillMergesCleanly()
     {
         var zone = new FakeCloudKitV2Zone();

@@ -219,6 +219,17 @@ internal sealed class S3SyncLayout : S3SyncVersionedData
     public string? LayoutPartVersion { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfilePartVersion { get; set; }
+
+    // Missing v6 fields carry no edit. Emit explicit zero/false resets, after the
+    // inherited fields so v7 readers treating them as extension data hash the same JSON.
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderTypographyMode? TypographyMode { get; set; }
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ParagraphSpacing { get; set; }
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AlignLeft { get; set; }
+
+    internal bool NeedsTypographyCapture => TypographyMode is null || ParagraphSpacing is null || AlignLeft is null;
 }
 
 internal sealed class S3SyncReadingStats : S3SyncVersionedData
@@ -370,6 +381,9 @@ internal sealed class S3SyncState
     // snapshot is not re-uploaded, so other devices do not download it again (official cloud traffic is metered).
     public string? LastSnapshotContentHash { get; set; }
     public DateTimeOffset? LastSnapshotUploadAt { get; set; }
+    // Only a read-back that matched the published content can attest an S3 LIST version.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerifiedOwnSnapshotVersion { get; set; }
     // Fingerprint of all remote peer snapshot objects (key + LastModified + size) after the last clean sync.
     // When both remote peers and local snapshot are unchanged, OfficialCloud syncs can short-circuit cleanly.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -99,8 +99,11 @@ internal sealed class IOSBookUploadProgress
 
     internal (double Ratio, bool Confirmed)? Update(S3SyncFileProgress value)
     {
-        if (value.BookId is not { } id || value.TotalBytes <= 0 || string.IsNullOrEmpty(value.FileName)
-            || value.Stage is not (S3SyncFileStage.Uploading or S3SyncFileStage.Checked)) return null;
+        if (value.BookId is not { } id || value.Stage is not (S3SyncFileStage.Uploading or S3SyncFileStage.Checked)) return null;
+        if (value.BookUploadRatio is { } ratio)
+            return value.Stage == S3SyncFileStage.Checked && ratio == 1d ? (1d, true) : (Math.Min(0.99, ratio), false);
+        // Older progress sources expose only active files.
+        if (value.TotalBytes <= 0 || string.IsNullOrEmpty(value.FileName)) return null;
         lock (_books)
         {
             if (!_books.TryGetValue(id, out var files)) _books[id] = files = new(StringComparer.Ordinal);

@@ -796,6 +796,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ParagraphSpacingMatchesLineHeight = settings.ParagraphSpacingMatchesLineHeight,
             OverridePublisherLineHeight = settings.OverridePublisherLineHeight,
             OverridePublisherParagraphSpacing = settings.OverridePublisherParagraphSpacing,
+            CompactQuoteSpacing = OperatingSystem.IsIOS() && !mangaMode && !vertical
+                && settings.TypographyMode == ReaderTypographyMode.Smart,
             NaturalLatinTypography = settings.NaturalLatinTypography,
             HyphenateEnglish = settings.HyphenateEnglish,
             AvoidWidowsAndOrphans = settings.AvoidWidowsAndOrphans,

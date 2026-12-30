@@ -12,28 +12,6 @@ namespace Libzora.Mobile.Tests;
 public sealed partial class ReaderPageTransitionTests
 {
     [Fact]
-    public void SimpleReaderProjectsLegacyChoicesWithoutChangingFileHistory()
-    {
-        var file = Guid.NewGuid();
-        var prefs = new MobilePreferences
-        {
-            ReaderTypographyMode = ReaderTypographyMode.Original, ReaderFontScale = 1.25,
-            ReaderProgressDisplay = MobileReaderProgressDisplay.Off, PdfDisplayMode = 2,
-            ReaderVerticalWriting = true, ReaderFlowMode = 0, ReaderLineHeight = 1.75
-        }.WithMangaSettings(file, new() { Enabled = true, Direction = 1, Zoom = 2 });
-        var value = prefs.ForSimpleReader();
-        Assert.Equal((1.75, 0.5, 24.0), (value.ReaderLineHeight, value.ReaderParagraphSpacing, value.ReaderBodyPadding));
-        Assert.True(value.ReaderAvoidWidowsAndOrphans);
-        Assert.Equal(MobileReaderProgressDisplay.Pages, value.ReaderProgressDisplay);
-        Assert.Equal(0, value.PdfDisplayMode);
-        Assert.Equal(1.25, value.ReaderFontScale);
-        Assert.Equal(0, value.ReaderFlowMode);
-        Assert.Equal(ReaderTypographyMode.Smart, value.ReaderTypographyMode);
-        Assert.Same(prefs.MangaBooks, value.MangaBooks);
-        Assert.Equal(value, value.ForSimpleReader());
-    }
-
-    [Fact]
     public Task MangaNoteOnVisibleNeighborUsesItsOwnChapter() => session.Session.Dispatch<bool>(async () =>
     {
         await using var f = await ScrollFixture.Create([200, 1400], webtoon: true);

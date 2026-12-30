@@ -56,7 +56,14 @@ public sealed partial class XhtmlChapterLoader
                 TrackId(element);
                 var isSpacingParagraph = IsSpacingParagraph(element);
                 var previousBlockCount = _blocks.Count;
-                WalkBlockParagraph(element, BlockKind.Paragraph, ctx);
+                var groupedLevel = GroupedTitleLevel(element);
+                if (groupedLevel > 0)
+                {
+                    WalkBlockParagraph(element, BlockKind.Heading, ctx, headingLevel: groupedLevel);
+                    if (_blocks.Count == previousBlockCount + 1)
+                        TryMergeHeadingPair(previousBlockCount - 1, groupedTitle: true);
+                }
+                else WalkBlockParagraph(element, BlockKind.Paragraph, ctx);
                 if (isSpacingParagraph && _blocks.Count == previousBlockCount + 1
                     && _blocks[^1].FragmentIds.Count == 0)
                 {
@@ -225,6 +232,25 @@ public sealed partial class XhtmlChapterLoader
 
                 break;
         }
+    }
+
+    // Standard Ebooks uses <hgroup><h3>XIX</h3><p epub:type="title">…</p>.
+    // Only promote the explicitly marked sibling, never the first paragraph
+    // after an arbitrary heading or an epigraph/subtitle in the same header.
+    private int GroupedTitleLevel(XElement title)
+    {
+        if (title.Parent?.Name.LocalName != "hgroup" || !HasType(title, "title")
+            || _blocks.Count == 0 || _blocks[^1].Kind != BlockKind.Heading) return 0;
+        var heading = title.ElementsBeforeSelf().LastOrDefault();
+        if (heading is null || heading.Name.LocalName is not ("h1" or "h2" or "h3" or "h4" or "h5" or "h6")
+            || !heading.DescendantsAndSelf().Any(e => HasType(e, "z3998:ordinal") || HasType(e, "ordinal"))
+            || !IsVisible(heading) || _blocks[^1].HeadingLevel != heading.Name.LocalName[1] - '0'
+            || _blocks[^1].PageBreakAfter || ResolveHints(title).PageBreakBefore) return 0;
+        return _blocks[^1].HeadingLevel;
+
+        static bool HasType(XElement node, string token) => node.Attributes().Any(a =>
+            a.Name.LocalName == "type" && a.Name.NamespaceName == "http://www.idpf.org/2007/ops"
+            && a.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Contains(token, StringComparer.Ordinal));
     }
 
     private bool IsFigureCaptionHeading(XElement element, string local)

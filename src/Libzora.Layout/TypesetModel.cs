@@ -284,6 +284,8 @@ public sealed class TypesetLayoutOptions
     public bool ParagraphSpacingMatchesLineHeight { get; init; }
     public bool OverridePublisherLineHeight { get; init; }
     public bool OverridePublisherParagraphSpacing { get; init; }
+    /// <summary>Collapse decorative whitespace between a quotation or attribution and body prose.</summary>
+    public bool CompactQuoteSpacing { get; init; }
     /// <summary>Latin body prose uses a ragged right edge, natural tracking and a calmer line pitch.</summary>
     public bool NaturalLatinTypography { get; init; }
     /// <summary>

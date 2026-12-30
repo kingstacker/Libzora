@@ -156,7 +156,7 @@ struct NativeReaderPage: View {
     /// choice, which would keep "follow" on the dark paper.
     private var effectiveReaderTheme: Int {
         if (reader.isManga && store.preferences.mangaBlackBackground) || powerSavingActive { return 5 }
-        return reader.isManga || reader.isPdf || store.preferences.readerThemeFollowsAppearance
+        return store.preferences.readerThemeFollowsAppearance
             ? (appColorScheme == .dark ? 5 : 0)
             : store.preferences.readerTheme
     }
@@ -165,7 +165,7 @@ struct NativeReaderPage: View {
     /// ink paper, so switching back to "follow" could stay dark.
     private var readerColorScheme: ColorScheme {
         if (reader.isManga && store.preferences.mangaBlackBackground) || powerSavingActive { return .dark }
-        return reader.isManga || reader.isPdf || store.preferences.readerThemeFollowsAppearance
+        return store.preferences.readerThemeFollowsAppearance
             ? appColorScheme
             : (store.preferences.readerTheme == 5 ? .dark : .light)
     }
@@ -185,8 +185,8 @@ struct NativeReaderPage: View {
     private var docksAssistantSidebar: Bool {
         horizontalSizeClass == .regular && viewportWidth >= 760
     }
-    private var toolHidesTopBar: Bool {
-        NativeReaderPresentationPolicy.hidesTopBar(
+    private var toolBlocksSearch: Bool {
+        NativeReaderPresentationPolicy.blocksSearch(
             panel: panel, speechPlayerPresented: speechPlayerPresented,
             openingAssistant: openingAssistant, assistantOpen: assistantOpen)
     }
@@ -390,14 +390,12 @@ struct NativeReaderPage: View {
                     if entryInteractive {
                         statusBarBackdrop(height: statusBarBackdropHeight, width: fullSize.width)
                             .zIndex(9)
-                        if !speechPlayerPresented {
-                            topChromeOverlay(
-                                safeInsets: safeInsets,
-                                readingViewportWidth: readingViewportWidth,
-                                openTransition: openTransition)
-                                .animation(nil, value: toolHidesTopBar)
-                                .zIndex(10)
-                        }
+                        topChromeOverlay(
+                            safeInsets: safeInsets,
+                            readingViewportWidth: readingViewportWidth,
+                            openTransition: openTransition)
+                            .allowsHitTesting(!speechPlayerPresented)
+                            .zIndex(10)
                         bottomChromeOverlay(
                             safeInsets: safeInsets,
                             readingViewportWidth: readingViewportWidth,
@@ -1001,7 +999,7 @@ struct NativeReaderPage: View {
                     Text("\(index + 1)/\(count)\(moreSuffix)")
                         .monospacedDigit().font(NativeTheme.font(13)).lineLimit(1)
                 }.frame(minWidth: 76, minHeight: 44).contentShape(Rectangle())
-            }.disabled(toolHidesTopBar)
+            }.disabled(toolBlocksSearch)
                 .accessibilityLabel(L("第 {0} 条，共 {1} 条搜索结果", index + 1, searchResults.hits.count))
                 .accessibilityIdentifier("reader.search.cursor")
             Button { moveSearchHit(1) } label: {
@@ -1197,7 +1195,10 @@ struct NativeReaderPage: View {
     }
 
     private func selectionBar(_ text: String, width: CGFloat) -> some View {
-        let actions = HStack(spacing: 0) {
+        let lookup = NativeSelectionLookup.primary(for: text)
+        let dictionary = { selectedText = text; dictionaryTerm = text }
+        let translate = { selectedText = text; panel = .translation }
+        return HStack(spacing: 0) {
             selectionAction(L("复制"), "doc.on.doc", identifier: "reader.复制") {
                 UIPasteboard.general.string = text; run("clearSelection"); store.showToast(L("已复制"), success: true)
             }
@@ -1215,39 +1216,49 @@ struct NativeReaderPage: View {
                 }
             )
             selectionAction(L("笔记"), "square.and.pencil", identifier: "reader.笔记", xOffset: 0.2, yOffset: -1.5) { beginNote(text) }
-            if !reader.isPdf && !reader.isManga {
-                selectionAction(L("页边贴"), "tag", identifier: "reader.pageTab.add") {
-                    pageTabRequest = NativePageTabRequest(quote: text)
-                }
-            }
-            selectionAction(L("搜索"), "magnifyingglass", identifier: "reader.搜索", xOffset: 0.17) {
-                store.perform {
-                    try await store.command("reader.clearSelection")
-                    try await store.command("reader.showChrome")
-                    searching = true; searchQuery = text; submitSearch()
-                }
-            }
-            selectionAction(L("词典"), "book", identifier: "reader.词典", xOffset: 0.33) {
-                selectedText = text
-                dictionaryTerm = text
-            }
-            selectionAction("AI", "sparkles", identifier: "reader.AI", xOffset: 0.33) { openAssistant(with: text) }
-            selectionAction(L("翻译"), "character.bubble", identifier: "reader.翻译", xOffset: 0.25) { selectedText = text; panel = .translation }
-            selectionAction(L("朗读"), "speaker.wave.2", identifier: "reader.朗读", xOffset: 0.17) { run("selectionSpeech") }
-        }
-        return Group {
-            if width >= 336 {
-                actions
-                    .padding(.horizontal, 10)
-                    .frame(width: width, height: NativeSelectionToolbarLayout.height, alignment: .center)
+            if lookup == .dictionary {
+                selectionAction(L("词典"), "book", identifier: "reader.词典", xOffset: 0.33, action: dictionary)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    actions
-                        .padding(.horizontal, 10)
-                        .frame(minWidth: max(width, 336), minHeight: NativeSelectionToolbarLayout.height, alignment: .center)
-                }
+                selectionAction(L("翻译"), "character.bubble", identifier: "reader.翻译", xOffset: 0.25, action: translate)
             }
+            Menu {
+                if lookup == .dictionary {
+                    Button(action: translate) { Label(L("翻译"), systemImage: "character.bubble") }
+                        .accessibilityIdentifier("reader.翻译")
+                } else {
+                    Button(action: dictionary) { Label(L("词典"), systemImage: "book") }
+                        .accessibilityIdentifier("reader.词典")
+                }
+                Button { openAssistant(with: text) } label: {
+                    Label(L("AI 助手"), systemImage: "sparkles")
+                }.accessibilityIdentifier("reader.AI")
+                Button {
+                    store.perform {
+                        try await store.command("reader.clearSelection")
+                        try await store.command("reader.showChrome")
+                        searching = true; searchQuery = text; submitSearch()
+                    }
+                } label: { Label(L("搜索"), systemImage: "magnifyingglass") }
+                    .accessibilityIdentifier("reader.搜索")
+                Button { run("selectionSpeech") } label: {
+                    Label(L("朗读"), systemImage: "speaker.wave.2")
+                }.accessibilityIdentifier("reader.朗读")
+                if !reader.isPdf && !reader.isManga {
+                    Button { pageTabRequest = NativePageTabRequest(quote: text) } label: {
+                        Label(L("页边贴"), systemImage: "tag")
+                    }.accessibilityIdentifier("reader.pageTab.add")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .regular))
+                    .frame(width: NativeSelectionToolbarLayout.actionWidth, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(NativeGlassToolbarButtonStyle())
+            .accessibilityLabel(L("更多"))
+            .accessibilityIdentifier("reader.selection.more")
         }
+        .frame(width: width, height: NativeSelectionToolbarLayout.height)
         .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.selection.toolbar")
     }
@@ -1264,7 +1275,7 @@ struct NativeReaderPage: View {
                 .font(.system(size: 18, weight: .regular))
                 .offset(x: xOffset, y: yOffset)
                 .frame(width: 22, height: 22, alignment: .center)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .frame(width: NativeSelectionToolbarLayout.actionWidth, height: 44)
                 .contentShape(Rectangle())
         }.buttonStyle(NativeGlassToolbarButtonStyle()).accessibilityLabel(title).accessibilityIdentifier(identifier)
     }
@@ -1298,7 +1309,7 @@ struct NativeReaderPage: View {
             }
             .frame(width: 18, height: 18, alignment: .center)
             .frame(width: 22, height: 22, alignment: .center)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+            .frame(width: NativeSelectionToolbarLayout.actionWidth, height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(NativeGlassToolbarButtonStyle())
@@ -1445,7 +1456,7 @@ struct NativeReaderPage: View {
         openTransition: NativeBookOpenTransition?
     ) -> some View {
         VStack(spacing: 8) {
-            if openTransition == nil, !toolHidesTopBar,
+            if openTransition == nil,
                NativeBookOpenTransitionPolicy.shouldShowReaderTopBar(
                    chromeVisible: reader.chromeVisible,
                    ready: reader.ready,
@@ -1455,12 +1466,12 @@ struct NativeReaderPage: View {
                ) {
                 topBar
             }
-            if let id = searchCursor.hitId, !searching, let index = searchResults.hits.firstIndex(where: { $0.id == id }) {
+            if !speechPlayerPresented, let id = searchCursor.hitId, !searching, let index = searchResults.hits.firstIndex(where: { $0.id == id }) {
                 searchNavigationBar(index: index)
                     .padding(.top, reader.chromeVisible ? 0 : 8)
                     .transition(.opacity)
             }
-            if reader.footnoteReturnVisible {
+            if !speechPlayerPresented && reader.footnoteReturnVisible {
                 Button(action: returnFromFootnote) {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.uturn.backward")
@@ -1526,7 +1537,7 @@ struct NativeReaderPage: View {
                         }
                     }
                 }
-                if !speechPlayerPresented && reader.chromeVisible && reader.ready {
+                if !speechPlayerPresented && !assistantOpen && reader.chromeVisible && reader.ready {
                     bottomBar
                 } else if !speechPlayerPresented && footerVisible && reader.ready {
                     Color.clear
@@ -1726,7 +1737,7 @@ struct NativeReaderPage: View {
                 Button("") { run("turn", ["direction": 1]) }
                     .keyboardShortcut(.space, modifiers: [])
             }
-            if reader.ready && !closing && !toolHidesTopBar && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
+            if reader.ready && !closing && !toolBlocksSearch && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
                 Button("") { openSearchResults(focus: true) }
                     .keyboardShortcut("f", modifiers: .command)
             }
@@ -1778,8 +1789,6 @@ struct NativeReaderPage: View {
             defer { openingAssistant = false }
             let accepted: Bool = try await store.request("settings.ai.enter")
             guard accepted, !Task.isCancelled, !closing, session.appearanceSessionId == appearanceSessionId else { return }
-            if reader.chromeVisible { try await store.command("reader.hideChrome") }
-            guard !Task.isCancelled, !closing, session.appearanceSessionId == appearanceSessionId else { return }
             selectedText = selection
             assistantOpen = true
         }

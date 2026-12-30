@@ -215,12 +215,18 @@ public partial class ReaderPage : UserControl
                 || language?.StartsWith("ja", StringComparison.OrdinalIgnoreCase) == true;
             prefs = prefs with
             {
-                ReaderVerticalWriting = _publisherVertical && prefs.ReaderFlowMode == 1,
-                ReaderTwoPageInLandscape = prefs.ReaderFlowMode == 1,
-                ReaderParagraphIndent = !prefs.MangaMode && indent
+                ReaderVerticalWriting = prefs.ReaderVerticalWriting || (prefs.ReaderAutomaticDirection && _publisherVertical && prefs.ReaderFlowMode == 1),
+                ReaderTwoPageInLandscape = prefs.ReaderTwoPageInLandscape && prefs.ReaderFlowMode == 1,
+                ReaderParagraphIndent = !prefs.MangaMode && (prefs.ReaderParagraphIndent || (prefs.ReaderAutomaticIndent && indent))
             };
         }
-        return BuildLayoutForViewport(prefs, ResolveViewportLandscape());
+        var layout = BuildLayoutForViewport(prefs, ResolveViewportLandscape());
+        // Swift reserves the home indicator and any footer height not already
+        // covered by the page margin. A wide side margin need not add a second gap.
+        if (OperatingSystem.IsIOS() && !layout.MangaMode && !layout.VerticalWriting && layout.FlowMode == 1
+            && prefs.ReaderProgressDisplay != MobileReaderProgressDisplay.Off && layout.BodyPadding > 24)
+            return layout with { BodyBottomPadding = 24 };
+        return layout;
     }
 
     private static ReaderLayoutSettings BuildLayout(MobilePreferences preferences) =>

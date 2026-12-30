@@ -21,67 +21,83 @@ public sealed partial class XhtmlChapterLoader
     {
         for (var index = 0; index + 1 < _blocks.Count;)
         {
-            var first = _blocks[index];
-            var second = _blocks[index + 1];
-            if (first.Style.BlockBackground != second.Style.BlockBackground || first.Box != second.Box
-                || first.BorderLeftEm != second.BorderLeftEm
-                || first.Kind != BlockKind.Heading
-                || second.Kind != BlockKind.Heading
-                || first.Items.Count == 0
-                || second.Items.Count == 0
-                || first.PageBreakAfter
-                || second.PageBreakBefore
-                || (first.HeadingLevel > 0 && second.HeadingLevel > 0 && second.HeadingLevel != first.HeadingLevel))
-            {
-                index++;
-                continue;
-            }
-
-            var items = new List<InlineItem>(
-                first.Items.Count + second.Items.Count + 1);
-            items.AddRange(first.Items);
-            items.Add(new InlineItem
-            {
-                Text = " ",
-                TextStart = -1,
-                Style = first.Style,
-            });
-            items.AddRange(second.Items);
-
-            var fragmentIds = first.FragmentIds
-                .Concat(second.FragmentIds)
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-            _blocks[index] = new ContentBlock
-            {
-                Kind = BlockKind.Heading,
-                ElementId = first.ElementId ?? second.ElementId,
-                FragmentIds = fragmentIds,
-                FootnoteReferenceFragmentIds = first.FootnoteReferenceFragmentIds
-                    .Concat(second.FootnoteReferenceFragmentIds).Distinct(StringComparer.Ordinal).ToArray(),
-                Style = first.Style,
-                Center = first.Center || second.Center,
-                AlignRight = first.AlignRight || second.AlignRight,
-                Justify = false,
-                TextIndentEm = 0f,
-                SpaceBeforeLines = first.SpaceBeforeLines,
-                SpaceAfterLines = second.SpaceAfterLines,
-                LineHeightFactor = first.LineHeightFactor,
-                MarginTopEm = first.MarginTopEm,
-                MarginBottomEm = second.MarginBottomEm,
-                MarginLeftEm = first.MarginLeftEm,
-                MarginRightEm = first.MarginRightEm,
-                Box = first.Box,
-                BorderLeftEm = first.BorderLeftEm,
-                PaddingLeftEm = first.PaddingLeftEm,
-                PaddingRightEm = first.PaddingRightEm,
-                HeadingLevel = first.HeadingLevel > 0 && second.HeadingLevel > 0
-                    ? Math.Min(first.HeadingLevel, second.HeadingLevel)
-                    : Math.Max(first.HeadingLevel, second.HeadingLevel),
-                Items = items,
-            };
-            _blocks.RemoveAt(index + 1);
+            if (!TryMergeHeadingPair(index, groupedTitle: false)) index++;
         }
+    }
+
+    private bool TryMergeHeadingPair(int index, bool groupedTitle)
+    {
+        var first = _blocks[index];
+        var second = _blocks[index + 1];
+        if (first.Style.BlockBackground != second.Style.BlockBackground || first.Box != second.Box
+            || first.BorderLeftEm != second.BorderLeftEm
+            || first.Kind != BlockKind.Heading
+            || second.Kind != BlockKind.Heading
+            || first.Items.Count == 0
+            || second.Items.Count == 0
+            || first.PageBreakAfter
+            || second.PageBreakBefore
+            || (first.HeadingLevel > 0 && second.HeadingLevel > 0 && second.HeadingLevel != first.HeadingLevel))
+        {
+            return false;
+        }
+
+        // The delimiter is display-only. Search, annotations and speech must
+        // keep the original source offsets, including the inter-element space.
+        var separator = " ";
+        if (groupedTitle)
+        {
+            var number = string.Concat(first.Items.Where(i => !i.Ghost).Select(i => i.Text)).TrimEnd();
+            if (number.Length > 0 && char.IsAsciiLetterOrDigit(number[^1])) separator = ": ";
+        }
+        var items = new List<InlineItem>(
+            first.Items.Count + second.Items.Count + 1);
+        items.AddRange(first.Items);
+        items.Add(new InlineItem
+        {
+            Text = separator,
+            TextStart = -1,
+            Style = first.Style,
+        });
+        items.AddRange(second.Items);
+
+        var fragmentIds = first.FragmentIds
+            .Concat(second.FragmentIds)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        _blocks[index] = new ContentBlock
+        {
+            Kind = BlockKind.Heading,
+            ElementId = first.ElementId ?? second.ElementId,
+            FragmentIds = fragmentIds,
+            FootnoteReferenceFragmentIds = first.FootnoteReferenceFragmentIds
+                .Concat(second.FootnoteReferenceFragmentIds).Distinct(StringComparer.Ordinal).ToArray(),
+            Style = first.Style,
+            Center = first.Center || second.Center,
+            AlignRight = first.AlignRight || second.AlignRight,
+            Justify = false,
+            TextIndentEm = 0f,
+            SpaceBeforeLines = first.SpaceBeforeLines,
+            SpaceAfterLines = second.SpaceAfterLines,
+            LineHeightFactor = first.LineHeightFactor,
+            MarginTopEm = first.MarginTopEm,
+            MarginBottomEm = second.MarginBottomEm,
+            MarginLeftEm = first.MarginLeftEm,
+            MarginRightEm = first.MarginRightEm,
+            Box = first.Box,
+            BorderLeftEm = first.BorderLeftEm,
+            PaddingLeftEm = first.PaddingLeftEm,
+            PaddingRightEm = first.PaddingRightEm,
+            HeadingLevel = first.HeadingLevel > 0 && second.HeadingLevel > 0
+                ? Math.Min(first.HeadingLevel, second.HeadingLevel)
+                : Math.Max(first.HeadingLevel, second.HeadingLevel),
+            PageBreakBefore = first.PageBreakBefore,
+            PageBreakAfter = second.PageBreakAfter,
+            KeepWithNext = groupedTitle,
+            Items = items,
+        };
+        _blocks.RemoveAt(index + 1);
+        return true;
     }
 
     /// <summary>

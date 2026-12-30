@@ -266,7 +266,8 @@ final class NativeTabletLayoutTests: XCTestCase {
         let closeSidebar = app.buttons["reader.assistant.close"]
         XCTAssertTrue(closeSidebar.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(timeout: 5) { !self.element("reader.toolbar").exists },
-                      "Opening AI assistant must collapse the reader toolbar first.")
+                      "The sidebar replaces the bottom controls.")
+        XCTAssertTrue(element("reader.topToolbar").exists, "Opening AI should keep the reader title visible.")
         XCTAssertTrue(closeSidebar.isHittable)
         closeSidebar.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !closeSidebar.exists },

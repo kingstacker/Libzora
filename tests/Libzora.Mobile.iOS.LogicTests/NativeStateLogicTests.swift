@@ -730,6 +730,21 @@ struct NativeStateLogicTests {
         let inlineSpans = NativeReflectionMarkdownRanges.parseInlineSpans(in: mdDoc, within: parsedLines[5].contentRange)
         check(inlineSpans.count == 5, "Inline parser finds bold, italic, strikethrough, code and link")
 
+        for text in ["山", "人间烟火", "  汉语词典  ", "𠀀𠀀𠀀𠀀𠀀𠀀𠀀𠀀", "non-fiction", "look up", "New York City", "internationalization"] {
+            check(NativeSelectionLookup.primary(for: text) == .dictionary, "Short phrase should offer dictionary: \(text)")
+        }
+        for text in ["你好！", "清晨的山路上没有人", "古人和今人，作者与读者", "一行\n下一行", "Go!", "One two three four", String(repeating: "文", count: 10000)] {
+            check(NativeSelectionLookup.primary(for: text) == .translation, "Long selections and sentences should offer translation")
+        }
+        let phone = CGSize(width: 390, height: 800)
+        check(NativeSelectionToolbarLayout.width(in: phone) == 240 && NativeSelectionToolbarLayout.actionWidth >= 44,
+              "Five touch targets fit in the compact selection pill")
+        let edge = NativeSelectionBounds(x: 380, y: 300, bottom: 320, viewportWidth: 390, viewportHeight: 800)
+        check(NativeSelectionToolbarLayout.position(bounds: edge, in: phone, chromeVisible: false, speechVisible: false).x == 195,
+              "Growing a phone selection does not slide the toolbar sideways")
+        check(NativeSelectionToolbarLayout.palettePosition(bounds: edge, in: phone, chromeVisible: false, speechVisible: false).x == 195,
+              "The long-press palette remains inside the screen")
+
         // Selection toolbar vertical scaling respects actual bottomInset (0 when footer fits in margin).
         let tallBounds = NativeSelectionBounds(x: 120, y: 700, bottom: 724, viewportWidth: 840, viewportHeight: 1000)
         let posNoInset = NativeSelectionToolbarLayout.position(

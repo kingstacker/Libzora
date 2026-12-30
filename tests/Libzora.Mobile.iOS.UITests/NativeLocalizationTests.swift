@@ -219,7 +219,10 @@ final class NativeLocalizationTests: XCTestCase {
         typography.tap()
         XCTAssertTrue(app.otherElements["typography.panel"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Paper"].exists)
-        XCTAssertTrue(app.staticTexts["Reading mode"].exists)
+        XCTAssertTrue(app.segmentedControls["typography.animation"].exists)
+        app.buttons["typography.advanced"].tap()
+        XCTAssertTrue(app.staticTexts["Reading mode"].waitForExistence(timeout: 10))
+        app.buttons["advancedTypography.done"].tap()
         capture("language-english-reader-settings")
         app.buttons["typography.done"].tap()
 

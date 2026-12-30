@@ -199,11 +199,8 @@ public partial class ReaderPage
 
     private ReaderTheme CurrentTheme => (IsMangaBlackCanvas || IsPowerSavingActive)
         ? ReaderTheme.Ink
-        : OperatingSystem.IsIOS() && (IsMangaMode || _isPdf)
-            ? (DarkReaderAppearance ? ReaderTheme.Ink : ReaderTheme.Classic)
-            : _shell.Preferences.Current.ResolveReaderTheme(DarkReaderAppearance);
-
-    private bool DarkReaderAppearance => _nativeAppAppearanceDark ?? (_shell.ActualThemeVariant == ThemeVariant.Dark);
+        : _shell.Preferences.Current.ResolveReaderTheme(
+            _nativeAppAppearanceDark ?? (_shell.ActualThemeVariant == ThemeVariant.Dark));
 
     public bool IsPowerSavingActive => _shell.Preferences.Current.ResolvePowerSaving(
         _shell.Services.IsSystemLowPowerMode?.Invoke() == true);

@@ -143,12 +143,12 @@ struct NativeLibraryLogicTests {
             preferredCoverWidth: 110, headerHeight: 44, metadataHeight: 62)
         check(gallerySeries.coverWidth == standardSeries.coverWidth && gallerySeries.height < standardSeries.height,
               "Gallery series panel omits metadata height without shrinking covers")
-        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 1000, isPdf: false, isTablet: true) == 356,
-              "Tablet typography sheets fit the five prose rows")
-        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: false, isTablet: false) == 332,
+        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 1000, isPdf: false, isTablet: true) == 374,
+              "Tablet typography sheets fit the five prose rows and advanced entry")
+        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: false, isTablet: false) == 354,
               "Phone typography leaves the page visible")
-        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: true, isTablet: false) == 184,
-              "Visual readers only need space for two rows")
+        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: true, isTablet: false) == 218,
+              "Visual readers fit two settings and the advanced entry")
         check(NativeAdaptiveLayout.assistantSidebarWidth(contentWidth: 1180) == 420,
               "Default iPad AI sidebar keeps its balanced width")
         check(NativeAdaptiveLayout.assistantSidebarWidth(contentWidth: 1180, preferredWidth: 160) == 280,

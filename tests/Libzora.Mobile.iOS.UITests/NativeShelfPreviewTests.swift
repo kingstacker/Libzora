@@ -298,13 +298,7 @@ final class NativeShelfPreviewTests: XCTestCase {
         let bar = app.descendants(matching: .any)["reader.selection.toolbar"]
         XCTAssertTrue(bar.exists)
         XCTAssertLessThan(bar.frame.height, 70)
-        var previousX: CGFloat = -.infinity
-        for action in ["复制", "划线", "笔记", "搜索", "词典", "AI", "翻译", "朗读"] {
-            let button = app.buttons["reader.\(action)"]
-            XCTAssertTrue(button.exists && button.isHittable)
-            XCTAssertGreaterThan(button.frame.midX, previousX)
-            previousX = button.frame.midX
-        }
+        app.assertSelectionActions(primary: "词典")
         capture("\(prefix)-selection-toolbar")
         highlight.press(forDuration: 0.6)
         XCTAssertTrue(app.descendants(matching: .any)["reader.highlight.palette"].waitForExistence(timeout: 5))

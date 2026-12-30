@@ -237,9 +237,18 @@ public partial class MainWindow
     private async Task MoveReaderChapterFromScrollAsync(int direction)
     {
         var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        var resumeAutoScroll = direction > 0 && !_readerIsPdf && !IsReaderMangaMode
+            && CurrentReaderHost is NativeReaderHost { IsAutoScrolling: true };
         try
         {
             await MoveReaderChapterCoreAsync(direction, startAtChapterTitle: false, positionAtStart: false, readingTurn: true);
+            if (resumeAutoScroll && !_readerIsPdf && !IsReaderMangaMode && _readerLayout.FlowMode == 0
+                && CurrentReaderHost is NativeReaderHost nextHost)
+            {
+                nextHost.CanContinueAutoScrollPastEnd = _readerDocument is not null && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count;
+                SetReaderAutoScrollHost(nextHost);
+                nextHost.SetAutoScroll(true);
+            }
         }
         finally
         {

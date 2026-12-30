@@ -61,7 +61,11 @@ public partial class MainWindow
         SyncReaderAnimationMenu();
         UpdateReaderZoomLabel();
         SetReaderMangaHost(IsReaderMangaMode ? CurrentReaderHost as NativeReaderHost : null);
-        UpdateReaderMangaAutoScrollButton(_readerMangaHost?.IsMangaAutoScrolling == true);
+        var activeNative = !_readerIsPdf ? CurrentReaderHost as NativeReaderHost : null;
+        if (activeNative is not null && !IsReaderMangaMode)
+            activeNative.CanContinueAutoScrollPastEnd = _readerDocument is not null && _readerChapterIndex + 1 < _readerDocument.Chapters.Count;
+        SetReaderAutoScrollHost(activeNative);
+        UpdateReaderAutoScrollButtons(_readerAutoScrollHost?.IsAutoScrolling == true);
         if (IsReaderMangaMode)
         {
             UpdateMangaProgressSlider();

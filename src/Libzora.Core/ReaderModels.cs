@@ -295,6 +295,7 @@ public sealed record ReaderLayoutSettings(
     public int MangaSharpness { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public int MangaAutoScrollSpeed { get; init; } = 40;
+    public int AutoScrollSpeed { get; init; } = 40;
     [System.Text.Json.Serialization.JsonIgnore]
     public double MangaZoom { get; init; } = 1;
 }
@@ -464,7 +465,8 @@ public static class ReaderLayoutDefaults
             // to recreate vertical scrolling or a vertical two-page spread.
             FlowMode = verticalWriting ? 1 : settings.FlowMode == 1 ? 1 : 0,
             VerticalWriting = verticalWriting,
-            TwoPageMode = !verticalWriting && settings.TwoPageMode
+            TwoPageMode = !verticalWriting && settings.TwoPageMode,
+            AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200)
         };
     }
 }

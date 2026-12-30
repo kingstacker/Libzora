@@ -40,15 +40,15 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
             "ReaderReadingAidsPanel", "ReaderMangaSection", "ReaderAppearanceSaveStatus" }, sections.Select(control => control.Name));
         var common = scope.Get<StackPanel>("ReaderCommonTypographyPanel");
         var commonControls = new[] { "ReaderTypographySmartOption", "ReaderFontScaleSlider", "ReaderFontFamilyBox", "ReaderLineHeightSlider",
-            "ReaderBodyPaddingSlider", "ReaderParagraphSpacingTightOption" };
+            "ReaderBodyPaddingSlider", "ReaderParagraphSpacingTightOption", "ReaderAlignLeftOption", "ReaderMaxWidthSlider",
+            "ReaderParagraphIndentCheck", "ReaderVerticalWritingCheck", "ReaderProseAutoScrollButton" };
         Assert.Equal(commonControls.Length, common.Children.Count);
         for (var index = 0; index < commonControls.Length; index++)
             Assert.True(IsInside(scope.Get<Control>(commonControls[index]), common.Children[index]));
 
         var expander = scope.Get<Expander>("ReaderAdvancedTypographyExpander");
         Assert.False(expander.IsExpanded);
-        foreach (var name in new[] { "ReaderLatinFontFamilyBox", "ReaderAlignLeftOption", "ReaderMaxWidthSlider",
-            "ReaderParagraphIndentCheck", "ReaderVerticalWritingCheck", "ReaderHyphenationCheck",
+        foreach (var name in new[] { "ReaderLatinFontFamilyBox", "ReaderHyphenationCheck",
             "ReaderCjkLatinSpacingCheck", "ReaderAvoidWidowsCheck" })
         {
             var control = scope.Get<Control>(name);

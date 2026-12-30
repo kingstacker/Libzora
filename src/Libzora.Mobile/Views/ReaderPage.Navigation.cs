@@ -162,7 +162,7 @@ public partial class ReaderPage
         host.WebMessageReceived += OnReaderWebMessage;
         host.LayoutCompleted += OnReaderLayoutCompleted;
         host.MangaZoomChanged += OnMangaZoomChanged;
-        host.MangaAutoScrollChanged += OnMangaAutoScrollChanged;
+        host.AutoScrollChanged += OnAutoScrollChanged;
         ReaderHostSlot.Content = host.View;
         var slotBounds = ReaderHostSlot.Bounds;
         if (slotBounds.Width < 2 || slotBounds.Height < 2)

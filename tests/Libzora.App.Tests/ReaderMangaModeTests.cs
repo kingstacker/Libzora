@@ -264,17 +264,73 @@ public sealed class ReaderMangaModeTests(SettingsUiSession session)
         Assert.Equal(0, scope.Field<ReaderLayoutSettings>("_readerLayout").FlowMode);
         Assert.False(host.IsPaginated);
         Assert.True(scope.Field<MangaBookSettings>("_readerMangaSettings").TwoPageSpread);
+        scope.Call("ReaderLayoutSettingsButton_Click", null, new RoutedEventArgs());
+        await Render();
         var play = scope.Get<Button>("ReaderMangaAutoScrollButton");
         Assert.True(play.IsVisible);
+        Assert.True(scope.Get<Control>("ReaderMangaWebtoonPanel").IsVisible);
         host.SetMangaZoom(2);
         play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(1, host.MangaZoom, 2);
         Assert.True(host.IsMangaAutoScrolling);
+        Assert.True(host.IsAutoScrolling);
         Assert.True(scope.Get<Control>("ReaderMangaPauseIcon").IsVisible);
+        Assert.False(scope.Get<Popup>("ReaderLayoutSettingsPopup").IsOpen);
         play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.False(host.IsMangaAutoScrolling);
+        Assert.False(host.IsAutoScrolling);
         Assert.True(scope.Get<Control>("ReaderMangaPlayIcon").IsVisible);
 
+        scope.Call("ReleaseReaderHosts");
+    });
+
+    [Fact]
+    public Task ProseAutoScrollSwitchesToScrollModeSavesSpeedAndStopsOnManualInput() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        var root = Path.Combine(scope.Paths.Data, "prose-autoscroll-book");
+        Directory.CreateDirectory(root);
+        var paragraphs = string.Concat(Enumerable.Range(1, 60).Select(i => $"<p>第 {i} 段正文内容，用于验证桌面端正文自动滚动功能是否平滑前进并在手动输入后停止。</p>"));
+        var chapter = Path.Combine(root, "ch1.xhtml");
+        await File.WriteAllTextAsync(chapter, $"<html><body>{paragraphs}</body></html>");
+
+        var doc = new EpubReaderDocument(root, [chapter], [], []);
+        var file = new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub", RelativePath = "novel.epub" };
+        var book = new Book { Id = file.BookId, Title = "正文自动滚动测试", Files = [file] };
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+
+        scope.Set("_readerDocument", doc);
+        scope.Set("_readerBookCard", card);
+        scope.Set("_readerBookFile", file);
+        await scope.Call<Task>("InitializeReaderInteractionAsync", doc, CancellationToken.None);
+        scope.Get<Control>("LibraryRoot").IsVisible = false;
+        scope.Get<Control>("ReaderRoot").IsVisible = true;
+        scope.Call("ApplyReaderPanelLayout");
+        await (Task)scope.Call("EnsureReaderHostsAsync")!;
+        await Render();
+
+        var host = Assert.IsType<NativeReaderHost>(scope.Field<IReaderHost?>("_readerActiveHost"));
+        await scope.Call<Task>("NavigateReaderHostAndWaitAsync", host, new Uri(chapter), CancellationToken.None, false);
+        await Render();
+
+        scope.Call("ReaderLayoutSettingsButton_Click", null, new RoutedEventArgs());
+        await Render();
+        var speed = scope.Get<Slider>("ReaderProseAutoScrollSpeedSlider");
+        speed.Value = 95;
+        await Until(() => scope.Field<ReaderLayoutSettings>("_readerBaseLayout").AutoScrollSpeed == 95);
+
+        var start = scope.Get<Button>("ReaderProseAutoScrollButton");
+        Assert.True(start.IsEffectivelyVisible);
+        start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => host.IsAutoScrolling && !host.IsPaginated);
+        Assert.False(host.IsMangaAutoScrolling);
+        Assert.Equal(0, scope.Field<ReaderLayoutSettings>("_readerLayout").FlowMode);
+        Assert.Equal(95, scope.Field<ReaderLayoutSettings>("_readerLayout").AutoScrollSpeed);
+        Assert.False(scope.Get<Popup>("ReaderLayoutSettingsPopup").IsOpen);
+        await Until(() => host.GetScrollState().Position > 2);
+
+        host.ScrollByPixel(10);
+        Assert.False(host.IsAutoScrolling);
         scope.Call("ReleaseReaderHosts");
     });
 

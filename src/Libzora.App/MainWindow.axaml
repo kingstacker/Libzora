@@ -6011,7 +6011,7 @@
                             <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
                         </Transitions>
                     </Border.Transitions>
-                    <Grid Margin="14,4" ColumnDefinitions="34,34,*,Auto,Auto" ColumnSpacing="10">
+                    <Grid Margin="14,4" ColumnDefinitions="34,34,*,Auto" ColumnSpacing="10">
                         <Button x:Name="ReaderPreviousButton"
                                 Classes="readerToolbar"
                                 Content="‹"
@@ -6059,18 +6059,7 @@
                                 </Style>
                             </Slider.Styles>
                         </Slider>
-                        <Button x:Name="ReaderMangaAutoScrollButton" Grid.Column="3" Classes="readerToolbar"
-                                Width="34" Height="30" IsVisible="False"
-                                AutomationProperties.Name="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
-                                ToolTip.Tip="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
-                                Click="ReaderMangaAutoScrollButton_Click">
-                            <Grid Width="16" Height="16">
-                                <Path x:Name="ReaderMangaPlayIcon" Fill="{Binding $parent[Button].Foreground}" Data="M4 2L14 8L4 14Z" />
-                                <Path x:Name="ReaderMangaPauseIcon" Fill="{Binding $parent[Button].Foreground}" IsVisible="False"
-                                      Data="M3 2H6V14H3Z M10 2H13V14H10Z" />
-                            </Grid>
-                        </Button>
-                        <Button x:Name="ReaderPagePositionButton" Grid.Column="4" Classes="readerToolbar" Padding="6,2"
+                        <Button x:Name="ReaderPagePositionButton" Grid.Column="3" Classes="readerToolbar" Padding="6,2"
                                 ToolTip.Tip="跳转页码" AutomationProperties.Name="跳转页码" Click="ReaderPagePositionButton_Click">
                         <TextBlock x:Name="ReaderChapterText"
                                    MinWidth="44"
@@ -7055,6 +7044,65 @@
                                                     </RadioButton>
                                                 </UniformGrid>
                                             </StackPanel>
+                                            <StackPanel x:Name="ReaderTextAlignmentPanel" Spacing="6">
+                                                <TextBlock Text="{DynamicResource Ui.Reader.TextAlignment}" FontSize="12" />
+                                                <UniformGrid Columns="2" Rows="1" Margin="-3,0">
+                                                    <RadioButton x:Name="ReaderAlignJustifyOption" Classes="readerThemeOption"
+                                                                 GroupName="ReaderTextAlignment" Tag="justify"
+                                                                 IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.AlignJustify}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderAlignLeftOption" Classes="readerThemeOption"
+                                                                 GroupName="ReaderTextAlignment" Tag="left"
+                                                                 IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.AlignLeft}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </StackPanel>
+                                            <StackPanel Spacing="5">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.598EA039C0563336}" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="ReaderMaxWidthValueText" Grid.Column="1" FontSize="12" Foreground="#5A5A5A" />
+                                                </Grid>
+                                                <Slider x:Name="ReaderMaxWidthSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.598EA039C0563336}" Minimum="480" Maximum="3840" TickFrequency="20" IsSnapToTickEnabled="True" Value="1200" ValueChanged="ReaderLayoutSettingChanged" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="ReaderParagraphIndentCheck"
+                                                      Classes="readerSettingsToggle"
+                                                      Content="{DynamicResource Ui.Auto.F7044E3D685ABD03}"
+                                                      IsCheckedChanged="ReaderParagraphIndentCheck_IsCheckedChanged" />
+                                            <ToggleSwitch x:Name="ReaderVerticalWritingCheck"
+                                                      Classes="readerSettingsToggle"
+                                                      Content="{DynamicResource Ui.Auto.FA133D5DE7088336}"
+                                                      IsCheckedChanged="ReaderVerticalWritingCheck_IsCheckedChanged" />
+                                            <StackPanel x:Name="ReaderProseAutoScrollPanel" Spacing="8">
+                                                <Button x:Name="ReaderProseAutoScrollButton" Classes="readerSettingsAction"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                        Padding="12,8"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        ToolTip.Tip="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        Click="ReaderProseAutoScrollButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                                            <Path x:Name="ReaderProsePlayIcon" Fill="{Binding $parent[Button].Foreground}" Data="M3 1L12 7L3 13Z" />
+                                                            <Path x:Name="ReaderProsePauseIcon" Fill="{Binding $parent[Button].Foreground}" IsVisible="False"
+                                                                  Data="M2 1H5V13H2Z M9 1H12V13H9Z" />
+                                                        </Grid>
+                                                        <TextBlock x:Name="ReaderProseAutoScrollLabel"
+                                                                   Text="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                                   FontSize="12" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}" FontSize="12" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="ReaderProseAutoScrollSpeedValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                    </Grid>
+                                                    <Slider x:Name="ReaderProseAutoScrollSpeedSlider" Minimum="10" Maximum="200" Value="40"
+                                                            TickFrequency="5" IsSnapToTickEnabled="True" SmallChange="5"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}"
+                                                            ValueChanged="ReaderLayoutSettingChanged" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </StackPanel>
                                         <Border Height="1" Background="#E2E2E2" />
                                         <Expander x:Name="ReaderAdvancedTypographyExpander" Classes="settingsExpander readerSettingsExpander"
@@ -7072,36 +7120,6 @@
                                                         <ComboBoxItem Content="{DynamicResource Ui.Reader.LatinFontAuto}" Tag="auto" />
                                                     </ComboBox>
                                                 </StackPanel>
-                                                <StackPanel x:Name="ReaderTextAlignmentPanel" Spacing="6">
-                                                    <TextBlock Text="{DynamicResource Ui.Reader.TextAlignment}" FontSize="12" />
-                                                    <UniformGrid Columns="2" Rows="1" Margin="-3,0">
-                                                        <RadioButton x:Name="ReaderAlignJustifyOption" Classes="readerThemeOption"
-                                                                     GroupName="ReaderTextAlignment" Tag="justify"
-                                                                     IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.AlignJustify}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                                        </RadioButton>
-                                                        <RadioButton x:Name="ReaderAlignLeftOption" Classes="readerThemeOption"
-                                                                     GroupName="ReaderTextAlignment" Tag="left"
-                                                                     IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.AlignLeft}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                                        </RadioButton>
-                                                    </UniformGrid>
-                                                </StackPanel>
-                                                <StackPanel Spacing="5">
-                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                        <TextBlock Text="{DynamicResource Ui.Auto.598EA039C0563336}" FontSize="12" VerticalAlignment="Center" />
-                                                        <TextBlock x:Name="ReaderMaxWidthValueText" Grid.Column="1" FontSize="12" Foreground="#5A5A5A" />
-                                                    </Grid>
-                                                    <Slider x:Name="ReaderMaxWidthSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.598EA039C0563336}" Minimum="480" Maximum="3840" TickFrequency="20" IsSnapToTickEnabled="True" Value="1200" ValueChanged="ReaderLayoutSettingChanged" />
-                                                </StackPanel>
-                                                <ToggleSwitch x:Name="ReaderParagraphIndentCheck"
-                                                          Classes="readerSettingsToggle"
-                                                          Content="{DynamicResource Ui.Auto.F7044E3D685ABD03}"
-                                                          IsCheckedChanged="ReaderParagraphIndentCheck_IsCheckedChanged" />
-                                                <ToggleSwitch x:Name="ReaderVerticalWritingCheck"
-                                                          Classes="readerSettingsToggle"
-                                                          Content="{DynamicResource Ui.Auto.FA133D5DE7088336}"
-                                                          IsCheckedChanged="ReaderVerticalWritingCheck_IsCheckedChanged" />
                                                 <ToggleSwitch x:Name="ReaderHyphenationCheck"
                                                           Classes="readerSettingsToggle"
                                                           Content="{DynamicResource Ui.Reader.Hyphenation}"
@@ -7297,6 +7315,23 @@
                                                 </UniformGrid>
                                             </StackPanel>
                                             <StackPanel x:Name="ReaderMangaWebtoonPanel" Spacing="14" IsVisible="False">
+                                                <Button x:Name="ReaderMangaAutoScrollButton" Classes="readerSettingsAction"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                        Padding="12,8"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        ToolTip.Tip="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        Click="ReaderMangaAutoScrollButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                                            <Path x:Name="ReaderMangaPlayIcon" Fill="{Binding $parent[Button].Foreground}" Data="M3 1L12 7L3 13Z" />
+                                                            <Path x:Name="ReaderMangaPauseIcon" Fill="{Binding $parent[Button].Foreground}" IsVisible="False"
+                                                                  Data="M2 1H5V13H2Z M9 1H12V13H9Z" />
+                                                        </Grid>
+                                                        <TextBlock x:Name="ReaderMangaAutoScrollLabel"
+                                                                   Text="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                                   FontSize="12" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
                                                 <StackPanel Spacing="4">
                                                     <Grid ColumnDefinitions="*,Auto">
                                                         <TextBlock Text="{DynamicResource Ui.Reader.Manga.ImageGap}" FontSize="12" VerticalAlignment="Center" />

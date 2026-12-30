@@ -17,12 +17,26 @@ public sealed partial class NativeReaderHost
         int Page, double Scale, double Zoom, double PanY, int Fit, bool PowerSaving, double ScrollOffset);
 
     private readonly MangaImageCache _mangaImages = new();
+    private readonly object _mangaDecodeLock = new();
     private MangaWindow? _mangaWindow;
     private MangaRequest[] _mangaRequests = [];
+    private MangaRequest[] _mangaQueuedRequests = [];
+    private long _mangaQueueVersion;
+    private int _mangaQueuedVisibleBands;
+    private bool _mangaQueuedPreview;
+    private MangaBand? _mangaActiveBand;
+    private bool _mangaActiveVisible;
+    private TaskCompletionSource? _mangaVisibleReadySource;
+    private TaskCompletionSource? _mangaWindowReadySource;
+    private bool _mangaWorkerRunning;
+    private CancellationTokenSource? _mangaWorkerCts;
+    private long _mangaBudgetCachedAt;
+    private long _mangaCachedBudget;
     private long _lastMangaMotion;
     private double _lastMangaPosition;
     private bool _rapidMangaMotion;
     private int _mangaRedrawPosted;
+    private int _mangaReplacedPixelPending;
     private Task _mangaVisibleReady = Task.CompletedTask;
     private Task _mangaWindowReady = Task.CompletedTask;
 
@@ -58,6 +72,17 @@ public sealed partial class NativeReaderHost
         if (_mangaWindow is null) return;
         _mangaWindow = null;
         _mangaRequests = [];
+        lock (_mangaDecodeLock)
+        {
+            _mangaQueuedRequests = [];
+            ++_mangaQueueVersion;
+            _mangaQueuedVisibleBands = 0;
+            _mangaQueuedPreview = false;
+            _mangaVisibleReadySource?.TrySetResult();
+            _mangaWindowReadySource?.TrySetResult();
+            _mangaVisibleReadySource = null;
+            _mangaWindowReadySource = null;
+        }
         _lastMangaMotion = 0;
         _rapidMangaMotion = false;
         _mangaImages.Clear();
@@ -129,14 +154,24 @@ public sealed partial class NativeReaderHost
         }
     }
 
-    private void QueueMangaImages(List<PlacedImage> panels, int visibleCount, bool rapid)
+    private long ResolveMangaImageBudget()
     {
-        var window = CurrentMangaWindow();
+        var now = Environment.TickCount64;
+        if (_mangaCachedBudget > 0 && now - _mangaBudgetCachedAt < 2000)
+            return _mangaCachedBudget;
         var memory = GC.GetGCMemoryInfo();
         var pressure = memory.HighMemoryLoadThresholdBytes > 0
             && memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes * 0.9;
-        var budget = Math.Min(ImageBudget(ReadingCacheMode, true, OperatingSystem.IsIOS()),
+        _mangaCachedBudget = Math.Min(ImageBudget(ReadingCacheMode, true, OperatingSystem.IsIOS()),
             MangaImageBudget(OperatingSystem.IsIOS(), PowerSavingMode, memory.TotalAvailableMemoryBytes, pressure));
+        _mangaBudgetCachedAt = now;
+        return _mangaCachedBudget;
+    }
+
+    private void QueueMangaImages(List<PlacedImage> panels, int visibleCount, bool rapid)
+    {
+        var window = CurrentMangaWindow();
+        var budget = ResolveMangaImageBudget();
         var single = IsSpread ? SingleMangaTransform(_pageIndex) : null;
         var scale = window.Scale * window.Zoom * MangaFit(_pageIndex).Scale * (single?.Scale ?? 1);
         var requests = new List<MangaRequest>();
@@ -162,45 +197,193 @@ public sealed partial class NativeReaderHost
         }
         _mangaWindow = window;
         if (_mangaRequests.SequenceEqual(requests) && _imagePrefetchCancellation is not null) return;
-        CancelImagePrefetch();
         _mangaRequests = requests.ToArray();
         _mangaImages.SetWindow(requests.Where(r => r.Visible).Select(r => r.Band), budget);
-        _mangaVisibleReady = _mangaWindowReady = Task.CompletedTask;
-        if (requests.Count == 0) return;
-        _imagePrefetchCancellation = new CancellationTokenSource();
-        var token = _imagePrefetchCancellation.Token;
-        var preview = rapid && !PowerSavingMode;
-        var visibleReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (requests.Take(visibleBands).All(_mangaImages.Ready)) visibleReady.TrySetResult();
-        _mangaVisibleReady = visibleReady.Task;
-        _mangaWindowReady = Task.Run(async () =>
+        if (requests.Count == 0)
         {
-            var acquired = false;
-            try
+            CancelImagePrefetch();
+            lock (_mangaDecodeLock)
             {
-                await _imagePrefetchGate.WaitAsync(token).ConfigureAwait(false);
-                acquired = true;
-                // Give a fast turn a cheap JPEG first. PNG inflation is not
-                // cheaper at low resolution, so never inflate a cold PNG twice.
-                if (preview)
-                    foreach (var request in requests.Take(visibleBands))
+                _mangaQueuedRequests = [];
+                _mangaQueuedVisibleBands = 0;
+                _mangaVisibleReadySource?.TrySetResult();
+                _mangaWindowReadySource?.TrySetResult();
+                _mangaVisibleReadySource = null;
+                _mangaWindowReadySource = null;
+            }
+            _mangaVisibleReady = _mangaWindowReady = Task.CompletedTask;
+            return;
+        }
+        var preview = rapid && !PowerSavingMode;
+        var allVisibleReady = requests.Take(visibleBands).All(_mangaImages.Ready);
+        var allReady = allVisibleReady && requests.Skip(visibleBands).All(_mangaImages.Ready);
+        if (allReady)
+        {
+            lock (_mangaDecodeLock)
+            {
+                _mangaQueuedRequests = [];
+                _mangaQueuedVisibleBands = 0;
+                _mangaVisibleReadySource?.TrySetResult();
+                _mangaWindowReadySource?.TrySetResult();
+                _mangaVisibleReadySource = null;
+                _mangaWindowReadySource = null;
+            }
+            _mangaVisibleReady = _mangaWindowReady = Task.CompletedTask;
+            return;
+        }
+
+        // Preserve an in-flight decode that is still in the active window so
+        // fast webtoon scrolling never repeatedly aborts and restarts the same strip.
+        bool shouldCancel;
+        bool startWorker;
+        TaskCompletionSource visibleReady;
+        TaskCompletionSource windowReady;
+        lock (_mangaDecodeLock)
+        {
+            var activeStillUseful = _mangaWorkerRunning && _mangaActiveBand is { } active
+                && seen.Contains(active)
+                && (_mangaActiveVisible || allVisibleReady);
+            shouldCancel = _mangaWorkerRunning && !activeStillUseful;
+            _mangaQueuedRequests = _mangaRequests;
+            ++_mangaQueueVersion;
+            _mangaQueuedVisibleBands = visibleBands;
+            _mangaQueuedPreview = preview;
+            _mangaVisibleReadySource?.TrySetResult();
+            _mangaWindowReadySource?.TrySetResult();
+            visibleReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            windowReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (allVisibleReady) visibleReady.TrySetResult();
+            _mangaVisibleReadySource = visibleReady;
+            _mangaWindowReadySource = windowReady;
+            startWorker = !_mangaWorkerRunning || shouldCancel;
+            if (startWorker) _mangaWorkerRunning = true;
+        }
+        _mangaVisibleReady = visibleReady.Task;
+        _mangaWindowReady = windowReady.Task;
+        if (shouldCancel) CancelImagePrefetch();
+        if (!startWorker) return;
+        _imagePrefetchCancellation ??= new CancellationTokenSource();
+        var cts = _imagePrefetchCancellation;
+        lock (_mangaDecodeLock) _mangaWorkerCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(() => RunMangaDecodeWorkerAsync(cts, token));
+    }
+
+    private async Task RunMangaDecodeWorkerAsync(CancellationTokenSource cts, CancellationToken token)
+    {
+        var acquired = false;
+        var attempted = new HashSet<(MangaBand Band, int Width)>();
+        var attemptedVersion = -1L;
+        try
+        {
+            await _imagePrefetchGate.WaitAsync(token).ConfigureAwait(false);
+            acquired = true;
+            while (!token.IsCancellationRequested)
+            {
+                MangaRequest? next = null;
+                var isPreviewPass = false;
+                TaskCompletionSource? visibleDone = null;
+                TaskCompletionSource? windowDone = null;
+                lock (_mangaDecodeLock)
+                {
+                    if (attemptedVersion != _mangaQueueVersion)
                     {
-                        var ext = Path.GetExtension(request.Band.Path);
-                        if (request.Width > 768 && (ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-                            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)))
-                            DecodeMangaImage(request with { Width = 512 }, token);
+                        attempted.Clear();
+                        attemptedVersion = _mangaQueueVersion;
                     }
-                foreach (var request in requests.Take(visibleBands)) DecodeMangaImage(request, token);
-                visibleReady.TrySetResult();
-                foreach (var request in requests.Skip(visibleBands)) DecodeMangaImage(request, token);
+                    var queued = _mangaQueuedRequests;
+                    var visibleBands = Math.Min(_mangaQueuedVisibleBands, queued.Length);
+                    var preview = _mangaQueuedPreview;
+                    if (preview)
+                    {
+                        for (var i = 0; i < visibleBands; i++)
+                        {
+                            var request = queued[i];
+                            if (_mangaImages.Ready(request)) continue;
+                            var ext = Path.GetExtension(request.Band.Path);
+                            if (request.Width > 768 && (ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                                || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                var previewRequest = request with { Width = 512 };
+                                if (!attempted.Contains((previewRequest.Band, previewRequest.Width))
+                                    && !_mangaImages.Ready(previewRequest))
+                                {
+                                    next = previewRequest;
+                                    isPreviewPass = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (next is null)
+                    {
+                        for (var i = 0; i < visibleBands; i++)
+                        {
+                            var request = queued[i];
+                            if (!attempted.Contains((request.Band, request.Width)) && !_mangaImages.Ready(request))
+                            {
+                                next = request;
+                                break;
+                            }
+                        }
+                    }
+                    if (next is null)
+                    {
+                        visibleDone = _mangaVisibleReadySource;
+                        for (var i = visibleBands; i < queued.Length; i++)
+                        {
+                            var request = queued[i];
+                            if (!attempted.Contains((request.Band, request.Width)) && !_mangaImages.Ready(request))
+                            {
+                                next = request;
+                                break;
+                            }
+                        }
+                    }
+                    if (next is null)
+                    {
+                        windowDone = _mangaWindowReadySource;
+                        _mangaActiveBand = null;
+                        _mangaActiveVisible = false;
+                        _mangaWorkerRunning = false;
+                    }
+                    else
+                    {
+                        attempted.Add((next.Value.Band, next.Value.Width));
+                        _mangaActiveBand = next.Value.Band;
+                        _mangaActiveVisible = next.Value.Visible || isPreviewPass;
+                    }
+                }
+                visibleDone?.TrySetResult();
+                if (next is null)
+                {
+                    windowDone?.TrySetResult();
+                    return;
+                }
+                DecodeMangaImage(next.Value, token);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            finally
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            TaskCompletionSource? visibleDone = null;
+            TaskCompletionSource? windowDone = null;
+            lock (_mangaDecodeLock)
             {
-                visibleReady.TrySetResult();
-                if (acquired) _imagePrefetchGate.Release();
+                if (ReferenceEquals(_mangaWorkerCts, cts))
+                {
+                    _mangaWorkerCts = null;
+                    _mangaActiveBand = null;
+                    _mangaActiveVisible = false;
+                    _mangaWorkerRunning = false;
+                    visibleDone = _mangaVisibleReadySource;
+                    windowDone = _mangaWindowReadySource;
+                }
             }
-        });
+            visibleDone?.TrySetResult();
+            windowDone?.TrySetResult();
+            if (acquired) _imagePrefetchGate.Release();
+        }
     }
 
     private bool DecodeMangaImage(MangaRequest request, CancellationToken token)
@@ -215,13 +398,19 @@ public sealed partial class NativeReaderHost
         bitmap.SetImmutable();
         var image = SKImage.FromBitmap(bitmap);
         if (image is null) return false;
-        if (!_mangaImages.Publish(request, range, image, token)) return false;
+        if (!_mangaImages.Publish(request, range, image, token, out var replaced)) return false;
+        if (replaced) Interlocked.Exchange(ref _mangaReplacedPixelPending, 1);
         if (request.Visible && Interlocked.Exchange(ref _mangaRedrawPosted, 1) == 0)
             Dispatcher.UIThread.Post(() =>
             {
                 Interlocked.Exchange(ref _mangaRedrawPosted, 0);
+                var needsTileReset = Interlocked.Exchange(ref _mangaReplacedPixelPending, 0) != 0;
                 if (_disposed || !_settings.MangaMode || _mangaWindow is null) return;
-                MarkReaderPixelsDirty();
+                // Cold webtoon bands were never stored in _scrollTiles (the tile had
+                // _missingSpeculativeImage = true). Preserving already-complete tiles
+                // avoids synchronously re-rasterizing the entire viewport mid-scroll.
+                if (needsTileReset || !CanUseCachedScroll) MarkReaderPixelsDirty();
+                else _bitmapDirty = true;
                 InvalidateVisual();
             }, DispatcherPriority.Render);
         return true;
@@ -288,17 +477,23 @@ public sealed partial class NativeReaderHost
                         && cached.Request.MaxPixels >= request.MaxPixels);
         }
 
-        public bool Publish(MangaRequest request, SKRect range, SKImage image, CancellationToken token)
+        public bool Publish(MangaRequest request, SKRect range, SKImage image, CancellationToken token) =>
+            Publish(request, range, image, token, out _);
+
+        public bool Publish(MangaRequest request, SKRect range, SKImage image, CancellationToken token, out bool replaced)
         {
+            replaced = false;
             lock (_entries)
             {
                 var band = request.Band;
-                if (token.IsCancellationRequested || _entries.TryGetValue(band, out var old)
-                    && old.Image.Width >= image.Width && (!request.Visible || old.Bytes <= 4L * request.MaxPixels))
+                var hadExisting = _entries.TryGetValue(band, out var old);
+                if (token.IsCancellationRequested || hadExisting
+                    && old!.Image.Width >= image.Width && (!request.Visible || old.Bytes <= 4L * request.MaxPixels))
                 {
                     image.Dispose();
                     return !token.IsCancellationRequested;
                 }
+                replaced = hadExisting;
                 Remove(band);
                 var entry = new Entry(image, range, request, ++_tick);
                 _entries.Add(band, entry);

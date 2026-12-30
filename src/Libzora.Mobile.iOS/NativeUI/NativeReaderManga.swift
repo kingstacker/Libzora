@@ -5,7 +5,6 @@ extension NativeReaderAdvancedTypography {
     @ViewBuilder var mangaDisplaySettings: some View {
         if store.preferences.mangaDirection == 2 {
             mangaSlider(L("图片间距"), \.mangaImageGap, 0...40, "mangaImageGap", unit: " pt")
-            mangaSlider(L("滚动速度"), \.mangaAutoScrollSpeed, 10...200, "mangaAutoScrollSpeed", unit: " pt/s")
         } else if UIDevice.current.userInterfaceIdiom == .pad {
             toggle(L("横屏双页"), \.mangaTwoPageInLandscape, "mangaTwoPageInLandscape")
             if store.preferences.mangaTwoPageInLandscape {
@@ -15,8 +14,8 @@ extension NativeReaderAdvancedTypography {
             }
         }
         row(L("缩放")) {
-            MangaAdjustmentSlider(title: L("缩放"), value: preference(\.mangaZoom),
-                                  range: 1...4, step: 0.05, unit: "×", identifier: "mangaZoom")
+            ReaderAdjustmentSlider(title: L("缩放"), value: preference(\.mangaZoom),
+                                   range: 1...4, step: 0.05, unit: "×", identifier: "mangaZoom")
         }
         mangaSlider(L("对比度"), \.mangaContrast, 50...150, "mangaContrast", unit: "%")
         mangaSlider(L("锐化"), \.mangaSharpness, 0...100, "mangaSharpness", unit: "%")
@@ -26,16 +25,16 @@ extension NativeReaderAdvancedTypography {
                              _ range: ClosedRange<Double>, _ identifier: String, unit: String) -> some View {
         let setting = preference(key)
         return row(title) {
-            MangaAdjustmentSlider(title: title,
-                                  value: Binding(get: { Double(setting.wrappedValue) },
-                                                 set: { setting.wrappedValue = Int($0.rounded()) }),
-                                  range: range, step: 1, unit: unit, identifier: identifier)
+            ReaderAdjustmentSlider(title: title,
+                                   value: Binding(get: { Double(setting.wrappedValue) },
+                                                  set: { setting.wrappedValue = Int($0.rounded()) }),
+                                   range: range, step: 1, unit: unit, identifier: identifier)
         }
     }
 }
 
 /// Drag locally; persist once on release rather than reconfiguring the host every frame.
-private struct MangaAdjustmentSlider: View {
+struct ReaderAdjustmentSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>

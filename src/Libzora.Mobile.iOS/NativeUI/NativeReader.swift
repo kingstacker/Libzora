@@ -514,7 +514,9 @@ struct NativeReaderPage: View {
                 if panel == .typography {
                     NativeTypographyPanel(
                         store: store,
-                        isPdf: reader.isPdf
+                        isPdf: reader.isPdf,
+                        sessionId: appearanceSessionId,
+                        isAutoScrolling: reader.isAutoScrolling == true || reader.isMangaAutoScrolling
                     ) { self.panel = nil }
                 } else {
                     Group {
@@ -1083,8 +1085,8 @@ struct NativeReaderPage: View {
                 }.accessibilityLabel(L("上一章或上一页"))
                 Slider(value: $seekProgress, in: 0...100, onEditingChanged: { editing in
                     dragging = editing
-                    if editing && reader.isMangaAutoScrolling {
-                        run("mangaAutoScroll", ["sessionId": appearanceSessionId, "enabled": false])
+                    if editing && (reader.isAutoScrolling == true || reader.isMangaAutoScrolling) {
+                        run("autoScroll", ["sessionId": appearanceSessionId, "enabled": false])
                     }
                     if !editing { run("seek", ["progress": seekProgress]) }
                 }).accessibilityLabel(L("阅读进度")).accessibilityIdentifier("reader.progress")
@@ -1095,14 +1097,6 @@ struct NativeReaderPage: View {
             }.font(.system(size: 17, weight: .regular)).buttonStyle(NativeGlassToolbarButtonStyle()).padding(.horizontal, -10).padding(.top, 2)
             HStack(spacing: 0) {
                 tool(L("目录"), "list.bullet", identifier: "reader.目录", compactKey: "contents") { panel = .toc }
-                if isWebtoonMode {
-                    tool(reader.isMangaAutoScrolling ? L("停止滚动") : L("自动滚动"),
-                         reader.isMangaAutoScrolling ? "pause.circle" : "arrow.down.circle",
-                         identifier: "reader.mangaAutoScroll") {
-                        run("mangaAutoScroll", ["sessionId": appearanceSessionId, "enabled": !reader.isMangaAutoScrolling])
-                    }
-                    .disabled(store.preferences.mangaZoom > 1.01 && !reader.isMangaAutoScrolling)
-                }
                 speechTool
                 tool("AI", "sparkles", identifier: "reader.AI") { openAssistant(with: "") }
                 tool(reader.isPdf ? L("显示") : L("排版"), "Aa", identifier: reader.isPdf ? "reader.显示" : "reader.排版", compactKey: reader.isPdf ? nil : "type") { panel = .typography }
@@ -1110,6 +1104,8 @@ struct NativeReaderPage: View {
                         NativeTypographyPanel(
                             store: store,
                             isPdf: reader.isPdf,
+                            sessionId: appearanceSessionId,
+                            isAutoScrolling: reader.isAutoScrolling == true || reader.isMangaAutoScrolling,
                             isPopover: true,
                             popoverMaxHeight: viewportHeight > 0 ? viewportHeight : 800
                         ) { self.panel = nil }

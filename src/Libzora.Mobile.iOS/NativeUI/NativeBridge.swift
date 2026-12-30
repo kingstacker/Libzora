@@ -84,6 +84,7 @@ struct MobilePreferences: Codable, Equatable {
     var readerAvoidWidowsAndOrphans = false
     var readerVerticalWriting = false
     var readerFlowMode = 1
+    var readerAutoScrollSpeed: Int? = 40
     var readerTwoPageInLandscape = true
     var readerPageAnimation = 3
     var readerProgressDisplay = 0
@@ -176,6 +177,7 @@ struct ReaderSnapshot: Decodable, Equatable {
     var isManga = false
     var isMangaVerticalScroll = false
     var isMangaAutoScrolling = false
+    var isAutoScrolling: Bool?
     var presentationFrameReady = false
     var presentationFrameRevision: Int64 = 0
     var isDownloading: Bool?

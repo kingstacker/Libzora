@@ -15,7 +15,10 @@ private struct NativeTypography: View {
     @ObservedObject var store: NativeStore
     let isPdf: Bool
     let isManga: Bool
+    let sessionId: String
+    let isAutoScrolling: Bool
     let onOpenFontPicker: () -> Void
+    let onClose: () -> Void
     @State private var fontOptions: [ReaderFontOption] = []
     private var currentFontName: String {
         let key = store.preferences.readerFontFamily
@@ -47,6 +50,83 @@ private struct NativeTypography: View {
             store.setPreferences(value)
         })
     }
+    private func automatic(_ key: WritableKeyPath<MobilePreferences, Bool>,
+                           _ follows: WritableKeyPath<MobilePreferences, Bool?>) -> Binding<Int> {
+        Binding(get: {
+            if store.preferences[keyPath: key] { return 1 }
+            return store.preferences[keyPath: follows] == false ? 0 : -1
+        }, set: { mode in
+            var value = store.preferences
+            value[keyPath: key] = mode == 1
+            value[keyPath: follows] = mode == -1
+            if key == \.readerVerticalWriting && mode == 1 { value.readerFlowMode = 1 }
+            store.setPreferences(value)
+        })
+    }
+    private var proseAutoScrollSpeed: Binding<Double> {
+        Binding(
+            get: { Double(store.preferences.readerAutoScrollSpeed ?? 40) },
+            set: { newValue in
+                var value = store.preferences
+                value.readerAutoScrollSpeed = Int(newValue.rounded())
+                store.setPreferences(value)
+            }
+        )
+    }
+    private var mangaAutoScrollSpeed: Binding<Double> {
+        Binding(
+            get: { Double(store.preferences.mangaAutoScrollSpeed) },
+            set: { newValue in
+                var value = store.preferences
+                value.mangaAutoScrollSpeed = Int(newValue.rounded())
+                store.setPreferences(value)
+            }
+        )
+    }
+    private func toggleAutoScroll() {
+        let next = !isAutoScrolling
+        store.perform {
+            try await store.command("reader.autoScroll", ["sessionId": sessionId, "enabled": next])
+            if next {
+                try? await store.command("reader.hideChrome", ["sessionId": sessionId])
+            }
+        }
+        if next { onClose() }
+    }
+    private func autoScrollRow(disabled: Bool = false) -> some View {
+        row(L("自动滚动")) {
+            Button(action: toggleAutoScroll) {
+                HStack(spacing: 6) {
+                    Image(systemName: isAutoScrolling ? "pause.fill" : "play.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(isAutoScrolling ? L("停止滚动") : L("开始滚动"))
+                        .font(NativeTheme.font(14))
+                }
+                .foregroundStyle(isAutoScrolling ? Color.white : NativeTheme.ink)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .background(
+                    isAutoScrolling ? Color(uiColor: .systemBlue) : NativeTheme.sunk,
+                    in: Capsule()
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .accessibilityIdentifier("typography.autoScroll")
+        }
+    }
+    private func toggleRow(_ title: String, _ key: WritableKeyPath<MobilePreferences, Bool>,
+                           identifier: String, disabled: Bool = false) -> some View {
+        row(title) {
+            HStack {
+                Spacer(minLength: 0)
+                Toggle(title, isOn: preference(key))
+                    .labelsHidden()
+                    .disabled(disabled)
+                    .accessibilityIdentifier("typography.\(identifier)")
+            }
+        }
+    }
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
@@ -58,6 +138,25 @@ private struct NativeTypography: View {
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfDisplayMode")
                     }
                     fitRow(preference(\.pdfFitMode), identifier: "typography.pdfFitMode")
+                    toggleRow(L("自动裁边"), \.pdfAutoCrop, identifier: "pdfAutoCrop")
+                    row(L("页面方向")) {
+                        Button {
+                            store.perform { try await store.command("reader.pdfRotate") }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "rotate.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(L("顺时针旋转 90°"))
+                                    .font(NativeTheme.font(14))
+                            }
+                            .foregroundStyle(NativeTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(NativeTheme.sunk, in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("typography.pdfRotate")
+                    }
                 } else if isManga {
                     row(L("阅读方向")) {
                         Picker(L("阅读方向"), selection: preference(\.mangaDirection)) {
@@ -65,9 +164,18 @@ private struct NativeTypography: View {
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaDirection")
                     }
                     // Webtoons are continuous and always fit the width.
-                    if store.preferences.mangaDirection != 2 {
+                    if store.preferences.mangaDirection == 2 {
+                        autoScrollRow(disabled: store.preferences.mangaZoom > 1.01 && !isAutoScrolling)
+                        row(L("滚动速度")) {
+                            ReaderAdjustmentSlider(title: L("滚动速度"), value: mangaAutoScrollSpeed,
+                                                   range: 10...200, step: 1, unit: " pt/s",
+                                                   identifier: "mangaAutoScrollSpeed")
+                        }
+                    } else {
                         fitRow(preference(\.mangaFitMode), identifier: "typography.mangaFitMode")
                     }
+                    toggleRow(L("自动裁边"), \.mangaAutoCrop, identifier: "mangaAutoCrop")
+                    toggleRow(L("纯黑背景"), \.mangaBlackBackground, identifier: "mangaBlackBg")
                 } else {
                     row(L("字号")) {
                         HStack(spacing: 0) {
@@ -112,8 +220,34 @@ private struct NativeTypography: View {
                             Text(L("紧凑")).tag(0); Text(L("舒适")).tag(1); Text(L("宽松")).tag(2)
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.spacing")
                     }
+                    row(L("阅读方式")) {
+                        Picker(L("阅读方式"), selection: preference(\.readerFlowMode)) {
+                            Text(L("翻页")).tag(1); Text(L("滚动")).tag(0)
+                        }.pickerStyle(.segmented)
+                            .disabled(store.preferences.readerVerticalWriting)
+                            .accessibilityIdentifier("typography.flowMode")
+                    }
+                    if !store.preferences.readerVerticalWriting {
+                        autoScrollRow()
+                        if store.preferences.readerFlowMode == 0 {
+                            row(L("滚动速度")) {
+                                ReaderAdjustmentSlider(title: L("滚动速度"), value: proseAutoScrollSpeed,
+                                                       range: 10...200, step: 1, unit: " pt/s",
+                                                       identifier: "readerAutoScrollSpeed")
+                            }
+                        }
+                    }
                     row(L("翻页动画")) {
                         NativePageAnimationPicker(selection: preference(\.readerPageAnimation))
+                    }
+                    row(L("排版方向")) {
+                        Picker(L("排版方向"), selection: automatic(\.readerVerticalWriting, \.readerAutomaticDirection)) {
+                            Text(L("自动")).tag(-1); Text(L("横排")).tag(0); Text(L("竖排")).tag(1)
+                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.direction")
+                    }
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        toggleRow(L("横屏双栏"), \.readerTwoPageInLandscape, identifier: "twoColumn",
+                                  disabled: store.preferences.readerVerticalWriting || store.preferences.readerFlowMode == 0)
                     }
                 }
                 Button { advanced = true } label: {
@@ -167,11 +301,29 @@ private struct NativeTypography: View {
 struct NativeTypographyPanel: View {
     @ObservedObject var store: NativeStore
     let isPdf: Bool
+    let sessionId: String
+    let isAutoScrolling: Bool
     private var isManga: Bool { !isPdf && store.preferences.mangaMode }
     var isPopover = false
     var popoverMaxHeight: CGFloat = 800
     let close: () -> Void
     @State private var showingFontPicker = false
+
+    @ViewBuilder private var formatAction: some View {
+        if !isPdf {
+            Button {
+                var value = store.preferences
+                value.mangaMode.toggle()
+                store.setPreferences(value)
+            } label: {
+                Image(systemName: isManga ? "text.alignleft" : "photo")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(isManga ? L("切换到正文模式") : L("切换到漫画模式"))
+            .accessibilityIdentifier("typography.mangaMode")
+        }
+    }
 
     var body: some View {
         // Animate each subpage (header + body together) as a complete sliding
@@ -211,12 +363,16 @@ struct NativeTypographyPanel: View {
                     HStack {
                         Text(isPdf || isManga ? L("显示设置") : L("阅读设置")).font(NativeTheme.font(17, relativeTo: .headline))
                         Spacer()
+                        formatAction
                         Button(L("完成"), action: close).font(NativeTheme.font(14)).frame(minWidth: 44, minHeight: 44)
                             .accessibilityIdentifier("typography.done")
                     }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.top, 8)
-                    NativeTypography(store: store, isPdf: isPdf, isManga: isManga) {
-                        withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = true }
-                    }
+                    NativeTypography(store: store, isPdf: isPdf, isManga: isManga,
+                                     sessionId: sessionId, isAutoScrolling: isAutoScrolling,
+                                     onOpenFontPicker: {
+                                         withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = true }
+                                     },
+                                     onClose: close)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(NativeTheme.page)

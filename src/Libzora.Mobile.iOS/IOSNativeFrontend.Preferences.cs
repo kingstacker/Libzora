@@ -20,6 +20,7 @@ internal sealed partial class IOSNativeFrontend
         ReaderAutomaticDirection = value.ReaderAutomaticDirection && !value.ReaderVerticalWriting,
         ReaderTypographyMode = MobilePreferences.NormalizeTypographyMode(value.ReaderTypographyMode),
         ReaderFlowMode = MobilePreferences.NormalizeFlowMode(value.ReaderFlowMode),
+        ReaderAutoScrollSpeed = Math.Clamp(value.ReaderAutoScrollSpeed, 10, 200),
         ReaderPageAnimation = MobilePreferences.NormalizePageAnimation(value.ReaderPageAnimation),
         ReaderProgressDisplay = MobilePreferences.NormalizeProgressDisplay(value.ReaderProgressDisplay),
         ReaderPowerSavingMode = Enum.IsDefined(value.ReaderPowerSavingMode) ? value.ReaderPowerSavingMode : MobileReaderPowerSavingMode.System,

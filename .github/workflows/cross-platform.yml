@@ -30,6 +30,7 @@ jobs:
       - name: Run release tooling regressions
         run: |
           python3 -I scripts/test-client-release.py
+          python3 -I scripts/test-download-mirror.py
           python3 -I tests/ScriptTests/test_beta_config.py
           python3 -I tests/ScriptTests/test_ios_testflight_packaging.py
           python3 -I tests/ScriptTests/test_macos_icloud_signing.py

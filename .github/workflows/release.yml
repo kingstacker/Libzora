@@ -489,3 +489,20 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Libzora $RELEASE_TAG" "${args[@]}"
+      - name: Mirror published desktop packages
+        id: downloads
+        if: github.repository == 'kingstacker/Libzora' && vars.DOWNLOAD_R2_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          DOWNLOAD_R2_ACCOUNT_ID: ${{ secrets.DOWNLOAD_R2_ACCOUNT_ID }}
+          DOWNLOAD_R2_BUCKET: ${{ secrets.DOWNLOAD_R2_BUCKET }}
+          DOWNLOAD_R2_BUCKET_SHA256: ${{ vars.DOWNLOAD_R2_BUCKET_SHA256 }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DOWNLOAD_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DOWNLOAD_R2_SECRET_ACCESS_KEY }}
+        run: python3 -I scripts/download-mirror.py publish --tag "$RELEASE_TAG" --packages artifacts --prune
+      - name: Report mirror failure separately from publication
+        if: always() && steps.downloads.outcome == 'failure'
+        run: |
+          echo '::warning::GitHub Release already published. Retry only the download mirror; do not republish the tag.'
+          echo 'Download mirror incomplete. Check public metadata and retry the mirror only (docs/client-release.md).' >> "$GITHUB_STEP_SUMMARY"

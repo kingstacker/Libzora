@@ -15,7 +15,7 @@ function element(attributes = {}) {
   const attrs = new Map(Object.entries(attributes));
   const classes = new Set();
   return {
-    dataset: { downloadKey: attrs.get('data-download-key') },
+    dataset: { downloadKey: attrs.get('data-download-key'), backupKey: attrs.get('data-backup-key') },
     textContent: '',
     get href() { return attrs.get('href'); },
     set href(value) { attrs.set('href', value); },
@@ -27,8 +27,10 @@ function element(attributes = {}) {
 }
 
 function harness() {
+  const backups = [];
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(([, tag]) => {
     const attributes = Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
+    if (attributes['data-backup-key']) backups.push(element(attributes));
     return attributes['data-download-key'] ? element(attributes) : null;
   }).filter(Boolean);
   const nodes = new Map(['latest-version', 'release-published', 'release-status'].map(id => [`#${id}`, element()]));
@@ -38,11 +40,11 @@ function harness() {
   const document = {
     addEventListener() {},
     querySelector: selector => nodes.get(selector) ?? null,
-    querySelectorAll: selector => selector === '[data-download-key]' ? links : [],
+    querySelectorAll: selector => selector === '[data-download-key]' ? links : selector === '[data-backup-key]' ? backups : [],
   };
   const context = vm.createContext({ document, navigator: {}, window: { location: { hash: '' } }, snapshot });
   vm.runInContext(source, context);
-  return { context, links, nodes, run: code => vm.runInContext(code, context) };
+  return { context, links, backups, nodes, run: code => vm.runInContext(code, context) };
 }
 
 function nextRelease() {
@@ -131,6 +133,48 @@ test('rendered links, version, date, and missing-file state follow the release',
   h.run('renderRelease(snapshot)');
   assert(mac.href.endsWith('-osx-arm64.dmg'));
   assert.equal(mac.getAttribute('aria-disabled'), null);
+});
+
+function mirroredSnapshot() {
+  const release = structuredClone(snapshot);
+  for (const file of release.assets) {
+    if (file.name === 'update-manifest.json') continue;
+    file.mirror_urls = [file.browser_download_url];
+    file.browser_download_url = `https://dl.libzora.org/${release.tag_name}/${file.name}`;
+  }
+  return release;
+}
+
+test('verified direct links survive same-tag API refresh; each installer has a matching GitHub backup', async () => {
+  const h = harness();
+  h.context.direct = mirroredSnapshot();
+  mockFetch(h, 'return url === "_release.json" ? direct : snapshot;');
+  await h.run('loadLatestRelease()');
+  assert.equal(h.backups.length, 6);
+  for (const backup of h.backups) {
+    const main = h.links.find(link => link.dataset.downloadKey === backup.dataset.backupKey);
+    assert.equal(new URL(main.href).hostname, 'dl.libzora.org');
+    assert.equal(backup.hidden, false);
+    assert.equal(backup.href, main.href.replace('https://dl.libzora.org', 'https://github.com/kingstacker/Libzora/releases/download'));
+  }
+  assert.equal(new URL(h.links.find(l => l.dataset.downloadKey === 'checksums').href).hostname, 'dl.libzora.org');
+  h.context.next = nextRelease();
+  mockFetch(h, 'return url === "_release.json" ? direct : next;');
+  await h.run('loadLatestRelease()');
+  for (const link of h.links) assert(link.href.includes('github.com/') && link.href.includes('v9.0.0'));
+  for (const backup of h.backups) assert(backup.hidden && !backup.href);
+});
+
+test('unverified or mismatched mirror pairs fall back to canonical GitHub links', () => {
+  const h = harness();
+  h.context.direct = mirroredSnapshot();
+  for (const file of h.context.direct.assets) {
+    if (file.name.endsWith('.deb')) file.browser_download_url = 'https://dl.libzora.org.invalid/fake';
+    else file.mirror_urls = ['https://other.test/installer'];
+  }
+  h.run('renderRelease(direct)');
+  for (const link of h.links) assert.equal(new URL(link.href).hostname, 'github.com');
+  for (const backup of h.backups) assert(backup.hidden && !backup.href);
 });
 
 test('a newer GitHub release replaces a stale bundled snapshot', async () => {

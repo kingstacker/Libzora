@@ -58,7 +58,7 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json?v=edition2`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=downloads3`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
       if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading || !copy.editionDesktop)) {
@@ -218,6 +218,7 @@ function formatReleaseDate(value) {
 
 function setFallbackLinks() {
   releaseFailed = true;
+  renderBackups(null);
   // The checked-in highlights are still valid if both release endpoints fail.
   const versionElement = document.querySelector("#latest-version");
   if (versionElement) {
@@ -263,12 +264,36 @@ function findReleaseDownload(key, release) {
     if (typeof tag !== "string" || !/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) return undefined;
     return { browser_download_url: `https://github.com/${REPOSITORY}/archive/refs/tags/${encodeURIComponent(tag)}.${extension}` };
   }
-  return findReleaseAsset(key, Array.isArray(release.assets) ? release.assets : []);
+  const asset = findReleaseAsset(key, Array.isArray(release.assets) ? release.assets : []);
+  const tag = release.tag_name;
+  if (!asset || !/^v\d+\.\d+\.\d+$/.test(tag) || !/^[\w-][\w.-]*$/.test(asset.name)) return undefined;
+  const github = `https://github.com/${REPOSITORY}/releases/download/${tag}/${asset.name}`;
+  const direct = `https://dl.libzora.org/${tag}/${asset.name}`;
+  // Never guess mirror readiness from the tag or follow arbitrary mirror URLs.
+  const mirrored = asset.browser_download_url === direct && Array.isArray(asset.mirror_urls)
+    && asset.mirror_urls.includes(github);
+  return { name: asset.name, size: asset.size, browser_download_url: mirrored ? direct : github,
+    backup: mirrored ? github : undefined };
+}
+
+function renderBackups(release) {
+  document.querySelectorAll("[data-backup-key]").forEach(link => {
+    const asset = release && findReleaseDownload(link.dataset.backupKey, release);
+    link.hidden = !asset?.backup;
+    if (asset?.backup) {
+      link.href = asset.backup;
+      link.setAttribute("aria-label", `GitHub · ${asset.name}`);
+    } else {
+      link.removeAttribute("href");
+      link.removeAttribute("aria-label");
+    }
+  });
 }
 
 function renderRelease(release) {
   releaseFailed = false;
   latestRelease = release;
+  renderBackups(release);
   const versionElement = document.querySelector("#latest-version");
   const publishedElement = document.querySelector("#release-published");
   const highlightsDate = document.querySelector("#changelog-published");
@@ -329,7 +354,8 @@ async function fetchRelease(url, options = {}) {
   const response = await fetch(url, { cache: "no-cache", ...options });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const release = await response.json();
-  if (!release || typeof release !== "object" || !Array.isArray(release.assets)) {
+  if (!release || release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)
+      || !Array.isArray(release.assets) || !release.assets.length) {
     throw new Error("Invalid release payload");
   }
   return release;
@@ -350,7 +376,10 @@ async function loadLatestRelease() {
     });
     const cachedDate = Date.parse(latestRelease?.published_at);
     const fetchedDate = Date.parse(release.published_at);
-    if (!hasRelease || !Number.isFinite(cachedDate) || !Number.isFinite(fetchedDate) || fetchedDate >= cachedDate) {
+    if (hasRelease && release.tag_name === latestRelease.tag_name) {
+      // A GitHub response for the same release must not erase verified direct links.
+      setStatus("releaseLoaded");
+    } else if (!hasRelease || !Number.isFinite(cachedDate) || fetchedDate > cachedDate) {
       renderRelease(release);
     } else {
       setStatus("releaseCached");

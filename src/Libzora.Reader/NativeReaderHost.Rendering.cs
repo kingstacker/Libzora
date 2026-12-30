@@ -69,7 +69,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 }
                 else if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
                 {
-                    PaintLayoutPage(canvas, companion.Pages[0], secondOffset, 0f, includeTextOverlays: false);
+                    PaintLayoutPage(canvas, companion.Pages[0], secondOffset, 0f, includeTextOverlays: false,
+                        previewPath: _spread?.CompanionPath);
                 }
                 break;
             }
@@ -154,7 +155,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 0f,
                 (float)y,
                 includeTextOverlays: false,
-                previewAnnotationOverlays: PreviewAnnotationOverlaysFor(previewPage, content, layout));
+                previewAnnotationOverlays: PreviewAnnotationOverlaysFor(previewPage, content, layout),
+                previewPath: content?.ChapterPath);
         }
     }
 
@@ -223,7 +225,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         float offsetX,
         float offsetY,
         bool includeTextOverlays,
-        IReadOnlyList<TypesetAnnotationOverlay>? previewAnnotationOverlays = null)
+        IReadOnlyList<TypesetAnnotationOverlay>? previewAnnotationOverlays = null,
+        string? previewPath = null)
     {
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
@@ -266,6 +269,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 cullOffscreenImages: cullImages);
         }
 
+        if (manga && (includeTextOverlays || previewPath is not null))
+            PaintMangaNotes(canvas, page, previewPath);
         canvas.Restore();
 
         SKImage? ResolvePlacedImage(string path)

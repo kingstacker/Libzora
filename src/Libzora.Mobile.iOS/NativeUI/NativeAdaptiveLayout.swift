@@ -141,8 +141,7 @@ enum NativeAdaptiveLayout {
     }
 
     static func readerSettingsHeight(maxHeight: CGFloat, isPdf: Bool, isTablet: Bool) -> CGFloat {
-        if isTablet { return min(isPdf ? 400 : 420, maxHeight * 0.65) }
-        return min(isPdf ? 340 : 340, maxHeight * 0.42)
+        return min(isPdf ? 184 : (isTablet ? 356 : 332), maxHeight)
     }
 
     static func assistantSidebarWidth(contentWidth: CGFloat, preferredWidth: CGFloat? = nil) -> CGFloat {

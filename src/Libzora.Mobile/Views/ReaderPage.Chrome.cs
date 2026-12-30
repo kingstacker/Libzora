@@ -199,8 +199,11 @@ public partial class ReaderPage
 
     private ReaderTheme CurrentTheme => (IsMangaBlackCanvas || IsPowerSavingActive)
         ? ReaderTheme.Ink
-        : _shell.Preferences.Current.ResolveReaderTheme(
-            _nativeAppAppearanceDark ?? (_shell.ActualThemeVariant == ThemeVariant.Dark));
+        : OperatingSystem.IsIOS() && (IsMangaMode || _isPdf)
+            ? (DarkReaderAppearance ? ReaderTheme.Ink : ReaderTheme.Classic)
+            : _shell.Preferences.Current.ResolveReaderTheme(DarkReaderAppearance);
+
+    private bool DarkReaderAppearance => _nativeAppAppearanceDark ?? (_shell.ActualThemeVariant == ThemeVariant.Dark);
 
     public bool IsPowerSavingActive => _shell.Preferences.Current.ResolvePowerSaving(
         _shell.Services.IsSystemLowPowerMode?.Invoke() == true);
@@ -390,7 +393,7 @@ public partial class ReaderPage
             await ApplyPdfZoomAsync(pdf);
         }
 
-        var layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        var layout = ViewportLayout();
         if (layout == _layout)
         {
             RefreshPositionLabels();

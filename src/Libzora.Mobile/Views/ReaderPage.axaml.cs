@@ -184,7 +184,7 @@ public partial class ReaderPage : UserControl
     private bool ResolveViewportLandscape()
     {
         // Plus-sized phones also exceed 760pt in landscape. Only iPads offer manga spreads.
-        if (IsMangaMode && _usesNativeFrontend && !_nativeTablet) return false;
+        if (_usesNativeFrontend && !_nativeTablet && (IsMangaMode || OperatingSystem.IsIOS())) return false;
         if (_usesNativeFrontend && _nativeViewportHint is { Width: > 0, Height: > 0 } hint)
             return hint.Width > hint.Height && hint.Width >= 760;
         var slot = ReaderHostSlot.Bounds;
@@ -197,11 +197,30 @@ public partial class ReaderPage : UserControl
     private void OnReaderSurfaceSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (_disposed || !_started || !_ready || _isPdf) return;
-        var desired = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        var desired = ViewportLayout();
         if (desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode)
         {
             _ = ApplyReaderSettingsAsync();
         }
+    }
+
+    private bool _publisherVertical;
+    private ReaderLayoutSettings ViewportLayout()
+    {
+        var prefs = _shell.Preferences.Current;
+        if (OperatingSystem.IsIOS())
+        {
+            var language = _epubDocument?.Language;
+            var indent = language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true
+                || language?.StartsWith("ja", StringComparison.OrdinalIgnoreCase) == true;
+            prefs = prefs with
+            {
+                ReaderVerticalWriting = _publisherVertical && prefs.ReaderFlowMode == 1,
+                ReaderTwoPageInLandscape = prefs.ReaderFlowMode == 1,
+                ReaderParagraphIndent = !prefs.MangaMode && indent
+            };
+        }
+        return BuildLayoutForViewport(prefs, ResolveViewportLandscape());
     }
 
     private static ReaderLayoutSettings BuildLayout(MobilePreferences preferences) =>

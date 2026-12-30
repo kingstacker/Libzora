@@ -38,6 +38,9 @@ public sealed class MangaModeTests
             var proseDoc = new EpubReaderDocument(proseDir, [proseCh], [], []);
             var proseResult = EpubMangaDetector.Detect(proseDoc);
             Assert.False(proseResult.IsManga);
+            Assert.False(EpubMangaDetector.PrefersVerticalText(comicDoc)); // RTL alone is not a writing mode.
+            File.WriteAllText(proseCh, "<html><head><style>body { writing-mode: vertical-rl; }</style></head></html>");
+            Assert.True(EpubMangaDetector.PrefersVerticalText(proseDoc));
 
             // Large single-chapter prose (> 32 KB) with embedded figures must
             // fast-scan as non-manga, while large image-only chapters remain manga.

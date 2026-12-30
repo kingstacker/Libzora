@@ -274,7 +274,8 @@ Large services are split by responsibility so one change opens one file:
 | `VerticalComposer.*.cs` | text, glyphs, debug, cells, images |
 
 - PDF selection and persistence: `NativePdfReaderHost.CrossPage.cs` (drag between visible pages or Shift+PageUp/PageDown, then Shift+click), `PdfMarkup.cs` (per-page ranges and overlap), `ReaderDataService.Annotations.cs` (one transaction, existing sync format).
-- Mobile PDF navigation: `ReaderPage.Pdf.cs`, `IOSNativeFrontend.Reader.cs`, `NativePdfNavigation.swift` (history, labels, thumbnails, notes and placement). Restore normalized view position without replacing viewport-specific fit and spread preferences.
+- `ReaderPage.PageNotes.cs` (Mobile), `NativeReaderHost.MangaNotes.cs` (Reader): session-scoped page note drafts and navigation. Manga notes store a relative chapter, image occurrence and normalized uncropped source point in the existing annotation fragment. Never use a screen coordinate, tile index or absolute path. Covered by `ReaderPageTransitionTests.MangaView.cs`.
+- Mobile PDF navigation: `ReaderPage.Pdf.cs`, `IOSNativeFrontend.Reader.cs`, `NativePdfNavigation.swift` (history, labels and thumbnails; notes use `NativePageNotes.swift`). Restore normalized view position without replacing viewport-specific fit and spread preferences.
 
 ## iOS native frontend
 
@@ -286,7 +287,7 @@ Large services are split by responsibility so one change opens one file:
   `NativeBookOpenTransitionPolicy.swift`, `NativeSwipeDeletePolicy.swift`,
   `NativeLibraryBatchPolicy.swift`, `NativeLibraryBatchSelection.swift`,
   `NativeReaderHighlightPalette.swift`,
-  `NativeReaderAdvancedTypography.swift`, `NativeReaderLatinFontPicker.swift`),
+  `NativeReaderTypography.swift` (five prose controls, two visual controls), `NativePageNotes.swift` (shared PDF and manga note list)),
   settings, account, membership, theme, widgets.
 - `NativeUI/NativeShell.swift` — shared in-app feedback capsule for the shell and reader. The bridge replaces the current message and marks only explicit successes with the desktop checkmark.
 - `NativeUI/NativeBridge.swift` — store, bridge requests/events, preferences and library refresh;

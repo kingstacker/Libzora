@@ -423,13 +423,14 @@ internal sealed partial class IOSNativeFrontend
                 var chapter = note.ChapterPath.StartsWith("pdf:page:", StringComparison.Ordinal)
                     && int.TryParse(note.ChapterPath[9..], out var page) ? page - 1 : -1;
                 var location = chapter >= 0 ? UiText.Get("第 {0} 页", chapter + 1) : note.ChapterPath;
+                var imageNote = chapter < 0 && MangaPointAnchor.TryParse(note.Fragment, out _);
                 // An EPUB chapter path is a file name inside the package. Like the
                 // legacy page, the list shows the date and exports keep the path.
                 entries.Add(new NativeMaterial(note.Id.ToString(), book.Id, book.Title,
                     string.IsNullOrWhiteSpace(note.Note) ? "highlight" : "note", note.DisplayQuote, note.Note,
                     chapter >= 0 ? location : $"{note.UpdatedAt.LocalDateTime:yyyy/MM/dd}", note.UpdatedAt,
-                    new ReaderProgressRow(book.Id, file.Id, note.ChapterPath, chapter >= 0 ? note.Fragment : null, chapter, 0, 0, 1, note.UpdatedAt)
-                    { ContentPosition = new ReaderContentPosition { TextOffset = note.StartOffset } },
+                    new ReaderProgressRow(book.Id, file.Id, note.ChapterPath, chapter >= 0 || imageNote ? note.Fragment : null, chapter, 0, 0, 1, note.UpdatedAt)
+                    { ContentPosition = imageNote ? null : new ReaderContentPosition { TextOffset = note.StartOffset } },
                     note.Color, note.UnderlineStyle)
                 { ExportLocation = location });
             }

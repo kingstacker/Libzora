@@ -1,11 +1,10 @@
 import XCTest
 
 /// Exercises the existing local EPUB and installed fonts only. No seeding,
-/// downloads, or account/sync actions; the original font and footer are restored.
+/// downloads, or account/sync actions; the original font is restored.
 final class NativeFontSwitchTests: XCTestCase {
     private var app: XCUIApplication!
     private var originalFontKey: String?
-    private var originalProgressIndex: Int?
     private var switchKeys: [String] = []
     private let optionPrefix = "fontPicker.option."
 
@@ -16,9 +15,6 @@ final class NativeFontSwitchTests: XCTestCase {
         app.launch()
         try openTextPage()
         try openTypography()
-        let progress = app.segmentedControls["typography.progressDisplay"]
-        originalProgressIndex = progress.buttons.allElementsBoundByIndex.firstIndex(where: { $0.isSelected })
-        try require(originalProgressIndex != nil, "The original footer mode must be readable before changing settings.")
         try openFontPicker()
         var keys = Set<String>()
         let list = app.descendants(matching: .any)["fontPicker.list"].firstMatch
@@ -50,11 +46,6 @@ final class NativeFontSwitchTests: XCTestCase {
         }
         if app.buttons["fontPicker.done"].exists { app.buttons["fontPicker.done"].tap() }
         try openTypography()
-        if let originalProgressIndex {
-            let progress = app.segmentedControls["typography.progressDisplay"]
-            let button = progress.buttons.element(boundBy: originalProgressIndex)
-            if !button.isSelected { button.tap() }
-        }
         try selectFont(originalFontKey)
         try assertSelectedFont(originalFontKey)
         app.buttons["fontPicker.done"].tap()
@@ -77,9 +68,6 @@ final class NativeFontSwitchTests: XCTestCase {
     }
 
     func testRepeatedInstalledFontSwitchingKeepsReaderAliveAndPersists() throws {
-        // Keep pagination active so its background estimate can overlap a reflow.
-        // Segment 0 is "关" (off); segment 1 is "页码" (pages).
-        app.segmentedControls["typography.progressDisplay"].buttons.element(boundBy: 1).tap()
         try closeTypography()
         capture("font-switch-original-body")
         for round in 0..<4 {

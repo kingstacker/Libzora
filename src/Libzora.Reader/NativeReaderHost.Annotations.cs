@@ -164,7 +164,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         start = 0;
         end = 0;
-        if (body.Length == 0) return false;
+        if (body.Length == 0 || MangaPointAnchor.TryParse(annotation.Fragment, out _)) return false;
 
         var originalStart = Math.Clamp(annotation.StartOffset, 0, body.Length);
         var originalEnd = Math.Clamp(annotation.EndOffset, originalStart, body.Length);

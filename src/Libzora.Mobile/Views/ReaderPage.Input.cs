@@ -128,7 +128,7 @@ public partial class ReaderPage
     {
         if (visible)
         {
-            _placingPdfNote = false;
+            _placingPageNote = false;
             _longPress.Stop();
             _selectionArmed = false;
             _expectSelection = false;
@@ -175,6 +175,10 @@ public partial class ReaderPage
         ReaderHostSlot,
         PageInk: _usesNativeFrontend && !_isPdf && !IsMangaMode && !IsEpubScrollMode
             ? _readerHost as NativeReaderHost : null);
+
+    public Func<bool>? ReduceMotion { get; init; }
+    private MobilePageAnimation PageAnimation => ReduceMotion?.Invoke() == true
+        ? MobilePageAnimation.None : _shell.Preferences.Current.ReaderPageAnimation;
 
     private static int ResolveTransitionAnimation(MobilePageAnimation animation) => animation switch
     {
@@ -337,7 +341,7 @@ public partial class ReaderPage
         _selectionArmed = false;
         _expectSelection = false;
         _tapConsumed = false;
-        if (!_placingPdfNote && MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
+        if (!_placingPageNote && MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
             && CanUseCommittedEpubPosition())
         {
             _longPress.Start();
@@ -512,7 +516,7 @@ public partial class ReaderPage
 
         var animation = IsPowerSavingActive
             ? ReaderTransitionPlayer.AnimationNone
-            : ResolveTransitionAnimation(_shell.Preferences.Current.ReaderPageAnimation);
+            : ResolveTransitionAnimation(PageAnimation);
         if (IsEpubScrollMode || animation is not (ReaderTransitionPlayer.AnimationPush or ReaderTransitionPlayer.AnimationCurl))
             return;
 
@@ -661,7 +665,14 @@ public partial class ReaderPage
         }
         else if (!_pressMoved && Math.Abs(dx) <= TapSlop && Math.Abs(dy) <= TapSlop)
         {
-            if (_placingPdfNote && _readerHost is NativePdfReaderHost placing)
+            if (_usesNativeFrontend && IsMangaMode && _readerHost is NativeReaderHost mangaHost
+                && (_placingPageNote || !IsChromeVisible) && HandleMangaNoteTap(mangaHost, TranslateToHost(end)))
+            {
+                CancelPendingDelayedTap();
+                ConsumeSurfaceRelease(e);
+                return;
+            }
+            if (_placingPageNote && _readerHost is NativePdfReaderHost placing)
             {
                 CancelPendingDelayedTap();
                 placing.CancelPointerInteraction();
@@ -741,7 +752,7 @@ public partial class ReaderPage
         var target = commit ? 1d : 0d;
         var remaining = Math.Abs(target - drag.Progress);
         var durationMs = MobileReaderPagingPolicy.SwipeSettleDuration(
-            remaining, _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation);
+            remaining, _usesNativeFrontend, PageAnimation);
         var task = _chapterDragHost is { } preview
             ? FinishChapterDragAsync(preview, drag, commit, durationMs, transitionCts.Token)
             : drag.FinishAsync(target, durationMs, transitionCts.Token,

@@ -138,7 +138,7 @@ struct NativeReaderPage: View {
     private var isContinuousScrollMode: Bool {
         !reader.isPdf && !reader.isManga
             && store.preferences.readerFlowMode == 0
-            && !store.preferences.readerVerticalWriting
+            && reader.verticalWriting != true
     }
     private var isWebtoonMode: Bool {
         reader.isManga && store.preferences.mangaDirection == 2
@@ -155,7 +155,7 @@ struct NativeReaderPage: View {
     /// choice, which would keep "follow" on the dark paper.
     private var effectiveReaderTheme: Int {
         if (reader.isManga && store.preferences.mangaBlackBackground) || powerSavingActive { return 5 }
-        return store.preferences.readerThemeFollowsAppearance
+        return reader.isManga || reader.isPdf || store.preferences.readerThemeFollowsAppearance
             ? (appColorScheme == .dark ? 5 : 0)
             : store.preferences.readerTheme
     }
@@ -164,7 +164,7 @@ struct NativeReaderPage: View {
     /// ink paper, so switching back to "follow" could stay dark.
     private var readerColorScheme: ColorScheme {
         if (reader.isManga && store.preferences.mangaBlackBackground) || powerSavingActive { return .dark }
-        return store.preferences.readerThemeFollowsAppearance
+        return reader.isManga || reader.isPdf || store.preferences.readerThemeFollowsAppearance
             ? appColorScheme
             : (store.preferences.readerTheme == 5 ? .dark : .light)
     }
@@ -317,8 +317,8 @@ struct NativeReaderPage: View {
                 viewportSize: CGSize(width: readingViewportWidth, height: readingViewportHeight),
                 isPdf: reader.isPdf,
                 isManga: reader.isManga,
-                verticalWriting: store.preferences.readerVerticalWriting,
-                twoPageInLandscape: store.preferences.readerTwoPageInLandscape
+                verticalWriting: (reader.verticalWriting == true),
+                twoPageInLandscape: store.preferences.readerTwoPageInLandscape && !isContinuousScrollMode
             )
             let readingWidth = NativeAdaptiveLayout.readerWidth(
                 viewportWidth: readingViewportWidth,
@@ -515,8 +515,7 @@ struct NativeReaderPage: View {
                 if panel == .typography {
                     NativeTypographyPanel(
                         store: store,
-                        isPdf: reader.isPdf,
-                        allowSpreadOptions: horizontalSizeClass == .regular
+                        isPdf: reader.isPdf
                     ) { self.panel = nil }
                 } else {
                     Group {
@@ -778,13 +777,13 @@ struct NativeReaderPage: View {
         .animation(.easeOut(duration: 0.16), value: reader.ready)
         .accessibilityElement(children: .contain).accessibilityIdentifier("reader.page")
         .overlay(alignment: .top) {
-            if reader.pdfPlacingNote == true {
-                Button { run("pdf.place", ["enabled": false, "sessionId": appearanceSessionId]) } label: {
+            if reader.placingPageNote == true {
+                Button { run("pageNote.place", ["enabled": false, "sessionId": appearanceSessionId]) } label: {
                     Label(L("轻点页面添加批注，点此取消"), systemImage: "xmark.circle")
                         .font(.callout).padding(.horizontal, 16).frame(minHeight: 44)
                 }.buttonStyle(.plain)
                     .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
-                    .padding(.top, surfaceTop + 8).accessibilityIdentifier("reader.pdf.cancelNote")
+                    .padding(.top, surfaceTop + 8).accessibilityIdentifier(reader.isPdf ? "reader.pdf.cancelNote" : "reader.manga.cancelNote")
             }
         }
         .overlay {
@@ -1112,7 +1111,6 @@ struct NativeReaderPage: View {
                         NativeTypographyPanel(
                             store: store,
                             isPdf: reader.isPdf,
-                            allowSpreadOptions: horizontalSizeClass == .regular,
                             isPopover: true,
                             popoverMaxHeight: viewportHeight > 0 ? viewportHeight : 800
                         ) { self.panel = nil }
@@ -1326,7 +1324,7 @@ struct NativeReaderPage: View {
                                       usesAmbient: store.preferences.readerThemeFollowsAppearance && store.isColorfulModeActive,
                                       ambientOpacity: appColorScheme == .dark ? 0.14 : 0.10,
                                       close: { self.panel = nil })
-        case .typography: NativeTypography(store: store, isPdf: reader.isPdf)
+        case .typography: EmptyView() // Presented separately as a sheet or popover.
         case .speech: NativeSpeechSettings(store: store, close: { self.panel = nil })
         case .speechCache:
             NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech }) { id, rowRetry in
@@ -1691,7 +1689,7 @@ struct NativeReaderPage: View {
     }
 
     private var keyboardPagingReversed: Bool {
-        !reader.isPdf && (store.preferences.readerVerticalWriting
+        !reader.isPdf && ((reader.verticalWriting == true)
             || (store.preferences.mangaMode && store.preferences.mangaDirection == 0))
     }
 
@@ -1805,434 +1803,6 @@ private struct NativeSelectionUnderlineGlyph: Shape {
     }
 }
 
-struct NativeTypography: View {
-    @ObservedObject var store: NativeStore
-    let isPdf: Bool
-    var allowSpreadOptions = UIDevice.current.userInterfaceIdiom == .pad
-    var onOpenFontPicker: (() -> Void)? = nil
-    @State private var fontPicker = false
-    @State private var advancedTypography = false
-    @State private var fontOptions: [ReaderFontOption] = []
-    private var currentFontName: String {
-        let key = store.preferences.readerFontFamily
-        if let option = fontOptions.first(where: { $0.key == key }) { return option.name }
-        if key.hasPrefix("system:") { return String(key.dropFirst("system:".count)) }
-        if key.hasPrefix("catalog:") { return L("已下载字体") }
-        return "京华老宋体"
-    }
-    private var currentFontPreview: Font {
-        let key = store.preferences.readerFontFamily
-        if let option = fontOptions.first(where: { $0.key == key }), option.installed, !option.previewName.isEmpty {
-            return .custom(option.previewName, size: 14)
-        }
-        if key == "京华老宋体" { return .custom("KingHwaOldSong", size: 14) }
-        return NativeTheme.font(14)
-    }
-    private var advancedSummary: String {
-        let key = store.preferences.readerLatinFontFamily
-        var parts: [String] = []
-        if !key.isEmpty && key != "auto" {
-            if let option = fontOptions.first(where: { $0.kind == "latin" && $0.key == key }) {
-                parts.append(option.name)
-            } else if key.hasPrefix("system:") {
-                parts.append(String(key.dropFirst("system:".count)))
-            }
-        }
-        if store.preferences.readerTypographyMode != 1 && store.preferences.readerAlignLeft { parts.append(L("左对齐")) }
-        if store.preferences.readerPowerSavingMode == 2 { parts.append(L("省电")) }
-        return parts.isEmpty ? L("默认") : parts.joined(separator: " · ")
-    }
-    func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
-        Binding(get: { store.preferences[keyPath: key] }, set: { newValue in
-            var value = store.preferences; value[keyPath: key] = newValue
-            store.setPreferences(value)
-        })
-    }
-    private var paperSelection: Binding<Int> {
-        Binding(get: { store.preferences.readerThemeFollowsAppearance ? -1 : store.preferences.readerTheme }, set: { selection in
-            var value = store.preferences
-            value.readerThemeFollowsAppearance = selection == -1
-            if selection != -1 { value.readerTheme = selection }
-            store.setPreferences(value)
-        })
-    }
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 4) {
-                row(L("纸张")) {
-                    Picker(L("纸张"), selection: paperSelection) {
-                        Text(L("跟随")).tag(-1); Text(L("白")).tag(0); Text(L("米")).tag(1); Text(L("黑")).tag(5)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("typography.paper")
-                }
-                row(L("翻页动画")) {
-                    Picker(L("翻页动画"), selection: preference(\.readerPageAnimation)) { Text(L("无")).tag(0); Text(L("淡入")).tag(1); Text(L("平移")).tag(3); Text(L("仿真")).tag(4) }.pickerStyle(.segmented)
-                }
-                if isPdf || !store.preferences.mangaMode {
-                    row(L("底部进度")) {
-                        Picker(L("底部进度"), selection: preference(\.readerProgressDisplay)) {
-                            Text(L("关")).tag(4)
-                            Text(L("页码")).tag(0); Text(L("章节")).tag(1)
-                            Text(L("剩余时间")).tag(3)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.progressDisplay")
-                    }
-                }
-                if isPdf {
-                    row(L("阅读模式")) {
-                        Picker(L("阅读模式"), selection: preference(\.pdfDisplayMode)) {
-                            Text(L("单页")).tag(0)
-                            Text(L("滚动")).tag(1)
-                            if allowSpreadOptions {
-                                Text(L("双页")).tag(2)
-                            }
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfDisplayMode")
-                    }
-                    row(L("画面适配")) {
-                        Picker(L("画面适配"), selection: preference(\.pdfFitMode)) {
-                            Text(L("整页")).tag(0)
-                            Text(L("适宽")).tag(1)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfFitMode")
-                    }
-                    row(L("自动裁边")) {
-                        Picker(L("自动裁边"), selection: preference(\.pdfAutoCrop)) {
-                            Text(L("关")).tag(false)
-                            Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfAutoCrop")
-                    }
-                    row(L("缩放")) {
-                        Picker(L("缩放"), selection: preference(\.pdfZoom)) {
-                            Text(L("1 倍")).tag(1.0)
-                            Text(L("1.5 倍")).tag(1.5)
-                            Text(L("2 倍")).tag(2.0)
-                            Text(L("3 倍")).tag(3.0)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfZoom")
-                    }
-                    row(L("页面旋转")) {
-                        Button {
-                            store.perform { try await store.command("reader.pdfRotate") }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "rotate.right").font(.system(size: 13))
-                                Text(L("顺时针旋转 90°")).font(NativeTheme.font(13))
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(NativeTheme.sunk, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("typography.pdfRotate")
-                    }
-                    row(L("省电模式")) {
-                        Picker(L("省电模式"), selection: preference(\.readerPowerSavingMode)) {
-                            Text(L("关")).tag(0)
-                            Text(L("跟随")).tag(1)
-                            Text(L("开")).tag(2)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.powerSaving")
-                    }
-                } else if store.preferences.mangaMode {
-                    row(L("漫画模式")) {
-                        Picker(L("漫画模式"), selection: preference(\.mangaMode)) {
-                            Text(L("关")).tag(false); Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaMode")
-                    }
-                    row(L("阅读方向")) {
-                        Picker(L("阅读方向"), selection: preference(\.mangaDirection)) {
-                            Text(L("右开")).tag(0)
-                            Text(L("左开")).tag(1)
-                            Text(L("条漫")).tag(2)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaDirection")
-                    }
-                    mangaDisplaySettings
-                    row(L("自动裁边")) {
-                        Picker(L("自动裁边"), selection: preference(\.mangaAutoCrop)) {
-                            Text(L("关")).tag(false)
-                            Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaAutoCrop")
-                    }
-                    row(L("纯黑背景")) {
-                        Picker(L("纯黑背景"), selection: preference(\.mangaBlackBackground)) {
-                            Text(L("跟随纸张")).tag(false)
-                            Text(L("纯黑")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaBlackBg")
-                    }
-                    row(L("省电模式")) {
-                        Picker(L("省电模式"), selection: preference(\.readerPowerSavingMode)) {
-                            Text(L("关")).tag(0)
-                            Text(L("跟随")).tag(1)
-                            Text(L("开")).tag(2)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.powerSaving")
-                    }
-                } else {
-                    row(L("排版模式")) {
-                        Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
-                            Text(L("智能")).tag(0)
-                            Text(L("原书")).tag(1)
-                            Text(L("纯净")).tag(2)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mode")
-                    }
-                    row(L("正文字体")) {
-                        Button {
-                            if let onOpenFontPicker { onOpenFontPicker() }
-                            else { fontPicker = true }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(currentFontName)
-                                    .font(currentFontPreview)
-                                    .foregroundStyle(NativeTheme.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(NativeTheme.secondary)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(NativeTheme.sunk, in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("typography.fontFamily")
-                    }
-                    row(L("字号")) {
-                        HStack(spacing: 0) {
-                            Button { changeFont(-0.1) } label: { Text("A−").frame(width: 44, height: 44) }
-                                .disabled(store.preferences.readerFontScale <= 0.8).accessibilityLabel(L("减小字号"))
-                            Text("\(store.preferences.readerFontScale * 100, specifier: "%.0f")%")
-                                .monospacedDigit().frame(maxWidth: .infinity).accessibilityIdentifier("typography.fontScale")
-                            Button { changeFont(0.1) } label: { Text("A+").frame(width: 44, height: 44) }
-                                .disabled(store.preferences.readerFontScale >= 1.8).accessibilityLabel(L("增大字号"))
-                        }.buttonStyle(.plain).background(NativeTheme.sunk, in: Capsule())
-                    }
-                    row(L("行距")) {
-                        Picker(L("行距"), selection: preference(\.readerLineHeight)) { Text(L("紧凑")).tag(1.5); Text(L("标准")).tag(1.75); Text(L("宽松")).tag(2.1) }
-                            .pickerStyle(.segmented).accessibilityIdentifier("typography.lineHeight")
-                    }
-                    row(L("段间距")) {
-                        Picker(L("段间距"), selection: preference(\.readerParagraphSpacing)) { Text(L("紧凑")).tag(0.0); Text(L("标准")).tag(0.5); Text(L("宽松")).tag(1.0) }
-                            .pickerStyle(.segmented).disabled(store.preferences.readerTypographyMode == 1).accessibilityIdentifier("typography.paragraphSpacing")
-                    }
-                    row(L("页边距")) {
-                        Picker(L("页边距"), selection: preference(\.readerBodyPadding)) { Text(L("窄")).tag(16.0); Text(L("标准")).tag(24.0); Text(L("宽")).tag(36.0) }.pickerStyle(.segmented)
-                    }
-                    row(L("页边贴")) {
-                        Picker(L("页边贴"), selection: preference(\.readerPageTabMode)) {
-                            Text(L("智能")).tag(0); Text(L("展开")).tag(1)
-                            Text(L("色条")).tag(2); Text(L("隐藏")).tag(3)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.pageTabs")
-                    }
-                    row(L("首行缩进")) {
-                        Picker(L("首行缩进"), selection: preference(\.readerParagraphIndent)) {
-                            Text(L("关")).tag(false); Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).disabled(store.preferences.readerTypographyMode == 1).accessibilityIdentifier("typography.indent")
-                    }
-                    row(L("阅读模式")) {
-                        Picker(L("阅读模式"), selection: preference(\.readerFlowMode)) { Text(L("翻页")).tag(1); Text(L("滚动")).tag(0) }
-                            .pickerStyle(.segmented).disabled(store.preferences.readerVerticalWriting)
-                            .accessibilityIdentifier("typography.flowMode")
-                    }
-                    if allowSpreadOptions {
-                        row(L("横屏双栏")) {
-                            Picker(L("横屏双栏"), selection: preference(\.readerTwoPageInLandscape)) { Text(L("关")).tag(false); Text(L("开")).tag(true) }
-                                .pickerStyle(.segmented).disabled(store.preferences.readerVerticalWriting)
-                                .accessibilityIdentifier("typography.twoColumn")
-                        }
-                    }
-                    row(L("排版方向")) {
-                        Picker(L("排版方向"), selection: preference(\.readerVerticalWriting)) { Text(L("横排")).tag(false); Text(L("竖排")).tag(true) }
-                            .pickerStyle(.segmented).accessibilityIdentifier("typography.direction")
-                    }
-                    row(L("漫画模式")) {
-                        Picker(L("漫画模式"), selection: preference(\.mangaMode)) {
-                            Text(L("关")).tag(false); Text(L("开")).tag(true)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mangaMode")
-                    }
-                    row(L("高级排版")) {
-                        Button { advancedTypography = true } label: {
-                            HStack(spacing: 6) {
-                                Text(advancedSummary)
-                                    .font(NativeTheme.font(13))
-                                    .foregroundStyle(NativeTheme.secondary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(NativeTheme.secondary)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(NativeTheme.sunk, in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("typography.advanced")
-                    }
-                }
-            }.padding(.horizontal, 18).padding(.top, 2).padding(.bottom, 16)
-        }.accessibilityIdentifier("typography.scroll")
-            .task { await loadFonts() }
-            .onChange(of: store.preferences.readerFontFamily) { _ in Task { await loadFonts() } }
-            .sheet(isPresented: $fontPicker, onDismiss: { Task { await loadFonts() } }) {
-                NavigationView {
-                    NativeReaderFontPicker(store: store, close: { fontPicker = false })
-                        .navigationTitle(L("正文字体"))
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button(L("完成")) { fontPicker = false }.accessibilityIdentifier("fontPicker.done")
-                            }
-                        }
-                }
-                .navigationViewStyle(.stack)
-                .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
-            }
-            .sheet(isPresented: $advancedTypography, onDismiss: { Task { await loadFonts() } }) {
-                NativeReaderAdvancedTypography(store: store, fontOptions: fontOptions, close: { advancedTypography = false })
-            }
-    }
-    private func loadFonts() async {
-        guard !isPdf else { return }
-        guard let list: ReaderFontList = try? await store.request("reader.fonts") else { return }
-        fontOptions = list.fonts
-    }
-    func row<Content: View>(_ title: String, @ViewBuilder controls: () -> Content) -> some View {
-        HStack(spacing: 10) {
-            Text(title).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
-                .frame(width: NativeLocalization.isCjk ? 68 : 96, alignment: .leading)
-                .lineLimit(2).minimumScaleFactor(0.82)
-            controls().frame(maxWidth: .infinity)
-        }.frame(minHeight: 44)
-    }
-    private func changeFont(_ delta: Double) {
-        var value = store.preferences; value.readerFontScale = min(1.8, max(0.8, ((value.readerFontScale + delta) * 100).rounded() / 100))
-        store.setPreferences(value)
-    }
-}
-
-private struct NativeTypographyPanel: View {
-    @ObservedObject var store: NativeStore
-    let isPdf: Bool
-    var allowSpreadOptions = UIDevice.current.userInterfaceIdiom == .pad
-    var isPopover = false
-    var popoverMaxHeight: CGFloat = 800
-    let close: () -> Void
-    @State private var showingFontPicker = false
-    var body: some View {
-        // Animate each subpage (header + body together) as a complete sliding
-        // screen so navigating to/from 正文字体 moves the whole page cleanly.
-        let panelBody = ZStack {
-            if showingFontPicker {
-                VStack(spacing: 0) {
-                    ZStack {
-                        Text(L("正文字体")).font(NativeTheme.font(17, relativeTo: .headline))
-                        HStack {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = false }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                                    Text(L("返回"))
-                                }
-                                .font(NativeTheme.font(14))
-                                .frame(minHeight: 44)
-                            }
-                            .accessibilityIdentifier("fontPicker.done")
-                            Spacer()
-                            Button(L("完成"), action: close).font(NativeTheme.font(14)).frame(minWidth: 44, minHeight: 44)
-                                .accessibilityIdentifier("fontPicker.close")
-                        }
-                    }.buttonStyle(.plain).padding(.horizontal, 24).padding(.top, 8)
-                    NativeReaderFontPicker(store: store) {
-                        withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = false }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(NativeTheme.page)
-                .transition(.move(edge: .trailing))
-                .zIndex(1)
-            } else {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(isPdf ? L("显示设置") : L("阅读设置")).font(NativeTheme.font(17, relativeTo: .headline))
-                        Spacer()
-                        Button(L("完成"), action: close).font(NativeTheme.font(14)).frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("typography.done")
-                    }.buttonStyle(.plain).padding(.horizontal, 24).padding(.top, 8)
-                    NativeTypography(store: store, isPdf: isPdf, allowSpreadOptions: allowSpreadOptions) {
-                        withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = true }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(NativeTheme.page)
-                .transition(.move(edge: .leading))
-                .zIndex(0)
-            }
-        }
-        .clipped()
-        .background(NativeTheme.page)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("typography.panel")
-
-        if isPopover {
-            panelBody
-                .frame(
-                    width: 390,
-                    height: NativeAdaptiveLayout.readerSettingsHeight(
-                        maxHeight: popoverMaxHeight, isPdf: isPdf, isTablet: true)
-                )
-        } else {
-            panelBody.modifier(NativeTypographyPresentation(isPdf: isPdf))
-        }
-    }
-}
-
-@available(iOS 16.0, *)
-private struct NativeTypographyDetent: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? {
-        NativeAdaptiveLayout.readerSettingsHeight(maxHeight: context.maxDetentValue, isPdf: false,
-            isTablet: UIDevice.current.userInterfaceIdiom == .pad)
-    }
-}
-
-@available(iOS 16.0, *)
-private struct NativePdfTypographyDetent: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? {
-        NativeAdaptiveLayout.readerSettingsHeight(maxHeight: context.maxDetentValue, isPdf: true,
-            isTablet: UIDevice.current.userInterfaceIdiom == .pad)
-    }
-}
-
-private struct NativeTypographyPresentation: ViewModifier {
-    let isPdf: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content.presentationDetents([isPdf ? .custom(NativePdfTypographyDetent.self) : .custom(NativeTypographyDetent.self)])
-                .presentationDragIndicator(.visible)
-        } else {
-            content.background(NativeLegacyTypographyPresentation())
-        }
-    }
-}
-
-/// SwiftUI gained detents in iOS 16. iOS 15 still uses UIKit's medium sheet so
-/// opening reader settings leaves the text above it available for preview.
-private struct NativeLegacyTypographyPresentation: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-    final class Controller: UIViewController {
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            var current: UIViewController? = self
-            while let controller = current {
-                if let sheet = controller.sheetPresentationController {
-                    sheet.detents = [.medium()]
-                    sheet.prefersGrabberVisible = true
-                    sheet.prefersScrollingExpandsWhenScrolledToEdge = false
-                    break
-                }
-                current = controller.parent
-            }
-        }
-    }
-}
-
 struct NativeReaderTocView: View {
     @ObservedObject var store: NativeStore
     let isPdf: Bool
@@ -2310,7 +1880,7 @@ struct NativeReaderTocView: View {
 
     var body: some View {
         Group {
-            if isPdf {
+            if isPdf || store.session.state.isManga {
                 NativePdfNavigation(store: store, session: store.session, close: close) { outline }
             } else { outline }
         }
@@ -2674,7 +2244,7 @@ private struct NativeFloatingNoteEditor: View {
         ]
         if let annotationId = request.annotationId ?? request.pageDraftId { args["id"] = annotationId }
         args["sessionId"] = store.session.appearanceSessionId
-        let command = request.pageDraftId != nil ? "reader.pdf.save"
+        let command = request.pageDraftId != nil ? "reader.pageNote.save"
             : request.annotationId == nil ? "reader.annotate" : "reader.annotationEdit"
         store.perform {
             defer { busy = false }

@@ -79,24 +79,18 @@ final class NativeReviewRegressionTests: XCTestCase {
         capture("修复验证-筛选结果与预览一致")
     }
 
-    func testPdfPinchZoomSurvivesOtherDisplayChanges() {
+    func testPdfFitSwitchDoesNotExposeZoomPresets() {
         let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS 'Native UI PDF'")).firstMatch
         reveal(book)
         book.tap()
         XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
         showDisplaySettings()
-        let zoom = app.segmentedControls["typography.pdfZoom"]
-        reveal(zoom)
-        // Seeded per-book zoom (2x) must reach native preferences on open.
-        XCTAssertTrue(waitUntil { zoom.buttons["2 倍"].isSelected },
-                      "Per-book PDF zoom must be published to the native controls")
         let fit = app.segmentedControls["typography.pdfFitMode"]
         reveal(fit)
         fit.buttons["适宽"].tap()
-        reveal(zoom)
-        XCTAssertTrue(waitUntil { zoom.buttons["2 倍"].isSelected },
-                      "Changing fit mode must not write a stale zoom back")
-        capture("修复验证-PDF缩放不被其他设置重置")
+        XCTAssertTrue(waitUntil { fit.buttons["适宽"].isSelected })
+        XCTAssertFalse(app.segmentedControls["typography.pdfZoom"].exists)
+        capture("PDF-适宽与手势缩放")
     }
 
     private func openAi() {

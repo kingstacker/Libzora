@@ -126,7 +126,7 @@ public sealed partial class NativeReaderHost
     // The same lookup handles seeks, backwards turns and reversals of an
     // interactive drag. The index remains in physical chapter pages throughout.
     private sealed record MangaSpreadPlan(EpubReaderDocument? Document, int Chapter, int Previous, int Next,
-        bool CompanionFirst, ChapterLayout? Companion, bool[] Second)
+        bool CompanionFirst, ChapterLayout? Companion, bool[] Second, string? CompanionPath)
     {
         public int Start(int page) => (uint)page < (uint)Second.Length && Second[page] ? page - 1 : page;
 
@@ -151,6 +151,7 @@ public sealed partial class NativeReaderHost
             var last = ordinal;
             var companionFirst = false;
             ChapterLayout? companion = null;
+            string? companionPath = null;
             if (layout is { IsComplete: true, Pages.Count: 1 } && layout.Pages[0].Images.Count == 1
                 && SingleImage(content) is not null && !Wide(layout.Pages[0], settings))
             {
@@ -163,7 +164,10 @@ public sealed partial class NativeReaderHost
                         companionFirst = run % 2 == 0;
                         var other = ordinal + (companionFirst ? -1 : 1);
                         if (spine.PathAt(other) is { } path)
+                        {
+                            companionPath = path;
                             companion = ComposeOne(path);
+                        }
                         if (companion is not null)
                         {
                             first = Math.Min(ordinal, other);
@@ -178,7 +182,7 @@ public sealed partial class NativeReaderHost
             var preceding = previous >= 0 ? spine!.Run(previous, settings, token) : 0;
             if (preceding > 0 && preceding % 2 == 0) previous--;
             return new(document, chapter, spine?.Index(previous) ?? -1, spine?.Index(last + 1) ?? -1,
-                companionFirst && companion is not null, companion, second);
+                companionFirst && companion is not null, companion, second, companionPath);
 
             ChapterLayout? ComposeOne(string path)
             {

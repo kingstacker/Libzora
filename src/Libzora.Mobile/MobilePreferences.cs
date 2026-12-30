@@ -274,6 +274,33 @@ public sealed record MobilePreferences
         _ => MobileReaderProgressDisplay.Pages
     };
 
+    // Project retired iOS controls onto the supported choices, without touching the
+    // per-file history, bookmarks, zoom factors or any library records.
+    public MobilePreferences ForSimpleReader()
+    {
+        var compact = ReaderLineHeight < 1.625;
+        var loose = ReaderLineHeight > 1.925;
+        return this with
+        {
+            ReaderLineHeight = compact ? 1.5 : loose ? 2.1 : 1.75,
+            ReaderParagraphSpacing = compact ? 0 : loose ? 1 : 0.5,
+            ReaderBodyPadding = compact ? 16 : loose ? 36 : 24,
+            ReaderTypographyMode = ReaderTypographyMode.Smart,
+            ReaderThemeFollowsAppearance = ReaderThemeFollowsAppearance || ReaderTheme == ReaderTheme.Green,
+            ReaderPageAnimation = MobilePageAnimation.Push,
+            ReaderProgressDisplay = NormalizeProgressDisplay(ReaderProgressDisplay) switch
+            {
+                MobileReaderProgressDisplay.Off => MobileReaderProgressDisplay.Pages,
+                var active => active
+            },
+            ReaderPowerSavingMode = MobileReaderPowerSavingMode.System,
+            ReaderPageTabMode = 0, ReaderVerticalWriting = false, ReaderTwoPageInLandscape = true,
+            ReaderHyphenation = true, ReaderCjkLatinSpacing = true, ReaderAvoidWidowsAndOrphans = true,
+            ReaderAlignLeft = false, ReaderParagraphIndent = false, ReaderLatinFontFamily = "auto",
+            PdfDisplayMode = PdfDisplayMode == 1 ? 1 : 0, PdfAutoCrop = false
+        };
+    }
+
     public ReaderTheme ResolveReaderTheme(bool darkAppearance) => ReaderThemeFollowsAppearance
         ? (darkAppearance ? Libzora.Core.ReaderTheme.Ink : Libzora.Core.ReaderTheme.Classic)
         : ReaderTheme;
@@ -450,6 +477,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
         {
             Current = new();
         }
+        if (OperatingSystem.IsIOS()) Current = Current.ForSimpleReader();
         Current = Current with { OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, Current.OnboardingAccepted) };
         if (Current.OnboardingAccepted) InstallationOnboardingState.MarkCompleted(paths);
     }

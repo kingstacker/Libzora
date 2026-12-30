@@ -3,13 +3,8 @@ using Libzora.Infrastructure;
 
 namespace Libzora.Mobile.Views;
 
-public sealed record NativePdfNote(Guid Id, int Page, string Label, string Quote, string Note, string Color);
-
 public partial class ReaderPage
 {
-    private bool _placingPdfNote;
-    private ReaderAnnotation? _pdfNoteDraft;
-
     private NativePdfReaderHost PdfSurface => _ready && !_disposed && _readerHost is NativePdfReaderHost pdf
         ? pdf : throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
 
@@ -96,49 +91,19 @@ public partial class ReaderPage
             _ = ResolvePendingSyncedPositionConflictAsync();
     }
 
-    public void NativePlacePdfNote(bool enabled)
-    {
-        var pdf = PdfSurface;
-        CancelPendingDelayedTap();
-        pdf.CancelPointerInteraction();
-        ClearSelection();
-        _pdfNoteDraft = null;
-        _placingPdfNote = enabled;
-        SetChromeVisible(false);
-    }
-
     private void StartPdfNote(int page, double x, double y)
     {
-        if (!_placingPdfNote || _bookFile is null || page < 1 || page > _pdfPageCount) return;
-        _placingPdfNote = false;
-        _pdfNoteDraft = new ReaderAnnotation
-        {
-            BookId = _book.Id, BookFileId = _bookFile.Id, ChapterPath = $"{PdfPageChapterPrefix}{page}",
-            Fragment = ReaderPdfPointAnchor.Encode(x, y), SelectedText = FormatPdfPageTitle(page),
-            UnderlineStyle = "marker", Color = _shell.Preferences.Current.ReaderHighlightColor
-        };
-        NotifyNativeState();
-        NativeDialogRequested?.Invoke(new NativeReaderDialog("pageNote", UiText.Get("批注"), _pdfNoteDraft.SelectedText,
-            _pdfNoteDraft.Id, string.Empty, _pdfNoteDraft.UnderlineStyle, _pdfNoteDraft.Color));
+        if (!_placingPageNote || _bookFile is null || page < 1 || page > _pdfPageCount) return;
+        StartPageNote($"{PdfPageChapterPrefix}{page}", ReaderPdfPointAnchor.Encode(x, y), FormatPdfPageTitle(page));
     }
 
-    public async Task NativeSavePdfNoteAsync(Guid id, string note, string? color)
-    {
-        if (_pdfNoteDraft is not { } draft || draft.Id != id || draft.BookFileId != _bookFile?.Id
-            || string.IsNullOrWhiteSpace(note)) throw new InvalidOperationException(UiText.Get("操作失败"));
-        draft.Note = note.Trim();
-        draft.Color = MobilePreferences.NormalizeReaderHighlightColor(color);
-        await SaveAnnotationAsync(draft);
-        if (_pdfNoteDraft == draft) _pdfNoteDraft = null;
-    }
-
-    public NativePdfNote[] NativePdfNotes()
+    public NativePageNote[] NativePdfNotes()
     {
         var pdf = PdfSurface;
         return _annotations.Select(a => (Note: a, Page: PdfMarkup.Page(a.ChapterPath)))
             .Where(x => x.Page > 0 && x.Page <= pdf.PageCount)
             .OrderBy(x => x.Page).ThenBy(x => x.Note.StartOffset).ThenBy(x => x.Note.CreatedAt)
-            .Select(x => new NativePdfNote(x.Note.Id, x.Page, pdf.GetPageLabel(x.Page),
+            .Select(x => new NativePageNote(x.Note.Id, x.Page, pdf.GetPageLabel(x.Page),
                 ReaderPdfPointAnchor.TryParse(x.Note.Fragment, out _, out _) ? string.Empty : x.Note.DisplayQuote,
                 x.Note.Note, x.Note.Color)).ToArray();
     }

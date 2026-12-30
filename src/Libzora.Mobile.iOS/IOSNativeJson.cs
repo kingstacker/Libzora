@@ -116,7 +116,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(NativeReaderMedia))]
 [JsonSerializable(typeof(NativeReaderFootnote))]
 [JsonSerializable(typeof(NativeReaderTocItem[]))]
-[JsonSerializable(typeof(NativePdfNote[]))]
+[JsonSerializable(typeof(NativePageNote[]))]
 [JsonSerializable(typeof(NativeSpeechCacheChapter[]))]
 [JsonSerializable(typeof(NativeReaderSearchItem[]))]
 [JsonSerializable(typeof(NativeReaderSearchBatch))]

@@ -1941,20 +1941,17 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.close"].tap()
     }
 
-    func testProseLayoutModeUsesTheSameColumnsAsProgress() {
+    func testProseControlsShareColumnsWithoutScrolling() {
         openNativeFixtureTextPage()
         app.buttons["reader.排版"].tap()
-        let mode = app.segmentedControls["typography.mode"]
-        let progress = app.segmentedControls["typography.progressDisplay"]
-        XCTAssertTrue(mode.waitForExistence(timeout: 10))
-        XCTAssertTrue(progress.exists)
-        let title = app.staticTexts["排版模式"]
-        XCTAssertTrue(title.exists)
-        XCTAssertLessThanOrEqual(title.frame.maxX, mode.frame.minX)
-        XCTAssertEqual(mode.frame.minX, progress.frame.minX, accuracy: 1)
-        XCTAssertEqual(mode.frame.maxX, progress.frame.maxX, accuracy: 1)
-        XCTAssertEqual(mode.buttons.allElementsBoundByIndex.map(\.label), ["智能", "原书", "纯净"])
-        attachScreenshot("阅读设置-排版模式与底部进度对齐")
+        let spacing = app.segmentedControls["typography.spacing"]
+        let flow = app.segmentedControls["typography.flowMode"]
+        XCTAssertTrue(spacing.waitForExistence(timeout: 10))
+        XCTAssertTrue(flow.isHittable)
+        XCTAssertEqual(spacing.frame.minX, flow.frame.minX, accuracy: 1)
+        XCTAssertEqual(spacing.frame.maxX, flow.frame.maxX, accuracy: 1)
+        XCTAssertEqual(spacing.buttons.allElementsBoundByIndex.map(\.label), ["紧凑", "舒适", "宽松"])
+        XCTAssertFalse(app.segmentedControls["typography.mode"].exists)
         app.buttons["typography.done"].tap()
         app.buttons["reader.close"].tap()
     }
@@ -1963,33 +1960,23 @@ final class NativeFrontendTests: XCTestCase {
         for (title, language) in [("Walden", "英文"), ("银河系漫游指南", "中文")] {
             try openBook(containing: title, revealControls: false)
             let typography = app.buttons["reader.排版"]
-            let footer = app.segmentedControls["typography.progressDisplay"]
-            let direction = app.segmentedControls["typography.direction"]
+            let flow = app.segmentedControls["typography.flowMode"]
             let font = app.buttons["typography.fontFamily"]
             let scale = app.staticTexts["typography.fontScale"]
             let position = app.staticTexts["reader.position"]
             XCTAssertTrue(toggleReaderChrome(until: typography))
             typography.tap()
-            reveal(footer)
-            let originalFooter = footer.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
-            footer.buttons["关"].tap()
-            reveal(direction)
-            let originalDirection = direction.buttons["竖排"].isSelected ? "竖排" : "横排"
-            direction.buttons["横排"].tap()
+            let originalFlow = flow.buttons["滚动"].isSelected ? "滚动" : "翻页"
+            flow.buttons["翻页"].tap()
             let originalFont = font.label
             let originalScale = scale.label
             app.buttons["typography.done"].tap()
             XCTAssertTrue(typography.waitForExistence(timeout: 10))
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-            XCTAssertTrue(waitUntil { !typography.exists && !position.exists })
+            XCTAssertTrue(waitUntil { !typography.exists && position.exists })
             attachScreenshot(language == "英文" ? "英文正文-适度两端对齐" : "中文正文-舒适排版")
 
             if language == "英文" {
-                XCTAssertTrue(toggleReaderChrome(until: typography))
-                typography.tap()
-                reveal(footer)
-                footer.buttons["页码"].tap()
-                app.buttons["typography.done"].tap()
                 XCTAssertTrue(toggleReaderChrome(until: position))
                 func pageNumber() -> Int {
                     Int(position.label.components(separatedBy: "/")[0].trimmingCharacters(in: .whitespaces)) ?? -1
@@ -2006,12 +1993,9 @@ final class NativeFrontendTests: XCTestCase {
 
             XCTAssertTrue(toggleReaderChrome(until: typography))
             typography.tap()
-            reveal(footer)
             XCTAssertEqual(font.label, originalFont, "Language-aware typography must not replace the chosen font.")
             XCTAssertEqual(scale.label, originalScale, "Language-aware typography must not reset the chosen size.")
-            footer.buttons[originalFooter].tap()
-            reveal(direction)
-            direction.buttons[originalDirection].tap()
+            flow.buttons[originalFlow].tap()
             app.buttons["typography.done"].tap()
             app.buttons["reader.close"].tap()
             let backToLibrary = app.buttons["book.back"]
@@ -2031,164 +2015,56 @@ final class NativeFrontendTests: XCTestCase {
         }
     }
 
-    func testReaderProgressDisplayModesPersist() throws {
-        try openBook(containing: "Walden", revealControls: false)
-        let typography = app.buttons["reader.排版"]
-        let picker = app.segmentedControls["typography.progressDisplay"]
-        let position = app.staticTexts["reader.position"]
-        let footer = app.otherElements["reader.footer"]
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        typography.tap()
-        reveal(picker)
-        let original = picker.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
-        for mode in ["页码", "章节", "剩余时间", "关"] {
-            XCTAssertTrue(picker.buttons[mode].isHittable)
-            picker.buttons[mode].tap()
-            XCTAssertTrue(picker.buttons[mode].isSelected)
-            app.buttons["typography.done"].tap()
-            XCTAssertTrue(typography.waitForExistence(timeout: 5))
-            if mode == "关" {
-                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-                XCTAssertTrue(waitUntil { !typography.exists && !position.exists && !footer.exists },
-                              "Off must remove the whole footer while leaving the page visible.")
-            } else {
-                XCTAssertTrue(toggleReaderChrome(until: position),
-                              "Chrome must hide over the resumed page.\n\(app.debugDescription)")
-                XCTAssertTrue(footer.exists)
-                XCTAssertTrue(waitUntil {
-                    let text = position.label
-                    guard text.contains("%") else { return false }
-                    switch mode {
-                    case "章节": return text.hasPrefix("第 ") && text.contains(" 章")
-                    // The footer learns the reader's own pace; until enough time
-                    // has been recorded it must say so instead of guessing.
-                    case "剩余时间":
-                        return text.hasPrefix("剩余约 ") || text.hasPrefix("阅读速度估计中")
-                    default: return text.range(of: "^[0-9]+ / [0-9]+", options: .regularExpression) != nil
-                    }
-                }, "Footer must apply \(mode) immediately: \(position.label)")
-                XCTAssertGreaterThan(position.frame.minY, app.frame.maxY - 100)
-            }
-            attachScreenshot("底部进度-\(mode)")
-            XCTAssertTrue(toggleReaderChrome(until: typography),
-                          "Chrome must return after the footer check.\n\(app.debugDescription)")
-            typography.tap()
-            reveal(picker)
-        }
-        app.buttons["typography.done"].tap()
-        app.buttons["reader.close"].tap()
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.tabBars.buttons["书库"].waitForExistence(timeout: 30))
-        try openBook(containing: "Walden", revealControls: false)
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        typography.tap()
-        reveal(picker)
-        XCTAssertTrue(picker.buttons["关"].isSelected, "Off must survive an app restart.")
-        picker.buttons[original].tap()
-        app.buttons["typography.done"].tap()
-        app.buttons["reader.close"].tap()
-    }
-
-    func testPdfFooterCanBeTurnedOffAndRestored() throws {
-        try openBook(containing: "Native UI PDF", revealControls: false)
-        let typography = app.buttons["reader.显示"]
-        let picker = app.segmentedControls["typography.progressDisplay"]
-        let position = app.staticTexts["reader.position"]
-        let footer = app.otherElements["reader.footer"]
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        typography.tap()
-        reveal(picker)
-        let original = picker.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "页码"
-        picker.buttons["页码"].tap()
-        app.buttons["typography.done"].tap()
-        XCTAssertTrue(toggleReaderChrome(until: position))
-        XCTAssertTrue(footer.exists)
-        attachScreenshot("PDF底部进度-开启")
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        typography.tap()
-        reveal(picker)
-        picker.buttons["关"].tap()
-        XCTAssertTrue(picker.buttons["关"].isSelected)
-        attachScreenshot("底部进度-关闭选项")
-        app.buttons["typography.done"].tap()
-        XCTAssertTrue(typography.waitForExistence(timeout: 5))
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        XCTAssertTrue(waitUntil { !typography.exists && !position.exists && !footer.exists })
-        attachScreenshot("PDF底部进度-关")
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        typography.tap()
-        reveal(picker)
-        picker.buttons[original].tap()
-        app.buttons["typography.done"].tap()
-        if original != "关" {
-            XCTAssertTrue(toggleReaderChrome(until: position))
-            XCTAssertTrue(footer.exists, "Re-enabling the footer must restore its information and reserved space.")
-        }
-        XCTAssertTrue(toggleReaderChrome(until: typography))
-        app.buttons["reader.close"].tap()
-    }
-
-    func testReaderSettingsWidthAndVerticalReadingDirection() throws {
-        try openBook(containing: "Native UI EPUB")
-        let typography = app.buttons["reader.排版"]
-        let progress = app.sliders["reader.progress"]
-        progress.adjust(toNormalizedSliderPosition: 0.45)
-        let toolbar = app.otherElements["reader.toolbar"]
-        XCTAssertTrue(toolbar.waitForExistence(timeout: 10))
-        typography.tap()
-        assertCompactTypographyPanel()
-        let panel = app.otherElements["typography.panel"]
-        let panelFrame = panel.frame
-        app.buttons["typography.done"].tap()
-        XCTAssertTrue(toolbar.waitForExistence(timeout: 10))
-        XCTAssertEqual(panelFrame.minX, toolbar.frame.minX, accuracy: 1)
-        XCTAssertEqual(panelFrame.maxX, toolbar.frame.maxX, accuracy: 1)
-        typography.tap()
-        XCTAssertTrue(panel.waitForExistence(timeout: 10))
-        for identifier in ["typography.lineHeight", "typography.paragraphSpacing"] {
-            let control = app.segmentedControls[identifier]
-            reveal(control)
-            XCTAssertTrue(control.isHittable)
-            let original = control.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "标准"
-            for label in ["紧凑", "标准", "宽松", original] {
-                control.buttons[label].tap()
-                XCTAssertTrue(waitUntil { control.buttons[label].isSelected })
-            }
-        }
-        let direction = app.segmentedControls["typography.direction"]
-        reveal(direction)
-        let wasVertical = direction.buttons["竖排"].isSelected
-        direction.buttons["竖排"].tap()
-        XCTAssertTrue(direction.buttons["竖排"].isSelected)
-        attachScreenshot("阅读设置-与工具栏同宽")
-        app.buttons["typography.done"].tap()
-        let window = app.windows.firstMatch
-        let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-        center.tap()
+    func testReaderFooterShowsOriginalToolbar() throws {
+        try openBook(containing: "Native UI EPUB", revealControls: false)
         let position = app.staticTexts["reader.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 10))
-        func pageNumber() -> Int {
-            Int(position.label.components(separatedBy: "/")[0].trimmingCharacters(in: .whitespaces)) ?? -1
+        position.tap()
+        let top = app.otherElements["reader.topToolbar"]
+        XCTAssertTrue(top.waitForExistence(timeout: 10))
+        XCTAssertTrue(top.buttons["reader.bookmark"].isHittable)
+        let toolbar = app.otherElements["reader.toolbar"]
+        var lastX: CGFloat = -.infinity
+        for name in ["目录", "听书", "AI", "排版"] {
+            let button = toolbar.buttons["reader.\(name)"]
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThan(button.frame.midX, lastX)
+            lastX = button.frame.midX
         }
-        let initialPage = pageNumber()
-        XCTAssertGreaterThan(initialPage, 0)
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.45)).tap()
-        XCTAssertTrue(waitUntil { pageNumber() == initialPage + 1 }, "Vertical reading must advance on a left-side tap.")
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.45)).tap()
-        XCTAssertTrue(waitUntil { pageNumber() == initialPage }, "A right-side tap must return to the previous page.")
-        let left = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45))
-        let right = window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45))
-        left.press(forDuration: 0.05, thenDragTo: right)
-        XCTAssertTrue(waitUntil { pageNumber() == initialPage + 1 }, "A rightward swipe must advance in vertical reading.")
-        right.press(forDuration: 0.05, thenDragTo: left)
-        XCTAssertTrue(waitUntil { pageNumber() == initialPage })
-        attachScreenshot("竖排-左点前进右滑前进")
-        center.tap()
-        XCTAssertTrue(typography.waitForExistence(timeout: 10))
-        typography.tap()
-        reveal(direction)
-        direction.buttons[wasVertical ? "竖排" : "横排"].tap()
+    }
+
+    func testPdfAnnotationsRemainInNavigation() throws {
+        try openBook(containing: "Native UI PDF")
+        XCTAssertTrue(app.buttons["reader.听书"].isHittable)
+        XCTAssertTrue(app.buttons["reader.AI"].isHittable)
+        app.buttons["reader.目录"].tap()
+        let tabs = app.segmentedControls["reader.pdf.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["批注"].tap()
+        let add = app.buttons["reader.pdf.addNote"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let cancel = app.buttons["reader.pdf.cancelNote"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(waitUntil { !cancel.exists })
+    }
+
+    func testMangaModeUsesSeparateDisplaySettings() throws {
+        try openBook(containing: "Native UI EPUB")
+        app.buttons["reader.排版"].tap()
+        let mode = app.buttons["typography.mangaMode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        let direction = app.segmentedControls["typography.mangaDirection"]
+        XCTAssertTrue(direction.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.segmentedControls["typography.paper"].exists)
+        let original = direction.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "左开"
+        direction.buttons["条漫"].tap()
+        XCTAssertTrue(waitUntil { !self.app.segmentedControls["typography.mangaFitMode"].exists })
+        direction.buttons[original].tap()
+        mode.tap()
+        XCTAssertTrue(app.segmentedControls["typography.paper"].waitForExistence(timeout: 10))
         app.buttons["typography.done"].tap()
     }
 
@@ -2207,21 +2083,21 @@ final class NativeFrontendTests: XCTestCase {
         attachScreenshot("连续分页-后一页")
     }
 
-    func testReaderParagraphSpacingThreeLevelsPersist() throws {
+    func testReaderSpacingThreeLevelsPersist() throws {
         try openBook(containing: "Native UI EPUB")
         let typography = app.buttons["reader.排版"]
         XCTAssertTrue(typography.waitForExistence(timeout: 40))
         typography.tap()
-        let spacing = app.segmentedControls["typography.paragraphSpacing"]
+        let spacing = app.segmentedControls["typography.spacing"]
         reveal(spacing)
         XCTAssertTrue(spacing.isHittable)
-        for title in ["紧凑", "标准", "宽松", "标准"] {
+        for title in ["紧凑", "舒适", "宽松", "舒适"] {
             let choice = spacing.buttons[title]
             choice.tap()
             XCTAssertTrue(choice.isSelected)
         }
         assertCompactTypographyPanel()
-        attachScreenshot("阅读设置段间距三级调整")
+        attachScreenshot("阅读设置排版三级调整")
         app.buttons["typography.done"].tap()
         app.buttons["reader.close"].tap()
         XCTAssertTrue(app.buttons["book.read"].waitForExistence(timeout: 10))
@@ -2233,14 +2109,14 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(typography.waitForExistence(timeout: 10))
         typography.tap()
         reveal(spacing)
-        XCTAssertTrue(spacing.buttons["标准"].isSelected)
+        XCTAssertTrue(spacing.buttons["舒适"].isSelected)
         app.buttons["typography.done"].tap()
         app.buttons["reader.close"].tap()
         XCTAssertTrue(app.buttons["book.back"].waitForExistence(timeout: 10))
         app.buttons["book.back"].tap()
     }
 
-    func testReaderSettingsScrollAndBlockUnderlyingButtons() throws {
+    func testReaderSettingsFitAndBlockUnderlyingButtons() throws {
         try openBook(containing: "Native UI EPUB")
         let typography = app.buttons["reader.排版"]
         XCTAssertTrue(typography.waitForExistence(timeout: 40))
@@ -2263,19 +2139,11 @@ final class NativeFrontendTests: XCTestCase {
                       "Font did not change: before=\(initialScale)% expected=\(expectedScale)% actual=\(fontScale.label); \(fontButton.debugDescription)")
         attachScreenshot("阅读设置")
 
-        let indent = app.segmentedControls["typography.indent"]
-        reveal(indent)
-        XCTAssertTrue(indent.isHittable)
-        let newIndent = indent.buttons["开"].isSelected ? "关" : "开"
-        indent.buttons[newIndent].tap()
-        XCTAssertTrue(indent.buttons[newIndent].isSelected, "Segmented control did not change: \(indent.debugDescription)")
-        let vertical = app.segmentedControls["typography.direction"].buttons["竖排"]
-        reveal(vertical)
-        let newDirection = vertical.isSelected ? "横排" : "竖排"
-        let direction = app.segmentedControls["typography.direction"].buttons[newDirection]
-        direction.tap()
-        XCTAssertTrue(direction.isSelected)
-        attachScreenshot("阅读设置滚动")
+        let flow = app.segmentedControls["typography.flowMode"]
+        XCTAssertTrue(flow.isHittable)
+        let newFlow = flow.buttons["翻页"].isSelected ? "滚动" : "翻页"
+        flow.buttons[newFlow].tap()
+        XCTAssertTrue(flow.buttons[newFlow].isSelected)
         app.buttons["typography.done"].tap()
         XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 10))
         app.buttons["reader.close"].tap()
@@ -2285,23 +2153,17 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.排版"].tap()
         XCTAssertTrue(app.segmentedControls["typography.paper"].buttons[newPaper].isSelected)
         XCTAssertEqual(app.staticTexts["typography.fontScale"].label, "\(expectedScale)%")
-        reveal(app.segmentedControls["typography.indent"])
-        XCTAssertTrue(waitUntil { self.app.segmentedControls["typography.indent"].buttons[newIndent].isSelected })
-        let savedDirection = app.segmentedControls["typography.direction"].buttons[newDirection]
-        reveal(savedDirection)
-        XCTAssertTrue(savedDirection.isSelected)
+        XCTAssertTrue(flow.buttons[newFlow].isSelected)
     }
 
     func testPdfUsesNativeDisplaySettings() throws {
         try openBook(containing: "Native UI PDF")
         XCTAssertTrue(app.buttons["reader.显示"].waitForExistence(timeout: 40))
         app.buttons["reader.显示"].tap()
-        let zoom = app.segmentedControls.buttons["1.5 倍"]
-        XCTAssertTrue(zoom.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.segmentedControls["typography.paragraphSpacing"].exists)
+        XCTAssertTrue(app.segmentedControls["typography.pdfDisplayMode"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.segmentedControls["typography.pdfFitMode"].isHittable)
+        XCTAssertFalse(app.segmentedControls["typography.spacing"].exists)
         assertCompactTypographyPanel()
-        zoom.tap()
-        XCTAssertTrue(zoom.isSelected)
         XCTAssertFalse(app.buttons["reader.bookmark"].isHittable)
         attachScreenshot("PDF 显示设置")
     }
@@ -2321,8 +2183,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.segmentedControls["typography.paper"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.segmentedControls["typography.paper"].buttons["米"].isSelected)
         XCTAssertEqual(app.staticTexts["typography.fontScale"].label, "125%")
-        reveal(app.segmentedControls["typography.indent"])
-        XCTAssertTrue(app.segmentedControls["typography.indent"].buttons["开"].isSelected)
+        XCTAssertFalse(app.segmentedControls["typography.indent"].exists)
         attachScreenshot("覆盖安装后保留阅读设置")
     }
 
@@ -2518,12 +2379,6 @@ final class NativeFrontendTests: XCTestCase {
     func testReaderSelectionToolbarUsesDesktopOrderAndStaysNearSelection() throws {
         try openBook(containing: "Native UI EPUB")
         let typography = app.buttons["reader.排版"]
-        typography.tap()
-        let direction = app.segmentedControls["typography.direction"]
-        reveal(direction)
-        let wasVertical = direction.buttons["竖排"].isSelected
-        direction.buttons["横排"].tap()
-        app.buttons["typography.done"].tap()
         app.sliders["reader.progress"].adjust(toNormalizedSliderPosition: 0.45)
         let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         center.tap()
@@ -2556,13 +2411,6 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse((query.value as? String ?? "").isEmpty)
         attachScreenshot("选中文字-搜索所选文字")
         app.buttons["reader.search.close"].tap()
-        if wasVertical {
-            XCTAssertTrue(typography.waitForExistence(timeout: 10))
-            typography.tap()
-            reveal(direction)
-            direction.buttons["竖排"].tap()
-            app.buttons["typography.done"].tap()
-        }
     }
 
     func testReaderLongPressSelectsWordAndShowsToolbarWithoutDrag() throws {

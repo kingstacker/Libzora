@@ -309,7 +309,8 @@ struct CompanionPortrait {
             ctx.stroke(path, with: .color(pigment), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
         func point(_ angle: Double, _ radius: CGFloat) -> CGPoint {
-            CGPoint(x: 50 + cos(angle) * radius, y: 50 + sin(angle) * radius)
+            let radians = CGFloat(angle)
+            return CGPoint(x: 50 + cos(radians) * radius, y: 50 + sin(radians) * radius)
         }
         switch wear.shape {
         case .knit: break // Sized to the neck, never the ear.
